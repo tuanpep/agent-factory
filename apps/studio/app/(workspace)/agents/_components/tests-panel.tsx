@@ -47,6 +47,10 @@ function statusColor(
   return "gray";
 }
 
+const monospace = {
+  input: { fontFamily: "var(--mantine-font-family-monospace)" },
+};
+
 function CaseEditor({
   draft,
   issues,
@@ -95,10 +99,25 @@ function CaseEditor({
         disabled={disabled}
         autosize
         minRows={4}
-        styles={{
-          input: { fontFamily: "var(--mantine-font-family-monospace)" },
-        }}
+        styles={monospace}
       />
+      {(["script", "dataset", "approvals"] as const).map((field) => (
+        <Textarea
+          key={field}
+          label={t(field)}
+          description={t(`${field}Hint`)}
+          value={draft[`${field}Text`]}
+          onChange={(event) =>
+            onChange({ ...draft, [`${field}Text`]: event.currentTarget.value })
+          }
+          error={issues[field]}
+          disabled={disabled}
+          autosize
+          minRows={2}
+          maxRows={16}
+          styles={monospace}
+        />
+      ))}
     </Stack>
   );
 }
@@ -120,10 +139,23 @@ function RunResults({
         <Text size="xs" c="dimmed">
           {t(`model.${run.model}`)}
         </Text>
+        {run.caseRevision !== undefined && run.fixtureRevision && (
+          <Text size="xs" c="dimmed">
+            {t("revisions", {
+              case: run.caseRevision,
+              dataset: run.fixtureRevision.revision,
+            })}
+          </Text>
+        )}
       </Group>
       {run.error && (
         <Alert color="red" role="alert">
           {run.error}
+        </Alert>
+      )}
+      {run.unmatched && (
+        <Alert color="yellow">
+          {t("unmatched", { calls: run.unmatched.join(", ") })}
         </Alert>
       )}
       {run.results.length > 0 && (
@@ -143,10 +175,22 @@ function RunResults({
                   >
                     {result.passed ? t("passed") : t("failed")}
                   </Badge>
-                  <Text size="sm">
-                    {label}
-                    {result.message ? ` — ${result.message}` : ""}
-                  </Text>
+                  <Stack gap={0}>
+                    <Text size="sm">
+                      {label}
+                      {result.message ? ` — ${result.message}` : ""}
+                    </Text>
+                    {!result.passed && result.expected !== undefined && (
+                      <Text size="xs" c="dimmed">
+                        {t("expected", { value: result.expected })}
+                      </Text>
+                    )}
+                    {!result.passed && result.actual !== undefined && (
+                      <Text size="xs" c="dimmed">
+                        {t("actual", { value: result.actual })}
+                      </Text>
+                    )}
+                  </Stack>
                 </Group>
               </List.Item>
             );
@@ -188,6 +232,9 @@ function CaseCard({
     nameRequired: t("issues.nameRequired"),
     taskRequired: t("issues.taskRequired"),
     assertionsInvalid: t("issues.assertionsInvalid"),
+    scriptInvalid: t("issues.scriptInvalid"),
+    datasetInvalid: t("issues.datasetInvalid"),
+    approvalsInvalid: t("issues.approvalsInvalid"),
   };
 
   async function act(work: () => Promise<void>) {
@@ -448,6 +495,9 @@ export function AgentTestsPanel({
     nameRequired: t("issues.nameRequired"),
     taskRequired: t("issues.taskRequired"),
     assertionsInvalid: t("issues.assertionsInvalid"),
+    scriptInvalid: t("issues.scriptInvalid"),
+    datasetInvalid: t("issues.datasetInvalid"),
+    approvalsInvalid: t("issues.approvalsInvalid"),
   };
 
   async function create() {

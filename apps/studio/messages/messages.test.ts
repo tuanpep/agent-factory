@@ -96,6 +96,9 @@ it.each([
       status: "x",
       tokens: 1,
       toolbox: "x",
+      case: 1,
+      dataset: 1,
+      calls: "x",
     }),
   );
   expect(failed).toEqual([]);

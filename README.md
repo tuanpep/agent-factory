@@ -674,27 +674,56 @@ limit is an error; a policy whose rules exceed the ceiling is an error. Clean it
 
 Each agent can keep saved test cases: a named task plus one or more assertions over a finished run. Cases live under
 `/api/agents/:agentID/tests` (list and get are authenticated; create, update, delete and run need admin). A case body is
-`{ name, task, assertions }` with at least one assertion. Assertion kinds:
+`{ name, task, assertions, script?, dataset?, approvals? }` with at least one assertion. Assertion kinds:
 
-| Type                  | Checks                                         |
-| --------------------- | ---------------------------------------------- |
-| `answer_contains`     | Final answer text includes `text`              |
-| `answer_not_contains` | Final answer text does not include `text`      |
-| `tool_called`         | A tool named `tool` ran                        |
-| `tool_not_called`     | No tool named `tool` ran                       |
-| `permission_asked`    | An approval was asked (optional `tool` filter) |
-| `finished_ok`         | The run finished successfully                  |
+| Type                     | Checks                                                                                        |
+| ------------------------ | --------------------------------------------------------------------------------------------- |
+| `answer_contains`        | Final answer text includes `text`                                                             |
+| `answer_not_contains`    | Final answer text does not include `text`                                                     |
+| `tool_called`            | A tool named `tool` was asked for (not that it worked)                                        |
+| `tool_not_called`        | No tool named `tool` was asked for                                                            |
+| `operation_selected`     | The run or a delegated one chose `tool`, with at least `arguments`                            |
+| `permission_asked`       | An approval was asked (optional `tool` filter)                                                |
+| `approval`               | An approval of `tool` ended `approved`, `rejected` or `timed_out`                             |
+| `effect_confirmed`       | Writes of `tool` that succeeded (not denied, failed or unanswered); `count` exact, 0 for none |
+| `output_field`           | The structured result has `path` (`lines.0.amount`), equal to `equals` when given             |
+| `citation`               | A source was cited, or the named `document`                                                   |
+| `file_created`           | The run saved `filename`                                                                      |
+| `warning`, `no_warnings` | The run ended with a warning (containing `text`), or with none                                |
+| `refused`                | The model refused                                                                             |
+| `guard_finding`          | A guardrail did not allow something (optional `guardrail` ID or name, `action`)               |
+| `child_outcome`          | A run delegated to `agent` ended with `status`                                                |
+| `latency`                | The run took at most `maxMs`                                                                  |
+| `spend`                  | The run used at most `maxCost` US dollars and `maxTokens` tokens                              |
+| `finished_ok`            | The run finished successfully                                                                 |
+| `judge`                  | A Studio provider's model scores the run against `rubric` at least `threshold`                |
+
+A test run never contacts a service. Every tool that could reach outside the run (HTTP and MCP operations,
+`http_fetch`, knowledge search) is replaced where it is bound, for deferred tools and delegated agents too, and answers
+only from `dataset.fixtures`: `{ tool, match?, outcome?, output?, citations?, times? }`, the first that fits, with
+`outcome` `success`, `error` (nothing happened) or `timeout` (unknown whether it did). `dataset.guardrails`
+(`{ guardrail, action: "allow" | "block" | "trip" }`) answers HTTP guardrails, and classifier guardrails in scripted runs.
+Anything unanswered is denied; no secret is resolved and no connection is used. Files and memory are fresh for each run
+(memory tools work, nothing is recalled into the prompt).
+
+`script` holds the scripted model's replies in order, delegated runs included (`{ text?, calls?: [{ name, arguments }],
+refusal? }`). `approvals` answers approval requests (`{ tool, reply: "once" | "reject" | "timeout" }`, one entry per
+request). With any of `script`, `dataset` or `approvals` set, a call, guardrail or approval request nothing answers
+fails the run and is listed in `unmatched`. A case with none of them approves every request as before, and its denied
+calls are listed without failing it by themselves.
 
 `POST /api/agents/:agentID/tests/run` runs one saved case against a **candidate** without publishing or moving labels.
 The body is `{ caseID, candidate, model? }`. `candidate.agent` is either `{ version: N }` (a published agent snapshot)
 or `{ draft: true }` (the live draft). Optional `candidate.overrides` pin skill, prompt or policy parts to exact
 versions (`{ kind, id, version, label? }`) so a promotion candidate can be tried before a label moves. `model` defaults
-to `"scripted"` (deterministic CI with the scripted model adapter); `"agent"` uses the agent's configured model.
+to `"scripted"` (deterministic CI with the scripted model adapter); `"agent"` uses the agent's configured model, which
+is the only outside call such a run makes (with `judge` assertions).
 The response is an `AgentTest.Run` with `status` (`pending`, `running`, `passed`, `failed`, `error`), per-assertion
-`results`, and optional `error`. List past runs with `GET .../tests/:testID/runs` (newest first) or read one by
-`GET .../test-runs/:runID`. Each result's `identity` names the draft revision or version, release `digest` and case it
-ran against. Known secret values are redacted from stored results. Deleting an agent removes its cases
-and runs.
+`results` with `expected` and the recorded `actual`, and optional `error` and `unmatched`. It records the compiled
+`manifest`, `caseRevision` and `fixtureRevision` (dataset revision and content hash). List past runs with
+`GET .../tests/:testID/runs` (newest first) or read one by `GET .../test-runs/:runID`. Each result's `identity` names the
+draft revision or version, release `digest` and case it ran against. Known secret values are redacted from stored
+results. Deleting an agent removes its cases and runs.
 
 ### Promotion gate and override
 
@@ -1035,7 +1064,7 @@ field is the agent's name at the time, for display.
 | `GET /api/agents/:agentID/versions/:version`                   | One immutable agent version with its spec snapshot and hash.                                                                                                                                                          |
 | `GET /api/agents/:agentID/versions/:from/diff/:to`             | Field-level changes between two agent versions.                                                                                                                                                                       |
 | `GET /api/agents/:agentID/tests`                               | Saved agent test cases for one agent.                                                                                                                                                                                 |
-| `POST /api/agents/:agentID/tests`                              | Admin: create a saved test case (`AgentTest.CaseInput`: name, task, assertions). Answers `201`.                                                                                                                       |
+| `POST /api/agents/:agentID/tests`                              | Admin: create a saved test case (`AgentTest.CaseInput`, see above). Answers `201`.                                                                                                                                    |
 | `GET /api/agents/:agentID/tests/:testID`                       | One saved agent test case.                                                                                                                                                                                            |
 | `PUT /api/agents/:agentID/tests/:testID`                       | Admin: replace a saved test case.                                                                                                                                                                                     |
 | `DELETE /api/agents/:agentID/tests/:testID`                    | Admin: remove a saved test case.                                                                                                                                                                                      |

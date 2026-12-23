@@ -1163,7 +1163,13 @@
       "task": "Task",
       "taskHint": "The prompt the agent receives for this case.",
       "assertions": "Assertions (JSON)",
-      "assertionsHint": "Array of '{'type, …'}' checks: answer_contains, answer_not_contains, tool_called, tool_not_called, permission_asked, finished_ok.",
+      "assertionsHint": "Array of '{'type, …'}' checks: answer_contains, answer_not_contains, tool_called, tool_not_called, permission_asked, finished_ok, output_field, citation, file_created, warning, no_warnings, refused, guard_finding, operation_selected, approval, effect_confirmed, child_outcome, latency, spend, judge.",
+      "script": "Scripted replies (JSON)",
+      "scriptHint": "What the scripted model says, one reply per model call, delegated runs included: text, calls of name and arguments, or refusal. Empty uses the server's scripted model.",
+      "dataset": "Dataset (JSON)",
+      "datasetHint": "fixtures answer tool calls (tool, match, outcome success, error or timeout, output, citations, times). guardrails answers guardrails that call a service or a model. No call leaves the test.",
+      "approvals": "Approval script (JSON)",
+      "approvalsHint": "Array of '{'tool, reply'}': once, reject or timeout, one per approval request. With a script, dataset or approval script, a request or call nothing answers fails the case.",
       "assertionsCount": "{count, plural, one {# assertion} other {# assertions}}",
       "candidate": {
         "label": "Run against",
@@ -1185,10 +1191,17 @@
       "passed": "Passed",
       "failed": "Failed",
       "assertionIndex": "Assertion {count}",
+      "revisions": "Case revision {case}, dataset revision {dataset}",
+      "unmatched": "Denied, nothing in the case answers: {calls}",
+      "expected": "Expected: {value}",
+      "actual": "Actual: {value}",
       "issues": {
         "nameRequired": "Enter a name.",
         "taskRequired": "Enter a task.",
-        "assertionsInvalid": "Enter a JSON array of valid assertions."
+        "assertionsInvalid": "Enter a JSON array of valid assertions.",
+        "scriptInvalid": "Enter a JSON array of valid replies.",
+        "datasetInvalid": "Enter a JSON object with valid fixtures and guardrails.",
+        "approvalsInvalid": "Enter a JSON array of valid approval replies."
       }
     },
     "memory": {

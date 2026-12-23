@@ -1163,7 +1163,13 @@
       "task": "Tác vụ",
       "taskHint": "Lời nhắc trợ lý nhận cho trường hợp này.",
       "assertions": "Khẳng định (JSON)",
-      "assertionsHint": "Mảng các kiểm tra '{'type, …'}': answer_contains, answer_not_contains, tool_called, tool_not_called, permission_asked, finished_ok.",
+      "assertionsHint": "Mảng các kiểm tra '{'type, …'}': answer_contains, answer_not_contains, tool_called, tool_not_called, permission_asked, finished_ok, output_field, citation, file_created, warning, no_warnings, refused, guard_finding, operation_selected, approval, effect_confirmed, child_outcome, latency, spend, judge.",
+      "script": "Câu trả lời theo kịch bản (JSON)",
+      "scriptHint": "Nội dung mô hình scripted trả lời, mỗi lần gọi mô hình một câu, tính cả lượt được ủy quyền: text, calls gồm name và arguments, hoặc refusal. Để trống sẽ dùng mô hình scripted của máy chủ.",
+      "dataset": "Bộ dữ liệu (JSON)",
+      "datasetHint": "fixtures trả lời các lời gọi công cụ (tool, match, outcome là success, error hoặc timeout, output, citations, times). guardrails trả lời các rào chắn gọi dịch vụ hoặc mô hình. Không lời gọi nào ra khỏi bài kiểm thử.",
+      "approvals": "Kịch bản phê duyệt (JSON)",
+      "approvalsHint": "Mảng '{'tool, reply'}': once, reject hoặc timeout, mỗi mục cho một yêu cầu phê duyệt. Khi có kịch bản, bộ dữ liệu hoặc kịch bản phê duyệt, yêu cầu hay lời gọi không có câu trả lời sẽ làm trường hợp thất bại.",
       "assertionsCount": "{count, plural, one {# khẳng định} other {# khẳng định}}",
       "candidate": {
         "label": "Chạy với",
@@ -1185,10 +1191,17 @@
       "passed": "Đạt",
       "failed": "Thất bại",
       "assertionIndex": "Khẳng định {count}",
+      "revisions": "Bản sửa trường hợp {case}, bản sửa dữ liệu {dataset}",
+      "unmatched": "Đã từ chối, trường hợp không có câu trả lời cho: {calls}",
+      "expected": "Mong đợi: {value}",
+      "actual": "Thực tế: {value}",
       "issues": {
         "nameRequired": "Nhập tên.",
         "taskRequired": "Nhập tác vụ.",
-        "assertionsInvalid": "Nhập mảng JSON các khẳng định hợp lệ."
+        "assertionsInvalid": "Nhập mảng JSON các khẳng định hợp lệ.",
+        "scriptInvalid": "Nhập mảng JSON các câu trả lời hợp lệ.",
+        "datasetInvalid": "Nhập đối tượng JSON có fixtures và guardrails hợp lệ.",
+        "approvalsInvalid": "Nhập mảng JSON các phản hồi phê duyệt hợp lệ."
       }
     },
     "memory": {

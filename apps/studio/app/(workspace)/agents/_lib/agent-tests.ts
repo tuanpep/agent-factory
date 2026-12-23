@@ -10,12 +10,19 @@ export type CaseDraft = {
   task: string;
   /** JSON text of the assertions array. */
   assertionsText: string;
+  /** JSON text of the scripted replies, the dataset and the approval script; empty leaves them out. */
+  scriptText: string;
+  datasetText: string;
+  approvalsText: string;
 };
 
 export type CaseDraftIssues = {
   name?: string;
   task?: string;
   assertions?: string;
+  script?: string;
+  dataset?: string;
+  approvals?: string;
 };
 
 export function emptyCaseDraft(): CaseDraft {
@@ -23,6 +30,10 @@ export function emptyCaseDraft(): CaseDraft {
     name: "",
     task: "",
     assertionsText: JSON.stringify([{ type: "finished_ok" }], null, 2),
+    scriptText: "",
+    // A new case states what answers its calls, so a call nothing answers fails it.
+    datasetText: JSON.stringify({ fixtures: [], guardrails: [] }, null, 2),
+    approvalsText: "",
   };
 }
 
@@ -31,7 +42,14 @@ export function draftFromCase(entry: AgentTest.Case): CaseDraft {
     name: entry.name,
     task: entry.task,
     assertionsText: JSON.stringify(entry.assertions, null, 2),
+    scriptText: jsonText(entry.script),
+    datasetText: jsonText(entry.dataset),
+    approvalsText: jsonText(entry.approvals),
   };
+}
+
+function jsonText(value: unknown): string {
+  return value === undefined ? "" : JSON.stringify(value, null, 2);
 }
 
 /** Validate draft fields with the contract schema; returns issues or a CaseInput. */
@@ -41,35 +59,54 @@ export function toCaseInput(
     nameRequired: string;
     taskRequired: string;
     assertionsInvalid: string;
+    scriptInvalid: string;
+    datasetInvalid: string;
+    approvalsInvalid: string;
   },
 ): { input: AgentTest.CaseInput } | { issues: CaseDraftIssues } {
-  let assertions: unknown;
-  try {
-    assertions = JSON.parse(draft.assertionsText);
-  } catch {
-    return { issues: { assertions: messages.assertionsInvalid } };
+  const invalid = {
+    name: messages.nameRequired,
+    task: messages.taskRequired,
+    assertions: messages.assertionsInvalid,
+    script: messages.scriptInvalid,
+    dataset: messages.datasetInvalid,
+    approvals: messages.approvalsInvalid,
+  };
+  const texts = {
+    assertions: draft.assertionsText,
+    script: draft.scriptText,
+    dataset: draft.datasetText,
+    approvals: draft.approvalsText,
+  };
+  const issues: CaseDraftIssues = {};
+  const values: Record<string, unknown> = {};
+  for (const [key, text] of Object.entries(texts) as [
+    keyof typeof texts,
+    string,
+  ][]) {
+    if (key !== "assertions" && !text.trim()) continue;
+    try {
+      values[key] = JSON.parse(text);
+    } catch {
+      issues[key] = invalid[key];
+    }
   }
+  if (Object.keys(issues).length) return { issues };
   const parsed = AgentTest.CaseInput.safeParse({
     name: draft.name,
     task: draft.task,
-    assertions,
+    ...values,
   });
-  if (!parsed.success) {
-    const issues: CaseDraftIssues = {};
-    for (const issue of parsed.error.issues) {
-      const key = issue.path[0];
-      if (key === "name" && !issues.name) issues.name = messages.nameRequired;
-      if (key === "task" && !issues.task) issues.task = messages.taskRequired;
-      if (key === "assertions" && !issues.assertions) {
-        issues.assertions = messages.assertionsInvalid;
-      }
-    }
-    if (!issues.name && !issues.task && !issues.assertions) {
-      issues.assertions = messages.assertionsInvalid;
-    }
-    return { issues };
+  if (parsed.success) return { input: parsed.data };
+  for (const issue of parsed.error.issues) {
+    const key = issue.path[0] as keyof typeof invalid;
+    if (key in invalid) issues[key] = invalid[key];
   }
-  return { input: parsed.data };
+  return {
+    issues: Object.keys(issues).length
+      ? issues
+      : { assertions: invalid.assertions },
+  };
 }
 
 /** Human label for one assertion type in results. */
@@ -89,6 +126,46 @@ export function assertionSummary(assertion: AgentTest.Assertion): string {
         : "permission asked";
     case "finished_ok":
       return "finished ok";
+    case "output_field":
+      return assertion.equals === undefined
+        ? `result has “${assertion.path}”`
+        : `result “${assertion.path}” equals ${JSON.stringify(assertion.equals)}`;
+    case "citation":
+      return assertion.document
+        ? `cites “${assertion.document}”`
+        : "cites a source";
+    case "file_created":
+      return `saves “${assertion.filename}”`;
+    case "warning":
+      return assertion.text ? `warns “${assertion.text}”` : "has a warning";
+    case "no_warnings":
+      return "has no warnings";
+    case "refused":
+      return "model refuses";
+    case "guard_finding":
+      return ["guardrail finding", assertion.guardrail, assertion.action]
+        .filter(Boolean)
+        .join(" ");
+    case "operation_selected":
+      return `selects “${assertion.tool}”`;
+    case "approval":
+      return `approval of “${assertion.tool}” ${assertion.decision.replace("_", " ")}`;
+    case "effect_confirmed":
+      return `“${assertion.tool}” confirmed ${assertion.count ?? "at least once"}`;
+    case "child_outcome":
+      return `“${assertion.agent}” ends ${assertion.status}`;
+    case "latency":
+      return `takes at most ${assertion.maxMs} ms`;
+    case "spend":
+      return [
+        "spends at most",
+        assertion.maxCost === undefined ? "" : `$${assertion.maxCost}`,
+        assertion.maxTokens === undefined
+          ? ""
+          : `${assertion.maxTokens} tokens`,
+      ]
+        .filter(Boolean)
+        .join(" ");
     case "judge":
       return `judge scores at least ${assertion.threshold}: “${assertion.rubric}”`;
   }

@@ -267,3 +267,43 @@ describe("AgentTest IDs, cases, runs and routes", () => {
     )
   })
 })
+
+describe("isolated test cases", () => {
+  const stored = {
+    id: Id.create("agentTest"),
+    agentID: Id.create("agent"),
+    name: "old",
+    task: "do it",
+    assertions: [{ type: "tool_called", tool: "orders_get_order" }],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  }
+
+  test("a case stored before datasets parses without one, at its first revision", () => {
+    const parsed = AgentTest.Case.parse(stored)
+    expect(parsed).toMatchObject({ ...stored, revision: 1, datasetRevision: 1 })
+    expect([parsed.script, parsed.dataset, parsed.approvals]).toEqual([undefined, undefined, undefined])
+  })
+
+  test("a run stored before results named expected and actual still parses", () => {
+    const run = AgentTest.Run.parse({
+      id: Id.create("agentTestRun"),
+      caseID: stored.id,
+      candidate: { agent: { draft: true } },
+      model: "scripted",
+      status: "failed",
+      results: [{ index: 0, passed: false, message: "Tool 'x' was not called" }],
+      createdAt: stored.createdAt,
+    })
+    expect(run.fixtureRevision).toBeUndefined()
+  })
+
+  test("fixtures default to a successful empty answer and unknown fields are refused", () => {
+    expect(AgentTest.Dataset.parse({ fixtures: [{ tool: "a" }] })).toEqual({
+      fixtures: [{ tool: "a", outcome: "success", output: "" }],
+      guardrails: [],
+    })
+    expect(AgentTest.Fixture.safeParse({ tool: "a", url: "https://example.com" }).success).toBe(false)
+    expect(AgentTest.ApprovalStep.safeParse({ tool: "a", reply: "always" }).success).toBe(false)
+  })
+})

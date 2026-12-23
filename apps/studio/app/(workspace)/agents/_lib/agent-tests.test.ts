@@ -20,6 +20,9 @@ const messages = {
   nameRequired: "Enter a name.",
   taskRequired: "Enter a task.",
   assertionsInvalid: "Enter a JSON array of valid assertions.",
+  scriptInvalid: "Bad script.",
+  datasetInvalid: "Bad dataset.",
+  approvalsInvalid: "Bad approvals.",
 };
 
 function json(data: unknown, status = 200): Response {
@@ -41,6 +44,8 @@ it("builds empty and case drafts and validates CaseInput", () => {
     name: "refund",
     task: "Refund 42",
     assertions: [{ type: "finished_ok" }],
+    revision: 1,
+    datasetRevision: 1,
     createdAt: STAMP,
     updatedAt: STAMP,
   });
@@ -61,6 +66,44 @@ it("builds empty and case drafts and validates CaseInput", () => {
   expect(
     toCaseInput({ ...draft, assertionsText: "[]" }, messages),
   ).toMatchObject({ issues: { assertions: messages.assertionsInvalid } });
+});
+
+it("keeps the script, dataset and approvals of a case, and starts a new one with an empty dataset", () => {
+  const draft = {
+    ...emptyCaseDraft(),
+    name: "ticket",
+    task: "Open a ticket",
+  };
+  // A new case is strict from the start: a call nothing answers fails it.
+  expect(toCaseInput(draft, messages)).toMatchObject({
+    input: { dataset: { fixtures: [], guardrails: [] } },
+  });
+  const filled = {
+    ...draft,
+    scriptText: '[{"calls":[{"name":"create","arguments":{"amount":1}}]}]',
+    datasetText: '{"fixtures":[{"tool":"create","outcome":"timeout"}]}',
+    approvalsText: '[{"tool":"create","reply":"reject"}]',
+  };
+  expect(toCaseInput(filled, messages)).toMatchObject({
+    input: {
+      script: [{ calls: [{ name: "create", arguments: { amount: 1 } }] }],
+      dataset: { fixtures: [{ tool: "create", outcome: "timeout" }] },
+      approvals: [{ tool: "create", reply: "reject" }],
+    },
+  });
+  expect(
+    toCaseInput(
+      { ...filled, datasetText: '{"fixtures":[{}]}', approvalsText: "{" },
+      messages,
+    ),
+  ).toMatchObject({ issues: { approvals: messages.approvalsInvalid } });
+  expect(
+    toCaseInput({ ...filled, datasetText: '{"fixtures":[{}]}' }, messages),
+  ).toEqual({ issues: { dataset: messages.datasetInvalid } });
+  // A case saved before datasets stays without one when edited.
+  expect(
+    toCaseInput({ ...draft, datasetText: "" }, messages),
+  ).not.toHaveProperty("input.dataset");
 });
 
 it("summarises assertions and builds candidates", () => {
@@ -85,6 +128,8 @@ it("lists, creates and runs agent test cases through the API routes", async () =
     name: "refund",
     task: "Refund 42",
     assertions: [{ type: "finished_ok" }],
+    revision: 1,
+    datasetRevision: 1,
     createdAt: STAMP,
     updatedAt: STAMP,
   };
