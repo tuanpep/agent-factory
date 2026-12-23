@@ -1257,7 +1257,10 @@
       "taskPlaceholder": "Ask the draft agent something",
       "run": "Test",
       "failed": "Could not run the draft",
-      "retry": "Try again"
+      "retry": "Try again",
+      "changedTitle": "The draft changed",
+      "changedHint": "It was saved again since you opened it, so nothing ran. Reload the draft, then test it.",
+      "reload": "Reload draft"
     },
     "manifest": {
       "open": "Import manifest",

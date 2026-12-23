@@ -66,7 +66,7 @@ interface Session {
 /** Who is calling, resolved once per HTTP request by the auth middleware. */
 interface Caller {
   actor: Auth.Actor
-  agentKey?: { agentID: string }
+  agentKey?: { id: string; agentID: string }
   owner: string
 }
 
@@ -239,13 +239,17 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
       const spec = runnable(app, caller).find(
         (candidate) => McpEndpoint.toolName(candidate.name) === request.params.name,
       )
-      if (!spec) return toolError(`Unknown tool '${request.params.name}'. Call tools/list for the available tools.`)
+      if (!spec)
+        return toolError(
+          (await unpublished(app, caller, request.params.name)) ??
+            `Unknown tool '${request.params.name}'. Call tools/list for the available tools.`,
+        )
       const input = McpEndpoint.CallInput.safeParse(request.params.arguments ?? {})
       if (!input.success)
         return toolError(
           input.error.issues.map((issue) => `${issue.path.join(".") || "arguments"}: ${issue.message}`).join("; "),
         )
-      const started = await startRun(app, spec, input.data, caller.actor, state)
+      const started = await startRun(app, spec, input.data, caller, state)
       if ("error" in started) return toolError(started.error)
       const runID = started.runID
       const timeoutMs = app.settings.current().permissionTimeoutSeconds * 1000
@@ -316,18 +320,26 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
   }
 }
 
-/** The agents this caller may run as tools: runnable, not subagent-only, described, and allowed by its key. */
+/**
+ * The agents this caller may run as tools, each described by the spec that would run: runnable, not subagent-only,
+ * described, and allowed by its key. An agent key never sees an unpublished agent.
+ */
 function runnable(app: Builder.Info, caller: Caller): AgentSpec.Info[] {
-  return app.agents
-    .list()
-    .filter(
-      (entry) =>
-        entry.errors.length === 0 &&
-        entry.spec.mode !== "subagent" &&
-        entry.spec.description.trim() !== "" &&
-        Access.canRunAgent(entry.spec.id, caller.agentKey),
-    )
-    .map((entry) => entry.spec)
+  return app.agents.list().flatMap((entry) => {
+    if (!Access.canRunAgent(entry.spec.id, caller.agentKey)) return []
+    const spec = app.agents.runnable(entry.spec.id, caller.agentKey ? undefined : caller.actor)
+    return spec && spec.mode !== "subagent" && spec.description.trim() !== "" ? [spec] : []
+  })
+}
+
+/** Why a tool that is not listed cannot be called, when that is because its agent has nothing published. */
+async function unpublished(app: Builder.Info, caller: Caller, name: string): Promise<string | undefined> {
+  const entry = app.agents.list().find((candidate) => McpEndpoint.toolName(candidate.spec.name) === name)
+  if (!entry || !Access.canRunAgent(entry.spec.id, caller.agentKey)) return undefined
+  return app.admitRun({ transport: "mcp", ...caller }, { task: name, agentID: entry.spec.id }).then(
+    () => undefined,
+    (cause: unknown) => (cause instanceof Access.NotPublishedError ? cause.message : undefined),
+  )
 }
 
 function tool(spec: AgentSpec.Info): McpEndpoint.Tool {
@@ -363,40 +375,38 @@ async function startRun(
   app: Builder.Info,
   spec: AgentSpec.Info,
   input: McpEndpoint.CallInput,
-  actor: Auth.Actor,
+  caller: Caller,
   state: SessionState,
 ): Promise<{ runID: string } | { error: string }> {
-  const start = async (sessionID: string | undefined) => {
-    const run = await app.engine.start({
-      task: labelled(input.task),
-      agentID: spec.id,
-      userID: actor.id,
-      origin: { kind: "mcp" },
-      ...(sessionID === undefined ? {} : { sessionID }),
-    })
-    return run.id
-  }
+  const admit = (sessionID: string | undefined) =>
+    app.admitRun(
+      { transport: "mcp", ...caller },
+      { task: labelled(input.task), agentID: spec.id, ...(sessionID === undefined ? {} : { sessionID }) },
+    )
+  const start = async (sessionID: string | undefined) => (await app.engine.start((await admit(sessionID)).start)).id
+  const refused = (cause: unknown) => ({ error: cause instanceof Error ? cause.message : "The run could not start." })
   let sessionID: string | undefined
   if (state.followUp) {
     try {
-      sessionID = await sessionFor(app, spec, actor, state)
+      // A refused first call must not leave an empty session behind.
+      if (!state.xoneSessionID) await admit(undefined)
+      sessionID = await sessionFor(app, spec, caller.actor, state)
     } catch (cause) {
-      return { error: cause instanceof Error ? cause.message : "The run could not start." }
+      return refused(cause)
     }
   }
   try {
     return { runID: await start(sessionID) }
   } catch (cause) {
     // The mapped Xone session may have been deleted: start a fresh one for the same MCP session.
-    if (sessionID !== undefined && cause instanceof Engine.UnknownError) {
-      state.xoneSessionID = undefined
-      try {
-        return { runID: await start(await sessionFor(app, spec, actor, state)) }
-      } catch (retry: unknown) {
-        return { error: retry instanceof Error ? retry.message : "The run could not start." }
-      }
+    const gone = cause instanceof Access.SessionNotFoundError || cause instanceof Engine.UnknownError
+    if (sessionID === undefined || !gone) return refused(cause)
+    state.xoneSessionID = undefined
+    try {
+      return { runID: await start(await sessionFor(app, spec, caller.actor, state)) }
+    } catch (retry) {
+      return refused(retry)
     }
-    return { error: cause instanceof Error ? cause.message : "The run could not start." }
   }
 }
 
