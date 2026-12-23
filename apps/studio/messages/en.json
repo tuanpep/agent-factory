@@ -74,7 +74,8 @@
       "sessions": "Sessions",
       "tokens": "Access tokens",
       "security": "Security",
-      "connections": "Connections"
+      "connections": "Connections",
+      "knowledge": "Knowledge"
     },
     "groups": {
       "overview": "Overview",
@@ -3280,5 +3281,28 @@
     "retry": "Try again",
     "run": "Run",
     "waitsInServer": "This wait lives in the running server. A server restart ends it, and you then run again."
+  },
+  "Knowledge": {
+    "title": "Knowledge",
+    "description": "Check which passages a run of yours would find.",
+    "bases": "Knowledge bases",
+    "allBases": "All you can read",
+    "query": "Question",
+    "preview": "Preview search",
+    "noBases": "No knowledge bases yet",
+    "unavailable": "Not searched, your runs cannot read: {names}",
+    "unnamed": "an unavailable base",
+    "noResults": "No matching passages.",
+    "index": "Index status",
+    "passages": "Passages",
+    "document": "Document",
+    "revision": "Revision",
+    "vectors": "Vector search",
+    "hybrid": "Keyword and vector search · {model}",
+    "keyword": "Keyword search only",
+    "indexed": "Indexed",
+    "pending": "Needs reindex",
+    "off": "Off",
+    "empty": "No documents."
   }
 }

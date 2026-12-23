@@ -280,6 +280,23 @@ export function create(options: Options = {}) {
           await send(Api.routes.knowledge.search, { query: definedNumbers(query) }),
           Api.routes.knowledge.search.response,
         ),
+      /** What a run of the signed-in user would retrieve from these bases; all readable ones when omitted. */
+      preview: async (query: { q: string; knowledgeBaseIDs?: readonly string[]; limit?: number }) =>
+        read(
+          await send(Api.routes.knowledge.preview, {
+            query: definedNumbers({
+              q: query.q,
+              knowledgeBaseIDs: query.knowledgeBaseIDs?.join(","),
+              limit: query.limit,
+            }),
+          }),
+          Api.routes.knowledge.preview.response,
+        ),
+      index: async (knowledgeBaseID: string) =>
+        read(
+          await send(Api.routes.knowledge.index, { params: { knowledgeBaseID } }),
+          Api.routes.knowledge.index.response,
+        ),
       /** Embeds chunks missing vectors for the configured embedding model; owner or admin only. */
       reindex: async (knowledgeBaseID: string) =>
         read(

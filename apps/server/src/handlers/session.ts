@@ -7,6 +7,7 @@ import { Api } from "@xone/contracts/api"
 import { Artifact } from "@xone/contracts/artifact"
 import type { Auth } from "@xone/contracts/auth"
 import type { Builder } from "@xone/builder/builder"
+import { Evidence } from "@xone/builder/evidence"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
@@ -15,7 +16,11 @@ import { Http } from "../http"
 export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   const engine = app.engine
   const visibleRuns = async (sessionID: string, actor: Auth.Actor) =>
-    (await engine.sessionRuns(sessionID)).filter((run) => Access.canManage(run.userID ?? null, actor))
+    Promise.all(
+      (await engine.sessionRuns(sessionID))
+        .filter((run) => Access.canManage(run.userID ?? null, actor))
+        .map((run) => Evidence.run(run, (citations) => app.knowledge.resolveCitations(citations, actor))),
+    )
   return new Hono()
     .get(Api.routes.session.list.path, async (c) => {
       const query = Http.query(c.req.raw, Api.routes.session.list.query)

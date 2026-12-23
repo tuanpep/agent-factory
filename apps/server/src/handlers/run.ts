@@ -3,6 +3,7 @@ import { Api } from "@xone/contracts/api"
 import { Access } from "@xone/builder/access"
 import { Artifacts } from "@xone/builder/artifacts"
 import type { Builder } from "@xone/builder/builder"
+import { Evidence } from "@xone/builder/evidence"
 import type { Run as RunContract } from "@xone/contracts/run"
 import { Hono } from "hono"
 
@@ -17,6 +18,9 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
     run.origin?.kind === "agent_key" && run.origin.keyID === key.id
   const visible = (run: { userID?: string }, actor: ReturnType<typeof Middleware.actorOf>) =>
     Access.canManage(run.userID ?? null, actor)
+  /** Citations are checked against the viewer's access on every read, not once when the run recorded them. */
+  const served = <T extends RunContract.Info>(runs: T[], actor: ReturnType<typeof Middleware.actorOf>) =>
+    Promise.all(runs.map((run) => Evidence.run(run, (citations) => app.knowledge.resolveCitations(citations, actor))))
   const readable = (
     run: { userID?: string; origin?: RunContract.Origin },
     actor: ReturnType<typeof Middleware.actorOf>,
@@ -29,10 +33,20 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         const key = Middleware.agentKeyOf(c)
         if (key) {
           const runs = await engine.store.listByUser(actor.id)
-          return Http.json(runs.filter((run) => keyRun(run, key)))
+          return Http.json(
+            await served(
+              runs.filter((run) => keyRun(run, key)),
+              actor,
+            ),
+          )
         }
         const runs = Access.isAdmin(actor) ? await engine.store.list() : await engine.store.listByUser(actor.id)
-        return Http.json(runs.filter((run) => visible(run, actor)))
+        return Http.json(
+          await served(
+            runs.filter((run) => visible(run, actor)),
+            actor,
+          ),
+        )
       })
       /** Starts a run that lives on the server, and answers at once. */
       .post(Api.routes.run.create.path, async (c) => {
@@ -55,7 +69,7 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
       .get(Api.routes.run.get.path, async (c) => {
         const info = await engine.store.get(c.req.param("runID"))
         return info && readable(info, Middleware.actorOf(c), Middleware.agentKeyOf(c))
-          ? Http.json(info)
+          ? Http.json((await served([info], Middleware.actorOf(c)))[0])
           : Http.error("not_found", "No run with that ID")
       })
       .get(Api.routes.run.artifacts.path, async (c) => {
@@ -94,7 +108,8 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         const after = parseAfter(c.req.query("after") ?? c.req.header("Last-Event-ID"))
         if (after === undefined)
           return Http.error("bad_request", "after and Last-Event-ID must be a non-negative integer")
-        return EventFeed.response(c.req.raw, (send, disconnected) => follow(runID, after, send, disconnected))
+        const actor = Middleware.actorOf(c)
+        return EventFeed.response(c.req.raw, (send, disconnected) => follow(runID, actor, after, send, disconnected))
       })
       /** Only the user who started the run, or an admin, may cancel it. Others are told it does not exist. */
       .post(Api.routes.run.cancel.path, async (c) => {
@@ -123,19 +138,28 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
 
   async function follow(
     runID: string,
+    actor: ReturnType<typeof Middleware.actorOf>,
     after: number,
     send: (data: unknown, id?: number) => void,
     disconnected: AbortSignal,
   ) {
     const ended = Promise.withResolvers<void>()
     disconnected.addEventListener("abort", () => ended.resolve(), { once: true })
+    // Checking access is asynchronous: events are chained so they leave in the order they arrived.
+    let sending = Promise.resolve()
     const unsubscribe = await engine.subscribe(runID, after, (event) => {
-      // Live-only events have no seq, so they get no `id:` line and cannot be resumed from.
-      send(event, "seq" in event ? event.seq : undefined)
-      if (event.type === "run.finished") ended.resolve()
+      sending = sending
+        .then(async () => {
+          const shown = await Evidence.event(event, (citations) => app.knowledge.resolveCitations(citations, actor))
+          // Live-only events have no seq, so they get no `id:` line and cannot be resumed from.
+          send(shown, "seq" in shown ? shown.seq : undefined)
+          if (shown.type === "run.finished") ended.resolve()
+        })
+        // Nothing is sent unchecked: the stream ends and the client resumes from the last event it got.
+        .catch(() => ended.resolve())
     })
     // A finished run replayed from after its end has nothing more to send, and a client may have left meanwhile.
-    if (!engine.isActive(runID) || disconnected.aborted) ended.resolve()
+    if (!engine.isActive(runID) || disconnected.aborted) void sending.then(() => ended.resolve())
     await ended.promise
     unsubscribe()
   }

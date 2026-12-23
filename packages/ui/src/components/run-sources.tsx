@@ -12,6 +12,7 @@ import {
 import {
   IconChevronRight,
   IconDownload,
+  IconFileOff,
   IconFileText,
 } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
@@ -24,6 +25,8 @@ export type RunSource = {
   documentName: string;
   chunkIndex: number;
   text: string;
+  /** The evidence may not be shown, or is gone: names and text are empty. */
+  unavailable?: boolean;
 };
 
 /** Source passages recorded by the run's knowledge tools. The app owns the download call. */
@@ -41,13 +44,30 @@ export function RunSources<T extends RunSource>({
       <Text size="xs" fw={600} c="dimmed">
         {t("sources")}
       </Text>
-      {citations.map((citation) => (
-        <SourceCard
-          key={`${citation.knowledgeBaseID}:${citation.documentID}:${citation.chunkIndex}`}
-          citation={citation}
-          onDownload={() => onDownload(citation)}
-        />
-      ))}
+      {citations.map((citation) => {
+        const key = `${citation.knowledgeBaseID}:${citation.documentID}:${citation.chunkIndex}`;
+        return citation.unavailable ? (
+          <Paper key={key} withBorder radius="md" p="xs">
+            <Group gap="xs" wrap="nowrap">
+              <IconFileOff
+                size={18}
+                aria-hidden
+                color="var(--mantine-color-dimmed)"
+                style={{ flex: "none" }}
+              />
+              <Text size="sm" c="dimmed">
+                {t("sourceUnavailable")}
+              </Text>
+            </Group>
+          </Paper>
+        ) : (
+          <SourceCard
+            key={key}
+            citation={citation}
+            onDownload={() => onDownload(citation)}
+          />
+        );
+      })}
     </Stack>
   );
 }

@@ -49,6 +49,8 @@ export const Document = z.object({
   chars: z.number().int().nonnegative(),
   chunks: z.number().int().nonnegative(),
   uploadedAt: z.string(),
+  /** SHA-256 of the uploaded bytes. Absent on documents stored before revisions were recorded. */
+  revision: z.string().optional(),
 })
 export type Document = z.infer<typeof Document>
 
@@ -75,6 +77,8 @@ export const Hit = z.object({
   chunkIndex: z.number().int().nonnegative(),
   score: z.number().nonnegative(),
   text: z.string(),
+  /** Revision of the document the passage came from. */
+  revision: z.string().optional(),
 })
 export type Hit = z.infer<typeof Hit>
 
@@ -90,8 +94,67 @@ export const Citation = z.object({
   chunkIndex: z.number().int().nonnegative(),
   /** The cited passage text, so a reader can check the answer against the source. */
   text: z.string(),
+  /** Document revision, passage reference and source URI. Absent on citations stored before they were recorded. */
+  revision: z.string().optional(),
+  passage: z.string().optional(),
+  source: z.string().optional(),
+  /**
+   * Set when served to someone who may not read the passage now, or when it no longer exists. Names and text are then
+   * empty: the marker says a source was cited without showing what it said.
+   */
+  unavailable: z.literal(true).optional(),
 })
 export type Citation = z.infer<typeof Citation>
+
+/** Search as a run of an agent holding these bases would, for the signed-in user. Bases are comma-separated IDs. */
+export const PreviewQuery = z.object({
+  q: z.string().trim().min(1).max(500),
+  knowledgeBaseIDs: z
+    .string()
+    .transform((value) => value.split(",").filter(Boolean))
+    .pipe(z.array(Id.KnowledgeBase).max(50))
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(20).optional(),
+})
+export type PreviewQuery = z.infer<typeof PreviewQuery>
+
+/**
+ * `hits` is what the run would retrieve. A base that was asked for but that the caller's runs cannot read is
+ * `unavailable`, which is not the same as a `searched` base with no matching passage.
+ */
+export const Preview = z.object({
+  hits: z.array(Hit),
+  sources: z.array(
+    z.object({
+      knowledgeBaseID: Id.KnowledgeBase,
+      /** Present only when the caller may see the base. */
+      name: z.string().optional(),
+      status: z.enum(["searched", "unavailable"]),
+    }),
+  ),
+})
+export type Preview = z.infer<typeof Preview>
+
+/** What search can rank in one base right now. */
+export const IndexStatus = z.object({
+  knowledgeBaseID: Id.KnowledgeBase,
+  mode: SearchMode,
+  /** The configured embedding model; absent when search is keyword only. */
+  model: z.string().optional(),
+  chunks: z.number().int().nonnegative(),
+  documents: z.array(
+    z.object({
+      documentID: Id.KnowledgeDocument,
+      name: z.string(),
+      revision: z.string().optional(),
+      chunks: z.number().int().nonnegative(),
+      uploadedAt: z.string(),
+      /** `pending` documents have no vectors for the configured model: only keywords find them until a reindex. */
+      embedding: z.enum(["indexed", "pending", "off"]),
+    }),
+  ),
+})
+export type IndexStatus = z.infer<typeof IndexStatus>
 
 /** Promotes one ready run artifact into a knowledge base as a new document. */
 export const PromoteInput = z.object({

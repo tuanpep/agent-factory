@@ -206,6 +206,7 @@
         "lookup": "Dịch vụ báo hành động chưa xảy ra.",
         "person": "Đã có người xác nhận hành động chưa xảy ra."
       }
-    }
+    },
+    "sourceUnavailable": "Nguồn không khả dụng. Tài liệu đã bị xóa hoặc bạn không còn quyền mở."
   }
 }

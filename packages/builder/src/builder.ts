@@ -760,6 +760,15 @@ export interface Info extends Host.Info {
     removeDocument(id: string, documentID: string, actor: Auth.Actor): Promise<boolean>
     /** Hybrid or keyword search over the readable bases, optionally one base. */
     search(query: Knowledge.SearchQuery, actor?: Auth.Actor): Promise<Knowledge.Hit[]>
+    /** What a run of this actor would retrieve from these bases. */
+    preview(query: Knowledge.PreviewQuery, actor: Auth.Actor): Promise<Knowledge.Preview>
+    /** What can be ranked in a base the actor can read. */
+    index(id: string, actor: Auth.Actor): Promise<Knowledge.IndexStatus | undefined>
+    /**
+     * Stored citations as this actor may see them now: evidence they can no longer read, or that is gone, comes back
+     * as an `unavailable` marker.
+     */
+    resolveCitations(citations: readonly Knowledge.Citation[], actor: Auth.Actor): Promise<Knowledge.Citation[]>
     /** Embeds chunks missing vectors for the configured embedding model; owner or admin only. */
     reindex(
       id: string,
@@ -1081,10 +1090,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const knowledgeStore = options.knowledgeStore ?? KnowledgeStore.memory()
   const knowledgeRecords = new Map<string, Knowledge.Info>()
   for (const base of await knowledgeStore.listBases()) knowledgeRecords.set(base.id, base)
-  const readableKnowledge = (base: Knowledge.Info, userID: string | undefined) =>
-    base.visibility === "org" || (userID !== undefined && base.ownerID === userID)
-  const knowledgeCanRead = (base: Knowledge.Info, actor?: Auth.Actor) =>
-    !actor || Access.canManage(base.ownerID, actor) || base.visibility === "org"
+  const readableKnowledge = Access.canRetrieveKnowledge
+  const knowledgeCanRead = (base: Knowledge.Info, actor?: Auth.Actor) => !actor || Access.canReadKnowledge(base, actor)
   const requireKnowledgeManage = (base: Knowledge.Info, actor: Auth.Actor) => {
     if (!Access.canManage(base.ownerID, actor))
       throw new Access.ForbiddenError("Only the knowledge base owner or an admin may change it")
@@ -1124,6 +1131,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       chars: extracted.length,
       chunks: chunks.length,
       uploadedAt: new Date().toISOString(),
+      revision: KnowledgeIndex.revision(input.bytes),
     }
     await KnowledgeFiles.put(options.files, document, input.bytes, extracted)
     try {
@@ -2138,6 +2146,57 @@ export async function create(config: Config.Resolved, options: Options): Promise
           .map((base) => base.id)
         if (!allowed.length) return []
         return searchKnowledge(allowed, query.q, query.limit ?? 5, query.mode)
+      },
+      preview: async (query, actor) => {
+        const requested =
+          query.knowledgeBaseIDs ??
+          (await knowledgeStore.listBases()).filter((base) => knowledgeCanRead(base, actor)).map((base) => base.id)
+        // The same two calls the knowledge tool makes for a run of this user, so preview and execution cannot differ.
+        const available = await knowledgeToolStore.list({ baseIDs: requested, userID: actor.id })
+        const searched = new Set(available.map((base) => base.id))
+        const hits = searched.size
+          ? await knowledgeToolStore.search({
+              baseIDs: [...searched],
+              userID: actor.id,
+              query: query.q,
+              limit: query.limit ?? 5,
+            })
+          : []
+        return {
+          hits,
+          sources: requested.map((id) => {
+            const base = knowledgeRecords.get(id)
+            return {
+              knowledgeBaseID: id as Knowledge.Info["id"],
+              ...(base && knowledgeCanRead(base, actor) ? { name: base.name } : {}),
+              status: searched.has(id) ? ("searched" as const) : ("unavailable" as const),
+            }
+          }),
+        }
+      },
+      index: async (id, actor) => {
+        const base = await knowledgeStore.getBase(id)
+        if (!base || !knowledgeCanRead(base, actor)) return undefined
+        const embedder = configuredEmbedder()
+        const pending = embedder ? await knowledgeStore.pendingEmbeddings(embedder.id, id) : []
+        return KnowledgeIndex.status(
+          base.id,
+          await knowledgeStore.listDocuments(id),
+          embedder && { model: embedder.id, pending: new Set(pending.map((document) => document.id)) },
+        )
+      },
+      resolveCitations: async (citations, actor) => {
+        // Read from the store, not the compile cache, and once per ID: a run often cites one document many times.
+        const bases = once((id) => knowledgeStore.getBase(id))
+        const documents = once((id) => knowledgeStore.getDocument(id))
+        return Promise.all(
+          citations.map(async (citation) => {
+            const { knowledgeBaseID, documentID } = citation
+            const base = await bases(knowledgeBaseID)
+            if (!base || !knowledgeCanRead(base, actor)) return KnowledgeIndex.unavailable(citation)
+            return KnowledgeIndex.holds(citation, await documents(documentID)) ? citation : KnowledgeIndex.unavailable(citation)
+          }),
+        )
       },
       reindex: (id, actor) =>
         serialize(async () => {
@@ -11947,6 +12006,16 @@ function isActor(value: unknown): value is Auth.Actor {
 
 function conflictFields(message: string): FieldError[] {
   return [{ path: ["revision"], message }]
+}
+
+/** Calls `load` once per key. */
+function once<T>(load: (key: string) => Promise<T>): (key: string) => Promise<T> {
+  const loaded = new Map<string, Promise<T>>()
+  return (key) => {
+    const found = loaded.get(key) ?? load(key)
+    loaded.set(key, found)
+    return found
+  }
 }
 
 function zodErrors(issues: readonly { path: PropertyKey[]; message: string }[]) {

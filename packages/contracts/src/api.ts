@@ -329,6 +329,15 @@ export const routes = {
       path: "/api/knowledge/:knowledgeBaseID/reindex",
       response: Knowledge.ReindexResult,
     },
+    /** Search exactly as a run of the caller would. Declared before `get` because the paths overlap. */
+    preview: {
+      method: "GET",
+      path: "/api/knowledge/preview",
+      query: Knowledge.PreviewQuery,
+      response: Knowledge.Preview,
+    },
+    /** What search can currently rank in a base the caller can read. */
+    index: { method: "GET", path: "/api/knowledge/:knowledgeBaseID/index", response: Knowledge.IndexStatus },
     get: { method: "GET", path: "/api/knowledge/:knowledgeBaseID", response: Knowledge.Info },
     update: {
       method: "PUT",

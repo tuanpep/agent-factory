@@ -101,6 +101,24 @@ describe("knowledge store contract", () => {
 
   for (const [name, skip, open] of adapters) {
     describe.skipIf(skip)(`knowledge store: ${name}`, () => {
+      test("keeps a document's revision with its passages, and reads documents stored without one", async () => {
+        const { store, dispose } = await open()
+        try {
+          const travel = await store.createBase(base("Travel", OWNER, "org"))
+          const legacy = documentInfo(travel.id, "legacy.txt", ["Old travel rule."])
+          const current = { ...documentInfo(travel.id, "current.txt", ["New travel rule."]), revision: "a".repeat(64) }
+          await store.addDocument(legacy, ["Old travel rule."])
+          await store.addDocument(current, ["New travel rule."])
+          expect(await store.getDocument(legacy.id)).toEqual(legacy)
+          expect(await store.getDocument(current.id)).toEqual(current)
+          const hits = await store.search({ baseIDs: [travel.id], query: "travel rule", limit: 5 })
+          expect(hits.find((hit) => hit.documentID === current.id)?.revision).toBe(current.revision)
+          expect(hits.find((hit) => hit.documentID === legacy.id)).not.toHaveProperty("revision")
+        } finally {
+          await dispose()
+        }
+      })
+
       test("stores bases and documents, searches ranked chunks, and cascades removals", async () => {
         const { store, dispose } = await open()
         try {
