@@ -347,7 +347,7 @@ operation's `risk` is always a major bump, so no version range ever crosses a ri
   moves credentials and egress to a third party and does not cover internal APIs. It can still be added as an MCP
   source once phase 6 lands.
 - **Generate one tool per OpenAPI operation automatically.** Large tool lists hurt model accuracy; curation with an
-  overlay keeps the benefit of the spec without that cost (same reasoning as `studio-tools.md`).
+  overlay keeps the benefit of the spec without that cost.
 
 ## 10. Open questions
 

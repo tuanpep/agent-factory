@@ -1,8 +1,7 @@
 # Design: Studio form UX (easy to use, less error-prone)
 
 Status: proposed (2026-12-17). Field and interaction reference within the approved [Studio design language](studio-design-language.md).
-The [console rebuild](studio-console.md) provides historical context. This design does not change server contracts,
-permissions or review rules.
+This design does not change server contracts, permissions or review rules.
 
 ## Problem
 

@@ -1,8 +1,7 @@
 # Design: Xone Studio design language (configuration console)
 
 Status: approved (2026-12-19). Source of truth for the Studio UI language and template pass. Complements
-[Studio forms UX](studio-forms-ux.md) (field behaviour). The [console rebuild](studio-console.md) is historical
-context for information architecture, routes and delivery, not a competing design specification.
+[Studio forms UX](studio-forms-ux.md) (field behaviour).
 No server or contract change.
 
 ## Product shape

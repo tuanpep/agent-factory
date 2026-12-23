@@ -58,8 +58,7 @@ The working tree already removed code-defined tool packs (`packages/packs`, `typ
 route). This decision also removes the orphaned weather card those packs produced (`contracts/weather.ts`, the
 `openui-weather` Chat component, its run-answer dispatch and e2e spec, and its Chat messages): no remaining tool can
 return a `Weather` presentation, while the generic `Presentation` envelope and the `/openui-preview` demo stay for a
-future trusted tool. Live proposal text that still named native packs was updated in `studio-tools.md`,
-`phase5-custom-code-decision.md`, `studio-forms-ux.md` and the flight-booking use case.
+future trusted tool.
 Superseded design records that still described packs (`agent-builder.md`, `agent-builder-storage.md`,
 `artifact-output.md`) were deleted.
 

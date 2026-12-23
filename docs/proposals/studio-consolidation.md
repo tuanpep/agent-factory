@@ -20,8 +20,7 @@ The initial review found these examples. The rollout starts with a complete inve
 ## Studio navigation and ownership
 
 Keep Overview as the landing page. The navigation below groups tasks; it does not require renaming API paths or tables.
-It builds on the historical [Studio console](studio-console.md) and [tools proposal](studio-tools.md). Use the
-[design language and form references](../README.md) for UI behavior.
+Use the [design language and form references](../README.md) for UI behavior.
 
 | Area | Destinations | Boundary |
 | --- | --- | --- |
@@ -67,7 +66,7 @@ For agents and label-selected registry parts, rollback moves a label to a prior 
 off. Moving a guardrail label back does not restore its previous runtime rules. The [promotion test gate](../../packages/builder/src/builder.ts#L3353)
 skips guardrails and MCP servers. Toolbox rollback instead publishes a **new
 patch release** from older published content ([Builder](../../packages/builder/src/builder.ts#L7540)); never model it as
-a label move. The [toolbox schema](../../packages/contracts/src/toolbox.ts) takes precedence over the `studio-tools` sketch.
+a label move. Use the [toolbox schema](../../packages/contracts/src/toolbox.ts) for the current contract.
 
 Toolbox draft approval requires recent administrator authentication and a matching draft version and hash. Change requests
 retain maintainer checks, non-admin author separation, revision and hash checks, and rebase requirements.

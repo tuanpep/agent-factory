@@ -118,6 +118,10 @@ Adapted from opencode's guide.
 
 ## Commits
 
+Before committing or releasing, exclude employer and customer names, domains, credentials, internal URLs and
+nonpublic material from files, commit metadata, PR text and release notes. Use the public repository identity.
+Enable the [release guard](docs/security/release-guard.md) in local clones and Factory worktrees.
+
 Conventional commits: `type(scope): summary`, types `feat`, `fix`, `docs`, `chore`, `refactor`, `test`; scope is one
 package or app name (`contracts`, `agent`, `tools`, `builder`, `ui`, `server`, `chat`, `studio`) or omitted.
 

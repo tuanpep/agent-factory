@@ -6,8 +6,8 @@ requires custom code.
 
 ## Decision
 
-Do not add a custom-code operation source or build a Xone-owned sandbox now. `docs/proposals/studio-tools.md` already
-settles this direction: a safe sandbox is a separate security project, not a small extension of HTTP tool
+Do not add a custom-code operation source or build a Xone-owned sandbox now.
+A safe sandbox is a separate security project, not a small extension of HTTP tool
 configuration, and custom code remains an external MCP or later isolated execution integration.
 
 No product use case, owner or workload in the repository needs code execution that the existing HTTP/API toolbox,

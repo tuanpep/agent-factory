@@ -6,7 +6,7 @@ Do not apply this binding to `apps/chat`, `apps/server`, or `packages/*`.
 
 ## Deviations from FE DevKit `next-app` defaults
 
-The binding wins over generic kit defaults. These deviations are intentional (see `docs/proposals/studio-console.md`):
+The binding wins over generic kit defaults. These deviations are intentional (see `docs/proposals/studio-design-language.md`):
 
 | Topic         | Kit default                             | Studio decision                                                                                                                                                          |
 | ------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -27,7 +27,7 @@ The binding wins over generic kit defaults. These deviations are intentional (se
 | Feature UI               | `app/(workspace)/<feature>/_components/` (screens, panels, hooks; subfolders by area when a feature grows, e.g. toolboxes `editor/`, `test/`, `versions/`)                                                                                                                             |
 | Feature logic            | `app/(workspace)/<feature>/_lib/` (drafts, forms, URL parsers, diffs)                                                                                                                                                                                                                  |
 | Backend                  | `external-api`: `apps/server` owns data; Next rewrites `/api/*` to it; the server enforces session, roles and route policy                                                                                                                                                             |
-| Studio                   | `none`: configuration console (P1–P7, P4 Overview). No P8 graph/chat workspace or run stream until the server supports it (`docs/proposals/studio-console.md`)                                                                                                                         |
+| Studio                   | `none`: configuration console (P1–P7, P4 Overview). No P8 graph/chat workspace or run stream until the server supports it. |
 | Feature writes           | browser `client.*` via `app/_lib/client.ts` (no feature `actions.ts` yet)                                                                                                                                                                                                              |
 | Shared presentational UI | `app/_components/` (auth gate and context in `app/_components/auth/`); workspace chrome in `app/(workspace)/_components/`; cross-app shared UI in `@xone/ui`                                                                                                                           |
 | Feature-agnostic code    | `app/_lib/` (API client, errors, issues, roles, request hooks, auth helpers); i18n request in `i18n/`                                                                                                                                                                                  |
@@ -39,7 +39,7 @@ The binding wins over generic kit defaults. These deviations are intentional (se
 | Env module               | `app/env.ts` (reads repo-root `.env`)                                                                                                                                                                                                                                                  |
 | Import alias             | `@/`                                                                                                                                                                                                                                                                                   |
 | Do not add               | `src/`, `pages/`, root `components/`, `hooks/`, `services/`, `middleware.ts` on Next.js 16+ (proxy lives in `proxy.ts`), `modules/`, cross-feature imports into another feature's `_components`/`_lib`, enterprise `api/`/`data/`/`domain/`/`ui` slice folders                         |
-| Product                  | Xone Studio configuration/admin console, rebuilt per `docs/proposals/studio-console.md` on `fe-next` placement. Design language: `docs/proposals/studio-design-language.md`. Current shell: auth, shell, client, i18n, shared components; feature screens land per the proposal phases |
+| Product                  | Xone Studio configuration/admin console on `fe-next` placement. Design language: `docs/proposals/studio-design-language.md`. |
 
 ## Commands
 
