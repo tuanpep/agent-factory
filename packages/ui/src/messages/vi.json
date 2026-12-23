@@ -66,7 +66,8 @@
       "failed": "Thất bại, không rõ đã có tác động hay chưa",
       "noResult": "Không ghi nhận kết quả, không rõ đã có tác động hay chưa",
       "interrupted": "Bị gián đoạn, không rõ đã có tác động hay chưa",
-      "readFailed": "Thất bại"
+      "readFailed": "Thất bại",
+      "heldBack": "Không gửi: chính hành động này đã được gửi nhưng chưa xác nhận, hoặc đã xảy ra"
     },
     "sources": "Nguồn",
     "showPassage": "Hiện đoạn trích",
@@ -181,6 +182,30 @@
       "failed": "Thất bại"
     },
     "unanswered": "Bị gián đoạn",
-    "steps": "Các bước"
+    "steps": "Các bước",
+    "write": {
+      "title": "Hành động cần kiểm tra",
+      "prompt": "Yêu cầu đã được gửi nhưng không nhận được phản hồi. Hãy kiểm tra trong dịch vụ xem hành động đã xảy ra chưa, rồi ghi lại kết quả.",
+      "happened": "Đã xảy ra",
+      "didNotHappen": "Chưa xảy ra",
+      "reference": "Mã tham chiếu",
+      "referenceHint": "Thông tin nhận dạng trong dịch vụ, chẳng hạn số phiếu.",
+      "link": "Liên kết (không bắt buộc)",
+      "appliedNote": "Không thể thay đổi sau khi lưu. Agent sẽ không gửi lại hành động này.",
+      "notAppliedNote": "Không thể thay đổi sau khi lưu. Sau đó agent có thể gửi lại chính hành động này.",
+      "saveApplied": "Ghi nhận đã xảy ra",
+      "saveNotApplied": "Ghi nhận chưa xảy ra",
+      "cancel": "Hủy",
+      "loadFailed": "Không tải được các hành động cần kiểm tra.",
+      "retry": "Thử lại",
+      "applied": {
+        "lookup": "Dịch vụ xác nhận hành động đã xảy ra:",
+        "person": "Đã có người xác nhận hành động đã xảy ra:"
+      },
+      "not_applied": {
+        "lookup": "Dịch vụ báo hành động chưa xảy ra.",
+        "person": "Đã có người xác nhận hành động chưa xảy ra."
+      }
+    }
   }
 }

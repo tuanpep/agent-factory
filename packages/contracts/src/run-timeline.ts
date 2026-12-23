@@ -220,10 +220,11 @@ export type Call = Extract<Item, { kind: "tool" }>
 
 /**
  * Why a call must not be read as having succeeded. `failed`, `noResult` and `interrupted` leave open whether it took
- * effect: events do not say whether a failure was a timeout. `readFailed` had no effect to lose track of.
+ * effect: events do not say whether a failure was a timeout. `readFailed` certainly had none: a read, or a write whose record
+ * says so. `heldBack` was not sent because an identical write already was.
  */
 export type Problem =
-  "declined" | "blocked" | "notConnected" | "notRun" | "readFailed" | "failed" | "noResult" | "interrupted"
+  "declined" | "blocked" | "notConnected" | "notRun" | "heldBack" | "readFailed" | "failed" | "noResult" | "interrupted"
 
 /** Where a call's effect stands. Only `confirmed` happened; `denied`, `notRun` and `none` certainly did not. */
 export type Effect = "proposed" | "confirmed" | "denied" | "notRun" | "none" | "unknown"
@@ -247,8 +248,9 @@ export function problem(call: Call, ended: boolean): Problem | null {
     call.approval !== "rejected" &&
     call.permission?.state !== "reject"
   // A refusal to run it again says nothing about the attempt the dead process made.
-  // A record that shows nothing was sent settles it: there was no earlier attempt.
-  if (call.uncertain && !succeeded && call.write?.state !== "not_sent")
+  // Its record settles it when that shows nothing took effect: not sent, refused by the service, or found not applied.
+  const none = call.write?.state === "failed" || call.write?.reconciliation?.outcome === "not_applied"
+  if (call.uncertain && !succeeded && call.write?.state !== "not_sent" && !none)
     return call.output === undefined && !over ? null : "interrupted"
   if (call.approval === "denied") return "blocked"
   // Outranks a `reject`: cancelling a run answers its pending ask, and nobody declined anything.
@@ -258,11 +260,12 @@ export function problem(call: Call, ended: boolean): Problem | null {
   if (connection === "rejected" || connection === "timed_out" || connection === "cancelled") return "notConnected"
   if (call.notRun === "blocked" || call.notRun === "denied") return "blocked"
   if (call.notRun === "rejected") return "declined"
+  if (call.notRun === "unresolved") return "heldBack"
   if (call.notRun) return "notRun"
   if (call.output === undefined) return over ? "noResult" : null
   if (NOT_RUN.includes(call.output)) return "notRun"
   if (!call.isError) return null
-  return call.effect === "read" ? "readFailed" : "failed"
+  return call.effect === "read" || none ? "readFailed" : "failed"
 }
 
 export function effect(call: Call, ended: boolean): Effect {
@@ -272,14 +275,11 @@ export function effect(call: Call, ended: boolean): Effect {
     case "notConnected":
       return "denied"
     case "notRun":
+    case "heldBack":
       return "notRun"
     case "readFailed":
       return "none"
     case "failed":
-      // The service refused it, or a reviewer found it was not applied: certainly nothing happened.
-      return call.write?.state === "failed" || call.write?.reconciliation?.outcome === "not_applied"
-        ? "none"
-        : "unknown"
     case "noResult":
     case "interrupted":
       return "unknown"
@@ -318,6 +318,20 @@ export function problems(run: Info) {
     const detail = found === "failed" || found === "readFailed" ? item.output?.slice(0, DETAIL_LENGTH) : undefined
     return [{ id: `${item.step}:${item.callID}`, tool: item.tool, problem: found, ...(detail ? { detail } : {}) }]
   })
+}
+
+/**
+ * Names the run's own writes whose outcome the service never gave, and changes when there is another. Empty without
+ * any. What was learned since is in the write records, not in the events.
+ */
+export function unknownWrites(run: Info): string {
+  return run.trace
+    .flatMap((item) =>
+      item.kind === "tool" && item.write?.state === "unknown" && item.notRun !== "unresolved"
+        ? [item.write.effectID]
+        : [],
+    )
+    .join(",")
 }
 
 /**

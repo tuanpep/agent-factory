@@ -66,7 +66,8 @@
       "failed": "Failed, effect unknown",
       "noResult": "No result recorded, effect unknown",
       "interrupted": "Interrupted, effect unknown",
-      "readFailed": "Failed"
+      "readFailed": "Failed",
+      "heldBack": "Not sent: the same action was already sent and is not confirmed, or already happened"
     },
     "sources": "Sources",
     "showPassage": "Show passage",
@@ -181,6 +182,30 @@
       "failed": "Failed"
     },
     "unanswered": "Interrupted",
-    "steps": "Steps"
+    "steps": "Steps",
+    "write": {
+      "title": "Actions to check",
+      "prompt": "This was sent, but no answer came back. Check in the service whether it happened, then record what you found.",
+      "happened": "It happened",
+      "didNotHappen": "It did not happen",
+      "reference": "Reference",
+      "referenceHint": "What identifies it in the service, such as a ticket number.",
+      "link": "Link (optional)",
+      "appliedNote": "This cannot be changed later. The agent will not send it again.",
+      "notAppliedNote": "This cannot be changed later. The agent may then send the same action again.",
+      "saveApplied": "Record that it happened",
+      "saveNotApplied": "Record that it did not happen",
+      "cancel": "Cancel",
+      "loadFailed": "Could not load the actions to check.",
+      "retry": "Try again",
+      "applied": {
+        "lookup": "The service confirmed this happened:",
+        "person": "A person confirmed this happened:"
+      },
+      "not_applied": {
+        "lookup": "The service reported that this did not happen.",
+        "person": "A person confirmed this did not happen."
+      }
+    }
   }
 }

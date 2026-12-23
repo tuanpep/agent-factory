@@ -24,6 +24,7 @@ import { RunSources } from "@xone/ui/components/run-sources";
 import { RunStatus } from "@xone/ui/components/run-status";
 import { RunToolIssues } from "@xone/ui/components/run-tool-issues";
 import { RunWarnings } from "@xone/ui/components/run-warnings";
+import { RunWrites } from "@xone/ui/components/run-writes";
 import { useTranslations } from "next-intl";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -106,6 +107,13 @@ export function RunOutcome({
       <RunResult value={view.output} />
       <RunWarnings warnings={view.warnings} />
       <RunToolIssues issues={RunTimeline.problems(view)} />
+      <RunWrites
+        revision={RunTimeline.unknownWrites(view)}
+        load={() => client.run.writes(run.id)}
+        onReview={(writeID, finding) =>
+          client.run.review(run.id, writeID, finding)
+        }
+      />
       <RunSources citations={view.citations} onDownload={downloadSource} />
       <RunFiles runID={run.id} revision={revision} />
       <Steps view={view} />

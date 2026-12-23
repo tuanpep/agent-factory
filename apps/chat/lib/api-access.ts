@@ -56,6 +56,8 @@ const allowed = [
   run.artifacts,
   run.download,
   run.cancel,
+  run.writes,
+  run.review,
   run.input,
   run.feedback,
   search.query,

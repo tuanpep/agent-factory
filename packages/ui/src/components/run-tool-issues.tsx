@@ -10,6 +10,7 @@ export type ToolProblem =
   | "blocked"
   | "notConnected"
   | "notRun"
+  | "heldBack"
   | "readFailed"
   | "failed"
   | "noResult"

@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   events: vi.fn(),
   artifacts: vi.fn(),
   download: vi.fn(),
+  writes: vi.fn(),
+  review: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -201,4 +203,51 @@ it("shows a waiting approval to read, with the call still only proposed", async 
     screen.queryByRole("button", { name: /Allow|Decline|Edit/ }),
   ).not.toBeInTheDocument();
   expect(screen.queryByRole("img", { name: "Done" })).not.toBeInTheDocument();
+});
+
+it("offers the review of a write that got no answer", async () => {
+  const { info } = recorded(names[0]!);
+  const base = { runID: info.id, time: info.createdAt, step: 1, callID: "w" };
+  mocks.artifacts.mockResolvedValue([]);
+  mocks.writes.mockResolvedValue([
+    { id: "eff_1", tool: "tickets_create", arguments: "{}", state: "unknown" },
+  ]);
+  mocks.review.mockResolvedValue(undefined);
+  render(
+    <RunOutcome
+      run={info}
+      reconnecting={false}
+      events={[
+        {
+          ...base,
+          seq: 1,
+          type: "tool.called",
+          tool: "tickets_create",
+          arguments: "{}",
+        },
+        {
+          ...base,
+          seq: 2,
+          type: "tool.finished",
+          tool: "tickets_create",
+          output: "Error: timeout",
+          isError: true,
+          durationMs: 1,
+          write: { effectID: "eff_1", state: "unknown" },
+        },
+      ]}
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "It did not happen" }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Record that it did not happen" }),
+  );
+  await waitFor(() =>
+    expect(mocks.review).toHaveBeenCalledExactlyOnceWith(info.id, "eff_1", {
+      outcome: "not_applied",
+    }),
+  );
+  expect(mocks.writes).toHaveBeenCalledWith(info.id);
 });

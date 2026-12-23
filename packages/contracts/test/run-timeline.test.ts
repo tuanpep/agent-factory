@@ -31,6 +31,32 @@ describe("what a call did", () => {
     ["arguments that were refused", { ...done, isError: true, notRun: "invalid" as const }, true, "notRun", "notRun"],
     ["a cancel before it ran", { ...done, notRun: "cancelled" as const }, true, "notRun", "notRun"],
     [
+      "a write the service refused",
+      { output: "Error: 422", isError: true, write: { effectID: "eff_1", state: "failed" as const } },
+      true,
+      "readFailed",
+      "none",
+    ],
+    [
+      "a write without an answer",
+      { output: "Error: timeout", isError: true, write: { effectID: "eff_1", state: "unknown" as const } },
+      true,
+      "failed",
+      "unknown",
+    ],
+    [
+      "a write held back by an earlier one",
+      {
+        ...done,
+        isError: true,
+        notRun: "unresolved" as const,
+        write: { effectID: "eff_1", state: "unknown" as const },
+      },
+      true,
+      "heldBack",
+      "notRun",
+    ],
+    [
       "an older cancel, told only by its text",
       { ...done, output: "Cancelled: the run was cancelled before this call ran." },
       true,
@@ -54,6 +80,37 @@ describe("what a call did", () => {
     ])
       expect(RunTimeline.effect(call({ ...lost, ...patch }), true)).toBe("unknown")
   })
+})
+
+test("names only the run's own writes without an answer", () => {
+  const base = Run.Info.parse({
+    id: "run_1",
+    task: "t",
+    agentID: "a",
+    agent: "a",
+    model: "m",
+    parentRunID: null,
+    sessionID: null,
+    status: "running",
+    createdAt: "2026-12-23T00:00:00.000Z",
+    finishedAt: null,
+    answer: null,
+    steps: 0,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+  })
+  const write = (effectID: string, state: "unknown" | "succeeded") => ({ write: { effectID, state } })
+  const run = {
+    ...RunTimeline.fromInfo(base),
+    trace: [
+      call(write("eff_1", "unknown")),
+      call(write("eff_2", "succeeded")),
+      call({ ...write("eff_1", "unknown"), notRun: "unresolved" }),
+      call({ ...write("eff_3", "unknown") }),
+    ],
+  }
+  expect(RunTimeline.unknownWrites(run)).toBe("eff_1,eff_3")
 })
 
 test("shows JSON answer text only when there is no validated result", () => {

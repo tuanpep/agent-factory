@@ -8,8 +8,10 @@ import { RunResult } from "@xone/ui/components/run-result";
 import { RunSources } from "@xone/ui/components/run-sources";
 import { RunToolIssues } from "@xone/ui/components/run-tool-issues";
 import { RunWarnings } from "@xone/ui/components/run-warnings";
+import { RunWrites } from "@xone/ui/components/run-writes";
 import { useTranslations } from "next-intl";
 
+import { client } from "@/modules/auth/client";
 import { downloadKnowledgeDocument } from "../lib/download-knowledge";
 import type { OnAnswer, OnReply } from "../lib/reply";
 import type { RunView } from "../lib/run-state";
@@ -119,6 +121,16 @@ export function RunCard({
         <RunResult value={run.output} />
         <RunWarnings warnings={run.warnings} />
         <RunToolIssues issues={RunTimeline.problems(run)} />
+        {[run, ...delegated].map((item) => (
+          <RunWrites
+            key={item.runID}
+            revision={RunTimeline.unknownWrites(item)}
+            load={() => client.run.writes(item.runID)}
+            onReview={(writeID, finding) =>
+              client.run.review(item.runID, writeID, finding)
+            }
+          />
+        ))}
         <RunSources
           citations={run.citations}
           onDownload={downloadKnowledgeDocument}

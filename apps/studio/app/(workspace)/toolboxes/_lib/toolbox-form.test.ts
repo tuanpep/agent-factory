@@ -637,6 +637,13 @@ it("round-trips operation v2 fields including bindings, output, examples and fla
             examples: [{ arguments: { id: "ord_1" } }],
             risk: "read",
             idempotent: true,
+            lookup: {
+              path: "/orders",
+              query: { key: "{idempotencyKey}" },
+              items: "items",
+              match: "key",
+              reference: "id",
+            },
             deprecated: false,
           },
         ],

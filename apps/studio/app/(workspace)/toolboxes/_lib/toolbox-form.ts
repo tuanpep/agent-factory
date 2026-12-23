@@ -45,6 +45,8 @@ export type OperationDraft = {
   /** JSON array of `{ arguments }` examples. */
   examples: string;
   idempotent: boolean | undefined;
+  /** Has no field in the editor, so it is kept as it was stored. */
+  lookup?: Toolbox.Lookup;
   deprecated: boolean | undefined;
   risk: Toolbox.Risk;
   category: string;
@@ -453,6 +455,9 @@ function toOperationDraft(operation: Toolbox.HttpOperation): OperationDraft {
         ? ""
         : JSON.stringify(operation.examples, null, 2),
     idempotent: operation.idempotent,
+    ...(operation.lookup === undefined
+      ? {}
+      : { lookup: structuredClone(operation.lookup) }),
     deprecated: operation.deprecated,
     risk: operation.risk,
     category: operation.category ?? "",
@@ -727,6 +732,7 @@ function operationInput(operation: OperationDraft, at: string, local: Issues) {
     ...(operation.idempotent === undefined
       ? {}
       : { idempotent: operation.idempotent }),
+    ...(operation.lookup === undefined ? {} : { lookup: operation.lookup }),
     ...(operation.deprecated === undefined
       ? {}
       : { deprecated: operation.deprecated }),

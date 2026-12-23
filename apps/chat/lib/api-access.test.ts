@@ -7,6 +7,10 @@ it("forwards what Chat calls", () => {
   expect(isAllowed("POST", "/api/runs")).toBe(true);
   expect(isAllowed("GET", "/api/runs/run_1-a/events")).toBe(true);
   expect(isAllowed("POST", "/api/runs/run_1-a/feedback")).toBe(true);
+  expect(isAllowed("GET", "/api/runs/run_1-a/writes")).toBe(true);
+  expect(isAllowed("POST", "/api/runs/run_1-a/writes/eff_1-a/review")).toBe(
+    true,
+  );
   expect(isAllowed("GET", "/api/search")).toBe(true);
   expect(isAllowed("GET", "/api/artifacts")).toBe(true);
   expect(isAllowed("POST", "/api/artifacts/art_1-a/links")).toBe(true);
