@@ -79,6 +79,7 @@ export function create(options: Options): Model.Info {
           const choice = chunk.choices[0]
           if (!choice) continue
           state.finishReason = choice.finish_reason ?? state.finishReason
+          if (began(choice.delta)) request.onOutput?.()
           if (choice.delta.content) {
             content.push(choice.delta.content)
             onDelta(choice.delta.content)
@@ -146,6 +147,13 @@ export function createEmbedder(options: EmbedderOptions): Model.Embedder {
       return ordered.map((item) => item.embedding)
     },
   }
+}
+
+/** Whether a chunk carries any of the reply: a role alone, or an empty string, is not output. */
+function began(delta: object) {
+  return Object.entries(delta).some(
+    ([key, value]) => key !== "role" && value !== null && value !== "" && !(Array.isArray(value) && !value.length),
+  )
 }
 
 /** A refusal comes as its own field, or as the provider's content filter withholding the reply. */

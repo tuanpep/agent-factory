@@ -1,5 +1,6 @@
 export * as Agent from "./agent"
 
+import type { ProviderSwitch } from "@xone/contracts/provider-switch"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Inputs } from "@xone/contracts/inputs"
@@ -50,6 +51,8 @@ export interface Info {
   model?: string
   /** Backup provider models, tried in order when the selected one cannot answer. */
   fallbacks?: { provider: string; model: string }[]
+  /** The alternatives of an approved provider switch, in the order tried. Never together with `fallbacks`. */
+  approvedSwitch?: { alternatives: ProviderSwitch.Alternative[] }
   budget?: Budget
   /** IDs of the agents this one may delegate to through the `task` tool. */
   subagents?: string[]

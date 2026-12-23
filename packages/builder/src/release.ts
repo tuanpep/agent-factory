@@ -39,6 +39,7 @@ export function references(manifest: Contract.Manifest): Set<string> {
       ...node.knowledgeBases.map((base) => base.id),
       ...(node.model.provider ? [node.model.provider] : []),
       ...node.model.fallbacks.map((fallback) => fallback.provider),
+      ...(node.model.alternatives ?? []).map((entry) => entry.provider),
     ]),
   )
 }

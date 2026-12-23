@@ -18,6 +18,7 @@ export function wrap(model: Model.Info, options: Options): Model.Info {
   const random = options.random ?? Math.random
   return {
     id: model.id,
+    ...(model.provider ? { provider: model.provider } : {}),
     generate: (request) => attempts(request, () => model.generate(request)),
     ...(model.stream ? { stream: (request, onDelta) => streamed(model.stream!.bind(model), request, onDelta) } : {}),
   }
@@ -50,7 +51,13 @@ export function wrap(model: Model.Info, options: Options): Model.Info {
       const error = result.error
       if (!(error instanceof Model.Error) || attempt > options.attempts || !retryable(error) || locked()) throw error
       const delayMs = delay(error, attempt)
-      await request.onRetry?.({ attempt, delayMs, reason: error.reason, message: error.message })
+      await request.onRetry?.({
+        attempt,
+        delayMs,
+        reason: error.reason,
+        message: error.message,
+        ...(model.provider ? { model: model.id, provider: model.provider } : {}),
+      })
       await sleep(delayMs, request.signal)
     }
   }

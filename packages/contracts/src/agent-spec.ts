@@ -9,6 +9,7 @@ import { Inputs } from "./inputs"
 import { JsonSchema } from "./json-schema"
 import { Memory } from "./memory"
 import { ModelChoice } from "./model-choice"
+import { ProviderSwitch } from "./provider-switch"
 import { Permission } from "./permission"
 import { Registry } from "./registry"
 import { Release } from "./release"
@@ -277,6 +278,8 @@ export const Info = z.object({
   routing: Routing.optional(),
   /** Declarative changes to what runs read, send and return. Platform policy applies before and after them. */
   transforms: Transform.List.optional(),
+  /** Opts in to one approved provider switch before output. Unset: plain `fallbacks` behavior. */
+  providerSwitch: ProviderSwitch.Choice.optional(),
 })
 export type Info = z.infer<typeof Info>
 
@@ -306,6 +309,12 @@ function validateInput(
   ctx: { addIssue(issue: { code: "custom"; path: (string | number)[]; message: string }): void },
 ) {
   refuseMcpRefs(input, ctx)
+  if (input.providerSwitch) {
+    const refuse = (message: string) => ctx.addIssue({ code: "custom", path: ["providerSwitch"], message })
+    if (!input.provider) refuse("Select a model provider before enabling an approved provider switch")
+    if (input.fallbacks.length) refuse("Remove the fallback models: an approved provider switch replaces them")
+    if (input.routing) refuse("An agent with routing rules cannot enable an approved provider switch yet")
+  }
   for (const issue of routingIssues(input)) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
   for (const issue of boundViolations(input)) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
 }

@@ -526,6 +526,12 @@
       "delegated": "Delegated run: {agent}",
       "openRun": "Open run",
       "dependencies": "Dependencies",
+      "attempts": "Failed model calls",
+      "unreported": "{count, plural, one {# failed model call reported no usage and may have been billed} other {# failed model calls reported no usage and may have been billed}}",
+      "billing": {
+        "not_billed": "Not billed",
+        "unknown": "Unknown: no usage reported"
+      },
       "modelSteps": "Model steps",
       "actions": "Actions",
       "approvals": "Approvals and requests",
@@ -539,6 +545,8 @@
       "failed": "failed",
       "evaluation": "Evaluation {policy}: {status}",
       "columns": {
+        "reason": "Reason",
+        "billing": "Billing",
         "kind": "Kind",
         "name": "Name",
         "version": "Version",
@@ -629,6 +637,7 @@
         "compacted": "Context compacted",
         "retried": "Model call retried",
         "switched": "Model switched",
+        "unswitched": "Provider not switched",
         "loop": "Loop detected",
         "guard": "Guardrail",
         "budget": "Budget exceeded"

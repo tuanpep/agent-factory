@@ -54,7 +54,10 @@ export function create(options: Options): Model.Info {
         })
       const state = streamState()
       await (async () => {
-        for await (const event of events) state.event(event, onDelta)
+        for await (const event of events) {
+          if (event.type === "content_block_start" || event.type === "content_block_delta") request.onOutput?.()
+          state.event(event, onDelta)
+        }
       })().catch((cause: unknown) => {
         throw toModelError(cause)
       })

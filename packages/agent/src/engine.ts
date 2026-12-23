@@ -18,6 +18,7 @@ import type { Guard } from "./guard"
 import { Input } from "./input"
 import { Loop } from "./loop"
 import type { Model } from "./model"
+import { SwitchGate } from "./switch-gate"
 import { Output } from "./output"
 import { Permission } from "./permission"
 import { PermissionPolicy } from "./permission/policy"
@@ -105,6 +106,8 @@ export interface Options {
    * before each approval and again right before each call is sent. `approvedBy` is who allowed the call.
    */
   authorize?: (run: Run.Info, approvedBy?: string) => Promise<string | undefined>
+  /** The host's checks before an approved provider switch. Unset: no run switches. See `SwitchGate`. */
+  approveSwitch?: SwitchGate.Approve
   /** Content guards applied at the loop's stages in list order. */
   guards?: readonly Guard.Guard[]
   /**
@@ -1259,7 +1262,14 @@ export function create(options: Options) {
           ...(info.userID === undefined ? {} : { userID: info.userID }),
           ...(agent.memory === undefined ? {} : { memory: agent.memory }),
           ...(agent.knowledgeBases === undefined ? {} : { knowledgeBases: agent.knowledgeBases }),
-          model: settings.model,
+          model: SwitchGate.bind(settings.model, {
+            store: options.store,
+            run: info,
+            agent,
+            quotas: settings.quotas,
+            ...(options.approveSwitch ? { approve: options.approveSwitch } : {}),
+            ...(options.authorize ? { authorize: (run: Run.Info) => options.authorize!(run) } : {}),
+          }),
           tools,
           permission: permission.scoped(
             rules,

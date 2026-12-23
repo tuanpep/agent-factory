@@ -31,6 +31,8 @@ export interface ModelSettings {
   model: string
   apiKey: string
   baseURL?: string
+  /** The Studio provider's ID, recorded with what the model answers. */
+  providerID?: string
   /** Optional price for this model, in US dollars per million tokens. */
   price?: Price
 }
@@ -51,6 +53,8 @@ export interface Settings {
   provider?: ModelSettings
   /** Backup models tried in order when the selected one cannot answer, each with its own key and price. */
   fallbacks?: ModelSettings[]
+  /** `fallbacks` are the allowed alternatives of an approved provider switch. */
+  approvedSwitch?: boolean
   /** Optional per-user and per-agent cost quotas, in US dollars. */
   quotas?: SettingsContract.Info["quotas"]
 }
@@ -60,6 +64,7 @@ export interface Choice {
   provider?: string
   model?: string
   fallbacks?: { provider: string; model: string }[]
+  approvedSwitch?: { alternatives: { provider: string; model: string }[] }
 }
 
 export interface Options {
@@ -73,6 +78,8 @@ export interface Options {
   memory?: Engine.MemorySource
   /** Why a run may no longer make tool calls. See `Engine.Options.authorize`. */
   authorize?: Engine.Options["authorize"]
+  /** See `Engine.Options.approveSwitch`. */
+  approveSwitch?: Engine.Options["approveSwitch"]
   /** Content guards applied by the engine at each stage. */
   guards?: readonly Guard.Guard[]
   /** Known secret values redacted by the default memory-write guard when a memory is saved. */
@@ -120,19 +127,26 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     }
     const base = entry.kind === "anthropic" ? AnthropicModel.create(shared) : OpenAIModel.create(shared)
     const priced = entry.price ? withPrice(base, entry.price) : base
-    return RetryModel.wrap(priced, settings.retry)
+    return RetryModel.wrap(entry.providerID ? { ...priced, provider: entry.providerID } : priced, settings.retry)
   }
   const currentModel = (settings: Settings) => {
     if (options.model) return options.model
     const provider = settings.provider
     if (!provider) return unconfigured
-    const key = JSON.stringify([provider, settings.fallbacks, settings.maxTokens, settings.retry])
+    const key = JSON.stringify([
+      provider,
+      settings.fallbacks,
+      settings.maxTokens,
+      settings.retry,
+      settings.approvedSwitch,
+    ])
     const cached = models.get(key)
     if (cached) return cached
     const primary = build(settings, provider)
     const built = FallbackModel.wrap(
       primary,
       (settings.fallbacks ?? []).map((entry) => build(settings, entry)),
+      { approved: settings.approvedSwitch },
     )
     models.set(key, built)
     return built
@@ -171,6 +185,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     store: options.store,
     ...(options.memory ? { memory: options.memory } : {}),
     ...(options.authorize ? { authorize: options.authorize } : {}),
+    ...(options.approveSwitch ? { approveSwitch: options.approveSwitch } : {}),
     ...(options.guards ? { guards: options.guards } : {}),
     ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
     ...(options.attachments ? { attachments: options.attachments } : {}),

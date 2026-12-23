@@ -740,6 +740,46 @@ in `output`. A model that declines to answer ends the run as `failed` with the r
 carries `notRun` when a call never ran. `Client.run.events` delivers each stored event once and in order, and fetches
 any it missed. `context` means the mandatory content did not fit the model's context window, so nothing was sent.
 
+### Model fallbacks and the approved provider switch
+
+A failed call is first retried on the same model (`retry` in the platform settings). An agent's `fallbacks` are then
+tried in order after a rate limit, network, server or key failure. Neither switches on a rejected request, a
+cancellation or a refusal, once the provider has begun to reply (text, a tool request, reasoning), or while a write of
+the run or its session has an unknown outcome.
+
+An agent may instead opt in to one approved switch:
+`providerSwitch: { profiles: [<modelProfiles id>, ...], destinations: [<destination id>, ...] }`. It excludes
+`fallbacks` and routing, and such an agent cannot be exported as a manifest yet. It can only be saved or published when an
+admin has approved each pair in the settings:
+
+```json
+{
+  "providerSwitch": {
+    "threshold": { "minimumSamples": 100, "minimumSuccessRate": 0.99 },
+    "destinations": [{ "id": "eu", "providers": ["prv_..."] }],
+    "pairs": [
+      {
+        "from": { "provider": "prv_...", "model": "..." },
+        "to": { "provider": "prv_...", "model": "..." },
+        "evidence": { "samples": 500, "successes": 498, "measuredFrom": "...", "measuredTo": "...", "source": "..." },
+        "supports": { "tools": true, "strictSchemas": true, "attachments": false }
+      }
+    ]
+  }
+}
+```
+
+The numbers above are only an example. Nothing is approved and no threshold is set by default, so the option is refused
+until an admin does both. Publishing pins the alternatives (profile, provider, model, destination) in the release.
+
+The switch happens only on a rate limit, network or server failure (never a 4xx), only before the run has any model
+reply, only in a run that was not resumed or delegated, and once: the run then stays on the alternative. Right before
+it, the current settings are checked again (the user's authority, the profile, provider access, the pair, its evidence,
+the destination, tool, schema, attachment and context support, and whether the call fits the remaining budget and
+quotas; with a cost limit an unpriced model is refused). Removing any approval stops it, including for a run already on
+the alternative. `model.switched` records the providers and models; `model.failed` says why a failed call did not
+switch. The run audit lists every failed call in `attempts`; one that may have been billed makes usage `partial`.
+
 ### Context budget
 
 When the model's provider records a context window (`pricing.<model>.contextTokens`; the smallest recorded one among
@@ -1564,7 +1604,8 @@ An agent key has no audit.
 
 It never carries the task, input values, model text, messages, tool arguments or output, decision data, or the text of
 a score's or evaluation's explanation. Inputs are described by the task's length and the input names the agent
-declares. Totals are the run's recorded usage, which already holds what delegated runs used; `own` is the run without
+declares. `attempts` lists failed model calls; one that may have been billed reported no usage, so the figures are
+`partial` and `unreportedAttempts` counts them. Totals are the run's recorded usage, which already holds what delegated runs used; `own` is the run without
 them. `tokens` and `cost` say how complete that record is (`recorded`/`estimated`, `partial`, `missing`, `unpriced`,
 `pending`), so a missing figure is never shown as zero. A run with no score is not scored, which is not a pass.
 

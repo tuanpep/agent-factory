@@ -33,6 +33,8 @@ export const Usage = z.object({
   own: TokenUsage.Info,
   tokens: TokenState,
   cost: CostState,
+  /** Failed model calls, here and delegated, that may have been billed and reported no usage. Absent when none. */
+  unreportedAttempts: z.number().int().positive().optional(),
 })
 export type Usage = z.infer<typeof Usage>
 
@@ -60,10 +62,22 @@ export const Step = z.object({
   step: z.number().int(),
   time: z.string(),
   model: z.string().optional(),
+  provider: z.string().optional(),
   finishReason: z.string().nullable(),
   usage: TokenUsage.Info.nullable(),
 })
 export type Step = z.infer<typeof Step>
+
+/** One model call that failed. `unknown`: it may have been billed, and no usage came back. */
+export const Attempt = z.object({
+  step: z.number().int(),
+  time: z.string(),
+  model: z.string().optional(),
+  provider: z.string().optional(),
+  reason: z.string(),
+  billing: z.enum(["not_billed", "unknown"]),
+})
+export type Attempt = z.infer<typeof Attempt>
 
 export const ActionState = z.enum(["running", "waiting", "done", "failed", "unknown", "notRun", "rejected"])
 export type ActionState = z.infer<typeof ActionState>
@@ -116,7 +130,17 @@ export type Effect = z.infer<typeof Effect>
 
 /** Something else that changed the course of the run. `code` is a fixed word, never free text. */
 export const Note = z.object({
-  kind: z.enum(["resumed", "compacted", "retried", "switched", "loop", "guard", "transform", "budget"]),
+  kind: z.enum([
+    "resumed",
+    "compacted",
+    "retried",
+    "switched",
+    "unswitched",
+    "loop",
+    "guard",
+    "transform",
+    "budget",
+  ]),
   step: z.number().int().optional(),
   code: z.string().optional(),
 })
@@ -180,6 +204,8 @@ const fields = {
   latencyMs: z.number().nonnegative().nullable(),
   stepCount: z.number().int(),
   steps: z.array(Step),
+  /** Failed model calls, oldest first. Absent when there were none. */
+  attempts: z.array(Attempt).optional(),
   actions: z.array(Action),
   approvals: z.array(Approval),
   effects: z.array(Effect),

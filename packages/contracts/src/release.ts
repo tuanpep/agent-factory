@@ -5,6 +5,7 @@ import { z } from "zod"
 import { Id } from "./id"
 import { ModelChoice } from "./model-choice"
 import { Permission } from "./permission"
+import { ProviderSwitch } from "./provider-switch"
 import { Toolbox } from "./toolbox"
 import { Transform } from "./transform"
 
@@ -44,6 +45,8 @@ export const Model = z.strictObject({
   kind: z.string().optional(),
   model: z.string().nullable(),
   fallbacks: z.array(z.strictObject({ provider: Id.Provider, model: z.string() })),
+  /** The approved switch's alternatives. Absent for an agent without one, so its digest is what it always was. */
+  alternatives: z.array(ProviderSwitch.Alternative).optional(),
 })
 export type Model = z.infer<typeof Model>
 

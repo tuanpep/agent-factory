@@ -59,12 +59,14 @@ async function node(sources: Sources, run: Run.Info, actor: Auth.Actor): Promise
             step: event.step,
             time: event.time,
             ...(event.model === undefined ? {} : { model: event.model }),
+            ...(event.provider === undefined ? {} : { provider: event.provider }),
             finishReason: event.finishReason,
             usage: event.usage,
           },
         ]
       : [],
   )
+  const attempts = events.flatMap(attemptOf)
   const effects = writes.map((write) => ({
     id: write.id,
     step: write.step,
@@ -89,7 +91,9 @@ async function node(sources: Sources, run: Run.Info, actor: Auth.Actor): Promise
     const effectID = effect?.id ?? item.write?.effectID
     // The write record is newer than the result event: a lost answer stays unknown until someone settles it.
     const unsettled =
-      (effect?.state === "unknown" || effect?.state === "dispatched") && !effect.reconciliation && item.output !== undefined
+      (effect?.state === "unknown" || effect?.state === "dispatched") &&
+      !effect.reconciliation &&
+      item.output !== undefined
     return [
       {
         step: item.step,
@@ -141,6 +145,7 @@ async function node(sources: Sources, run: Run.Info, actor: Auth.Actor): Promise
     latencyMs: run.finishedAt ? Math.max(0, Date.parse(run.finishedAt) - Date.parse(run.createdAt)) : null,
     stepCount: run.steps,
     steps,
+    ...(attempts.length ? { attempts } : {}),
     actions,
     approvals: waits.map((wait) => ({
       requestID: wait.id,
@@ -163,7 +168,7 @@ async function node(sources: Sources, run: Run.Info, actor: Auth.Actor): Promise
       type: event.type,
       ...(event.type === "tool.called" || event.type === "tool.finished" ? { tool: event.tool } : {}),
     })),
-    usage: usage(run, delegated, steps, children),
+    usage: usage(run, delegated, steps, children, attempts),
     quality: {
       scores: scores.map(({ id, scorerID, value, source, createdAt }) => ({ id, scorerID, value, source, createdAt })),
       evaluations: evaluations.map((record) => ({
@@ -180,6 +185,29 @@ async function node(sources: Sources, run: Run.Info, actor: Auth.Actor): Promise
   return { ...(Redact.value(projection, secrets) as typeof projection), children }
 }
 
+/** The failed call an event stands for. A rejected key or request, or a rate limit, is not billed. */
+function attemptOf(event: Event.Info): RunAudit.Attempt[] {
+  const failed =
+    event.type === "model.retried"
+      ? { model: event.model, provider: event.provider }
+      : event.type === "model.switched"
+        ? { model: event.from, provider: event.fromProvider }
+        : event.type === "model.failed" && !event.unsent
+          ? { model: event.model, provider: event.provider }
+          : undefined
+  if (!failed || !("reason" in event)) return []
+  return [
+    {
+      step: (event as Event.Of<"model.failed">).step,
+      time: event.time,
+      ...(failed.model === undefined ? {} : { model: failed.model }),
+      ...(failed.provider === undefined ? {} : { provider: failed.provider }),
+      reason: event.reason,
+      billing: ["auth", "rate_limit", "bad_request"].includes(event.reason) ? "not_billed" : "unknown",
+    },
+  ]
+}
+
 /**
  * Totals come from the stored run records, never from adding events up, so a replayed or resumed run is counted once.
  * The events only say how complete the record is.
@@ -189,21 +217,29 @@ export function usage(
   delegated: Run.Info[],
   steps: Pick<RunAudit.Step, "usage">[],
   children: Pick<RunAudit.Node, "usage">[],
+  attempts: Pick<RunAudit.Attempt, "billing">[] = [],
 ): RunAudit.Usage {
   const total = run.usage
+  const unreported =
+    attempts.filter((attempt) => attempt.billing === "unknown").length +
+    children.reduce((sum, child) => sum + (child.usage.unreportedAttempts ?? 0), 0)
+  const extra = unreported ? { unreportedAttempts: unreported } : {}
   const own = Store.ownUsage([run as Run.Info, ...delegated]).get(run.id) ?? TokenUsage.empty()
-  if (run.status === "running") return { total, own, tokens: "pending", cost: "pending" }
+  if (run.status === "running") return { total, own, tokens: "pending", cost: "pending", ...extra }
   const silent = steps.some((step) => !step.usage) || (steps.length === 0 && own.total === 0)
   const complete =
-    !silent && run.status !== "interrupted" && children.every((child) => child.usage.tokens === "recorded")
+    !silent &&
+    unreported === 0 &&
+    run.status !== "interrupted" &&
+    children.every((child) => child.usage.tokens === "recorded")
   const tokens = complete ? "recorded" : total.total === 0 ? "missing" : "partial"
-  if (tokens === "missing") return { total, own, tokens, cost: "missing" }
-  if (total.cost === 0) return { total, own, tokens, cost: total.total === 0 ? "estimated" : "unpriced" }
+  if (tokens === "missing") return { total, own, tokens, cost: "missing", ...extra }
+  if (total.cost === 0) return { total, own, tokens, cost: total.total === 0 ? "estimated" : "unpriced", ...extra }
   const unpriced =
     tokens === "partial" ||
     steps.some((step) => step.usage && step.usage.total > 0 && step.usage.cost === 0) ||
     children.some((child) => child.usage.cost !== "estimated")
-  return { total, own, tokens, cost: unpriced ? "partial" : "estimated" }
+  return { total, own, tokens, cost: unpriced ? "partial" : "estimated", ...extra }
 }
 
 /** What the run resolved, from its own pins and its release, without definitions. */
@@ -238,6 +274,8 @@ function notes(trace: readonly RunTimeline.Item[]): RunAudit.Note[] {
         return [{ kind: "retried", step: item.step, code: item.reason }]
       case "switched":
         return [{ kind: "switched", step: item.step, code: item.to }]
+      case "unswitched":
+        return [{ kind: "unswitched", step: item.step, code: item.kept }]
       case "loop":
         return [{ kind: "loop", step: item.step, code: item.action }]
       case "guard":
