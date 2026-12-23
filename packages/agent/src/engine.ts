@@ -681,14 +681,19 @@ export function create(options: Options) {
     const registryDefault = agentID === undefined ? options.agents.default() : undefined
     const resolvedID = agentID ?? registryDefault?.id
     // Resolved once: what is validated here is what runs, whatever labels or drafts move from now on.
-    const agent = mode?.agent ?? (await resolveAgentBy(resolvedID, selector))
-    if (!agent) throw unknownAgent(resolvedID, selector)
-    const revision = agent.target?.kind === "draft" ? agent.target.revision : undefined
+    const selected = mode?.agent ?? (await resolveAgentBy(resolvedID, selector))
+    if (!selected) throw unknownAgent(resolvedID, selector)
+    const revision = selected.target?.kind === "draft" ? selected.target.revision : undefined
     if (input.expectedDraftRevision !== undefined && input.expectedDraftRevision !== revision)
       throw new StaleDraftError(input.expectedDraftRevision, revision)
-    if (input.files) checkInput(agent, input, input.files)
+    if (input.files) checkInput(selected, input, input.files)
     // Before the first await: a provider edit must not change which model a delegation target gets.
-    pinChildModels(agent)
+    pinChildModels(selected)
+    // A message joining a running session starts nothing, so nothing is selected for it.
+    const agent =
+      selected.route && (mode?.handoff || previous?.status !== "running")
+        ? await selected.route(selected, { userID, origin, inputs: input.inputs })
+        : selected
     const own = snapshot(options, agent)
     // A child keeps its parent's run behavior, but always resolves the model its own provider selection names.
     const settings = inheritedSettings ? { ...inheritedSettings, model: own.model } : own
@@ -1684,6 +1689,7 @@ function snapshotOf(agent: Agent.Info, label: string | undefined): Run.Snapshot 
   return {
     target: label && agent.target.kind === "version" ? { ...agent.target, label } : agent.target,
     limits: { maxSteps: agent.maxSteps, ...agent.budget },
+    ...(agent.routed ? { route: agent.routed } : {}),
     ...(dependencies.length ? { dependencies } : {}),
   }
 }

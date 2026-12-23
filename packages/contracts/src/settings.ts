@@ -6,6 +6,7 @@ import { Memory } from "./memory"
 
 import { Auth } from "./auth"
 import { Id } from "./id"
+import { ModelChoice } from "./model-choice"
 import { Permission } from "./permission"
 import { Secret } from "./secret"
 import { Webhook } from "./webhook"
@@ -90,6 +91,15 @@ export const Info = z.object({
    * Guardrails applied to every run in this order, before any agent's own guardrails. Agents cannot remove them.
    */
   guardrails: z.array(Id.Guardrail).default([]),
+  /** Models agents' routing rules may select, by ID. */
+  modelProfiles: z
+    .array(ModelChoice.Profile)
+    .max(50)
+    .default([])
+    .refine(
+      (profiles) => new Set(profiles.map((profile) => profile.id)).size === profiles.length,
+      "IDs must be unique",
+    ),
   /**
    * MCP servers may fill `${env:NAME}` in header values from the server's environment, but only for the names
    * listed here. Empty: none. Never list a name that holds a secret an item's author should not see used.

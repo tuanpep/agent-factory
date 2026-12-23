@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("@/app/_lib/client", () => ({
   client: {
     settings: { get: (...args: unknown[]) => mocks.get(...args) },
+    registry: { list: () => Promise.resolve([]) },
+    provider: { list: () => Promise.resolve([]) },
   },
 }));
 

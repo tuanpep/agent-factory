@@ -304,7 +304,8 @@
       "name": "Tên",
       "role": "Vai trò",
       "password": "Mật khẩu",
-      "disabled": "Vô hiệu hóa"
+      "disabled": "Vô hiệu hóa",
+      "region": "Khu vực"
     },
     "passwordHint": "Ít nhất 12 ký tự.",
     "roles": {
@@ -337,7 +338,8 @@
       "role": "Vai trò cho {name}",
       "disabled": "Vô hiệu hóa cho {name}",
       "disableHint": "Vô hiệu hóa sẽ đăng xuất người dùng khỏi mọi nơi và thu hồi các phiên đang hoạt động.",
-      "failed": "Không cập nhật được người dùng"
+      "failed": "Không cập nhật được người dùng",
+      "regionHint": "Chữ thường, chữ số và -. Quy tắc định tuyến của tác tử đọc giá trị này; người dùng không thể tự đổi."
     },
     "reset": {
       "title": "Đặt lại mật khẩu cho {name}",
@@ -826,7 +828,18 @@
       "contextEstimate": "Khoảng {total} token trước nhiệm vụ: {prompt} cho chỉ dẫn, {tools} cho định nghĩa công cụ.",
       "contextWindow": "Cửa sổ ngữ cảnh của mô hình: {value}",
       "compaction": "Lịch sử được nén sau {value} token.",
-      "contextNote": "Chỉ là ước tính thô. Không tính công cụ đặt câu hỏi có sẵn (ask_user), bộ nhớ, lịch sử, nhiệm vụ và tệp đính kèm."
+      "contextNote": "Chỉ là ước tính thô. Không tính công cụ đặt câu hỏi có sẵn (ask_user), bộ nhớ, lịch sử, nhiệm vụ và tệp đính kèm.",
+      "routing": {
+        "title": "Định tuyến",
+        "default": "Không quy tắc nào khớp; dùng mặc định",
+        "matched": "Khớp quy tắc {rule}",
+        "profile": "hồ sơ mô hình {profile}",
+        "region": "Xem trước với khu vực",
+        "role": "Xem trước với vai trò",
+        "inputs": "Đầu vào (JSON)",
+        "apply": "Xem trước",
+        "note": "Để trống khu vực và vai trò để dùng của bạn. Lượt chạy dùng giá trị của người chạy, do quản trị viên đặt."
+      }
     },
     "title": "Trợ lý",
     "intro": "Mỗi trợ lý có chỉ dẫn, mô hình và các công cụ được phép sử dụng.",
@@ -1466,6 +1479,25 @@
         "fileName": "Đặt tên cho tệp.",
         "duplicateFile": "Một tệp mong đợi khác đã dùng tên này."
       }
+    },
+    "routing": {
+      "title": "Định tuyến",
+      "description": "Chọn thêm khối prompt và mô hình theo người dùng của lượt chạy, nơi lượt chạy bắt đầu và các đầu vào đã khai báo. Quy tắc khớp đầu tiên được áp dụng. Quy tắc không thể thêm công cụ hay quyền.",
+      "empty": "Mọi lượt chạy dùng cùng một prompt và mô hình.",
+      "addRule": "Thêm quy tắc",
+      "rule": "Quy tắc {number}",
+      "ruleID": "ID quy tắc",
+      "moveUp": "Đưa {name} lên",
+      "moveDown": "Đưa {name} xuống",
+      "removeRule": "Xóa {name}",
+      "field": "Điều kiện",
+      "values": "Là một trong",
+      "removeCondition": "Xóa một điều kiện của {name}",
+      "addCondition": "Thêm điều kiện",
+      "prompts": "Khối prompt",
+      "profile": "Hồ sơ mô hình",
+      "profileHint": "Để trống để giữ mô hình của tác tử.",
+      "default": "Mặc định, khi không quy tắc nào khớp"
     }
   },
   "Toolboxes": {
@@ -3015,6 +3047,17 @@
     "permissionWarning": {
       "title": "Quyền đã lưu cho phép mọi công cụ",
       "hint": "Cài đặt nền tảng vẫn chứa quy tắc cho phép đại diện. Hãy xem lại các quy tắc quyền đã lưu và thắt chặt theo mặc định đóng an toàn (đọc cho phép; idempotent và unsafe hỏi)."
+    },
+    "modelProfiles": {
+      "title": "Hồ sơ mô hình",
+      "description": "Các mô hình mà quy tắc định tuyến của tác tử được chọn. Xóa một hồ sơ sẽ thu hồi nó: lượt chạy đã chọn nó bị từ chối.",
+      "add": "Thêm hồ sơ",
+      "empty": "Chưa có hồ sơ mô hình nào được duyệt.",
+      "id": "ID hồ sơ",
+      "provider": "Nhà cung cấp",
+      "model": "Mô hình",
+      "remove": "Xóa",
+      "removeLabel": "Xóa hồ sơ mô hình {name}"
     }
   },
   "Reviews": {

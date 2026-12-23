@@ -3,6 +3,7 @@ export * as Release from "./release"
 import { z } from "zod"
 
 import { Id } from "./id"
+import { ModelChoice } from "./model-choice"
 import { Permission } from "./permission"
 import { Toolbox } from "./toolbox"
 
@@ -45,6 +46,20 @@ export const Model = z.strictObject({
 })
 export type Model = z.infer<typeof Model>
 
+/** One routing choice as published: the prompt versions it adds and, with a profile, the models approved then. */
+export const Choice = z.strictObject({
+  prompts: z.array(Part),
+  profile: z.string().optional(),
+  model: Model.optional(),
+})
+export type Choice = z.infer<typeof Choice>
+
+export const Routing = z.strictObject({
+  rules: z.array(Choice.extend({ id: z.string(), when: z.array(ModelChoice.Predicate) })),
+  default: Choice,
+})
+export type Routing = z.infer<typeof Routing>
+
 /** The platform settings that shape behavior, as they were at publish. */
 export const Platform = z.strictObject({
   /** The policy that capped every agent. */
@@ -81,6 +96,8 @@ export interface Node {
   knowledgeBases: { id: string; description: string }[]
   platform: Platform
   subagents: { ref: string; node: Node }[]
+  /** Absent for an agent without routing, so its digest is what it always was. */
+  routing?: Routing
 }
 
 export const Node: z.ZodType<Node> = z.lazy(() =>
@@ -95,6 +112,7 @@ export const Node: z.ZodType<Node> = z.lazy(() =>
     knowledgeBases: z.array(z.strictObject({ id: z.string(), description: z.string() })),
     platform: Platform,
     subagents: z.array(z.strictObject({ ref: z.string(), node: Node })),
+    routing: Routing.optional(),
   }),
 )
 

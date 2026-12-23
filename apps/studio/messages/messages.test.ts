@@ -98,6 +98,9 @@ it.each([
       toolbox: "x",
       case: 1,
       dataset: 1,
+      number: 1,
+      rule: "x",
+      profile: "x",
       calls: "x",
     }),
   );

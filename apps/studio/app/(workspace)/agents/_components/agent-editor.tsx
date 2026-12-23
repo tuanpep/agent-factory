@@ -90,6 +90,7 @@ import { AgentTestPanel } from "./agent-test-panel";
 import { useDraftSession } from "./use-draft-session";
 import { InputSection } from "./input-section";
 import { OutputSection } from "./output-section";
+import { RoutingSection } from "./routing-section";
 import { TriggersPanel } from "./triggers-panel";
 import { AgentMemoryPanel } from "./agent-memory-panel";
 import { MemorySettingsSection } from "./memory-section";
@@ -503,6 +504,13 @@ export function AgentEditor({
         providers={providers}
         disabled={fieldDisabled}
       />
+      <RoutingSection
+        draft={draft}
+        onChange={update}
+        issues={issues}
+        prompts={ofKind("prompt")}
+        disabled={fieldDisabled}
+      />
       <ToolsSection
         draft={draft}
         onChange={update}
@@ -694,6 +702,7 @@ export function AgentEditor({
     { id: "inputs", label: t("inputs.title") },
     { id: "outputs", label: t("outputs.title") },
     { id: "model", label: t("sections.model") },
+    { id: "routing", label: t("routing.title") },
     { id: "tools", label: t("sections.tools") },
     { id: "references", label: t("sections.references") },
     { id: "permissions", label: t("sections.permissions") },

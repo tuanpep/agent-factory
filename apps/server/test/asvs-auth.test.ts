@@ -723,6 +723,7 @@ test("auth contracts contain no password hints, knowledge-based answers or store
     "email",
     "id",
     "name",
+    "region",
     "role",
     "service",
     "updatedAt",

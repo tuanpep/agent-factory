@@ -14,6 +14,7 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
+import type { Provider } from "@xone/contracts/provider";
 import type { Registry } from "@xone/contracts/registry";
 import type { Settings } from "@xone/contracts/settings";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
@@ -41,16 +42,19 @@ import {
   validateSsoSettings,
   type SsoProviderDraft,
 } from "../_lib/sso-settings";
+import { ModelProfilesSection } from "./model-profiles-section";
 
 const loadSettings = () => client.settings.get();
 
 function SsoSettingsForm({
   settings,
   guardrails,
+  providers,
   onReload,
 }: {
   settings: Settings.Detail;
   guardrails: readonly Registry.Summary[];
+  providers: readonly Provider.Info[];
   onReload: () => void;
 }) {
   const t = useTranslations("Settings");
@@ -60,6 +64,7 @@ function SsoSettingsForm({
   const [platformGuardrails, setPlatformGuardrails] = useState<string[]>(() => [
     ...settings.guardrails,
   ]);
+  const [profiles, setProfiles] = useState(() => settings.modelProfiles ?? []);
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState<MappedError>();
   const [saveState, setSaveState] = useState<SaveState>("clean");
@@ -111,6 +116,7 @@ function SsoSettingsForm({
       return client.settings.update({
         ...settings,
         guardrails: platformGuardrails,
+        modelProfiles: profiles,
         sso: { providers: parsed.providers },
       });
     });
@@ -358,6 +364,16 @@ function SsoSettingsForm({
             disabled={pending}
           />
         </FormSection>
+        <ModelProfilesSection
+          profiles={profiles}
+          providers={providers}
+          issues={issues}
+          disabled={pending}
+          onChange={(next) => {
+            setSaveState("dirty");
+            setProfiles(next);
+          }}
+        />
         <Group gap="sm">
           <Button type="submit" loading={pending}>
             {t("save")}
@@ -376,6 +392,7 @@ export function SettingsPage() {
   const guardrails = useResource("registry.list:guardrail", () =>
     client.registry.list({ kind: "guardrail" }),
   );
+  const providers = useResource("provider.list", () => client.provider.list());
 
   return (
     <PageContainer variant="form">
@@ -395,6 +412,7 @@ export function SettingsPage() {
           <SsoSettingsForm
             settings={resource.data}
             guardrails={guardrails.data ?? []}
+            providers={providers.data ?? []}
             onReload={resource.reload}
           />
         )}

@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { AgentSpec } from "./agent-spec"
 import { Knowledge } from "./knowledge"
+import { ModelChoice } from "./model-choice"
 import { Presentation } from "./presentation"
 import { TokenUsage } from "./token-usage"
 import { Toolbox } from "./toolbox"
@@ -84,7 +85,7 @@ export const CreateInput = z
 export type CreateInput = z.infer<typeof CreateInput>
 
 /** Where a run was started from. Server-set; a client's `Run.CreateInput` cannot choose it. */
-export const OriginKind = z.enum(["chat", "api", "mcp", "cron", "webhook", "agent_key"])
+export const OriginKind = z.enum(ModelChoice.ORIGINS)
 export type OriginKind = z.infer<typeof OriginKind>
 
 /**
@@ -142,6 +143,20 @@ export const Dependency = z.object({
 export type Dependency = z.infer<typeof Dependency>
 
 /**
+ * The routing choice a run was accepted with. It names the rule, never the user attributes or input values that
+ * matched it; the selected prompt versions are among the run's `parts`.
+ */
+export const Route = z.object({
+  /** The matched rule's ID; null for the default choice. */
+  rule: z.string().nullable(),
+  /** Hash of the routing rules and selections this was chosen from. */
+  revision: z.string(),
+  /** The approved model profile selected, if the choice names one. */
+  profile: z.string().optional(),
+})
+export type Route = z.infer<typeof Route>
+
+/**
  * The configuration a run was accepted with, written once when the run is created. With the run's `pins` and `parts` it
  * holds identities, digests and limits only: never definitions, credentials or live handles. Access is not captured;
  * it is checked when it is used.
@@ -154,6 +169,7 @@ export const Snapshot = z.object({
     maxCost: z.number().optional(),
   }),
   dependencies: z.array(Dependency).optional(),
+  route: Route.optional(),
 })
 export type Snapshot = z.infer<typeof Snapshot>
 

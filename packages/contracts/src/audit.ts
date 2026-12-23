@@ -58,6 +58,7 @@ export const AuthType = z.enum([
   "auth.invite_created",
   "auth.invite_accepted",
   "user.role_changed",
+  "user.region_changed",
   "user.disabled",
   "token.created",
   "token.revoked",

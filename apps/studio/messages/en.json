@@ -304,7 +304,8 @@
       "name": "Name",
       "role": "Role",
       "password": "Password",
-      "disabled": "Disabled"
+      "disabled": "Disabled",
+      "region": "Region"
     },
     "passwordHint": "At least 12 characters.",
     "roles": {
@@ -337,7 +338,8 @@
       "role": "Role for {name}",
       "disabled": "Disabled for {name}",
       "disableHint": "Disabling signs the user out everywhere and revokes active sessions.",
-      "failed": "Could not update user"
+      "failed": "Could not update user",
+      "regionHint": "Lowercase letters, digits and -. Agent routing rules read it; the user cannot change it."
     },
     "reset": {
       "title": "Reset password for {name}",
@@ -826,7 +828,18 @@
       "contextEstimate": "About {total} tokens before the task: {prompt} instructions, {tools} tool definitions.",
       "contextWindow": "Model context window: {value}",
       "compaction": "History is compacted after {value} tokens.",
-      "contextNote": "A rough estimate. It leaves out the built-in question tool (ask_user), memory, history, the task and attachments."
+      "contextNote": "A rough estimate. It leaves out the built-in question tool (ask_user), memory, history, the task and attachments.",
+      "routing": {
+        "title": "Routing",
+        "default": "No rule matches; the default applies",
+        "matched": "Matched rule {rule}",
+        "profile": "model profile {profile}",
+        "region": "Preview as region",
+        "role": "Preview as role",
+        "inputs": "Inputs (JSON)",
+        "apply": "Preview",
+        "note": "Empty region and role use your own. A run uses the run user's, as an admin set them."
+      }
     },
     "title": "Agents",
     "intro": "Each agent is a prompt, a model and the tools it may use.",
@@ -1466,6 +1479,25 @@
         "fileName": "Name the file.",
         "duplicateFile": "Another expected file already uses this name."
       }
+    },
+    "routing": {
+      "title": "Routing",
+      "description": "Pick extra prompt blocks and a model from who the run is for, where it started and its declared inputs. The first matching rule wins. Rules cannot add tools or permissions.",
+      "empty": "Every run gets the same prompt and model.",
+      "addRule": "Add rule",
+      "rule": "Rule {number}",
+      "ruleID": "Rule ID",
+      "moveUp": "Move {name} up",
+      "moveDown": "Move {name} down",
+      "removeRule": "Remove {name}",
+      "field": "Condition",
+      "values": "Is one of",
+      "removeCondition": "Remove a condition from {name}",
+      "addCondition": "Add condition",
+      "prompts": "Prompt blocks",
+      "profile": "Model profile",
+      "profileHint": "Empty keeps the agent's model.",
+      "default": "Default, when no rule matches"
     }
   },
   "Toolboxes": {
@@ -3015,6 +3047,17 @@
     "permissionWarning": {
       "title": "Stored permissions allow every tool",
       "hint": "Platform settings still contain a wildcard allow rule. Review the stored permission rules and tighten them to fail-closed effect defaults (read allow; idempotent and unsafe ask)."
+    },
+    "modelProfiles": {
+      "title": "Model profiles",
+      "description": "Models that agent routing rules may select. Removing one revokes it: runs that selected it are refused.",
+      "add": "Add profile",
+      "empty": "No approved model profiles.",
+      "id": "Profile ID",
+      "provider": "Provider",
+      "model": "Model",
+      "remove": "Remove",
+      "removeLabel": "Remove model profile {name}"
     }
   },
   "Reviews": {

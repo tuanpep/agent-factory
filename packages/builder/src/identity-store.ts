@@ -50,6 +50,8 @@ export interface Account {
   email: string
   name: string
   role: Auth.Role
+  /** Set by an admin only; routing rules read it. */
+  region?: string
   passwordHash: string | null
   disabled: boolean
   /** Non-signing service accounts may be selected as a run-as identity without a grant. */

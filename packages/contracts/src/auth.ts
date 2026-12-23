@@ -3,6 +3,7 @@ export * as Auth from "./auth"
 import { z } from "zod"
 
 import { Id } from "./id"
+import { ModelChoice } from "./model-choice"
 
 /** Password inputs are capped so an attacker cannot send huge strings to argon2. */
 const PASSWORD_MIN_LENGTH = 12
@@ -36,6 +37,8 @@ export const User = z.object({
   disabled: z.boolean(),
   /** A non-signing identity that triggers and agent keys may run as without a personal grant. */
   service: z.boolean().optional(),
+  /** Set by an admin. Routing rules read it as `user.region`; the user cannot change it. */
+  region: ModelChoice.Slug.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -87,6 +90,8 @@ export const UpdateUserInput = z.object({
   name: z.string().min(1).optional(),
   role: Role.optional(),
   disabled: z.boolean().optional(),
+  /** Null clears it. */
+  region: ModelChoice.Slug.nullable().optional(),
 })
 export type UpdateUserInput = z.infer<typeof UpdateUserInput>
 
