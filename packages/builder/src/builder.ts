@@ -1836,13 +1836,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       },
       preferences: (userID) => memoryStore.preferences(userID),
       updatePreferences: (userID, input) => memoryStore.setPreferences(userID, input),
-      purgeUser: async (userID) => {
-        const owned = await memoryStore.listOwned(userID, { status: "all", includeInvalid: true })
-        let removed = 0
-        for (const entry of owned) if (await memoryStore.removeOwned(userID, entry.id)) removed++
-        await memoryStore.setPreferences(userID, { optedOut: false })
-        return removed
-      },
+      purgeUser: (userID) => memoryStore.purgeUser(userID),
       listShared: async (agentID, actor) => {
         Access.requireSharedMemoryMaintainer(actor)
         return memoryStore.list(Memory.sharedNamespace(agentID))
