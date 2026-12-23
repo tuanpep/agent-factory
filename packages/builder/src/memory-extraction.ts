@@ -11,7 +11,7 @@ import type { Settings as SettingsContract } from "@xone/contracts/settings"
 import { z } from "zod"
 
 import type { AgentStore } from "./agent-store"
-import type { MemoryStore } from "./memory-store"
+import { MemoryStore } from "./memory-store"
 import { Jobs } from "./memory-store/jobs"
 
 const SUMMARY_PREFIX = /^\[Summary of earlier steps\]\s*/
@@ -91,7 +91,6 @@ export function create(options: Options): Extractor {
     if (ERROR_STATUSES.has(run.status as Run.Status)) return
     const agent = options.agents.get(run.agentID)
     if (!agent) return
-    if (run.userID && (await options.memories.preferences(run.userID)).optedOut) return
     const memory = agent.memory ?? Memory.DEFAULT_SETTINGS
     const extraction = memory.extraction ?? Memory.DEFAULT_EXTRACTION
     if (!extraction.enabled || !extraction.topics.length) return
@@ -101,8 +100,15 @@ export function create(options: Options): Extractor {
       agentID: run.agentID,
     })
     if (!namespace) return
+    // A run without a user writes to the agent's shared memory, under the same access rules as the memory tools.
+    const sharedAccess = namespace === Memory.sharedNamespace(run.agentID) ? (memory.shared?.access ?? "none") : "none"
+    if (sharedAccess === "read") return
+    // Skip before any model call; the store checks again in the same step as each write.
+    const state = await options.memories.revocation(namespace)
+    if (state.optedOut || MemoryStore.outdated(state, run.createdAt)) return
     const messages = (await options.runs.messages(run.id)) ?? []
-    const content = runContent(run, messages)
+    // Earlier turns in a session's history may still carry what was deleted or corrected, so read only this turn.
+    const content = runContent(run, state.revokedAt ? [{ role: "user", content: run.task }] : messages)
     if (!content.userMessages.length && !content.compactionSummary && !content.finalAnswer) return
     const model = options.modelFor({ agent, run })
     const candidates = await extractCandidates(model, extraction.topics, content)
@@ -111,6 +117,9 @@ export function create(options: Options): Extractor {
       runID: run.id,
       ...(run.userID === undefined ? {} : { userID: run.userID }),
     }
+    const asOf = run.createdAt
+    // As for the memory tools: writes after untrusted content, or into reviewed shared memory, wait for a person.
+    const review = sharedAccess === "read_write" || messages.some(Prompts.hasUntrustedData)
     for (const candidate of candidates) {
       if (candidate.kind === "instruction") {
         await applyInstructionCandidate({
@@ -121,13 +130,30 @@ export function create(options: Options): Extractor {
           candidate,
           extraction,
           source,
+          asOf,
+          review,
           settings,
           clock,
           log,
-        })
+        }).catch(skipRefused(run.id, log))
         continue
       }
-      await applyCandidate(options.memories, namespace, candidate, extraction, source, model, settings, clock, log)
+      await (
+        review
+          ? saveCandidate(options.memories, namespace, candidate, source, asOf, settings, clock, "pending")
+          : applyCandidate(
+              options.memories,
+              namespace,
+              candidate,
+              extraction,
+              source,
+              asOf,
+              model,
+              settings,
+              clock,
+              log,
+            )
+      ).catch(skipRefused(run.id, log))
     }
     await maintainNamespace(options.memories, namespace, settings, clock)
   }
@@ -159,6 +185,14 @@ export function create(options: Options): Extractor {
     async close() {
       await jobs.close()
     },
+  }
+}
+
+/** A write the store refused is dropped and the job carries on; any other failure fails the job. */
+function skipRefused(runID: string, log: (message: string) => void) {
+  return (cause: unknown) => {
+    if (!(cause instanceof MemoryStore.Refused)) throw cause
+    log(`Memory extraction for run '${runID}' skipped a write: ${cause.message}`)
   }
 }
 
@@ -232,6 +266,8 @@ async function applyInstructionCandidate(input: {
   candidate: ParsedCandidate
   extraction: Memory.Extraction
   source: Memory.Source
+  asOf: string
+  review: boolean
   settings: SettingsContract.Info
   clock: () => Date
   log: (message: string) => void
@@ -244,6 +280,8 @@ async function applyInstructionCandidate(input: {
   const procedural = input.extraction.procedural ?? "personal"
   const key = normalize(text).toLowerCase()
 
+  const write = { source: input.source, asOf: input.asOf }
+
   if (procedural === "agent") {
     if (!input.agentStore) {
       input.log(
@@ -251,6 +289,9 @@ async function applyInstructionCandidate(input: {
       )
       return
     }
+    // Drafts live in another store, so this check cannot be one step with the write.
+    const state = await input.memories.revocation(input.namespace)
+    if (state.optedOut || MemoryStore.outdated(state, input.asOf)) return
     // Merge this run's evidence into one pending draft. The agent head and published versions stay unchanged.
     await input.agentStore.proposeInstruction(input.agentID, {
       text,
@@ -276,13 +317,14 @@ async function applyInstructionCandidate(input: {
   evidence.add(runID)
   const topicPatch = input.candidate.topic === undefined ? {} : { topic: Memory.redact(input.candidate.topic) }
   const pending = same.find((entry) => entry.status === "pending")
-  if (evidence.size < threshold) {
+  if (evidence.size < threshold || input.review) {
     if (pending) {
       await input.memories.update(input.namespace, pending.id, {
         text,
         kind: "instruction",
         status: "pending",
-        source: input.source,
+        expectedRevision: pending.revision,
+        ...write,
         ...topicPatch,
       })
       return
@@ -292,6 +334,7 @@ async function applyInstructionCandidate(input: {
       input.namespace,
       { ...input.candidate, text, kind: "instruction" },
       input.source,
+      input.asOf,
       input.settings,
       input.clock,
       "pending",
@@ -305,7 +348,8 @@ async function applyInstructionCandidate(input: {
       text,
       kind: "instruction",
       status: "active",
-      source: input.source,
+      expectedRevision: pending.revision,
+      ...write,
       ...topicPatch,
     })
     return
@@ -315,6 +359,7 @@ async function applyInstructionCandidate(input: {
     input.namespace,
     { ...input.candidate, text, kind: "instruction" },
     input.source,
+    input.asOf,
     input.settings,
     input.clock,
     "active",
@@ -327,18 +372,19 @@ async function applyCandidate(
   candidate: ParsedCandidate,
   extraction: Memory.Extraction,
   source: Memory.Source,
+  asOf: string,
   model: Model.Info,
   settings: SettingsContract.Info,
   clock: () => Date,
   log: (message: string) => void,
 ) {
   if (!extraction.consolidate) {
-    await saveCandidate(memories, namespace, candidate, source, settings, clock)
+    await saveCandidate(memories, namespace, candidate, source, asOf, settings, clock)
     return
   }
   const matches = await memories.list(namespace, { query: candidate.text, status: "active", limit: 5 })
   if (!matches.length) {
-    await saveCandidate(memories, namespace, candidate, source, settings, clock)
+    await saveCandidate(memories, namespace, candidate, source, asOf, settings, clock)
     return
   }
   const response = await model.generate({
@@ -366,13 +412,15 @@ async function applyCandidate(
   const decision = parsed.data
   if (decision.action === "noop") return
   if (decision.action === "add") {
-    await saveCandidate(memories, namespace, candidate, source, settings, clock)
+    await saveCandidate(memories, namespace, candidate, source, asOf, settings, clock)
     return
   }
   const matched = decision.id ? matches.find((entry) => entry.id === decision.id) : undefined
   if (!matched) return
+  // The decision was made about this revision; a newer one, such as the user's edit, wins.
+  const write = { source, asOf, expectedRevision: matched.revision }
   if (decision.action === "invalidate") {
-    await memories.update(namespace, matched.id, { status: "invalid", source })
+    await memories.update(namespace, matched.id, { status: "invalid", ...write })
     return
   }
   const text = decision.text ? normalize(decision.text).slice(0, 500) : candidate.text
@@ -387,7 +435,7 @@ async function applyCandidate(
     text,
     kind: decision.kind ?? candidate.kind,
     ...(topic === undefined ? {} : { topic: topic === null ? null : Memory.redact(topic) }),
-    source,
+    ...write,
   })
 }
 
@@ -396,6 +444,7 @@ async function saveCandidate(
   namespace: string,
   candidate: ParsedCandidate,
   source: Memory.Source,
+  asOf: string,
   settings: SettingsContract.Info,
   clock: () => Date,
   status: Memory.Status = "active",
@@ -409,6 +458,7 @@ async function saveCandidate(
     kind: candidate.kind,
     status,
     source,
+    asOf,
     ...(candidate.topic === undefined ? {} : { topic: Memory.redact(candidate.topic) }),
     ...(expiresAt === undefined ? {} : { expiresAt }),
   })
@@ -417,7 +467,9 @@ async function saveCandidate(
   if (maxEntries === undefined) return
   const active = await memories.list(namespace, { status: "active" })
   for (const entry of active.slice(maxEntries)) {
-    await memories.update(namespace, entry.id, { status: "invalid", source })
+    await memories
+      .update(namespace, entry.id, { status: "invalid", source, expectedRevision: entry.revision })
+      .catch(ignoreStale)
   }
 }
 
@@ -438,9 +490,20 @@ async function maintainNamespace(
     const tooOld =
       entry.source.by === "extractor" && entry.expiresAt === undefined && Date.parse(entry.updatedAt) <= cutoff
     if (expired || tooOld) {
-      await memories.update(namespace, entry.id, { status: "invalid", source: { by: "maintainer" } })
+      await memories
+        .update(namespace, entry.id, {
+          status: "invalid",
+          source: { by: "maintainer" },
+          expectedRevision: entry.revision,
+        })
+        .catch(ignoreStale)
     }
   }
+}
+
+/** Upkeep leaves an entry that just changed for the next sweep. */
+function ignoreStale(cause: unknown) {
+  if (!(cause instanceof MemoryStore.Refused) || cause.reason !== "stale") throw cause
 }
 
 function normalize(text: string) {

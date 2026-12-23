@@ -6,6 +6,7 @@ import { Id } from "@xone/contracts/id"
 import { Memory } from "@xone/contracts/memory"
 import { SQL } from "bun"
 
+import { MemoryStore } from "../memory-store"
 import type { ListOptions, Record, Store, UpdateInput } from "../memory-store"
 import type { Jobs } from "./jobs"
 import { Search } from "./search"
@@ -63,6 +64,16 @@ const STEPS = [
       opted_out  BOOLEAN NOT NULL DEFAULT FALSE,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
     );`,
+  // Times only, never deleted text: content older than these must not be written back by a delayed job.
+  `CREATE TABLE memory_revocation (
+      namespace  TEXT COLLATE "C" PRIMARY KEY,
+      revoked_at TIMESTAMPTZ NOT NULL
+    );
+    ALTER TABLE memory_user_pref ADD COLUMN revoked_at TIMESTAMPTZ;
+    UPDATE memory_user_pref SET revoked_at = updated_at;
+    INSERT INTO memory_revocation (namespace, revoked_at)
+    SELECT namespace, max(updated_at) FROM memory
+    WHERE status = 'invalid' AND source->>'by' IN ('user', 'agent') GROUP BY namespace;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "memory", steps: STEPS }
@@ -150,6 +161,42 @@ export function connect(sql: SQL): Store {
         ${json(record.source)}::text::json, ${record.revision}, ${record.pinned}, ${record.topic ?? null},
         ${record.expiresAt ?? null}::timestamptz, ${record.createdAt}::timestamptz, ${record.updatedAt}::timestamptz)`
   }
+  /**
+   * Runs a write while holding the owner's lock (a user across all their namespaces, or a shared namespace), so a
+   * deletion or opt-out cannot commit between a check and the write it allows.
+   */
+  const locked = <T>(namespace: string, work: (tx: SQL) => Promise<T>) =>
+    Database.transaction(sql, async (tx) => {
+      const userID = MemoryStore.userOf(namespace)
+      const owner = userID === undefined ? namespace : `user:${userID}`
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`xone.memory:${owner}`}, 0))`
+      return work(tx)
+    })
+  const revocation = async (executor: SQL, namespace: string): Promise<MemoryStore.Revocation> => {
+    const userID = MemoryStore.userOf(namespace) ?? null
+    const rows: { opted_out: boolean | null; revoked_at: Date | string | null }[] = await executor`SELECT
+        p.opted_out, GREATEST(p.revoked_at, r.revoked_at) AS revoked_at
+      FROM (SELECT 1) AS one
+      LEFT JOIN memory_user_pref p ON p.user_id = ${userID}
+      LEFT JOIN memory_revocation r ON r.namespace = ${namespace}`
+    const row = rows[0]!
+    return {
+      optedOut: row.opted_out ?? false,
+      ...(row.revoked_at === null ? {} : { revokedAt: iso(row.revoked_at) }),
+    }
+  }
+  const revoke = async (executor: SQL, namespace: string) => {
+    await executor`INSERT INTO memory_revocation (namespace, revoked_at)
+      VALUES (${namespace}, ${new Date().toISOString()}::timestamptz)
+      ON CONFLICT (namespace) DO UPDATE SET
+        revoked_at = GREATEST(memory_revocation.revoked_at, EXCLUDED.revoked_at)`
+  }
+  const writePreferences = async (executor: SQL, userID: string, optedOut: boolean) => {
+    await executor`INSERT INTO memory_user_pref (user_id, opted_out, updated_at, revoked_at)
+      VALUES (${userID}, ${optedOut}, clock_timestamp(), ${new Date().toISOString()}::timestamptz)
+      ON CONFLICT (user_id) DO UPDATE SET opted_out = EXCLUDED.opted_out, updated_at = EXCLUDED.updated_at,
+        revoked_at = GREATEST(memory_user_pref.revoked_at, EXCLUDED.revoked_at)`
+  }
   return {
     async get(id) {
       const rows: MemoryRow[] = await sql<MemoryRow[]>`SELECT ${columns} FROM memory WHERE id = ${id}`
@@ -157,35 +204,38 @@ export function connect(sql: SQL): Store {
     },
     async save(namespace, raw, options = {}) {
       const text = Memory.redact(raw)
-      const rows: MemoryRow[] = await sql<MemoryRow[]>`SELECT ${columns} FROM memory
-        WHERE namespace = ${namespace} AND status <> 'invalid' ORDER BY updated_at DESC, id DESC`
-      const duplicate = rows.map(readMemory).find((record) => normalizeText(record.text) === normalizeText(text))
-      if (duplicate) return duplicate
-      const now = new Date().toISOString()
-      const record: Record = {
-        id: Id.create("memory"),
-        namespace,
-        text,
-        kind: options.kind ?? "fact",
-        status: options.status ?? "active",
-        source: options.source ?? agentSource,
-        revision: 1,
-        ...(options.topic === undefined ? {} : { topic: options.topic }),
-        ...(options.expiresAt === undefined ? {} : { expiresAt: options.expiresAt }),
-        pinned: options.pinned ?? false,
-        createdAt: now,
-        updatedAt: now,
-      }
-      await Database.transaction(sql, async (tx) => {
+      return locked(namespace, async (tx) => {
+        MemoryStore.admitSave(await revocation(tx, namespace), options)
+        const rows: MemoryRow[] = await tx<MemoryRow[]>`SELECT ${columns} FROM memory
+          WHERE namespace = ${namespace} AND status <> 'invalid' ORDER BY updated_at DESC, id DESC`
+        const duplicate = rows.map(readMemory).find((record) => normalizeText(record.text) === normalizeText(text))
+        if (duplicate) return duplicate
+        const now = new Date().toISOString()
+        const record: Record = {
+          id: Id.create("memory"),
+          namespace,
+          text,
+          kind: options.kind ?? "fact",
+          status: options.status ?? "active",
+          source: options.source ?? agentSource,
+          revision: 1,
+          ...(options.topic === undefined ? {} : { topic: options.topic }),
+          ...(options.expiresAt === undefined ? {} : { expiresAt: options.expiresAt }),
+          pinned: options.pinned ?? false,
+          createdAt: now,
+          updatedAt: now,
+        }
         await insertHead(tx, record)
         await insertVersion(tx, record)
+        return record
       })
-      return record
     },
     async update(namespace, id, input: UpdateInput) {
-      return Database.transaction(sql, async (tx) => {
+      return locked(namespace, async (tx) => {
         const current = await findInNamespace(tx, namespace, id, true)
         if (!current) return undefined
+        MemoryStore.admitUpdate(await revocation(tx, namespace), current, input)
+        if (MemoryStore.revokes(current, input)) await revoke(tx, namespace)
         const now = new Date().toISOString()
         const next: Record = {
           ...current,
@@ -258,9 +308,12 @@ export function connect(sql: SQL): Store {
       return rows.map(readMemory)
     },
     async remove(namespace, id) {
-      const rows: unknown[] = await sql`DELETE FROM memory
-        WHERE namespace = ${namespace} AND id = ${id} RETURNING id`
-      return rows.length > 0
+      return locked(namespace, async (tx) => {
+        const rows: unknown[] = await tx`DELETE FROM memory
+          WHERE namespace = ${namespace} AND id = ${id} RETURNING id`
+        if (rows.length) await revoke(tx, namespace)
+        return rows.length > 0
+      })
     },
     async listOwned(userID, options = {}) {
       if (options.runID !== undefined) {
@@ -294,10 +347,13 @@ export function connect(sql: SQL): Store {
       return options.limit === undefined ? mapped : mapped.slice(0, Math.max(0, options.limit))
     },
     async removeOwned(userID, id) {
-      const rows: unknown[] = await sql`DELETE FROM memory
-        WHERE id = ${id} AND (namespace = ${`user:${userID}`} OR starts_with(namespace, ${`user:${userID}/`}))
-        RETURNING id`
-      return rows.length > 0
+      return locked(`user:${userID}`, async (tx) => {
+        const rows: { namespace: string }[] = await tx`DELETE FROM memory
+          WHERE id = ${id} AND (namespace = ${`user:${userID}`} OR starts_with(namespace, ${`user:${userID}/`}))
+          RETURNING namespace`
+        if (rows[0]) await revoke(tx, rows[0].namespace)
+        return rows.length > 0
+      })
     },
     async preferences(userID) {
       const rows: { opted_out: boolean }[] = await sql`SELECT opted_out FROM memory_user_pref
@@ -305,12 +361,19 @@ export function connect(sql: SQL): Store {
       return { optedOut: rows[0]?.opted_out ?? false }
     },
     async setPreferences(userID, input) {
-      const rows: { opted_out: boolean }[] = await sql`INSERT INTO memory_user_pref (user_id, opted_out, updated_at)
-        VALUES (${userID}, ${input.optedOut}, clock_timestamp())
-        ON CONFLICT (user_id) DO UPDATE SET opted_out = EXCLUDED.opted_out, updated_at = EXCLUDED.updated_at
-        RETURNING opted_out`
-      return { optedOut: rows[0]?.opted_out ?? input.optedOut }
+      await locked(`user:${userID}`, (tx) => writePreferences(tx, userID, input.optedOut))
+      return { optedOut: input.optedOut }
     },
+    async purgeUser(userID) {
+      return locked(`user:${userID}`, async (tx) => {
+        const rows: unknown[] = await tx`DELETE FROM memory
+          WHERE namespace = ${`user:${userID}`} OR starts_with(namespace, ${`user:${userID}/`})
+          RETURNING id`
+        await writePreferences(tx, userID, false)
+        return rows.length
+      })
+    },
+    revocation: (namespace) => revocation(sql, namespace),
     async all() {
       const rows = await sql<MemoryRow[]>`SELECT ${columns} FROM memory ORDER BY updated_at DESC, id DESC`
       return rows.map(readMemory)

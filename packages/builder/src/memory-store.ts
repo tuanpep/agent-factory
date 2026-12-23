@@ -15,6 +15,11 @@ export interface SaveOptions {
   topic?: string
   expiresAt?: string
   pinned?: boolean
+  /**
+   * For writes derived from earlier content, such as background extraction: when that content was current. The write
+   * is refused if the user has since opted out, or deleted or corrected something in this namespace.
+   */
+  asOf?: string
 }
 
 export interface UpdateInput {
@@ -25,6 +30,32 @@ export interface UpdateInput {
   topic?: string | null
   expiresAt?: string | null
   pinned?: boolean
+  /** As on `SaveOptions`. */
+  asOf?: string
+  /** Apply only if the entry is still at this revision. */
+  expectedRevision?: number
+}
+
+/** What currently limits writes into one namespace. */
+export interface Revocation {
+  optedOut: boolean
+  /** When a person last deleted or corrected something here, purged, or changed the memory preference. */
+  revokedAt?: string
+}
+
+/** A write that consent, a later deletion or correction, or a newer revision does not allow. Nothing was stored. */
+export class Refused extends Error {
+  constructor(readonly reason: "opted_out" | "revoked" | "stale" | "forgotten") {
+    super(REFUSALS[reason])
+    this.name = "MemoryRefused"
+  }
+}
+
+const REFUSALS = {
+  opted_out: "Long-term memory is turned off for this user.",
+  revoked: "Memory in this scope was deleted or corrected after this content was written.",
+  stale: "This memory changed since it was read.",
+  forgotten: "This memory was deleted and only a person can restore it.",
 }
 
 export interface ListOptions {
@@ -55,7 +86,10 @@ export interface RecallOptions {
   mode?: Memory.RecallMode
 }
 
-/** The long-term memory port: stored per namespace, readable only inside that namespace. */
+/**
+ * The long-term memory port: stored per namespace, readable only inside that namespace. `save` and `update` check
+ * consent, `asOf` and the revision in the same step as the write, and throw `Refused`.
+ */
 export interface Store {
   /** One entry by ID when it exists, regardless of namespace; for maintainer review and promotion. */
   get(id: string): Promise<Record | undefined>
@@ -74,6 +108,9 @@ export interface Store {
   /** Per-user memory preference: opting out stops recall and memory tools for that account. */
   preferences(userID: string): Promise<Memory.Preferences>
   setPreferences(userID: string, input: Memory.PreferencesInput): Promise<Memory.Preferences>
+  /** Deletes every entry of this user and resets the opt-out in one step; returns how many entries were removed. */
+  purgeUser(userID: string): Promise<number>
+  revocation(namespace: string): Promise<Revocation>
   all(): Promise<Record[]>
   close(): Promise<void>
 }
@@ -82,11 +119,79 @@ const order = (a: Record, b: Record) => b.updatedAt.localeCompare(a.updatedAt) |
 const normalizeText = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase()
 const agentSource: Memory.Source = { by: "agent" }
 
+/** The user a namespace belongs to; undefined for shared agent memory. */
+export const userOf = (namespace: string) => /^user:([^/]+)/.exec(namespace)?.[1]
+
+/** Writes made without a person in front of them; they need the user's opt-in. */
+const automated = (source: Memory.Source) => source.by === "agent" || source.by === "extractor"
+
+/** Whether content that was current at `asOf` predates a deletion or correction. */
+export const outdated = (state: Revocation, asOf: string) =>
+  state.revokedAt !== undefined && Date.parse(state.revokedAt) >= Date.parse(asOf)
+
+/** Commit check for a new entry; adapters call it in the same step as the insert. */
+export function admitSave(state: Revocation, options: SaveOptions) {
+  if (state.optedOut && automated(options.source ?? agentSource)) throw new Refused("opted_out")
+  if (options.asOf === undefined) return
+  if (state.optedOut) throw new Refused("opted_out")
+  if (outdated(state, options.asOf)) throw new Refused("revoked")
+}
+
+/** Commit check for a change; adapters call it in the same step as the write. Deleting needs no opt-in. */
+export function admitUpdate(state: Revocation, current: Record, input: UpdateInput) {
+  const writer = input.source
+  const deletes = input.status === "invalid"
+  if (state.optedOut && writer && automated(writer) && !deletes) throw new Refused("opted_out")
+  if (input.asOf !== undefined && state.optedOut) throw new Refused("opted_out")
+  if (input.asOf !== undefined && outdated(state, input.asOf)) throw new Refused("revoked")
+  if (input.expectedRevision !== undefined && input.expectedRevision !== current.revision) throw new Refused("stale")
+  if (writer && automated(writer) && current.status === "invalid" && (input.status ?? "invalid") !== "invalid")
+    throw new Refused("forgotten")
+}
+
+/**
+ * Whether a change deletes or corrects what was stored, so older content must not write here again. Extraction and
+ * retention (a maintainer source without a person) do not count.
+ */
+export function revokes(current: Record, input: UpdateInput) {
+  const writer = input.source
+  if (writer?.by === "extractor" || (writer?.by === "maintainer" && writer.userID === undefined)) return false
+  return (
+    (input.status === "invalid" && current.status !== "invalid") ||
+    (input.text !== undefined && Memory.redact(input.text) !== current.text)
+  )
+}
+
 /** In-memory adapter: tests and when nothing should be kept. */
 export function memory(): Store {
   const records = new Map<string, Record>()
   const versions = new Map<string, Record[]>()
   const preferences = new Map<string, Memory.Preferences>()
+  /** Revocation times only, never deleted text: by namespace, and by user for purges and preference changes. */
+  const revokedNamespaces = new Map<string, string>()
+  const revokedUsers = new Map<string, string>()
+  // Nothing below awaits between reading this and writing, which makes each check and write one step.
+  const revocation = (namespace: string): Revocation => {
+    const userID = userOf(namespace)
+    const revokedAt = [revokedNamespaces.get(namespace), userID === undefined ? undefined : revokedUsers.get(userID)]
+      .filter((value) => value !== undefined)
+      .toSorted()
+      .at(-1)
+    return {
+      optedOut: userID !== undefined && (preferences.get(userID)?.optedOut ?? false),
+      ...(revokedAt === undefined ? {} : { revokedAt }),
+    }
+  }
+  const revoke = (namespace: string) => revokedNamespaces.set(namespace, new Date().toISOString())
+  const drop = (record: Record) => {
+    revoke(record.namespace)
+    versions.delete(record.id)
+    records.delete(record.id)
+  }
+  const setPreferences = (userID: string, optedOut: boolean) => {
+    preferences.set(userID, { optedOut })
+    revokedUsers.set(userID, new Date().toISOString())
+  }
   const clone = (record: Record): Record => structuredClone(record)
   const visible = (record: Record, options: ListOptions) => {
     if (options.status === "all") return true
@@ -124,6 +229,7 @@ export function memory(): Store {
     },
     async save(namespace, raw, options = {}) {
       const text = Memory.redact(raw)
+      admitSave(revocation(namespace), options)
       const duplicate = [...records.values()].find(
         (record) =>
           record.namespace === namespace &&
@@ -153,6 +259,8 @@ export function memory(): Store {
     async update(namespace, id, input) {
       const current = records.get(id)
       if (!current || current.namespace !== namespace) return undefined
+      admitUpdate(revocation(namespace), current, input)
+      if (revokes(current, input)) revoke(namespace)
       const now = new Date().toISOString()
       const next: Record = {
         ...clone(current),
@@ -191,8 +299,8 @@ export function memory(): Store {
     async remove(namespace, id) {
       const record = records.get(id)
       if (!record || record.namespace !== namespace) return false
-      versions.delete(id)
-      return records.delete(id)
+      drop(record)
+      return true
     },
     async listOwned(userID, options = {}) {
       if (options.runID !== undefined) {
@@ -219,17 +327,23 @@ export function memory(): Store {
     async removeOwned(userID, id) {
       const record = records.get(id)
       if (!record || !Memory.ownedNamespace(record.namespace, userID)) return false
-      versions.delete(id)
-      return records.delete(id)
+      drop(record)
+      return true
     },
     async preferences(userID) {
       return structuredClone(preferences.get(userID) ?? { optedOut: false })
     },
     async setPreferences(userID, input) {
-      const next: Memory.Preferences = { optedOut: input.optedOut }
-      preferences.set(userID, next)
-      return structuredClone(next)
+      setPreferences(userID, input.optedOut)
+      return { optedOut: input.optedOut }
     },
+    async purgeUser(userID) {
+      const owned = [...records.values()].filter((record) => Memory.ownedNamespace(record.namespace, userID))
+      owned.forEach(drop)
+      setPreferences(userID, false)
+      return owned.length
+    },
+    revocation: async (namespace) => revocation(namespace),
     all: async () => [...records.values()].toSorted(order).map(clone),
     close: async () => {},
   }
