@@ -29,6 +29,8 @@ live registry, and wires the engine to it. Any save or settings update recompile
   scores in `score-store.ts` and never reach score listeners, traces or test cases. Every limit (consent, scope,
   retention, budget) is checked when a run is sampled and again when it is scored. Money fails closed: no call without a
   configured price, and a sent call is stored as of unknown cost before it goes out.
+- `run-audit.ts` projects one run and its delegated runs for audit on every read. It stores nothing and never adds the
+  task, inputs, model text, tool arguments or output; a new field must hold none of them.
 - `evidence.ts` checks stored citations against the viewer's current access before they are served; new places that
   serve runs or events must go through it. Stored records are never rewritten.
 - `artifacts.ts` owns generated file writes, scoped reads and cleanup. A file past retention is refused by every read

@@ -18,6 +18,7 @@ parsing and framing.
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `event.ts`       | `Event.Info`, the union of everything a run reports. `Event.Input` is it without `runID`, `seq`, `time`. `applyWaiting` and `phase` fold the lifecycle.                                                                                        |
 | `run.ts`         | `Run.Info`, `Run.Status`, `Run.StopReason`, `Run.CreateInput`.                                                                                                                                                    |
+| `run-audit.ts`   | `RunAudit.Info`: a run explained for audit, without inputs or payloads. |
 | `evaluation.ts`  | `Evaluation.Policy`, `Info`, `Report`, `Consent`: sampled scoring of delivered runs.                                                                                                                              |
 | `artifact.ts`    | `Artifact.Info`: metadata returned for a ready run artifact.                                                                                                                                    |
 | `session.ts`     | `Session.Info`, `Session.CreateInput`, `UpdateInput`, `ListQuery`, `Page`.                                                                                                                      |

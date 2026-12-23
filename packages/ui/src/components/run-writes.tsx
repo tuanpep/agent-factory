@@ -43,7 +43,10 @@ export function RunWrites({
   revision,
   load,
   onReview,
+  hideArguments,
 }: {
+  /** For audit views: names each write by its effect ID, which the service was sent, and not by what was sent. */
+  hideArguments?: boolean;
   /** Changes when the run reports another unconfirmed write. Empty when it has none, and then nothing is read. */
   revision: string;
   load: () => Promise<RunWriteValue[]>;
@@ -96,6 +99,7 @@ export function RunWrites({
           <UnknownWrite
             key={write.id}
             write={write}
+            hideArguments={hideArguments}
             onReview={async (finding) => {
               // Someone else may have recorded it first: either way, show what is stored now.
               await onReview(write.id, finding).finally(refresh);
@@ -109,9 +113,11 @@ export function RunWrites({
 
 function UnknownWrite({
   write,
+  hideArguments,
   onReview,
 }: {
   write: RunWriteValue;
+  hideArguments?: boolean;
   onReview: (finding: RunWriteFinding) => Promise<void>;
 }) {
   const t = useTranslations("RunOutcome.write");
@@ -164,7 +170,9 @@ function UnknownWrite({
         <Text span ff="monospace" size="sm">
           {write.tool}
         </Text>{" "}
-        {summarizeArguments(write.arguments)}
+        {hideArguments
+          ? t("effect", { id: write.id })
+          : summarizeArguments(write.arguments)}
       </Text>
       {found ? (
         <Text size="sm" role="status" style={{ overflowWrap: "anywhere" }}>

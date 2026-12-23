@@ -187,6 +187,7 @@
     "steps": "Các bước",
     "write": {
       "title": "Hành động cần kiểm tra",
+      "effect": "Mã tác động {id}",
       "prompt": "Yêu cầu đã được gửi nhưng không nhận được phản hồi. Hãy kiểm tra trong dịch vụ xem hành động đã xảy ra chưa, rồi ghi lại kết quả.",
       "happened": "Đã xảy ra",
       "didNotHappen": "Chưa xảy ra",

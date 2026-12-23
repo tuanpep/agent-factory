@@ -1,15 +1,6 @@
 "use client";
 
-import {
-  Anchor,
-  Group,
-  NavLink,
-  Select,
-  SimpleGrid,
-  Stack,
-  Text,
-} from "@mantine/core";
-import type { Run } from "@xone/contracts/run";
+import { NavLink, Select, Stack } from "@mantine/core";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useRunStatusLabel } from "@xone/ui/components/run-status";
 import { useFormatter, useTranslations } from "next-intl";
@@ -18,14 +9,12 @@ import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { EmptyState } from "@/app/_components/empty-state";
-import { FormSection } from "@/app/_components/form-section";
 import { LoadState } from "@/app/_components/load-state";
-import { RunOutcome } from "@/app/_components/run-outcome";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { useResource } from "@/app/_lib/use-request";
-import { useRunEvents } from "@/app/_lib/use-run-events";
 import { AuditTabs } from "./audit-tabs";
+import { RunAuditPanel } from "./run-audit-panel";
 import classes from "./runs-page.module.css";
 
 const loadRuns = () => client.run.list();
@@ -90,90 +79,14 @@ export function RunsPage() {
               />
             ))}
           </nav>
-          <RunTrace key={selected.id} run={selected} />
+          <RunAuditPanel
+            key={selected.id}
+            runID={selected.id}
+            agentID={selected.agentID}
+            agent={selected.agent}
+          />
         </div>
       )}
     </Stack>
-  );
-}
-
-function RunTrace({ run }: { run: Run.Info }) {
-  const t = useTranslations("Audit.runs");
-  const statusLabel = useRunStatusLabel();
-  const format = useFormatter();
-  const { events, error, settled, reconnecting, retry } = useRunEvents(
-    run.id,
-    run.status === "running",
-  );
-
-  const end = events.findLast((event) => event.type === "run.finished");
-  const metrics = [
-    [t("steps"), format.number(end?.steps ?? run.steps)],
-    [t("tokens"), format.number((end?.usage ?? run.usage).total)],
-    [
-      t("cost"),
-      format.number((end?.usage ?? run.usage).cost, {
-        style: "currency",
-        currency: "USD",
-        maximumFractionDigits: 4,
-      }),
-    ],
-  ];
-  return (
-    <FormSection
-      title={run.agent}
-      actions={
-        <Anchor component={Link} href={`/agents/${run.agentID}`}>
-          {t("agent")}
-        </Anchor>
-      }
-    >
-      <Text ff="monospace" c="dimmed" size="xs">
-        {run.id}
-      </Text>
-      <SimpleGrid cols={{ base: 2, sm: 3 }}>
-        {metrics.map(([label, value]) => (
-          <Stack key={label} gap={0}>
-            <Text c="dimmed" size="xs">
-              {label}
-            </Text>
-            <Text fw={600}>{value}</Text>
-          </Stack>
-        ))}
-      </SimpleGrid>
-      {error !== undefined && <LoadState error={error} onRetry={retry} />}
-      <RunOutcome run={run} events={events} reconnecting={reconnecting} />
-      {events.length === 0 &&
-        !error &&
-        (settled ? <Text c="dimmed">{t("noEvents")}</Text> : <LoadState />)}
-      <ol className={classes.timeline} aria-label={t("trace")}>
-        {events.map((event) => (
-          <li key={event.seq}>
-            <Group gap="sm">
-              <Text size="xs" c="dimmed">
-                {format.dateTime(new Date(event.time), { timeStyle: "medium" })}
-              </Text>
-              <Text ff="monospace">{event.type}</Text>
-              {(event.type === "tool.called" ||
-                event.type === "tool.finished") && (
-                <Text ff="monospace">{event.tool}</Text>
-              )}
-              {event.type === "run.started" && (
-                <Text ff="monospace">{event.model}</Text>
-              )}
-              {event.type === "tool.finished" && (
-                <Text size="xs" c={event.isError ? "red" : "dimmed"}>
-                  {event.isError && `${statusLabel("failed")} · `}
-                  {format.number(event.durationMs, {
-                    style: "unit",
-                    unit: "millisecond",
-                  })}
-                </Text>
-              )}
-            </Group>
-          </li>
-        ))}
-      </ol>
-    </FormSection>
   );
 }

@@ -187,6 +187,7 @@
     "steps": "Steps",
     "write": {
       "title": "Actions to check",
+      "effect": "Effect ID {id}",
       "prompt": "This was sent, but no answer came back. Check in the service whether it happened, then record what you found.",
       "happened": "It happened",
       "didNotHappen": "It did not happen",

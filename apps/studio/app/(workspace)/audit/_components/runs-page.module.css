@@ -11,6 +11,10 @@
   overflow: auto;
 }
 
+.fact {
+  overflow-wrap: anywhere;
+}
+
 .timeline {
   margin: 8px 0 0;
   padding: 0;
