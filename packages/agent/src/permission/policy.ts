@@ -86,7 +86,7 @@ export function merge(base: Permission.Ruleset, override?: Permission.Ruleset): 
 
 const RANK: Record<Permission.Action, number> = { allow: 0, ask: 1, deny: 2 }
 
-function stricter(a: Permission.Action, b: Permission.Action): Permission.Action {
+export function stricter(a: Permission.Action, b: Permission.Action): Permission.Action {
   return RANK[a] >= RANK[b] ? a : b
 }
 

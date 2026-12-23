@@ -54,6 +54,11 @@ export const Info = z.discriminatedUnion("type", [
     callID: z.string(),
     tool: z.string(),
     arguments: z.string(),
+    /** The resolved operation, when the arguments could be resolved: safe references, never the original values. */
+    effect: z.enum(["read", "idempotent", "unsafe"]).optional(),
+    resources: z.array(z.string()).optional(),
+    pin: Toolbox.ToolPin.optional(),
+    connections: z.array(Permission.ConnectionRef).optional(),
   }),
   z.object({ ...base, type: z.literal("permission.asked"), request: Permission.Request }),
   z.object({ ...base, type: z.literal("connection.required"), request: Connection.Request }),
@@ -80,7 +85,14 @@ export const Info = z.discriminatedUnion("type", [
     message: z.string().optional(),
     /** True when an `always` was saved as a rule that outlives the run. */
     remembered: z.boolean().optional(),
-    /** The original and replaced arguments when the person edited the call before allowing it. */
+    /** The user who answered, when a person did and is known. */
+    repliedBy: z.string().optional(),
+    /** True when the edit changed the call, so this reply authorized nothing and the call is asked about again. */
+    invalidated: z.boolean().optional(),
+    /**
+     * The original and replaced arguments when the person edited the call: on the reply that edited it, and on the
+     * approval of the edited call.
+     */
     edit: z.object({ original: z.string(), edited: z.string() }).optional(),
   }),
   z.object({ ...base, type: z.literal("input.requested"), request: Permission.Question }),

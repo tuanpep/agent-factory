@@ -17,6 +17,10 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   run is cancelled mid-batch. Order inside a tool call: parse, then permission, then execute. Parse and permission
   run in call order; approved `readOnly` tools may run in parallel; results are pushed in call order.
 - `repeatLimit` identical tool-call steps in a row get one nudge; twice that ends the run as `looped`.
+- An approval covers one call: its request ID is held in memory with the run, call, operation, target, arguments and
+  attempt. An edit that changes the parsed arguments grants nothing; the edited call passes every check again and gets
+  a new request. Authority and the named connection are checked again right before a call is sent. Events and pending
+  requests carry screened arguments, never the originals.
 - Content guards run at `input` before the task reaches the model, at `tool.input` after parsing and before
   permission, at `memory.write` before a memory save, at `tool.output` before a tool result reaches the model,
   and at `output` before a final answer is recorded. `block` stops the guarded operation (and ends the run at

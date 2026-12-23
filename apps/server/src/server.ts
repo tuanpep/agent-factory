@@ -215,6 +215,10 @@ export async function compose(
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
     isAdminOwner,
     authorizeRunAs,
+    activeUser: async (userID: string) => {
+      const account = await identity.user(userID)
+      return account && !account.disabled ? { role: account.role } : undefined
+    },
     attachments,
     artifacts,
     native: {

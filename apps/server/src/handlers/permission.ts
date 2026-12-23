@@ -40,10 +40,18 @@ export function permissionHandlers(app: Builder.Info) {
       if ("response" in input) return input.response
       const requestID = c.req.param("requestID")
       const request = permission.list().find((candidate) => candidate.id === requestID)
+      const actor = Middleware.actorOf(c)
       const answered =
         request !== undefined &&
-        (await mayAct(request.runID, Middleware.actorOf(c))) &&
-        permission.reply(requestID, input.data.reply, input.data.message, input.data.remember, input.data.edit)
+        (await mayAct(request.runID, actor)) &&
+        permission.reply(
+          requestID,
+          input.data.reply,
+          input.data.message,
+          input.data.remember,
+          input.data.edit,
+          actor.id,
+        )
       return answered ? Http.empty() : Http.error("not_found", "No pending permission request with that ID")
     })
 }

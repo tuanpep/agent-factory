@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import type { Event } from "@xone/contracts/event"
 import type { Knowledge } from "@xone/contracts/knowledge"
+import type { Permission as PermissionContract } from "@xone/contracts/permission"
 import { TOOL_NAMES } from "@xone/contracts/memory"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
@@ -47,6 +48,11 @@ export interface Options {
   model: Model.Info
   tools: Tool.Registry
   permission: Permission.Gate
+  /**
+   * What the run may do now, read before a call is asked about and again right before it is sent. `refusal` stops the
+   * call; `ruleset` is today's rules, which may only tighten the run's. `approvedBy` is who allowed the call.
+   */
+  authority?: (approvedBy?: string) => Promise<{ refusal?: string; ruleset?: PermissionContract.Ruleset }>
   /** Connect asks pause a tool call like a permission ask. Without it, tools cannot ask for connections. */
   connection?: Connection.Gate
   /** Safety net: the model decides when it is done, this decides when it must stop. */
@@ -129,6 +135,8 @@ const STOP_REASONS = {
 export interface StartedCall {
   step: number
   callID: string
+  /** The arguments an edit put in place of the model's, as they may be stored. */
+  arguments?: string
 }
 
 /** Everything needed to continue a run after its process died. */
@@ -632,8 +640,8 @@ async function resume(
 /**
  * Retries an unsafe call that may have run before the crash. It always asks a person, even when the policy or a
  * saved approval would allow the tool, because repeating an effect is the decision being made. The stored
- * arguments go through `tool.input` and a memory save also through `memory.write`, as on a fresh call. Returns
- * `retried: false` when the tool can no longer be prepared, so the caller falls back to `INTERRUPTED`.
+ * arguments, or the ones an edit put in their place, pass the same checks as a fresh call. Returns `retried: false`
+ * when the tool can no longer be prepared, so the caller falls back to `INTERRUPTED`.
  */
 async function retryUnsafe(
   options: Options,
@@ -641,153 +649,40 @@ async function retryUnsafe(
   step: number,
   call: Model.ToolCall,
 ): Promise<{ retried: boolean; blocked?: string }> {
-  const context = prepareContext(options, state, call)
-  const initial = options.tools.prepare(call.name, call.arguments, context)
-  if ("error" in initial) return { retried: false }
-  const refused = (outcome: Tool.Outcome, audit: Audit): Running => ({
-    call,
-    started: performance.now(),
-    outcome: Promise.resolve(outcome),
-    parallel: false,
-    audit,
-  })
-  const input = await checkToolInput(options, call, call.arguments)
-  if ("error" in input) {
-    await finish(options, state, refused(Tool.failure(input.error), lookedUpAudit(options, call, false)))
-    return { retried: true, ...(input.blocked ? { blocked: input.blocked } : {}) }
-  }
-  const guarded = input.arguments
-  const prepared = guarded === call.arguments ? initial : options.tools.prepare(call.name, guarded, context)
-  if ("error" in prepared) {
-    await finish(
-      options,
-      state,
-      refused(
-        Tool.failure(`Invalid arguments after guardrail redaction: ${prepared.error}`),
-        lookedUpAudit(options, call, false),
-      ),
-    )
-    return { retried: true }
-  }
-  const effective = await guardPrepared(options, call, prepared, guarded)
-  if ("error" in effective) {
-    await finish(options, state, refused(Tool.failure(effective.error), lookedUpAudit(options, call, false)))
-    return { retried: true, ...(effective.blocked ? { blocked: effective.blocked } : {}) }
-  }
-  const { prepared: parsed, arguments: permissionArguments } = effective
+  const started = state.started?.find((entry) => entry.step === step && entry.callID === call.id)
+  const stored = started?.arguments === undefined ? call : { ...call, arguments: started.arguments }
+  const context = prepareContext(options, state, stored)
+  if ("error" in options.tools.prepare(call.name, stored.arguments, context)) return { retried: false }
+  const input = await screenToolInput(options, stored, stored.arguments)
+  await announceFindings(options, input.findings, call.id)
   // A reconfirming gate asks even when the policy allows, keeps any deny in the governing ruleset, and ignores
   // saved, remembered and `always` approvals.
-  const gate = options.permission.reconfirm(parsed.tool.name)
-  const decision = await gate.ask(
-    {
-      runID: options.runID,
-      callID: call.id,
-      tool: parsed.tool.name,
-      resources: parsed.resources,
-      arguments: permissionArguments,
-      tainted: state.tainted,
-      effect: options.effectOf?.(parsed) ?? Tool.effectOf(parsed.tool),
-    },
-    options.signal,
+  const approved = await recheck(
+    options,
+    state,
+    await admit(options, state, { call: stored, recorded: stored, input }, options.permission.reconfirm(call.name)),
   )
   // Cancelled while asking. The first attempt may have happened, so this is not reported as never run.
-  if (options.signal?.aborted) {
-    await finish(
-      options,
-      state,
-      refused(Tool.failure(INTERRUPTED), { pin: parsed.tool.pin, resources: parsed.resources, approval: "none" }),
-    )
-    return { retried: true }
-  }
-  const approval: Approval = decision.allowed ? "allowed" : decision.reason === "denied" ? "denied" : "rejected"
-  const audit: Audit = { pin: parsed.tool.pin, resources: parsed.resources, approval }
-  if (!decision.allowed && decision.reason === "denied") {
-    await finish(
-      options,
-      state,
-      refused(
-        Tool.failure(
-          `The permission policy does not allow ${parsed.tool.name} on ${parsed.resources.join(", ") || "this input"}.`,
-        ),
-        audit,
-      ),
-    )
-    return { retried: true }
-  }
-  if (!decision.allowed) {
-    await finish(
-      options,
-      state,
-      refused(
-        {
-          output: decision.message ? `The user rejected this action: ${decision.message}` : REJECTED,
-          isError: false,
-        },
-        audit,
-      ),
-    )
-    return { retried: true }
-  }
-  const edited = await withEdit(options, call, parsed, decision, context)
-  if ("error" in edited) {
-    await finish(
-      options,
-      state,
-      refused(Tool.failure(`Edited arguments are invalid: ${edited.error}`), { ...audit, approval: "allowed" }),
-    )
-    return { retried: true, ...(edited.blocked ? { blocked: edited.blocked } : {}) }
-  }
-  let tool = edited
-  if (tool.tool.name === TOOL_NAMES.save) {
-    const memoryInput = tool.input as { text?: unknown }
-    if (typeof memoryInput.text === "string") {
-      const write = await check(options, "memory.write", memoryInput.text, { callID: call.id, tool: tool.tool.name })
-      await announce(options, write, call.id)
-      if (stopped(write.action)) {
-        const trip = write.action === "trip" ? blockedMessage(write) : undefined
-        await finish(
-          options,
-          state,
-          refused(Tool.failure(blockedMessage(write)), { ...audit, resources: tool.resources, approval: "allowed" }),
-        )
-        return trip === undefined ? { retried: true } : { retried: true, blocked: trip }
-      }
-      if (write.action === "redact") {
-        const rewritten = options.tools.prepare(tool.tool.name, JSON.stringify({ ...memoryInput, text: write.content }))
-        if ("error" in rewritten) {
-          await finish(
-            options,
-            state,
-            refused(Tool.failure(`Invalid memory input after guardrail redaction: ${rewritten.error}`), {
-              ...audit,
-              resources: tool.resources,
-              approval: "allowed",
-            }),
-          )
-          return { retried: true }
-        }
-        tool = rewritten
-      }
-    }
-  }
+  const cancelled = approved.effect === undefined && options.signal?.aborted
+  if (approved.effect === "unsafe")
+    await markStarted(options, state, step, call.id, approved.edited ?? started?.arguments)
   const running: Running = {
+    ...start(approved, options.signal),
     call,
-    started: performance.now(),
-    parallel: false,
-    guardOutput: true,
-    effect: options.effectOf?.(tool) ?? Tool.effectOf(tool.tool),
-    audit: { pin: tool.tool.pin, resources: tool.resources, approval: "allowed" },
-    ...(tool.outputFile ? { outputFile: tool.outputFile } : {}),
-    outcome: options.tools.execute(tool, {
-      runID: options.runID,
-      callID: call.id,
-      idempotencyKey: `${options.runID}:${call.id}`,
-      step,
-      signal: options.signal,
-    }),
+    notRun: undefined,
+    ...(cancelled ? { outcome: Promise.resolve(Tool.failure(INTERRUPTED)) } : {}),
   }
-  const blocked = await finish(options, state, running)
+  const blocked = (await finish(options, state, running)) ?? approved.blocked
   return blocked === undefined ? { retried: true } : { retried: true, blocked }
+}
+
+/** Records that an `unsafe` call is about to be sent, so a crash from here on asks before sending it again. */
+async function markStarted(options: Options, state: State, step: number, callID: string, edited?: string) {
+  state.started = [
+    ...(state.started ?? []).filter((entry) => entry.step !== step || entry.callID !== callID),
+    { step, callID, ...(edited === undefined ? {} : { arguments: edited }) },
+  ]
+  await options.checkpoint?.(snapshot(state))
 }
 
 /** Guard the effective arguments without applying the filename template again after redaction. */
@@ -829,31 +724,95 @@ async function checkToolInput(
   return { error, ...(input.action === "trip" ? { blocked: error } : {}) }
 }
 
-/** Re-parses edits and makes sure a templated write still targets the approved filename. */
-async function withEdit(
+/** An edit after the checks every call passes. Nothing of it is published or run by judging it. */
+type Judged = {
+  /** False when the parsed arguments are the ones already asked about. */
+  changed: boolean
+  /** The edit as it may be stored and shown. */
+  recorded: string
+  findings: Guard.Finding[]
+} & ({ target: Target } | { error: string; blocked?: string })
+
+/** A call resolved to what would be sent: the parsed input and the arguments it came from. */
+type Target = { prepared: Tool.Prepared; arguments: string }
+
+async function judgeEdit(
   options: Options,
   call: Model.ToolCall,
-  prepared: Tool.Prepared,
-  decision: { allowed: true; arguments?: string },
+  current: Target,
+  shown: string,
+  raw: string,
   context: Tool.PrepareContext | undefined,
-): Promise<Tool.Prepared | { error: string; blocked?: string }> {
-  const raw = decision.arguments
-  if (raw === undefined) return prepared
-  const parsed = options.tools.prepare(call.name, raw)
-  if ("error" in parsed || !prepared.outputFile) return parsed
+): Promise<Judged> {
+  const unhidden = unhide(raw, shown, current.arguments)
+  const input = await screenToolInput(options, call, unhidden.arguments)
+  const findings = input.findings
+  if (stopped(input.action)) {
+    const error = blockedMessage(input)
+    const blocked = input.action === "trip" ? { blocked: error } : {}
+    return { changed: true, recorded: Screen.WITHHELD, findings, error, ...blocked }
+  }
+  const recorded = Screen.secrets(policyOf(options), input.content)
+  const refused = (error: string, blocked?: string): Judged => ({
+    changed: true,
+    recorded,
+    findings,
+    error,
+    ...(blocked === undefined ? {} : { blocked }),
+  })
+  if (unhidden.hidden) return refused("A hidden value (***) cannot be moved or partly changed. Leave it as it was.")
+  const parsed = options.tools.prepare(call.name, input.content)
+  const outputFile = current.prepared.outputFile
+  const judged = (target: Target): Judged => ({
+    changed: canonical(target.prepared.input) !== canonical(current.prepared.input),
+    recorded,
+    findings,
+    target,
+  })
+  if ("error" in parsed) return refused(parsed.error)
+  if (!outputFile) return judged({ prepared: parsed, arguments: input.content })
   // An editor may send the proposed effective arguments or the original, pre-template arguments.
-  const isEffective = parsed.resources[0] === prepared.outputFile.filename
-  const input = isEffective ? { arguments: raw } : await checkToolInput(options, call, raw)
-  if ("error" in input) return input
-  const edited = isEffective
-    ? { ...parsed, outputFile: prepared.outputFile }
-    : options.tools.prepare(call.name, input.arguments, context)
-  if ("error" in edited) return edited
-  const effective = await guardPrepared(options, call, edited, input.arguments)
-  if ("error" in effective) return effective
-  if (prepared.outputFile.filename !== effective.prepared.outputFile?.filename)
-    return { error: "The edit changes the approved generated filename. Request a new write to change it." }
-  return { ...effective.prepared, outputFile: prepared.outputFile }
+  if (parsed.resources[0] === outputFile.filename)
+    return judged({ prepared: { ...parsed, outputFile }, arguments: input.content })
+  const templated = options.tools.prepare(call.name, input.content, context)
+  if ("error" in templated) return refused(templated.error)
+  const effective = await guardPrepared(options, call, templated, input.content)
+  if ("error" in effective) return refused(effective.error, effective.blocked)
+  if (outputFile.filename !== effective.prepared.outputFile?.filename)
+    return refused("The edit changes the approved generated filename. Request a new write to change it.")
+  return judged({ prepared: { ...effective.prepared, outputFile }, arguments: effective.arguments })
+}
+
+const HIDDEN = "***"
+
+/**
+ * An editor was shown `***` for each known secret. A value sent back as it was shown means the real one; a `***`
+ * anywhere else cannot be told from a hidden value, so it is refused.
+ */
+function unhide(edited: string, shown: string, real: string): { arguments: string; hidden?: true } {
+  const values = [parse(edited), parse(shown), parse(real)] as const
+  if (shown === real || values.some((value) => typeof value !== "object")) return { arguments: edited }
+  const restore = (value: unknown, seen: unknown, actual: unknown): unknown => {
+    if (canonical(value) === canonical(seen)) return actual
+    if (Array.isArray(value) && Array.isArray(seen) && Array.isArray(actual))
+      return value.map((item, index) => (index < seen.length ? restore(item, seen[index], actual[index]) : item))
+    if (!isRecord(value) || !isRecord(seen) || !isRecord(actual)) return value
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, key in seen ? restore(item, seen[key], actual[key]) : item]),
+    )
+  }
+  const restored = JSON.stringify(restore(values[0], values[1], values[2]))
+  const leftover = strings(parse(restored)).some((part) => part.includes(HIDDEN) && !real.includes(part))
+  return { arguments: restored, ...(leftover ? { hidden: true as const } : {}) }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function strings(value: unknown): string[] {
+  if (typeof value === "string") return [value]
+  return value !== null && typeof value === "object" ? Object.values(value).flatMap(strings) : []
 }
 
 function prepareContext(options: Options, state: State, call: Model.ToolCall): Tool.PrepareContext | undefined {
@@ -1402,16 +1361,14 @@ async function answerCalls(
     const approved = await begin(options, state, entry)
     if (approved.blocked !== undefined && blocked === undefined) blocked = approved.blocked
     if (approved.parallel && approved.blocked === undefined) {
-      batch.push(start(approved, options.signal))
+      batch.push(start(await recheck(options, state, approved), options.signal))
       continue
     }
     // Anything that may change things starts only once the read-only calls before it have finished.
     await flush()
-    if (approved.effect === "unsafe" && approved.blocked === undefined && !options.signal?.aborted) {
-      state.started = [...(state.started ?? []), { step: state.steps, callID: call.id }]
-      await options.checkpoint?.(snapshot(state))
-    }
-    const running = start(approved, options.signal)
+    if (approved.effect === "unsafe" && approved.blocked === undefined && !options.signal?.aborted)
+      await markStarted(options, state, state.steps, call.id, approved.edited)
+    const running = start(await recheck(options, state, approved), options.signal)
     const trip = await finish(options, state, running)
     if (trip !== undefined && blocked === undefined) blocked = trip
     record(running)
@@ -1446,31 +1403,71 @@ type Running = {
 }
 
 /** A call that passed parsing and permission (or was refused), not yet started. */
-type Approved = Omit<Running, "outcome" | "started"> & { run: () => Promise<Tool.Outcome> }
+type Approved = Omit<Running, "outcome" | "started"> & {
+  run: () => Promise<Tool.Outcome>
+  /** Why the call may no longer be sent, asked right before it is. */
+  recheck?: () => Promise<string | undefined>
+  /** The stored form of the arguments an edit put in place of the model's. */
+  edited?: string
+}
 
 function start(approved: Approved, signal?: AbortSignal): Running {
   // Permission, earlier reads or the unsafe checkpoint may have yielded since the batch checked cancellation.
   if (signal?.aborted && approved.effect !== undefined) return cancelledResult(approved.call, approved.audit)
-  const { run, ...rest } = approved
+  const { run, recheck: _recheck, edited: _edited, ...rest } = approved
   return { ...rest, started: performance.now(), outcome: run() }
 }
 
 /**
- * Publishes `tool.called`, parses, runs `tool.input` guards, asks permission, runs `memory.write` guards for a
- * memory save, and starts the tool unless it was refused or stopped. Order: parse, `tool.input`, permission,
- * `memory.write`, execute, `tool.output` (applied when the outcome is recorded).
+ * Publishes `tool.called` with the resolved operation, then admits the call. Order: parse, `tool.input`, permission,
+ * `memory.write`, execute (after authority is checked again), `tool.output` (applied when the outcome is recorded).
  */
 async function begin(options: Options, state: State, entry: Pending): Promise<Approved> {
   const { call, recorded, input, submission } = entry
-  const step = state.steps
   await options.publish({
     type: "tool.called",
-    step,
+    step: state.steps,
     callID: call.id,
     tool: call.name,
     arguments: recorded.arguments,
+    ...(submission || call.name === ASK_USER ? {} : await operationOf(options, state, entry)),
   })
   await announceFindings(options, input?.findings ?? submission?.findings ?? [], call.id)
+  return admit(options, state, entry, options.permission)
+}
+
+/** What a call would do, as safe references: nothing here repeats an argument that a guard or secret covers. */
+async function operationOf(options: Options, state: State, { call, input }: Pending) {
+  if (!input || stopped(input.action)) return {}
+  const prepared = options.tools.prepare(call.name, input.content, prepareContext(options, state, call))
+  if ("error" in prepared) return {}
+  const connections = await connectionsOf(options, prepared)
+  return {
+    effect: options.effectOf?.(prepared) ?? Tool.effectOf(prepared.tool),
+    resources: await shownResources(options, call, prepared.resources),
+    ...(prepared.tool.pin ? { pin: prepared.tool.pin } : {}),
+    ...(connections.length ? { connections: connections.map(reference) } : {}),
+  }
+}
+
+async function connectionsOf(options: Options, prepared: Tool.Prepared): Promise<Tool.Target[]> {
+  const run = { runID: options.runID, ...(options.userID === undefined ? {} : { userID: options.userID }) }
+  return (await prepared.tool.connections?.(run)) ?? []
+}
+
+function reference({ state: _state, ...connection }: Tool.Target): PermissionContract.ConnectionRef {
+  return connection
+}
+
+function shownResources(options: Options, call: Model.ToolCall, resources: string[]) {
+  const meta = { callID: call.id, tool: call.name }
+  return Promise.all(resources.map((resource) => scrub(options, resource, meta)))
+}
+
+/** Parses, runs `tool.input` guards and asks permission for one call, and builds what would run it. */
+async function admit(options: Options, state: State, entry: Pending, gate: Permission.Gate): Promise<Approved> {
+  const { call, recorded, input, submission } = entry
+  const step = state.steps
   const refused = (
     notRun: Event.NotRun,
     outcome: Tool.Outcome,
@@ -1533,117 +1530,209 @@ async function begin(options: Options, state: State, entry: Pending): Promise<Ap
   if ("error" in effective)
     return refused("blocked", Tool.failure(effective.error), lookedUpAudit(options, call, false), effective.blocked)
   const { prepared: parsed, arguments: permissionArguments } = effective
-  const audit = { pin: parsed.tool.pin, resources: parsed.resources, approval: "none" as Approval }
-  const decision = await options.permission.ask(
-    {
+  // Every ask binds one request ID, held by the server, to this run, call, operation, target and arguments.
+  let target: Target = { prepared: parsed, arguments: permissionArguments }
+  let priorEdit: { original: string; edited: string } | undefined
+  let original: string | undefined
+  for (let attempt = 1; ; attempt++) {
+    const tool = target.prepared.tool
+    const audit = { pin: tool.pin, resources: target.prepared.resources, approval: "none" as Approval }
+    const authority = await options.authority?.()
+    if (authority?.refusal !== undefined)
+      return refused("denied", Tool.failure(authority.refusal), { ...audit, approval: "denied" })
+    const connections = await connectionsOf(options, target.prepared)
+    const shown = {
+      arguments: Screen.secrets(policyOf(options), target.arguments),
+      resources: await shownResources(options, call, target.prepared.resources),
+    }
+    original ??= shown.arguments
+    const asking: Permission.AskInput = {
       runID: options.runID,
       callID: call.id,
-      tool: parsed.tool.name,
-      resources: parsed.resources,
-      arguments: permissionArguments,
+      tool: tool.name,
+      resources: target.prepared.resources,
+      arguments: target.arguments,
+      shown,
       tainted: state.tainted,
-      effect: options.effectOf?.(parsed) ?? Tool.effectOf(parsed.tool),
-    },
-    options.signal,
-  )
-  // Cancelling answers a pending ask with a rejection nobody gave.
-  if (!decision.allowed && decision.reason === "rejected" && options.signal?.aborted)
-    return refused("cancelled", { output: CANCELLED, isError: false }, audit)
-  if (!decision.allowed && decision.reason === "denied") {
-    return refused(
-      "denied",
-      Tool.failure(
-        `The permission policy does not allow ${parsed.tool.name} on ${parsed.resources.join(", ") || "this input"}.`,
-      ),
-      { ...audit, approval: "denied" },
-    )
-  }
-  if (!decision.allowed) {
-    return refused(
-      "rejected",
+      effect: options.effectOf?.(target.prepared) ?? Tool.effectOf(tool),
+      ...(tool.pin ? { pin: tool.pin } : {}),
+      ...(connections.length ? { connections: connections.map(reference) } : {}),
+      attempt,
+      ...(authority?.ruleset ? { current: authority.ruleset } : {}),
+    }
+    let judged: Judged | undefined
+    let person: { repliedBy?: string } | undefined
+    const asked = target
+    const decision = await gate.ask(
       {
-        output: decision.message ? `The user rejected this action: ${decision.message}` : REJECTED,
-        isError: false,
+        ...asking,
+        // An edited call is asked about even where the rules would allow it.
+        ...(attempt > 1 ? { confirm: true } : {}),
+        ...(priorEdit ? { priorEdit } : {}),
+        approved: (repliedBy) => {
+          person = repliedBy === undefined ? {} : { repliedBy }
+        },
+        review: async (raw) => {
+          judged = await judgeEdit(options, call, asked, shown.arguments, raw, context)
+          return { changed: judged.changed, recorded: judged.recorded }
+        },
       },
-      { ...audit, approval: "rejected" },
+      options.signal,
     )
+    // Cancelling answers a pending ask with a rejection nobody gave.
+    if (!decision.allowed && decision.reason === "rejected" && options.signal?.aborted)
+      return refused("cancelled", { output: CANCELLED, isError: false }, audit)
+    if (!decision.allowed && decision.reason === "denied") {
+      return refused(
+        "denied",
+        Tool.failure(
+          `The permission policy does not allow ${tool.name} on ${target.prepared.resources.join(", ") || "this input"}.`,
+        ),
+        { ...audit, approval: "denied" },
+      )
+    }
+    if (!decision.allowed) {
+      return refused(
+        "rejected",
+        {
+          output: decision.message ? `The user rejected this action: ${decision.message}` : REJECTED,
+          isError: false,
+        },
+        { ...audit, approval: "rejected" },
+      )
+    }
+    if (decision.arguments === undefined || !judged) return dispatch(target.prepared, connections, asking, person)
+    await announceFindings(options, judged.findings, call.id)
+    if ("error" in judged)
+      return refused(
+        judged.blocked !== undefined || judged.recorded === Screen.WITHHELD ? "blocked" : "invalid",
+        Tool.failure(`Edited arguments are invalid: ${judged.error}`),
+        audit,
+        judged.blocked,
+      )
+    target = judged.target
+    priorEdit = { original, edited: judged.recorded }
   }
-  let edited = await withEdit(options, call, parsed, decision, context)
-  if ("error" in edited)
-    return refused(
-      edited.blocked ? "blocked" : "invalid",
-      Tool.failure(`Edited arguments are invalid: ${edited.error}`),
-      { ...audit, approval: "allowed" },
-      edited.blocked,
-    )
-  if (edited.tool.name === TOOL_NAMES.save) {
-    const input = edited.input as { text?: unknown }
-    if (typeof input.text === "string") {
-      const write = await check(options, "memory.write", input.text, { callID: call.id, tool: edited.tool.name })
-      await announce(options, write, call.id)
-      if (stopped(write.action)) {
-        const trip = write.action === "trip" ? blockedMessage(write) : undefined
-        return refused(
-          "blocked",
-          Tool.failure(blockedMessage(write)),
-          { ...audit, resources: edited.resources, approval: "allowed" },
-          trip,
-        )
-      }
-      if (write.action === "redact") {
-        const rewritten = options.tools.prepare(edited.tool.name, JSON.stringify({ ...input, text: write.content }))
-        if ("error" in rewritten)
-          return refused(
-            "invalid",
-            Tool.failure(`Invalid memory input after guardrail redaction: ${rewritten.error}`),
-            {
-              ...audit,
-              resources: edited.resources,
-              approval: "allowed",
-            },
-          )
-        edited = rewritten
+
+  /** `approvedConnections` are the ones the approval named, read before anyone was asked. */
+  async function dispatch(
+    approved: Tool.Prepared,
+    approvedConnections: Tool.Target[],
+    asking: Permission.AskInput,
+    person: { repliedBy?: string } | undefined,
+  ): Promise<Approved> {
+    let edited = approved
+    const audit = { pin: edited.tool.pin, resources: edited.resources, approval: "allowed" as Approval }
+    if (edited.tool.name === TOOL_NAMES.save) {
+      const input = edited.input as { text?: unknown }
+      if (typeof input.text === "string") {
+        const write = await check(options, "memory.write", input.text, { callID: call.id, tool: edited.tool.name })
+        await announce(options, write, call.id)
+        if (stopped(write.action)) {
+          const trip = write.action === "trip" ? blockedMessage(write) : undefined
+          return refused("blocked", Tool.failure(blockedMessage(write)), audit, trip)
+        }
+        if (write.action === "redact") {
+          const rewritten = options.tools.prepare(edited.tool.name, JSON.stringify({ ...input, text: write.content }))
+          if ("error" in rewritten)
+            return refused(
+              "invalid",
+              Tool.failure(`Invalid memory input after guardrail redaction: ${rewritten.error}`),
+              audit,
+            )
+          edited = rewritten
+        }
       }
     }
+    /** Why the call may no longer be sent. A connection the run's user is still to add is not a change. */
+    const revoked = async (): Promise<string | undefined> => {
+      const authority = await options.authority?.(person?.repliedBy)
+      if (authority?.refusal !== undefined) return authority.refusal
+      const standing = await gate.standing({
+        ...asking,
+        ...(authority?.ruleset ? { current: authority.ruleset } : {}),
+      })
+      if (standing === "deny" || (standing === "ask" && !person))
+        return `The permission rules no longer allow ${edited.tool.name} on ${edited.resources.join(", ") || "this input"}.`
+      return undefined
+    }
+    const recheck = async () => {
+      const refusal = await revoked()
+      if (refusal !== undefined) return refusal
+      const now = await connectionsOf(options, edited)
+      const lost = approvedConnections
+        .filter((before) => before.state === "connected")
+        .map((before) => ({
+          before,
+          after: now.find(
+            (entry) => entry.toolboxID === before.toolboxID && entry.authSchemeID === before.authSchemeID,
+          ),
+        }))
+        .find(({ before, after }) => after?.state !== "connected" || after.connectionID !== before.connectionID)
+      if (!lost) return undefined
+      return lost.after?.state === "disabled"
+        ? `Connection '${lost.before.connectionID}' for auth scheme '${lost.before.authSchemeID}' is disabled`
+        : `The connection for auth scheme '${lost.before.authSchemeID}' changed since this call was approved. Call it again if it is still needed.`
+    }
+    const run = () =>
+      options.tools.execute(edited, {
+        runID: options.runID,
+        callID: call.id,
+        idempotencyKey: `${options.runID}:${call.id}`,
+        step,
+        ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
+        ...(options.userID === undefined ? {} : { userID: options.userID }),
+        ...(options.memory === undefined ? {} : { memory: options.memory }),
+        ...(state.tainted ? { tainted: true } : {}),
+        ...(options.knowledgeBases === undefined ? {} : { knowledgeBases: options.knowledgeBases }),
+        publish: (event) => options.publish(event),
+        signal: options.signal,
+        ...(options.connection
+          ? {
+              connection: async (need, signal) => {
+                const connected = await options.connection!.ask(
+                  {
+                    runID: options.runID,
+                    callID: call.id,
+                    tool: edited.tool.name,
+                    arguments: asking.shown!.arguments,
+                    ...need,
+                  },
+                  signal ?? options.signal,
+                )
+                // The wait for a person may have been long: what allowed the call must still hold.
+                if (!connected.connected || (await revoked()) === undefined) return connected
+                return { connected: false, outcome: "cancelled" }
+              },
+            }
+          : {}),
+      })
+    const effect = options.effectOf?.(edited) ?? Tool.effectOf(edited.tool)
+    return {
+      call,
+      run,
+      recheck,
+      parallel: effect === "read",
+      effect,
+      guardOutput: true,
+      audit: { ...audit, resources: edited.resources },
+      ...(edited.outputFile ? { outputFile: edited.outputFile } : {}),
+      ...(priorEdit ? { edited: priorEdit.edited } : {}),
+    }
   }
-  const run = () =>
-    options.tools.execute(edited, {
-      runID: options.runID,
-      callID: call.id,
-      idempotencyKey: `${options.runID}:${call.id}`,
-      step,
-      ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
-      ...(options.userID === undefined ? {} : { userID: options.userID }),
-      ...(options.memory === undefined ? {} : { memory: options.memory }),
-      ...(state.tainted ? { tainted: true } : {}),
-      ...(options.knowledgeBases === undefined ? {} : { knowledgeBases: options.knowledgeBases }),
-      publish: (event) => options.publish(event),
-      signal: options.signal,
-      ...(options.connection
-        ? {
-            connection: (need, signal) =>
-              options.connection!.ask(
-                {
-                  runID: options.runID,
-                  callID: call.id,
-                  tool: edited.tool.name,
-                  arguments: permissionArguments,
-                  ...need,
-                },
-                signal ?? options.signal,
-              ),
-          }
-        : {}),
-    })
-  const effect = options.effectOf?.(edited) ?? Tool.effectOf(edited.tool)
+}
+
+/** Right before a call is sent: authority and its connection must still be what they were when it was allowed. */
+async function recheck(options: Options, state: State, approved: Approved): Promise<Approved> {
+  if (approved.effect === undefined || options.signal?.aborted) return approved
+  const refusal = await approved.recheck?.()
+  if (refusal === undefined) return approved
   return {
-    call,
-    run,
-    parallel: effect === "read",
-    effect,
-    guardOutput: true,
-    audit: { ...audit, resources: edited.resources, approval: "allowed" },
-    ...(edited.outputFile ? { outputFile: edited.outputFile } : {}),
+    call: approved.call,
+    run: () => Promise.resolve(Tool.failure(refusal)),
+    parallel: false,
+    notRun: "denied",
+    audit: { ...approved.audit, approval: "denied" },
   }
 }
 

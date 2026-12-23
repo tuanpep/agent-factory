@@ -345,12 +345,16 @@ describe("file tools", () => {
     const asked = events.filter((event) => event.type === "permission.asked").map(({ request }) => request)
     expect(asked.map(({ resources }) => resources)).toEqual([
       [redacted],
+      // The edit changed the content, so the edited write is asked about again.
+      [redacted],
       [`generated-edited-${runID}-1-3.txt`],
       [`generated-allowed-${runID}-1-4.txt`],
     ])
     expect(JSON.parse(asked[0]!.arguments)).toEqual(args(redacted))
     expect(events.filter((event) => event.type === "guardrail.tripped").map((event) => event.action)).toEqual([
       "block",
+      "redact",
+      // The same edit sent again on the edited write is redacted again.
       "redact",
       "redact",
       "block",

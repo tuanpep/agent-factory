@@ -166,6 +166,11 @@ export interface Options {
    * run-as grant, or a service account). Defaults to self only.
    */
   authorizeRunAs?: (actorID: string, runAs: string) => Promise<string | undefined>
+  /**
+   * The current role of a user who may still act, or undefined when disabled or gone. With it, a run makes no more
+   * tool calls once its user, or the person who approved a call, lost that access.
+   */
+  activeUser?: (userID: string) => Promise<{ role: Auth.Role } | undefined>
   /** How long a redacted test preview token stays valid. Defaults to five minutes. */
   confirmationTtlMs?: number
   /** How long a pending OAuth authorization attempt stays valid. Defaults to ten minutes. */
@@ -1533,8 +1538,37 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return label === undefined ? session : { ...session, label }
   }
   const ephemeral = Redact.ephemeral((runID) => runSecrets.get(runID) ?? redactionValues())
+  /** Why a run may no longer make tool calls: whoever gave it its authority no longer has it. */
+  async function authorizeCall(run: Run.Info, approvedBy?: string): Promise<string | undefined> {
+    const user = run.userID === undefined ? undefined : await options.activeUser?.(run.userID)
+    if (options.activeUser && run.userID !== undefined) {
+      if (!user) return "The user of this run is no longer active."
+      const maintainers = agentMaintainers.get(run.agentID) ?? []
+      if (run.snapshot?.target.kind === "draft" && user.role !== "admin" && !maintainers.includes(run.userID))
+        return "The user of this run may no longer run this agent's draft."
+    }
+    // Only the run's user or an admin may answer for it.
+    if (options.activeUser && approvedBy !== undefined && approvedBy !== run.userID) {
+      if ((await options.activeUser(approvedBy))?.role !== "admin")
+        return "The person who approved this call may no longer approve it."
+    }
+    if (run.origin?.kind === "agent_key") {
+      const key = await triggerStore.getKey(run.origin.keyID)
+      const expired = !!key?.expiresAt && Date.parse(key.expiresAt) <= Date.now()
+      if (!key || key.revokedAt !== null || expired || (await authorizeRunAs(key.createdBy, key.runAs)))
+        return "The API key that started this run is no longer valid."
+    }
+    if (run.triggerID !== undefined) {
+      const trigger = await triggerStore.get(run.triggerID)
+      if (!trigger || trigger.runAs !== run.userID || (await triggerRunAsError(trigger)))
+        return "The trigger that started this run no longer has the authority to."
+    }
+    return undefined
+  }
+
   const host = Host.create(config, registry, {
     store: runs,
+    authorize: authorizeCall,
     model: options.model,
     workspaceFiles: async (runID) => {
       const artifacts = options.native.artifacts
@@ -8284,7 +8318,27 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
       return tool.pin ? { ...annotated, pin: { ...tool.pin, definitionHash: Tool.hash(annotated) } } : annotated
     })
-    return auth.length ? annotatedTools.map(scopeTool) : annotatedTools
+    const toolboxID = context.toolboxID
+    if (!auth.length) return annotatedTools
+    if (toolboxID === undefined) return annotatedTools.map(scopeTool)
+    const connections = (run: { userID?: string }) =>
+      Promise.all(
+        auth.map(async (scheme): Promise<Tool.Target> => {
+          const resolved = { ...context, userID: context.userID ?? run.userID }
+          const picked = await pickConnection(scheme, resolved)
+          const named = { toolboxID, authSchemeID: scheme.id }
+          if (!("record" in picked)) return { ...named, state: picked.state }
+          const { record } = picked
+          return {
+            ...named,
+            connectionID: record.id,
+            scope: record.scope,
+            ...(record.ownerID === null ? {} : { ownerID: record.ownerID }),
+            state: connectionState(record, scheme, resolved),
+          }
+        }),
+      )
+    return annotatedTools.map((tool) => scopeTool({ ...tool, connections }))
   }
 
   function snapshotsOf(
