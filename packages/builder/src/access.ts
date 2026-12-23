@@ -8,6 +8,27 @@ export class ForbiddenError extends Error {
   override name = "ForbiddenError"
 }
 
+/** A run of an agent with no published version, asked for by someone who may not run its draft. */
+export class NotPublishedError extends Error {
+  override name = "NotPublishedError"
+}
+
+/** A run named a version or label that is not the one its session is pinned to. */
+export class SelectorConflictError extends Error {
+  override name = "SelectorConflictError"
+  constructor(
+    readonly field: "version" | "label",
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+/** The session does not exist, or is not the caller's to continue. The two are told apart to nobody. */
+export class SessionNotFoundError extends Error {
+  override name = "SessionNotFoundError"
+}
+
 export function actor(user: Auth.User): Auth.Actor {
   return { id: user.id, email: user.email, name: user.name, role: user.role }
 }

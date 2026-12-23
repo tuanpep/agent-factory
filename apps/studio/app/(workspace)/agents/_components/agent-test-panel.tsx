@@ -8,7 +8,7 @@ import { useState } from "react";
 import { FormSection } from "@/app/_components/form-section";
 import { RunOutcome } from "@/app/_components/run-outcome";
 import { client } from "@/app/_lib/client";
-import { errorMessage } from "@/app/_lib/errors";
+import { conflictOf, errorMessage } from "@/app/_lib/errors";
 import { useRunEvents } from "@/app/_lib/use-run-events";
 import classes from "./agent-editor.module.css";
 
@@ -17,9 +17,15 @@ export function AgentTestPanel({
   agentID,
   side = false,
   blocker,
+  revision,
+  onReload,
 }: {
   agentID: string;
   side?: boolean;
+  /** The draft revision the editor shows: the server refuses to test any other. */
+  revision?: number;
+  /** Loads the saved draft into the editor. */
+  onReload?: () => void;
   /** Why the draft cannot be tested right now, if it cannot. */
   blocker?: () => string | undefined;
 }) {
@@ -28,10 +34,14 @@ export function AgentTestPanel({
   const [run, setRun] = useState<Run.Info>();
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
+  const [refusedRevision, setRefusedRevision] = useState<number>();
+  // Reloading or saving moves the editor to another revision, which clears the warning.
+  const changed = refusedRevision !== undefined && refusedRevision === revision;
 
   async function start() {
     const blocked = blocker?.();
     setError(blocked);
+    setRefusedRevision(undefined);
     if (blocked) {
       setRun(undefined);
       return;
@@ -39,10 +49,22 @@ export function AgentTestPanel({
     setPending(true);
     try {
       // The run create route accepts the draft selector; the Studio sends it as written.
-      const input = { task: task.trim(), agentID, draft: true };
+      const input = {
+        task: task.trim(),
+        agentID,
+        draft: true,
+        ...(revision === undefined ? {} : { expectedDraftRevision: revision }),
+      };
       setRun(await client.run.create(input));
     } catch (cause) {
-      setError(errorMessage(cause));
+      const stale = conflictOf(cause)?.fields.some(
+        (field) => field.path[0] === "expectedDraftRevision",
+      );
+      // The draft changed: the builder decides whether to reload and test again.
+      if (stale) {
+        setRefusedRevision(revision);
+        setRun(undefined);
+      } else setError(errorMessage(cause));
     } finally {
       setPending(false);
     }
@@ -59,6 +81,24 @@ export function AgentTestPanel({
         {error && (
           <Alert color="red" title={t("failed")} role="alert">
             <Text size="sm">{error}</Text>
+          </Alert>
+        )}
+        {changed && (
+          <Alert color="yellow" title={t("changedTitle")} role="alert">
+            <Stack gap="sm">
+              <Text size="sm">{t("changedHint")}</Text>
+              {onReload && (
+                <Button
+                  type="button"
+                  variant="default"
+                  size="xs"
+                  w="fit-content"
+                  onClick={onReload}
+                >
+                  {t("reload")}
+                </Button>
+              )}
+            </Stack>
           </Alert>
         )}
         {run && <TestOutcome key={run.id} run={run} />}

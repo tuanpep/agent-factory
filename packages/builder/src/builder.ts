@@ -283,6 +283,27 @@ export type SavedKnowledgeDocument = { document: Knowledge.Document } | { errors
 /** False when there is no such item; errors when it is in use. */
 export type Removed = { errors: FieldError[] } | boolean
 
+/**
+ * Who is asking for a run, as the transport authenticated it. The run's origin and user come from here, never from the
+ * request.
+ */
+export type RunCaller =
+  | { transport: "chat" | "api" | "mcp"; actor: Auth.Actor; agentKey?: { id: string; agentID: string } }
+  | { transport: "cron" | "webhook"; triggerID: string; runAs: string }
+
+/** What a caller may choose about a run. */
+export type RunRequest = Pick<
+  Engine.StartInput,
+  "task" | "inputs" | "agentID" | "label" | "version" | "draft" | "expectedDraftRevision" | "sessionID" | "attachments"
+>
+
+/** An accepted run request: what to hand to `engine.start`, and the agent it was checked against. */
+export interface Admission {
+  start: Engine.StartInput
+  /** Undefined when there is no such agent; the engine then refuses the start. */
+  agent?: Agent.Info
+}
+
 /** A file as uploaded: its name keeps the extension, which decides how its text is read. */
 export interface Upload {
   name: string
@@ -292,7 +313,19 @@ export interface Upload {
 
 /** The engine wired to agents that are managed here: stored, compiled, and served from a live registry. */
 export interface Info extends Host.Info {
+  /**
+   * The one decision every entry point outside the engine takes before `engine.start`: whether this caller may run
+   * this request, checked for rights before anything about the agent is revealed. It only reads, so it also answers
+   * "would this run?". Throws `Access.ForbiddenError`, `Access.SessionNotFoundError`, `Access.NotPublishedError`,
+   * `Access.SelectorConflictError`, or the engine's `ConflictError`, `InputError` and `StaleDraftError`.
+   */
+  admitRun(caller: RunCaller, request: RunRequest): Promise<Admission>
   agents: {
+    /**
+     * The spec a run that names no version would execute for this actor, under the agent's current name. Undefined
+     * when such a run would be refused or cannot compile. Without an actor, unpublished agents are never included.
+     */
+    runnable(id: string, actor?: Auth.Actor): AgentSpecContract.Info | undefined
     get(
       id: string,
       actor?: Auth.Actor,
@@ -2077,7 +2110,23 @@ export async function create(config: Config.Resolved, options: Options): Promise
           return { result: { model: embedder.id, documents: pending.length, chunks } }
         }),
     },
+    admitRun,
     agents: {
+      runnable(id, actor) {
+        const spec = specs.get(id)
+        if (!spec) return undefined
+        const published = (agentVersionRecords.get(id)?.length ?? 0) > 0
+        if (!published && !(actor && Access.canMaintain(agentMaintainers.get(id) ?? [], actor))) return undefined
+        const production = agentLabels.get(id)?.production
+        const source = !published
+          ? spec
+          : production === undefined
+            ? undefined
+            : versionRecordOfAgent(id, production)?.spec
+        const found = compiledFor(id)
+        if (!source || !found || !withChildren(found.agent, source)) return undefined
+        return { ...source, name: spec.name }
+      },
       get(id, actor) {
         const spec = specs.get(id)
         if (!spec) return undefined
@@ -2623,18 +2672,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
               now: nowIso,
               lastRunAt: item.lastRunAt ?? null,
             })
-            const checked = validateTriggerRun(trigger.agentID, trigger.taskTemplate, inputs, [])
-            if ("error" in checked) throw new Error(checked.error)
-            const info = await host.engine.start({
-              ...(trigger.taskTemplate === undefined ? {} : { task: trigger.taskTemplate }),
-              ...(inputs === undefined ? {} : { inputs }),
-              agentID: trigger.agentID,
-              userID: trigger.runAs,
-              triggerID: trigger.id,
-              origin: { kind: "cron", triggerID: trigger.id },
-              files: [],
-            })
-            started.push(info.id)
+            const { start } = await admitRun(
+              { transport: "cron", triggerID: trigger.id, runAs: trigger.runAs },
+              {
+                ...(trigger.taskTemplate === undefined ? {} : { task: trigger.taskTemplate }),
+                ...(inputs === undefined ? {} : { inputs }),
+                agentID: trigger.agentID,
+              },
+            )
+            started.push((await host.engine.start(start)).id)
           } catch (cause) {
             failed.push({ triggerID: trigger.id, message: message(cause) })
           }
@@ -2684,24 +2730,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
             lastRunAt: null,
           })
           const inputs = fixed === undefined && !hasMap ? undefined : { ...(fixed ?? {}), ...mapped.inputs }
-          const checked = validateTriggerRun(trigger.agentID, task, inputs, [])
-          if ("error" in checked) return { error: "bad_request", message: checked.error }
-          if ((await runs.runningForTrigger(triggerID)) >= trigger.maxConcurrentRuns)
-            return { error: "rate_limited", message: "Webhook trigger has too many concurrent runs; try again later." }
-          try {
-            const run = await host.engine.start({
-              ...(task === undefined ? {} : { task }),
-              ...(inputs === undefined ? {} : { inputs }),
-              agentID: trigger.agentID,
-              userID: trigger.runAs,
-              triggerID,
-              origin: { kind: "webhook", triggerID },
-              tainted: true,
-              files: [],
-            })
-            return { run }
-          } catch (cause) {
+          const refused = (cause: unknown): Extract<WebhookOutcome, { error: string }> => {
             if (
+              cause instanceof Access.NotPublishedError ||
               cause instanceof Engine.ConflictError ||
               cause instanceof Engine.UnknownError ||
               cause instanceof Engine.InputError
@@ -2709,6 +2740,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
               return { error: "bad_request", message: message(cause) }
             throw cause
           }
+          const admitted = await admitRun(
+            { transport: "webhook", triggerID, runAs: trigger.runAs },
+            {
+              ...(task === undefined ? {} : { task }),
+              ...(inputs === undefined ? {} : { inputs }),
+              agentID: trigger.agentID,
+            },
+          ).catch(refused)
+          if ("error" in admitted) return admitted
+          if ((await runs.runningForTrigger(triggerID)) >= trigger.maxConcurrentRuns)
+            return { error: "rate_limited", message: "Webhook trigger has too many concurrent runs; try again later." }
+          return host.engine.start(admitted.start).then((run): WebhookOutcome => ({ run }), refused)
         }),
     },
     agentKeys: {
@@ -10331,22 +10374,123 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   /** Validates a trigger's mapped inputs against the agent's declaration once, before starting its run. */
-  function validateTriggerRun(
-    agentID: string,
-    task: string | undefined,
-    inputs: Record<string, unknown> | undefined,
-    files: readonly { filename: string; mediaType: string }[],
-  ): { ok: true } | { error: string } {
-    const agent = compiledFor(agentID)?.agent
-    if (!agent) return { ok: true }
-    const checked = Input.validate(agent.input, {
-      ...(task === undefined ? {} : { task }),
-      ...(inputs === undefined ? {} : { inputs }),
-      files,
-    })
-    if (!("errors" in checked)) return { ok: true }
+  async function admitRun(caller: RunCaller, request: RunRequest): Promise<Admission> {
+    const { task, inputs, label, version, draft, expectedDraftRevision, sessionID, attachments } = request
+    const person = "actor" in caller ? caller : undefined
+    const trigger = "runAs" in caller ? caller : undefined
+    const key = person?.agentKey
+    if (key) {
+      if (sessionID !== undefined) throw new Access.ForbiddenError("Agent API keys may only start new runs")
+      if (request.agentID !== undefined && request.agentID !== key.agentID)
+        throw new Access.ForbiddenError("This API key may only start runs of its agent")
+      if (draft) throw new Access.ForbiddenError("Agent API keys may not run agent drafts")
+    }
+
+    const session = sessionID === undefined ? undefined : await runs.getSession(sessionID)
+    if (sessionID !== undefined && !(session && person && Access.canManage(session.userID ?? null, person.actor)))
+      throw new Access.SessionNotFoundError("No session with that ID")
+    // A conversation transfer moves a session to another agent, and its latest run says which.
+    const previous = session?.lastRunID ? await runs.get(session.lastRunID) : undefined
+    const sessionAgentID = previous?.agentID ?? session?.agentID
+    const agentID = key?.agentID ?? request.agentID ?? sessionAgentID ?? registry.default()?.id
+    if (session && request.agentID !== undefined && request.agentID !== sessionAgentID) {
+      const name = specs.get(sessionAgentID ?? session.agentID)?.name ?? session.agent
+      throw new Engine.ConflictError(`Session '${session.id}' uses agent '${name}', not '${request.agentID}'`)
+    }
+
+    const spec = agentID === undefined ? undefined : specs.get(agentID)
+    if (spec) {
+      const maintainers = agentMaintainers.get(spec.id) ?? []
+      const mayRunDraft = !!person && !key && Access.canMaintain(maintainers, person.actor)
+      if (draft && person) Access.requireAgentRead(maintainers, person.actor)
+      // With nothing published, a run that names no draft would still execute the draft.
+      if (!mayRunDraft && !agentVersionRecords.get(spec.id)?.length)
+        throw new Access.NotPublishedError(
+          `Agent '${spec.name}' has nothing published yet. Publish a version to run it: until then only its maintainers and admins can run its draft.`,
+        )
+    }
+
+    // The engine keeps these pins over anything the request names, so a different name is refused, not dropped.
+    const pinned =
+      session !== undefined &&
+      sessionAgentID === session.agentID &&
+      (session.agentVersion !== undefined || (session.policyPins?.length ?? 0) > 0)
+    if (pinned && (version !== undefined || label !== undefined)) {
+      const labels = agentLabels.get(session.agentID)
+      const runsVersion = session.agentVersion ?? labels?.production
+      const named = version ?? labels?.[label!]
+      if (named === undefined || named !== runsVersion)
+        throw new Access.SelectorConflictError(
+          version !== undefined ? "version" : "label",
+          `This session is pinned to ${runsVersion === undefined ? "the configuration it started with" : `version ${runsVersion}`}, not ${version !== undefined ? `version ${version}` : `label '${label}'`}. Start a new session to run another one.`,
+        )
+    }
+
+    const files: Input.FileInfo[] = []
+    if (attachments?.length) {
+      if (sessionID === undefined)
+        throw new Engine.InputError("Attachments need a session workspace: upload them to a session first")
+      for (const artifactID of attachments) {
+        const info = await options.artifacts?.sessionInfo(sessionID, artifactID)
+        if (!info) throw new Engine.InputError(`Attachment '${artifactID}' is not in this session workspace`)
+        files.push({ filename: info.filename, mediaType: info.mediaType })
+      }
+    }
+
+    // The same selection `engine.start` makes. The engine checks the input again against what it resolves.
+    const selector: AgentSelector | undefined = pinned
+      ? {
+          ...(draft ? { draft } : session.agentVersion === undefined ? {} : { version: session.agentVersion }),
+          ...(session.policyPins?.length ? { policyPins: session.policyPins } : {}),
+        }
+      : draft
+        ? "draft"
+        : version !== undefined
+          ? { version }
+          : label !== undefined
+            ? { label }
+            : undefined
+    const agent = agentID === undefined ? undefined : await resolveAgentFor(agentID, selector)
+    if (agent) {
+      const revision = agent.target?.kind === "draft" ? agent.target.revision : undefined
+      if (expectedDraftRevision !== undefined && expectedDraftRevision !== revision)
+        throw new Engine.StaleDraftError(expectedDraftRevision, revision)
+      const checked = Input.validate(agent.input, {
+        ...(task === undefined ? {} : { task }),
+        ...(inputs === undefined ? {} : { inputs }),
+        files,
+      })
+      if ("errors" in checked)
+        throw new Engine.InputError(
+          checked.errors.map((error) => `${error.path.join(".") || "input"}: ${error.message}`).join("; "),
+        )
+    }
+
+    // Naming the agent that was checked makes the engine refuse if the session moves to another meanwhile. A message
+    // joining a running session is left as sent.
+    const startAs = previous?.status === "running" ? request.agentID : agentID
     return {
-      error: checked.errors.map((error) => `${error.path.join(".") || "input"}: ${error.message}`).join("; "),
+      ...(agent ? { agent } : {}),
+      start: {
+        ...(task === undefined ? {} : { task }),
+        ...(inputs === undefined ? {} : { inputs }),
+        ...(startAs === undefined ? {} : { agentID: startAs }),
+        ...(label === undefined ? {} : { label }),
+        ...(version === undefined ? {} : { version }),
+        ...(draft === undefined ? {} : { draft }),
+        ...(expectedDraftRevision === undefined ? {} : { expectedDraftRevision }),
+        ...(sessionID === undefined ? {} : { sessionID }),
+        ...(attachments === undefined ? {} : { attachments }),
+        files,
+        userID: person ? person.actor.id : trigger!.runAs,
+        origin: trigger
+          ? { kind: trigger.transport, triggerID: trigger.triggerID }
+          : key && person!.transport !== "mcp"
+            ? { kind: "agent_key", keyID: key.id }
+            : { kind: person!.transport },
+        ...(trigger ? { triggerID: trigger.triggerID } : {}),
+        ...(trigger?.transport === "webhook" ? { tainted: true } : {}),
+      },
     }
   }
 

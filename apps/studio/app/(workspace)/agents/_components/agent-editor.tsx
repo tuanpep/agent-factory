@@ -427,6 +427,12 @@ export function AgentEditor({
     return true;
   }
 
+  /** Unsaved edits are only dropped after the builder confirms. */
+  function reloadDraft() {
+    if (guard.dirty) setReloadOpen(true);
+    else void applyReload();
+  }
+
   const ofKind = (kind: Registry.Kind) =>
     items.filter((item) => item.kind === kind);
   const labels = agentPathLabels(draft, {
@@ -564,7 +570,12 @@ export function AgentEditor({
           value: "test",
           label: t("tabs.test"),
           content: id ? (
-            <AgentTestPanel agentID={id} blocker={testBlocker} />
+            <AgentTestPanel
+              agentID={id}
+              blocker={testBlocker}
+              revision={release.revision}
+              onReload={reloadDraft}
+            />
           ) : null,
         },
         {
@@ -815,7 +826,13 @@ export function AgentEditor({
         </Stack>
         {id && showTestAside && (
           <aside className={classes.test} aria-label={t("test.title")}>
-            <AgentTestPanel agentID={id} side blocker={testBlocker} />
+            <AgentTestPanel
+              agentID={id}
+              side
+              blocker={testBlocker}
+              revision={release.revision}
+              onReload={reloadDraft}
+            />
           </aside>
         )}
       </div>

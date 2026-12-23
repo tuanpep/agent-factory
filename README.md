@@ -537,6 +537,20 @@ revision. A draft request replaces a session's version pin (its policy pins stil
 session's run is still going. Recovery rebuilds a run from its snapshot and pins, and fails it when one is missing.
 Draft definitions are not retained, so an interrupted draft run is closed as `interrupted`.
 
+### Run admission
+
+Every start from outside the engine (the sites, personal access tokens, agent API keys, `/api/mcp`, cron and webhook
+triggers) takes the same decision before anything is stored or called (`Builder.admitRun`). The run's origin and user
+come from the authenticated transport, never from the request body. Session ownership and draft rights are checked
+first, then the session's pins, attachment ownership and the input contract of the agent that would run. After a
+conversation transfer all of these follow the agent the session is now with.
+
+- An agent with nothing published runs its draft only for its maintainers and admins. Agent API keys, cron and webhook
+  triggers and everyone else are refused: `409 conflict` on `agentID` over HTTP, `400 bad_request` from a webhook, a
+  tool error over MCP and a failed entry in the cron sweep. Publish the agent to make them work.
+- Naming a `version` or `label` other than the one the session is pinned to answers `409 conflict` on that field.
+- Bad input, a file the agent does not accept or one from another session answers `400`.
+
 ### Session pinning
 
 Creating a session resolves the agent through the requested label or exact version (`production` by default) and pins
@@ -544,8 +558,8 @@ the resolved agent version and the policy versions it compiled with (the agent's
 `Session.Info.agentVersion` exposes the pinned agent version. Every later run in that session uses the same agent
 version and pinned policies even after the agent publishes a new version or policies change, so a conversation's
 permissions cannot change mid-session; prompt blocks and skills still resolve from the current registry versions, and
-the agent's display name follows renames. A run continuing a pinned session uses those pins rather than a label or
-version on the run input. Sessions stored before version pinning have no `agentVersion` or policy pins and resolve
+the agent's display name follows renames. A run continuing a pinned session uses those pins, and is refused when it
+names a label or version that selects another one. Sessions stored before version pinning have no `agentVersion` or policy pins and resolve
 `production` on each run.
 
 Each skill, prompt and policy item also carries `labels`: movable pointers from a label name to a published integer
@@ -1443,8 +1457,10 @@ requires a bearer token (a personal access token, a bearer session token or an a
 cookie; an `Origin` header, when sent, must be an allowed host like every other call.
 
 `tools/list` answers one `ask_<agent name>` tool per agent the caller may run: an agent key sees only its own agent,
-while a signed-in caller sees every primary agent with a description that compiles. Agents in `subagent` mode and
-agents without a description are left out. Each tool takes `{ "task": "..." }` and starts one run: the answer is the
+while a signed-in caller sees every primary agent with a description that compiles. Each is described by the version a
+run would execute (`production`), never by unpublished draft edits; an agent with nothing published is listed only for
+its maintainers and admins. Agents in `subagent` mode and agents without a description are left out. A call whose input
+does not satisfy the agent is a tool error. Each tool takes `{ "task": "..." }` and starts one run: the answer is the
 run's text plus one `resource_link` per output artifact, and `structuredContent` carries the run's ID, status,
 answer, presentation and, for a mapped session, the session ID. A run that does not complete answers with `isError`.
 The task is labelled as untrusted input.

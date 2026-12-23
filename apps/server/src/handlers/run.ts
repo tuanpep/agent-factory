@@ -38,63 +38,18 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
       .post(Api.routes.run.create.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.run.create.body)
         if ("response" in input) return input.response
-        const actor = Middleware.actorOf(c)
         const key = Middleware.agentKeyOf(c)
-        if (key) {
-          if (input.data.sessionID !== undefined)
-            return Http.error("forbidden", "Agent API keys may only start new runs")
-          if (input.data.agentID !== undefined && input.data.agentID !== key.agentID)
-            return Http.error("forbidden", "This API key may only start runs of its agent")
-          if (input.data.draft) return Http.error("forbidden", "Agent API keys may not run agent drafts")
+        // A browser cookie is the Chat and Studio sites, other credentials are API clients.
+        const caller = {
+          transport: Middleware.authMethodOf(c) === "cookie" ? ("chat" as const) : ("api" as const),
+          actor: Middleware.actorOf(c),
+          ...(key ? { agentKey: key } : {}),
         }
-        const session = input.data.sessionID === undefined ? undefined : await engine.getSession(input.data.sessionID)
-        if (input.data.sessionID !== undefined && (!session || !Access.canManage(session.userID ?? null, actor)))
-          return Http.error("not_found", "No session with that ID")
-        if (input.data.draft) {
-          // A handoff moves a session to another agent and the engine follows its latest run, so check that agent.
-          const previous = session?.lastRunID ? await engine.store.get(session.lastRunID) : undefined
-          const draftAgentID =
-            input.data.agentID ?? previous?.agentID ?? session?.agentID ?? engine.agents.default()?.id
-          // Reading an agent is limited to its maintainers and admins, and so is running its draft.
-          if (draftAgentID !== undefined) app.agents.get(draftAgentID, actor)
-        }
-        // The server records the origin; a browser cookie is the Chat site, other credentials are API clients.
-        const origin: RunContract.Origin = key
-          ? { kind: "agent_key", keyID: key.id }
-          : Middleware.authMethodOf(c) === "cookie"
-            ? { kind: "chat" }
-            : { kind: "api" }
-        const start = {
-          ...input.data,
-          ...(key ? { agentID: key.agentID } : {}),
-          userID: actor.id,
-          origin,
-        }
-        const files: { filename: string; mediaType: string }[] = []
-        if (start.attachments?.length) {
-          if (start.sessionID === undefined)
-            return Http.error("bad_request", "Attachments need a session workspace: upload them to a session first")
-          for (const artifactID of start.attachments) {
-            const info = await artifacts.sessionInfo(start.sessionID, artifactID)
-            if (!info) return Http.error("bad_request", `Attachment '${artifactID}' is not in this session workspace`)
-            files.push({ filename: info.filename, mediaType: info.mediaType })
-          }
-        }
-        // The engine checks the input against the agent it resolves. Bad input, a session's agent mismatch, or a
-        // previous run still going is the caller's to fix.
         try {
-          return Http.json(await engine.start({ ...start, files }), 201)
+          const { start } = await app.admitRun(caller, input.data)
+          return Http.json(await engine.start(start), 201)
         } catch (cause) {
-          if (cause instanceof Engine.StaleDraftError)
-            return Http.conflict([{ path: ["expectedDraftRevision"], message: cause.message }], undefined)
-          if (
-            cause instanceof Engine.InputError ||
-            cause instanceof Engine.ConflictError ||
-            cause instanceof Engine.UnknownError
-          ) {
-            return Http.error("bad_request", cause.message)
-          }
-          throw cause
+          return refusal(cause)
         }
       })
       .get(Api.routes.run.get.path, async (c) => {
@@ -184,6 +139,27 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
     await ended.promise
     unsubscribe()
   }
+}
+
+/** The answer to a refused start. Anything unexpected, and `ForbiddenError`, is left to the server's error handler. */
+function refusal(cause: unknown) {
+  if (cause instanceof Engine.StaleDraftError) return conflict("expectedDraftRevision", cause.message)
+  if (cause instanceof Access.SelectorConflictError) return conflict(cause.field, cause.message)
+  if (cause instanceof Access.NotPublishedError) return conflict("agentID", cause.message)
+  if (cause instanceof Access.SessionNotFoundError) return Http.error("not_found", cause.message)
+  // The caller's to fix: bad input, a session's agent mismatch, or a previous run still going.
+  // AGE-6's `Engine.QueuedInputError` (a selector, inputs or files sent to a running session) belongs in this 400 list.
+  if (
+    cause instanceof Engine.InputError ||
+    cause instanceof Engine.ConflictError ||
+    cause instanceof Engine.UnknownError
+  )
+    return Http.error("bad_request", cause.message)
+  throw cause
+}
+
+function conflict(field: string, message: string) {
+  return Http.conflict([{ path: [field], message }], undefined)
 }
 
 /** Absent means replay from the start; present must be a non-negative integer, never silently coerced. */

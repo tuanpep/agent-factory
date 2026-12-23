@@ -1,3 +1,4 @@
+import { Client } from "@xone/contracts/client";
 import { Run } from "@xone/contracts/run";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -64,4 +65,32 @@ it("runs the saved draft and shows its answer", async () => {
   );
   expect(await screen.findByText("Draft answer.")).toBeInTheDocument();
   expect(screen.getByText("Completed")).toBeInTheDocument();
+});
+
+it("names the revision shown, and offers a reload without resubmitting when the draft changed", async () => {
+  mocks.create.mockRejectedValue(
+    new Client.Error(409, "expectedDraftRevision: changed", [
+      { path: ["expectedDraftRevision"], message: "changed" },
+    ]),
+  );
+  const onReload = vi.fn();
+  render(
+    <AgentTestPanel agentID={AGENT_ID} revision={3} onReload={onReload} />,
+  );
+
+  fireEvent.change(screen.getByLabelText("Task"), {
+    target: { value: "Say hello" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Test" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Reload draft" }));
+
+  expect(screen.getByText("The draft changed")).toBeInTheDocument();
+  expect(onReload).toHaveBeenCalledOnce();
+  expect(mocks.create).toHaveBeenCalledOnce();
+  expect(mocks.create).toHaveBeenCalledWith({
+    task: "Say hello",
+    agentID: AGENT_ID,
+    draft: true,
+    expectedDraftRevision: 3,
+  });
 });

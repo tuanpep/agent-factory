@@ -1257,7 +1257,10 @@
       "taskPlaceholder": "Hỏi trợ lý bản nháp điều gì đó",
       "run": "Kiểm thử",
       "failed": "Không thể chạy bản nháp",
-      "retry": "Thử lại"
+      "retry": "Thử lại",
+      "changedTitle": "Bản nháp đã thay đổi",
+      "changedHint": "Bản nháp đã được lưu lại sau khi bạn mở, nên chưa có gì được chạy. Hãy tải lại bản nháp rồi chạy thử.",
+      "reload": "Tải lại bản nháp"
     },
     "manifest": {
       "open": "Nhập manifest",
