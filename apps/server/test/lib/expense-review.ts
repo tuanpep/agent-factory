@@ -75,14 +75,19 @@ export const turns = {
 
 export type Scenario = Awaited<ReturnType<typeof start>>
 
-/** A real server on a free port, a counting ticket service and the expense review's resources. */
-export async function start(script: ScriptedModel.Reply[]) {
+/**
+ * A real server on a free port, a counting ticket service and the expense review's resources. `lookup` lets the
+ * ticket operation ask the service what exists. `dies` makes this server's lease look expired, so `restart` takes
+ * its runs over.
+ */
+export async function start(script: ScriptedModel.Reply[], options: { lookup?: boolean; dies?: boolean } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-expense-"))
   const config = await Config.load({ directory })
   const files = FileStore.memory()
   const identity = IdentityStore.memory()
   const scripted = ScriptedModel.create(script)
-  const application = await Server.compose(config, {
+  const runs = Store.memory()
+  const stores = {
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
@@ -91,7 +96,10 @@ export async function start(script: ScriptedModel.Reply[]) {
     identity,
     files,
     artifacts: Artifacts.create({ store: ArtifactStore.memory(), files, writes: true }),
-    runs: Store.memory(),
+  }
+  const application = await Server.compose(config, {
+    ...stores,
+    runs: options.dies ? { ...runs, heartbeat: (owner) => runs.heartbeat(owner, 0) } : runs,
     model: scripted.model,
   })
   const app = application.builder
@@ -105,14 +113,31 @@ export async function start(script: ScriptedModel.Reply[]) {
   const tickets = ticketService()
   const url = server.url.origin
 
+  const restarted: (() => unknown)[] = []
+  /** Another server process over the same stores, as after this one's death. It resumes what was left running. */
+  async function restart(replies: ScriptedModel.Reply[]) {
+    const next = await Server.compose(config, { ...stores, runs, model: ScriptedModel.create(replies).model })
+    const listening = Server.listen(next, { port: 0 })
+    restarted.push(async () => {
+      listening.stop(true)
+      await next.builder.close()
+    })
+    const client = Client.create({
+      baseUrl: listening.url.origin,
+      token: await tokenFor(listening.url.origin, requester.account.email, requester.password, ["read", "write"]),
+    })
+    return { client, engine: next.builder.engine }
+  }
+
   async function close() {
+    await Promise.all(restarted.map((stop) => stop()))
     tickets.stop()
     server.stop(true)
     await app.close()
     await rm(directory, { recursive: true, force: true })
   }
 
-  const resources = await provision(url, identity, tickets.url).catch(async (cause: unknown) => {
+  const resources = await provision(url, identity, tickets.url, options.lookup).catch(async (cause: unknown) => {
     await close()
     throw cause
   })
@@ -185,6 +210,8 @@ export async function start(script: ScriptedModel.Reply[]) {
     ...resources,
     requests: scripted.requests,
     tickets,
+    runs,
+    restart,
     upload,
     launch,
     follow,
@@ -211,7 +238,7 @@ export function systemPrompt(request: Model.Request) {
   return String(request.messages[0]?.content)
 }
 
-async function provision(url: string, identity: IdentityStore.Store, ticketUrl: string) {
+async function provision(url: string, identity: IdentityStore.Store, ticketUrl: string, lookup?: boolean) {
   const admin = await adminSession(url, identity)
   const requester = await userSession(url, identity, { email: "requester@example.test" })
   // The requester's own approval credential: no admin scope. Only the run's user or an admin may answer.
@@ -247,6 +274,17 @@ async function provision(url: string, identity: IdentityStore.Store, ticketUrl: 
       },
       response: { select: ["id"], maxBytes: 2000 },
       risk: "write",
+      ...(lookup
+        ? {
+            lookup: {
+              path: "/tickets",
+              query: { key: "{idempotencyKey}" },
+              items: "items",
+              match: "key",
+              reference: "id",
+            },
+          }
+        : {}),
     }),
   )
   const limitBox = await publish(
@@ -340,7 +378,10 @@ function httpToolbox(prefix: string, baseUrl: string, operation: object) {
   })
 }
 
-/** Counts ticket writes. `hold()` makes it take later writes and never answer them: a lost acknowledgement. */
+/**
+ * Counts ticket writes. `hold()` makes it take later writes and never answer them: a lost acknowledgement. `GET
+ * /tickets` lists what was created with the key each was sent with.
+ */
 function ticketService() {
   const writes: { body: unknown; idempotencyKey: string | null }[] = []
   const release = Promise.withResolvers<void>()
@@ -349,7 +390,10 @@ function ticketService() {
     port: 0,
     hostname: "127.0.0.1",
     async fetch(request) {
-      if (request.method !== "POST") return Response.json({ limit: 25 })
+      if (request.method !== "POST")
+        return new URL(request.url).pathname === "/tickets"
+          ? Response.json({ items: writes.map((write) => ({ id: TICKET_ID, key: write.idempotencyKey })) })
+          : Response.json({ limit: 25 })
       writes.push({ body: await request.json(), idempotencyKey: request.headers.get("idempotency-key") })
       if (holding) await release.promise
       return Response.json({ id: TICKET_ID })

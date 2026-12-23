@@ -261,6 +261,25 @@ export type Example = z.infer<typeof Example>
 const emptyObjectSchema = () => ({ type: "object", additionalProperties: false, properties: {}, required: [] })
 
 /**
+ * How to ask the service whether a write exists, given the `Idempotency-Key` it was sent with. A `GET` under the same
+ * base URL and credentials; `{idempotencyKey}` in the path or a query value stands for the key. Only a record whose
+ * `match` field equals the key counts, so a service that ignores the query never confirms anything.
+ */
+export const Lookup = z.strictObject({
+  path: z.string().min(1),
+  query: z.record(z.string(), z.string()).default({}),
+  /** Dot path to the list of records in the response. Unset when the response is the record. */
+  items: z.string().min(1).optional(),
+  /** Dot path, in a record, to the key it was created with. */
+  match: z.string().min(1),
+  /** Dot path, in a record, to what identifies it. */
+  reference: z.string().min(1),
+  /** Dot path, in a record, to a web link to it. */
+  url: z.string().min(1).optional(),
+})
+export type Lookup = z.infer<typeof Lookup>
+
+/**
  * One restricted HTTP operation. `parameters` is a strict JSON Schema object: the model supplies only these
  * arguments, never a URL, authority or header name.
  */
@@ -282,6 +301,8 @@ export const HttpOperation = z.strictObject({
   trust: Trust.default("untrusted"),
   category: Category.optional(),
   idempotent: z.boolean().optional(),
+  /** Lets a write whose answer was lost be confirmed after a restart. */
+  lookup: Lookup.optional(),
   examples: z.array(Example).optional(),
   deprecated: z.boolean().optional(),
 })

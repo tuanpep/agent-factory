@@ -21,6 +21,15 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   attempt. An edit that changes the parsed arguments grants nothing; the edited call passes every check again and gets
   a new request. Authority and the named connection are checked again right before a call is sent. Events and pending
   requests carry screened arguments, never the originals.
+- A call that writes (any tool effect but `read`; not `task`, whose child records its own) has a `Run.Write` record:
+  `requested`, `authorized`, then `dispatched` before any I/O, then `succeeded`, `failed` or `unknown`. Only the run's
+  current owner moves it, each move is a compare-and-swap, and `dispatchWrite` is the only permission to send. The
+  record's ID is the idempotency key. Never send a `dispatched` write again: recovery makes it `unknown`, asks the
+  tool's `lookup`, and records what it finds beside the original state, as a person's review does.
+- While an `unsafe` write is unresolved, an identical call in the same scope (the session, else the delegation tree) is
+  not sent, and a different call of that tool asks a person even where the rules allow it.
+- A tool says a failure leaves the outcome open with `Tool.Error(message, { unknown: true })`; a plain `Tool.Error`
+  means nothing took effect. Any other throw and a timeout are unknown.
 - Content guards run at `input` before the task reaches the model, at `tool.input` after parsing and before
   permission, at `memory.write` before a memory save, at `tool.output` before a tool result reaches the model,
   and at `output` before a final answer is recorded. `block` stops the guarded operation (and ends the run at
@@ -114,7 +123,8 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   Subagent runs, runs without a checkpoint and runs already resumed `maxResumes` times close as `interrupted`. Apps
   call it at startup and then periodically: a process that just died still holds its lease.
 - The loop checkpoints after the model's reply, after each tool result and after each step. On resume it publishes
-  `run.resumed` and a `tool.finished` with `INTERRUPTED` for each call that had no result yet.
+  `run.resumed` and a `tool.finished` for each call that had no result yet: from its write record when it was sent,
+  else `INTERRUPTED`. A process that finds it no longer holds a run throws `Loop.Superseded` and records nothing more.
 - Sessions: `createSession`, then `start({ task, sessionID })` continues from the previous run's messages. One run
   per session at a time. The first task sets the title to its first 80 characters; with `titles: true` (the host turns it
   on for the real model only) one extra model call then replaces it, through `renameSession`, a compare-and-swap on the

@@ -16,10 +16,10 @@ const base = { runID: z.string(), seq: z.number().int().positive(), time: z.stri
 
 /**
  * Why a tool call never ran: the run was `cancelled` or otherwise `stopped` first, policy `denied` it, the ask was
- * `rejected` (by a person, a timeout or because nobody could be asked), its arguments were `invalid`, or a guardrail
- * `blocked` it.
+ * `rejected` (by a person, a timeout or because nobody could be asked), its arguments were `invalid`, a guardrail
+ * `blocked` it, or an identical write is `unresolved`.
  */
-export const NotRun = z.enum(["cancelled", "stopped", "denied", "rejected", "invalid", "blocked"])
+export const NotRun = z.enum(["cancelled", "stopped", "denied", "rejected", "invalid", "blocked", "unresolved"])
 export type NotRun = z.infer<typeof NotRun>
 
 /**
@@ -119,6 +119,13 @@ export const Info = z.discriminatedUnion("type", [
      * end), and on events stored before it was recorded. A value this client does not know reads as `stopped`.
      */
     notRun: NotRun.optional().catch("stopped"),
+    /**
+     * The stored record of a call that writes: the one it sent, or, for `notRun: "unresolved"`, the earlier one that
+     * held it back. Absent for reads and on events stored before writes were recorded.
+     */
+    write: z
+      .object({ effectID: z.string(), state: Run.WriteState, reconciliation: Run.Reconciliation.optional() })
+      .optional(),
     /** Source passages a knowledge tool returned for this call. */
     citations: z.array(Knowledge.Citation).optional(),
   }),

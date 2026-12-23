@@ -64,6 +64,8 @@ export interface CallResult {
   error?: string
   /** Set when the call failed after building a request; `http` means a non-2xx response. */
   failureKind?: HttpRequest.FailureKind
+  /** Set when the failure leaves open whether the service acted on the request. */
+  unknown?: true
 }
 
 /** Every operation of one API source as a `Tool.Info`, with its pin metadata attached. */
@@ -95,9 +97,12 @@ export function create(options: ToolOptions): Tool.Info {
         argumentsInput as Record<string, unknown>,
       )
       if (result.error !== undefined) {
-        if (result.failureKind === "http" && result.status !== undefined)
-          throw new HttpRequest.Failure(result.error, "http", result.status)
-        throw new Tool.Error(result.error)
+        const failure =
+          result.failureKind === "http" && result.status !== undefined
+            ? new HttpRequest.Failure(result.error, "http", result.status)
+            : new Tool.Error(result.error)
+        if (result.unknown) failure.unknown = true
+        throw failure
       }
       return result.output
     },
@@ -108,7 +113,51 @@ export function create(options: ToolOptions): Tool.Info {
     toolName: tool.name,
     definitionHash: Tool.hash(tool),
   }
-  return { ...tool, pin }
+  const { lookup } = operation
+  if (!lookup || tool.effect === "read") return { ...tool, pin }
+  return {
+    ...tool,
+    pin,
+    async lookup(key, { signal }) {
+      const found = await call({ ...options, operation: lookupOperation(operation, lookup, key), signal }, {})
+      return found.error === undefined ? evidence(parseJson(found.body), lookup, key) : undefined
+    },
+  }
+}
+
+const KEY = "{idempotencyKey}"
+
+/** The lookup as a read operation, so it takes the same path to the service as every other request. */
+function lookupOperation(operation: Toolbox.HttpOperation, lookup: Toolbox.Lookup, key: string): Toolbox.HttpOperation {
+  const fill = (value: string) => value.replaceAll(KEY, key)
+  return {
+    name: operation.name,
+    description: operation.description,
+    method: "GET",
+    path: fill(lookup.path),
+    parameters: { type: "object", additionalProperties: false, properties: {}, required: [] },
+    fixed: { query: Object.fromEntries(Object.entries(lookup.query).map(([name, value]) => [name, fill(value)])) },
+    response: {},
+    risk: "read",
+    trust: operation.trust,
+  }
+}
+
+/** The record that carries the key, if the response has one. Anything else says nothing. */
+function evidence(body: unknown, lookup: Toolbox.Lookup, key: string): Tool.Evidence | undefined {
+  const at = (value: unknown, path: string) =>
+    path
+      .split(".")
+      .reduce<unknown>(
+        (node, part) => (isRecord(node) || Array.isArray(node) ? Reflect.get(node, part) : undefined),
+        value,
+      )
+  const listed = lookup.items === undefined ? [body] : at(body, lookup.items)
+  const record = Array.isArray(listed) ? listed.find((item) => at(item, lookup.match) === key) : undefined
+  const reference = at(record, lookup.reference)
+  if (typeof reference !== "string" && typeof reference !== "number") return undefined
+  const url = lookup.url === undefined ? undefined : at(record, lookup.url)
+  return { reference: String(reference), ...(typeof url === "string" ? { url } : {}) }
 }
 
 /**
@@ -260,7 +309,8 @@ export async function call(
         timeoutMs: source.limits.timeoutMs,
         maxBytes: operationMaxBytes(source, operation),
         maxRedirects: source.limits.maxRedirects,
-        retries: source.limits.retries,
+        // A GET that writes is sent once, like any other write.
+        retries: operation.method === "GET" && operation.risk !== "read" ? 0 : source.limits.retries,
         overflow: "error",
         checkHop: (url, hop) => {
           if (url.origin !== base.origin) {
@@ -285,19 +335,23 @@ export async function call(
         request,
         error: Redact.text(message(cause), secrets),
         failureKind: "validation",
+        // The service accepted the request; only its answer is unusable.
+        unknown: true,
       }
     }
   } catch (cause) {
     const redacted = redactError(cause, [...known, ...used])
     const error = redacted.message
+    const unknown = redacted.unknown ? { unknown: true as const } : {}
     if (redacted instanceof HttpRequest.Failure && redacted.kind === "http" && redacted.status !== undefined)
-      return httpFailure(redacted.status, request, error)
+      return { ...httpFailure(redacted.status, request, error), ...unknown }
     return {
       body: "",
       output: "",
       request,
       error,
       failureKind: redacted instanceof HttpRequest.Failure ? redacted.kind : "validation",
+      ...unknown,
     }
   }
 }
@@ -415,6 +469,7 @@ export function validateSpec(spec: Toolbox.Spec): Toolbox.FieldError[] {
       fail([...at, "risk"], `Method ${operation.method} changes data, so its risk cannot be read`)
     validatePathTemplate(operation, fail, at)
     validateParametersSchema(operation, fail, at)
+    validateLookup(operation, fail, at)
     const properties = schemaProperties(operation.parameters)
     for (const name of queryNames.keys()) {
       if (name in properties)
@@ -506,6 +561,22 @@ const SUPPORTED_SCHEMA_KEYS = new Set([
 ])
 const SCALAR_TYPES = new Set(["string", "number", "integer", "boolean"])
 const ALL_TYPES = new Set([...SCALAR_TYPES, "null", "array", "object"])
+
+function validateLookup(
+  operation: Toolbox.HttpOperation,
+  fail: (path: (string | number)[], message: string) => void,
+  at: (string | number)[],
+) {
+  const { lookup } = operation
+  if (!lookup) return
+  const here = [...at, "lookup"]
+  if (effectOf(operation) === "read") fail(here, "Only a write operation has a lookup")
+  if (![lookup.path, ...Object.values(lookup.query)].some((value) => value.includes(KEY)))
+    fail(here, `Put ${KEY} in the path or a query value`)
+  const path = lookup.path.replaceAll(KEY, "key")
+  if (/[{}]/.test(path)) return fail([...here, "path"], `The only placeholder is ${KEY}`)
+  validatePathTemplate({ ...operation, path, parameters: {}, bind: undefined }, fail, here)
+}
 
 function validatePathTemplate(
   operation: Toolbox.HttpOperation,
@@ -1083,6 +1154,7 @@ async function sendRequest(input: HttpRequest.RequestInput, retryNonGet: boolean
   if (!retryNonGet) return HttpRequest.send(input)
   const attempts = (input.retries ?? 0) + 1
   let last: HttpRequest.Failure | undefined
+  let uncertain = false
   for (let attempt = 0; attempt < attempts; attempt++) {
     try {
       return await HttpRequest.send({ ...input, retries: 0 })
@@ -1092,6 +1164,9 @@ async function sendRequest(input: HttpRequest.RequestInput, retryNonGet: boolean
           ? cause
           : new HttpRequest.Failure(cause instanceof Error ? cause.message : String(cause), "transport")
       last = failure
+      // A later refusal does not settle what an earlier attempt did.
+      uncertain ||= failure.unknown === true
+      if (uncertain) failure.unknown = true
       if (attempt >= attempts - 1 || !retryableFailure(failure)) throw failure
     }
   }
@@ -1281,10 +1356,14 @@ function applySelectPaths(value: unknown, paths: SelectStep[][]): unknown | type
   return result
 }
 
-function redactError(cause: unknown, secrets: readonly string[]) {
-  if (cause instanceof HttpRequest.Failure)
-    return new HttpRequest.Failure(Redact.text(cause.message, secrets), cause.kind, cause.status)
-  if (cause instanceof Tool.Error) return new Tool.Error(Redact.text(cause.message, secrets))
+function redactError(cause: unknown, secrets: readonly string[]): Tool.Error {
+  if (cause instanceof HttpRequest.Failure) {
+    const failure = new HttpRequest.Failure(Redact.text(cause.message, secrets), cause.kind, cause.status)
+    if (cause.unknown) failure.unknown = true
+    return failure
+  }
+  if (cause instanceof Tool.Error)
+    return new Tool.Error(Redact.text(cause.message, secrets), { unknown: cause.unknown })
   if (cause instanceof Error) return new Tool.Error(Redact.text(cause.message, secrets))
   return new Tool.Error(Redact.text(String(cause), secrets))
 }

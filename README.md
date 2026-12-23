@@ -922,7 +922,13 @@ Lifecycle rules:
   compare-and-swap on the owner) continues or closes it. At startup, and then every `recovery.leaseSeconds / 3`, the server takes over runs whose owner's lease
   has expired. It continues them from their last checkpoint, which is saved after the model's reply and after each
   tool result. Calls that were running or waiting for approval get an `INTERRUPTED` result, so the model can call them
-  again. The run records `run.resumed`, and its stream and run ID stay the same.
+  again, except a write that had already been sent. The run records `run.resumed`, and its stream and run ID stay the
+  same.
+- Each call that writes has a stored record, made before anything is sent; its ID is the `Idempotency-Key`. A lost
+  answer makes it `unknown`: nothing sends it again, and an identical call in the same conversation is held back. After
+  a restart, an HTTP operation that declares a `lookup` asks the service whether the record with that key exists, for
+  example `"lookup": { "path": "/tickets", "query": { "key": "{idempotencyKey}" }, "items": "items", "match": "key",
+  "reference": "id" }`. Otherwise the run's user or an admin reviews it. This does not promise exactly-once delivery.
 - `interrupted` means the run's process died and the run could not be continued. That happens when there is no
   checkpoint yet, when it is a subagent run, when `recovery.resume` is off, or when it was already resumed
   `recovery.maxResumes` times.
@@ -1071,6 +1077,8 @@ field is the agent's name at the time, for display.
 | `GET /api/artifacts/:artifactID/download`                            | Public signed artifact download; requires a valid `?token=` from the links route.                                                                                                                                                        |
 | `GET /api/runs/:runID/events`                                  | SSE. `?after=<seq>` or `Last-Event-ID`. Replays, then follows, ends at `run.finished`.                                                                                                                                |
 | `POST /api/runs/:runID/cancel`                                 | Cancel a running run. Its user or an admin only.                                                                                                                                                                      |
+| `GET /api/runs/:runID/writes`                                  | The run's write records, oldest first. Its user or an admin only.                                                                                                                                                     |
+| `POST /api/runs/:runID/writes/:writeID/review`                 | Record once whether an unknown write was applied: `{ outcome, reference?, url? }`.                                                                                                                                    |
 | `POST/GET/DELETE /api/mcp`                                     | Streamable HTTP MCP endpoint: `ask_<agent>` tools for the agents the bearer token may run. Bearer tokens only; `?label=` defaults to `production`, `?session=true` maps the MCP session to one Xone session.          |
 | `GET /api/sessions`                                            | One page of sessions, pinned first then newest. Query `q`, `agentIDs` (comma-separated), `time`, `archived`, `limit`, `offset`. Answers `{ items, total, counts }`.                                                   |
 | `GET /api/search`                                              | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                                                                  |

@@ -99,6 +99,26 @@ export interface ListSessionsQuery {
   offset?: number
 }
 
+export type WriteInput = Pick<Run.Write, "id" | "runID" | "step" | "callID" | "tool" | "arguments" | "repeatable"> & {
+  /** Where identical writes hold each other back: the session, or else the run at the top of the delegation tree. */
+  scope: string
+}
+
+/** `refused` names the write that stands in the way: the same call already sent, or an identical unresolved one. */
+export type WriteClaim = { write: Run.Write } & (
+  | { kind: "refused" }
+  /** `related`: another write of this tool in scope is unresolved and not safe to repeat. */
+  | { kind: "ready"; related: boolean }
+)
+
+/** Sent, or confirmed to exist since, so an identical call would write twice. */
+export function held(write: Run.Write): boolean {
+  return (write.state === "dispatched" || write.state === "unknown") && write.reconciliation?.outcome !== "not_applied"
+}
+
+/** The states a write of this call may still be sent from. */
+export const UNSENT: readonly Run.WriteState[] = ["requested", "authorized", "not_sent"]
+
 /**
  * The run store port. An event is stored before anyone hears of it; the engine keeps each run's appends in order and
  * reads a run's past between them, so a reader that replays and then follows never misses or repeats an event.
@@ -179,6 +199,29 @@ export interface Store {
   /** Stores what is needed to resume a run. Only the latest snapshot is kept. */
   checkpoint(runID: string, snapshot: Loop.Checkpoint): Promise<void>
   lastCheckpoint(runID: string): Promise<Loop.Checkpoint | undefined>
+  /**
+   * Stores a write as `requested`, in one step with the checks. The same call with the same arguments keeps its
+   * record. A write that is not `repeatable` is refused while an identical one in scope is `held`. Undefined when
+   * `owner` no longer holds the running run, like every write transition.
+   */
+  requestWrite(owner: string, input: WriteInput): Promise<WriteClaim | undefined>
+  /** Compare-and-swap on the state. Undefined when the write is in none of `from`, or `owner` lost the run. */
+  moveWrite(
+    owner: string,
+    id: string,
+    from: readonly Run.WriteState[],
+    to: Run.WriteState,
+    detail?: string,
+  ): Promise<Run.Write | undefined>
+  /** `authorized` to `dispatched`, once: the only permission to send. Checks `held` again in the same step. */
+  dispatchWrite(owner: string, id: string): Promise<WriteClaim | undefined>
+  /** A run's writes, oldest first. */
+  writes(runID: string): Promise<Run.Write[]>
+  /**
+   * Records what was learned, once, beside the original outcome. Only for an `unknown` write, or a `dispatched` one
+   * whose run has ended. Not a transition of the outcome, so it needs no lease.
+   */
+  reconcileWrite(id: string, reconciliation: Run.Reconciliation): Promise<Run.Write | undefined>
   /** Approvals kept beyond a run, oldest first. */
   savedRules(): Promise<Permission.SavedRule[]>
   saveRule(rule: Permission.SavedRule): Promise<void>
@@ -217,6 +260,18 @@ export function memory(): Store {
   const sessions = new Map<string, SessionRecord>()
   const leases = new Map<string, number>()
   const rules = new Map<string, Permission.SavedRule>()
+  const effects = new Map<string, { write: Run.Write; scope: string }>()
+  const holds = (runID: string, owner: string) => {
+    const run = runs.get(runID)
+    return run !== undefined && run.owner === owner && run.info.status === "running"
+  }
+  const holding = (scope: string, tool: string) =>
+    [...effects.values()].filter((other) => other.scope === scope && other.write.tool === tool && held(other.write))
+  const set = (id: string, patch: Partial<Run.Write>) => {
+    const found = effects.get(id)!
+    found.write = { ...found.write, ...patch, updatedAt: new Date().toISOString() }
+    return structuredClone(found.write)
+  }
   const entry = (runID: string) => {
     const found = runs.get(runID)
     if (!found) throw new Error(`Unknown run ${runID}`)
@@ -344,7 +399,11 @@ export function memory(): Store {
       if (active.length) throw new SessionActiveError(active)
       if (!sessions.delete(sessionID)) return false
       runs.forEach((run, id) => {
-        if (run.info.sessionID === sessionID) runs.delete(id)
+        if (run.info.sessionID !== sessionID) return
+        runs.delete(id)
+        effects.forEach(({ write }, effectID) => {
+          if (write.runID === id) effects.delete(effectID)
+        })
       })
       return true
     },
@@ -381,6 +440,50 @@ export function memory(): Store {
     runs: async (sessionID) => [...runs.values()].map((run) => run.info).filter((info) => info.sessionID === sessionID),
     checkpoint: async (runID, snapshot) => void (entry(runID).checkpoint = structuredClone(snapshot)),
     lastCheckpoint: async (runID) => runs.get(runID)?.checkpoint,
+    async requestWrite(owner, { scope, ...input }) {
+      if (!holds(input.runID, owner)) return undefined
+      const others = holding(scope, input.tool)
+      const related = others.some((other) => !other.write.repeatable && other.write.reconciliation === undefined)
+      const same = [...effects.values()].find(
+        ({ write }) =>
+          write.runID === input.runID &&
+          write.step === input.step &&
+          write.callID === input.callID &&
+          write.tool === input.tool &&
+          write.arguments === input.arguments,
+      )
+      if (same && !UNSENT.includes(same.write.state)) return { kind: "refused", write: structuredClone(same.write) }
+      const blocker = input.repeatable ? undefined : others.find((other) => other.write.arguments === input.arguments)
+      if (blocker) return { kind: "refused", write: structuredClone(blocker.write) }
+      if (same) return { kind: "ready", write: set(same.write.id, { state: "requested" }), related }
+      const now = new Date().toISOString()
+      const write: Run.Write = { ...input, state: "requested", createdAt: now, updatedAt: now }
+      effects.set(write.id, { write, scope })
+      return { kind: "ready", write: structuredClone(write), related }
+    },
+    async moveWrite(owner, id, from, to, detail) {
+      const found = effects.get(id)
+      if (!found || !holds(found.write.runID, owner) || !from.includes(found.write.state)) return undefined
+      return set(id, { state: to, ...(detail === undefined ? {} : { detail }) })
+    },
+    async dispatchWrite(owner, id) {
+      const found = effects.get(id)
+      if (!found || !holds(found.write.runID, owner) || found.write.state !== "authorized") return undefined
+      const { write, scope } = found
+      const others = holding(scope, write.tool).filter((other) => other.write.id !== id)
+      const blocker = write.repeatable ? undefined : others.find((other) => other.write.arguments === write.arguments)
+      if (blocker) return { kind: "refused", write: structuredClone(blocker.write) }
+      return { kind: "ready", write: set(id, { state: "dispatched" }), related: false }
+    },
+    writes: async (runID) =>
+      [...effects.values()].filter(({ write }) => write.runID === runID).map(({ write }) => structuredClone(write)),
+    async reconcileWrite(id, reconciliation) {
+      const found = effects.get(id)
+      if (!found || found.write.reconciliation) return undefined
+      const ended = runs.get(found.write.runID)?.info.status !== "running"
+      if (found.write.state !== "unknown" && !(found.write.state === "dispatched" && ended)) return undefined
+      return set(id, { reconciliation })
+    },
     savedRules: async () => [...rules.values()],
     saveRule: async (rule) => void rules.set(rule.id, rule),
     deleteRule: async (id) => rules.delete(id),

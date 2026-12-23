@@ -1029,6 +1029,18 @@ export const routes = {
      */
     events: { method: "GET", path: "/api/runs/:runID/events", stream: Event.Streamed },
     cancel: { method: "POST", path: "/api/runs/:runID/cancel" },
+    /** The records of the run's writes, oldest first. */
+    writes: { method: "GET", path: "/api/runs/:runID/writes", response: z.array(Run.Write) },
+    /**
+     * A person's finding about a write whose outcome is unknown, recorded once beside the original outcome. Answers
+     * `409 conflict` when that write is not waiting for one.
+     */
+    review: {
+      method: "POST",
+      path: "/api/runs/:runID/writes/:writeID/review",
+      body: Run.ReviewInput,
+      response: Run.Write,
+    },
     /** Answers a pending `ask_user` question, or queues a message for the next step of a running run. */
     input: { method: "POST", path: "/api/runs/:runID/input", body: Permission.Input },
     /** Scores recorded for this run, oldest first. */

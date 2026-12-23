@@ -72,6 +72,17 @@ const STEPS = [
    ALTER TABLE session ADD COLUMN policy_pins JSON;`,
   // Marks a run another process took over, whose first process may still try to add events to it.
   `ALTER TABLE run ADD COLUMN adopted BOOLEAN NOT NULL DEFAULT FALSE;`,
+  // One record per logical write, so a restart knows what may already have been sent.
+  `CREATE TABLE run_write (
+     id     TEXT COLLATE "C" PRIMARY KEY,
+     run_id TEXT COLLATE "C" NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+     scope  TEXT NOT NULL,
+     tool   TEXT NOT NULL,
+     state  TEXT NOT NULL,
+     data   JSON NOT NULL
+   );
+   CREATE INDEX run_write_run ON run_write (run_id, id);
+   CREATE INDEX run_write_scope ON run_write (scope, tool);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "run", steps: STEPS }
@@ -294,6 +305,57 @@ export function connect(sql: SQL): Store.Store {
         await sql`SELECT snapshot::text AS snapshot FROM run_checkpoint WHERE run_id = ${runID}`
       return rows[0] && (JSON.parse(rows[0].snapshot) as Loop.Checkpoint)
     },
+    requestWrite: (owner, { scope, ...input }) =>
+      sql.begin(async (tx) => {
+        if (!(await lockRun(tx, input.runID, owner))) return undefined
+        const others = await holding(tx, scope, input.tool)
+        const related = others.some((other) => !other.repeatable && other.reconciliation === undefined)
+        const same = (await runWrites(tx, input.runID)).find(
+          (write) =>
+            write.step === input.step &&
+            write.callID === input.callID &&
+            write.tool === input.tool &&
+            write.arguments === input.arguments,
+        )
+        if (same && !Store.UNSENT.includes(same.state)) return { kind: "refused" as const, write: same }
+        const blocker = input.repeatable ? undefined : others.find((other) => other.arguments === input.arguments)
+        if (blocker) return { kind: "refused" as const, write: blocker }
+        if (same) return { kind: "ready" as const, write: await putWrite(tx, same, { state: "requested" }), related }
+        const now = new Date().toISOString()
+        const write: Run.Write = { ...input, state: "requested", createdAt: now, updatedAt: now }
+        await tx`INSERT INTO run_write (id, run_id, scope, tool, state, data) VALUES (${write.id}, ${write.runID},
+          ${scope}, ${write.tool}, ${write.state}, ${json(write)}::text::json)`
+        return { kind: "ready" as const, write, related }
+      }),
+    moveWrite: (owner, id, from, to, detail) =>
+      sql.begin(async (tx) => {
+        const found = await ownedWrite(tx, id, owner)
+        if (!found || !from.includes(found.write.state)) return undefined
+        return putWrite(tx, found.write, { state: to, ...(detail === undefined ? {} : { detail }) })
+      }),
+    dispatchWrite: (owner, id) =>
+      sql.begin(async (tx) => {
+        const found = await ownedWrite(tx, id, owner)
+        if (!found || found.write.state !== "authorized") return undefined
+        const { write, scope } = found
+        const others = (await holding(tx, scope, write.tool)).filter((other) => other.id !== id)
+        const blocker = write.repeatable ? undefined : others.find((other) => other.arguments === write.arguments)
+        if (blocker) return { kind: "refused" as const, write: blocker }
+        const sent = await putWrite(tx, write, { state: "dispatched" })
+        return { kind: "ready" as const, write: sent, related: false }
+      }),
+    writes: (runID) => runWrites(sql, runID),
+    reconcileWrite: (id, reconciliation) =>
+      sql.begin(async (tx) => {
+        const rows: { data: string; status: string }[] = await tx`SELECT run_write.data::text AS data, run.status
+          FROM run_write JOIN run ON run.id = run_write.run_id WHERE run_write.id = ${id} FOR UPDATE`
+        const row = rows[0]
+        if (!row) return undefined
+        const write = readWrite(row)
+        if (write.reconciliation) return undefined
+        if (write.state !== "unknown" && !(write.state === "dispatched" && row.status !== "running")) return undefined
+        return putWrite(tx, write, { reconciliation })
+      }),
     async savedRules() {
       const rows: { rule: string }[] = await sql`SELECT rule::text AS rule FROM permission_rule ORDER BY position`
       return rows.map((row) => Permission.SavedRule.parse(JSON.parse(row.rule)))
@@ -314,6 +376,46 @@ async function insertRun(sql: SQL, input: Store.CreateInput, info: Run.Info) {
   await sql`INSERT INTO run (id, owner, session_id, status, info, parts)
     VALUES (${input.id}, ${input.owner}, ${input.sessionID ?? null}, ${info.status}, ${json(info)}::text::json,
       ${info.parts ? json(info.parts) : null}::text::json)`
+}
+
+/** Holds the run's row, so no `adopt` or `finish` lands between the ownership check and the write. */
+async function lockRun(sql: SQL, runID: string, owner: string) {
+  const rows: unknown[] = await sql`SELECT id FROM run
+    WHERE id = ${runID} AND owner = ${owner} AND status = 'running' FOR UPDATE`
+  return rows.length === 1
+}
+
+async function ownedWrite(sql: SQL, id: string, owner: string) {
+  const rows: { run_id: string; scope: string }[] = await sql`SELECT run_id, scope FROM run_write WHERE id = ${id}`
+  const row = rows[0]
+  if (!row || !(await lockRun(sql, row.run_id, owner))) return undefined
+  // Read after the lock, which may have waited for another transition.
+  const found: { data: string }[] = await sql`SELECT data::text AS data FROM run_write WHERE id = ${id}`
+  return found[0] && { write: readWrite(found[0]), scope: row.scope }
+}
+
+/** The held writes of one tool in scope. The lock makes runs of one scope take turns until the transaction ends. */
+async function holding(sql: SQL, scope: string, tool: string) {
+  await sql`SELECT pg_advisory_xact_lock(hashtextextended(${scope}, 0))`
+  const rows: { data: string }[] = await sql`SELECT data::text AS data FROM run_write
+    WHERE scope = ${scope} AND tool = ${tool} AND state IN ('dispatched', 'unknown') ORDER BY id`
+  return rows.map(readWrite).filter(Store.held)
+}
+
+async function runWrites(sql: SQL, runID: string) {
+  const rows: { data: string }[] =
+    await sql`SELECT data::text AS data FROM run_write WHERE run_id = ${runID} ORDER BY id`
+  return rows.map(readWrite)
+}
+
+async function putWrite(sql: SQL, write: Run.Write, patch: Partial<Run.Write>) {
+  const next: Run.Write = { ...write, ...patch, updatedAt: new Date().toISOString() }
+  await sql`UPDATE run_write SET state = ${next.state}, data = ${json(next)}::text::json WHERE id = ${next.id}`
+  return next
+}
+
+function readWrite(row: { data: string }) {
+  return Run.Write.parse(JSON.parse(row.data))
 }
 
 /** Takes the next `seq` and stores the event in one statement; the run's row lock makes other writers wait. */
