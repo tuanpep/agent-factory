@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
+import type { Evaluation } from "@xone/contracts/evaluation"
 import { Score } from "@xone/contracts/score"
 import { Id } from "@xone/contracts/id"
 
@@ -51,6 +52,22 @@ function score(overrides: Partial<Score.Info> = {}): Score.Info {
   }
 }
 
+function evaluation(overrides: Partial<Evaluation.Info> = {}): Evaluation.Info {
+  return {
+    id: Id.create("evaluation"),
+    runID: "run_1",
+    agentID: "agt_1",
+    release: { version: 1, hash: "h1" },
+    policyID: "quality",
+    rubricRevision: "r1",
+    scorer: { id: "quality", type: "judge" },
+    status: "pending",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    finishedAt: null,
+    ...overrides,
+  }
+}
+
 adapters.forEach(([name, skip, open]) => {
   describe.skipIf(skip)(`score store: ${name}`, () => {
     test("stores scores and lists them by run and agent oldest first", async () => {
@@ -97,6 +114,65 @@ adapters.forEach(([name, skip, open]) => {
         const copied = (await store.listByRun("run_a"))[0]!
         copied.reason = "changed"
         expect((await store.listByRun("run_a"))[0]!.reason).toBe("Decent answer")
+      } finally {
+        await dispose()
+      }
+    })
+
+    test("keeps one evaluation per run, rubric and policy, and settles it once", async () => {
+      const { store, dispose } = await open()
+      try {
+        const first = evaluation()
+        const claims = await Promise.all([first, evaluation(), evaluation()].map((r) => store.claimEvaluation(r)))
+        expect(claims.filter(Boolean)).toHaveLength(1)
+        const [kept] = await store.evaluationsByRun("run_1")
+        expect(await store.claimEvaluation(evaluation({ rubricRevision: "r2" }))).toBe(true)
+        expect(await store.claimEvaluation(evaluation({ policyID: "tone" }))).toBe(true)
+
+        const scored: Evaluation.Info = {
+          ...kept!,
+          status: "scored",
+          value: 1,
+          passed: true,
+          note: "Good",
+          usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0.25 },
+          finishedAt: "2026-01-01T00:00:01.000Z",
+        }
+        expect(await store.settleEvaluation(scored)).toBe(true)
+        expect(await store.settleEvaluation({ ...scored, value: 0 })).toBe(false)
+        expect((await store.evaluationsByAgent("agt_1")).find((r) => r.id === scored.id)).toEqual(scored)
+        expect(await store.evaluationCost("quality", "2026-01-01T00:00:00.000Z")).toBe(0.25)
+        expect(await store.evaluationCost("quality", "2026-01-02T00:00:00.000Z")).toBe(0)
+        expect(await store.evaluationCost("tone", "2026-01-01T00:00:00.000Z")).toBe(0)
+
+        await store.redactEvaluations(["run_1"])
+        const { note: _, ...redacted } = scored
+        expect((await store.evaluationsByRun("run_1")).find((r) => r.id === scored.id)).toEqual(redacted)
+
+        await store.interruptEvaluations("2026-01-01T00:00:01.000Z", "2026-01-02T00:00:00.000Z")
+        const after = await store.evaluationsByRun("run_1")
+        expect(after.map((r) => r.status).toSorted()).toEqual(["scored", "unavailable", "unavailable"])
+        expect(after.filter((r) => r.unavailable === "interrupted")).toHaveLength(2)
+      } finally {
+        await dispose()
+      }
+    })
+
+    test("removes expired evaluations and remembers consent", async () => {
+      const { store, dispose } = await open()
+      try {
+        await store.claimEvaluation(evaluation({ expiresAt: "2026-02-01T00:00:00.000Z" }))
+        await store.claimEvaluation(evaluation({ runID: "run_2" }))
+        await store.expireEvaluations("2026-01-31T00:00:00.000Z")
+        expect(await store.evaluationsByAgent("agt_1")).toHaveLength(2)
+        await store.expireEvaluations("2026-02-01T00:00:00.000Z")
+        expect((await store.evaluationsByAgent("agt_1")).map((r) => r.runID)).toEqual(["run_2"])
+
+        expect(await store.consent("usr_1")).toBe(false)
+        await store.setConsent("usr_1", true)
+        expect(await store.consent("usr_1")).toBe(true)
+        await store.setConsent("usr_1", false)
+        expect(await store.consent("usr_1")).toBe(false)
       } finally {
         await dispose()
       }

@@ -35,6 +35,7 @@ export const prefixes = {
   knowledgeDocument: "knd",
   trigger: "trg",
   score: "scr",
+  evaluation: "evl",
   agentKey: "aak",
   agentTest: "ats",
   agentTestRun: "atr",
@@ -70,6 +71,7 @@ export const KnowledgeBase = schema(prefixes.knowledgeBase)
 export const KnowledgeDocument = schema(prefixes.knowledgeDocument)
 export const Trigger = schema(prefixes.trigger)
 export const Score = schema(prefixes.score)
+export const Evaluation = schema(prefixes.evaluation)
 export const AgentKey = schema(prefixes.agentKey)
 export const AgentTest = schema(prefixes.agentTest)
 export const AgentTestRun = schema(prefixes.agentTestRun)

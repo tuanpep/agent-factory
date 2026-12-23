@@ -2,6 +2,7 @@ export * as PostgresScoreStore from "./postgres"
 
 import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
+import { Evaluation } from "@xone/contracts/evaluation"
 import { Score } from "@xone/contracts/score"
 import type { SQL } from "bun"
 
@@ -21,6 +22,30 @@ const STEPS = [
     );
     CREATE INDEX score_run ON score (run_id, created_at, id);
     CREATE INDEX score_agent ON score (agent_id, created_at, id);`,
+  // Sampled evaluations. Records are JSON; the columns are what is looked up, summed or expired. Timestamps in `info`
+  // and the columns are the same ISO strings.
+  `CREATE TABLE evaluation (
+      id              TEXT COLLATE "C" PRIMARY KEY,
+      run_id          TEXT COLLATE "C" NOT NULL,
+      agent_id        TEXT COLLATE "C" NOT NULL,
+      policy_id       TEXT NOT NULL,
+      rubric_revision TEXT COLLATE "C" NOT NULL,
+      status          TEXT NOT NULL CHECK (status IN ('skipped', 'pending', 'scored', 'unavailable')),
+      cost            DOUBLE PRECISION NOT NULL DEFAULT 0,
+      created_at      TIMESTAMPTZ NOT NULL,
+      expires_at      TIMESTAMPTZ,
+      info            JSONB NOT NULL,
+      UNIQUE (run_id, rubric_revision, policy_id)
+    );
+    CREATE INDEX evaluation_agent ON evaluation (agent_id, created_at, id);
+    CREATE INDEX evaluation_spend ON evaluation (policy_id, created_at);
+    CREATE INDEX evaluation_pending ON evaluation (created_at) WHERE status = 'pending';
+    CREATE INDEX evaluation_expiry ON evaluation (expires_at) WHERE expires_at IS NOT NULL;
+    CREATE TABLE evaluation_consent (
+      user_id    TEXT COLLATE "C" PRIMARY KEY,
+      granted    BOOLEAN NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+    );`,
 ]
 
 export const migration: Migrations.Plan = { scope: "score", steps: STEPS }
@@ -62,6 +87,9 @@ function readScore(row: ScoreRow): Score.Info {
   })
 }
 
+const readEvaluation = (row: { info: unknown }): Evaluation.Info =>
+  Evaluation.Info.parse(typeof row.info === "string" ? JSON.parse(row.info) : row.info)
+
 /** Borrows a migrated pool; the caller is responsible for closing it. */
 export function connect(sql: SQL): Store {
   const columns = sql`id, run_id, agent_id, agent_version::int AS agent_version, scorer_id, value, reason, source,
@@ -83,6 +111,57 @@ export function connect(sql: SQL): Store {
       const rows = await sql<ScoreRow[]>`SELECT ${columns} FROM score
         WHERE agent_id = ${agentID} ORDER BY created_at, id`
       return rows.map(readScore)
+    },
+    async claimEvaluation(record) {
+      const rows = await sql<unknown[]>`INSERT INTO evaluation
+        (id, run_id, agent_id, policy_id, rubric_revision, status, cost, created_at, expires_at, info)
+        VALUES (${record.id}, ${record.runID}, ${record.agentID}, ${record.policyID}, ${record.rubricRevision},
+          ${record.status}, ${record.usage?.cost ?? 0}, ${record.createdAt}::timestamptz,
+          ${record.expiresAt ?? null}::timestamptz, ${JSON.stringify(record)}::text::jsonb)
+        ON CONFLICT (run_id, rubric_revision, policy_id) DO NOTHING RETURNING id`
+      return rows.length > 0
+    },
+    async settleEvaluation(record) {
+      const rows = await sql<unknown[]>`UPDATE evaluation SET status = ${record.status},
+        cost = ${record.usage?.cost ?? 0}, info = ${JSON.stringify(record)}::text::jsonb
+        WHERE id = ${record.id} AND status = 'pending' RETURNING id`
+      return rows.length > 0
+    },
+    async evaluationsByRun(runID) {
+      const rows = await sql<{ info: unknown }[]>`SELECT info FROM evaluation
+        WHERE run_id = ${runID} ORDER BY created_at, id`
+      return rows.map(readEvaluation)
+    },
+    async evaluationsByAgent(agentID) {
+      const rows = await sql<{ info: unknown }[]>`SELECT info FROM evaluation
+        WHERE agent_id = ${agentID} ORDER BY created_at, id`
+      return rows.map(readEvaluation)
+    },
+    async evaluationCost(policyID, since) {
+      const [row] = await sql<{ cost: number }[]>`SELECT COALESCE(sum(cost), 0)::float8 AS cost FROM evaluation
+        WHERE policy_id = ${policyID} AND created_at >= ${since}::timestamptz`
+      return row?.cost ?? 0
+    },
+    async interruptEvaluations(before, at) {
+      const patch = JSON.stringify({ status: "unavailable", unavailable: "interrupted", finishedAt: at })
+      await sql`UPDATE evaluation SET status = 'unavailable', info = info || ${patch}::text::jsonb
+        WHERE status = 'pending' AND created_at < ${before}::timestamptz`
+    },
+    async expireEvaluations(now) {
+      await sql`DELETE FROM evaluation WHERE expires_at <= ${now}::timestamptz`
+    },
+    async redactEvaluations(runIDs) {
+      await sql`UPDATE evaluation SET info = info - 'note'
+        WHERE run_id IN (SELECT jsonb_array_elements_text(${JSON.stringify(runIDs)}::text::jsonb))`
+    },
+    async consent(userID) {
+      const [row] = await sql<{ granted: boolean }[]>`SELECT granted FROM evaluation_consent
+        WHERE user_id = ${userID}`
+      return row?.granted ?? false
+    },
+    async setConsent(userID, granted) {
+      await sql`INSERT INTO evaluation_consent (user_id, granted) VALUES (${userID}, ${granted})
+        ON CONFLICT (user_id) DO UPDATE SET granted = EXCLUDED.granted, updated_at = clock_timestamp()`
     },
     close: async () => {},
   }

@@ -89,6 +89,7 @@ import { ProviderStore } from "./provider-store"
 import { RateLimit } from "./rate-limit"
 import { Release } from "./release"
 import { Routing } from "./routing"
+import { Sampling } from "./sampling"
 import { Revision } from "./revision"
 import { ScoreStore } from "./score-store"
 import { Scoring } from "./scoring"
@@ -929,6 +930,8 @@ export interface Info extends Host.Info {
     /** Calls `listener` with every new score. Returns an unsubscribe function. */
     subscribe(listener: (score: Score.Info) => void): () => void
   }
+  /** Sampled scoring of delivered runs, kept apart from scores. */
+  evaluations: Pick<ReturnType<typeof Sampling.create>, "listByRun" | "listByAgent" | "consent" | "setConsent">
   /** Usage totals grouped by user, agent or model. Non-admins see only their own runs. */
   usage(query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report>
   /** Lifecycle audit entries recorded by this builder, oldest first. */
@@ -1549,7 +1552,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     finish: async (runID, owner, outcome) => {
       const values = await runSecretValues(runID)
       const event = await options.runs.finish(runID, owner, Redact.value(outcome, values) as Store.Outcome)
-      if (event) scheduleScoring(runID)
+      if (event) {
+        scheduleScoring(runID)
+        sampling.completed(runID)
+      }
       return event
     },
     checkpoint: async (runID, snapshot) => {
@@ -1584,8 +1590,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return updated && withSessionLabel(updated)
     },
     deleteSession: async (sessionID) => {
+      const runIDs = (await options.runs.runs(sessionID)).map((run) => run.id)
       const deleted = await options.runs.deleteSession(sessionID)
       if (deleted) await options.agents.deleteSessionLabel(sessionID)
+      if (deleted) await sampling.forget(runIDs)
       return deleted
     },
     renameSession: (sessionID, from, to) => {
@@ -1796,6 +1804,27 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
   }
 
+  const sampling = Sampling.create({
+    store: scoreStore,
+    runs: options.runs,
+    policies: () => state.settings.scoring.sampling ?? [],
+    spec: async (run) =>
+      (await options.agents.version(run.agentID, agentVersionFor(run)))?.spec ?? specs.get(run.agentID),
+    version: agentVersionFor,
+    model: (spec, policy) => {
+      const override = policy.check.type === "judge" ? policy.check.model : undefined
+      const provider = policy.provider ?? spec?.provider
+      // A named provider that cannot be used must not silently become the platform's default.
+      if (provider !== undefined && !providerKeys.has(provider)) return undefined
+      if (policy.provider === undefined) return spec && host.modelFor(spec, override)
+      return host.modelFor({ provider: policy.provider }, override ?? providerRecords.get(policy.provider)?.info.models[0])
+    },
+    secrets: runSecretValues,
+    ...(options.activeUser
+      ? { active: async (userID: string) => (await options.activeUser?.(userID)) !== undefined }
+      : {}),
+  })
+
   const usageReport = async (query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report> => {
     const parsed = Usage.Query.parse(query ?? {})
     const { groupBy } = parsed
@@ -1876,6 +1905,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return () => scoreListeners.delete(listener)
       },
     },
+    evaluations: sampling,
     agentTests: {
       list: async (agentID) => (specs.has(agentID) ? agentTestStore.listCases(agentID) : undefined),
       get: (agentID, caseID) => agentTestStore.getCase(agentID, caseID),

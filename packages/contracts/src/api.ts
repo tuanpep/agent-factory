@@ -14,6 +14,7 @@ import { Catalog } from "./catalog"
 import { Connection } from "./connection"
 import { Event } from "./event"
 import { Guardrail } from "./guardrail"
+import { Evaluation } from "./evaluation"
 import { Health } from "./health"
 import { Knowledge } from "./knowledge"
 import { Manifest } from "./manifest"
@@ -490,6 +491,7 @@ export const routes = {
     specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
     /** Scores recorded for this agent's runs, oldest first. Non-admins see runs they may manage. */
     scores: { method: "GET", path: "/api/agents/:agentID/scores", response: z.array(Score.Info) },
+    evaluations: { method: "GET", path: "/api/agents/:agentID/evaluations", response: z.array(Evaluation.Report) },
     /** Export an agent manifest; `version` omitted exports the current draft, and `lock=true` includes resolved pins. */
     export: {
       method: "GET",
@@ -1062,6 +1064,7 @@ export const routes = {
     input: { method: "POST", path: "/api/runs/:runID/input", body: Permission.Input },
     /** Scores recorded for this run, oldest first. */
     scores: { method: "GET", path: "/api/runs/:runID/scores", response: z.array(Score.Info) },
+    evaluations: { method: "GET", path: "/api/runs/:runID/evaluations", response: z.array(Evaluation.Info) },
     /** The run's owner records thumbs-up or thumbs-down feedback as a user score. */
     feedback: {
       method: "POST",
@@ -1079,6 +1082,11 @@ export const routes = {
     post: { method: "POST", path: "/api/mcp", query: McpEndpoint.Query },
     stream: { method: "GET", path: "/api/mcp" },
     remove: { method: "DELETE", path: "/api/mcp" },
+  },
+  /** The signed-in user's own consent to sampled evaluation of their runs. */
+  evaluationConsent: {
+    get: { method: "GET", path: "/api/evaluation-consent", response: Evaluation.Consent },
+    put: { method: "PUT", path: "/api/evaluation-consent", body: Evaluation.Consent, response: Evaluation.Consent },
   },
   search: {
     query: { method: "GET", path: "/api/search", query: Search.Query, response: Search.Result },

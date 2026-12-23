@@ -417,6 +417,8 @@ export function create(options: Options = {}) {
       specs: async () => read(await send(Api.routes.agent.specs), Api.routes.agent.specs.response),
       scores: async (agentID: string) =>
         read(await send(Api.routes.agent.scores, { params: { agentID } }), Api.routes.agent.scores.response),
+      evaluations: async (agentID: string) =>
+        read(await send(Api.routes.agent.evaluations, { params: { agentID } }), Api.routes.agent.evaluations.response),
       versions: async (agentID: string) =>
         read(await send(Api.routes.agent.versions, { params: { agentID } }), Api.routes.agent.versions.response),
       version: async (agentID: string, version: number) =>
@@ -932,6 +934,8 @@ export function create(options: Options = {}) {
         void (await send(Api.routes.run.input, { params: { runID }, body: input })),
       scores: async (runID: string) =>
         read(await send(Api.routes.run.scores, { params: { runID } }), Api.routes.run.scores.response),
+      evaluations: async (runID: string) =>
+        read(await send(Api.routes.run.evaluations, { params: { runID } }), Api.routes.run.evaluations.response),
       feedback: async (runID: string, input: z.input<typeof Api.routes.run.feedback.body>) =>
         read(await send(Api.routes.run.feedback, { params: { runID }, body: input }), Api.routes.run.feedback.response),
 
@@ -968,6 +972,14 @@ export function create(options: Options = {}) {
       },
     },
 
+    evaluationConsent: {
+      get: async () => read(await send(Api.routes.evaluationConsent.get), Api.routes.evaluationConsent.get.response),
+      put: async (input: z.input<typeof Api.routes.evaluationConsent.put.body>) =>
+        read(
+          await send(Api.routes.evaluationConsent.put, { body: input }),
+          Api.routes.evaluationConsent.put.response,
+        ),
+    },
     search: {
       query: async (query: Search.Query = {}) =>
         read(await send(Api.routes.search.query, { query: definedNumbers(query) }), Api.routes.search.query.response),
