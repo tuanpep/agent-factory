@@ -308,8 +308,11 @@ export interface Info extends Host.Info {
       input: AgentSpecContract.Input & { revision?: number },
       actor?: Auth.Actor,
     ): Promise<Saved | undefined>
-    /** The editable draft with its labels and compile errors. Undefined when there is no such agent. */
-    draft(id: string): Promise<AgentSpecContract.Draft | undefined>
+    /**
+     * The editable draft with its labels and compile errors. Undefined when there is no such agent. With an actor,
+     * only the agent's maintainers and admins may read it.
+     */
+    draft(id: string, actor?: Auth.Actor): Promise<AgentSpecContract.Draft | undefined>
     /** Saves the draft without publishing a version. Undefined when there is no such agent. */
     saveDraft(id: string, input: AgentSpecContract.SaveDraftInput, actor?: Auth.Actor): Promise<SavedDraft | undefined>
     /**
@@ -2152,7 +2155,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const expectedRevision = input.revision ?? specRevisions.get(id) ?? 0
           return saveAgent(input, { id, expectedRevision }, actor)
         }),
-      draft: (id) => serialize(() => agentDraftView(id)),
+      draft: (id, actor) =>
+        serialize(async () => {
+          if (actor && specs.has(id)) requireAgentRead(id, actor)
+          return agentDraftView(id)
+        }),
       saveDraft: (id, input, actor) => serialize(() => saveDraftAgent(id, input, actor)),
       publish: (id, input, actor) => serialize(() => publishAgent(id, input, actor)),
       promote: (id, label, input, actor) => serialize(() => promoteAgent(id, label, input, actor)),

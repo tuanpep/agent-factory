@@ -46,10 +46,19 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
             return Http.error("forbidden", "Agent API keys may only start new runs")
           if (input.data.agentID !== undefined && input.data.agentID !== key.agentID)
             return Http.error("forbidden", "This API key may only start runs of its agent")
+          if (input.data.draft) return Http.error("forbidden", "Agent API keys may not run agent drafts")
         }
         const session = input.data.sessionID === undefined ? undefined : await engine.getSession(input.data.sessionID)
         if (input.data.sessionID !== undefined && (!session || !Access.canManage(session.userID ?? null, actor)))
           return Http.error("not_found", "No session with that ID")
+        if (input.data.draft) {
+          // A handoff moves a session to another agent and the engine follows its latest run, so check that agent.
+          const previous = session?.lastRunID ? await engine.store.get(session.lastRunID) : undefined
+          const draftAgentID =
+            input.data.agentID ?? previous?.agentID ?? session?.agentID ?? engine.agents.default()?.id
+          // Reading an agent is limited to its maintainers and admins, and so is running its draft.
+          if (draftAgentID !== undefined) app.agents.get(draftAgentID, actor)
+        }
         // The server records the origin; a browser cookie is the Chat site, other credentials are API clients.
         const origin: RunContract.Origin = key
           ? { kind: "agent_key", keyID: key.id }

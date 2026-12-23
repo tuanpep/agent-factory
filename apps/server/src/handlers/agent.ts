@@ -29,7 +29,7 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         return saved ? respond(saved) : missing()
       })
       .get(Api.routes.agent.draft.path, async (c) => {
-        const draft = await app.agents.draft(c.req.param("agentID"))
+        const draft = await app.agents.draft(c.req.param("agentID"), Middleware.actorOf(c))
         return draft ? Http.json(namedDraft(draft, await lookupNames())) : missing()
       })
       .put(Api.routes.agent.saveDraft.path, async (c) => {
