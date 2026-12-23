@@ -13,6 +13,7 @@ import { TokenUsage } from "@xone/contracts/token-usage"
 import type { Agent } from "./agent"
 import { Connection } from "./connection"
 import { Delegation } from "./delegation"
+import { Completion } from "./completion"
 import type { ContextSelect } from "./context-select"
 import type { Guard } from "./guard"
 import { Input } from "./input"
@@ -213,6 +214,8 @@ type Launch = {
   delegated?: { usage: TokenUsage.Info; children: Set<string>; started: number }
   settings: Behavior
   recovery?: Recovery
+  /** The run takes over its parent's conversation. */
+  handoff?: boolean
   /** The run does nothing until this resolves, and fails if it rejects. */
   after?: Promise<void>
 }
@@ -372,6 +375,9 @@ export function create(options: Options) {
   const rulesets = new Map<string, PermissionContract.Ruleset>()
   /** Where each live run's writes hold each other back: its session, or the run that started the delegation. */
   const scopes = new Map<string, string>()
+  /** The completion rules each live run publishes under, and the runs whose writes are refused for a correction. */
+  const completions = new Map<string, Completion.Rules>()
+  const correcting = new Set<string>()
   /** Today's rules of each live run. See `rulesNow`. */
   const currentRules = new Map<string, () => PermissionContract.Ruleset | undefined>()
   const runSettings = new Map<string, Behavior>()
@@ -954,6 +960,7 @@ export function create(options: Options) {
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       ...(input.tainted ? { tainted: true } : {}),
       settings,
+      ...(mode?.handoff ? { handoff: true } : {}),
       ...(announced ? { after: announced.promise } : {}),
     })
     // Messages the delegating run had not read yet belong to whoever has the conversation now.
@@ -1150,7 +1157,7 @@ export function create(options: Options) {
   function launch(
     info: Run.Info,
     compiled: Agent.Info,
-    { tools, parent, history, attachments, tainted, resume, delegated, settings, recovery, after }: Launch,
+    { tools, parent, history, attachments, tainted, resume, delegated, settings, recovery, handoff, after }: Launch,
   ) {
     // A child taken over after a restart shares its parent's budget again, and gets no more than it was given before.
     const { maxSteps: _, ...given } = info.snapshot?.limits ?? { maxSteps: 0, ...compiled.budget }
@@ -1183,6 +1190,16 @@ export function create(options: Options) {
     }
     runInfos.set(info.id, info)
     budgets.set(info.id, agent.budget)
+    // A delegated child's answer is not published, so no rules apply to it. A handoff's answer is.
+    const handedOff = parent && (handoff || successors.get(parent.runID) === info.id)
+    const completion = !parent
+      ? agent.completion
+      : handedOff
+        ? Completion.inherit(completions.get(parent.runID), agent.completion)
+        : undefined
+    if (completion) completions.set(info.id, completion)
+    // A child started or taken over while its parent corrects an answer may write nothing either.
+    if (resume?.completion?.correction || (parent && correcting.has(parent.runID))) correcting.add(info.id)
     if (resume) {
       ownSpend.set(info.id, resume.usage)
       if (resume.tainted) taintedRuns.add(info.id)
@@ -1308,6 +1325,8 @@ export function create(options: Options) {
           systemPrompt: prompt,
           budget: agent.budget,
           ...(agent.output === undefined ? {} : { output: agent.output }),
+          ...(completion ? { completion } : {}),
+          writesOff: () => correcting.has(info.id),
           ...(options.workspaceFiles ? { workspaceFiles: () => options.workspaceFiles!(info.id).catch(() => []) } : {}),
           delegatedUsage: () => childUsage.get(info.id) ?? TokenUsage.empty(),
           history,
@@ -1318,6 +1337,7 @@ export function create(options: Options) {
           checkpoint: (snapshot) => {
             ownSpend.set(info.id, snapshot.usage)
             if (snapshot.tainted) taintedRuns.add(info.id)
+            if (snapshot.completion?.correction) correcting.add(info.id)
             return options.store.checkpoint(info.id, snapshot, owner)
           },
           publishEphemeral: (event) => publishEphemeral(info.id, event),
@@ -1393,6 +1413,8 @@ export function create(options: Options) {
           delegations,
           ownSpend,
           taintedRuns,
+          completions,
+          correcting,
         ].forEach((map) => map.delete(info.id))
         pool.clear(info.id)
         if (parent) children.get(parent.runID)?.delete(info.id)
@@ -1659,7 +1681,10 @@ export function create(options: Options) {
       toolCalls: checkpoint?.toolCalls ?? info.toolCalls,
       toolErrors: checkpoint?.toolErrors ?? info.toolErrors,
       usage: TokenUsage.add(checkpoint?.usage ?? info.usage, usageOf(await options.store.children(info.id))),
-      messages: (await options.store.messages(info.id)) ?? checkpoint?.messages ?? [],
+      messages: Completion.withoutRejected(
+        (await options.store.messages(info.id)) ?? checkpoint?.messages ?? [],
+        checkpoint?.completion?.correction?.feedback,
+      ),
     }
   }
 

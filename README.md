@@ -644,6 +644,52 @@ and reason code, never content. A release pins the list. An agent without transf
 before. Agents with transforms cannot be exported as manifests yet; importing over one keeps its transforms. They are
 set through the API (`transforms` on the agent); Studio keeps them when it saves but has no editor for them.
 
+### Completion rules
+
+`completion` on an agent says what its answer must meet before it is published. It is off unless `enabled` is true, and
+set through the API; Studio keeps it when it saves but has no editor for it.
+
+```json
+{
+  "enabled": true,
+  "evidence": [{ "type": "citation", "document": "policy.md" }, { "type": "tool", "tool": "tickets_create" }],
+  "judge": {
+    "rubric": { "version": 1, "text": "The answer states the amount and the rule that applies." },
+    "threshold": 0.7,
+    "timeoutSeconds": 30,
+    "maxCost": 0.05
+  }
+}
+```
+
+The rules run once the answer has passed the declared files, the result schema and the output guardrails:
+
+1. Required evidence, checked from the run's record. `citation` needs a retrieved passage (of `document`, when named)
+   whose document name the answer or result states. `tool` needs a successful call of that tool.
+2. The `judge`, only when no evidence is missing. It uses the scorer's judge prompt over the screened conversation, on
+   the agent's provider and model unless `provider` or `model` name another the provider lists. It is not called
+   without a configured price, or when the call could take the run's judge spend past `maxCost` (estimated from the
+   prompt and the platform's `maxTokens`) or past the run's own budget or quota. Its usage counts as the run's.
+
+An unmet answer gives the agent one feedback turn within the run's remaining steps, tokens, cost and quotas, keeping
+what was already retrieved and done. The engine refuses every call in that turn that is not read-only, MCP and toolbox
+operations included, and also handoffs, delegation to agents that can write and `ask_user`, in child runs too. The
+corrected answer passes the schema and guardrails again, and invalid structured results count towards one limit across
+both attempts.
+
+A run whose answer still does not pass ends `completed` with stop reason `criteria_unmet`, or `criteria_unverified`
+when the judge could not give a verdict (timeout, no price, cost ceiling, unreadable reply and so on), and a warning
+that says why. Chat, Studio and the run audit show both. Triggers and integrations get the stop reason and no `output`
+value; the MCP endpoint marks the result as an error. `completion.evaluated` records each check: outcome, missing
+evidence, score, threshold, rubric version, screened reason, model and usage.
+
+Until the rules decide, no answer text is streamed or recorded on `step.finished`; only `run.finished` carries the
+answer. A rejected text answer is not part of the session's later history. The rules apply to the run a person started and to
+an agent that takes over by handoff, which must meet the evidence of both agents and is judged by the handing-off
+agent's judge when it has one. A delegated child's answer goes to its caller, so its rules do not apply. A judge call
+is made at most once per checked answer: after a restart that interrupted one, the answer is `criteria_unverified`.
+A release pins the rules with the judge's provider and model.
+
 ### Routing prompts and models
 
 An agent may declare `routing`, so that one definition follows a different policy for each region:
@@ -737,7 +783,8 @@ the same way would, with the caller's region and role; `?inputs=` (a JSON object
 A finished run and its `run.finished` event carry `stopReason`, which says which limit or event stopped the run
 (`tokens`, `cost` and `quota` share the status `budget_exceeded`). It is about the run only, never the business result
 in `output`. A model that declines to answer ends the run as `failed` with the reason `refusal`. `tool.finished`
-carries `notRun` when a call never ran. `Client.run.events` delivers each stored event once and in order, and fetches
+carries `notRun` when a call never ran. `criteria_unmet` and
+`criteria_unverified` end a `completed` run whose answer did not pass the agent's [completion rules](#completion-rules). `Client.run.events` delivers each stored event once and in order, and fetches
 any it missed. `context` means the mandatory content did not fit the model's context window, so nothing was sent.
 
 ### Model fallbacks and the approved provider switch
@@ -1960,7 +2007,8 @@ event is stored once under its binding, workspace and event ID; the answer is `a
 **Outbound.** Messages are `{ key, workspaceID, threadID, text, link, actions? }`, posted to `outboundURL` with the same
 two headers (signed with the outbound secret) and `Idempotency-Key: key`. The channel must show a key once, answer
 `2xx` (ideally `{ key, reference }`), and answer `GET <outboundURL>/<key>` (signature over `timestamp.key`) with
-`{ key, reference }`, or `404` only when it never took the key. Replies wait in an outbox. A send whose answer was lost,
+`{ key, reference }`, or `404` only when it never took the key. An answer the agent's
+completion rules did not accept says so first. Replies wait in an outbox. A send whose answer was lost,
 or that a stopped process left unfinished, is looked up before it is sent again; after 20 tries (a little over an hour)
 it is given up, and the run stays in Chat. The outbound URL goes through the same network rules as tools: an internal
 address needs `egress.approvedInternalHosts`, and redirects are not followed.

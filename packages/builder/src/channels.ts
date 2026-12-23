@@ -15,6 +15,7 @@ import { ChannelPort } from "./channel"
 import type { ChannelStore } from "./channel-store"
 import { Hash } from "./hash"
 import { RateLimit } from "./rate-limit"
+import { Scoring } from "./scoring"
 import type { SecretBox } from "./secret-box"
 import { TriggerSignature } from "./trigger-signature"
 
@@ -28,6 +29,8 @@ const MAX_BACKOFF_MS = 5 * 60_000
 const MAX_ANSWER = 4000
 /** Arguments longer than this cannot be shown whole, so the request is answered in Chat. */
 const MAX_ARGUMENTS = 1500
+/** Leads an answer the agent's completion rules did not accept, so it never reads as plain success. */
+export const UNVERIFIED = "This answer was not confirmed to meet the agent's completion rules. Open Chat for details."
 
 export interface FieldError {
   path: (string | number)[]
@@ -310,13 +313,14 @@ export function create(options: Options) {
       return
     }
     const answer = run.answer ?? ""
+    const shown = answer.length > MAX_ANSWER ? `${answer.slice(0, MAX_ANSWER)}… (continued in Chat)` : answer
     await enqueue(event, run.id, "answer", {
       text:
         run.status !== "completed" || !answer
           ? "The run ended without an answer. Open Chat for details."
-          : answer.length > MAX_ANSWER
-            ? `${answer.slice(0, MAX_ANSWER)}… (continued in Chat)`
-            : answer,
+          : Scoring.flagged(run)
+            ? `${UNVERIFIED}\n\n${shown}`
+            : shown,
       link: link(run.sessionID ?? undefined),
     })
     await finishEvent(event)

@@ -44,6 +44,10 @@ export const StopReason = z.enum([
   /** The mandatory content did not fit the model's context window. */
   "context",
   "error",
+  /** The run finished with an answer that does not meet the agent's completion rules. */
+  "criteria_unmet",
+  /** The run finished with an answer whose completion rules could not be checked. */
+  "criteria_unverified",
 ])
 export type StopReason = z.infer<typeof StopReason>
 

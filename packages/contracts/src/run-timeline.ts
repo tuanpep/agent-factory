@@ -165,6 +165,10 @@ export type Item =
       reason: string
       callID?: string
     }
+  | ({ kind: "completion" } & Pick<
+      Event.Of<"completion.evaluated">,
+      "step" | "attempt" | "outcome" | "next" | "missing" | "score" | "threshold" | "reason" | "unavailable"
+    >)
   | {
       kind: "transform"
       transformID: string
@@ -829,6 +833,19 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
           },
         ],
       }
+    case "completion.evaluated": {
+      const { runID: _, seq: __, time: ___, type: ____, rubricVersion: _v, model: _m, usage: _u, ...checked } = event
+      // A restart may report the same check again.
+      return {
+        ...next,
+        trace: [
+          ...next.trace.filter(
+            (item) => item.kind !== "completion" || item.step !== event.step || item.attempt !== event.attempt,
+          ),
+          { kind: "completion", ...checked },
+        ],
+      }
+    }
     case "guardrail.tripped":
       return {
         ...next,

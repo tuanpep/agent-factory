@@ -4,7 +4,7 @@
  * Studio render is asserted by their `run-outcome.test.tsx` on the recordings `run-timeline.test.ts` takes from this
  * scenario; here the check is the timeline both fold, the API and Studio's audit.
  */
-import { afterAll, afterEach, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, describe, expect } from "bun:test"
 import type { ScriptedModel } from "@xone/agent/model/scripted"
 import { Client } from "@xone/contracts/client"
 import type { Event } from "@xone/contracts/event"
@@ -29,10 +29,7 @@ const scenario = ScenarioResult.create({
   release: { title: "Promotion and rollback leave other runs on their configuration" },
   policy: { title: "Policy is selected from trusted facts" },
   childLookup: { title: "A read-only child looks the limit up" },
-  citationRepair: {
-    title: "One unsupported citation is repaired",
-    unavailable: "AGE-26 is not in this branch: citations are collected, never checked",
-  },
+  citationRepair: { title: "One missing citation is repaired, with writes disabled" },
   ticket: { title: "One confirmed ticket" },
   messaging: { title: "Duplicate message delivery produces one response" },
 })
@@ -155,6 +152,53 @@ for (const adapter of variants) {
         expect(ctx.tickets.writes).toEqual([])
       },
     )
+
+    check("citationRepair", "a missing citation is repaired once, and the ticket is not filed again", async () => {
+      const cited = { ...ExpenseReview.RESULT, policy: "expense-policy.txt" }
+      const ctx = await setup([
+        turns.ticket(),
+        turns.report(),
+        turns.submit(),
+        // The correction: a second ticket is tried and refused, then the policy is read and cited.
+        turns.ticket(),
+        turns.cite(),
+        { calls: [{ name: "submit_result", arguments: cited }] },
+      ])
+      const { schema, ...output } = ctx.agent.io!.output!
+      await ctx.admin.client.agent.saveDraft(ctx.agent.id, {
+        ...ctx.agent,
+        io: {
+          ...ctx.agent.io,
+          output: {
+            ...output,
+            schema: { ...schema, properties: { ...(schema!.properties as object), policy: { type: "string" } } },
+          },
+        },
+        completion: { enabled: true, evidence: [{ type: "citation", document: "expense-policy.txt" }] },
+      })
+      await ctx.admin.client.agent.publish(ctx.agent.id)
+      const run = await ctx.launch()
+      const events = await ctx.follow(run.id, { reply: "once" })
+      const record = await ctx.capture(run.id, events)
+
+      expect(finished(events)).toMatchObject({ status: "completed", stopReason: "completed", output: cited })
+      expect(events.filter((event) => event.type === "run.finished")).toHaveLength(1)
+      expect(
+        events.flatMap((event) => (event.type === "completion.evaluated" ? [[event.attempt, event.outcome]] : [])),
+      ).toEqual([
+        [1, "unmet"],
+        [2, "met"],
+      ])
+      // One approval, one write and one confirmed ticket; the second try never asked or reached the service.
+      expect(record.decisions).toEqual(["once"])
+      expect(record.effects.map((write) => write.state)).toEqual(["succeeded"])
+      expect(ctx.tickets.writes).toEqual([{ body: { amount: 42 }, idempotencyKey: record.effects[0]!.id }])
+      expect(ExpenseReview.confirmations(events)).toHaveLength(1)
+      expect(ExpenseReview.ticketResults(events).map((event) => event.approval)).toEqual(["allowed", "denied"])
+      const views = await ctx.views(run, events)
+      expect(views.live).toEqual(views.reloaded)
+      expect(views.api).toMatchObject({ decision: cited, evidence: ["expense-policy.txt"], warnings: [] })
+    })
 
     check("surfaces", "an approved review reads the same everywhere, with its report", async () => {
       const ctx = await setup(full())
@@ -758,5 +802,3 @@ for (const adapter of variants) {
     })
   })
 }
-
-test.todo("citationRepair: one unsupported citation is repaired (AGE-26)")

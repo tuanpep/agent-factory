@@ -30,6 +30,7 @@ import { AgentRelease } from "@xone/contracts/agent-release"
 import { AgentTest } from "@xone/contracts/agent-test"
 import { Api } from "@xone/contracts/api"
 import { Change } from "@xone/contracts/change"
+import type { Completion as CompletionContract } from "@xone/contracts/completion"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import type { Catalog } from "@xone/contracts/catalog"
@@ -97,6 +98,7 @@ import { Routing } from "./routing"
 import { ProviderSwitch } from "./provider-switch"
 import { ReleaseGate } from "./release-gate"
 import { RunAudit } from "./run-audit"
+import { Completion } from "./completion"
 import { Sampling } from "./sampling"
 import { Revision } from "./revision"
 import { ScoreStore } from "./score-store"
@@ -2794,7 +2796,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const users = [
             ...new Set([
               ...[...specs.values()].filter(
-                (spec) => spec.provider === id || spec.fallbacks.some((fallback) => fallback.provider === id),
+                (spec) =>
+                  spec.provider === id ||
+                  spec.completion?.judge?.provider === id ||
+                  spec.fallbacks.some((fallback) => fallback.provider === id),
               ),
               ...releaseUsersOf(id),
             ]),
@@ -6027,8 +6032,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const resolved = await ManifestImport.agentInput(manifest, locked, lookup)
     if ("errors" in resolved) return { errors: resolved.errors }
     return saveAgent(
-      // A manifest cannot express transforms, so importing over an agent keeps the ones it has.
-      { ...resolved.input, ...(existing?.transforms ? { transforms: existing.transforms } : {}) },
+      // A manifest cannot express transforms or completion rules, so importing over an agent keeps the ones it has.
+      {
+        ...resolved.input,
+        ...(existing?.transforms ? { transforms: existing.transforms } : {}),
+        ...(existing?.completion ? { completion: existing.completion } : {}),
+      },
       existing ? { id: existing.id, expectedRevision: specRevisions.get(existing.id) ?? 0 } : undefined,
       actor,
       { publish: false },
@@ -6702,6 +6711,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
     toolboxBuilds?: ReadonlyMap<string, number>
     /** The approved switch's alternatives as a release pinned them, instead of today's profiles. */
     alternatives?: ProviderSwitchContract.Alternative[]
+    /** A release's completion rules, with the judge's provider and model as it froze them. */
+    completion?: CompletionContract.Policy
+  }
+
+  /** What completion rules resolve their judge through. The host is built later, and only a call needs it. */
+  function judgeProviders(): Completion.Providers {
+    return {
+      provider: (id) => {
+        const record = providerKeys.has(id) ? providerRecords.get(id) : undefined
+        return record && { models: record.info.models, pricing: record.info.pricing }
+      },
+      model: (provider, name) => host.modelFor({ provider }, name),
+      maxTokens: () => state.settings.maxTokens,
+    }
   }
 
   function compileOne(
@@ -6819,6 +6842,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     guardrailIDs.forEach(addGuardrail)
     const guards = guardrailEntries.map(({ item, version }) => compileGuardrail(item, version))
+    const policy = overrides.completion ?? spec.completion
+    const judgeErrors = Completion.errors(policy, spec, judgeProviders())
+    if (judgeErrors.length) return { errors: judgeErrors }
+    const completion = Completion.compile(policy, spec, judgeProviders())
     const parts = pinned
       ? partPins(
           spec,
@@ -6838,6 +6865,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       agent: {
         ...result.agent,
         ...(guards.length ? { guards } : {}),
+        ...(completion ? { completion } : {}),
         ...(parts.length ? { parts } : {}),
         ...(choice
           ? {
@@ -7183,6 +7211,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         platform: platformNow(ceilingPart ? part(ceilingPart) : null),
         subagents,
         ...(spec.transforms?.length ? { transforms: spec.transforms } : {}),
+        ...(spec.completion ? { completion: Completion.pin(spec.completion, spec, judgeProviders()) } : {}),
         ...(spec.routing && routed
           ? {
               routing: {
@@ -7314,6 +7343,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       platform: node.platform,
       guardrails: guardrails.map((guardrail) => guardrail.id),
       knowledge: new Map(node.knowledgeBases.map((base) => [base.id, base.description])),
+      ...(node.completion ? { completion: node.completion } : {}),
       toolboxBuilds: new Map(
         node.tools.flatMap((pin) =>
           pin.toolboxID && pin.toolboxVersion !== undefined ? [[pin.toolboxID, pin.toolboxVersion] as const] : [],

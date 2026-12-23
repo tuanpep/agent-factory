@@ -105,6 +105,9 @@ export async function exportAgent(source: AgentSource, id: string, query: unknow
         { path: ["providerSwitch"], message: "An agent with an approved provider switch cannot be exported yet" },
       ],
     }
+  // And one without its completion rules would publish answers nothing checked.
+  if (spec.completion?.enabled)
+    return { errors: [{ path: ["completion"], message: "An agent with completion rules cannot be exported yet" }] }
   const includeLock = parsedQuery.data.lock === "true"
   // A released version locks what it was published with, wherever the labels point now.
   const frozen = record?.release?.manifest.agent

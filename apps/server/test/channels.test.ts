@@ -456,6 +456,20 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       expect(ctx.tickets.writes).toEqual([{ amount: 7 }])
     })
 
+    test("an answer that misses the agent's completion rules is labelled in the channel", async () => {
+      const ctx = await setup(adapter)
+      await ctx.admin.client.agent.saveDraft(ctx.agent.id, {
+        ...ctx.agent,
+        completion: { enabled: true, evidence: [{ type: "citation" }] },
+      })
+      await ctx.admin.client.agent.publish(ctx.agent.id)
+      await ctx.post(ctx.message("E1", "hello"))
+      const [reply] = await ctx.received(1)
+      const [run] = await ctx.alice.client.run.list()
+      expect(run).toMatchObject({ status: "completed", stopReason: "criteria_unmet" })
+      expect(reply!.text.startsWith(`${Channels.UNVERIFIED}\n\nYou said:`)).toBe(true)
+    })
+
     test("a delivery the channel took without acknowledging is looked up, not sent again", async () => {
       const ctx = await setup(adapter)
       ctx.channel.state.mode = "silent"

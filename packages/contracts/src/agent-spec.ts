@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { Agent } from "./agent"
 import { Change } from "./change"
+import { Completion } from "./completion"
 import { Id } from "./id"
 import { Inputs } from "./inputs"
 import { JsonSchema } from "./json-schema"
@@ -280,6 +281,8 @@ export const Info = z.object({
   transforms: Transform.List.optional(),
   /** Opts in to one approved provider switch before output. Unset: plain `fallbacks` behavior. */
   providerSwitch: ProviderSwitch.Choice.optional(),
+  /** Rules the answer must meet before it is published. Unset: it is published once it is valid. */
+  completion: Completion.Policy.optional(),
 })
 export type Info = z.infer<typeof Info>
 

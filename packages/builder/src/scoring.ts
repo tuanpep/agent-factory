@@ -82,13 +82,21 @@ export function evaluateAssertion(
       )
     }
     case "finished_ok":
-      return result(run.status === "completed", "Run finished completed", `Run ended as ${run.status}, not completed`)
+      return flagged(run)
+        ? { value: 0, reason: `Run ended as ${run.stopReason}` }
+        : result(run.status === "completed", "Run finished completed", `Run ended as ${run.status}, not completed`)
   }
+}
+
+/** A run that finished with an answer its completion rules did not accept. */
+export function flagged(run: Pick<Run.Info, "stopReason">) {
+  return run.stopReason === "criteria_unmet" || run.stopReason === "criteria_unverified"
 }
 
 /** A completed run with a non-empty final answer is valid output. */
 export function outputValid(run: Run.Info): Outcome {
   if (run.status !== "completed") return { value: 0, reason: `Run ended as ${run.status}, not completed` }
+  if (flagged(run)) return { value: 0, reason: `Run ended as ${run.stopReason}` }
   if (!(run.answer ?? "").trim()) return { value: 0, reason: "Run finished with an empty answer" }
   return { value: 1, reason: "Run finished with a non-empty answer" }
 }
@@ -124,11 +132,13 @@ function textOf(content: string | Model.Part[]) {
 
 /** Builds the redacted judge prompt, labelling tool outputs as untrusted. */
 export function judgeMessages(input: {
-  run: Run.Info
+  run: Pick<Run.Info, "task" | "answer" | "status">
   events: readonly Event.Info[]
   messages: readonly Model.Message[] | undefined
   rubric: string
   secrets: readonly string[]
+  /** State the answer to score after the transcript, even when the transcript already holds text of the model's. */
+  final?: boolean
 }): Model.Message[] {
   const { run, events, messages, secrets } = input
   const clean = (text: string) => redact(text, secrets)
@@ -146,6 +156,7 @@ export function judgeMessages(input: {
         const text = message.content ? clean(message.content) : ""
         if (text) transcript.push(`Assistant:\n${text}`)
         for (const call of message.toolCalls ?? []) {
+          if (!tools.has(call.id)) tools.set(call.id, { tool: call.name, isError: false })
           transcript.push(`Tool call ${call.name}:\n${clean(call.arguments)}`)
         }
       }
@@ -170,7 +181,7 @@ export function judgeMessages(input: {
       }
     }
   }
-  if (!messages?.length || !transcript.some((line) => line.startsWith("Assistant:"))) {
+  if (input.final || !messages?.length || !transcript.some((line) => line.startsWith("Assistant:"))) {
     transcript.push(`Final answer:\n${clean(run.answer ?? "")}`)
   }
   const user = [

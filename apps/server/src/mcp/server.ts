@@ -384,7 +384,9 @@ async function boundCall(
   return {
     content: [{ type: "text", text: run?.answer || `The run is ${status.status}.` }],
     structuredContent: { ...status },
-    ...(status.status === "completed" && !status.unresolved ? {} : { isError: true }),
+    ...(status.status === "completed" && !status.unresolved && !status.stopReason?.startsWith("criteria_")
+      ? {}
+      : { isError: true }),
   }
 }
 
@@ -702,8 +704,11 @@ async function finishRun(
   const status = info?.status === "running" ? (signal?.aborted ? "aborted" : "interrupted") : (info?.status ?? "failed")
   const answer = info?.answer ?? ""
   const artifactsOfRun = await artifacts.listWorkspace(runID).catch(() => [])
+  // An answer the agent's completion rules did not accept is not handed to the caller as a success.
+  const flagged = info?.stopReason === "criteria_unmet" || info?.stopReason === "criteria_unverified"
   const content: CallToolResult["content"] = [
     { type: "text", text: answer || `The run ended as ${status}.` },
+    ...(flagged ? (info.warnings ?? []).map((warning) => ({ type: "text" as const, text: warning })) : []),
     ...artifactsOfRun.map((artifact) => ({
       type: "resource_link" as const,
       uri: `${origin}${Api.path(Api.routes.run.download.path, { runID, artifactID: artifact.id })}`,
@@ -716,6 +721,8 @@ async function finishRun(
     runID,
     agent: spec.name,
     status,
+    ...(info?.stopReason ? { stopReason: info.stopReason } : {}),
+    ...(info?.warnings?.length ? { warnings: info.warnings } : {}),
     answer,
     ...(info?.presentation ? { presentation: info.presentation } : {}),
     ...(info?.sessionID ? { sessionID: info.sessionID } : {}),
@@ -723,7 +730,7 @@ async function finishRun(
   return {
     content,
     structuredContent: { ...structuredContent },
-    ...(status === "completed" ? {} : { isError: true }),
+    ...(status === "completed" && !flagged ? {} : { isError: true }),
   }
 }
 

@@ -37,6 +37,7 @@ export function references(manifest: Contract.Manifest): Set<string> {
       ...node.guardrails.map((guardrail) => guardrail.id),
       ...node.tools.flatMap((tool) => (tool.toolboxID ? [tool.toolboxID] : [])),
       ...node.knowledgeBases.map((base) => base.id),
+      ...(node.completion?.judge?.provider ? [node.completion.judge.provider] : []),
       ...(node.model.provider ? [node.model.provider] : []),
       ...node.model.fallbacks.map((fallback) => fallback.provider),
       ...(node.model.alternatives ?? []).map((entry) => entry.provider),
