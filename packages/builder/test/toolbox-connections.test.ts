@@ -1099,3 +1099,60 @@ test("change requests and checks resolve auth connections per actor and redact t
     api.server.stop(true)
   }
 })
+
+test("a structured result holding a connection's token fails safely instead of being stored against its schema", async () => {
+  const api = serve()
+  const accessToken = "synthetic-connection-token-000"
+  await using ctx = await setup({
+    script: [
+      { calls: [{ name: "orders_get_order", arguments: { id: "1" } }] },
+      { calls: [{ name: "submit_result", arguments: { code: accessToken } }] },
+    ],
+  })
+  try {
+    const scheme: Toolbox.AuthScheme = {
+      id: "orders_oauth",
+      type: "oauth2",
+      flow: "clientCredentials",
+      tokenUrl: "https://auth.example.com/token",
+      scopes: [],
+      hosts: [new URL(api.url).host],
+      scheme: "http",
+    }
+    const box = await published(ctx.builder, toolboxInput(api.url, scheme))
+    const record = connectionRecord(box.id, scheme, { secret: null })
+    const sealed = await ConnectionStore.seal(await SecretBox.create(keyring()), record, "accessToken", accessToken)
+    await ctx.connections.create({
+      ...record,
+      sealed: { clientSecret: null, accessToken: sealed, refreshToken: null },
+    })
+    const agent = await ctx.builder.agents.create(
+      AgentSpec.Input.parse({
+        name: "code-reader",
+        tools: [{ toolbox: box.id, version: box.version, tools: ["get_order"] }],
+        io: {
+          output: {
+            schema: {
+              type: "object",
+              properties: { code: { type: "string", pattern: "^synthetic-" } },
+              required: ["code"],
+            },
+          },
+        },
+      }),
+      admin,
+    )
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+
+    const { runID } = await ctx.builder.engine.run({ task: "read the code", agentID: agent.spec.id })
+    expect(api.seen.at(-1)?.auth).toBe(`Bearer ${accessToken}`)
+    const run = await ctx.runs.get(runID)
+    // Only the run itself knows this token, so the engine must be given it before it checks the result.
+    expect(run).toMatchObject({ status: "failed", answer: expect.stringContaining("redacting it broke") })
+    expect(run?.output).toBeUndefined()
+    const stored = [run, await ctx.runs.events(runID), await ctx.runs.messages(runID)]
+    expect(JSON.stringify(stored)).not.toContain(accessToken)
+  } finally {
+    api.server.stop(true)
+  }
+})

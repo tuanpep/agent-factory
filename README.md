@@ -573,8 +573,9 @@ preview on the agent's effective configuration tab.
 
 A finished run and its `run.finished` event carry `stopReason`, which says which limit or event stopped the run
 (`tokens`, `cost` and `quota` share the status `budget_exceeded`). It is about the run only, never the business result
-in `output`. `tool.finished` carries `notRun` when a call never ran. `Client.run.events` delivers each stored event
-once and in order, and fetches any it missed.
+in `output`. A model that declines to answer ends the run as `failed` with the reason `refusal`. `tool.finished`
+carries `notRun` when a call never ran. `Client.run.events` delivers each stored event once and in order, and fetches
+any it missed.
 
 ### Session pinning
 
