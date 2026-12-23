@@ -244,6 +244,29 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.getSession("session_none")).toBeUndefined()
     })
 
+    test("sessions: a continuing run binds its request identity in the same write", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.createSession({ id: "session_a", agentID: "x", agent: "x", title: "A" })
+      const run = (id: string) => ({
+        id,
+        task: "t",
+        agentID: "x",
+        agent: "x",
+        model: "m",
+        owner: "proc_1",
+        sessionID: "session_a",
+        request: { caller: "channel:one", id: "E1", digest: "d" },
+      })
+      expect(await store.continueSession(run("run_1"), null)).toMatchObject({ request: { id: "E1" } })
+      expect(await store.request("channel:one", "E1")).toEqual({ runID: "run_1", digest: "d" })
+
+      // A taken identity creates nothing and leaves the session as it was.
+      await expect(store.continueSession(run("run_2"), "run_1")).rejects.toThrow(Store.DuplicateRequestError)
+      expect(await store.getSession("session_a")).toMatchObject({ lastRunID: "run_1" })
+      expect((await store.runs("session_a")).map((info) => info.id)).toEqual(["run_1"])
+    })
+
     test("sessions: pins the resolved agent version and policies", async () => {
       await using made = await make()
       const store = made.store

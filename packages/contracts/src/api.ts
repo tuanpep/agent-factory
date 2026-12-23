@@ -12,6 +12,7 @@ import { AgentTest } from "./agent-test"
 import { Audit } from "./audit"
 import { Auth } from "./auth"
 import { Catalog } from "./catalog"
+import { Channel } from "./channel"
 import { Connection } from "./connection"
 import { Event } from "./event"
 import { Guardrail } from "./guardrail"
@@ -628,6 +629,22 @@ export const routes = {
     },
     /** A bound agent key reads the run one of its own requests started. */
     status: { method: "GET", path: "/api/integration/requests/:requestID", response: Integration.Status },
+  },
+  /** Messaging channels: admin-made bindings and sender mappings, and the signed route a channel posts events to. */
+  channel: {
+    list: { method: "GET", path: "/api/channels", response: z.array(Channel.Binding) },
+    create: { method: "POST", path: "/api/channels", body: Channel.BindingInput, response: Channel.Binding },
+    disable: { method: "POST", path: "/api/channels/:channelID/disable", response: Channel.Binding },
+    enable: { method: "POST", path: "/api/channels/:channelID/enable", response: Channel.Binding },
+    senders: { method: "GET", path: "/api/channels/:channelID/senders", response: z.array(Channel.Sender) },
+    addSender: {
+      method: "POST",
+      path: "/api/channels/:channelID/senders",
+      body: Channel.SenderInput,
+      response: Channel.Sender,
+    },
+    removeSender: { method: "DELETE", path: "/api/channels/:channelID/senders/:senderID" },
+    events: { method: "POST", path: "/api/channels/:channelID/events", body: Channel.Event, response: Channel.Ack },
   },
   provider: {
     list: { method: "GET", path: "/api/providers", response: z.array(Provider.Detail) },

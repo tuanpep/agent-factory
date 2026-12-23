@@ -405,13 +405,15 @@ export function memory(): Store {
     async continueSession(input, previousRunID, title) {
       const found = sessions.get(input.sessionID)
       if (!found || found.lastRunID !== previousRunID) return undefined
+      // Stored first: a taken request identity leaves the session as it was.
+      const info = insert(input)
       sessions.set(found.id, {
         ...found,
         title: title ?? found.title,
         lastRunID: input.id,
         updatedAt: new Date().toISOString(),
       })
-      return insert(input)
+      return info
     },
     async append(runID, input, owner) {
       const run = entry(runID)

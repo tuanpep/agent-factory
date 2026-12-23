@@ -10,6 +10,7 @@ import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
 import { PostgresAuditStore } from "@xone/builder/audit-store/postgres"
 import type { Builder } from "@xone/builder/builder"
+import { PostgresChannelStore } from "@xone/builder/channel-store/postgres"
 import { S3FileStore } from "@xone/builder/file-store/s3"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
 import { PostgresKnowledgeStore } from "@xone/builder/knowledge-store/postgres"
@@ -51,6 +52,7 @@ const adapters = [
   PostgresScoreStore,
   PostgresAgentTestStore,
   PostgresKnowledgeStore,
+  PostgresChannelStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -75,6 +77,7 @@ const [
   scoreAdapter,
   agentTestAdapter,
   knowledgeAdapter,
+  channelAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -91,6 +94,7 @@ const triggers = triggerAdapter.connect(sql)
 const scores = scoreAdapter.connect(sql)
 const agentTests = agentTestAdapter.connect(sql)
 const knowledgeStore = knowledgeAdapter.connect(sql)
+const channelStore = channelAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -129,6 +133,7 @@ const application = await Server.compose(config, {
   scores,
   agentTests,
   knowledgeStore,
+  channelStore,
   files,
   artifacts,
   env: process.env,
@@ -225,6 +230,15 @@ if (recovered.interrupted.length) {
   console.log(`Marked ${recovered.interrupted.length} run(s) from a previous process as interrupted.`)
 }
 if (recovered.resumed.length) console.log(`Resumed ${recovered.resumed.length} run(s) from a previous process.`)
+// Channel messages that wait, and replies owed to a channel, are picked up once a second.
+let channelTimer: ReturnType<typeof setTimeout> | undefined
+const channelSweep = async () => {
+  await application.channels
+    .tick()
+    .catch((cause: unknown) => console.error("Could not process messaging channels; trying again.", cause))
+  if (!stopped) channelTimer = setTimeout(() => void channelSweep(), 1000)
+}
+void channelSweep()
 // Extraction can make model calls for many finished runs, so it starts after the server is listening.
 void runMemoryExtraction()
 
@@ -236,9 +250,11 @@ const shutdown = () => {
   stopLease()
   if (sweepTimer !== undefined) clearTimeout(sweepTimer)
   clearInterval(artifactSweep)
+  if (channelTimer !== undefined) clearTimeout(channelTimer)
   void Shutdown.stop({
     server,
     close: async () => {
+      await application.channels.close()
       await telemetry.close()
       await memoryExtraction.close()
       await app.close()

@@ -38,6 +38,9 @@ export const prefixes = {
   evaluation: "evl",
   agentKey: "aak",
   binding: "bnd",
+  channel: "chn",
+  channelAction: "cha",
+  channelDelivery: "chd",
   agentTest: "ats",
   agentTestRun: "atr",
   releaseReport: "rrp",
@@ -76,6 +79,8 @@ export const Score = schema(prefixes.score)
 export const Evaluation = schema(prefixes.evaluation)
 export const AgentKey = schema(prefixes.agentKey)
 export const Binding = schema(prefixes.binding)
+export const Channel = schema(prefixes.channel)
+export const ChannelAction = schema(prefixes.channelAction)
 export const AgentTest = schema(prefixes.agentTest)
 export const AgentTestRun = schema(prefixes.agentTestRun)
 export const ReleaseReport = schema(prefixes.releaseReport)

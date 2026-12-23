@@ -9,6 +9,7 @@ import type { Audit } from "./audit"
 import type { Catalog } from "./catalog"
 import { ErrorBody } from "./error"
 import { Event } from "./event"
+import { Channel } from "./channel"
 import { Integration } from "./integration"
 import type { Knowledge } from "./knowledge"
 import type { Memory } from "./memory"
@@ -569,6 +570,26 @@ export function create(options: Options = {}) {
           await send(Api.routes.integration.status, { params: { requestID } }),
           Api.routes.integration.status.response,
         ),
+    },
+
+    channel: {
+      list: async () => read(await send(Api.routes.channel.list), Api.routes.channel.list.response),
+      create: async (input: Channel.BindingInput) =>
+        read(await send(Api.routes.channel.create, { body: input }), Api.routes.channel.create.response),
+      disable: async (channelID: string) =>
+        read(await send(Api.routes.channel.disable, { params: { channelID } }), Api.routes.channel.disable.response),
+      enable: async (channelID: string) =>
+        read(await send(Api.routes.channel.enable, { params: { channelID } }), Api.routes.channel.enable.response),
+      senders: async (channelID: string) =>
+        read(await send(Api.routes.channel.senders, { params: { channelID } }), Api.routes.channel.senders.response),
+      addSender: async (channelID: string, input: Channel.SenderInput) =>
+        read(
+          await send(Api.routes.channel.addSender, { params: { channelID }, body: input }),
+          Api.routes.channel.addSender.response,
+        ),
+      removeSender: async (channelID: string, senderID: string) => {
+        await send(Api.routes.channel.removeSender, { params: { channelID, senderID } })
+      },
     },
 
     provider: {

@@ -160,6 +160,15 @@ export const MATRIX: Record<string, Policy> = {
   "integration.revoke": "admin",
   "integration.status": "authenticated",
 
+  "channel.list": "admin",
+  "channel.create": "admin-recent",
+  "channel.disable": "admin",
+  "channel.enable": "admin-recent",
+  "channel.senders": "admin",
+  "channel.addSender": "admin-recent",
+  "channel.removeSender": "admin",
+  "channel.events": "public",
+
   "provider.list": "authenticated",
   "provider.get": "authenticated",
   "provider.create": "admin-recent",
