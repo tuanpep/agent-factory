@@ -52,6 +52,8 @@ export interface CreateInput {
   pins?: Toolbox.ToolPin[]
   /** The agent, prompt, skill and policy versions the compiled agent resolved, kept for recovery. */
   parts?: Run.PartPin[]
+  /** The configuration the run was accepted with, stored with it in the same write. */
+  snapshot?: Run.Snapshot
 }
 
 export interface Outcome {
@@ -384,6 +386,7 @@ export function initial(input: CreateInput): Run.Info {
     ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
     ...(input.pins?.length ? { pins: input.pins } : {}),
     ...(input.parts?.length ? { parts: input.parts } : {}),
+    ...(input.snapshot ? { snapshot: input.snapshot } : {}),
     status: "running",
     createdAt: new Date().toISOString(),
     finishedAt: null,

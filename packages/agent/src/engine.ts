@@ -155,6 +155,13 @@ export interface StartInput {
   attachments?: readonly string[]
   /** Start tainted because the task came from an untrusted source such as a webhook body. */
   tainted?: boolean
+  /** With `draft`: refuse the run unless the saved draft is still at this revision. */
+  expectedDraftRevision?: number
+  /**
+   * Verified metadata of the attached files. When given, the run's input is checked against the agent it resolves to,
+   * and refused before anything is stored or called.
+   */
+  files?: readonly Input.FileInfo[]
 }
 
 /** What a child inherits from the run that started it. */
@@ -212,6 +219,26 @@ export class ConflictError extends Error {
 /** The caller named an agent or session that does not exist. Apps report it as a bad request. */
 export class UnknownError extends Error {
   override name = "UnknownError"
+}
+
+/** The run's input does not satisfy the agent it resolved to. Nothing was stored or called. */
+export class InputError extends Error {
+  override name = "InputError"
+}
+
+/** The saved draft is not at the revision the caller asked to run. */
+export class StaleDraftError extends Error {
+  override name = "StaleDraftError"
+  constructor(
+    readonly expected: number,
+    readonly current: number | undefined,
+  ) {
+    super(
+      current === undefined
+        ? `The draft is not at revision ${expected}; reload it and try again`
+        : `The draft is at revision ${current}, not ${expected}; reload it and try again`,
+    )
+  }
 }
 
 /**
@@ -348,14 +375,23 @@ export function create(options: Options) {
     activate = (tools) => base.add(tools)
     if (!agent.subagents?.length) return base
     const task = TaskTool.create({
-      agents: agent.subagents.map((id) => options.agents.get(id)!),
-      delegate,
+      agents: agent.subagents.map((id) => childOf(agent, id)!),
+      delegate: (call) =>
+        delegate(
+          call,
+          agent.children?.find((child) => child.id === call.agentID),
+        ),
     })
     return withTask(base, task)
   }
 
+  /** The delegation target captured with the parent, or the registry's when it captured none. */
+  function childOf(parent: Agent.Info, id: string): Agent.Info | undefined {
+    return parent.children ? parent.children.find((child) => child.id === id) : options.agents.get(id)
+  }
+
   /** Runs a child and returns what the parent's model should read. Throws `Tool.Error` for any non-success. */
-  async function delegate(call: TaskTool.Call) {
+  async function delegate(call: TaskTool.Call, target: Agent.Info | undefined) {
     const depth = depths.get(call.runID) ?? 0
     if (depth >= maxDepth) {
       throw new Tool.Error(
@@ -366,7 +402,7 @@ export function create(options: Options) {
     const { info: child, done } = await begin(
       { task: call.prompt, agentID: call.agentID, parentRunID: call.runID },
       runSettings.get(call.runID),
-      handoff ? { handoff: true } : undefined,
+      { ...(handoff ? { handoff: true } : {}), ...(target ? { agent: target } : {}) },
     )
     const stop = () => active.get(child.id)?.controller.abort()
     // The parent may have been cancelled while the child was being stored.
@@ -535,7 +571,11 @@ export function create(options: Options) {
   }
 
   /** Stores the run and sets it going. `done` settles when it has ended, and never rejects. */
-  async function begin(input: StartInput, inheritedSettings?: Behavior, mode?: { handoff?: boolean }) {
+  async function begin(
+    input: StartInput,
+    inheritedSettings?: Behavior,
+    mode?: { handoff?: boolean; agent?: Agent.Info },
+  ) {
     if (input.task === undefined && input.inputs === undefined)
       throw new globalThis.Error("A run needs a task or inputs")
     const task = Input.render(input.task, input.inputs)
@@ -566,9 +606,14 @@ export function create(options: Options) {
       !mode?.handoff &&
       sessionAgentID === session.agentID &&
       (session.agentVersion !== undefined || (session.policyPins?.length ?? 0) > 0)
+    // An explicit draft replaces the session's version pin, never the reverse; its policy pins still hold.
     const selector: AgentSelector | undefined = pinned
       ? {
-          ...(session.agentVersion === undefined ? {} : { version: session.agentVersion }),
+          ...(input.draft
+            ? { draft: true }
+            : session.agentVersion === undefined
+              ? {}
+              : { version: session.agentVersion }),
           ...(session.policyPins?.length ? { policyPins: session.policyPins } : {}),
         }
       : mode?.handoff
@@ -577,16 +622,23 @@ export function create(options: Options) {
     const agentID = mode?.handoff ? input.agentID : (input.agentID ?? sessionAgentID)
     const registryDefault = agentID === undefined ? options.agents.default() : undefined
     const resolvedID = agentID ?? registryDefault?.id
-    const agent =
-      registryDefault && selector === undefined ? registryDefault : await resolveAgentBy(resolvedID, selector)
+    // Resolved once: what is validated here is what runs, whatever labels or drafts move from now on.
+    const agent = mode?.agent ?? (await resolveAgentBy(resolvedID, selector))
     if (!agent) throw unknownAgent(resolvedID, selector)
+    const revision = agent.target?.kind === "draft" ? agent.target.revision : undefined
+    if (input.expectedDraftRevision !== undefined && input.expectedDraftRevision !== revision)
+      throw new StaleDraftError(input.expectedDraftRevision, revision)
+    if (input.files) checkInput(agent, input, input.files)
+    // Before the first await: a provider edit must not change which model a delegation target gets.
+    pinChildModels(agent)
     const own = snapshot(options, agent)
     // A child keeps its parent's run behavior, but always resolves the model its own provider selection names.
     const settings = inheritedSettings ? { ...inheritedSettings, model: own.model } : own
     const tools = toolsFor(agent)
     if (!mode?.handoff && previous?.status === "running") {
       const running = active.get(previous.id)
-      if (!running || running.finishing || !running.done) throw stillRunning()
+      // A draft request cannot join a run that may be executing something else.
+      if (input.draft || !running || running.finishing || !running.done) throw stillRunning()
       // A message for a running session waits for the loop to append it before the next step.
       running.queued.push(task)
       return { info: previous, done: running.done }
@@ -599,7 +651,8 @@ export function create(options: Options) {
         : []
     // Hold a lease before owning a run, so no other process takes it for an orphan.
     await heartbeat()
-    const pins = [...agent.tools, ...(agent.deferred ?? [])].flatMap((tool) => (tool.pin ? [tool.pin] : []))
+    const pins = toolPins(agent)
+    const snapshotted = snapshotOf(agent, input.label)
     const parts = agent.parts ?? []
     const run = {
       id: Id.create("run"),
@@ -615,6 +668,7 @@ export function create(options: Options) {
       ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
       ...(pins.length ? { pins } : {}),
       ...(parts.length ? { parts } : {}),
+      ...(snapshotted ? { snapshot: snapshotted } : {}),
     }
     // Until the model names it, a session is called after the start of its first task.
     const collapsed = task.replace(/\s+/g, " ").trim()
@@ -638,6 +692,31 @@ export function create(options: Options) {
         settings,
       }),
     }
+  }
+
+  function checkInput(agent: Agent.Info, input: StartInput, files: readonly Input.FileInfo[]) {
+    const checked = Input.validate(agent.input, {
+      ...(input.task === undefined ? {} : { task: input.task }),
+      ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
+      files,
+    })
+    if ("errors" in checked)
+      throw new InputError(
+        checked.errors.map((error) => `${error.path.join(".") || "input"}: ${error.message}`).join("; "),
+      )
+  }
+
+  /**
+   * A captured delegation target that names a provider but no model would take the provider's first model when it is
+   * delegated to. Choose it now, with the rest of the run's configuration.
+   */
+  function pinChildModels(agent: Agent.Info, seen = new Set<Agent.Info>()) {
+    agent.children?.forEach((child) => {
+      if (seen.has(child)) return
+      seen.add(child)
+      child.model ??= snapshot(options, child).model.id
+      pinChildModels(child, seen)
+    })
   }
 
   /** Replaces the fallback title with the model's. Best effort: any failure, or a title set meanwhile, keeps what is there. */
@@ -680,7 +759,7 @@ export function create(options: Options) {
     if (!agent.subagents?.length) return true
     const next = new Set(seen).add(agent.id)
     return agent.subagents.every((id) => {
-      const child = options.agents.get(id)
+      const child = childOf(agent, id)
       return child !== undefined && isReadAgent(child, next)
     })
   }
@@ -713,18 +792,10 @@ export function create(options: Options) {
     return undefined
   }
 
-  /** Resolves an agent, using the registry's async resolver when policy pins need compiling against exact versions. */
+  /** Resolves an agent once, preferring the registry's resolver, which also captures its delegation targets. */
   async function resolveAgentBy(id: string | undefined, selector?: AgentSelector): Promise<Agent.Info | undefined> {
     if (id === undefined) return undefined
-    if (
-      typeof selector === "object" &&
-      selector !== null &&
-      selector.policyPins?.some((pin) => pin.kind === "policy") &&
-      agentRegistry.resolveAgent
-    ) {
-      return agentRegistry.resolveAgent(id, selector)
-    }
-    return agentRegistry.get(id, selector)
+    return agentRegistry.resolveAgent ? agentRegistry.resolveAgent(id, selector) : agentRegistry.get(id, selector)
   }
 
   /** The agent version and resolved policy pins a session keeps from this compilation. */
@@ -851,7 +922,8 @@ export function create(options: Options) {
             if (prepared.tool.name !== TaskTool.NAME) return Tool.effectOf(prepared.tool)
             const input = prepared.input as { agent?: string; mode?: string }
             if (input.mode === "handoff") return "unsafe"
-            const chosen = options.agents.list().find((candidate) => candidate.name === input.agent)
+            const candidates = agent.children ?? options.agents.list()
+            const chosen = candidates.find((candidate) => candidate.name === input.agent)
             return chosen && isReadAgent(chosen) ? "read" : Tool.effectOf(prepared.tool)
           },
           ...(resume
@@ -960,8 +1032,14 @@ export function create(options: Options) {
     const parentID = info.parentRunID
     const parentActive = () => parentID !== null && active.has(parentID) && !active.get(parentID)?.finishing
     const linked = parentID === null || (parentActive() && (await parentAwaitsChild(parentID, runID)))
+    // Draft definitions are not retained, so a draft run cannot be restored and is closed instead.
+    const draft = info.snapshot?.target.kind === "draft"
     const resumable =
-      recovery.resume && !exhausted && checkpoint !== undefined && (parentID === null || (parentActive() && linked))
+      !draft &&
+      recovery.resume &&
+      !exhausted &&
+      checkpoint !== undefined &&
+      (parentID === null || (parentActive() && linked))
     // A resumed parent's in-memory child totals are gone; recover the children that finished before the crash.
     const finishedChildren = resumable
       ? (await options.store.children(runID)).filter((child) => child.status !== "running")
@@ -986,26 +1064,32 @@ export function create(options: Options) {
         : { kind: "skipped" }
     }
     recovery.seen.add(runID)
+    const refuse = async (errors: Agent.RecoveryErrors): Promise<Taken> => {
+      const outcome: Store.Outcome = {
+        status: "failed",
+        answer: `The run cannot resume: ${errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; ")}`,
+        ...(checkpoint?.citations?.length ? { citations: checkpoint.citations } : {}),
+        steps: info.steps,
+        toolCalls: info.toolCalls,
+        toolErrors: info.toolErrors,
+        usage: info.usage,
+        messages,
+      }
+      unrecorded.set(runID, outcome)
+      await close(runID, outcome)
+      recovery.refused.push({ runID, errors })
+      return { kind: "closed", ending: endingOf(outcome) }
+    }
     if (resumable) {
       const resolved = options.agents.recover ? await options.agents.recover(info) : options.agents.get(info.agentID)
-      if (resolved && "errors" in resolved) {
-        const errors = resolved.errors
-        const outcome: Store.Outcome = {
-          status: "failed",
-          answer: `The run cannot resume: ${errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; ")}`,
-          ...(checkpoint?.citations?.length ? { citations: checkpoint.citations } : {}),
-          steps: info.steps,
-          toolCalls: info.toolCalls,
-          toolErrors: info.toolErrors,
-          usage: info.usage,
-          messages,
-        }
-        unrecorded.set(runID, outcome)
-        await close(runID, outcome)
-        recovery.refused.push({ runID, errors })
-        return { kind: "closed", ending: endingOf(outcome) }
-      }
+      if (resolved && "errors" in resolved) return refuse(resolved.errors)
       if (resolved) {
+        // A spec that names a provider but no model ran on the provider's first one, which may have changed since.
+        const agent =
+          info.snapshot && resolved.provider && !resolved.model ? { ...resolved, model: info.model } : resolved
+        const own = snapshot(options, agent)
+        if (info.snapshot && own.model.id !== info.model)
+          return refuse([{ path: ["model"], message: `Model '${info.model}' is no longer available` }])
         const parent: Parent | undefined =
           parentID === null
             ? undefined
@@ -1014,11 +1098,10 @@ export function create(options: Options) {
                 rules: rulesets.get(parentID),
                 depth: depths.get(parentID) ?? 0,
               }
-        const own = snapshot(options, resolved)
         const inherited = parentID === null ? undefined : runSettings.get(parentID)
         const settings = inherited ? { ...inherited, model: own.model } : own
-        const done = launch(info, resolved, {
-          tools: toolsFor(resolved),
+        const done = launch(info, agent, {
+          tools: toolsFor(agent),
           ...(parent ? { parent } : {}),
           resume: checkpoint,
           ...(delegated ? { delegated } : {}),
@@ -1032,9 +1115,11 @@ export function create(options: Options) {
     const outcome: Store.Outcome = {
       status: "interrupted",
       answer:
-        recovery.resume && exhausted
-          ? `The run stopped: its process ended ${resumes + 1} times, so it was not resumed again.`
-          : "The run stopped because its process ended.",
+        recovery.resume && draft
+          ? "The run stopped because its process ended. Draft runs are not resumed."
+          : recovery.resume && exhausted
+            ? `The run stopped: its process ended ${resumes + 1} times, so it was not resumed again.`
+            : "The run stopped because its process ended.",
       ...(checkpoint?.citations?.length ? { citations: checkpoint.citations } : {}),
       steps: info.steps,
       toolCalls: info.toolCalls,
@@ -1198,6 +1283,41 @@ export function create(options: Options) {
   }
 }
 export type Engine = ReturnType<typeof create>
+
+function toolPins(agent: Agent.Info) {
+  return [...agent.tools, ...(agent.deferred ?? [])].flatMap((tool) => (tool.pin ? [tool.pin] : []))
+}
+
+/** What to store with a new run so that it can later be restored as it was accepted. */
+function snapshotOf(agent: Agent.Info, label: string | undefined): Run.Snapshot | undefined {
+  if (!agent.target) return undefined
+  const dependencies: Run.Dependency[] = []
+  const seen = new Set<Agent.Info>()
+  const visit = (parent: Agent.Info) => {
+    if (seen.has(parent)) return
+    seen.add(parent)
+    parent.children?.forEach((child) => {
+      if (child.target?.kind !== "version") return
+      const pins = toolPins(child)
+      dependencies.push({
+        parentID: parent.id,
+        agentID: child.id,
+        version: child.target.version,
+        hash: child.target.hash,
+        model: child.model!,
+        ...(pins.length ? { pins } : {}),
+        ...(child.parts?.length ? { parts: child.parts } : {}),
+      })
+      visit(child)
+    })
+  }
+  visit(agent)
+  return {
+    target: label && agent.target.kind === "version" ? { ...agent.target, label } : agent.target,
+    limits: { maxSteps: agent.maxSteps, ...agent.budget },
+    ...(dependencies.length ? { dependencies } : {}),
+  }
+}
 
 function snapshot(options: Options, agent?: Agent.Info): Behavior {
   if (options.settings) return options.settings(agent)

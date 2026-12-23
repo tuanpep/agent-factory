@@ -1,5 +1,4 @@
 import { Engine } from "@xone/agent/engine"
-import { Input } from "@xone/agent/input"
 import { Api } from "@xone/contracts/api"
 import { Access } from "@xone/builder/access"
 import { Artifacts } from "@xone/builder/artifacts"
@@ -81,25 +80,18 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
             files.push({ filename: info.filename, mediaType: info.mediaType })
           }
         }
-        const targetAgentID = start.agentID ?? session?.agentID ?? engine.agents.default()?.id
-        const agent = targetAgentID === undefined ? undefined : engine.agents.get(targetAgentID)
-        if (agent) {
-          const checked = Input.validate(agent.input, {
-            ...(start.task === undefined ? {} : { task: start.task }),
-            ...(start.inputs === undefined ? {} : { inputs: start.inputs }),
-            files,
-          })
-          if ("errors" in checked)
-            return Http.error(
-              "bad_request",
-              checked.errors.map((error) => `${error.path.join(".") || "input"}: ${error.message}`).join("; "),
-            )
-        }
-        // A session's agent mismatch, or a previous run still going, is the caller's to fix.
+        // The engine checks the input against the agent it resolves. Bad input, a session's agent mismatch, or a
+        // previous run still going is the caller's to fix.
         try {
-          return Http.json(await engine.start(start), 201)
+          return Http.json(await engine.start({ ...start, files }), 201)
         } catch (cause) {
-          if (cause instanceof Engine.ConflictError || cause instanceof Engine.UnknownError) {
+          if (cause instanceof Engine.StaleDraftError)
+            return Http.conflict([{ path: ["expectedDraftRevision"], message: cause.message }], undefined)
+          if (
+            cause instanceof Engine.InputError ||
+            cause instanceof Engine.ConflictError ||
+            cause instanceof Engine.UnknownError
+          ) {
             return Http.error("bad_request", cause.message)
           }
           throw cause

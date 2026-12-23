@@ -39,6 +39,8 @@ export const CreateInput = z
     version: z.number().int().positive().optional(),
     /** Run the stored agent draft instead of a published version (Studio Test). */
     draft: z.boolean().optional(),
+    /** With `draft`: refuse the run unless the saved draft is still at this revision when it is selected. */
+    expectedDraftRevision: z.number().int().positive().optional(),
     /** Continue this session: the run starts from the session's history and uses the session's agent. */
     sessionID: z.string().min(1).optional(),
     /** Artifact IDs uploaded into the session workspace, sent to the model as image and file content parts. */
@@ -53,6 +55,12 @@ export const CreateInput = z
       ctx.addIssue({ code: "custom", path: ["draft"], message: "Use a draft or a label, not both" })
     if (input.draft === true && input.version !== undefined)
       ctx.addIssue({ code: "custom", path: ["draft"], message: "Use a draft or a version, not both" })
+    if (input.expectedDraftRevision !== undefined && input.draft !== true)
+      ctx.addIssue({
+        code: "custom",
+        path: ["expectedDraftRevision"],
+        message: "An expected draft revision applies only to draft runs",
+      })
   })
 export type CreateInput = z.infer<typeof CreateInput>
 
@@ -88,6 +96,48 @@ export const PartPin = z.object({
 })
 export type PartPin = z.infer<typeof PartPin>
 
+/** The saved draft revision or published version a run was accepted with. */
+export const Target = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("draft"), revision: z.number().int().positive(), hash: z.string() }),
+  z.object({
+    kind: z.literal("version"),
+    version: z.number().int().positive(),
+    hash: z.string(),
+    /** The label the caller asked for, kept for audit. Recovery never follows it. */
+    label: z.string().optional(),
+  }),
+])
+export type Target = z.infer<typeof Target>
+
+/** A delegation target resolved together with the run: the published version `parentID` delegates to. */
+export const Dependency = z.object({
+  parentID: z.string(),
+  agentID: z.string(),
+  version: z.number().int().positive(),
+  hash: z.string(),
+  /** The model name it was to run with, when it is delegated to later. */
+  model: z.string(),
+  pins: z.array(Toolbox.ToolPin).optional(),
+  parts: z.array(PartPin).optional(),
+})
+export type Dependency = z.infer<typeof Dependency>
+
+/**
+ * The configuration a run was accepted with, written once when the run is created. With the run's `pins` and `parts` it
+ * holds identities, digests and limits only: never definitions, credentials or live handles. Access is not captured;
+ * it is checked when it is used.
+ */
+export const Snapshot = z.object({
+  target: Target,
+  limits: z.object({
+    maxSteps: z.number().int().positive(),
+    maxTokens: z.number().optional(),
+    maxCost: z.number().optional(),
+  }),
+  dependencies: z.array(Dependency).optional(),
+})
+export type Snapshot = z.infer<typeof Snapshot>
+
 /** A run as stored: what was asked, and its outcome once it has one. */
 export const Info = z.object({
   id: z.string(),
@@ -118,6 +168,8 @@ export const Info = z.object({
   pins: z.array(Toolbox.ToolPin).optional(),
   /** The agent, skills, prompts and policies the run resolved, with their exact versions and hashes. */
   parts: z.array(PartPin).optional(),
+  /** Absent on runs stored before it was recorded, and for agents from a registry that does not version them. */
+  snapshot: Snapshot.optional(),
   status: z.union([z.literal("running"), Status]),
   createdAt: z.string(),
   finishedAt: z.string().nullable(),
