@@ -113,6 +113,12 @@ it.each([
       unavailable: 1,
       pending: 1,
       coverage: "x",
+      // Run audit.
+      id: "x",
+      characters: 1,
+      fields: "x",
+      digest: "x",
+      scorer: "x",
     }),
   );
   expect(failed).toEqual([]);
