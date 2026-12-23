@@ -67,7 +67,10 @@ function adapt(server: string, client: Client, remote: Remote): Tool.Info {
         const result = await client
           .callTool({ name: callName, arguments: input }, undefined, { signal: context.signal })
           .catch((cause: unknown) => {
-            throw new Tool.Error(`MCP tool '${name}' failed: ${cause instanceof Error ? cause.message : cause}`)
+            // No answer from the server: the call may have reached it.
+            throw new Tool.Error(`MCP tool '${name}' failed: ${cause instanceof Error ? cause.message : cause}`, {
+              unknown: true,
+            })
           })
         const text = describe(result.content)
         if (result.isError) throw new Tool.Error(text || `MCP tool '${name}' reported an error.`)

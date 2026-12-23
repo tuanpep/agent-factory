@@ -15,6 +15,9 @@ returning `Tool.Info[]`; the caller composes them with its own tools.
   addresses, refuses internal addresses unless the operator approved the host, and controls redirects, timeouts and
   byte caps. Author/agent `allowHosts` only narrows public destinations.
 - Do not read `process.env`. The caller passes folders, hosts, approvals and limits in.
+- An HTTP write is retried only when its operation declares `idempotent`, with the same `Idempotency-Key`. A 4xx other
+  than 408 and 409 is a refusal; once a request may have reached the service, every other failure is `unknown`. An
+  operation's `lookup` confirms a write only through a record that carries its key.
 - `input` is the only schema; `Tool.define` makes the strict JSON Schema from it. Optional arguments are `.nullish()`.
 
 ## Modules

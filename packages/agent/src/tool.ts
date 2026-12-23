@@ -68,6 +68,11 @@ export interface Info<Input = unknown> {
   /** What a call touches, such as the file names it writes. The permission policy matches these. */
   resources?: (input: Input) => string[]
   execute: (input: Input, context: Context) => Promise<Result>
+  /**
+   * Asks the service whether the write sent with this idempotency key exists. Answers only with positive evidence:
+   * undefined says nothing either way.
+   */
+  lookup?: (key: string, options: { runID: string; signal?: AbortSignal }) => Promise<Evidence | undefined>
   /** Drives parallel scheduling, retry safety and whether a resumed call needs permission. */
   effect: Effect
   /**
@@ -100,14 +105,25 @@ export interface Info<Input = unknown> {
   rebindRemote?: (remoteName: string) => Info
 }
 
+/** What a service identifies a created thing by. */
+export type Evidence = { reference: string; url?: string }
+
 /** A connection a call would use, and whether it can be used now. */
 export type Target = PermissionContract.ConnectionRef & {
   state: "connected" | "missing" | "disabled" | "unauthorized" | "outdated"
 }
 
-/** An error whose message the model can act on. Any other throw is reported as unexpected. */
+/**
+ * An error whose message the model can act on. Any other throw is reported as unexpected. It says the call did not
+ * take effect, unless `unknown` is set: the request may have reached its service.
+ */
 export class Error extends globalThis.Error {
   override name = "ToolError"
+  unknown?: boolean
+  constructor(message?: string, options: { unknown?: boolean } = {}) {
+    super(message)
+    if (options.unknown) this.unknown = true
+  }
 }
 
 /** `parameters` come from `input`. Only a tool whose schema is somebody else's (MCP) passes its own, and is not strict. */
@@ -145,7 +161,14 @@ export type Prepared = {
 export type Visual = { presentation: Presentation.Info; fallback: string }
 export type Result =
   string | ({ output: string; citations?: Knowledge.Citation[] } & (Visual | { presentation?: undefined }))
-export type Outcome = { output: string; isError: boolean; visual?: Visual; citations?: Knowledge.Citation[] }
+export type Outcome = {
+  output: string
+  isError: boolean
+  visual?: Visual
+  citations?: Knowledge.Citation[]
+  /** Set on a failure that leaves open whether the call took effect. */
+  unknown?: true
+}
 
 /** The tools an agent may call: their definitions for the model, and parse-then-run for the loop. */
 export interface Registry {
@@ -237,9 +260,10 @@ export function registry(tools: Info[]): Registry {
           }
         },
         (cause: unknown): Outcome => {
-          if (cause instanceof Error) return failure(cause.message)
+          if (cause instanceof Error)
+            return { ...failure(cause.message), ...(cause.unknown ? { unknown: true as const } : {}) }
           console.error(`[tool:${tool.name}]`, cause)
-          return failure(`Tool '${tool.name}' failed unexpectedly. Try again or tell the user.`)
+          return { ...failure(`Tool '${tool.name}' failed unexpectedly. Try again or tell the user.`), unknown: true }
         },
       )
       return Promise.race([run, ...(timer ? [timer.expired] : [])]).finally(() => timer?.clear())
@@ -306,7 +330,7 @@ function timeoutAfter(tool: Info) {
   const expired = new Promise<Outcome>((resolve) => {
     handle = setTimeout(() => {
       controller.abort()
-      resolve(failure(`Tool '${tool.name}' timed out after ${tool.timeoutMs} ms.`))
+      resolve({ ...failure(`Tool '${tool.name}' timed out after ${tool.timeoutMs} ms.`), unknown: true })
     }, tool.timeoutMs)
   })
   return { signal: controller.signal, expired, clear: () => clearTimeout(handle) }

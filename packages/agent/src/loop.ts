@@ -8,6 +8,7 @@ import type { Permission as PermissionContract } from "@xone/contracts/permissio
 import { TOOL_NAMES } from "@xone/contracts/memory"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
+import { Id } from "@xone/contracts/id"
 import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
@@ -21,8 +22,17 @@ import { Permission } from "./permission"
 import { Prompts } from "./prompts"
 import { Redact } from "./redact"
 import { Screen } from "./screen"
-import type { Store } from "./store"
+import { Store } from "./store"
 import { Tool } from "./tool"
+import { TaskTool } from "./tool/task"
+
+/** The run's write records, bound to its owner and scope. See `Store.requestWrite` and the rest. */
+export interface Writes {
+  request(input: Omit<Store.WriteInput, "runID" | "scope">): Promise<Store.WriteClaim | undefined>
+  move(id: string, from: readonly Run.WriteState[], to: Run.WriteState, detail?: string): Promise<Run.Write | undefined>
+  dispatch(id: string): Promise<Store.WriteClaim | undefined>
+  list(): Promise<Run.Write[]>
+}
 
 export interface Options {
   runID: string
@@ -55,6 +65,11 @@ export interface Options {
   authority?: (approvedBy?: string) => Promise<{ refusal?: string; ruleset?: PermissionContract.Ruleset }>
   /** Connect asks pause a tool call like a permission ask. Without it, tools cannot ask for connections. */
   connection?: Connection.Gate
+  /**
+   * Records each call that writes before it is sent, and holds back what may already have been sent. Without it
+   * (tests of the loop alone) nothing is recorded.
+   */
+  writes?: Writes
   /** Safety net: the model decides when it is done, this decides when it must stop. */
   maxSteps: number
   /** Compact the history once the last request used more than `triggerTokens` input tokens. Off when unset. */
@@ -137,6 +152,8 @@ export interface StartedCall {
   callID: string
   /** The arguments an edit put in place of the model's, as they may be stored. */
   arguments?: string
+  /** True when values are hidden in the stored arguments, so they are not what was about to be sent. */
+  hidden?: true
 }
 
 /** Everything needed to continue a run after its process died. */
@@ -197,6 +214,54 @@ export const INTERRUPTED =
   "Interrupted: the process restarted before this call finished. Call it again if it is still needed."
 export const CANCELLED = "Cancelled: the run was cancelled before this call ran."
 export const NOT_RUN = "Not run: the previous run ended before this call was answered."
+const UNKNOWN_ADVICE =
+  "It may have happened. Do not call it again; tell the user that a person needs to check it in the service."
+/**
+ * This process no longer holds the run, so it may send nothing and add nothing to it. Thrown out of `execute`; the
+ * outcome the caller then tries to record is refused by the store.
+ */
+export class Superseded extends Error {
+  override name = "SupersededError"
+  constructor() {
+    super("Not sent: another process took over this run.")
+  }
+}
+const REPEATABLE_ADVICE = "It may have happened. Sending it again has the same effect."
+const HIDDEN_ARGUMENTS =
+  "Not sent again: the stored arguments hold hidden values (***), so the original request cannot be rebuilt."
+
+/** What the model reads about a write whose own result was lost with its process, or that was checked since. */
+export function writeResult(write: Run.Write): { output: string; isError: boolean } {
+  const found = write.reconciliation
+  if (found?.outcome === "applied")
+    return {
+      output: `Confirmed afterwards: this was carried out (reference ${found.reference}${found.url ? `, ${found.url}` : ""}). The original response was not received.`,
+      isError: false,
+    }
+  if (found) return { output: "Error: A reviewer found that this was not carried out.", isError: true }
+  if (write.state === "succeeded")
+    return { output: "This call succeeded before the process stopped. Its response was not kept.", isError: false }
+  if (write.state === "failed")
+    return { output: write.detail ?? "Error: This call failed before the process stopped.", isError: true }
+  return {
+    output: `Error: The process stopped after this call was sent, so its outcome is unknown (effect ${write.id}). ${adviceFor(write)}`,
+    isError: true,
+  }
+}
+
+function adviceFor(write: Run.Write) {
+  return write.repeatable ? REPEATABLE_ADVICE : UNKNOWN_ADVICE
+}
+
+/** Why a call that would write again was not sent. */
+function heldBack(write: Run.Write): string {
+  const found = write.reconciliation
+  if (found?.outcome === "applied")
+    return `Not sent: an identical call was already confirmed to have been carried out (reference ${found.reference}, effect ${write.id}). Do not make it again.`
+  if (write.state === "succeeded" || write.state === "failed")
+    return `Not sent: this call was already sent (effect ${write.id}).`
+  return `Not sent: an identical call was already sent and its outcome is unknown (effect ${write.id}). ${UNKNOWN_ADVICE}`
+}
 
 export const ASK_USER = "ask_user"
 export const AskUserInput = z.object({
@@ -606,19 +671,34 @@ async function resume(
       mark(call.id)
       continue
     }
+    const records = (await options.writes?.list())?.filter(
+      (write) => write.step === checkpoint.steps && write.callID === call.id,
+    )
+    const sent =
+      records?.findLast((write) => !Store.UNSENT.includes(write.state)) ??
+      (records?.length ? undefined : await adoptStarted(options, state, checkpoint.steps, call))
+    // Sent once already: whatever a person would now answer, it is not sent again.
+    if (sent) {
+      await finish(options, state, await resumedSent(options, call, sent))
+      mark(call.id)
+      continue
+    }
     if (isStarted(state, checkpoint.steps, call.id)) {
-      const retried = await retryUnsafe(options, state, checkpoint.steps, call)
+      const retried = await retryUnsafe(options, state, checkpoint.steps, call, records?.at(-1))
       if (retried.retried) {
         mark(call.id)
         if (retried.blocked !== undefined) blocked = retried.blocked
         continue
       }
     }
+    const unsent = records?.at(-1)
+    if (unsent) await options.writes!.move(unsent.id, ["requested", "authorized"], "not_sent")
     await options.publish({
       type: "tool.finished",
       step: checkpoint.steps,
       callID: call.id,
       tool: call.name,
+      ...(unsent ? { write: { effectID: unsent.id, state: "not_sent" as const }, notRun: "stopped" as const } : {}),
       output: INTERRUPTED,
       isError: true,
       durationMs: 0,
@@ -648,9 +728,24 @@ async function retryUnsafe(
   state: State,
   step: number,
   call: Model.ToolCall,
+  /** Its record, which shows it was never sent. Absent for calls that are not recorded, such as `task`. */
+  record?: Run.Write,
 ): Promise<{ retried: boolean; blocked?: string }> {
   const started = state.started?.find((entry) => entry.step === step && entry.callID === call.id)
   const stored = started?.arguments === undefined ? call : { ...call, arguments: started.arguments }
+  if (started?.hidden) {
+    if (record) await options.writes!.move(record.id, ["requested", "authorized"], "not_sent")
+    const refused: Running = {
+      call,
+      started: performance.now(),
+      outcome: Promise.resolve(Tool.failure(HIDDEN_ARGUMENTS)),
+      parallel: false,
+      audit: lookedUpAudit(options, call, true),
+      ...(record ? { notRun: "invalid" as const, write: { id: record.id, sent: false, known: true } } : {}),
+    }
+    await finish(options, state, refused)
+    return { retried: true }
+  }
   const context = prepareContext(options, state, stored)
   if ("error" in options.tools.prepare(call.name, stored.arguments, context)) return { retried: false }
   const input = await screenToolInput(options, stored, stored.arguments)
@@ -665,11 +760,12 @@ async function retryUnsafe(
   // Cancelled while asking. The first attempt may have happened, so this is not reported as never run.
   const cancelled = approved.effect === undefined && options.signal?.aborted
   if (approved.effect === "unsafe")
-    await markStarted(options, state, step, call.id, approved.edited ?? started?.arguments)
+    await markStarted(options, state, step, call.id, approved.edited ?? started?.arguments, approved.hidden)
   const running: Running = {
     ...start(approved, options.signal),
     call,
-    notRun: undefined,
+    // Without a record, the first attempt may have run.
+    ...(record ? {} : { notRun: undefined }),
     ...(cancelled ? { outcome: Promise.resolve(Tool.failure(INTERRUPTED)) } : {}),
   }
   const blocked = (await finish(options, state, running)) ?? approved.blocked
@@ -677,10 +773,22 @@ async function retryUnsafe(
 }
 
 /** Records that an `unsafe` call is about to be sent, so a crash from here on asks before sending it again. */
-async function markStarted(options: Options, state: State, step: number, callID: string, edited?: string) {
+async function markStarted(
+  options: Options,
+  state: State,
+  step: number,
+  callID: string,
+  edited?: string,
+  hidden?: boolean,
+) {
   state.started = [
     ...(state.started ?? []).filter((entry) => entry.step !== step || entry.callID !== callID),
-    { step, callID, ...(edited === undefined ? {} : { arguments: edited }) },
+    {
+      step,
+      callID,
+      ...(edited === undefined ? {} : { arguments: edited }),
+      ...(hidden ? { hidden: true as const } : {}),
+    },
   ]
   await options.checkpoint?.(snapshot(state))
 }
@@ -860,10 +968,10 @@ type StepOutcome =
 
 async function step(options: Options, state: State, memory: Memory): Promise<StepOutcome> {
   // A provider may quote the request back in its error.
-  return advance(options, state, memory).catch(async (cause: unknown): Promise<StepOutcome> => ({
-    kind: "failed",
-    message: await scrub(options, cause instanceof Error ? cause.message : String(cause)),
-  }))
+  return advance(options, state, memory).catch(async (cause: unknown): Promise<StepOutcome> => {
+    if (cause instanceof Superseded) throw cause
+    return { kind: "failed", message: await scrub(options, cause instanceof Error ? cause.message : String(cause)) }
+  })
 }
 
 async function advance(options: Options, state: State, memory: Memory): Promise<StepOutcome> {
@@ -1367,7 +1475,7 @@ async function answerCalls(
     // Anything that may change things starts only once the read-only calls before it have finished.
     await flush()
     if (approved.effect === "unsafe" && approved.blocked === undefined && !options.signal?.aborted)
-      await markStarted(options, state, state.steps, call.id, approved.edited)
+      await markStarted(options, state, state.steps, call.id, approved.edited, approved.hidden)
     const running = start(await recheck(options, state, approved), options.signal)
     const trip = await finish(options, state, running)
     if (trip !== undefined && blocked === undefined) blocked = trip
@@ -1400,6 +1508,19 @@ type Running = {
   outputFile?: Tool.Prepared["outputFile"]
   /** Set for a built-in `submit_result` call, applied to run state when the call finishes. */
   submission?: Submission
+  write?: Sending
+}
+
+/**
+ * The record of a call that writes, updated while it runs. `sent` means it was marked `dispatched`; `known` that
+ * `tool.finished` should name the record although this process did not send it.
+ */
+type Sending = {
+  id: string
+  sent: boolean
+  known?: boolean
+  /** Set when an identical write stood in the way. */
+  heldBy?: Run.Write
 }
 
 /** A call that passed parsing and permission (or was refused), not yet started. */
@@ -1409,12 +1530,15 @@ type Approved = Omit<Running, "outcome" | "started"> & {
   recheck?: () => Promise<string | undefined>
   /** The stored form of the arguments an edit put in place of the model's. */
   edited?: string
+  /** True when values are hidden in the stored arguments. */
+  hidden?: boolean
 }
 
 function start(approved: Approved, signal?: AbortSignal): Running {
   // Permission, earlier reads or the unsafe checkpoint may have yielded since the batch checked cancellation.
-  if (signal?.aborted && approved.effect !== undefined) return cancelledResult(approved.call, approved.audit)
-  const { run, recheck: _recheck, edited: _edited, ...rest } = approved
+  if (signal?.aborted && approved.effect !== undefined)
+    return { ...cancelledResult(approved.call, approved.audit), ...(approved.write ? { write: approved.write } : {}) }
+  const { run, recheck: _recheck, edited: _edited, hidden: _hidden, ...rest } = approved
   return { ...rest, started: performance.now(), outcome: run() }
 }
 
@@ -1468,6 +1592,8 @@ function shownResources(options: Options, call: Model.ToolCall, resources: strin
 async function admit(options: Options, state: State, entry: Pending, gate: Permission.Gate): Promise<Approved> {
   const { call, recorded, input, submission } = entry
   const step = state.steps
+  /** The record of the call as it is being asked about. */
+  let pending: Sending | undefined
   const refused = (
     notRun: Event.NotRun,
     outcome: Tool.Outcome,
@@ -1480,6 +1606,7 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
     notRun,
     audit,
     ...(blocked === undefined ? {} : { blocked }),
+    ...(pending ? { write: pending } : {}),
   })
   if (submission) {
     const outcome = submission.valid ? { output: "Result submitted.", isError: false } : Tool.failure(submission.error)
@@ -1546,6 +1673,29 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
       resources: await shownResources(options, call, target.prepared.resources),
     }
     original ??= shown.arguments
+    const effect = options.effectOf?.(target.prepared) ?? Tool.effectOf(tool)
+    // Delegation writes nothing itself: the child records its own writes.
+    const claim =
+      options.writes && effect !== "read" && tool.name !== TaskTool.NAME
+        ? await options.writes.request({
+            id: Id.create("effect"),
+            step,
+            callID: call.id,
+            tool: tool.name,
+            arguments: canonical(Redact.value(target.prepared.input, policyOf(options).secrets())),
+            repeatable: effect === "idempotent",
+          })
+        : undefined
+    if (options.writes && effect !== "read" && tool.name !== TaskTool.NAME) {
+      if (!claim) throw new Superseded()
+      if (claim.kind === "refused") {
+        pending = { id: claim.write.id, sent: false, heldBy: claim.write }
+        return refused("unresolved", Tool.failure(heldBack(claim.write)), audit)
+      }
+      pending = { id: claim.write.id, sent: false }
+    }
+    // While another write of this tool is unresolved, a person decides even where the rules allow it.
+    const asker = claim?.kind === "ready" && claim.related ? gate.reconfirm(tool.name) : gate
     const asking: Permission.AskInput = {
       runID: options.runID,
       callID: call.id,
@@ -1554,7 +1704,7 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
       arguments: target.arguments,
       shown,
       tainted: state.tainted,
-      effect: options.effectOf?.(target.prepared) ?? Tool.effectOf(tool),
+      effect,
       ...(tool.pin ? { pin: tool.pin } : {}),
       ...(connections.length ? { connections: connections.map(reference) } : {}),
       attempt,
@@ -1563,7 +1713,7 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
     let judged: Judged | undefined
     let person: { repliedBy?: string } | undefined
     const asked = target
-    const decision = await gate.ask(
+    const decision = await asker.ask(
       {
         ...asking,
         // An edited call is asked about even where the rules would allow it.
@@ -1601,7 +1751,8 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
         { ...audit, approval: "rejected" },
       )
     }
-    if (decision.arguments === undefined || !judged) return dispatch(target.prepared, connections, asking, person)
+    if (decision.arguments === undefined || !judged)
+      return dispatch(target.prepared, connections, asking, person, asker)
     await announceFindings(options, judged.findings, call.id)
     if ("error" in judged)
       return refused(
@@ -1610,6 +1761,11 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
         audit,
         judged.blocked,
       )
+    // The edit is another intent, so it gets another record.
+    if (pending && canonical(judged.target.prepared.input) !== canonical(target.prepared.input)) {
+      await options.writes!.move(pending.id, ["requested"], "not_sent")
+      pending = undefined
+    }
     target = judged.target
     priorEdit = { original, edited: judged.recorded }
   }
@@ -1620,6 +1776,7 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
     approvedConnections: Tool.Target[],
     asking: Permission.AskInput,
     person: { repliedBy?: string } | undefined,
+    asker: Permission.Gate,
   ): Promise<Approved> {
     let edited = approved
     const audit = { pin: edited.tool.pin, resources: edited.resources, approval: "allowed" as Approval }
@@ -1648,7 +1805,7 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
     const revoked = async (): Promise<string | undefined> => {
       const authority = await options.authority?.(person?.repliedBy)
       if (authority?.refusal !== undefined) return authority.refusal
-      const standing = await gate.standing({
+      const standing = await asker.standing({
         ...asking,
         ...(authority?.ruleset ? { current: authority.ruleset } : {}),
       })
@@ -1674,11 +1831,12 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
         ? `Connection '${lost.before.connectionID}' for auth scheme '${lost.before.authSchemeID}' is disabled`
         : `The connection for auth scheme '${lost.before.authSchemeID}' changed since this call was approved. Call it again if it is still needed.`
     }
-    const run = () =>
+    const write = pending
+    const execute = () =>
       options.tools.execute(edited, {
         runID: options.runID,
         callID: call.id,
-        idempotencyKey: `${options.runID}:${call.id}`,
+        idempotencyKey: write?.id ?? `${options.runID}:${call.id}`,
         step,
         ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
         ...(options.userID === undefined ? {} : { userID: options.userID }),
@@ -1707,10 +1865,28 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
             }
           : {}),
       })
+    /** `dispatched` is stored before anything is sent, and only one caller gets it. */
+    const run = async (): Promise<Tool.Outcome> => {
+      if (!write) return execute()
+      const claim = await options.writes!.dispatch(write.id)
+      if (!claim) throw new Superseded()
+      if (claim.kind === "refused") {
+        write.heldBy = claim.write
+        return Tool.failure(heldBack(claim.write))
+      }
+      if (!options.signal?.aborted) {
+        write.sent = true
+        return execute()
+      }
+      await options.writes!.move(write.id, ["dispatched"], "not_sent")
+      return { output: CANCELLED, isError: false }
+    }
     const effect = options.effectOf?.(edited) ?? Tool.effectOf(edited.tool)
     return {
       call,
       run,
+      hidden: asking.shown!.arguments !== asking.arguments,
+      ...(write ? { write } : {}),
       recheck,
       parallel: effect === "read",
       effect,
@@ -1726,8 +1902,13 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
 async function recheck(options: Options, state: State, approved: Approved): Promise<Approved> {
   if (approved.effect === undefined || options.signal?.aborted) return approved
   const refusal = await approved.recheck?.()
-  if (refusal === undefined) return approved
+  if (refusal === undefined) {
+    // Should this not hold, `dispatch` refuses the call.
+    if (approved.write) await options.writes!.move(approved.write.id, ["requested"], "authorized")
+    return approved
+  }
   return {
+    ...(approved.write ? { write: approved.write } : {}),
     call: approved.call,
     run: () => Promise.resolve(Tool.failure(refusal)),
     parallel: false,
@@ -1869,6 +2050,7 @@ async function finish(options: Options, state: State, running: Running): Promise
   let outcome = settled
   let blocked: string | undefined
   let redacted = false
+  const { advice, ...recorded } = await settleWrite(options, running, settled, meta)
   if (running.guardOutput && options.guards?.length) {
     const guards = options.guards.filter((guard) => guard.stages.includes("tool.output"))
     // Redactors see the whole output first: shortening could cut a match in two and keep half of it.
@@ -1899,6 +2081,8 @@ async function finish(options: Options, state: State, running: Running): Promise
   // A failed call's words are shown to people, and a refusal may quote the arguments it refused.
   if (outcome.isError) outcome = { ...outcome, output: await scrub(options, outcome.output, meta) }
   outcome = { ...outcome, output: shorten(outcome.output) }
+  // Said after shortening, so it is never cut off.
+  if (advice) outcome = { ...outcome, output: `${outcome.output}\n${advice}` }
   // A passage of a redacted result may hold what was redacted.
   const citations = redacted ? undefined : settled.citations
   if (citations?.length) state.citations = mergeCitations(state.citations, citations)
@@ -1916,7 +2100,7 @@ async function finish(options: Options, state: State, running: Running): Promise
     isError: outcome.isError,
     durationMs: Math.round(performance.now() - running.started),
     trust,
-    ...(running.notRun ? { notRun: running.notRun } : {}),
+    ...recorded,
     ...(running.audit.pin ? { pin: running.audit.pin } : {}),
     resources: running.audit.resources,
     approval: running.audit.approval,
@@ -1938,6 +2122,83 @@ async function finish(options: Options, state: State, running: Running): Promise
   // A crash after this keeps the result: the call does not run again on resume.
   await options.checkpoint?.(snapshot(state))
   return blocked
+}
+
+/**
+ * Stores what became of a call that writes, before its result is published, and says what `tool.finished` should
+ * carry about it.
+ */
+async function settleWrite(
+  options: Options,
+  running: Running,
+  settled: Tool.Outcome,
+  meta: Meta,
+): Promise<Pick<Event.Of<"tool.finished">, "write" | "notRun"> & { advice?: string }> {
+  const { write, notRun } = running
+  const plain = notRun ? { notRun } : {}
+  if (!write) return plain
+  if (write.heldBy)
+    return {
+      notRun: "unresolved",
+      write: {
+        effectID: write.heldBy.id,
+        state: write.heldBy.state,
+        ...(write.heldBy.reconciliation ? { reconciliation: write.heldBy.reconciliation } : {}),
+      },
+    }
+  if (write.known) return { ...plain, write: { effectID: write.id, ...(await storedState(options, write.id)) } }
+  if (!write.sent) {
+    await options.writes!.move(write.id, ["requested", "authorized"], "not_sent")
+    return plain
+  }
+  const state = !settled.isError ? "succeeded" : settled.unknown ? "unknown" : "failed"
+  const detail = settled.isError ? (await scrub(options, settled.output, meta)).slice(0, 500) : undefined
+  // Refused when another process took the run over: the record stays for that one to settle.
+  const moved = await options.writes!.move(write.id, ["dispatched"], state, detail)
+  if (!moved) throw new Superseded()
+  return {
+    ...plain,
+    write: { effectID: write.id, state },
+    ...(state === "unknown" ? { advice: `Outcome unknown (effect ${write.id}). ${adviceFor(moved)}` } : {}),
+  }
+}
+
+async function storedState(options: Options, id: string) {
+  const found = (await options.writes!.list()).find((write) => write.id === id)!
+  return { state: found.state, ...(found.reconciliation ? { reconciliation: found.reconciliation } : {}) }
+}
+
+/** A call marked as starting that has no record was stored before writes were recorded, so it may have been sent. */
+async function adoptStarted(options: Options, state: State, step: number, call: Model.ToolCall) {
+  const started = state.started?.find((entry) => entry.step === step && entry.callID === call.id)
+  if (!options.writes || !started || call.name === TaskTool.NAME) return undefined
+  const claim = await options.writes.request({
+    id: Id.create("effect"),
+    step,
+    callID: call.id,
+    tool: call.name,
+    arguments: canonical(parse(started.arguments ?? call.arguments)),
+    repeatable: false,
+  })
+  if (claim?.kind !== "ready") return claim?.write
+  return options.writes.move(claim.write.id, ["requested"], "unknown")
+}
+
+/** Answers a call whose write was sent before the process died, from its record. */
+async function resumedSent(options: Options, call: Model.ToolCall, found: Run.Write): Promise<Running> {
+  const write =
+    found.state === "dispatched" ? ((await options.writes!.move(found.id, ["dispatched"], "unknown")) ?? found) : found
+  const result = writeResult(write)
+  return {
+    call,
+    started: performance.now(),
+    outcome: Promise.resolve(result),
+    parallel: false,
+    // What a service told us is outside content, like the answer that was lost.
+    ...(write.reconciliation ? { effect: "unsafe" as const } : {}),
+    audit: { ...lookedUpAudit(options, call, true), approval: "allowed" },
+    write: { id: write.id, sent: false, known: true },
+  }
 }
 
 function selectVisual(state: State, tool: string, visual?: Tool.Visual) {

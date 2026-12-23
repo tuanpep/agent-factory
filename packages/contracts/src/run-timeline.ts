@@ -102,6 +102,8 @@ export type Item =
       approval?: Event.Of<"tool.finished">["approval"]
       /** Why the call never ran, when it did not. */
       notRun?: Event.NotRun
+      /** The stored record of a call that writes, with what was later learned about it. */
+      write?: Event.Of<"tool.finished">["write"]
       durationMs?: number
       /** The run ended before a result arrived. */
       interrupted?: true
@@ -245,7 +247,9 @@ export function problem(call: Call, ended: boolean): Problem | null {
     call.approval !== "rejected" &&
     call.permission?.state !== "reject"
   // A refusal to run it again says nothing about the attempt the dead process made.
-  if (call.uncertain && !succeeded) return call.output === undefined && !over ? null : "interrupted"
+  // A record that shows nothing was sent settles it: there was no earlier attempt.
+  if (call.uncertain && !succeeded && call.write?.state !== "not_sent")
+    return call.output === undefined && !over ? null : "interrupted"
   if (call.approval === "denied") return "blocked"
   // Outranks a `reject`: cancelling a run answers its pending ask, and nobody declined anything.
   if (call.notRun === "cancelled" || call.notRun === "stopped") return "notRun"
@@ -272,6 +276,10 @@ export function effect(call: Call, ended: boolean): Effect {
     case "readFailed":
       return "none"
     case "failed":
+      // The service refused it, or a reviewer found it was not applied: certainly nothing happened.
+      return call.write?.state === "failed" || call.write?.reconciliation?.outcome === "not_applied"
+        ? "none"
+        : "unknown"
     case "noResult":
     case "interrupted":
       return "unknown"
@@ -615,6 +623,7 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
         isError: event.isError,
         durationMs: event.durationMs,
         ...(event.approval ? { approval: event.approval } : {}),
+        ...(event.write ? { write: event.write } : {}),
       }))
       return {
         ...next,

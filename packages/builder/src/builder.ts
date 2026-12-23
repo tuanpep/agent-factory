@@ -8168,9 +8168,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   function scopeTool(tool: Tool.Info): Tool.Info {
+    const { lookup } = tool
     return {
       ...tool,
       execute: (input, context) => sessionScoped.run({ runID: context.runID }, () => tool.execute(input, context)),
+      ...(lookup
+        ? { lookup: (key, options) => sessionScoped.run({ runID: options.runID }, () => lookup(key, options)) }
+        : {}),
     }
   }
 

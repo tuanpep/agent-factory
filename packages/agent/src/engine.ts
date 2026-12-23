@@ -22,7 +22,7 @@ import { PermissionPolicy } from "./permission/policy"
 import { Prompts } from "./prompts"
 import { Queue } from "./queue"
 import { Screen } from "./screen"
-import type { Store } from "./store"
+import { Store } from "./store"
 import { Title } from "./title"
 import { Tool } from "./tool"
 import { ToolSearch } from "./tool/search"
@@ -291,6 +291,8 @@ export function create(options: Options) {
   const children = new Map<string, Set<string>>()
   const childUsage = new Map<string, TokenUsage.Info>()
   const rulesets = new Map<string, PermissionContract.Ruleset>()
+  /** Where each live run's writes hold each other back: its session, or the run that started the delegation. */
+  const scopes = new Map<string, string>()
   /** Today's rules of each live run. See `rulesNow`. */
   const currentRules = new Map<string, () => PermissionContract.Ruleset | undefined>()
   const runSettings = new Map<string, Behavior>()
@@ -909,6 +911,8 @@ export function create(options: Options) {
     const rules = parent?.rules ? PermissionPolicy.strictest(parent.rules, own) : own
     const unattendedOnAsk = isUnattendedOrigin(info.origin) ? (settings.unattendedOnAsk ?? "reject") : undefined
     rulesets.set(info.id, rules)
+    const scope = (parent && scopes.get(parent.runID)) ?? info.sessionID ?? info.id
+    scopes.set(info.id, scope)
     currentRules.set(info.id, () => rulesNow(agent, settings.ruleset, parent?.runID))
     runSettings.set(info.id, settings)
     depths.set(info.id, parent ? parent.depth + 1 : 0)
@@ -982,6 +986,12 @@ export function create(options: Options) {
           ),
           connection: connection.scoped(settings.permissionTimeoutMs, info.userID, unattendedOnAsk),
           authority: (approvedBy) => authorityOf(info, approvedBy),
+          writes: {
+            request: (input) => options.store.requestWrite(owner, { ...input, runID: info.id, scope }),
+            move: (id, from, to, detail) => options.store.moveWrite(owner, id, from, to, detail),
+            dispatch: (id) => options.store.dispatchWrite(owner, id),
+            list: () => options.store.writes(info.id),
+          },
           maxSteps: agent.maxSteps,
           compaction: settings.compaction,
           toolOutputMaxChars: settings.toolOutputMaxChars,
@@ -1047,7 +1057,7 @@ export function create(options: Options) {
           ...(controller.signal.aborted && outcome.status !== "aborted" ? cancelled(outcome) : outcome),
           usage: TokenUsage.add(outcome.usage, childUsage.get(info.id) ?? TokenUsage.empty()),
         }
-        ;[depths, children, childUsage, rulesets, currentRules, runSettings, handoffs].forEach((map) =>
+        ;[depths, children, childUsage, rulesets, scopes, currentRules, runSettings, handoffs].forEach((map) =>
           map.delete(info.id),
         )
         if (parent) children.get(parent.runID)?.delete(info.id)
@@ -1159,6 +1169,8 @@ export function create(options: Options) {
         : { kind: "skipped" }
     }
     recovery.seen.add(runID)
+    // Best effort: the run is this process's now, so a failure here must not leave it unattended.
+    await recoverWrites(info).catch((cause: unknown) => console.error(`Could not check run ${runID}'s writes.`, cause))
     const refuse = async (errors: Agent.RecoveryErrors): Promise<Taken> => {
       const outcome: Store.Outcome = {
         status: "failed",
@@ -1226,12 +1238,106 @@ export function create(options: Options) {
     }
     // It is this process's now, so no sweep would find it again.
     unrecorded.set(runID, outcome)
+    await closeWrites(info).catch((cause: unknown) => console.error(`Could not settle run ${runID}'s writes.`, cause))
     await close(runID, outcome)
     recovery.interrupted.push(runID)
     return { kind: "closed", ending: endingOf(outcome) }
   }
 
+  /**
+   * Right after a run is adopted, by the process that now holds it: what was sent and never answered becomes
+   * `unknown`, and each such write is looked up where its tool can ask the service.
+   */
+  async function recoverWrites(info: Run.Info) {
+    const writes = await options.store.writes(info.id)
+    const open = writes.filter((write) => write.state === "dispatched" || write.state === "unknown")
+    if (!open.length) return
+    await Promise.all(open.map((write) => options.store.moveWrite(owner, write.id, ["dispatched"], "unknown")))
+    const unchecked = open.filter((write) => !write.reconciliation)
+    if (!unchecked.length || info.snapshot?.target.kind === "draft") return
+    // Access may have been taken away since: then nothing is asked, and a person reviews it.
+    if ((await options.authorize?.(info)) !== undefined) return
+    const resolved = options.agents.recover ? await options.agents.recover(info) : options.agents.get(info.agentID)
+    if (!resolved || "errors" in resolved) return
+    const tools = [...resolved.tools, ...(resolved.deferred ?? [])]
+    await Promise.all(
+      unchecked.map(async (write) => {
+        const tool = tools.find((candidate) => candidate.name === write.tool)
+        const found = await tool
+          ?.lookup?.(write.id, { runID: info.id, signal: AbortSignal.timeout(tool.timeoutMs ?? 10_000) })
+          // A lookup that fails says nothing, so the write stays unknown.
+          .catch(() => undefined)
+        if (!found) return
+        await options.store.reconcileWrite(write.id, {
+          outcome: "applied",
+          source: "lookup",
+          ...(await evidence(info, found)),
+          at: new Date().toISOString(),
+        })
+      }),
+    )
+  }
+
+  /** For a run that is closed instead of resumed: its calls that were sent still get their result. */
+  async function closeWrites(info: Run.Info) {
+    const writes = await options.store.writes(info.id)
+    if (!writes.length) return
+    const events = await options.store.events(info.id)
+    for (const write of writes) {
+      if (Store.UNSENT.includes(write.state)) {
+        await options.store.moveWrite(owner, write.id, ["requested", "authorized"], "not_sent")
+        continue
+      }
+      const answered = events.some(
+        (event) => event.type === "tool.finished" && event.step === write.step && event.callID === write.callID,
+      )
+      if (answered) continue
+      await publish(info.id, {
+        type: "tool.finished",
+        step: write.step,
+        callID: write.callID,
+        tool: write.tool,
+        ...Loop.writeResult(write),
+        durationMs: 0,
+        approval: "allowed",
+        write: {
+          effectID: write.id,
+          state: write.state,
+          ...(write.reconciliation ? { reconciliation: write.reconciliation } : {}),
+        },
+      })
+    }
+  }
+
+  /** A service's or a reviewer's words about a write, with known secrets hidden. A link that held one is dropped. */
+  async function evidence(info: Run.Info, found: { reference?: string; url?: string }) {
+    const policy = { guards: [], secrets: () => options.knownSecrets?.(info.id) ?? [] }
+    const context = { runID: info.id }
+    const url = found.url === undefined ? undefined : await Screen.scrub(policy, found.url, context)
+    return {
+      ...(found.reference === undefined
+        ? {}
+        : { reference: (await Screen.scrub(policy, found.reference, context)).slice(0, 500) }),
+      ...(url === found.url && url !== undefined && /^https?:\/\//i.test(url) ? { url } : {}),
+    }
+  }
+
+  /** Records a person's finding about an unknown write. Undefined when the run has no such write awaiting one. */
+  async function reviewWrite(runID: string, writeID: string, input: Run.ReviewInput, by: string) {
+    const info = await options.store.get(runID)
+    if (!info || !(await options.store.writes(runID)).some((write) => write.id === writeID)) return undefined
+    return options.store.reconcileWrite(writeID, {
+      outcome: input.outcome,
+      source: "person",
+      ...(await evidence(info, input)),
+      by,
+      at: new Date().toISOString(),
+    })
+  }
+
   return {
+    writes: (runID: string) => options.store.writes(runID),
+    reviewWrite,
     get model() {
       return snapshot(options).model
     },

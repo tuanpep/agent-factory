@@ -895,6 +895,13 @@ export function create(options: Options = {}) {
       create: async (input: Run.CreateInput) =>
         read(await send(Api.routes.run.create, { body: input }), Api.routes.run.create.response),
       cancel: async (runID: string) => void (await send(Api.routes.run.cancel, { params: { runID } })),
+      writes: async (runID: string) =>
+        read(await send(Api.routes.run.writes, { params: { runID } }), Api.routes.run.writes.response),
+      review: async (runID: string, writeID: string, input: z.input<typeof Api.routes.run.review.body>) =>
+        read(
+          await send(Api.routes.run.review, { params: { runID, writeID }, body: input }),
+          Api.routes.run.review.response,
+        ),
       /** Answers a pending `ask_user` question, or queues a follow-up message for a running run. */
       input: async (runID: string, input: z.input<typeof Api.routes.run.input.body>) =>
         void (await send(Api.routes.run.input, { params: { runID }, body: input })),

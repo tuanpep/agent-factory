@@ -13,6 +13,9 @@ export type FailureKind =
 
 /** Typed failure from the shared outbound HTTP transport. */
 export class Failure extends Tool.Error {
+  /** The connection was refused, so nothing was handed over. */
+  refused?: true
+
   constructor(
     message: string,
     readonly kind: FailureKind,
@@ -78,13 +81,15 @@ export async function send(input: RequestInput): Promise<Response> {
     if (input.signal?.aborted) throw new Failure("Request cancelled.", "cancelled")
     try {
       const response = await runAttempt(input)
-      if (response.status < 200 || response.status >= 300)
-        throw new Failure(
-          `Request failed with status ${response.status} ${response.statusText}`.trim(),
-          "http",
-          response.status,
-        )
-      return response
+      if (response.status >= 200 && response.status < 300) return response
+      const failure = new Failure(
+        `Request failed with status ${response.status} ${response.statusText}`.trim(),
+        "http",
+        response.status,
+      )
+      // After a redirect the status answers another request than the one that may have been acted on.
+      if (!refusal(response.status) || response.url !== input.url) failure.unknown = true
+      throw failure
     } catch (cause) {
       const failure =
         cause instanceof Failure
@@ -96,6 +101,11 @@ export async function send(input: RequestInput): Promise<Response> {
     }
   }
   throw last ?? redactFailure(new Failure("Request failed.", "transport"), input.auth)
+}
+
+/** A status that says the request was turned down. 408 and 409 can answer a request that is also being acted on. */
+function refusal(status: number) {
+  return status >= 400 && status < 500 && status !== 408 && status !== 409
 }
 
 function retryable(failure: Failure) {
@@ -117,15 +127,25 @@ async function runAttempt(input: RequestInput): Promise<Response> {
     timedOut
       ? new Failure(`Request timed out after ${input.timeoutMs} ms.`, "timeout")
       : new Failure("Request cancelled.", "cancelled")
+  const progress = { answered: false }
   try {
-    return await follow(input, controller.signal, abortFailure)
+    return await follow(input, controller.signal, abortFailure, progress)
+  } catch (cause) {
+    // Once one hop was answered, whatever stops the next leaves open what the first one did.
+    if (progress.answered && cause instanceof Failure) cause.unknown = true
+    throw cause
   } finally {
     clearTimeout(timer)
     input.signal?.removeEventListener("abort", onCallerAbort)
   }
 }
 
-async function follow(input: RequestInput, signal: AbortSignal, abortFailure: () => Failure): Promise<Response> {
+async function follow(
+  input: RequestInput,
+  signal: AbortSignal,
+  abortFailure: () => Failure,
+  progress: { answered: boolean },
+): Promise<Response> {
   let method = input.method
   let headers = { ...(input.headers ?? {}) }
   let body = input.body
@@ -155,7 +175,11 @@ async function follow(input: RequestInput, signal: AbortSignal, abortFailure: ()
       abortFailure,
       maxBytes: input.maxBytes,
       overflow: input.overflow ?? "error",
+    }).catch((cause: unknown) => {
+      if (cause instanceof Failure && !cause.refused) cause.unknown = true
+      throw cause
     })
+    progress.answered = true
     const location = redirectLocation(response.status, response.headers)
     if (location === null) return response
     if (hop >= input.maxRedirects)
@@ -251,7 +275,10 @@ function redactFailure(failure: Failure, injections: readonly AuthInjection[] = 
     failure.message,
     injections.map((injection) => injection.value),
   )
-  return message === failure.message ? failure : new Failure(message, failure.kind, failure.status)
+  if (message === failure.message) return failure
+  const redacted = new Failure(message, failure.kind, failure.status)
+  if (failure.unknown) redacted.unknown = true
+  return redacted
 }
 
 function redirectLocation(status: number, headers: http.IncomingHttpHeaders) {
@@ -358,9 +385,11 @@ function requestOnce(input: {
       },
     )
     input.signal.addEventListener("abort", onAbort, { once: true })
-    request.on("error", (cause) => {
-      if (input.signal.aborted) finishError(input.abortFailure())
-      else finishError(new Failure(`Request to ${input.url.hostname} failed: ${cause.message}`, "transport"))
+    request.on("error", (cause: NodeJS.ErrnoException) => {
+      if (input.signal.aborted) return finishError(input.abortFailure())
+      const failure = new Failure(`Request to ${input.url.hostname} failed: ${cause.message}`, "transport")
+      if (cause.code === "ECONNREFUSED") failure.refused = true
+      finishError(failure)
     })
     if (input.body !== undefined) request.write(input.body)
     request.end()

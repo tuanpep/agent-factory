@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import type { ScriptedModel } from "@xone/agent/model/scripted"
 import { Client } from "@xone/contracts/client"
 import type { Event } from "@xone/contracts/event"
+import { RunTimeline } from "@xone/contracts/run-timeline"
 
 import { ExpenseReview } from "./lib/expense-review"
 import { tokenFor, userSession } from "./lib/client"
@@ -17,13 +18,15 @@ afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((stop) => stop()))
 })
 
-async function setup(script: ScriptedModel.Reply[]) {
-  const scenario = await ExpenseReview.start(script)
+async function setup(script: ScriptedModel.Reply[], options?: Parameters<typeof ExpenseReview.start>[1]) {
+  const scenario = await ExpenseReview.start(script, options)
   cleanup.push(scenario.close)
   return scenario
 }
 
 const full = () => [...turns.lookup(), turns.cite(), turns.report(), turns.ticket(), turns.submit()]
+
+const isTicket = (write: { tool: string }) => write.tool === ExpenseReview.TICKET_TOOL
 
 function finished(events: Event.Info[]) {
   const last = events.at(-1)
@@ -52,7 +55,9 @@ describe("an approved review", () => {
     )
     // The ticket.
     expect(ExpenseReview.confirmations(events)).toHaveLength(1)
-    expect(ctx.tickets.writes).toEqual([{ body: { amount: 42 }, idempotencyKey: expect.stringContaining(run.id) }])
+    const [write] = await ctx.requester.client.run.writes(run.id).then((writes) => writes.filter(isTicket))
+    expect(write).toMatchObject({ state: "succeeded" })
+    expect(ctx.tickets.writes).toEqual([{ body: { amount: 42 }, idempotencyKey: write!.id }])
 
     expect(record).toMatchObject({ revision: 1, version: 1, decisions: ["once"], ticketWrites: 1 })
     expect(record.seq).toEqual(record.seq.map((_, index) => index + 1))
@@ -207,17 +212,81 @@ describe("approval and the ticket write", () => {
     expect(await ctx.requester.client.run.get(run.id)).toMatchObject({ toolErrors: 1 })
   })
 
-  /**
-   * Deviation: the engine keeps no "outcome unknown" state for a write, so when the model asks for the same ticket
-   * again, an ordinary approval sends a second write under a new idempotency key.
-   */
-  test.failing("a lost ticket response is never followed by a second write of the same ticket", async () => {
+  test("a lost ticket response is never followed by a second write of the same ticket", async () => {
     const ctx = await setup([turns.ticket(), turns.ticket(), turns.report(), turns.submit()])
     ctx.tickets.hold()
     const run = await ctx.launch()
-    await ctx.follow(run.id, { reply: "once" })
+    const events = await ctx.follow(run.id, { reply: "once" })
 
     expect(ctx.tickets.writes).toHaveLength(1)
+    expect(events.filter((event) => event.type === "permission.asked")).toHaveLength(1)
+    expect(ExpenseReview.ticketResults(events)[1]).toMatchObject({
+      isError: true,
+      notRun: "unresolved",
+      output: expect.stringContaining("outcome is unknown"),
+    })
+  })
+
+  test("a lost response is recorded as unknown until verified", async () => {
+    const ctx = await setup([turns.ticket(), turns.report(), turns.submit()])
+    ctx.tickets.hold()
+    const run = await ctx.launch()
+    await ctx.follow(run.id, { reply: "once" })
+    const client = ctx.requester.client
+    const [write] = (await client.run.writes(run.id)).filter(isTicket)
+    expect(write).toMatchObject({ state: "unknown", arguments: '{"amount":42}' })
+
+    const other = await userSession(ctx.url, ctx.identity, { email: "other@example.test" })
+    const readOnly = Client.create({
+      baseUrl: ctx.url,
+      token: await tokenFor(ctx.url, ctx.requester.account.email, ctx.requester.password, ["read"]),
+    })
+    const review = { outcome: "applied" as const, reference: ExpenseReview.TICKET_ID }
+    await expect(other.client.run.writes(run.id)).rejects.toMatchObject({ status: 404 })
+    await expect(other.client.run.review(run.id, write!.id, review)).rejects.toMatchObject({ status: 404 })
+    await expect(readOnly.run.review(run.id, write!.id, review)).rejects.toMatchObject({ status: 403 })
+    await expect(client.run.review(run.id, write!.id, { outcome: "applied" })).rejects.toMatchObject({ status: 400 })
+    await expect(client.run.review(run.id, "eff_missing", review)).rejects.toMatchObject({ status: 404 })
+
+    expect(await client.run.review(run.id, write!.id, review)).toMatchObject({
+      state: "unknown",
+      reconciliation: { outcome: "applied", source: "person", reference: ExpenseReview.TICKET_ID },
+    })
+    await expect(client.run.review(run.id, write!.id, review)).rejects.toMatchObject({ status: 409 })
+    expect(ctx.tickets.writes).toHaveLength(1)
+  })
+
+  test.each([true, false])("a restart before the ticket answer sends nothing again (lookup %p)", async (lookup) => {
+    const ctx = await setup([turns.ticket()], { lookup, dies: true })
+    ctx.tickets.hold()
+    const run = await ctx.launch()
+    await ctx.follow(run.id, { reply: "once", until: (event) => event.type === "permission.replied" })
+    while (!ctx.tickets.writes.length) await Bun.sleep(5)
+
+    const next = await ctx.restart([turns.report(), turns.submit()])
+    expect(await next.engine.recover({ resume: true })).toMatchObject({ resumed: [run.id] })
+    const events: Event.Info[] = []
+    await next.client.run.events(run.id, {
+      signal: AbortSignal.timeout(5000),
+      onEvent: (event) => void ("seq" in event && events.push(event)),
+    })
+
+    expect(ctx.tickets.writes).toHaveLength(1)
+    expect(finished(events).status).toBe("completed")
+    const [write] = (await next.client.run.writes(run.id)).filter(isTicket)
+    expect(write).toMatchObject({ state: "unknown", id: ctx.tickets.writes[0]!.idempotencyKey })
+    const result = ExpenseReview.ticketResults(events).at(-1)
+    const call = RunTimeline.fold(await next.client.run.get(run.id), events).trace.find(
+      (item): item is RunTimeline.Call => item.kind === "tool" && item.tool === ExpenseReview.TICKET_TOOL,
+    )!
+    if (lookup) {
+      expect(write!.reconciliation).toMatchObject({ source: "lookup", reference: ExpenseReview.TICKET_ID })
+      expect(result).toMatchObject({ isError: false, output: expect.stringContaining(ExpenseReview.TICKET_ID) })
+    } else {
+      expect(write!.reconciliation).toBeUndefined()
+      expect(result).toMatchObject({ isError: true, output: expect.stringContaining("outcome is unknown") })
+    }
+    expect(RunTimeline.effect(call, true)).toBe(lookup ? "confirmed" : "unknown")
   })
 })
 
@@ -314,7 +383,6 @@ describe("releases", () => {
 describe("not yet available", () => {
   test.todo("Chat and Studio render the run's decision and missing-report warning (apps: neither reads them)")
   test.todo("restart during approval keeps the request and accepts one reply (engine: pending approvals are in memory)")
-  test.todo("a lost response is recorded as unknown until verified (contracts and engine: no effect status)")
   test.todo("a reviewer other than the requester approves (access: only the run's user or an admin may reply)")
   test.todo("the policy is selected from trusted attributes (builder: an agent lists fixed knowledge bases)")
   test.todo("one unsupported citation is repaired (engine: citations are collected, never checked)")

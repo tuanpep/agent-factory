@@ -14,6 +14,7 @@ export const prefixes = {
   prompt: "prm",
   file: "fil",
   run: "run",
+  effect: "eff",
   session: "session",
   permission: "per",
   input: "inp",

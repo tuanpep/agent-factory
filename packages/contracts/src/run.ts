@@ -157,6 +157,71 @@ export const Snapshot = z.object({
 })
 export type Snapshot = z.infer<typeof Snapshot>
 
+/**
+ * Where one write stands. `requested`, `authorized` and `dispatched` are stored before anything is sent. `succeeded`
+ * and `failed` are what the answer said; `unknown` means it may have happened. `not_sent` certainly did not.
+ */
+export const WriteState = z.enum([
+  "requested",
+  "authorized",
+  "dispatched",
+  "succeeded",
+  "failed",
+  "unknown",
+  "not_sent",
+])
+export type WriteState = z.infer<typeof WriteState>
+
+/** What was later learned about a write whose outcome was unknown. The original outcome is kept beside it. */
+export const Reconciliation = z.object({
+  outcome: z.enum(["applied", "not_applied"]),
+  /** `lookup` is the service's own answer; `person` is a reviewer's statement. */
+  source: z.enum(["lookup", "person"]),
+  /** The evidence: what the service or the reviewer identifies the created thing by. */
+  reference: z.string().optional(),
+  url: z.string().optional(),
+  /** The user who reviewed it. */
+  by: z.string().optional(),
+  at: z.string(),
+})
+export type Reconciliation = z.infer<typeof Reconciliation>
+
+/** One logical write of a run: a call that may change something, bound to the intent that was approved. */
+export const Write = z.object({
+  /** The effect ID, also sent as the idempotency key where the service takes one. */
+  id: z.string(),
+  runID: z.string(),
+  step: z.number().int(),
+  callID: z.string(),
+  tool: z.string(),
+  /** Canonical JSON of the screened arguments: known secrets read `***`. */
+  arguments: z.string(),
+  /** True when the tool declares that sending it again has the same effect, so identical calls are not held back. */
+  repeatable: z.boolean(),
+  state: WriteState,
+  /** The screened start of the error, when there was one. */
+  detail: z.string().optional(),
+  reconciliation: Reconciliation.optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+export type Write = z.infer<typeof Write>
+
+export const ReviewInput = z
+  .object({
+    outcome: z.enum(["applied", "not_applied"]),
+    reference: z.string().trim().min(1).max(500).optional(),
+    url: z
+      .url({ protocol: /^https?$/ })
+      .max(2000)
+      .optional(),
+  })
+  .refine((input) => input.outcome === "not_applied" || input.reference !== undefined, {
+    path: ["reference"],
+    message: "Say which record shows it was applied",
+  })
+export type ReviewInput = z.infer<typeof ReviewInput>
+
 /** A run as stored: what was asked, and its outcome once it has one. */
 export const Info = z.object({
   id: z.string(),
