@@ -59,6 +59,7 @@ import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { Trigger } from "@xone/contracts/trigger"
 import { Usage } from "@xone/contracts/usage"
 import { Webhook } from "@xone/contracts/webhook"
+import { Integration } from "@xone/contracts/integration"
 import { Egress } from "@xone/tools/egress"
 import { HttpOperation } from "@xone/tools/http-operation"
 import { HttpRequest } from "@xone/tools/http-request"
@@ -108,6 +109,7 @@ import { ToolboxSemver } from "./toolbox-semver"
 import { ToolboxStore } from "./toolbox-store"
 import { TriggerSignature } from "./trigger-signature"
 import { Webhooks } from "./webhooks"
+import { Integrations } from "./integrations"
 import { TriggerStore } from "./trigger-store"
 import { Tokens } from "./trigger-store/tokens"
 
@@ -299,13 +301,15 @@ export interface WebhookProof {
   timestamp?: string
   signature?: string
   rawBody?: string
+  /** The caller's request identity, required when the trigger is bound. */
+  requestID?: string
 }
 
 /** Result of an inbound webhook call: the started run, or a typed refusal for the handler to map to HTTP. */
 export type WebhookOutcome =
-  | { run: Run.Info }
+  | { run: Run.Info; replayed?: boolean }
   | {
-      error: "not_found" | "bad_request" | "rate_limited"
+      error: "not_found" | "bad_request" | "conflict" | "rate_limited"
       message: string
       retryAfterSeconds?: number
     }
@@ -331,7 +335,12 @@ type PersonCaller = Extract<RunCaller, { actor: Auth.Actor }>
 export type RunRequest = Pick<
   Engine.StartInput,
   "task" | "inputs" | "agentID" | "label" | "version" | "draft" | "expectedDraftRevision" | "sessionID" | "attachments"
->
+> & {
+  /** The caller's own identity for this request. Required of, and only read for, a bound integration caller. */
+  requestID?: string
+  /** What the caller sent, when the task and inputs were rendered from it. */
+  payload?: unknown
+}
 
 /** An accepted run request: what to hand to `engine.start`, and the agent it was checked against. */
 export interface Admission {
@@ -530,6 +539,29 @@ export interface Info extends Host.Info {
     webhook(triggerID: string, secret: string, body: unknown, proof?: WebhookProof): Promise<WebhookOutcome>
   }
   /** Agent-scoped API keys: hashed at rest, revocable, and only able to start and read runs of their agent. */
+  /** Bindings that limit an agent key or trigger to one published version and its own runs. None by default. */
+  integrations: {
+    list(agentID: string): Promise<Integration.Binding[]>
+    create(
+      agentID: string,
+      input: Integration.BindingInput,
+      actor: Auth.Actor,
+    ): Promise<{ binding: Integration.Binding } | { errors: FieldError[] }>
+    revoke(agentID: string, bindingID: string, actor: Auth.Actor): Promise<Integration.Binding | undefined>
+    /**
+     * The binding that governs a caller, after checking it is live and allows the operation. Undefined for a caller
+     * that was never bound; otherwise throws `Access.ForbiddenError`.
+     */
+    authorize(caller: Integration.Caller, operation: Integration.Operation): Promise<Integration.Binding | undefined>
+    /**
+     * Admits and starts a run. A bound caller's request ID is stored with its run, so the same request answers with
+     * the same run. Throws what `admitRun` does, and `Integrations.RequestConflictError`.
+     */
+    start(caller: RunCaller, request: RunRequest): Promise<Integrations.Started>
+    project(run: Run.Info, binding: Integration.Binding): Promise<Run.Info>
+    /** Undefined when this caller has no run under that request ID. */
+    status(caller: Integration.Caller, requestID: string): Promise<Integration.Status | undefined>
+  }
   agentKeys: {
     list(agentID: string): Promise<Trigger.Key[]>
     create(
@@ -1246,6 +1278,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
   const providerStore = options.providers ?? ProviderStore.memory()
   const triggerStore = options.triggers ?? TriggerStore.memory()
+  const integrations = Integrations.create({
+    store: triggerStore,
+    engine: () => host.engine,
+    artifacts: options.artifacts,
+    outputSchema: (agentID, version) => versionRecordOfAgent(agentID, version)?.spec.io?.output?.schema,
+  })
   const scoreStore = options.scores ?? ScoreStore.memory()
   const rateLimit = options.rateLimit ?? RateLimit.memory()
   const agentTestStore = options.agentTests ?? AgentTestStore.memory()
@@ -2952,15 +2990,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
               now: nowIso,
               lastRunAt: item.lastRunAt ?? null,
             })
-            const { start } = await admitRun(
+            const { run } = await integrations.start(
               { transport: "cron", triggerID: trigger.id, runAs: trigger.runAs },
               {
                 ...(trigger.taskTemplate === undefined ? {} : { task: trigger.taskTemplate }),
                 ...(inputs === undefined ? {} : { inputs }),
                 agentID: trigger.agentID,
+                // A bound trigger's occurrence is its request identity, so it runs once.
+                requestID: item.dueAt,
+                payload: { dueAt: item.dueAt },
               },
+              admitRun,
             )
-            started.push((await host.engine.start(start)).id)
+            started.push(run.id)
           } catch (cause) {
             failed.push({ triggerID: trigger.id, message: message(cause) })
           }
@@ -2995,6 +3037,29 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const body = Trigger.WebhookBody.safeParse(rawBody)
           if (!body.success)
             return { error: "bad_request", message: body.error.issues.map((issue) => issue.message).join("; ") }
+          const refused = (cause: unknown): Extract<WebhookOutcome, { error: string }> => {
+            if (
+              cause instanceof Access.NotPublishedError ||
+              cause instanceof Engine.ConflictError ||
+              cause instanceof Engine.UnknownError ||
+              cause instanceof Engine.InputError
+            )
+              return { error: "bad_request", message: message(cause) }
+            if (cause instanceof Integrations.RequestConflictError)
+              return { error: "conflict", message: message(cause) }
+            throw cause
+          }
+          const caller: RunCaller = { transport: "webhook", triggerID, runAs: trigger.runAs }
+          const identity = { agentID: trigger.agentID, requestID: proof?.requestID, payload: body.data }
+          // A redelivery of a bound request answers before the template, limits or releases are looked at again.
+          const bound = await integrations.constrain(caller, identity).catch(refused)
+          if (bound && "error" in bound) return bound
+          const delivered = async (started: Integrations.Started): Promise<WebhookOutcome> =>
+            bound
+              ? { run: await integrations.project(started.run, bound.binding), replayed: started.replayed }
+              : { run: started.run }
+          const previous = bound && (await integrations.replay(bound).catch(refused))
+          if (previous) return "error" in previous ? previous : delivered(previous)
           let task: string | undefined
           if (trigger.taskTemplate !== undefined) {
             const rendered = Trigger.render(trigger.taskTemplate, body.data)
@@ -3010,29 +3075,60 @@ export async function create(config: Config.Resolved, options: Options): Promise
             lastRunAt: null,
           })
           const inputs = fixed === undefined && !hasMap ? undefined : { ...(fixed ?? {}), ...mapped.inputs }
-          const refused = (cause: unknown): Extract<WebhookOutcome, { error: string }> => {
-            if (
-              cause instanceof Access.NotPublishedError ||
-              cause instanceof Engine.ConflictError ||
-              cause instanceof Engine.UnknownError ||
-              cause instanceof Engine.InputError
-            )
-              return { error: "bad_request", message: message(cause) }
-            throw cause
-          }
-          const admitted = await admitRun(
-            { transport: "webhook", triggerID, runAs: trigger.runAs },
-            {
-              ...(task === undefined ? {} : { task }),
-              ...(inputs === undefined ? {} : { inputs }),
-              agentID: trigger.agentID,
-            },
-          ).catch(refused)
+          const admitted = await admitRun(caller, {
+            ...(task === undefined ? {} : { task }),
+            ...(inputs === undefined ? {} : { inputs }),
+            ...identity,
+          }).catch(refused)
           if ("error" in admitted) return admitted
           if ((await runs.runningForTrigger(triggerID)) >= trigger.maxConcurrentRuns)
             return { error: "rate_limited", message: "Webhook trigger has too many concurrent runs; try again later." }
-          return host.engine.start(admitted.start).then((run): WebhookOutcome => ({ run }), refused)
+          return integrations.launch(bound, admitted.start).then(delivered, refused)
         }),
+    },
+    integrations: {
+      list: (agentID) => triggerStore.listBindings(agentID),
+      create: (agentID, input, actor) =>
+        serialize(async () => {
+          Access.requireAdmin(actor)
+          const parsed = Integration.BindingInput.safeParse(input)
+          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          if (!specs.has(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
+          const { caller, version } = parsed.data
+          const target =
+            caller.kind === "agent_key"
+              ? await triggerStore.getKey(caller.keyID)
+              : await triggerStore.get(caller.triggerID)
+          if (target?.agentID !== agentID || ("revokedAt" in target && target.revokedAt !== null))
+            return { errors: [{ path: ["caller"], message: "Name a live key or a trigger of this agent" }] }
+          if (!versionRecordOfAgent(agentID, version)?.release)
+            return { errors: [{ path: ["version"], message: `Version ${version} of this agent is not published` }] }
+          const binding = Integration.Binding.parse({
+            ...parsed.data,
+            id: Id.create("binding"),
+            agentID,
+            createdBy: actor.id,
+            createdAt: new Date().toISOString(),
+            revokedAt: null,
+          })
+          if (!(await triggerStore.createBinding(binding)))
+            return { errors: [{ path: ["caller"], message: "This caller already has a binding; revoke it first" }] }
+          await recordConfig("config.binding.created", actor.id, binding.id, version, Hash.sha256(binding))
+          return { binding }
+        }),
+      revoke: (agentID, bindingID, actor) =>
+        serialize(async () => {
+          Access.requireAdmin(actor)
+          const at = new Date().toISOString()
+          const revoked = await triggerStore.revokeBinding(agentID, bindingID, at)
+          if (revoked && revoked.revokedAt === at)
+            await recordConfig("config.binding.revoked", actor.id, revoked.id, revoked.version, Hash.sha256(revoked))
+          return revoked
+        }),
+      authorize: integrations.authorize,
+      start: (caller, request) => integrations.start(caller, request, admitRun),
+      project: integrations.project,
+      status: integrations.status,
     },
     agentKeys: {
       list: (agentID) => triggerStore.listKeys(agentID),
@@ -5328,8 +5424,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     // A guarded `production` moves only through `promoteAgent`, on evidence.
     const policy = meta.promote ? await options.agents.releasePolicy(spec.id) : undefined
     const promote =
-      meta.promote &&
-      !(policy && ReleaseGate.guards(policy, "production", agentRouting.get(spec.id)?.production ?? 0))
+      meta.promote && !(policy && ReleaseGate.guards(policy, "production", agentRouting.get(spec.id)?.production ?? 0))
     if (promote) {
       try {
         const target = await options.agents.promote(spec.id, "production", record.version, { actor: meta.author })
@@ -5771,7 +5866,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       summary: ReleaseGate.summarize(compared),
       blockers: [
         ...ReleaseGate.blockers(policy ?? null, compared, !!baseline),
-        ...(policy?.model && policy.model !== model ? [`The policy requires evidence from the ${policy.model} model`] : []),
+        ...(policy?.model && policy.model !== model
+          ? [`The policy requires evidence from the ${policy.model} model`]
+          : []),
       ],
       createdBy: actor?.id ?? "system",
       createdAt: new Date().toISOString(),
@@ -11990,17 +12087,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   /** See `Info.admitRun`. */
-  async function admitRun(caller: RunCaller, request: RunRequest): Promise<Admission> {
-    const { task, inputs, label, version, draft, expectedDraftRevision, sessionID, attachments } = request
+  async function admitRun(caller: RunCaller, requested: RunRequest): Promise<Admission> {
     const person = "actor" in caller ? caller : undefined
     const trigger = "runAs" in caller ? caller : undefined
     const key = person?.agentKey
     if (key) {
-      if (sessionID !== undefined) throw new Access.ForbiddenError("Agent API keys may only start new runs")
-      if (request.agentID !== undefined && request.agentID !== key.agentID)
+      if (requested.sessionID !== undefined) throw new Access.ForbiddenError("Agent API keys may only start new runs")
+      if (requested.agentID !== undefined && requested.agentID !== key.agentID)
         throw new Access.ForbiddenError("This API key may only start runs of its agent")
-      if (draft) throw new Access.ForbiddenError("Agent API keys may not run agent drafts")
+      if (requested.draft) throw new Access.ForbiddenError("Agent API keys may not run agent drafts")
     }
+    // A bound caller's request is narrowed to its binding here, so no entry point can widen it.
+    const bound = await integrations.constrain(caller, requested)
+    const request = bound?.request ?? requested
+    const { task, inputs, label, version, draft, expectedDraftRevision, sessionID, attachments } = request
 
     const session = sessionID === undefined ? undefined : await runs.getSession(sessionID)
     if (sessionID !== undefined && !(session && person && Access.canManage(session.userID ?? null, person.actor)))
@@ -12073,6 +12173,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     // Naming the agent that was checked makes the engine refuse if the session moves to another meanwhile. A message
     // joining a running session is left as sent.
     const startAs = previous?.status === "running" ? request.agentID : agentID
+    if (bound) await integrations.assertRepeatable(bound)
     return {
       ...(agent ? { agent } : {}),
       start: {
@@ -12089,11 +12190,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
         userID: person ? person.actor.id : trigger!.runAs,
         origin: trigger
           ? { kind: trigger.transport, triggerID: trigger.triggerID }
-          : key && person!.transport !== "mcp"
+          : key && (bound || person!.transport !== "mcp")
             ? { kind: "agent_key", keyID: key.id }
             : { kind: person!.transport },
         ...(trigger ? { triggerID: trigger.triggerID } : {}),
         ...(trigger?.transport === "webhook" ? { tainted: true } : {}),
+        ...(bound ? { request: bound.identity } : {}),
       },
     }
   }

@@ -55,6 +55,10 @@ live registry, and wires the engine to it. Any save or settings update recompile
   over fresh stores; every other tool and service guardrail answers from the case's fixtures or is denied. A new tool
   or a guardrail type that leaves the process must be covered there. `agent-test-assertions.ts` judges what was recorded.
 
+- `integrations.ts` governs a bound agent key or trigger. `admitRun` applies it, so every entry point does; a new one
+  starts through `integrations.start` and a new read path for agent keys goes through `integrations.authorize` and
+  `project`. A caller that was ever bound never falls back to unbound access.
+
 ## Tests
 
 `bun test` uses the memory store. Set `XONE_TEST_DATABASE_URL` to also run the store tests against PostgreSQL.

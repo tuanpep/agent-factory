@@ -853,6 +853,10 @@
           "created": "Agent key created",
           "revoked": "Agent key revoked"
         },
+        "binding": {
+          "created": "Integration binding created",
+          "revoked": "Integration binding revoked"
+        },
         "provider": {
           "created": "Provider created",
           "updated": "Provider updated",

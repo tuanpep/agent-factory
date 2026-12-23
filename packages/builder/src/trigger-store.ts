@@ -1,5 +1,6 @@
 export * as TriggerStore from "./trigger-store"
 
+import type { Integration } from "@xone/contracts/integration"
 import type { Trigger } from "@xone/contracts/trigger"
 
 import { Revision } from "./revision"
@@ -23,6 +24,11 @@ export interface DueTrigger {
 }
 
 /** Triggers and agent-scoped API keys. Both live with their agent and are managed through the builder. */
+/** The ID that names a binding's caller within its kind. */
+export function callerID(caller: Integration.Caller): string {
+  return caller.kind === "agent_key" ? caller.keyID : caller.triggerID
+}
+
 export interface Store {
   list(agentID: string): Promise<Trigger.Info[]>
   get(id: string): Promise<Trigger.Info | undefined>
@@ -49,6 +55,14 @@ export interface Store {
   /** Revokes a key of this agent; an already revoked key keeps its original time. Undefined when not found. */
   revokeKey(agentID: string, keyID: string, at: string): Promise<Trigger.Key | undefined>
   touchKey(id: string, at: string): Promise<void>
+  /** An agent's integration bindings, revoked ones included, newest first. */
+  listBindings(agentID: string): Promise<Integration.Binding[]>
+  /** The caller's live binding, else its latest revoked one. Undefined when it never had one. */
+  bindingOf(caller: Integration.Caller): Promise<Integration.Binding | undefined>
+  /** False, storing nothing, when the caller already has a live binding. */
+  createBinding(binding: Integration.Binding): Promise<boolean>
+  /** Sets `revokedAt` once. Undefined when the agent has no binding with that ID. */
+  revokeBinding(agentID: string, bindingID: string, at: string): Promise<Integration.Binding | undefined>
   close(): Promise<void>
 }
 
@@ -56,7 +70,12 @@ export interface Store {
 export function memory(): Store {
   const triggers = new Map<string, Revision.Entry<TriggerRecord>>()
   const keys = new Map<string, { key: Trigger.Key; tokenHash: string }>()
+  const bindings = new Map<string, Integration.Binding>()
   const clone = <T>(value: T): T => structuredClone(value)
+  const ofCaller = (caller: Integration.Caller) =>
+    [...bindings.values()]
+      .filter((entry) => entry.caller.kind === caller.kind && callerID(entry.caller) === callerID(caller))
+      .toSorted((a, b) => Number(a.revokedAt !== null) - Number(b.revokedAt !== null) || b.id.localeCompare(a.id))
   const copyTrigger = (entry: Revision.Entry<TriggerRecord>): Revision.Entry<TriggerRecord> => clone(entry)
   const triggerOrder = (a: Revision.Entry<TriggerRecord>, b: Revision.Entry<TriggerRecord>) =>
     a.value.trigger.createdAt.localeCompare(b.value.trigger.createdAt) ||
@@ -126,6 +145,7 @@ export function memory(): Store {
     removeForAgent: async (agentID) => {
       for (const [id, entry] of triggers) if (entry.value.trigger.agentID === agentID) triggers.delete(id)
       for (const [id, entry] of keys) if (entry.key.agentID === agentID) keys.delete(id)
+      for (const [id, binding] of bindings) if (binding.agentID === agentID) bindings.delete(id)
     },
 
     listKeys: async (agentID) =>
@@ -155,6 +175,24 @@ export function memory(): Store {
     touchKey: async (id, at) => {
       const found = keys.get(id)
       if (found && found.key.revokedAt === null) found.key = { ...found.key, lastUsedAt: at }
+    },
+    listBindings: async (agentID) =>
+      [...bindings.values()]
+        .filter((binding) => binding.agentID === agentID)
+        .toSorted((a, b) => b.id.localeCompare(a.id))
+        .map(clone),
+    bindingOf: async (caller) => clone(ofCaller(caller)[0]),
+    createBinding: async (binding) => {
+      if (ofCaller(binding.caller).some((entry) => entry.revokedAt === null)) return false
+      bindings.set(binding.id, clone(binding))
+      return true
+    },
+    revokeBinding: async (agentID, bindingID, at) => {
+      const found = bindings.get(bindingID)
+      if (!found || found.agentID !== agentID) return undefined
+      const revoked = { ...found, revokedAt: found.revokedAt ?? at }
+      bindings.set(bindingID, revoked)
+      return clone(revoked)
     },
     close: async () => {},
   }

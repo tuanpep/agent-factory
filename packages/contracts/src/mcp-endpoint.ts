@@ -2,6 +2,7 @@ export * as McpEndpoint from "./mcp-endpoint"
 
 import { z } from "zod"
 
+import { Integration } from "./integration"
 import { Presentation } from "./presentation"
 import { Run } from "./run"
 
@@ -57,10 +58,12 @@ export const TASK_INPUT_SCHEMA: {
 /** One served tool as MCP clients see it in `tools/list`. */
 export type Tool = {
   name: string
+  /** The display name of a bound caller's tool, whose `name` is its binding ID. */
+  title?: string
   description: string
   inputSchema: typeof TASK_INPUT_SCHEMA
   /** The tool can run synchronously or as an MCP task the client polls. */
-  execution: { taskSupport: "optional" }
+  execution: { taskSupport: "optional" | "forbidden" }
 }
 
 /** The MCP tool for one agent: its name, description and the shared `task` input schema. */
@@ -70,6 +73,31 @@ export function tool(agent: { name: string; description: string }): Tool {
     description: agent.description,
     inputSchema: TASK_INPUT_SCHEMA,
     execution: { taskSupport: "optional" },
+  }
+}
+
+/** Arguments of a bound agent key's tool: the task and the caller's own identity for this request. */
+export const BoundCallInput = CallInput.extend({ requestID: Integration.RequestID })
+export type BoundCallInput = z.infer<typeof BoundCallInput>
+
+/**
+ * The one tool of a bound agent key. It is named by the binding's ID, which stays the same through renames and never
+ * collides with another binding or agent of the same display name.
+ */
+export function boundTool(binding: { id: string; name: string }, description: string): Tool {
+  return {
+    name: binding.id,
+    title: binding.name,
+    description,
+    inputSchema: {
+      ...TASK_INPUT_SCHEMA,
+      properties: {
+        ...TASK_INPUT_SCHEMA.properties,
+        requestID: { type: "string", description: "Your ID for this request. Sending it again does not run again." },
+      },
+      required: ["task", "requestID"],
+    },
+    execution: { taskSupport: "forbidden" },
   }
 }
 

@@ -29,6 +29,18 @@ export interface SessionRecord extends Session.Info {
 
 export type SessionPage = Omit<Session.Page, "items"> & { items: SessionRecord[] }
 
+/** The request identity an integration caller started a run with, and the digest of what it sent. */
+export interface RequestInput {
+  caller: string
+  id: string
+  digest: string
+}
+
+/** This caller already used this request identity: nothing was created. */
+export class DuplicateRequestError extends Error {
+  override name = "DuplicateRequestError"
+}
+
 export interface CreateInput {
   id: string
   task: string
@@ -50,6 +62,8 @@ export interface CreateInput {
   triggerID?: string
   /** Server-set origin of the run, inherited by subagent runs. */
   origin?: Run.Origin
+  /** Bound to the run in the same write. Only for runs without a session. */
+  request?: RequestInput
   /** Tool definitions the compiled agent resolved, kept for recovery. */
   pins?: Toolbox.ToolPin[]
   /** The agent, prompt, skill and policy versions the compiled agent resolved, kept for recovery. */
@@ -168,7 +182,12 @@ export function decided(
  * reads a run's past between them, so a reader that replays and then follows never misses or repeats an event.
  */
 export interface Store {
+  /** Throws `DuplicateRequestError`, creating nothing, when `input.request` names an identity already bound. */
   create(input: CreateInput): Promise<Run.Info>
+  /** What a caller's request identity was bound to. It outlives the run, so a deleted run is never run again. */
+  request(caller: string, id: string): Promise<{ runID: string; digest: string } | undefined>
+  /** The runs a caller started with this payload, oldest first. */
+  requestRuns(caller: string, digest: string): Promise<string[]>
   /**
    * Creates a run that continues a session and makes it the session's last run, in one step. Undefined, creating
    * nothing, when the session's last run is no longer `previousRunID`: someone else continued it first. A `title`
@@ -328,6 +347,8 @@ export function memory(): Store {
     }
   >()
   const sessions = new Map<string, SessionRecord>()
+  const requests = new Map<string, { runID: string; digest: string; caller: string }>()
+  const requestKey = (caller: string, id: string) => JSON.stringify([caller, id])
   const leases = new Map<string, number>()
   const rules = new Map<string, Permission.SavedRule>()
   const effects = new Map<string, { write: Run.Write; scope: string }>()
@@ -355,6 +376,11 @@ export function memory(): Store {
     return found
   }
   const insert = (input: CreateInput) => {
+    if (input.request) {
+      const key = requestKey(input.request.caller, input.request.id)
+      if (requests.has(key)) throw new DuplicateRequestError("This request ID is already bound to a run")
+      requests.set(key, { runID: input.id, digest: input.request.digest, caller: input.request.caller })
+    }
     const info = initial(input)
     runs.set(input.id, { info, owner: input.owner, events: [] })
     return info
@@ -368,6 +394,14 @@ export function memory(): Store {
 
   return {
     create: async (input) => insert(input),
+    request: async (caller, id) => {
+      const found = requests.get(requestKey(caller, id))
+      return found && { runID: found.runID, digest: found.digest }
+    },
+    requestRuns: async (caller, digest) =>
+      [...requests.values()]
+        .filter((entry) => entry.caller === caller && entry.digest === digest)
+        .map((entry) => entry.runID),
     async continueSession(input, previousRunID, title) {
       const found = sessions.get(input.sessionID)
       if (!found || found.lastRunID !== previousRunID) return undefined
@@ -612,6 +646,7 @@ export function initial(input: CreateInput): Run.Info {
     ...(input.userID ? { userID: input.userID } : {}),
     ...(input.triggerID ? { triggerID: input.triggerID } : {}),
     ...(input.origin ? { origin: input.origin } : {}),
+    ...(input.request ? { request: { caller: input.request.caller, id: input.request.id } } : {}),
     ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
     ...(input.pins?.length ? { pins: input.pins } : {}),
     ...(input.parts?.length ? { parts: input.parts } : {}),

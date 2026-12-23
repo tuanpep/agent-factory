@@ -2,10 +2,12 @@ export * as PostgresTriggerStore from "./postgres"
 
 import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
+import { Integration } from "@xone/contracts/integration"
 import { Trigger } from "@xone/contracts/trigger"
 import { SQL } from "bun"
 
 import { Revision } from "../revision"
+import { TriggerStore } from "../trigger-store"
 import type { Store, TriggerRecord } from "../trigger-store"
 
 const STEPS = [
@@ -39,6 +41,18 @@ const STEPS = [
   `ALTER TABLE agent_api_key
       ADD COLUMN run_as TEXT COLLATE "C",
       ADD COLUMN expires_at TIMESTAMPTZ;`,
+  // Revoked bindings stay: a caller that was ever bound keeps being governed by them.
+  `CREATE TABLE integration_binding (
+      id           TEXT COLLATE "C" PRIMARY KEY,
+      agent_id     TEXT COLLATE "C" NOT NULL,
+      caller_kind  TEXT NOT NULL,
+      caller_id    TEXT COLLATE "C" NOT NULL,
+      info         JSON NOT NULL,
+      revoked_at   TIMESTAMPTZ
+    );
+    CREATE UNIQUE INDEX integration_binding_live ON integration_binding (caller_kind, caller_id)
+      WHERE revoked_at IS NULL;
+    CREATE INDEX integration_binding_agent ON integration_binding (agent_id, id);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "trigger", steps: STEPS }
@@ -84,6 +98,14 @@ function readTrigger(row: TriggerRow): TriggerRecord {
     nextRunAt: row.next_run_at === null ? null : iso(row.next_run_at),
     lastRunAt: row.last_run_at === null ? null : iso(row.last_run_at),
   }
+}
+
+/** `revoked_at` is the column, so revoking never rewrites the stored record. */
+function readBinding(row: { info: string; revoked_at: Date | string | null }): Integration.Binding {
+  return Integration.Binding.parse({
+    ...JSON.parse(row.info),
+    revokedAt: row.revoked_at === null ? null : iso(row.revoked_at),
+  })
 }
 
 function readKey(row: KeyRow): Trigger.Key {
@@ -170,6 +192,7 @@ export function connect(sql: SQL): Store {
       await Database.transaction(sql, async (tx) => {
         await tx`DELETE FROM trigger WHERE agent_id = ${agentID}`
         await tx`DELETE FROM agent_api_key WHERE agent_id = ${agentID}`
+        await tx`DELETE FROM integration_binding WHERE agent_id = ${agentID}`
       })
     },
 
@@ -200,6 +223,33 @@ export function connect(sql: SQL): Store {
     async touchKey(id, at) {
       await sql`UPDATE agent_api_key SET last_used_at = ${at}::timestamptz
         WHERE id = ${id} AND revoked_at IS NULL`
+    },
+    async listBindings(agentID) {
+      const rows = await sql<{ info: string; revoked_at: Date | null }[]>`SELECT info::text AS info, revoked_at
+        FROM integration_binding WHERE agent_id = ${agentID} ORDER BY id DESC`
+      return rows.map(readBinding)
+    },
+    async bindingOf(caller) {
+      const rows = await sql<{ info: string; revoked_at: Date | null }[]>`SELECT info::text AS info, revoked_at
+        FROM integration_binding WHERE caller_kind = ${caller.kind} AND caller_id = ${TriggerStore.callerID(caller)}
+        ORDER BY (revoked_at IS NULL) DESC, id DESC LIMIT 1`
+      return rows[0] && readBinding(rows[0])
+    },
+    async createBinding(binding) {
+      const rows: unknown[] = await sql`INSERT INTO integration_binding
+        (id, agent_id, caller_kind, caller_id, info, revoked_at)
+        VALUES (${binding.id}, ${binding.agentID}, ${binding.caller.kind}, ${TriggerStore.callerID(binding.caller)},
+          ${JSON.stringify(binding)}::text::json, ${binding.revokedAt}::timestamptz)
+        ON CONFLICT (caller_kind, caller_id) WHERE revoked_at IS NULL DO NOTHING
+        RETURNING id`
+      return rows.length > 0
+    },
+    async revokeBinding(agentID, bindingID, at) {
+      const rows = await sql<{ info: string; revoked_at: Date | null }[]>`UPDATE integration_binding
+        SET revoked_at = COALESCE(revoked_at, ${at}::timestamptz)
+        WHERE id = ${bindingID} AND agent_id = ${agentID}
+        RETURNING info::text AS info, revoked_at`
+      return rows[0] && readBinding(rows[0])
     },
     close: async () => {},
   }

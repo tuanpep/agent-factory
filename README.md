@@ -1776,6 +1776,38 @@ label serves the same agents. With a progress token, the endpoint forwards `step
 events as `notifications/progress`; `notifications/cancelled` cancels the run. `mcpServer.enabled` in the platform
 settings (default on) turns the endpoint off.
 
+## Bound integrations
+
+An external integration or orchestrator can be limited to one published agent version and to its own runs. An admin
+creates a binding for one agent API key or one trigger of that agent with
+`POST /api/agents/:agentID/bindings` (`{ name, caller, version, operations }`), lists them with `GET`, and ends one
+with `POST .../bindings/:bindingID/revoke`. No binding exists by default, and keys, triggers and MCP clients without
+one behave as before.
+
+- The binding's `bnd_` ID is its identity; `name` is for display and may repeat. A caller has at most one live
+  binding. Once it has had one it is governed by bindings for good: after a revocation it has no access until a new
+  binding is made.
+- `version` pins an already published version. Drafts, labels, other versions, other agents, sessions and attachments
+  are refused. Publishing or promoting changes nothing for the caller.
+- `operations`: `start` runs it, `status` reads how a run stands, `outcome` adds the answer, the validated output,
+  write references and artifacts. A bound caller never reads the event trace, the definitions a run used or delegated
+  runs, and can never approve, answer or cancel.
+- Every start needs the caller's request ID (up to 200 letters, digits or `. _ : ~ -`), stored with the run in one
+  write. The same ID and input answers with the same run (`200` instead of `201`); the same ID with other input is
+  `409`. IDs are per caller, so two callers never see each other's runs.
+- While a run has a write whose outcome is unresolved, a new request ID with the same input is `409`, and the
+  identical write is held back in all of that caller's runs. A person reviews the write (`run.review`) to clear it.
+
+| Entry point | Request ID                                                    | Reading the result                         |
+| ----------- | ------------------------------------------------------------- | ------------------------------------------ |
+| Agent key   | `Idempotency-Key` header on `POST /api/runs`                  | `GET /api/integration/requests/:requestID` |
+| Webhook     | `Idempotency-Key` header                                      | send the same request again                |
+| MCP         | `requestID` argument of the one tool, named by the binding ID | the call's `structuredContent`             |
+| Cron        | the occurrence's due time                                     | no external caller                         |
+
+A bound MCP call never elicits approvals, does not support MCP tasks or `?session=true`, and a dropped connection
+leaves the run going. Branching, joining and retries belong to the caller.
+
 ## Network access
 
 The server and both sites refuse requests whose `Host` is not on the list in `XONE_ALLOWED_HOSTS` (comma-separated; a

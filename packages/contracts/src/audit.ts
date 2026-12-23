@@ -128,6 +128,8 @@ export const ConfigType = z.enum([
   "config.trigger.secret_rotated",
   "config.key.created",
   "config.key.revoked",
+  "config.binding.created",
+  "config.binding.revoked",
   "config.provider.created",
   "config.provider.updated",
   "config.provider.removed",

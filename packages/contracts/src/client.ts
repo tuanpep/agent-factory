@@ -9,6 +9,7 @@ import type { Audit } from "./audit"
 import type { Catalog } from "./catalog"
 import { ErrorBody } from "./error"
 import { Event } from "./event"
+import { Integration } from "./integration"
 import type { Knowledge } from "./knowledge"
 import type { Memory } from "./memory"
 import type { Permission } from "./permission"
@@ -57,6 +58,7 @@ type Init = {
   file?: Blob
   fileName?: string
   signal?: AbortSignal
+  headers?: Record<string, string>
 }
 
 /** A typed client for every route in Api. Validates what the server sends back. */
@@ -77,6 +79,7 @@ export function create(options: Options = {}) {
       : json
         ? { "Content-Type": "application/json" }
         : {}
+    Object.assign(headers, init.headers)
     if (options.token) headers.Authorization = `Bearer ${options.token}`
     const response = await doFetch(baseUrl + Api.path(route.path, init.params) + query, {
       method: route.method,
@@ -539,6 +542,32 @@ export function create(options: Options = {}) {
         read(
           await send(Api.routes.agentKey.revoke, { params: { agentID, keyID } }),
           Api.routes.agentKey.revoke.response,
+        ),
+    },
+
+    integration: {
+      list: async (agentID: string) =>
+        read(await send(Api.routes.integration.list, { params: { agentID } }), Api.routes.integration.list.response),
+      create: async (agentID: string, input: z.input<typeof Api.routes.integration.create.body>) =>
+        read(
+          await send(Api.routes.integration.create, { params: { agentID }, body: input }),
+          Api.routes.integration.create.response,
+        ),
+      revoke: async (agentID: string, bindingID: string) =>
+        read(
+          await send(Api.routes.integration.revoke, { params: { agentID, bindingID } }),
+          Api.routes.integration.revoke.response,
+        ),
+      /** With a bound agent key: starts a run, or answers with the run this request ID already started. */
+      start: async (requestID: string, input: z.input<typeof Api.routes.run.create.body>) =>
+        read(
+          await send(Api.routes.run.create, { body: input, headers: { [Integration.REQUEST_ID_HEADER]: requestID } }),
+          Api.routes.run.create.response,
+        ),
+      status: async (requestID: string) =>
+        read(
+          await send(Api.routes.integration.status, { params: { requestID } }),
+          Api.routes.integration.status.response,
         ),
     },
 

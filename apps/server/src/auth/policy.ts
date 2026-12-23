@@ -155,6 +155,11 @@ export const MATRIX: Record<string, Policy> = {
   "agentKey.create": "admin-recent",
   "agentKey.revoke": "admin",
 
+  "integration.list": "admin",
+  "integration.create": "admin-recent",
+  "integration.revoke": "admin",
+  "integration.status": "authenticated",
+
   "provider.list": "authenticated",
   "provider.get": "authenticated",
   "provider.create": "admin-recent",

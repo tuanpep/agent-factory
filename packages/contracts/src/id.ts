@@ -37,6 +37,7 @@ export const prefixes = {
   score: "scr",
   evaluation: "evl",
   agentKey: "aak",
+  binding: "bnd",
   agentTest: "ats",
   agentTestRun: "atr",
   releaseReport: "rrp",
@@ -74,6 +75,7 @@ export const Trigger = schema(prefixes.trigger)
 export const Score = schema(prefixes.score)
 export const Evaluation = schema(prefixes.evaluation)
 export const AgentKey = schema(prefixes.agentKey)
+export const Binding = schema(prefixes.binding)
 export const AgentTest = schema(prefixes.agentTest)
 export const AgentTestRun = schema(prefixes.agentTestRun)
 export const ReleaseReport = schema(prefixes.releaseReport)

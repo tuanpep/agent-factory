@@ -30,6 +30,7 @@ parsing and framing.
 | `toolbox.ts`     | `Toolbox.Spec`, API and native sources, HTTP operation, `NATIVE_TOOLS`/`NativeTool`, versions, snapshots, tests, `ToolPin`, `FieldError`, `Conflict`.                                           |
 | `agent.ts`       | `Agent.Mode`, `Agent.Summary`: what clients may know about an agent.                                                                                                                            |
 | `agent-release.ts` | Release policy, comparison report and label movement history.                                                                                                                                  |
+| `integration.ts` | Integration bindings, the request ID header and the scoped status of a bound run.                                                                                                               |
 | `agent-spec.ts`  | `AgentSpec.Info`: an agent as data. `McpRef`, `ToolboxRef`, `ToolRef`, `Limits`, `Input`, `FieldError`, `Detail`.                                                                               |
 | `release.ts`     | `Release.Manifest`, `Summary`, `Info`: what one published agent version resolved to, and its digest. `COMPILER` is its format version.                                                          |
 | `guardrail.ts`   | `Guardrail.Spec`: deterministic pattern, PII, secrets and JSON Schema specs, plus classifier (Model port + Studio provider/rubric) and HTTP endpoint guardrails, stages and test-bench results. |

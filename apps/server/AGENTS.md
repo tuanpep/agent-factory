@@ -96,6 +96,7 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 | `handlers/toolbox.ts`    | Toolbox drafts, validation, tests, reviews/submission, publication, versions, rollback, audit names and catalog.                                                                                                                                                          |
 | `handlers/write.ts`      | A run's write records and the one-time review of an unknown one (`Engine.reviewWrite`).                                                                                                                                                                                  |
 | `handlers/wait.ts`       | Pending requests the caller may answer, one with its saved decision, and the accepted reply (`Engine.answer`).                                                                                                                                                            |
+| `handlers/integration.ts` | Integration bindings (admin) and a bound agent key's status by request ID.                                                                                                                                                                                                |
 | `handlers/permission.ts` | List pending, reply, saved approvals and forgetting one.                                                                                                                                                                                                                  |
 
 ## Run
