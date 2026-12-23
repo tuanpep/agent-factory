@@ -1017,7 +1017,9 @@ Lifecycle rules:
 - Runs outlive the browser tab. Closing the page only stops listening.
 - A client reconnects with `?after=<last seq>` (or `Last-Event-ID`) and resumes where it left off.
 - An `ask` waits up to `permissionTimeoutSeconds`, then counts as rejected (`permission.replied` has `timedOut: true`).
-- Cancel is explicit: `POST /api/runs/:runID/cancel`. Pending approvals for that run count as rejected.
+- Cancel is explicit: `POST /api/runs/:runID/cancel`. Pending approvals for that run count as rejected, and its
+  subagent runs are cancelled with it. A run whose process died can be cancelled once its lease has expired, before
+  anything has continued it: it, its subagent runs and their pending requests end without a model or tool call.
 - Status is `running`, then one of `completed`, `max_steps`, `looped`, `budget_exceeded`, `aborted`, `failed`, `interrupted`. `looped`
   means the model repeated the same tool calls until the loop guard stopped it. `budget_exceeded` means the run spent
   its `limits.budget`.
@@ -1027,7 +1029,12 @@ Lifecycle rules:
   has expired. It continues them from their last checkpoint, which is saved after the model's reply and after each
   tool result. A call that was waiting for someone goes on from its stored request (below). Other calls that were
   running get an `INTERRUPTED` result, so the model can call them again, except a write that had already been sent. The
-  run records `run.resumed`, and its stream and run ID stay the same.
+  run records `run.resumed`, and its stream and run ID stay the same. A subagent run is continued with its parent,
+  under its own ID, and is never delegated a second time.
+- Before a run is continued, whoever gave it its authority is checked again. If they lost it, or the agent version or
+  model it was accepted with is gone, the run ends `failed` and says why. A process that no longer holds a run can add
+  no event, checkpoint, write or request to it. A process that cannot read what is stored for a run, such as an older
+  one after an upgrade, leaves the run as it is for one that can.
 - A pending request (approval or edit, question, connection, review, outside reply) is stored with the checkpoint before
   anyone is asked: run, step, call, attempt, kind, who may answer, the screened payload, the reply's JSON Schema, the
   permitted actions and the expiry. It moves once, from `pending` to `resolved`, `denied`, `expired` or `cancelled`, and
@@ -1043,8 +1050,9 @@ Lifecycle rules:
   example `"lookup": { "path": "/tickets", "query": { "key": "{idempotencyKey}" }, "items": "items", "match": "key",
   "reference": "id" }`. Otherwise the run's user or an admin reviews it. This does not promise exactly-once delivery.
 - `interrupted` means the run's process died and the run could not be continued. That happens when there is no
-  checkpoint yet, when it is a subagent run, when `recovery.resume` is off, or when it was already resumed
-  `recovery.maxResumes` times. A resume of a run that was only waiting for a reply does not count.
+  checkpoint yet, when it is a subagent run whose parent no longer waits for it, when `recovery.resume` is off, or when
+  it was already resumed `recovery.maxResumes` times. A resume of a run that was only waiting for a reply does not
+  count. A run closed this way keeps the usage of its last checkpoint and of its subagent runs.
 - Runs, events, sessions, checkpoints, pending requests and saved approvals are stored in PostgreSQL, next to agents and the registry. The
   server brings all store tables up to date in one transaction at startup (`schema_migration` records what ran). It
   refuses to start on a database with a newer store schema.

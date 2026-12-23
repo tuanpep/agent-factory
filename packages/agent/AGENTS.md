@@ -126,8 +126,16 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 - `subscribe` replays stored events after `after`, then follows live ones until `run.finished`.
 - `recover({ resume })` renews the lease, then finds runs still `running` whose owner's lease is older than
   `leaseMs`. With `resume`, a run that has a checkpoint is adopted and continued; `maxSteps` counts its earlier steps.
-  Subagent runs, runs without a checkpoint and runs already resumed `maxResumes` times close as `interrupted`. Apps
-  call it at startup and then periodically: a process that just died still holds its lease.
+  Runs without a checkpoint, subagent runs whose parent no longer waits for them and runs already resumed
+  `maxResumes` times close as `interrupted`. Apps call it at startup and then periodically: a process that just died
+  still holds its lease. `cancelOrphan` ends such a run as `aborted` without continuing it.
+- Recovery: a subagent run is only taken together with a parent that is here; while the parent runs elsewhere it is
+  that process's. Everything is read, and `authorize` asked, before `adopt`, so a failure leaves an orphan
+  (`incompatible` in the result); what a resume continues from is read again after it. A run closed without resuming
+  closes its running children first and records the usage of its checkpoint plus theirs.
+- Every append and checkpoint of the engine names its `owner`, which the store refuses with `Wait.Superseded` once
+  another process has the run. A child is live but idle until its parent has stored `subagent.started`.
+- Raise `Loop.CHECKPOINT_FORMAT` when an older process could not continue a new checkpoint correctly.
 - The loop checkpoints after the model's reply, after each tool result and after each step, and with every wait. On
   resume it publishes `run.resumed` and a `tool.finished` for each call that had no result yet: from its write record
   when it was sent, by continuing it when it has stored waits, else `INTERRUPTED`. A process that finds it no longer holds a run throws `Loop.Superseded` and records nothing more.

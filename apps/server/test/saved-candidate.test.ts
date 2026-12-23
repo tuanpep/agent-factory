@@ -23,12 +23,13 @@ import { SecretStore } from "@xone/builder/secret-store"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
+import { Client } from "@xone/contracts/client"
 import type { Run } from "@xone/contracts/run"
 
 import { tmpDatabase, url } from "../../../packages/agent/test/lib/postgres"
 import { tmpProject } from "../../../packages/agent/test/lib/project"
 import { Server } from "../src/server"
-import { adminSession } from "./lib/client"
+import { ADMIN, adminSession, tokenFor } from "./lib/client"
 
 if (!url) console.log("Skipping the PostgreSQL saved-candidate tests: XONE_TEST_DATABASE_URL is not set")
 
@@ -276,12 +277,13 @@ async function world(kind: "memory" | "postgres", wrap: (runs: Store.Store) => S
     },
     /** A second server over the same stores that treats every running run as orphaned. */
     async restart(overrides: Partial<Stores> = {}) {
-      const second = await listen({
+      return (await this.replacement(overrides)).engine
+    },
+    replacement: (overrides: Partial<Stores> = {}) =>
+      listen({
         ...overrides,
         runs: { ...shared.runs, orphans: () => shared.runs.orphans(Number.MAX_SAFE_INTEGER) },
-      })
-      return second.engine
-    },
+      }),
     async [Symbol.asyncDispose]() {
       models.state.hold?.open()
       armed.launch?.open()
@@ -375,6 +377,21 @@ for (const kind of ["memory", "postgres"] as const) {
       for (const call of resumed.filter((entry) => !child.includes(entry))) expect(seenBy(call)).toEqual(ACCEPTED)
       hold.open()
       await ctx.closed(run.id)
+    })
+
+    test("a run whose worker died is cancelled through another server without being continued", async () => {
+      await using ctx = await world(kind)
+      const { run, release } = await interrupted(ctx)
+      const second = await ctx.replacement()
+      const token = await tokenFor(second.url, ADMIN.email, ADMIN.password)
+      const before = ctx.models.calls.length
+
+      await Client.create({ baseUrl: second.url, token }).run.cancel(run.id)
+
+      expect(await second.engine.store.get(run.id)).toMatchObject({ status: "aborted", stopReason: "cancelled" })
+      expect(await second.engine.recover({ resume: true })).toMatchObject({ resumed: [] })
+      expect(ctx.models.calls).toHaveLength(before)
+      await release()
     })
 
     test("a delegation ref that names a version runs that version, not what production points to", async () => {

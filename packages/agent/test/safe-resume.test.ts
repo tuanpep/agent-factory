@@ -445,6 +445,26 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.adopt("run_1", "proc_2", "proc_3")).toBe(false)
     })
 
+    test("a run that could not be closed after it was taken is left an orphan again", async () => {
+      await using db = await make()
+      const store = await db.open()
+      const world = cluster(store)
+      const first = world.boot([call("write")], { dies: true })
+      const run = await first.start({ task: "go", userID: owner.id })
+      await pending(store, run.id)
+      first.close()
+
+      const broken: Store.Store = {
+        ...store,
+        messages: async () => {
+          throw new Error("The database went away.")
+        },
+      }
+      await expect(world.boot([], { store: broken }).cancelOrphan(run.id)).rejects.toThrow("went away")
+      expect((await store.get(run.id))!.status).toBe("running")
+      expect(await world.boot([]).cancelOrphan(run.id)).toBe(true)
+    })
+
     test("a worker that cannot continue a run leaves it for one that can", async () => {
       await using db = await make()
       const store = await db.open()

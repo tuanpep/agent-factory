@@ -1300,8 +1300,8 @@ export function create(options: Options) {
         // The in-memory child totals are gone; recover the children that finished before the crash.
         options.store.children(runID),
       ]).catch(async (cause: unknown) => {
-        await options.store.adopt(runID, owner, stale)
         recovery.seen.delete(runID)
+        await release(runID)
         throw cause
       })
       const finished = children.filter((child) => child.status !== "running")
@@ -1349,11 +1349,28 @@ export function create(options: Options) {
    * theirs, and what it spent up to its last checkpoint is kept.
    */
   async function closeAdopted(info: Run.Info, closing: Closing, recovery?: Recovery): Promise<Store.Outcome> {
+    const outcome = await closingOutcome(info, closing, recovery).catch(async (cause: unknown) => {
+      recovery?.seen.delete(info.id)
+      await release(info.id)
+      throw cause
+    })
+    // It is this process's now, so no sweep would find it again.
+    unrecorded.set(info.id, outcome)
+    await recoverWrites(info).catch((cause: unknown) => console.error(`Could not check run ${info.id}'s writes.`, cause))
+    await closeWrites(info).catch((cause: unknown) => console.error(`Could not settle run ${info.id}'s writes.`, cause))
+    await close(info.id, outcome)
+    return outcome
+  }
+
+  /** Gives up a run this process took and could not go on with, to an owner that holds no lease. */
+  const release = (runID: string) => options.store.adopt(runID, owner, Id.create("process"))
+
+  async function closingOutcome(info: Run.Info, closing: Closing, recovery?: Recovery): Promise<Store.Outcome> {
     const delegated = await options.store.children(info.id)
     for (const child of delegated.filter((child) => child.status === "running"))
       await closeChild(child, closing.status === "aborted" ? CANCELLED_RUN : PROCESS_ENDED, recovery)
     const checkpoint = await options.store.lastCheckpoint(info.id)
-    const outcome: Store.Outcome = {
+    return {
       ...closing,
       ...(checkpoint?.citations?.length ? { citations: checkpoint.citations } : {}),
       steps: checkpoint?.steps ?? info.steps,
@@ -1362,12 +1379,6 @@ export function create(options: Options) {
       usage: TokenUsage.add(checkpoint?.usage ?? info.usage, usageOf(await options.store.children(info.id))),
       messages: (await options.store.messages(info.id)) ?? checkpoint?.messages ?? [],
     }
-    // It is this process's now, so no sweep would find it again.
-    unrecorded.set(info.id, outcome)
-    await recoverWrites(info).catch((cause: unknown) => console.error(`Could not check run ${info.id}'s writes.`, cause))
-    await closeWrites(info).catch((cause: unknown) => console.error(`Could not settle run ${info.id}'s writes.`, cause))
-    await close(info.id, outcome)
-    return outcome
   }
 
   /** Ends what a run being closed had delegated. A child another live process holds is left to its own sweep. */
