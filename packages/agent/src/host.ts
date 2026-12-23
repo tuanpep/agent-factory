@@ -72,7 +72,7 @@ export interface Options {
   /** Content guards applied by the engine at each stage. */
   guards?: readonly Guard.Guard[]
   /** Known secret values redacted by the default memory-write guard when a memory is saved. */
-  knownSecrets?: () => readonly string[]
+  knownSecrets?: (runID: string) => readonly string[]
   /** Reads workspace attachments referenced by run input and later messages. */
   attachments?: Model.AttachmentSource
   /** Files currently in a run's session workspace, for declared output file checks. */

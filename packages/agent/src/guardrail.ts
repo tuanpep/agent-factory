@@ -50,6 +50,8 @@ export function compile(spec: Contract.Spec, options: CompileOptions): Guard.Gua
     onError: spec.onError,
     check: (input) => check(spec, input.content, options),
     ...(stages.includes("output") && supportsStream(spec) ? { stream: () => openStream(spec, options) } : {}),
+    ...(spec.type === "pattern" || spec.type === "pii" || spec.type === "secrets" ? { perValue: true } : {}),
+    ...(spec.type === "schema" ? { answerOnly: true } : {}),
   }
 }
 

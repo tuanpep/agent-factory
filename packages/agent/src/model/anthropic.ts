@@ -202,6 +202,7 @@ function fromMessage(message: Anthropic.Message): Model.Response {
     },
     finishReason: message.stop_reason ?? null,
     usage: fromUsage(message.usage),
+    ...(message.stop_reason === "refusal" ? { refusal: text } : {}),
   }
 }
 
@@ -337,6 +338,7 @@ function streamState() {
         },
         finishReason,
         usage: Object.keys(usage).length ? fromUsage(usage) : null,
+        ...(finishReason === "refusal" ? { refusal: text } : {}),
       }
     },
   }

@@ -20,12 +20,19 @@ export function compile(schema: unknown): Checker | { error: string } {
     return { error: "Output schema must describe an object at its root." }
   try {
     const validator = z.fromJSONSchema(schema as Parameters<typeof z.fromJSONSchema>[0])
+    const declared = propertyNames(schema)
     return {
       parse(value) {
         const parsed = validator.safeParse(value)
         if (parsed.success) return { ok: true, value: parsed.data }
+        // Built from the schema only: the message is recorded, and a submitted key or value may be sensitive.
         const error = parsed.error.issues
-          .map((issue) => `${issue.path.join(".") || "result"}: ${issue.message}`)
+          .map((issue) => {
+            const path = issue.path.map((part) =>
+              typeof part === "number" || declared.has(String(part)) ? String(part) : "<key>",
+            )
+            return `${path.join(".") || "result"}: ${issue.code === "unrecognized_keys" ? "unexpected property" : issue.message}`
+          })
           .join("; ")
         return { ok: false, error }
       },
@@ -33,6 +40,16 @@ export function compile(schema: unknown): Checker | { error: string } {
   } catch (cause) {
     return { error: `Output schema cannot be compiled: ${cause instanceof Error ? cause.message : String(cause)}` }
   }
+}
+
+/** Every property name the schema declares, at any depth. */
+function propertyNames(schema: unknown): Set<string> {
+  if (!schema || typeof schema !== "object") return new Set()
+  const own = (schema as { properties?: unknown }).properties
+  return new Set([
+    ...(own && typeof own === "object" ? Object.keys(own) : []),
+    ...Object.values(schema).flatMap((child) => [...propertyNames(child)]),
+  ])
 }
 
 /** The model-facing definition of `submit_result`, whose parameters are the declared result schema. */

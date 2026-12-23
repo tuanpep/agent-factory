@@ -21,6 +21,7 @@ import { Permission } from "./permission"
 import { PermissionPolicy } from "./permission/policy"
 import { Prompts } from "./prompts"
 import { Queue } from "./queue"
+import { Screen } from "./screen"
 import type { Store } from "./store"
 import { Title } from "./title"
 import { Tool } from "./tool"
@@ -89,8 +90,11 @@ export interface Options {
   maxResumes?: number
   /** Content guards applied at the loop's stages in list order. */
   guards?: readonly Guard.Guard[]
-  /** Known secret values redacted by the default memory-write guard when a memory is saved. */
-  knownSecrets?: () => readonly string[]
+  /**
+   * Secret values that must never be recorded or shown, for one run. Also read by the default memory-write guard.
+   * Include every value the run's store redacts: a result is checked against its schema after this redaction.
+   */
+  knownSecrets?: (runID: string) => readonly string[]
   /** The clock for leases, in epoch milliseconds. Tests pass their own. */
   now?: () => number
   /** How deep delegation may go: a run at this depth cannot use `task`. Defaults to 2. */
@@ -696,7 +700,9 @@ export function create(options: Options) {
     // Another request continued the session since it was read.
     if (!info) throw stillRunning()
     if (session && fallback && settings.titles)
-      void nameSession(session.id, fallback, info.task, settings.model).catch((cause: unknown) => console.error(cause))
+      void nameSession(session.id, fallback, info, agent, settings.model).catch((cause: unknown) =>
+        console.error(cause),
+      )
     return {
       info,
       done: launch(info, agent, {
@@ -736,9 +742,34 @@ export function create(options: Options) {
   }
 
   /** Replaces the fallback title with the model's. Best effort: any failure, or a title set meanwhile, keeps what is there. */
-  async function nameSession(sessionID: string, fallback: string, task: string, model: Model.Info) {
-    const title = await Title.generate(model, task)
+  async function nameSession(
+    sessionID: string,
+    fallback: string,
+    info: Run.Info,
+    agent: Agent.Info,
+    model: Model.Info,
+  ) {
+    const generated = await Title.generate(model, info.task)
+    const title = generated && (await screenTitle(generated, info, agent))
     if (title && title !== fallback) await options.store.renameSession(sessionID, fallback, title)
+  }
+
+  /** The title is model text like any answer. A guard that stops it keeps the fallback. */
+  async function screenTitle(title: string, info: Run.Info, agent: Agent.Info) {
+    const policy = {
+      guards: mergedGuards(options.guards, agent.guards),
+      secrets: () => options.knownSecrets?.(info.id) ?? [],
+    }
+    const context = {
+      runID: info.id,
+      agentID: info.agentID,
+      ...(info.userID === undefined ? {} : { userID: info.userID }),
+    }
+    const guards = policy.guards.filter((guard) => guard.stages.includes("output") && !guard.answerOnly)
+    const outcome = await Screen.text(policy, guards, "output", title, context)
+    if (outcome.action === "block" || outcome.action === "trip") return undefined
+    // Not cleaned again: that would strip the `***` a redaction leaves at the end.
+    return Screen.scrub(policy, outcome.content, context)
   }
 
   function stillRunning() {
@@ -947,7 +978,7 @@ export function create(options: Options) {
             : {}),
           handoff: (callID) => handoffs.get(info.id)?.get(callID),
           ...(guards.length ? { guards } : {}),
-          ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
+          ...(options.knownSecrets ? { knownSecrets: () => options.knownSecrets!(info.id) } : {}),
           signal: controller.signal,
         }),
       )

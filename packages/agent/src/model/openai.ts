@@ -47,15 +47,18 @@ export function create(options: Options): Model.Info {
         })
       const choice = response.choices[0]
       if (!choice) throw new Model.Error("provider", "The model returned no choices")
+      const refusal = refusalOf(choice.message.refusal, choice.finish_reason)
       return {
         message: fromWire(choice.message),
         finishReason: choice.finish_reason ?? null,
         usage: response.usage ? fromUsage(response.usage) : null,
+        ...(refusal === undefined ? {} : { refusal }),
       }
     },
     async stream(request, onDelta) {
       const messages = await Promise.all(request.messages.map((message) => toWire(message, request, vision)))
       const content: string[] = []
+      const refused: string[] = []
       const calls: { id: string; name: string; arguments: string; extraContent?: Record<string, unknown> }[] = []
       const extra: Record<string, unknown> = {}
       const state: { finishReason: string | null; usage: Model.Usage | null } = { finishReason: null, usage: null }
@@ -80,6 +83,7 @@ export function create(options: Options): Model.Info {
             content.push(choice.delta.content)
             onDelta(choice.delta.content)
           }
+          if (choice.delta.refusal) refused.push(choice.delta.refusal)
           mergeExtra(extra, choice.delta)
           for (const part of choice.delta.tool_calls ?? []) {
             const matched = part.index ?? calls.findIndex((call) => part.id !== undefined && call.id === part.id)
@@ -98,6 +102,7 @@ export function create(options: Options): Model.Info {
       })
       const text = content.join("")
       const done = calls.filter((call) => call.name)
+      const refusal = refusalOf(refused.join(""), state.finishReason)
       return {
         message: {
           role: "assistant",
@@ -107,6 +112,7 @@ export function create(options: Options): Model.Info {
         },
         finishReason: state.finishReason,
         usage: state.usage,
+        ...(refusal === undefined ? {} : { refusal }),
       }
     },
   }
@@ -140,6 +146,12 @@ export function createEmbedder(options: EmbedderOptions): Model.Embedder {
       return ordered.map((item) => item.embedding)
     },
   }
+}
+
+/** A refusal comes as its own field, or as the provider's content filter withholding the reply. */
+function refusalOf(refusal: string | null | undefined, finishReason: string | null) {
+  if (refusal) return refusal
+  return finishReason === "content_filter" ? "" : undefined
 }
 
 const EXTRA_FIELDS = ["extra_content", "reasoning_content", "reasoning", "reasoning_details"] as const
