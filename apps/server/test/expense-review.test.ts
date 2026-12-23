@@ -200,27 +200,35 @@ describe("approval and the ticket write", () => {
 describe("receipts that are refused", () => {
   test("an unsupported type or another session's receipt starts no run, model call or write", async () => {
     const ctx = await setup([])
-    const own = await ctx.upload()
-    const elsewhere = await ctx.upload()
     const other = await userSession(ctx.url, ctx.identity, { email: "other@example.test" })
     const foreign = await ctx.upload(other.client)
-    const image = await ctx.upload(ctx.requester.client, "image/png", "receipt.png")
     const task = "Review the attached receipt."
-    const cases = [
-      { input: image, message: "not accepted" },
-      { input: { sessionID: own.sessionID, attachments: elsewhere.attachments }, message: "not in this session" },
-      { input: { sessionID: own.sessionID, attachments: foreign.attachments }, message: "not in this session" },
-    ]
 
     // The draft and the published version declare the same files here; where they differ is AGE-3's matrix.
-    for (const draft of [false, true])
-      for (const { input, message } of cases)
-        await expect(ctx.requester.client.run.create({ task, draft, ...input })).rejects.toMatchObject({
+    // Only maintainers and admins may run a draft, so the admin sends the draft requests.
+    for (const { draft, client } of [
+      { draft: false, client: ctx.requester.client },
+      { draft: true, client: ctx.admin.client },
+    ]) {
+      const own = await ctx.upload(client)
+      const elsewhere = await ctx.upload(client)
+      const image = await ctx.upload(client, "image/png", "receipt.png")
+      for (const { input, message } of [
+        { input: image, message: "not accepted" },
+        { input: { sessionID: own.sessionID, attachments: elsewhere.attachments }, message: "not in this session" },
+        { input: { sessionID: own.sessionID, attachments: foreign.attachments }, message: "not in this session" },
+      ])
+        await expect(client.run.create({ task, draft, ...input })).rejects.toMatchObject({
           status: 400,
           message: expect.stringContaining(message),
         })
+    }
+    await expect(ctx.requester.client.run.create({ task, draft: true, ...(await ctx.upload()) })).rejects.toMatchObject(
+      { status: 403 },
+    )
+
     expect(ctx.requests).toEqual([])
-    expect(await ctx.requester.client.run.list()).toEqual([])
+    expect(await ctx.admin.client.run.list()).toEqual([])
     expect(ctx.tickets.writes).toEqual([])
   })
 })

@@ -73,8 +73,8 @@ async function published(builder: Builder.Info, id: string) {
 
 async function exported(builder: Builder.Info, id: string, version?: number) {
   const result = await builder.agents.export(id, version === undefined ? {} : { version }, adminActor)
-  if (!result || !("manifest" in result)) throw new Error(JSON.stringify(result))
-  return result.manifest as Record<string, unknown>
+  if (!result || "errors" in result) throw new Error(JSON.stringify(result))
+  return Bun.YAML.parse(new TextDecoder().decode(result.content)) as Record<string, unknown>
 }
 
 test("a declared result and required file reach the compiled agent through draft save and publish", async () => {
@@ -88,9 +88,7 @@ test("a declared result and required file reach the compiled agent through draft
   expect(ctx.builder.engine.agents.get(agent.id)?.output).toEqual(output)
 })
 
-// Not run by default and currently failing: the agent manifest (`Manifest.AgentInfo`) has no `io`, so export drops the
-// declarations and import cannot restore them. Turn into `test` once the manifest carries `io`.
-test.todo("a declared result and required file survive export and import", async () => {
+test("a declared result and required file survive export and import", async () => {
   await using ctx = await setup()
   const agent = await created(ctx.builder, { name: "expenses", io: { output } })
   const manifest = await exported(ctx.builder, agent.id)
