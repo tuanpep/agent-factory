@@ -1,4 +1,4 @@
-import type { Event } from "@xone/contracts/event";
+import { Event } from "@xone/contracts/event";
 import type { Run } from "@xone/contracts/run";
 import type { ToolFacts } from "@xone/ui/components/run-tool-issues";
 
@@ -6,6 +6,9 @@ import type { ToolFacts } from "@xone/ui/components/run-tool-issues";
 export type RunFacts = {
   lastSeq: number;
   status: Run.Info["status"];
+  stopReason?: Run.Info["stopReason"];
+  /** What the run waits for, from its recorded asks and replies. */
+  waiting: readonly Event.Waiting[];
   answer: string | null;
   error: string | null;
   output?: unknown;
@@ -18,6 +21,8 @@ export function runFacts(run: Run.Info, events: Event.Info[]): RunFacts {
   return events.reduce(applyRunEvent, {
     lastSeq: 0,
     status: run.status,
+    stopReason: run.stopReason,
+    waiting: [],
     answer: run.answer,
     error: null,
     output: run.output,
@@ -30,7 +35,15 @@ export function runFacts(run: Run.Info, events: Event.Info[]): RunFacts {
 /** An overlapping replay changes nothing: events at or below `lastSeq` are ignored. */
 export function applyRunEvent(facts: RunFacts, event: Event.Info): RunFacts {
   if (event.seq <= facts.lastSeq) return facts;
-  const next = { ...facts, lastSeq: event.seq };
+  const next = {
+    ...facts,
+    lastSeq: event.seq,
+    // A run already stored as finished waits for nothing, whatever part of its events has arrived.
+    waiting:
+      facts.status === "running"
+        ? Event.applyWaiting(facts.waiting, event)
+        : facts.waiting,
+  };
   // Call IDs can repeat between steps, so an event belongs to the latest call that has its ID.
   const patch = (
     callID: string,
@@ -68,6 +81,7 @@ export function applyRunEvent(facts: RunFacts, event: Event.Info): RunFacts {
         output: event.output,
         isError: event.isError,
         approval: event.approval,
+        notRun: event.notRun,
       });
     case "run.failed":
       return { ...next, error: event.message };
@@ -75,6 +89,7 @@ export function applyRunEvent(facts: RunFacts, event: Event.Info): RunFacts {
       return {
         ...next,
         status: event.status,
+        stopReason: event.stopReason ?? facts.stopReason,
         // The failure message is already in `error`; do not show it again as the answer.
         answer:
           event.status === "failed" && facts.error !== null

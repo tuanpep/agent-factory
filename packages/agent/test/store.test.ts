@@ -556,7 +556,7 @@ test.skipIf(!url)("PostgreSQL upgrades sessions with agent version and policy pi
   const sql = new SQL(database.url)
   try {
     await Migrations.applyAll(sql, [
-      { scope: PostgresStore.migration.scope, steps: PostgresStore.migration.steps.slice(0, -1) },
+      { scope: PostgresStore.migration.scope, steps: PostgresStore.migration.steps.slice(0, 4) },
     ])
     await sql`INSERT INTO session (id, agent_id, agent, title) VALUES ('session_legacy', 'a', 'A', 'Old')`
     await Migrations.applyAll(sql, [PostgresStore.migration])

@@ -25,6 +25,24 @@ export const Status = z.enum([
 ])
 export type Status = z.infer<typeof Status>
 
+/**
+ * Why a run ended, recorded with its terminal fact. It says which limit or event stopped the run, which `status` alone
+ * does not for `budget_exceeded`. It is about the run only, never the business result in `output`.
+ */
+export const StopReason = z.enum([
+  "completed",
+  "steps",
+  "tokens",
+  "cost",
+  "quota",
+  "loop",
+  "guard",
+  "cancelled",
+  "process_ended",
+  "error",
+])
+export type StopReason = z.infer<typeof StopReason>
+
 export const CreateInput = z
   .object({
     /** Free-text task. Optional when declared `inputs` satisfy the agent's input schema. */
@@ -171,6 +189,8 @@ export const Info = z.object({
   /** Absent on runs stored before it was recorded, and for agents from a registry that does not version them. */
   snapshot: Snapshot.optional(),
   status: z.union([z.literal("running"), Status]),
+  /** Absent while running and on runs stored before it was recorded. A reason this client does not know reads as absent. */
+  stopReason: StopReason.optional().catch(undefined),
   createdAt: z.string(),
   finishedAt: z.string().nullable(),
   answer: z.string().nullable(),

@@ -70,6 +70,19 @@
     "showPassage": "Hiện đoạn trích",
     "hidePassage": "Ẩn đoạn trích",
     "downloadNamed": "Tải xuống {name}",
-    "sourceDownloadFailed": "Không thể tải tài liệu này. Hãy thử lại."
+    "sourceDownloadFailed": "Không thể tải tài liệu này. Hãy thử lại.",
+    "stop": {
+      "tokens": "Đã dừng: đạt giới hạn token",
+      "cost": "Đã dừng: đạt giới hạn chi phí",
+      "quota": "Đã dừng: hết hạn mức chi tiêu",
+      "guard": "Bị quy tắc bảo vệ chặn",
+      "cancelled": "Đã dừng: đã hủy",
+      "process_ended": "Bị gián đoạn: tiến trình đã kết thúc"
+    },
+    "waiting": {
+      "approval": "Đang chờ phê duyệt",
+      "question": "Đang chờ trả lời",
+      "connection": "Đang chờ kết nối"
+    }
   }
 }

@@ -58,6 +58,8 @@ export interface CreateInput {
 
 export interface Outcome {
   status: Run.Status
+  /** Why it ended, recorded on the run and on `run.finished`. */
+  stopReason?: Run.StopReason
   answer: string
   /** Validated structured result when the agent declared an output schema. */
   output?: unknown
@@ -113,7 +115,10 @@ export interface Store {
     previousRunID: string | null,
     title?: string,
   ): Promise<Run.Info | undefined>
-  /** Stamps the event with the next `seq` and the time, and stores it. */
+  /**
+   * Stamps the event with the next `seq` and the time, and stores it. Refused on a run that was adopted and has
+   * finished: the process it was taken from may still be running it, and must add nothing after `run.finished`.
+   */
   append(runID: string, input: Event.Input): Promise<Event.Info>
   /**
    * Records the outcome and appends `run.finished`, in one step. Finishing a finished run changes nothing and answers
@@ -200,7 +205,14 @@ export function ownUsage(runs: readonly Run.Info[]): Map<string, TokenUsage.Info
 export function memory(): Store {
   const runs = new Map<
     string,
-    { info: Run.Info; owner: string; events: Event.Info[]; messages?: Model.Message[]; checkpoint?: Loop.Checkpoint }
+    {
+      info: Run.Info
+      owner: string
+      adopted?: true
+      events: Event.Info[]
+      messages?: Model.Message[]
+      checkpoint?: Loop.Checkpoint
+    }
   >()
   const sessions = new Map<string, SessionRecord>()
   const leases = new Map<string, number>()
@@ -235,7 +247,11 @@ export function memory(): Store {
       })
       return insert(input)
     },
-    append: async (runID, input) => push(runID, input),
+    async append(runID, input) {
+      const run = entry(runID)
+      if (run.adopted && run.info.status !== "running") throw new Error(`Run ${runID} was taken over and has finished`)
+      return push(runID, input)
+    },
     async finish(runID, owner, outcome) {
       const run = entry(runID)
       if (run.owner !== owner) return undefined
@@ -291,6 +307,7 @@ export function memory(): Store {
       const run = runs.get(runID)
       if (!run || run.owner !== from) return false
       run.owner = to
+      run.adopted = true
       return true
     },
     async createSession(input) {
@@ -402,6 +419,7 @@ export function finished(info: Run.Info, outcome: Outcome): Run.Info {
   return {
     ...info,
     status: outcome.status,
+    ...(outcome.stopReason ? { stopReason: outcome.stopReason } : {}),
     finishedAt: new Date().toISOString(),
     answer: outcome.answer,
     ...(outcome.output !== undefined ? { output: outcome.output } : {}),
@@ -420,6 +438,7 @@ export function finishedEvent(outcome: Outcome): Event.Input {
   return {
     type: "run.finished",
     status: outcome.status,
+    ...(outcome.stopReason ? { stopReason: outcome.stopReason } : {}),
     answer: outcome.answer,
     ...(outcome.output !== undefined ? { output: outcome.output } : {}),
     ...(outcome.citations?.length ? { citations: outcome.citations } : {}),

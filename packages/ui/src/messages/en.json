@@ -70,6 +70,19 @@
     "showPassage": "Show passage",
     "hidePassage": "Hide passage",
     "downloadNamed": "Download {name}",
-    "sourceDownloadFailed": "Could not download this document. Try again."
+    "sourceDownloadFailed": "Could not download this document. Try again.",
+    "stop": {
+      "tokens": "Stopped: token limit reached",
+      "cost": "Stopped: cost limit reached",
+      "quota": "Stopped: spending quota reached",
+      "guard": "Blocked by a guardrail",
+      "cancelled": "Stopped: cancelled",
+      "process_ended": "Interrupted: the process ended"
+    },
+    "waiting": {
+      "approval": "Waiting for approval",
+      "question": "Waiting for an answer",
+      "connection": "Waiting for a connection"
+    }
   }
 }

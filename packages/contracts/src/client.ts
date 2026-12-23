@@ -97,6 +97,36 @@ export function create(options: Options = {}) {
     return schema.parse(await response.json())
   }
 
+  /** One event stream. True when it ended by itself, false when `accept` refused an event and it was dropped. */
+  async function readEvents(runID: string, after: number, accept: (data: unknown) => boolean, signal?: AbortSignal) {
+    const response = await send(Api.routes.run.events, {
+      params: { runID },
+      query: { after: String(after) },
+      signal,
+    })
+    if (!response.body) throw new Error(response.status, "The server sent no stream")
+    const push = Sse.parser()
+    const decoder = new TextDecoder()
+    const reader = response.body.getReader()
+    try {
+      while (true) {
+        const chunk = await reader.read()
+        const text = chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true })
+        if (text && !push(text).every((data) => accept(JSON.parse(data)))) {
+          void reader.cancel().catch(() => undefined)
+          return false
+        }
+        if (chunk.done) return true
+      }
+    } catch (error) {
+      // The source may reject or never settle cancellation; neither should delay the original error.
+      void reader.cancel().catch(() => undefined)
+      throw error
+    } finally {
+      reader.releaseLock()
+    }
+  }
+
   return {
     health: async () => read(await send(Api.routes.health.get), Api.routes.health.get.response),
 
@@ -303,10 +333,7 @@ export function create(options: Options = {}) {
           Api.routes.agent.openChange.response,
         ),
       change: async (agentID: string, changeID: string) =>
-        read(
-          await send(Api.routes.agent.change, { params: { agentID, changeID } }),
-          Api.routes.agent.change.response,
-        ),
+        read(await send(Api.routes.agent.change, { params: { agentID, changeID } }), Api.routes.agent.change.response),
       updateChange: async (
         agentID: string,
         changeID: string,
@@ -671,10 +698,7 @@ export function create(options: Options = {}) {
           Api.routes.registry.deprecate.response,
         ),
       checks: async (itemID: string) =>
-        read(
-          await send(Api.routes.registry.checks, { params: { itemID } }),
-          Api.routes.registry.checks.response,
-        ),
+        read(await send(Api.routes.registry.checks, { params: { itemID } }), Api.routes.registry.checks.response),
       promote: async (itemID: string, label: string, input: z.input<typeof Api.routes.registry.promote.body>) =>
         read(
           await send(Api.routes.registry.promote, { params: { itemID, label }, body: input }),
@@ -872,38 +896,33 @@ export function create(options: Options = {}) {
 
       /**
        * Calls `onEvent` for every event after `after` (0 = from the start), then for live ones, until the run
-       * finishes. Aborting `signal` only stops listening: the run keeps going on the server.
+       * finishes. Stored events arrive once each and in `seq` order with none missing: a repeat is skipped, and a gap
+       * opens the stream again from the last event delivered. Aborting `signal` only stops listening: the run keeps
+       * going on the server.
        */
       async events(
         runID: string,
         handlers: { after?: number; onEvent: (event: Event.Streamed) => void; signal?: AbortSignal },
       ) {
-        const response = await send(Api.routes.run.events, {
-          params: { runID },
-          query: { after: String(handlers.after ?? 0) },
-          signal: handlers.signal,
-        })
-        if (!response.body) throw new Error(response.status, "The server sent no stream")
-        const push = Sse.parser()
-        const decoder = new TextDecoder()
-        const reader = response.body.getReader()
-        try {
-          while (true) {
-            const chunk = await reader.read()
-            const text = chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true })
-            if (text) {
-              push(text)
-                .map((data) => Event.Streamed.safeParse(JSON.parse(data)))
-                .forEach((parsed) => parsed.success && handlers.onEvent(parsed.data))
-            }
-            if (chunk.done) return
+        let last = handlers.after ?? 0
+        /** The `last` a gap was already refetched from, so a server that cannot fill it does not loop. */
+        let refetched: number | undefined
+        /** False for a stored event that would skip one. */
+        const accept = (data: unknown) => {
+          const seq = (data as { seq?: unknown } | null)?.seq
+          // Order goes by `seq` alone, so an event type newer than this client is not taken for a gap.
+          if (typeof seq === "number") {
+            if (seq <= last) return true
+            if (seq > last + 1) return false
+            last = seq
           }
-        } catch (error) {
-          // The source may reject or never settle cancellation; neither should delay the original error.
-          void reader.cancel().catch(() => undefined)
-          throw error
-        } finally {
-          reader.releaseLock()
+          const parsed = Event.Streamed.safeParse(data)
+          if (parsed.success) handlers.onEvent(parsed.data)
+          return true
+        }
+        while (!(await readEvents(runID, last, accept, handlers.signal))) {
+          if (refetched === last) throw new globalThis.Error(`Run ${runID}: event ${last + 1} is missing`)
+          refetched = last
         }
       },
     },

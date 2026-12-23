@@ -62,6 +62,8 @@ export type TraceItem =
       isError?: boolean;
       /** What the permission gate recorded on the result. */
       approval?: Event.Of<"tool.finished">["approval"];
+      /** Why the call never ran, when it did not. */
+      notRun?: Event.NotRun;
       durationMs?: number;
       /** The run ended before a result arrived. */
       interrupted?: true;
@@ -146,6 +148,8 @@ export interface RunView {
   /** The model's text for the step in progress, from live deltas; replaced by `step.finished`. */
   typing: { step: number; text: string } | null;
   status: Run.Status | "running";
+  /** The recorded reason the run ended. */
+  stopReason?: Run.StopReason;
   error: string | null;
   steps: number;
   toolCalls: number;
@@ -184,6 +188,7 @@ export function updateRunInfo(run: RunView, info: Run.Info): RunView {
   return {
     ...run,
     status: info.status,
+    ...(info.stopReason ? { stopReason: info.stopReason } : {}),
     answer: info.answer,
     presentation: info.status === "completed" ? info.presentation : undefined,
     steps: info.steps,
@@ -269,6 +274,7 @@ export function toolFacts(item: ToolItem) {
     output: item.output,
     isError: item.isError,
     approval: item.approval,
+    notRun: item.notRun,
     declined: item.permission?.state === "reject",
     notConnected:
       item.connection?.state === "rejected" ||
@@ -410,8 +416,12 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
     case "step.finished":
       return {
         ...next,
-        // An answer stays on screen until run.finished carries it.
-        typing: event.finishReason === "tool_calls" ? null : next.typing,
+        // The step's recorded text replaces its live deltas, which a reconnect may have left incomplete. An answer
+        // stays on screen until run.finished carries it.
+        typing:
+          event.finishReason !== "tool_calls" && event.text
+            ? { step: event.step, text: event.text }
+            : null,
         steps: event.step,
         // Text beside tool calls is the model's plan. Text without them is the answer, which run.finished carries.
         trace:
@@ -553,7 +563,12 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
         ),
       };
     case "tool.finished": {
-      const trace = patchTool(next.trace, sameCall(event), () => ({
+      const trace = patchTool(next.trace, sameCall(event), (item) => ({
+        ...(event.notRun ? { notRun: event.notRun } : {}),
+        // Cancelling answered the ask with a `reject` nobody gave, so it is not shown as a decision.
+        ...(event.notRun === "cancelled" && item.permission?.state === "reject"
+          ? { permission: null }
+          : {}),
         output: event.output,
         isError: event.isError,
         durationMs: event.durationMs,
@@ -747,6 +762,7 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
         }),
         typing: null,
         status: event.status,
+        ...(event.stopReason ? { stopReason: event.stopReason } : {}),
         // The failure message is already in `error`; do not show it again as the answer.
         answer:
           event.status === "failed" && next.error !== null
@@ -771,7 +787,8 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
 
 function applyLive(run: RunView, event: Event.Ephemeral): RunView {
   // A late delta must not bring text back after the final content replaced it.
-  if (run.status !== "running") return run;
+  // Nor for a step whose recorded text already replaced its deltas.
+  if (run.status !== "running" || event.step <= run.steps) return run;
   return {
     ...run,
     typing: {

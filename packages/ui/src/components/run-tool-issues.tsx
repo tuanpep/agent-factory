@@ -18,9 +18,11 @@ export type ToolFacts = {
   declined?: boolean;
   /** The connect ask ended without a connection. */
   notConnected?: boolean;
+  /** `tool.finished.notRun`: why the call never ran. */
+  notRun?: string;
 };
 
-// The engine records a call it never ran as a successful result; only its text says otherwise.
+// Events stored before `notRun` record a call that never ran as a successful result; only its text says otherwise.
 const NOT_RUN = [
   "Cancelled: the run was cancelled before this call ran.",
   "Not run: the previous run ended before this call was answered.",
@@ -29,6 +31,8 @@ const NOT_RUN = [
 /** Null when the events do not say the call went wrong. `ended` marks a run that will report nothing more. */
 export function toolIssue(call: ToolFacts, ended: boolean): ToolIssue | null {
   if (call.approval === "denied") return "blocked";
+  // Outranks a `reject`: cancelling a run answers its pending ask, and nobody declined anything.
+  if (call.notRun === "cancelled" || call.notRun === "stopped") return "notRun";
   if (call.declined || call.approval === "rejected") return "declined";
   if (call.notConnected) return "notConnected";
   if (call.output === undefined) return ended ? "noResult" : null;

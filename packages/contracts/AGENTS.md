@@ -16,8 +16,8 @@ parsing and framing.
 
 | Module           | Owns                                                                                                                                                                                            |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `event.ts`       | `Event.Info`, the union of everything a run reports. `Event.Input` is it without `runID`, `seq`, `time`.                                                                                        |
-| `run.ts`         | `Run.Info`, `Run.Status`, `Run.CreateInput`.                                                                                                                                                    |
+| `event.ts`       | `Event.Info`, the union of everything a run reports. `Event.Input` is it without `runID`, `seq`, `time`. `applyWaiting` and `phase` fold the lifecycle.                                                                                        |
+| `run.ts`         | `Run.Info`, `Run.Status`, `Run.StopReason`, `Run.CreateInput`.                                                                                                                                                    |
 | `artifact.ts`    | `Artifact.Info`: metadata returned for a ready run artifact.                                                                                                                                    |
 | `session.ts`     | `Session.Info`, `Session.CreateInput`, `UpdateInput`, `ListQuery`, `Page`.                                                                                                                      |
 | `search.ts`      | `Search.Query`, `Search.Result`: matching conversations, agents and files for the sidebar search.                                                                                               |
@@ -35,7 +35,7 @@ parsing and framing.
 | `error.ts`       | `ErrorBody`: the body of every non-2xx response.                                                                                                                                                |
 | `token-usage.ts` | `TokenUsage.Info`, `empty`, `add`.                                                                                                                                                              |
 | `api.ts`         | `Api.routes` (method, path, body, response, stream), `Api.path`, `Api.STREAM_EVENT`.                                                                                                            |
-| `client.ts`      | `Client.create`: typed fetch client. `run.events` replays then follows; aborting only stops listening.                                                                                          |
+| `client.ts`      | `Client.create`: typed fetch client. `run.events` replays then follows, delivering each `seq` once with no gaps; aborting only stops listening.                                                                                          |
 | `sse.ts`         | `Sse.encode`, `Sse.heartbeat`, `Sse.parser`.                                                                                                                                                    |
 | `id.ts`          | `Id.create(kind)` makes every stored ID; `Id.prefixes` lists the kinds. Schemas accept nothing else.                                                                                            |
 | `json-schema.ts` | `JsonSchema.Info`: any JSON Schema object.                                                                                                                                                      |
