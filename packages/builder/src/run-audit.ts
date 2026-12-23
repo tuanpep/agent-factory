@@ -187,18 +187,15 @@ async function node(sources: Sources, run: Run.Info, actor: Auth.Actor): Promise
 
 /** The failed call an event stands for. A rejected key or request, or a rate limit, is not billed. */
 function attemptOf(event: Event.Info): RunAudit.Attempt[] {
+  if (event.type !== "model.retried" && event.type !== "model.switched" && event.type !== "model.failed") return []
+  if (event.type === "model.failed" && event.unsent) return []
   const failed =
-    event.type === "model.retried"
-      ? { model: event.model, provider: event.provider }
-      : event.type === "model.switched"
-        ? { model: event.from, provider: event.fromProvider }
-        : event.type === "model.failed" && !event.unsent
-          ? { model: event.model, provider: event.provider }
-          : undefined
-  if (!failed || !("reason" in event)) return []
+    event.type === "model.switched"
+      ? { model: event.from, provider: event.fromProvider }
+      : { model: event.model, provider: event.provider }
   return [
     {
-      step: (event as Event.Of<"model.failed">).step,
+      step: event.step,
       time: event.time,
       ...(failed.model === undefined ? {} : { model: failed.model }),
       ...(failed.provider === undefined ? {} : { provider: failed.provider }),
