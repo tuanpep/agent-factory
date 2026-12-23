@@ -153,7 +153,9 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 - Raise `Loop.CHECKPOINT_FORMAT` when an older process could not continue a new checkpoint correctly.
 - The loop checkpoints after the model's reply, after each tool result and after each step, and with every wait. On
   resume it publishes `run.resumed` and a `tool.finished` for each call that had no result yet: from its write record
-  when it was sent, by continuing it when it has stored waits, else `INTERRUPTED`. A process that finds it no longer holds a run throws `Loop.Superseded` and records nothing more.
+  when it was sent, by continuing it when it has stored waits, else `INTERRUPTED`. A result that reaches the run this
+  way (a child's answer, a service's reconciled answer, a stored tool error) passes `tool.output` guards and projectors
+  like any other; only the loop's own fixed messages do not. A process that finds it no longer holds a run throws `Loop.Superseded` and records nothing more.
 - Sessions: `createSession`, then `start({ task, sessionID })` continues from the previous run's messages. One run
   per session at a time. The first task sets the title to its first 80 characters; with `titles: true` (the host turns it
   on for the real model only) one extra model call then replaces it, through `renameSession`, a compare-and-swap on the

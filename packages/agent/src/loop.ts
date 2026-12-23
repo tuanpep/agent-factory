@@ -765,6 +765,11 @@ async function resume(
     const ended = options.handoff?.(callID)
     if (ended !== undefined) handoff = ended
   }
+  // A trip on what a call returned ends the run here as it would have without the restart.
+  const record = async (running: Running) => {
+    const trip = await finish(options, state, running)
+    blocked ??= trip
+  }
   const resumeOne = async (call: Model.ToolCall) => {
     const prior = priorOf(call)
     if (blocked !== undefined) return void (await finish(options, state, resumedStopped(options, call, blocked)))
@@ -772,7 +777,7 @@ async function resume(
       return void (await finish(options, state, askUserRunning(options, call, bindingFor(state, prior))))
     const continued = await options.resumeCall?.(call, checkpoint.steps)
     if (continued) {
-      await finish(options, state, resumedRunning(options, call, continued))
+      await record(resumedRunning(options, call, continued))
       return mark(call.id)
     }
     const records = (await options.writes?.list())?.filter(
@@ -783,7 +788,7 @@ async function resume(
       (records?.length ? undefined : await adoptStarted(options, state, checkpoint.steps, call))
     // Sent once already: whatever a person would now answer, it is not sent again.
     if (sent) {
-      await finish(options, state, await resumedSent(options, call, sent))
+      await record(await resumedSent(options, call, sent))
       return mark(call.id)
     }
     if (isStarted(state, checkpoint.steps, call.id)) {
@@ -2458,14 +2463,20 @@ function askUserRunning(options: Options, call: Model.ToolCall, binding: Wait.Bi
   }
 }
 
-/** Finishes an unanswered call resumed from stored state, such as a child run continued from its checkpoint. */
+/**
+ * Finishes an unanswered call resumed from stored state, such as a child run continued from its checkpoint. What it
+ * returned has not reached this run yet, so it passes the same checks as the result of a call just made.
+ */
 function resumedRunning(options: Options, call: Model.ToolCall, outcome: Tool.Outcome): Running {
+  const tool = options.tools.lookup(call.name)
   return {
     call,
     started: performance.now(),
     outcome: Promise.resolve(outcome),
     parallel: false,
-    audit: lookedUpAudit(options, call, true),
+    effect: tool ? Tool.effectOf(tool) : "unsafe",
+    guardOutput: true,
+    audit: { ...lookedUpAudit(options, call, true), approval: "allowed" },
   }
 }
 
@@ -2729,13 +2740,18 @@ async function resumedSent(options: Options, call: Model.ToolCall, found: Run.Wr
   const write =
     found.state === "dispatched" ? ((await options.writes!.move(found.id, ["dispatched"], "unknown")) ?? found) : found
   const result = writeResult(write)
+  // A service's answer or a tool's own error is outside content; the other results are fixed words of ours.
+  const outside =
+    write.reconciliation?.outcome === "applied" ||
+    (!write.reconciliation && write.state === "failed" && write.detail !== undefined)
   return {
     call,
     started: performance.now(),
     outcome: Promise.resolve(result),
     parallel: false,
     // What a service told us is outside content, like the answer that was lost.
-    ...(write.reconciliation ? { effect: "unsafe" as const } : {}),
+    ...(write.reconciliation || outside ? { effect: "unsafe" as const } : {}),
+    ...(outside ? { guardOutput: true } : {}),
     audit: { ...lookedUpAudit(options, call, true), approval: "allowed" },
     write: { id: write.id, sent: false, known: true },
   }
