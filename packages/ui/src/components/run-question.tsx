@@ -5,6 +5,7 @@ import { IconMessageCircle } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useState, type ReactNode, type Ref } from "react";
 
+import { RunSettledNotice, useSettled, type RunSettled } from "./run-settled";
 import { useAnswerFocus } from "./use-answer-focus";
 
 /** A question the agent asked. Without `onAnswer` it cannot be answered here. */
@@ -13,17 +14,22 @@ export function RunQuestion({
   question,
   choices,
   onAnswer,
+  load,
 }: {
   agentName: string;
   question: string;
   choices?: readonly string[];
+  /** Resolves with the stored decision when the answer found the question closed. */
   onAnswer?: (answer: string) => Promise<unknown>;
+  /** Reads the stored decision, should the question have been closed already. */
+  load?: () => Promise<RunSettled | undefined>;
 }) {
   const t = useTranslations("RunOutcome.question");
   const [answer, setAnswer] = useState("");
   const [sending, setSending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { ref, answered } = useAnswerFocus();
+  const [settled, accept] = useSettled(load);
 
   async function submit(value: string) {
     const trimmed = value.trim();
@@ -31,7 +37,7 @@ export function RunQuestion({
     answered();
     setSending(trimmed);
     setError(null);
-    await onAnswer(trimmed).catch((cause: unknown) => {
+    await onAnswer(trimmed).then(accept, (cause: unknown) => {
       setError(cause instanceof Error ? cause.message : String(cause));
       setSending(null);
     });
@@ -39,7 +45,7 @@ export function RunQuestion({
 
   return (
     <QuestionFrame agentName={agentName} question={question} prompt={ref}>
-      {onAnswer && choices && choices.length > 0 && (
+      {!settled && onAnswer && choices && choices.length > 0 && (
         <Group gap="sm">
           {choices.map((choice) => (
             <Button
@@ -55,7 +61,8 @@ export function RunQuestion({
           ))}
         </Group>
       )}
-      {onAnswer && (
+      {settled && <RunSettledNotice settled={settled} />}
+      {!settled && onAnswer && (
         <Group gap="sm" align="end">
           <TextInput
             size="xs"

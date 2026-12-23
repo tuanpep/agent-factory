@@ -16,6 +16,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
 import { prettyJson } from "./run-call";
+import { RunSettledNotice, useSettled, type RunSettled } from "./run-settled";
 import { useAnswerFocus } from "./use-answer-focus";
 
 export type RunApprovalReply = "once" | "always" | "reject";
@@ -31,6 +32,7 @@ export function RunApproval({
   arguments: args,
   edited = false,
   onReply,
+  load,
 }: {
   tool: string;
   agentName: string;
@@ -38,6 +40,9 @@ export function RunApproval({
   arguments: string;
   /** The person changed the call, so it is asked about again. */
   edited?: boolean;
+  /** Reads the stored decision, should the request have been closed already. */
+  load?: () => Promise<RunSettled | undefined>;
+  /** Resolves with the stored decision when the reply found the request closed. */
   onReply?: (
     reply: RunApprovalReply,
     message?: string,
@@ -55,6 +60,7 @@ export function RunApproval({
   const hasWildcard = resources.some((resource) => /[?*]/.test(resource));
   const changed = editedArguments.trim() !== args.trim();
   const { ref: prompt, answered } = useAnswerFocus();
+  const [settled, accept] = useSettled(load);
 
   // Editing replaced the prompt that held focus. Never take focus from anything else.
   useEffect(() => {
@@ -92,7 +98,7 @@ export function RunApproval({
         ? true
         : undefined,
       edit,
-    ).catch((cause: unknown) => {
+    ).then(accept, (cause: unknown) => {
       setError(cause instanceof Error ? cause.message : String(cause));
       setSending(null);
     });
@@ -125,7 +131,7 @@ export function RunApproval({
             <Text size="xs" fw={500}>
               {t("arguments")}
             </Text>
-            {onReply && (
+            {onReply && !settled && (
               <Button
                 size="compact-xs"
                 variant="subtle"
@@ -169,7 +175,8 @@ export function RunApproval({
           )}
           {changed && <Text size="xs">{t("approval.editNote")}</Text>}
         </Stack>
-        {onReply && (
+        {settled && <RunSettledNotice settled={settled} />}
+        {onReply && !settled && (
           <>
             <Group gap="sm">
               <Button

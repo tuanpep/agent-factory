@@ -152,6 +152,7 @@ function PendingAsks({
                 ((...[value, message, remember, edit]) =>
                   actions.reply(request.id, value, message, remember, edit))
               }
+              load={() => client.wait.settled(request.id)}
             />
           );
         }
@@ -167,12 +168,17 @@ function PendingAsks({
                 actions &&
                 ((answer) => actions.answer(view.runID, request.id, answer))
               }
+              load={() => client.wait.settled(request.id)}
             />
           );
         }
         if (item.connection?.state === "pending")
           return (
-            <RunConnection key={key} toolbox={item.connection.request.toolbox}>
+            <RunConnection
+              key={key}
+              toolbox={item.connection.request.toolbox}
+              load={loadOf(item.connection.request.id)}
+            >
               {actions?.connect(item.connection.request)}
             </RunConnection>
           );
@@ -191,6 +197,10 @@ function PendingAsks({
       )}
     </>
   );
+}
+
+function loadOf(requestID: string) {
+  return () => client.wait.settled(requestID);
 }
 
 /** A delegated run asks on its own events, so they are followed while it works. */

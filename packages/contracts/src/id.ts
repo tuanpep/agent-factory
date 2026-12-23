@@ -15,6 +15,7 @@ export const prefixes = {
   file: "fil",
   run: "run",
   effect: "eff",
+  wait: "wat",
   session: "session",
   permission: "per",
   input: "inp",

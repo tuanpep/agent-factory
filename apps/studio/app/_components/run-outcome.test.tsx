@@ -20,10 +20,11 @@ const mocks = vi.hoisted(() => ({
   download: vi.fn(),
   writes: vi.fn(),
   review: vi.fn(),
+  settled: vi.fn(async (): Promise<unknown> => undefined),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
-  client: { run: mocks },
+  client: { run: mocks, wait: { settled: mocks.settled } },
 }));
 
 type Handlers = { after: number; onEvent: (event: Event.Streamed) => void };
@@ -250,4 +251,48 @@ it("offers the review of a write that got no answer", async () => {
     }),
   );
   expect(mocks.writes).toHaveBeenCalledWith(info.id);
+});
+
+describe("a request that is already closed", () => {
+  const { running, events } = recorded("deniedTicket");
+  const asked = events.slice(
+    0,
+    events.findIndex((event) => event.type === "permission.asked") + 1,
+  ) as Event.Info[];
+  const closed = { status: "resolved", decision: { action: "once" } };
+
+  const outcome = (reply: () => Promise<unknown>) =>
+    render(
+      <RunOutcome
+        run={running}
+        events={asked}
+        reconnecting={false}
+        actions={{ reply, answer: async () => {}, connect: () => null }}
+      />,
+    );
+
+  beforeEach(() => {
+    mocks.artifacts.mockResolvedValue([]);
+  });
+
+  it("shows the saved decision instead of controls", async () => {
+    mocks.settled.mockResolvedValueOnce(closed);
+    outcome(async () => {});
+
+    expect(await screen.findByText(/already closed/)).toHaveTextContent(
+      "Allowed once.",
+    );
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+  });
+
+  it("replaces stale controls with the decision a refused reply finds", async () => {
+    outcome(async () => closed);
+
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+
+    expect(await screen.findByText(/already closed/)).toHaveTextContent(
+      "Allowed once.",
+    );
+    expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
+  });
 });

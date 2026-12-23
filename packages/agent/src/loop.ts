@@ -25,6 +25,8 @@ import { Screen } from "./screen"
 import { Store } from "./store"
 import { Tool } from "./tool"
 import { TaskTool } from "./tool/task"
+import { Wait } from "./wait"
+import type { Wait as WaitContract } from "@xone/contracts/wait"
 
 /** The run's write records, bound to its owner and scope. See `Store.requestWrite` and the rest. */
 export interface Writes {
@@ -63,6 +65,15 @@ export interface Options {
    * call; `ruleset` is today's rules, which may only tighten the run's. `approvedBy` is who allowed the call.
    */
   authority?: (approvedBy?: string) => Promise<{ refusal?: string; ruleset?: PermissionContract.Ruleset }>
+  /** The run's stored waits, read on resume to continue them. */
+  storedWaits?: () => Promise<readonly WaitContract.Info[]>
+  /** Cancels a wait that a continued call no longer needs. */
+  closeWait?: (waitID: string) => Promise<unknown>
+  /** Waits for the review or outside reply a tool declares. Without it, such a call is not sent. */
+  hold?: (
+    input: Pick<Wait.HoldInput, "callID" | "tool" | "kind" | "role" | "prompt" | "arguments" | "actions" | "schema">,
+    binding: Wait.Binding,
+  ) => Promise<WaitContract.Info>
   /** Connect asks pause a tool call like a permission ask. Without it, tools cannot ask for connections. */
   connection?: Connection.Gate
   /**
@@ -164,6 +175,8 @@ export interface Checkpoint {
   toolErrors: number
   usage: TokenUsage.Info
   visual?: Visual
+  /** Calls asked about with arguments that hold hidden values, which cannot be rebuilt after a restart. */
+  hidden?: string[]
   /** Unsafe calls whose side effect may already have happened without a recorded result. */
   started?: StartedCall[]
   /** True once the run has taken in untrusted content; memory writes after that wait for review and resumed runs stay tainted. */
@@ -196,6 +209,8 @@ type Pending = {
   /** The `tool.input` verdict, taken once so what is recorded is what runs. */
   input?: Guard.Outcome
   submission?: Submission
+  /** Stored waits of this call from before a restart. */
+  prior?: readonly WaitContract.Info[]
 }
 
 /** A run fails after this many invalid structured results. */
@@ -216,16 +231,8 @@ export const CANCELLED = "Cancelled: the run was cancelled before this call ran.
 export const NOT_RUN = "Not run: the previous run ended before this call was answered."
 const UNKNOWN_ADVICE =
   "It may have happened. Do not call it again; tell the user that a person needs to check it in the service."
-/**
- * This process no longer holds the run, so it may send nothing and add nothing to it. Thrown out of `execute`; the
- * outcome the caller then tries to record is refused by the store.
- */
-export class Superseded extends Error {
-  override name = "SupersededError"
-  constructor() {
-    super("Not sent: another process took over this run.")
-  }
-}
+/** Thrown out of `execute` once another process holds the run. */
+export const Superseded = Wait.Superseded
 const REPEATABLE_ADVICE = "It may have happened. Sending it again has the same effect."
 const HIDDEN_ARGUMENTS =
   "Not sent again: the stored arguments hold hidden values (***), so the original request cannot be rebuilt."
@@ -414,6 +421,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       submissionNudged,
       outputFilesNudged,
       outputFiles,
+      hidden: _hidden,
       ...record
     } = state
     void result
@@ -640,10 +648,19 @@ async function resume(
   checkpoint: Checkpoint,
 ): Promise<{ state: State; handoff?: Handoff; blocked?: string }> {
   const calls = unanswered(checkpoint.messages)
+  const waits = (await options.storedWaits?.())?.filter((wait) => wait.step === checkpoint.steps) ?? []
+  const priorOf = (call: Model.ToolCall) => waits.filter((wait) => wait.callID === call.id)
+  // Someone was still asked, or said no, so nothing of these calls was sent.
+  const untouched = calls
+    .filter((call) => !isStarted(checkpoint, checkpoint.steps, call.id))
+    .filter((call) => priorOf(call).some((wait) => wait.status !== "resolved" && wait.status !== "cancelled"))
+    .map((call) => call.id)
   await options.publish({
     type: "run.resumed",
     fromStep: checkpoint.steps,
     interruptedCalls: calls.map((call) => call.id),
+    ...(calls.some((call) => priorOf(call).some((wait) => wait.status === "pending")) ? { waiting: true } : {}),
+    ...(untouched.length ? { untouched } : {}),
   })
   const cloned = structuredClone(checkpoint)
   const state: State = {
@@ -656,20 +673,15 @@ async function resume(
     const ended = options.handoff?.(callID)
     if (ended !== undefined) handoff = ended
   }
-  for (const call of calls) {
-    if (blocked !== undefined) {
-      await finish(options, state, resumedStopped(options, call, blocked))
-      continue
-    }
-    if (call.name === ASK_USER) {
-      await finish(options, state, askUserRunning(options, checkpoint.steps, call))
-      continue
-    }
+  const resumeOne = async (call: Model.ToolCall) => {
+    const prior = priorOf(call)
+    if (blocked !== undefined) return void (await finish(options, state, resumedStopped(options, call, blocked)))
+    if (call.name === ASK_USER)
+      return void (await finish(options, state, askUserRunning(options, call, bindingFor(state, prior))))
     const continued = await options.resumeCall?.(call, checkpoint.steps)
     if (continued) {
       await finish(options, state, resumedRunning(options, call, continued))
-      mark(call.id)
-      continue
+      return mark(call.id)
     }
     const records = (await options.writes?.list())?.filter(
       (write) => write.step === checkpoint.steps && write.callID === call.id,
@@ -680,15 +692,25 @@ async function resume(
     // Sent once already: whatever a person would now answer, it is not sent again.
     if (sent) {
       await finish(options, state, await resumedSent(options, call, sent))
-      mark(call.id)
-      continue
+      return mark(call.id)
     }
     if (isStarted(state, checkpoint.steps, call.id)) {
-      const retried = await retryUnsafe(options, state, checkpoint.steps, call, records?.at(-1))
+      // An answer given before the restart covered the attempt that may have been made, so only an open ask is kept.
+      const open = prior.filter((wait) => wait.status === "pending")
+      const retried = await retryUnsafe(options, state, checkpoint.steps, call, records?.at(-1), open)
       if (retried.retried) {
         mark(call.id)
         if (retried.blocked !== undefined) blocked = retried.blocked
-        continue
+        return
+      }
+    }
+    // Nothing was sent and someone was asked: continue the call from the stored waits.
+    else if (prior.length) {
+      const continued = await continueCall(options, state, call, prior, records?.at(-1))
+      if (continued.retried) {
+        mark(call.id)
+        if (continued.blocked !== undefined) blocked = continued.blocked
+        return
       }
     }
     const unsent = records?.at(-1)
@@ -710,6 +732,12 @@ async function resume(
     state.messages.push({ role: "tool", callID: call.id, content: INTERRUPTED })
     clearStarted(state, checkpoint.steps, call.id)
   }
+  for (const call of calls) {
+    await resumeOne(call)
+    // What is still open now asks for something the continued call does not need.
+    for (const wait of priorOf(call)) if (wait.status === "pending") await options.closeWait?.(wait.id)
+  }
+
   return {
     state,
     ...(handoff === undefined ? {} : { handoff }),
@@ -730,6 +758,8 @@ async function retryUnsafe(
   call: Model.ToolCall,
   /** Its record, which shows it was never sent. Absent for calls that are not recorded, such as `task`. */
   record?: Run.Write,
+  /** Asks of this call still open from before the restart. */
+  prior?: readonly WaitContract.Info[],
 ): Promise<{ retried: boolean; blocked?: string }> {
   const started = state.started?.find((entry) => entry.step === step && entry.callID === call.id)
   const stored = started?.arguments === undefined ? call : { ...call, arguments: started.arguments }
@@ -755,7 +785,12 @@ async function retryUnsafe(
   const approved = await recheck(
     options,
     state,
-    await admit(options, state, { call: stored, recorded: stored, input }, options.permission.reconfirm(call.name)),
+    await admit(
+      options,
+      state,
+      { call: stored, recorded: stored, input, ...(prior ? { prior } : {}) },
+      options.permission.reconfirm(call.name),
+    ),
   )
   // Cancelled while asking. The first attempt may have happened, so this is not reported as never run.
   const cancelled = approved.effect === undefined && options.signal?.aborted
@@ -770,6 +805,40 @@ async function retryUnsafe(
   }
   const blocked = (await finish(options, state, running)) ?? approved.blocked
   return blocked === undefined ? { retried: true } : { retried: true, blocked }
+}
+
+/**
+ * Continues a call that was waiting when the process ended, from what was stored of it: the same parse, guards,
+ * permission and connection checks, each answered by its stored wait where there is one. `tool.called` is already
+ * recorded. Not retried when the call can no longer be prepared.
+ */
+async function continueCall(
+  options: Options,
+  state: State,
+  call: Model.ToolCall,
+  prior: readonly WaitContract.Info[],
+  record: Run.Write | undefined,
+): Promise<{ retried: boolean; blocked?: string }> {
+  if (state.hidden?.includes(call.id)) {
+    if (record) await options.writes!.move(record.id, ["requested", "authorized"], "not_sent")
+    await finish(options, state, {
+      call,
+      started: performance.now(),
+      outcome: Promise.resolve(Tool.failure(HIDDEN_ARGUMENTS)),
+      parallel: false,
+      audit: lookedUpAudit(options, call, true),
+      notRun: "invalid",
+    })
+    return { retried: true }
+  }
+  if ("error" in options.tools.prepare(call.name, call.arguments, prepareContext(options, state, call)))
+    return { retried: false }
+  const input = await screenToolInput(options, call, call.arguments)
+  await announceFindings(options, input.findings, call.id)
+  const approved = await admit(options, state, { call, recorded: call, input, prior }, options.permission)
+  const { trip } = await runAlone(options, state, approved)
+  const blocked = trip ?? approved.blocked
+  return { retried: true, ...(blocked === undefined ? {} : { blocked }) }
 }
 
 /** Records that an `unsafe` call is about to be sent, so a crash from here on asks before sending it again. */
@@ -932,7 +1001,7 @@ function prepareContext(options: Options, state: State, call: Model.ToolCall): T
   return { runID: options.runID, index: `${state.steps}-${position + 1}`, filenameTemplate }
 }
 
-function isStarted(state: State, step: number, callID: string): boolean {
+function isStarted(state: Checkpoint, step: number, callID: string): boolean {
   return (state.started ?? []).some((entry) => entry.step === step && entry.callID === callID)
 }
 
@@ -1456,7 +1525,7 @@ async function answerCalls(
   }
 
   for (const entry of calls) {
-    const { call, recorded } = entry
+    const { recorded } = entry
     if (blocked !== undefined) {
       await finish(options, state, await stoppedRunning(options, state.steps, recorded, blocked))
       continue
@@ -1474,10 +1543,7 @@ async function answerCalls(
     }
     // Anything that may change things starts only once the read-only calls before it have finished.
     await flush()
-    if (approved.effect === "unsafe" && approved.blocked === undefined && !options.signal?.aborted)
-      await markStarted(options, state, state.steps, call.id, approved.edited, approved.hidden)
-    const running = start(await recheck(options, state, approved), options.signal)
-    const trip = await finish(options, state, running)
+    const { running, trip } = await runAlone(options, state, approved)
     if (trip !== undefined && blocked === undefined) blocked = trip
     record(running)
   }
@@ -1486,6 +1552,14 @@ async function answerCalls(
     ...(handoff === undefined ? {} : { handoff }),
     ...(blocked === undefined ? {} : { blocked }),
   }
+}
+
+/** Sends one admitted call by itself and records its result. */
+async function runAlone(options: Options, state: State, approved: Approved) {
+  if (approved.effect === "unsafe" && approved.blocked === undefined && !options.signal?.aborted)
+    await markStarted(options, state, state.steps, approved.call.id, approved.edited, approved.hidden)
+  const running = start(await recheck(options, state, approved), options.signal)
+  return { running, trip: await finish(options, state, running) }
 }
 
 type Approval = "allowed" | "denied" | "rejected" | "none"
@@ -1634,9 +1708,10 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
     const guarded = guardInput()
     if (typeof guarded !== "string") return guarded
     const effective = guarded === call.arguments ? call : { ...call, arguments: guarded }
+    const binding = bindingFor(state, entry.prior)
     return {
       call: effective,
-      run: () => askUserOutcome(options, effective),
+      run: () => askUserOutcome(options, effective, binding),
       parallel: false,
       audit: { resources: [], approval: "none" },
     }
@@ -1709,7 +1784,10 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
       ...(connections.length ? { connections: connections.map(reference) } : {}),
       attempt,
       ...(authority?.ruleset ? { current: authority.ruleset } : {}),
+      wait: bindingFor(state, entry.prior),
     }
+    // Stored with the wait's checkpoint: these arguments could not be rebuilt after a restart.
+    if (shown.arguments !== target.arguments) state.hidden = [...new Set([...(state.hidden ?? []), call.id])]
     let judged: Judged | undefined
     let person: { repliedBy?: string } | undefined
     const asked = target
@@ -1833,8 +1911,15 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
     }
     // Asked after the approval and before the write is marked as sent: waiting for a person is not a call in flight,
     // and the tool's time limit does not cover it. `recheck` then confirms the call is still allowed.
-    const gaveUp = await connectMissing(options, call, edited, asking.shown!.arguments)
+    const connectionBinding = bindingFor(
+      state,
+      // A connection that was saved is looked at again, not taken from an old wait.
+      entry.prior?.filter((wait) => wait.status !== "resolved"),
+    )
+    const gaveUp = await connectMissing(options, call, edited, asking.shown!.arguments, connectionBinding)
     if (gaveUp) return refused(gaveUp.notRun, gaveUp.outcome, audit)
+    const held = await holdFor(options, call, edited, asking.shown!.arguments, bindingFor(state, entry.prior))
+    if (held && "gaveUp" in held) return refused(held.gaveUp.notRun, held.gaveUp.outcome, audit)
     const write = pending
     const execute = () =>
       options.tools.execute(edited, {
@@ -1846,6 +1931,7 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
         ...(options.userID === undefined ? {} : { userID: options.userID }),
         ...(options.memory === undefined ? {} : { memory: options.memory }),
         ...(state.tainted ? { tainted: true } : {}),
+        ...(held ? { reply: held.reply } : {}),
         ...(options.knowledgeBases === undefined ? {} : { knowledgeBases: options.knowledgeBases }),
         publish: (event) => options.publish(event),
         signal: options.signal,
@@ -1859,6 +1945,7 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
                     tool: edited.tool.name,
                     arguments: asking.shown!.arguments,
                     ...need,
+                    wait: connectionBinding,
                   },
                   signal ?? options.signal,
                 )
@@ -1906,7 +1993,13 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
  * Waits for the run's user to connect each account the call needs and they can add. Returns why the call is not run,
  * or nothing once it may go on.
  */
-async function connectMissing(options: Options, call: Model.ToolCall, prepared: Tool.Prepared, shown: string) {
+async function connectMissing(
+  options: Options,
+  call: Model.ToolCall,
+  prepared: Tool.Prepared,
+  shown: string,
+  binding: Wait.Binding,
+) {
   if (!options.connection) return undefined
   const missing = (await connectionsOf(options, prepared)).filter((target) => target.connect)
   for (const { toolboxID, authSchemeID, connect } of missing) {
@@ -1919,6 +2012,7 @@ async function connectMissing(options: Options, call: Model.ToolCall, prepared: 
         toolboxID,
         authSchemeID,
         ...connect!,
+        wait: binding,
       },
       options.signal,
       async () =>
@@ -1936,6 +2030,52 @@ async function connectMissing(options: Options, call: Model.ToolCall, prepared: 
       }
   }
   return undefined
+}
+
+function bindingFor(state: State, prior?: readonly WaitContract.Info[]): Wait.Binding {
+  return { step: state.steps, checkpoint: () => snapshot(state), ...(prior?.length ? { prior } : {}) }
+}
+
+/**
+ * Waits for the review or outside reply a tool declares, before anything is sent. Nothing when it needs none, why the
+ * call is not run when the wait did not end in a yes, else the accepted reply.
+ */
+async function holdFor(
+  options: Options,
+  call: Model.ToolCall,
+  prepared: Tool.Prepared,
+  shown: string,
+  binding: Wait.Binding,
+) {
+  const spec = prepared.tool.wait?.(prepared.input)
+  if (!spec) return undefined
+  const gaveUp = (output: string, notRun: "rejected" | "cancelled" = "rejected") => ({
+    gaveUp: { notRun, outcome: notRun === "cancelled" ? { output, isError: false } : Tool.failure(output) },
+  })
+  if (!options.hold) return gaveUp(`Nothing was sent: ${prepared.tool.name} needs a reply that nobody can give here.`)
+  const wait = await options.hold(
+    {
+      callID: call.id,
+      tool: prepared.tool.name,
+      kind: spec.kind,
+      ...(spec.role ? { role: spec.role } : {}),
+      prompt: await scrub(options, spec.prompt, { callID: call.id, tool: prepared.tool.name }),
+      arguments: shown,
+      actions: spec.actions ?? (spec.kind === "review" ? ["approve", "reject"] : ["reply", "reject"]),
+      schema: spec.schema ?? { type: "object" },
+    },
+    binding,
+  )
+  if (options.signal?.aborted) return gaveUp(CANCELLED, "cancelled")
+  if (wait.status !== "resolved" || !wait.decision?.action)
+    return gaveUp(
+      `Nothing was sent: the ${spec.kind === "review" ? "review" : "reply"} ${wait.status === "expired" ? "did not arrive in time" : "was refused"}.`,
+    )
+  // Whoever answered must still be allowed to when the call goes out.
+  const refusal = (await options.authority?.(wait.decision.by))?.refusal
+  if (refusal !== undefined) return gaveUp(refusal)
+  const { action, data, by } = wait.decision
+  return { reply: { action, data, ...(by ? { by } : {}) } }
 }
 
 /** Right before a call is sent: authority and its connection must still be what they were when it was allowed. */
@@ -1968,7 +2108,7 @@ function checkerFor(schema: Record<string, unknown>) {
 }
 
 /** A built-in `ask_user` call: waits for the person's answer through the gate, with the gate's timeout. */
-function askUserOutcome(options: Options, call: Model.ToolCall): Promise<Tool.Outcome> {
+function askUserOutcome(options: Options, call: Model.ToolCall, binding: Wait.Binding): Promise<Tool.Outcome> {
   const parsed = AskUserInput.safeParse(parse(call.arguments))
   if (!parsed.success) {
     const details = parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`)
@@ -1981,6 +2121,7 @@ function askUserOutcome(options: Options, call: Model.ToolCall): Promise<Tool.Ou
         callID: call.id,
         question: parsed.data.question,
         ...(parsed.data.choices?.length ? { choices: parsed.data.choices } : {}),
+        wait: binding,
       },
       options.signal,
     )
@@ -1998,11 +2139,11 @@ function askUserOutcome(options: Options, call: Model.ToolCall): Promise<Tool.Ou
 }
 
 /** Re-asks an unanswered `ask_user` call during resume instead of closing it as interrupted. */
-function askUserRunning(options: Options, step: number, call: Model.ToolCall): Running {
+function askUserRunning(options: Options, call: Model.ToolCall, binding: Wait.Binding): Running {
   return {
     call,
     started: performance.now(),
-    outcome: askUserOutcome(options, call),
+    outcome: askUserOutcome(options, call, binding),
     parallel: false,
     audit: { resources: [], approval: "none" },
   }

@@ -27,9 +27,9 @@ function resultPage(ok: boolean) {
 export function connectionHandlers(app: Builder.Info, identity: IdentityStore.Store) {
   const connections = app.connections
   /** Resumes the owner's runs that wait for this account. Nobody else's: a personal connection is only theirs. */
-  const resume = ({ toolboxID, authSchemeID, ownerID, id, scope, status, disabled }: Connection.Metadata) => {
+  const resume = async ({ toolboxID, authSchemeID, ownerID, id, scope, status, disabled }: Connection.Metadata) => {
     if (scope !== "personal" || ownerID === null || status !== "authorized" || disabled) return
-    app.engine.connection.connected({ toolboxID, authSchemeID, userID: ownerID }, id)
+    await app.engine.connected({ toolboxID, authSchemeID, userID: ownerID }, id)
   }
   const names = async () => new Map((await identity.listUsers()).map((account) => [account.id, account.name]))
   const named = (metadata: Connection.Metadata, lookup: Map<string, string>): Connection.Metadata =>
@@ -45,7 +45,7 @@ export function connectionHandlers(app: Builder.Info, identity: IdentityStore.St
       const saved = await connections.create(input.data, Middleware.actorOf(c))
       if ("errors" in saved) return Http.invalid(saved.errors)
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
-      resume(saved.connection)
+      await resume(saved.connection)
       return Http.json(named(saved.connection, await names()), 201)
     })
     .get(Api.routes.connection.get.path, async (c) => {
@@ -59,7 +59,7 @@ export function connectionHandlers(app: Builder.Info, identity: IdentityStore.St
       if (!saved) return missing()
       if ("errors" in saved) return Http.invalid(saved.errors)
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
-      resume(saved.connection)
+      await resume(saved.connection)
       return Http.json(named(saved.connection, await names()))
     })
     .delete(Api.routes.connection.remove.path, async (c) => {
@@ -76,7 +76,7 @@ export function connectionHandlers(app: Builder.Info, identity: IdentityStore.St
       const query = Http.query(c.req.raw, Api.routes.connection.oauthCallback.query)
       if ("response" in query) return resultPage(false)
       const completed = await connections.oauthCallback(query.data)
-      if (completed.connection) resume(completed.connection)
+      if (completed.connection) await resume(completed.connection)
       return resultPage(completed.ok)
     })
 }

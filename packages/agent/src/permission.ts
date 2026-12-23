@@ -5,6 +5,7 @@ import { Id } from "@xone/contracts/id"
 import type { Permission as PermissionContract } from "@xone/contracts/permission"
 
 import { PermissionPolicy } from "./permission/policy"
+import type { Wait } from "./wait"
 
 export type Decision =
   { allowed: true; arguments?: string } | { allowed: false; reason: "denied" | "rejected"; message?: string }
@@ -47,6 +48,8 @@ export interface AskInput {
   priorEdit?: { original: string; edited: string }
   /** Called when a person allows the call. */
   approved?: (repliedBy: string | undefined) => void
+  /** Stores the ask as a durable wait. Absent: it lives only in this process. */
+  wait?: Wait.Binding
 }
 
 export interface QuestionInput {
@@ -54,6 +57,8 @@ export interface QuestionInput {
   callID: string
   question: string
   choices?: string[]
+  /** Stores the question as a durable wait. */
+  wait?: Wait.Binding
 }
 
 export interface QuestionResult {
@@ -69,12 +74,55 @@ export interface Options {
   timeoutMs: number
   /** Awaited, so the record of a decision is stored before the decision takes effect. */
   publish: (runID: string, input: Event.Input) => unknown
+  /** Stores asks and accepts one reply to each. Without it (tests of the gate alone) they are held in memory. */
+  waits?: Wait.Waits
+  /** Hides a run's known secrets in an answer before it is stored. */
+  screen?: (runID: string, value: string) => string
+  now?: () => number
   /** Approvals that outlive a run. Without it, `remember` is ignored. */
   saved?: {
     list(): Promise<PermissionContract.SavedRule[]>
     add(rule: PermissionContract.SavedRule): Promise<void>
   }
 }
+
+const LOST_EDIT =
+  "The edited arguments held hidden values and could not be kept across a restart. Ask again if it is still needed."
+
+/** JSON Schemas of the reply `data` each kind of ask accepts. */
+export const APPROVAL_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    message: { type: "string", maxLength: 2000 },
+    remember: { type: "boolean" },
+    edit: {
+      type: "object",
+      additionalProperties: false,
+      required: ["arguments"],
+      properties: { arguments: { type: "string", maxLength: 100_000 } },
+    },
+  },
+}
+export const QUESTION_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["answer"],
+  properties: { answer: { type: "string", minLength: 1, maxLength: 4000 } },
+}
+
+type Replied = {
+  reply: PermissionContract.Reply
+  timedOut: boolean
+  message?: string
+  remember: boolean
+  edit?: PermissionContract.Edit
+  repliedBy?: string
+  /** Set when the run ended or was cancelled, so nobody gave this reply. */
+  cancelled?: boolean
+}
+
+type StoredReply = { message?: string; remember?: boolean; edit?: { arguments: string } | { hidden: true } }
 
 /**
  * The permission gate: decides tool calls against the ruleset and, for `ask`, waits for a person.
@@ -92,6 +140,7 @@ export function create(options: Options): Gate {
         remember?: boolean,
         edit?: PermissionContract.Edit,
         repliedBy?: string,
+        cancelled?: boolean,
       ) => void
     }
   >()
@@ -99,7 +148,7 @@ export function create(options: Options): Gate {
     string,
     {
       request: PermissionContract.Question
-      settle: (answer: string | null, timedOut: boolean) => void
+      settle: (answer: string | null, timedOut: boolean, cancelled?: boolean) => void
     }
   >()
   // `always` replies, per run: run ID -> tool name -> the resources approved for the rest of that run. A tool whose
@@ -142,22 +191,41 @@ export function create(options: Options): Gate {
     const locked = noRemember.includes(input.tool)
     const action = await decide(input, ruleset, agentID, locked, userID)
     if (action === "deny") return { allowed: false, reason: "denied" }
-    if (action === "allow" && !input.confirm) return { allowed: true }
+    // A call asked about before a restart keeps that answer, even where the rules would now allow it unasked.
+    const answeredBefore = input.wait?.prior?.some(
+      (wait) => wait.kind === "approval" && wait.attempt === (input.attempt ?? 1),
+    )
+    if (action === "allow" && !input.confirm && !answeredBefore) return { allowed: true }
     // Cancelled while the rules were read: `release` has run already and would not find this request.
     if (signal?.aborted) return { allowed: false, reason: "rejected" }
 
-    const { shown, current: _current, confirm: _confirm, review, priorEdit, approved, ...asked } = input
-    const request = { id: Id.create("permission"), ...asked, ...shown }
+    const { shown, current: _current, confirm: _confirm, review, priorEdit, approved, wait, ...asked } = input
+    const fresh: PermissionContract.Request = { id: Id.create("permission"), ...asked, ...shown }
+    const limit = timeoutMs ?? options.timeoutMs
+    const durable = wait && options.waits
+    const stored = durable
+      ? await options.waits!.open(
+          {
+            id: fresh.id,
+            runID: input.runID,
+            callID: input.callID,
+            attempt: input.attempt ?? 1,
+            kind: "approval",
+            tool: input.tool,
+            ...(userID ? { actor: userID } : {}),
+            request: { ...fresh },
+            schema: APPROVAL_SCHEMA,
+            actions: ["once", "always", "reject"],
+            timeoutMs: limit,
+          },
+          wait,
+        )
+      : undefined
+    const request = stored ? (stored.request as PermissionContract.Request) : fresh
+    const remaining = stored ? Date.parse(stored.expiresAt) - (options.now ?? Date.now)() : limit
     // Register before publishing: a listener may reply synchronously, inside publish.
-    const answer = new Promise<{
-      reply: PermissionContract.Reply
-      timedOut: boolean
-      message?: string
-      remember: boolean
-      edit?: PermissionContract.Edit
-      repliedBy?: string
-    }>((resolve) => {
-      const timer = setTimeout(() => settle("reject", true), timeoutMs ?? options.timeoutMs)
+    const local = new Promise<Replied>((resolve) => {
+      const timer = setTimeout(() => settle("reject", true), Math.max(0, remaining))
       const settle = (
         reply: PermissionContract.Reply,
         timedOut: boolean,
@@ -165,6 +233,7 @@ export function create(options: Options): Gate {
         remember?: boolean,
         edit?: PermissionContract.Edit,
         repliedBy?: string,
+        cancelled?: boolean,
       ) => {
         clearTimeout(timer)
         pending.delete(request.id)
@@ -176,21 +245,31 @@ export function create(options: Options): Gate {
           ...(reply === "reject" && message ? { message } : {}),
           ...(reply !== "reject" && edit ? { edit } : {}),
           ...(repliedBy ? { repliedBy } : {}),
+          ...(cancelled ? { cancelled } : {}),
         })
       }
       pending.set(request.id, { request, settle })
     })
+    const answer: Promise<Replied> = stored
+      ? options.waits!.settle(stored, local.then(proposalOf)).then((closed) => {
+          // Decided elsewhere: the local timer and entry go.
+          pending.get(request.id)?.settle("reject", false)
+          return storedReply(closed)
+        })
+      : local
+    // Waited on below; a lost run must not surface as an unhandled rejection first.
+    answer.catch(() => undefined)
     try {
       await options.publish(input.runID, { type: "permission.asked", request })
     } catch (cause) {
       // Nobody was asked, so nobody will answer: drop the request and its timer.
-      pending.get(request.id)?.settle("reject", false)
+      pending.get(request.id)?.settle("reject", false, undefined, false, undefined, undefined, true)
       throw cause
     }
     // An unattended run cannot wait for a person: reject immediately with feedback for the model.
     const autoRejected = onAsk === "reject" && pending.has(request.id)
     if (autoRejected) pending.get(request.id)?.settle("reject", false, UNATTENDED_REJECTION)
-    const { edit, ...answered } = await answer
+    const { edit, cancelled: _cancelled, ...answered } = await answer
     const judged = edit
       ? ((await review?.(edit.arguments)) ?? {
           changed: !sameJson(input.arguments, edit.arguments),
@@ -236,29 +315,80 @@ export function create(options: Options): Gate {
     signal?: AbortSignal,
     timeoutMs?: number,
     onAsk?: OnAsk,
+    userID?: string,
   ): Promise<QuestionResult> {
     if (signal?.aborted) return { answer: null, timedOut: false }
-    const request: PermissionContract.Question = {
+    const fresh: PermissionContract.Question = {
       id: Id.create("input"),
       runID: input.runID,
       callID: input.callID,
       question: input.question,
       ...(input.choices?.length ? { choices: input.choices } : {}),
     }
+    const limit = timeoutMs ?? options.timeoutMs
+    const stored =
+      input.wait && options.waits
+        ? await options.waits.open(
+            {
+              id: fresh.id,
+              runID: input.runID,
+              callID: input.callID,
+              attempt: 1,
+              kind: "question",
+              tool: "ask_user",
+              ...(userID ? { actor: userID } : {}),
+              request: { ...fresh },
+              schema: QUESTION_SCHEMA,
+              actions: ["answer"],
+              timeoutMs: limit,
+            },
+            input.wait,
+          )
+        : undefined
+    const request = stored ? (stored.request as PermissionContract.Question) : fresh
+    const remaining = stored ? Date.parse(stored.expiresAt) - (options.now ?? Date.now)() : limit
     // Register before publishing: a listener may answer synchronously, inside publish.
-    const answer = new Promise<QuestionResult>((resolve) => {
-      const timer = setTimeout(() => settle(null, true), timeoutMs ?? options.timeoutMs)
-      const settle = (value: string | null, timedOut: boolean) => {
+    const local = new Promise<QuestionResult & { cancelled?: boolean }>((resolve) => {
+      const timer = setTimeout(() => settle(null, true), Math.max(0, remaining))
+      const settle = (value: string | null, timedOut: boolean, cancelled?: boolean) => {
         clearTimeout(timer)
         pendingQuestions.delete(request.id)
-        resolve({ answer: value, timedOut })
+        resolve({ answer: value, timedOut, ...(cancelled ? { cancelled } : {}) })
       }
       pendingQuestions.set(request.id, { request, settle })
     })
+    const answer: Promise<QuestionResult> = stored
+      ? options
+          .waits!.settle(
+            stored,
+            local.then(({ answer, timedOut, cancelled }) => ({
+              status: timedOut
+                ? ("expired" as const)
+                : cancelled
+                  ? ("cancelled" as const)
+                  : answer === null
+                    ? ("denied" as const)
+                    : ("resolved" as const),
+              ...(answer === null
+                ? {}
+                : { action: "answer", data: { answer: options.screen?.(input.runID, answer) ?? answer } }),
+              ...(answer === null ? {} : { raw: { answer } }),
+            })),
+          )
+          .then(({ wait, raw }) => {
+            pendingQuestions.get(request.id)?.settle(null, false)
+            const data = (raw ?? wait.decision?.data) as { answer?: string } | undefined
+            return {
+              answer: wait.status === "resolved" ? (data?.answer ?? null) : null,
+              timedOut: wait.status === "expired",
+            }
+          })
+      : local.then(({ cancelled: _, ...result }) => result)
+    answer.catch(() => undefined)
     try {
       await options.publish(input.runID, { type: "input.requested", request })
     } catch (cause) {
-      pendingQuestions.get(request.id)?.settle(null, false)
+      pendingQuestions.get(request.id)?.settle(null, false, true)
       throw cause
     }
     // An unattended run cannot wait for a person: end the question immediately.
@@ -274,6 +404,48 @@ export function create(options: Options): Gate {
       ...(autoRejected ? { unattended: true } : {}),
     })
     return autoRejected ? { ...result, unattended: true } : result
+  }
+
+  /** The stored form of a reply given in this process. An edit is kept only as a flag: it may hold secrets. */
+  function proposalOf({ reply, timedOut, cancelled, message, remember, edit, repliedBy }: Replied): Wait.Proposal {
+    return {
+      status: timedOut ? "expired" : cancelled ? "cancelled" : reply === "reject" ? "denied" : "resolved",
+      action: reply,
+      data: {
+        ...(message ? { message } : {}),
+        ...(remember ? { remember: true } : {}),
+        ...(edit ? { edit: { hidden: true } } : {}),
+      },
+      ...(repliedBy ? { by: repliedBy } : {}),
+      raw: { ...(edit ? { edit } : {}), ...(message ? { message } : {}) },
+    }
+  }
+
+  /** The reply a stored decision stands for. `raw` carries what this process still holds unscreened. */
+  function storedReply({ wait, raw }: Wait.Closed): Replied {
+    const rejected = (message?: string, timedOut = false): Replied => ({
+      reply: "reject",
+      timedOut,
+      remember: false,
+      ...(message ? { message } : {}),
+      ...(wait.decision?.by ? { repliedBy: wait.decision.by } : {}),
+    })
+    if (wait.status === "expired") return rejected(undefined, true)
+    const data = (wait.decision?.data ?? {}) as StoredReply
+    const given = (raw ?? {}) as { message?: string; edit?: PermissionContract.Edit }
+    const reply = wait.decision?.action
+    if (wait.status !== "resolved" || (reply !== "once" && reply !== "always"))
+      return rejected(given.message ?? data.message)
+    const edit = given.edit ?? (data.edit && "arguments" in data.edit ? { arguments: data.edit.arguments } : undefined)
+    // An edit that could not be kept must not turn into an approval of the call it replaced.
+    if (data.edit && !edit) return rejected(LOST_EDIT)
+    return {
+      reply,
+      timedOut: false,
+      remember: reply === "always" && data.remember === true && options.saved !== undefined,
+      ...(edit ? { edit } : {}),
+      ...(wait.decision?.by ? { repliedBy: wait.decision.by } : {}),
+    }
   }
 
   /** One rule per resource the call touched, or one for the whole tool when it touched none. It covers `userID` only. */
@@ -314,7 +486,7 @@ export function create(options: Options): Gate {
       ...base,
       ask: (input, signal) => ask(input, ruleset, agentID, noRemember, signal, timeoutMs, userID, onAsk),
       standing: (input) => decide(input, ruleset, agentID, noRemember.includes(input.tool), userID),
-      askQuestion: (input, signal) => askQuestion(input, signal, timeoutMs, onAsk),
+      askQuestion: (input, signal) => askQuestion(input, signal, timeoutMs, onAsk, userID),
       reconfirm: (tool) =>
         scopedGate(
           base,
@@ -377,10 +549,10 @@ export function create(options: Options): Gate {
     release(runID: string) {
       ;[...pending.values()]
         .filter((entry) => entry.request.runID === runID)
-        .forEach((entry) => entry.settle("reject", false))
+        .forEach((entry) => entry.settle("reject", false, undefined, false, undefined, undefined, true))
       ;[...pendingQuestions.values()]
         .filter((entry) => entry.request.runID === runID)
-        .forEach((entry) => entry.settle(null, false))
+        .forEach((entry) => entry.settle(null, false, true))
       always.delete(runID)
     },
   }

@@ -51,6 +51,21 @@ export interface Context {
    * gate; the signal is the call's own, so a tool timeout also ends the wait.
    */
   connection?: (need: Connection.Need, signal?: AbortSignal) => Promise<Connection.Decision>
+  /** The accepted review or outside reply this call waited for, when the tool declares `wait`. */
+  reply?: { action: string; data?: unknown; by?: string }
+}
+
+/** A review or an outside reply a call needs before it is sent. The run waits for it, also across restarts. */
+export interface WaitSpec {
+  kind: "review" | "external"
+  /** What the person or system is asked. */
+  prompt: string
+  /** Set when the answerer must hold this role, whoever started the run. */
+  role?: "admin"
+  /** Permitted actions. `reject` refuses the call. Defaults to `approve`/`reject` or `reply`/`reject`. */
+  actions?: string[]
+  /** JSON Schema of the reply's `data`. */
+  schema?: Record<string, unknown>
 }
 
 export interface Info<Input = unknown> {
@@ -65,6 +80,8 @@ export interface Info<Input = unknown> {
   prepareInput?: (input: Input, context: PrepareContext) => PreparedInput<Input>
   /** The connections a call of this run would use, by reference. Reads records only: nothing is decrypted or sent. */
   connections?: (run: { runID: string; userID?: string }) => Promise<Target[]>
+  /** Declares that a call waits for a review or an outside reply once it is allowed and before it is sent. */
+  wait?: (input: Input) => WaitSpec | undefined
   /** What a call touches, such as the file names it writes. The permission policy matches these. */
   resources?: (input: Input) => string[]
   execute: (input: Input, context: Context) => Promise<Result>
@@ -129,10 +146,10 @@ export class Error extends globalThis.Error {
 }
 
 /** `parameters` come from `input`. Only a tool whose schema is somebody else's (MCP) passes its own, and is not strict. */
-export type Definition<Input> = Omit<Info<Input>, "parameters" | "strict" | "effect" | "trust"> &
-  { effect?: Effect; trust?: Trust } & (
-    { parameters?: undefined; strict?: undefined } | { parameters: Record<string, unknown>; strict: false }
-  )
+export type Definition<Input> = Omit<Info<Input>, "parameters" | "strict" | "effect" | "trust"> & {
+  effect?: Effect
+  trust?: Trust
+} & ({ parameters?: undefined; strict?: undefined } | { parameters: Record<string, unknown>; strict: false })
 
 /** Keeps the tool's input type while it is checked, then erases it for the registry. */
 export function define<Input>(definition: Definition<Input>): Info {

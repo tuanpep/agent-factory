@@ -988,9 +988,18 @@ Lifecycle rules:
   timer, six times per lease. When two processes find the same orphan, only the one that takes it over (a
   compare-and-swap on the owner) continues or closes it. At startup, and then every `recovery.leaseSeconds / 3`, the server takes over runs whose owner's lease
   has expired. It continues them from their last checkpoint, which is saved after the model's reply and after each
-  tool result. Calls that were running or waiting for approval get an `INTERRUPTED` result, so the model can call them
-  again, except a write that had already been sent. The run records `run.resumed`, and its stream and run ID stay the
-  same.
+  tool result. A call that was waiting for someone goes on from its stored request (below). Other calls that were
+  running get an `INTERRUPTED` result, so the model can call them again, except a write that had already been sent. The
+  run records `run.resumed`, and its stream and run ID stay the same.
+- A pending request (approval or edit, question, connection, review, outside reply) is stored with the checkpoint before
+  anyone is asked: run, step, call, attempt, kind, who may answer, the screened payload, the reply's JSON Schema, the
+  permitted actions and the expiry. It moves once, from `pending` to `resolved`, `denied`, `expired` or `cancelled`, and
+  the decision is stored before the run goes on. After a restart it keeps its ID, can be answered before or after the
+  run has resumed, and replying again with the stored decision answers with it without continuing anything twice. A
+  finished run cancels what it still waited for. Arguments that held a known secret cannot be rebuilt after a restart,
+  so such a call is not sent. A tool can require a `review` (admins) or an `external` reply before it is sent
+  (`Tool.define({ wait })`); no built-in tool does, and Chat and Studio show these as waiting but answer them only
+  through the API.
 - Each call that writes has a stored record, made before anything is sent; its ID is the `Idempotency-Key`. A lost
   answer makes it `unknown`: nothing sends it again, and an identical call in the same conversation is held back. After
   a restart, an HTTP operation that declares a `lookup` asks the service whether the record with that key exists, for
@@ -998,8 +1007,8 @@ Lifecycle rules:
   "reference": "id" }`. Otherwise the run's user or an admin reviews it. This does not promise exactly-once delivery.
 - `interrupted` means the run's process died and the run could not be continued. That happens when there is no
   checkpoint yet, when it is a subagent run, when `recovery.resume` is off, or when it was already resumed
-  `recovery.maxResumes` times.
-- Runs, events, sessions, checkpoints and saved approvals are stored in PostgreSQL, next to agents and the registry. The
+  `recovery.maxResumes` times. A resume of a run that was only waiting for a reply does not count.
+- Runs, events, sessions, checkpoints, pending requests and saved approvals are stored in PostgreSQL, next to agents and the registry. The
   server brings all store tables up to date in one transaction at startup (`schema_migration` records what ran). It
   refuses to start on a database with a newer store schema.
 - If the database fails during a run, that run ends as `failed`. An outcome that could not be stored is stored by the
@@ -1214,6 +1223,9 @@ field is the agent's name at the time, for display.
 | `DELETE /api/memory`                                                 | Permanently delete all of the caller's memories. The opt-out stays as it was.                                                                                                                                         |
 | `GET /api/memory/export`                                             | The caller's memories and revisions, with known secret values removed.                                                                                                                                                |
 | `GET/PATCH /api/memory/preferences`                                  | Opt out of recall, memory tools and extraction.                                                                                                                                                                       |
+| `GET /api/waits`                                               | Pending requests the caller may answer now; `?runID=` narrows them.                                                                                                                                                   |
+| `GET /api/waits/:waitID`                                       | One request and, once closed, its saved decision.                                                                                                                                                                     |
+| `POST /api/waits/:waitID/reply`                                | Body `{ action, data?, attempt? }`. `409` with the stored request once closed; `200` for the same reply again.                                                                                                        |
 | `GET /api/permissions`                                         | Pending approval requests for the caller's runs (all runs for an admin).                                                                                                                                              |
 | `POST /api/permissions/:requestID/reply`                       | Body `{ reply: "once" \| "always" \| "reject", message?, remember? }`. A reject message goes to the model.                                                                                                            |
 | `GET /api/permissions/rules`                                   | The caller's saved approvals (all for an admin).                                                                                                                                                                      |

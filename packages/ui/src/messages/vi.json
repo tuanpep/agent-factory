@@ -86,7 +86,9 @@
     "waiting": {
       "approval": "Đang chờ phê duyệt",
       "question": "Đang chờ trả lời",
-      "connection": "Đang chờ kết nối"
+      "connection": "Đang chờ kết nối",
+      "review": "Đang chờ xét duyệt",
+      "external": "Đang chờ phản hồi"
     },
     "approval": {
       "title": "Cần cho phép",
@@ -207,6 +209,24 @@
         "person": "Đã có người xác nhận hành động chưa xảy ra."
       }
     },
-    "sourceUnavailable": "Nguồn không khả dụng. Tài liệu đã bị xóa hoặc bạn không còn quyền mở."
+    "sourceUnavailable": "Nguồn không khả dụng. Tài liệu đã bị xóa hoặc bạn không còn quyền mở.",
+    "settled": {
+      "title": "Yêu cầu này đã đóng.",
+      "action": {
+        "once": "Đã cho phép một lần.",
+        "always": "Đã cho phép trong lượt chạy này.",
+        "reject": "Đã từ chối.",
+        "answer": "Đã trả lời.",
+        "connected": "Đã kết nối tài khoản.",
+        "rejected": "Đã từ chối."
+      },
+      "status": {
+        "pending": "Vẫn đang chờ.",
+        "resolved": "Đã trả lời.",
+        "denied": "Đã từ chối.",
+        "expired": "Không có ai trả lời kịp thời.",
+        "cancelled": "Đã huỷ."
+      }
+    }
   }
 }

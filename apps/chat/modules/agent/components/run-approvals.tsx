@@ -6,6 +6,7 @@ import { DecisionMark, useDecisionLabel } from "@xone/ui/components/run-call";
 import { RunQuestion } from "@xone/ui/components/run-question";
 import { useTranslations } from "next-intl";
 
+import { client } from "@/modules/auth/client";
 import type { OnAnswer, OnReply } from "../lib/reply";
 import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
@@ -36,6 +37,7 @@ export function RunApprovals({
               arguments={item.permission.request.arguments}
               edited={(item.permission.request.attempt ?? 1) > 1}
               onReply={replyTo(item.permission.request.id, onReply)}
+              load={loadOf(item.permission.request.id)}
             />,
           ]
         : []),
@@ -55,11 +57,16 @@ export function RunApprovals({
               question={item.input.request.question}
               choices={item.input.request.choices}
               onAnswer={answerTo(run.runID, item.input.request.id, onAnswer)}
+              load={loadOf(item.input.request.id)}
             />,
           ]
         : []),
     ];
   });
+}
+
+function loadOf(requestID: string) {
+  return () => client.wait.settled(requestID);
 }
 
 function replyTo(requestID: string, onReply: OnReply) {

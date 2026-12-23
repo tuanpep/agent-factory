@@ -10,6 +10,7 @@ import { Presentation } from "./presentation"
 import { Run } from "./run"
 import { TokenUsage } from "./token-usage"
 import { Toolbox } from "./toolbox"
+import { Wait } from "./wait"
 
 /** `seq` orders a run's events from 1; a client resumes a stream from the last `seq` it saw. */
 const base = { runID: z.string(), seq: z.number().int().positive(), time: z.string() }
@@ -35,6 +36,10 @@ export const Info = z.discriminatedUnion("type", [
     fromStep: z.number().int().nonnegative(),
     /** Calls that were still running or waiting for approval when the process died. Each gets a `tool.finished`. */
     interruptedCalls: z.array(z.string()),
+    /** True when the run was waiting for a reply as its process ended, so this resume does not count against it. */
+    waiting: z.boolean().optional(),
+    /** Interrupted calls that were still asking someone, so nothing of them was sent. */
+    untouched: z.array(z.string()).optional(),
   }),
   z.object({
     ...base,
@@ -96,6 +101,27 @@ export const Info = z.discriminatedUnion("type", [
     edit: z.object({ original: z.string(), edited: z.string() }).optional(),
   }),
   z.object({ ...base, type: z.literal("input.requested"), request: Permission.Question }),
+  /** A call that waits for a review or an outside reply before it is sent. */
+  z.object({
+    ...base,
+    type: z.literal("wait.opened"),
+    requestID: z.string(),
+    callID: z.string(),
+    kind: z.enum(["review", "external"]),
+    prompt: z.string(),
+    actions: z.array(z.string()),
+    expiresAt: z.string(),
+  }),
+  z.object({
+    ...base,
+    type: z.literal("wait.closed"),
+    requestID: z.string(),
+    callID: z.string(),
+    status: Wait.Status,
+    action: z.string().optional(),
+    /** The user who decided, when a person did. */
+    repliedBy: z.string().optional(),
+  }),
   z.object({ ...base, type: z.literal("input.replied"), ...Permission.Answer.shape }),
   z.object({
     ...base,
@@ -259,7 +285,7 @@ export type EphemeralInput = DistributiveOmit<Ephemeral, "runID">
 
 /** A person or an account connection the run is waiting for. */
 export interface Waiting {
-  kind: "approval" | "question" | "connection"
+  kind: "approval" | "question" | "connection" | "review" | "external"
   requestID: string
   callID: string
 }
@@ -279,6 +305,9 @@ export function applyWaiting(waiting: readonly Waiting[], event: Info): readonly
       return asked("question", event.request)
     case "connection.required":
       return asked("connection", event.request)
+    case "wait.opened":
+      return asked(event.kind, { id: event.requestID, callID: event.callID })
+    case "wait.closed":
     case "permission.replied":
     case "input.replied":
     case "connection.resolved":

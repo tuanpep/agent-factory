@@ -25,7 +25,8 @@ const DETAILED = [
   "refusal",
 ] as const;
 
-export type RunWaitingValue = "approval" | "question" | "connection";
+export type RunWaitingValue =
+  "approval" | "question" | "connection" | "review" | "external";
 
 const colors: Record<RunStatusValue, string> = {
   running: "blue",

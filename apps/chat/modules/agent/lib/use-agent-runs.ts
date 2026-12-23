@@ -691,12 +691,16 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       message?: string,
       remember?: boolean,
       edit?: Permission.Edit,
-    ) => client.permission.reply(requestID, value, message, remember, edit),
+    ) =>
+      settledOr(
+        requestID,
+        client.permission.reply(requestID, value, message, remember, edit),
+      ),
     [],
   );
   const answer = useCallback(
     (runID: string, requestID: string, text: string) =>
-      client.run.input(runID, { requestID, answer: text }),
+      settledOr(requestID, client.run.input(runID, { requestID, answer: text })),
     [],
   );
   const loadRules = useCallback(async () => {
@@ -801,5 +805,14 @@ function waitToRetry(signal: AbortSignal) {
       resolve();
     }, RETRY_MS);
     signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+/** A reply that was refused or whose response was lost shows the decision the server stored, when there is one. */
+function settledOr(requestID: string, sent: Promise<void>) {
+  return sent.catch(async (cause: unknown) => {
+    const settled = await client.wait.settled(requestID);
+    if (settled) return settled;
+    throw cause;
   });
 }

@@ -1,11 +1,11 @@
 import { Api } from "@xone/contracts/api"
 import { Access } from "@xone/builder/access"
 import type { Builder } from "@xone/builder/builder"
-import type { Auth } from "@xone/contracts/auth"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
+import { responderOf } from "./wait"
 
 /**
  * Approvals belong to the user who started the run, and saved approvals to the user who saved them: only that user
@@ -13,16 +13,11 @@ import { Http } from "../http"
  * users were recorded are admin-only.
  */
 export function permissionHandlers(app: Builder.Info) {
-  const permission = app.engine.permission
   const store = app.engine.store
-  const mayAct = async (runID: string, actor: Auth.Actor) =>
-    Access.canManage((await store.get(runID))?.userID ?? null, actor)
   return new Hono()
     .get(Api.routes.permission.list.path, async (c) => {
-      const actor = Middleware.actorOf(c)
-      const requests = permission.list()
-      const allowed = await Promise.all(requests.map((request) => mayAct(request.runID, actor)))
-      return Http.json(requests.filter((_, index) => allowed[index]))
+      const waits = await app.engine.pendingWaits(responderOf(Middleware.actorOf(c)))
+      return Http.json(waits.filter((wait) => wait.kind === "approval").map((wait) => wait.request))
     })
     .get(Api.routes.permission.rules.path, async (c) => {
       const actor = Middleware.actorOf(c)
@@ -39,19 +34,27 @@ export function permissionHandlers(app: Builder.Info) {
       const input = await Http.body(c.req.raw, Api.routes.permission.reply.body)
       if ("response" in input) return input.response
       const requestID = c.req.param("requestID")
-      const request = permission.list().find((candidate) => candidate.id === requestID)
-      const actor = Middleware.actorOf(c)
+      const responder = responderOf(Middleware.actorOf(c))
+      const wait = await app.engine.getWait(requestID, responder)
+      const { reply, message, remember, edit } = input.data
       const answered =
-        request !== undefined &&
-        (await mayAct(request.runID, actor)) &&
-        permission.reply(
-          requestID,
-          input.data.reply,
-          input.data.message,
-          input.data.remember,
-          input.data.edit,
-          actor.id,
-        )
-      return answered ? Http.empty() : Http.error("not_found", "No pending permission request with that ID")
+        wait?.kind === "approval" && wait.status === "pending"
+          ? await app.engine.answer(
+              requestID,
+              {
+                action: reply,
+                data: {
+                  ...(message === undefined ? {} : { message }),
+                  ...(remember === undefined ? {} : { remember }),
+                  ...(edit === undefined ? {} : { edit }),
+                },
+              },
+              responder,
+            )
+          : undefined
+      if (answered?.kind === "invalid") return Http.error("bad_request", answered.error)
+      return answered?.kind === "accepted"
+        ? Http.empty()
+        : Http.error("not_found", "No pending permission request with that ID")
     })
 }

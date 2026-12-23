@@ -86,7 +86,9 @@
     "waiting": {
       "approval": "Waiting for approval",
       "question": "Waiting for an answer",
-      "connection": "Waiting for a connection"
+      "connection": "Waiting for a connection",
+      "review": "Waiting for a review",
+      "external": "Waiting for a reply"
     },
     "approval": {
       "title": "Approval needed",
@@ -207,6 +209,24 @@
         "person": "A person confirmed this did not happen."
       }
     },
-    "sourceUnavailable": "Source unavailable. It was removed, or you can no longer open it."
+    "sourceUnavailable": "Source unavailable. It was removed, or you can no longer open it.",
+    "settled": {
+      "title": "This request is already closed.",
+      "action": {
+        "once": "Allowed once.",
+        "always": "Allowed for this run.",
+        "reject": "Declined.",
+        "answer": "Answered.",
+        "connected": "Account connected.",
+        "rejected": "Declined."
+      },
+      "status": {
+        "pending": "Still waiting.",
+        "resolved": "Answered.",
+        "denied": "Declined.",
+        "expired": "Nobody answered in time.",
+        "cancelled": "Cancelled."
+      }
+    }
   }
 }

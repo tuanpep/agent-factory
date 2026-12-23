@@ -4,6 +4,7 @@ import { Event } from "@xone/contracts/event"
 import { Permission } from "@xone/contracts/permission"
 import { Run } from "@xone/contracts/run"
 import { Session } from "@xone/contracts/session"
+import { Wait } from "@xone/contracts/wait"
 import { SQL } from "bun"
 
 import type { Loop } from "../loop"
@@ -83,6 +84,15 @@ const STEPS = [
    );
    CREATE INDEX run_write_run ON run_write (run_id, id);
    CREATE INDEX run_write_scope ON run_write (scope, tool);`,
+  // Pending requests, so a restart can find them and only one reply is ever accepted.
+  `CREATE TABLE run_wait (
+     id     TEXT COLLATE "C" PRIMARY KEY,
+     run_id TEXT COLLATE "C" NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+     status TEXT NOT NULL,
+     data   JSON NOT NULL
+   );
+   CREATE INDEX run_wait_run ON run_wait (run_id, id);
+   CREATE INDEX run_wait_pending ON run_wait (id) WHERE status = 'pending';`,
 ]
 
 export const migration: Migrations.Plan = { scope: "run", steps: STEPS }
@@ -135,6 +145,9 @@ export function connect(sql: SQL): Store.Store {
         await tx`UPDATE run
           SET status = ${info.status}, info = ${json(info)}::text::json, messages = ${json(outcome.messages)}::text::json
           WHERE id = ${runID}`
+        // A finished run waits for nothing.
+        for (const wait of await runWaits(tx, runID, "pending"))
+          await putWait(tx, Store.decided(wait, false, { status: "cancelled" }, Date.now()).wait)
         return insertEvent(tx, runID, Store.finishedEvent(outcome))
       }),
     async get(runID) {
@@ -356,6 +369,53 @@ export function connect(sql: SQL): Store.Store {
         if (write.state !== "unknown" && !(write.state === "dispatched" && row.status !== "running")) return undefined
         return putWrite(tx, write, { reconciliation })
       }),
+    openWait: (owner, wait, checkpoint) =>
+      sql.begin(async (tx) => {
+        if (!(await lockRun(tx, wait.runID, owner))) return false
+        await tx`INSERT INTO run_wait (id, run_id, status, data)
+          VALUES (${wait.id}, ${wait.runID}, ${wait.status}, ${json(wait)}::text::json)`
+        if (checkpoint)
+          await tx`INSERT INTO run_checkpoint (run_id, snapshot)
+            VALUES (${wait.runID}, ${json(checkpoint)}::text::json)
+            ON CONFLICT (run_id) DO UPDATE SET snapshot = EXCLUDED.snapshot`
+        return true
+      }),
+    async getWait(id) {
+      const rows: { data: string }[] = await sql`SELECT data::text AS data FROM run_wait WHERE id = ${id}`
+      return rows[0] && readWait(rows[0])
+    },
+    async waits(query = {}) {
+      if (query.runID !== undefined) return runWaits(sql, query.runID, query.status)
+      // The pending ones are looked up often, across every run.
+      const rows: { data: string }[] =
+        query.status === "pending"
+          ? await sql`SELECT data::text AS data FROM run_wait WHERE status = 'pending' ORDER BY id`
+          : await sql`SELECT data::text AS data FROM run_wait
+              WHERE (${query.status ?? null}::text IS NULL OR status = ${query.status ?? null}::text) ORDER BY id`
+      return rows.map(readWait)
+    },
+    decideWait: (id, decision, at, owner) =>
+      sql.begin(async (tx) => {
+        const found: { run_id: string }[] = await tx`SELECT run_id FROM run_wait WHERE id = ${id}`
+        if (!found[0]) return undefined
+        // The run's row is locked first, as `finish` does, so decisions and the run's end take turns.
+        const runs: { owner: string; status: string }[] =
+          await tx`SELECT owner, status FROM run WHERE id = ${found[0].run_id} FOR UPDATE`
+        const rows: { data: string }[] = await tx`SELECT data::text AS data FROM run_wait WHERE id = ${id}`
+        const run = runs[0]
+        if (!run || !rows[0]) return undefined
+        const wait = readWait(rows[0])
+        const running = run.status === "running"
+        if (owner !== undefined && !(running && run.owner === owner)) return { won: false, wait }
+        const result = Store.decided(wait, running, decision, at)
+        if (result.wait !== wait) await putWait(tx, result.wait)
+        return result
+      }),
+    async holds(runID, owner) {
+      const rows: unknown[] =
+        await sql`SELECT 1 FROM run WHERE id = ${runID} AND owner = ${owner} AND status = 'running'`
+      return rows.length === 1
+    },
     async savedRules() {
       const rows: { rule: string }[] = await sql`SELECT rule::text AS rule FROM permission_rule ORDER BY position`
       return rows.map((row) => Permission.SavedRule.parse(JSON.parse(row.rule)))
@@ -376,6 +436,20 @@ async function insertRun(sql: SQL, input: Store.CreateInput, info: Run.Info) {
   await sql`INSERT INTO run (id, owner, session_id, status, info, parts)
     VALUES (${input.id}, ${input.owner}, ${input.sessionID ?? null}, ${info.status}, ${json(info)}::text::json,
       ${info.parts ? json(info.parts) : null}::text::json)`
+}
+
+async function runWaits(sql: SQL, runID: string, status?: Wait.Status) {
+  const rows: { data: string }[] = await sql`SELECT data::text AS data FROM run_wait
+    WHERE run_id = ${runID} AND (${status ?? null}::text IS NULL OR status = ${status ?? null}::text) ORDER BY id`
+  return rows.map(readWait)
+}
+
+async function putWait(sql: SQL, wait: Wait.Info) {
+  await sql`UPDATE run_wait SET status = ${wait.status}, data = ${json(wait)}::text::json WHERE id = ${wait.id}`
+}
+
+function readWait(row: { data: string }) {
+  return Wait.Info.parse(JSON.parse(row.data))
 }
 
 /** Holds the run's row, so no `adopt` or `finish` lands between the ownership check and the write. */
