@@ -51,6 +51,8 @@ it.each([
       value: 1,
       source: "server",
       names: "x, y",
+      label: "x",
+      labels: "x",
       version: 1,
       published: 1,
       revision: 1,

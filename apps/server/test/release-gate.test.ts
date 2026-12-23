@@ -233,9 +233,9 @@ for (const [name, skip, database] of [
       const report = await compare(ctx, agentID, version)
       await expect(promote(ctx, agentID, report)).rejects.toMatchObject({ status: 400 })
       // Nor does giving another label a share of new sessions.
-      await expect(
-        ctx.client.agent.promote(agentID, "canary", { version, weight: 1 }),
-      ).rejects.toMatchObject({ status: 400 })
+      await expect(ctx.client.agent.promote(agentID, "canary", { version, weight: 1 })).rejects.toMatchObject({
+        status: 400,
+      })
       expect((await ctx.client.agent.draft(agentID)).labels).toEqual({ latest: 2, production: 1 })
       expect(await ctx.client.agent.releaseHistory(agentID)).toHaveLength(1)
     })
@@ -356,14 +356,18 @@ for (const [name, skip, database] of [
 
       await ctx.client.agent.promote(agentID, "production", { version: 1, reason: "restore" })
       const next = await ctx.client.session.create({ agentID })
-      await (await start(next.id, "go")).done
+      await (
+        await start(next.id, "go")
+      ).done
       expect(prompts()).toContain("V1")
 
       // The pending wait resumes under the release it started with, and so does a follow-up in its session.
       await ctx.client.permission.reply(waiting.request!, "once")
       await waiting.done
       expect(prompts()).toContain("V2")
-      await (await start(live.id, "go")).done
+      await (
+        await start(live.id, "go")
+      ).done
       expect(prompts()).toContain("V2")
 
       expect((await ctx.client.agent.releaseHistory(agentID)).slice(1)).toMatchObject([

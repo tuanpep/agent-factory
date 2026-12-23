@@ -5517,16 +5517,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const current = agentLabels.get(id)?.[label]
     const moved = (await options.agents.releaseHistory(id)).filter((entry) => entry.label === label)
     const last = moved.at(-1)
+    const before = agentRouting.get(id)?.[label] ?? 0
+    const weight = input.weight ?? before
+    const startsRouting = weight > 0 && before === 0
     // Putting back what the last promotion replaced needs no new evidence. Undoing that again does.
     const restores =
       input.reportID === undefined &&
+      !startsRouting &&
       current !== input.version &&
       !!last &&
       !last.restored &&
       last.version === current &&
       last.previousVersion === input.version
-    const before = agentRouting.get(id)?.[label] ?? 0
-    const weight = input.weight ?? before
     const reject = (path: string, message: string) => ({ errors: [{ path: [path], message }] })
     const write = {
       ...(actor ? { actor: actor.id } : {}),
@@ -5541,7 +5543,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         throw new Access.ForbiddenError("Only a reviewer named in the release policy may move this label")
     }
     // A guarded movement is another version, or a label that starts to take new sessions.
-    const moves = !!guarded && (current !== input.version || (weight > 0 && before === 0))
+    const moves = !!guarded && (current !== input.version || startsRouting)
     if (moves && !restores && input.reportID === undefined)
       return reject("reportID", "A release policy guards this label: compare the releases and name the report")
     if (input.reportID !== undefined) {

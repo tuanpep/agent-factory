@@ -417,7 +417,10 @@ export function create(options: Options = {}) {
       scores: async (agentID: string) =>
         read(await send(Api.routes.agent.scores, { params: { agentID } }), Api.routes.agent.scores.response),
       releasePolicy: async (agentID: string) =>
-        read(await send(Api.routes.agent.releasePolicy, { params: { agentID } }), Api.routes.agent.releasePolicy.response),
+        read(
+          await send(Api.routes.agent.releasePolicy, { params: { agentID } }),
+          Api.routes.agent.releasePolicy.response,
+        ),
       setReleasePolicy: async (agentID: string, input: z.input<typeof Api.routes.agent.setReleasePolicy.body>) =>
         read(
           await send(Api.routes.agent.setReleasePolicy, { params: { agentID }, body: input }),

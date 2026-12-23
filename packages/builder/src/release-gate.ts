@@ -74,8 +74,7 @@ export function absentCase(caseID: string): AgentRelease.CaseComparison {
   return { caseID: caseID as AgentRelease.CaseComparison["caseID"], name: "", critical: true, outcome: "missing" }
 }
 
-const total = (values: readonly (number | undefined)[]) =>
-  values.reduce<number>((sum, value) => sum + (value ?? 0), 0)
+const total = (values: readonly (number | undefined)[]) => values.reduce<number>((sum, value) => sum + (value ?? 0), 0)
 
 export function summarize(cases: readonly AgentRelease.CaseComparison[]): AgentRelease.Report["summary"] {
   const costs = cases.flatMap((entry) => (entry.costDelta === undefined ? [] : [entry.costDelta]))
@@ -112,7 +111,9 @@ export function blockers(
       return [`The ${name} of a run is unknown, so its threshold cannot be checked`]
     const before = total(compared.map((entry) => entry.baseline![metric]))
     const after = total(compared.map((entry) => entry.candidate![metric]))
-    return after > before * (1 + limit) ? [`Total ${name} rose from ${before} to ${after}, above the allowed ${limit}`] : []
+    return after > before * (1 + limit)
+      ? [`Total ${name} rose from ${before} to ${after}, above the allowed ${limit}`]
+      : []
   }
   return [
     ...perCase,

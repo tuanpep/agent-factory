@@ -1466,6 +1466,71 @@
         "fileName": "Name the file.",
         "duplicateFile": "Another expected file already uses this name."
       }
+    },
+    "release": {
+      "title": "Compare releases",
+      "description": "Run the saved tests on the current release and on a candidate, then promote on that evidence.",
+      "guarded": "A release policy guards: {labels}.",
+      "unguarded": "No release policy: the comparison is for review only.",
+      "label": "Target label",
+      "candidate": "Candidate version",
+      "versionLabel": "v{version}",
+      "model": "Model",
+      "models": {
+        "scripted": "Scripted",
+        "agent": "Agent's model"
+      },
+      "compare": "Compare",
+      "restore": "Restore previous release v{version}",
+      "restoreReason": "Restore v{version}",
+      "reportTitle": "Latest report: {label}, v{from} to v{to}",
+      "reportFirst": "Latest report: {label}, v{to} (no current release)",
+      "summary": {
+        "regressions": "Regressions: {count}",
+        "missing": "Missing evidence: {count}",
+        "failedCritical": "Failed critical: {count}",
+        "cost": "Cost: {value} USD",
+        "latency": "Latency: {value} ms"
+      },
+      "blocked": "This evidence does not allow promotion",
+      "casesCaption": "Results per test case",
+      "historyCaption": "Release history",
+      "noCases": "No saved test cases.",
+      "columns": {
+        "case": "Test case",
+        "baseline": "Current",
+        "candidate": "Candidate",
+        "outcome": "Outcome",
+        "cost": "Cost change",
+        "latency": "Latency change",
+        "label": "Label",
+        "change": "Release",
+        "actor": "By",
+        "report": "Report",
+        "createdAt": "When"
+      },
+      "status": {
+        "pending": "Pending",
+        "running": "Running",
+        "passed": "Passed",
+        "failed": "Failed",
+        "error": "Error"
+      },
+      "outcome": {
+        "passed": "Passed",
+        "failed": "Failed",
+        "regressed": "Regressed",
+        "fixed": "Fixed",
+        "missing": "Missing"
+      },
+      "critical": "Critical",
+      "none": "None",
+      "unknown": "Unknown",
+      "milliseconds": "{value} ms",
+      "first": "v{version}",
+      "change": "v{from} to v{to}",
+      "restored": "Restored",
+      "promote": "Promote v{version} to {label}"
     }
   },
   "Toolboxes": {
