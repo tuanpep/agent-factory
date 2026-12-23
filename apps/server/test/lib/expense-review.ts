@@ -10,21 +10,36 @@ import { Config } from "@xone/agent/config"
 import type { Model } from "@xone/agent/model"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
+import { Database } from "@xone/agent/store/database"
+import { Migrations } from "@xone/agent/store/migrations"
+import { PostgresStore } from "@xone/agent/store/postgres"
 import { AgentStore } from "@xone/builder/agent-store"
+import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
 import { ArtifactStore } from "@xone/builder/artifact-store"
+import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
+import { ChannelStore } from "@xone/builder/channel-store"
+import { PostgresChannelStore } from "@xone/builder/channel-store/postgres"
 import { FileStore } from "@xone/builder/file-store"
 import { IdentityStore } from "@xone/builder/identity-store"
+import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
 import { KnowledgeStore } from "@xone/builder/knowledge-store"
+import { PostgresKnowledgeStore } from "@xone/builder/knowledge-store/postgres"
 import { RegistryStore } from "@xone/builder/registry-store"
+import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
 import { SecretStore } from "@xone/builder/secret-store"
+import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
+import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Client } from "@xone/contracts/client"
 import type { Event } from "@xone/contracts/event"
 import type { Permission } from "@xone/contracts/permission"
+import type { Run } from "@xone/contracts/run"
+import { RunTimeline } from "@xone/contracts/run-timeline"
 import { Toolbox } from "@xone/contracts/toolbox"
 
+import { tmpDatabase } from "../../../../packages/agent/test/lib/postgres"
 import { Server } from "../../src/server"
 import { adminSession, tokenFor, userSession } from "./client"
 
@@ -73,35 +88,102 @@ export const turns = {
   say: (text: string): ScriptedModel.Reply => ({ text }),
 }
 
+/** Where the server keeps its records. `postgres` needs `XONE_TEST_DATABASE_URL`. */
+export type Adapter = "memory" | "postgres"
+
 export type Scenario = Awaited<ReturnType<typeof start>>
+
+/**
+ * The stores of one scenario. `open` gives what one server process holds: the same objects in memory, and its own
+ * connections to the scenario's database on PostgreSQL.
+ */
+async function storage(adapter: Adapter) {
+  const files = FileStore.memory()
+  const artifacts = (store: ArtifactStore.Store) => Artifacts.create({ store, files, writes: true })
+  if (adapter === "memory") {
+    const stores = {
+      runs: Store.memory(),
+      agents: AgentStore.memory(),
+      registry: RegistryStore.memory(),
+      secretStore: SecretStore.memory(),
+      toolboxes: ToolboxStore.memory(),
+      knowledgeStore: KnowledgeStore.memory(),
+      channelStore: ChannelStore.memory(),
+      identity: IdentityStore.memory(),
+      files,
+      artifacts: artifacts(ArtifactStore.memory()),
+    }
+    return { open: () => stores, close: async () => {} }
+  }
+  const database = await tmpDatabase()
+  const setup = Database.open(database.url)
+  await Migrations.applyAll(
+    setup,
+    [
+      PostgresStore,
+      PostgresAgentStore,
+      PostgresRegistryStore,
+      PostgresArtifactStore,
+      PostgresToolboxStore,
+      PostgresIdentityStore,
+      PostgresSecretStore,
+      PostgresKnowledgeStore,
+      PostgresChannelStore,
+    ].map((store) => store.migration),
+  )
+  await setup.close()
+  const connections: ReturnType<typeof Database.open>[] = []
+  return {
+    open() {
+      const sql = Database.open(database.url)
+      connections.push(sql)
+      return {
+        runs: PostgresStore.connect(sql),
+        agents: PostgresAgentStore.connect(sql),
+        registry: PostgresRegistryStore.connect(sql),
+        secretStore: PostgresSecretStore.connect(sql),
+        toolboxes: PostgresToolboxStore.connect(sql),
+        knowledgeStore: PostgresKnowledgeStore.connect(sql),
+        channelStore: PostgresChannelStore.connect(sql),
+        identity: PostgresIdentityStore.connect(sql),
+        files,
+        artifacts: artifacts(PostgresArtifactStore.connect(sql)),
+      }
+    },
+    async close() {
+      await Promise.all(connections.map((sql) => sql.close()))
+      await database[Symbol.asyncDispose]()
+    },
+  }
+}
 
 /**
  * A real server on a free port, a counting ticket service and the expense review's resources. `lookup` lets the
  * ticket operation ask the service what exists. `dies` makes this server's lease look expired, so `restart` takes
  * its runs over.
  */
-export async function start(script: ScriptedModel.Reply[], options: { lookup?: boolean; dies?: boolean } = {}) {
+export async function start(
+  script: ScriptedModel.Reply[],
+  options: { lookup?: boolean; dies?: boolean; adapter?: Adapter } = {},
+) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-expense-"))
   const config = await Config.load({ directory })
-  const files = FileStore.memory()
-  const identity = IdentityStore.memory()
   const scripted = ScriptedModel.create(script)
-  const runs = Store.memory()
-  const stores = {
-    agents: AgentStore.memory(),
-    registry: RegistryStore.memory(),
-    secretStore: SecretStore.memory(),
-    toolboxes: ToolboxStore.memory(),
-    knowledgeStore: KnowledgeStore.memory(),
-    identity,
-    files,
-    artifacts: Artifacts.create({ store: ArtifactStore.memory(), files, writes: true }),
-  }
-  const application = await Server.compose(config, {
-    ...stores,
-    runs: options.dies ? { ...runs, heartbeat: (owner) => runs.heartbeat(owner, 0) } : runs,
-    model: scripted.model,
-  })
+  const database = await storage(options.adapter ?? "memory")
+  const stores = database.open()
+  const { identity, runs } = stores
+  const compose = (held: typeof stores, model: Model.Info) =>
+    Server.compose(config, {
+      ...held,
+      // Only the messaging channel uses these two: it seals its signing secrets and links back to Chat.
+      secretKeyring: { active: "k1", keys: { k1: Buffer.alloc(32, 7).toString("base64") } },
+      publicUrl: "https://chat.example.test",
+      model,
+    })
+  const application = await compose(
+    options.dies ? { ...stores, runs: { ...runs, heartbeat: (owner) => runs.heartbeat(owner, 0) } } : stores,
+    scripted.model,
+  )
   const app = application.builder
   // Platform settings only: the report write needs no approval, and the local ticket service may be reached.
   await app.settings.update({
@@ -116,7 +198,8 @@ export async function start(script: ScriptedModel.Reply[], options: { lookup?: b
   const restarted: (() => unknown)[] = []
   /** Another server process over the same stores, as after this one's death. It resumes what was left running. */
   async function restart(replies: ScriptedModel.Reply[]) {
-    const next = await Server.compose(config, { ...stores, runs, model: ScriptedModel.create(replies).model })
+    const model = ScriptedModel.create(replies)
+    const next = await compose(database.open(), model.model)
     const listening = Server.listen(next, { port: 0 })
     restarted.push(async () => {
       listening.stop(true)
@@ -126,7 +209,7 @@ export async function start(script: ScriptedModel.Reply[], options: { lookup?: b
       baseUrl: listening.url.origin,
       token: await tokenFor(listening.url.origin, requester.account.email, requester.password, ["read", "write"]),
     })
-    return { client, engine: next.builder.engine }
+    return { client, engine: next.builder.engine, requests: model.requests }
   }
 
   async function close() {
@@ -134,6 +217,7 @@ export async function start(script: ScriptedModel.Reply[], options: { lookup?: b
     tickets.stop()
     server.stop(true)
     await app.close()
+    await database.close()
     await rm(directory, { recursive: true, force: true })
   }
 
@@ -188,6 +272,8 @@ export async function start(script: ScriptedModel.Reply[], options: { lookup?: b
     const run = await requester.client.run.get(runID)
     const detail = await admin.client.agent.get(agent.id)
     const childIDs = events.flatMap((event) => (event.type === "subagent.started" ? [event.childRunID] : []))
+    const asked = events.flatMap((event) => (event.type === "permission.asked" ? [event.request.id] : []))
+    const reports = await requester.client.run.artifacts(runID)
     return {
       runID,
       childIDs,
@@ -195,12 +281,49 @@ export async function start(script: ScriptedModel.Reply[], options: { lookup?: b
       version: run.parts?.find((part) => part.kind === "agent" && part.id === agent.id)?.version,
       pins: run.pins ?? [],
       parts: run.parts ?? [],
+      snapshot: run.snapshot,
       seq: events.map((event) => event.seq),
       decisions: events.flatMap((event) => (event.type === "permission.replied" ? [event.reply] : [])),
+      waits: await Promise.all(asked.map((id) => requester.client.wait.get(id))),
+      effects: (await requester.client.run.writes(runID)).filter((write) => write.tool === TICKET_TOOL),
       ticketWrites: tickets.writes.length,
       usage: run.usage,
-      reports: await requester.client.run.artifacts(runID),
+      reports,
+      reportLinks: reports.map((report) => `/api/runs/${runID}/artifacts/${report.id}/download`),
       run,
+    }
+  }
+
+  /**
+   * One finished run as every surface reads it: the timeline Chat folds from the `live` events onto the started run,
+   * the one both sites fold after a reload with the original run ID, the API, and the audit Studio shows.
+   */
+  async function views(started: Run.Info, live: Event.Info[]) {
+    const stored = await requester.client.run.get(started.id)
+    const replayed = await follow(started.id)
+    const shown = (view: RunTimeline.Info) => ({
+      status: view.status,
+      decision: view.output,
+      evidence: view.citations?.map((citation) => citation.documentName) ?? [],
+      warnings: view.warnings ?? [],
+      ticket: view.trace.flatMap((item) =>
+        item.kind === "tool" && item.tool === TICKET_TOOL ? [RunTimeline.effect(item, view.status !== "running")] : [],
+      ),
+    })
+    const audit = (await requester.client.run.audit(started.id)).run
+    return {
+      live: shown(live.reduce<RunTimeline.Info>(RunTimeline.apply, RunTimeline.fromInfo(started))),
+      reloaded: shown(RunTimeline.fold(stored, replayed)),
+      api: {
+        status: stored.status,
+        decision: stored.output,
+        evidence: stored.citations?.map((citation) => citation.documentName) ?? [],
+        warnings: stored.warnings ?? [],
+      },
+      writes: (await requester.client.run.writes(started.id))
+        .filter((write) => write.tool === TICKET_TOOL)
+        .map((write) => write.state),
+      audit: audit.effects.filter((effect) => effect.tool === TICKET_TOOL).map((effect) => effect.state),
     }
   }
 
@@ -209,6 +332,7 @@ export async function start(script: ScriptedModel.Reply[], options: { lookup?: b
     identity,
     ...resources,
     requests: scripted.requests,
+    channels: application.channels,
     tickets,
     runs,
     restart,
@@ -216,6 +340,7 @@ export async function start(script: ScriptedModel.Reply[], options: { lookup?: b
     launch,
     follow,
     capture,
+    views,
     close,
   }
 }
