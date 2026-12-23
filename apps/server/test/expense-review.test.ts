@@ -1,0 +1,291 @@
+/**
+ * AGE-31: expense review from receipt upload to ticket confirmation. Draft-versus-published selection is covered by
+ * the AGE-3 matrix, not here. `test.todo` marks acceptance cases whose capability does not exist yet.
+ */
+import { afterEach, describe, expect, test } from "bun:test"
+import type { ScriptedModel } from "@xone/agent/model/scripted"
+import { Client } from "@xone/contracts/client"
+import type { Event } from "@xone/contracts/event"
+
+import { ExpenseReview } from "./lib/expense-review"
+import { tokenFor, userSession } from "./lib/client"
+
+const { turns } = ExpenseReview
+
+const cleanup: (() => unknown)[] = []
+afterEach(async () => {
+  await Promise.all(cleanup.splice(0).map((stop) => stop()))
+})
+
+async function setup(script: ScriptedModel.Reply[]) {
+  const scenario = await ExpenseReview.start(script)
+  cleanup.push(scenario.close)
+  return scenario
+}
+
+const full = () => [...turns.lookup(), turns.cite(), turns.report(), turns.ticket(), turns.submit()]
+
+function finished(events: Event.Info[]) {
+  const last = events.at(-1)
+  if (last?.type !== "run.finished") throw new Error(`The run did not finish: ${last?.type}`)
+  return last
+}
+
+describe("an approved review", () => {
+  test("decides review, cites the policy and confirms one ticket, each checked on its own", async () => {
+    const ctx = await setup(full())
+    const run = await ctx.launch()
+    const events = await ctx.follow(run.id, { reply: "once" })
+    const record = await ctx.capture(run.id, events)
+
+    // The decision.
+    expect(finished(events)).toMatchObject({ status: "completed", output: ExpenseReview.RESULT })
+    // The citation.
+    expect(record.run.citations).toEqual([
+      expect.objectContaining({ documentID: ctx.document.id, documentName: "expense-policy.txt" }),
+    ])
+    // The report, linked to this run.
+    expect(finished(events).warnings).toBeUndefined()
+    expect(record.reports.map((report) => report.filename)).toEqual([ExpenseReview.REPORT])
+    expect(await (await ctx.requester.client.run.download(run.id, record.reports[0]!.id)).text()).toContain(
+      "needs review",
+    )
+    // The ticket.
+    expect(ExpenseReview.confirmations(events)).toHaveLength(1)
+    expect(ctx.tickets.writes).toEqual([{ body: { amount: 42 }, idempotencyKey: expect.stringContaining(run.id) }])
+
+    expect(record).toMatchObject({ revision: 1, version: 1, decisions: ["once"], ticketWrites: 1 })
+    expect(record.seq).toEqual(record.seq.map((_, index) => index + 1))
+    expect(record.parts.map((part) => [part.kind, part.id, part.version])).toEqual([
+      ["agent", ctx.agent.id, 1],
+      ["policy", ctx.approval.id, 1],
+    ])
+    expect(record.pins).toContainEqual(
+      expect.objectContaining({
+        toolboxID: ctx.ticketBox.toolbox,
+        toolboxVersion: ctx.ticketBox.version,
+        toolName: ExpenseReview.TICKET_TOOL,
+      }),
+    )
+    expect(record.usage.total).toBeGreaterThan(0)
+    expect(record.usage).toEqual(finished(events).usage)
+  })
+
+  test("looks the limit up in a read-only child run without asking for approval", async () => {
+    const ctx = await setup(full())
+    const run = await ctx.launch()
+    const events = await ctx.follow(run.id, { reply: "once" })
+    const { childIDs } = await ctx.capture(run.id, events)
+
+    expect(childIDs).toHaveLength(1)
+    const child = await ctx.requester.client.run.get(childIDs[0]!)
+    expect(child).toMatchObject({ parentRunID: run.id, agentID: ctx.child.id, status: "completed", toolCalls: 1 })
+    const childEvents = await ctx.follow(child.id)
+    expect(childEvents.filter((event) => event.type === "permission.asked")).toEqual([])
+    expect(childEvents.find((event) => event.type === "tool.finished")).toMatchObject({
+      tool: "limits_get_limit",
+      isError: false,
+    })
+    expect(events.filter((event) => event.type === "permission.asked")).toEqual([
+      expect.objectContaining({ request: expect.objectContaining({ tool: ExpenseReview.TICKET_TOOL }) }),
+    ])
+  })
+
+  test("reads back the same result with the original run ID as the live stream reported", async () => {
+    const ctx = await setup(full())
+    const run = await ctx.launch()
+    const live = await ctx.follow(run.id, { reply: "once" })
+    const { status, answer, output, citations, warnings, usage } = finished(live)
+
+    const reader = Client.create({
+      baseUrl: ctx.url,
+      token: await tokenFor(ctx.url, ctx.requester.account.email, ctx.requester.password, ["read"]),
+    })
+    const stored = await reader.run.get(run.id)
+    expect(stored).toMatchObject({ id: run.id, status, answer, output, usage })
+    expect(stored.citations).toEqual(citations)
+    expect(stored.warnings).toEqual(warnings)
+    expect(await ctx.follow(run.id)).toEqual(live)
+  })
+})
+
+describe("missing or invalid results", () => {
+  test("keeps the decision and warns about the missing report, live and after reload", async () => {
+    const ctx = await setup([turns.ticket(), turns.submit(), turns.say("No report.")])
+    const run = await ctx.launch()
+    const events = await ctx.follow(run.id, { reply: "once" })
+    const warnings = [`Required output file '${ExpenseReview.REPORT}' is missing.`]
+
+    expect(finished(events)).toMatchObject({ status: "completed", output: ExpenseReview.RESULT, warnings })
+    expect(await ctx.requester.client.run.get(run.id)).toMatchObject({ output: ExpenseReview.RESULT, warnings })
+    expect(await ctx.requester.client.run.artifacts(run.id)).toEqual([])
+    expect(ExpenseReview.confirmations(events)).toHaveLength(1)
+  })
+
+  test("fails on a truncated JSON answer and records no decision, live and after reload", async () => {
+    const ctx = await setup([turns.say('{"amount":42,'), turns.say('{"amount":42,')])
+    const run = await ctx.launch()
+    const events = await ctx.follow(run.id)
+    const stored = await ctx.requester.client.run.get(run.id)
+
+    expect(finished(events).status).toBe("failed")
+    expect(finished(events).output).toBeUndefined()
+    expect(stored).toMatchObject({ status: "failed", answer: finished(events).answer })
+    expect(stored.output).toBeUndefined()
+    expect(ctx.tickets.writes).toEqual([])
+  })
+})
+
+describe("approval and the ticket write", () => {
+  test("a denial writes no ticket and confirms none", async () => {
+    const ctx = await setup([turns.ticket(), turns.report(), turns.submit()])
+    const run = await ctx.launch()
+    const events = await ctx.follow(run.id, { reply: "reject" })
+
+    expect((await ctx.capture(run.id, events)).decisions).toEqual(["reject"])
+    expect(ExpenseReview.ticketResults(events)).toEqual([expect.objectContaining({ approval: "rejected" })])
+    expect(ExpenseReview.confirmations(events)).toEqual([])
+    expect(ctx.tickets.writes).toEqual([])
+  })
+
+  test("only the run's user can answer, with write scope, and only once", async () => {
+    const ctx = await setup([turns.ticket(), turns.report(), turns.submit()])
+    const run = await ctx.launch()
+    const asked = (await ctx.follow(run.id, { until: (event) => event.type === "permission.asked" })).at(-1)
+    if (asked?.type !== "permission.asked") throw new Error("No approval was asked for")
+
+    const other = await userSession(ctx.url, ctx.identity, { email: "other@example.test" })
+    const readOnly = Client.create({
+      baseUrl: ctx.url,
+      token: await tokenFor(ctx.url, ctx.requester.account.email, ctx.requester.password, ["read"]),
+    })
+    await expect(other.client.permission.reply(asked.request.id, "once")).rejects.toMatchObject({ status: 404 })
+    await expect(readOnly.permission.reply(asked.request.id, "once")).rejects.toMatchObject({ status: 403 })
+    expect(ctx.tickets.writes).toEqual([])
+
+    await ctx.reviewer.permission.reply(asked.request.id, "once")
+    await expect(ctx.reviewer.permission.reply(asked.request.id, "once")).rejects.toMatchObject({ status: 404 })
+    await ctx.follow(run.id)
+    expect(ctx.tickets.writes).toHaveLength(1)
+  })
+
+  test("a lost ticket response is not retried and is never a confirmed ticket", async () => {
+    const ctx = await setup([turns.ticket(), turns.report(), turns.submit()])
+    ctx.tickets.hold()
+    const run = await ctx.launch()
+    const events = await ctx.follow(run.id, { reply: "once" })
+
+    expect(ctx.tickets.writes).toHaveLength(1)
+    expect(ExpenseReview.ticketResults(events)).toEqual([
+      expect.objectContaining({ isError: true, output: expect.stringContaining("timed out") }),
+    ])
+    expect(ExpenseReview.confirmations(events)).toEqual([])
+    expect(await ctx.requester.client.run.get(run.id)).toMatchObject({ toolErrors: 1 })
+  })
+
+  /**
+   * Deviation: the engine keeps no "outcome unknown" state for a write, so when the model asks for the same ticket
+   * again, an ordinary approval sends a second write under a new idempotency key.
+   */
+  test.failing("a lost ticket response is never followed by a second write of the same ticket", async () => {
+    const ctx = await setup([turns.ticket(), turns.ticket(), turns.report(), turns.submit()])
+    ctx.tickets.hold()
+    const run = await ctx.launch()
+    await ctx.follow(run.id, { reply: "once" })
+
+    expect(ctx.tickets.writes).toHaveLength(1)
+  })
+})
+
+describe("receipts that are refused", () => {
+  test("an unsupported type or another session's receipt starts no run, model call or write", async () => {
+    const ctx = await setup([])
+    const own = await ctx.upload()
+    const elsewhere = await ctx.upload()
+    const other = await userSession(ctx.url, ctx.identity, { email: "other@example.test" })
+    const foreign = await ctx.upload(other.client)
+    const image = await ctx.upload(ctx.requester.client, "image/png", "receipt.png")
+    const task = "Review the attached receipt."
+    const cases = [
+      { input: image, message: "not accepted" },
+      { input: { sessionID: own.sessionID, attachments: elsewhere.attachments }, message: "not in this session" },
+      { input: { sessionID: own.sessionID, attachments: foreign.attachments }, message: "not in this session" },
+    ]
+
+    // The draft and the published version declare the same files here; where they differ is AGE-3's matrix.
+    for (const draft of [false, true])
+      for (const { input, message } of cases)
+        await expect(ctx.requester.client.run.create({ task, draft, ...input })).rejects.toMatchObject({
+          status: 400,
+          message: expect.stringContaining(message),
+        })
+    expect(ctx.requests).toEqual([])
+    expect(await ctx.requester.client.run.list()).toEqual([])
+    expect(ctx.tickets.writes).toEqual([])
+  })
+})
+
+describe("releases", () => {
+  test("active runs keep their version while a new one is promoted and then rolled back", async () => {
+    const ctx = await setup([
+      turns.ticket(),
+      turns.ticket(),
+      turns.report(),
+      turns.submit(),
+      turns.report(),
+      turns.submit(),
+      turns.say("Checked."),
+      turns.say("Checked."),
+    ])
+    const asked = (event: Event.Streamed) => event.type === "permission.asked"
+    const agents = ctx.admin.client.agent
+
+    const first = await ctx.launch()
+    await ctx.follow(first.id, { until: asked })
+
+    await agents.saveDraft(ctx.agent.id, {
+      ...ctx.agent,
+      prompt: "Review expense claims. Version two.",
+      expectedRevision: 1,
+    })
+    expect((await agents.publish(ctx.agent.id)).version).toBe(2)
+    const second = await ctx.launch()
+    await ctx.follow(second.id, { until: asked })
+
+    // The first run finishes while version 2 is in production, the second after the rollback to version 1.
+    const firstFrom = ctx.requests.length
+    const firstEvents = await ctx.follow(first.id, { reply: "once" })
+    const firstRequests = ctx.requests.slice(firstFrom)
+    await agents.promote(ctx.agent.id, "production", { version: 1 })
+    expect((await ctx.requester.client.run.get(second.id)).status).toBe("running")
+    const secondFrom = ctx.requests.length
+    const secondEvents = await ctx.follow(second.id, { reply: "once" })
+    const secondRequests = ctx.requests.slice(secondFrom)
+
+    expect((await ctx.capture(first.id, firstEvents)).version).toBe(1)
+    expect((await ctx.capture(second.id, secondEvents)).version).toBe(2)
+    expect(firstRequests.map(ExpenseReview.systemPrompt)).toEqual([
+      expect.stringContaining("Version one."),
+      expect.stringContaining("Version one."),
+    ])
+    expect(secondRequests.map(ExpenseReview.systemPrompt)).toEqual([
+      expect.stringContaining("Version two."),
+      expect.stringContaining("Version two."),
+    ])
+
+    const after = await ctx.launch()
+    const afterEvents = await ctx.follow(after.id)
+    expect((await ctx.capture(after.id, afterEvents)).version).toBe(1)
+  })
+})
+
+describe("not yet available", () => {
+  test.todo("Chat and Studio render the run's decision and missing-report warning (apps: neither reads them)")
+  test.todo("restart during approval keeps the request and accepts one reply (engine: pending approvals are in memory)")
+  test.todo("an edited amount needs a new approval (permission gate: an edit runs under the reply that made it)")
+  test.todo("a lost response is recorded as unknown until verified (contracts and engine: no effect status)")
+  test.todo("a reviewer other than the requester approves (access: only the run's user or an admin may reply)")
+  test.todo("the policy is selected from trusted attributes (builder: an agent lists fixed knowledge bases)")
+  test.todo("one unsupported citation is repaired (engine: citations are collected, never checked)")
+  test.todo("duplicate message delivery produces one response (messaging: no inbound channel exists)")
+})
