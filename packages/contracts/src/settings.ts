@@ -5,6 +5,7 @@ import { z } from "zod"
 import { Memory } from "./memory"
 
 import { Auth } from "./auth"
+import { Evaluation } from "./evaluation"
 import { Id } from "./id"
 import { ModelChoice } from "./model-choice"
 import { Permission } from "./permission"
@@ -169,6 +170,15 @@ export const Info = z.object({
   scoring: z
     .object({
       budget: z.number().nonnegative().default(1),
+      /** Opt-in sampled scoring of delivered runs. None by default. */
+      sampling: z
+        .array(Evaluation.Policy)
+        .max(50)
+        .refine(
+          (policies) => new Set(policies.map((policy) => policy.id)).size === policies.length,
+          "IDs must be unique",
+        )
+        .optional(),
     })
     .prefault({}),
   /** Background memory extraction defaults and per-namespace maintenance limits. */

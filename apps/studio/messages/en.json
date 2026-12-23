@@ -1159,7 +1159,26 @@
       "userFeedback": "User feedback",
       "addTestCase": "Add as test case",
       "added": "Added",
-      "addedHint": "Copied the task and failing check into a test case."
+      "addedHint": "Copied the task and failing check into a test case.",
+      "sampledTitle": "Sampled evaluation",
+      "sampledDescription": "Delivered runs scored by sampling policies, per release. An unavailable result is neither a pass nor a fail.",
+      "sampledRelease": "v{version} · {policy} · rubric {revision}",
+      "sampledCounts": "Eligible {eligible} · Selected {selected} · Scored {scored} · Failed {failed} · Unavailable {unavailable} · Pending {pending}",
+      "sampledCoverage": "Coverage {coverage} of eligible runs",
+      "sampledReason": "{reason}: {count}",
+      "sampledReasons": {
+        "consent_revoked": "Consent revoked",
+        "out_of_scope": "No longer in scope",
+        "expired": "Past retention",
+        "rubric_changed": "Rubric changed",
+        "budget": "Budget insufficient",
+        "unpriced": "No configured price for the judge model",
+        "cost_unknown": "Stopped after a call of unknown cost",
+        "scorer_unavailable": "Scorer unavailable",
+        "timeout": "Timed out",
+        "unreadable_verdict": "Unreadable verdict",
+        "interrupted": "Interrupted"
+      }
     },
     "tests": {
       "title": "Test cases",
