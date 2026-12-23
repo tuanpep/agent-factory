@@ -21,12 +21,15 @@ import { Permission } from "./permission"
 import { PermissionPolicy } from "./permission/policy"
 import { Prompts } from "./prompts"
 import { Queue } from "./queue"
+import { Redact } from "./redact"
 import { Screen } from "./screen"
 import { Store } from "./store"
 import { Title } from "./title"
 import { Tool } from "./tool"
 import { ToolSearch } from "./tool/search"
 import { TaskTool } from "./tool/task"
+import { Wait } from "./wait"
+import type { Wait as WaitContract } from "@xone/contracts/wait"
 
 /** Behavior a run snapshots at start. Settings updates apply to later runs, not active ones. */
 export interface Behavior {
@@ -82,6 +85,8 @@ export interface Options {
   quotas?: SettingsContract.Info["quotas"]
   /** Live behavior provider; each new run and recovery snapshot current values for its agent. */
   settings?: (agent?: Agent.Info) => Behavior
+  /** How often a waiting call reads its wait again, for replies another process accepted. Defaults to a second. */
+  waitPollMs?: number
   /** This engine's ID, recorded on each run it owns. Defaults to a new `proc_` ID. */
   owner?: string
   /** How long the owner's lease lasts: runs of an owner that has not called `heartbeat` for this long are orphans. */
@@ -217,6 +222,19 @@ type Recovery = {
   taking: Map<string, Promise<Taken>>
 }
 
+/** Who answers or lists waits. */
+export interface Responder {
+  id: string
+  admin: boolean
+}
+
+/** `closed` names the decision already made; `invalid` says what is wrong with the reply. */
+export type Answer =
+  | { kind: "accepted"; wait: WaitContract.Info }
+  | { kind: "closed"; wait: WaitContract.Info }
+  | { kind: "invalid"; error: string }
+  | { kind: "missing" }
+
 /** The title of a session until its first task names it. */
 export const DEFAULT_TITLE = "New session"
 
@@ -347,14 +365,25 @@ export function create(options: Options) {
     checkSubagents(agent)
   })
 
+  const waits = Wait.create({
+    store: options.store,
+    owner,
+    now,
+    ...(options.waitPollMs === undefined ? {} : { pollMs: options.waitPollMs }),
+  })
+  const holds = Wait.holds(waits, publish, now)
+  const secretsOf = (runID: string) => options.knownSecrets?.(runID) ?? []
   const initial = snapshot(options)
   const permission = Permission.create({
+    waits,
+    now,
+    screen: (runID, value) => Redact.text(value, secretsOf(runID)),
     ruleset: initial.ruleset,
     timeoutMs: initial.permissionTimeoutMs,
     publish,
     saved: { list: () => options.store.savedRules(), add: (rule) => options.store.saveRule(rule) },
   })
-  const connection = Connection.create({ timeoutMs: initial.permissionTimeoutMs, publish })
+  const connection = Connection.create({ timeoutMs: initial.permissionTimeoutMs, publish, waits, now })
 
   function checkSubagents(agent: Agent.Info) {
     agent.subagents?.forEach((id) => {
@@ -929,6 +958,7 @@ export function create(options: Options) {
       () => {
         permission.release(info.id)
         connection.release(info.id)
+        holds.release(info.id)
         children.get(info.id)?.forEach((child) => active.get(child)?.controller.abort())
       },
       { once: true },
@@ -1024,6 +1054,20 @@ export function create(options: Options) {
           publishEphemeral: (event) => publishEphemeral(info.id, event),
           publish: (event) => publish(info.id, event),
           takeQueued: () => queued.splice(0),
+          ...(resume ? { storedWaits: () => options.store.waits({ runID: info.id }) } : {}),
+          closeWait: (id) => options.store.decideWait(id, { status: "cancelled" }, now(), owner),
+          hold: (input, binding) =>
+            holds.ask(
+              {
+                ...input,
+                runID: info.id,
+                ...(info.userID === undefined ? {} : { actor: info.userID }),
+                timeoutMs: settings.permissionTimeoutMs,
+                ...(unattendedOnAsk === "reject" ? { unattended: true } : {}),
+              },
+              binding,
+              controller.signal,
+            ),
           effectOf: (prepared) => {
             if (prepared.tool.name !== TaskTool.NAME) return Tool.effectOf(prepared.tool)
             const input = prepared.input as { agent?: string; mode?: string }
@@ -1056,6 +1100,7 @@ export function create(options: Options) {
       .then(async (outcome) => {
         permission.release(info.id)
         connection.release(info.id)
+        holds.release(info.id)
         // Children finish before their parent's tool call returns, so their usage is complete here.
         // An accepted cancel wins over whatever the loop decided, up to here: `close` commits the outcome.
         const total = {
@@ -1135,7 +1180,10 @@ export function create(options: Options) {
     const info = (await options.store.get(runID))!
     if (!info) return { kind: "skipped" }
     if (info.status !== "running") return { kind: "final", ending: endingOfInfo(info) }
-    const resumes = (await options.store.events(runID)).filter((event) => event.type === "run.resumed").length
+    // A run restarted while it only waited for a reply has not done anything that could have ended its process.
+    const resumes = (await options.store.events(runID)).filter(
+      (event) => event.type === "run.resumed" && !event.waiting,
+    ).length
     const exhausted = resumes >= recovery.maxResumes
     const checkpoint = await options.store.lastCheckpoint(runID)
     const messages = (await options.store.messages(runID)) ?? checkpoint?.messages ?? []
@@ -1340,7 +1388,103 @@ export function create(options: Options) {
     })
   }
 
+  /** Whether this person may answer a wait, by what they are now. */
+  function mayAnswer(wait: WaitContract.Info, responder: Responder) {
+    if (wait.role === "admin") return responder.admin
+    return responder.admin || (wait.actor !== undefined && wait.actor === responder.id)
+  }
+
+  const isOpen = (wait: WaitContract.Info) => wait.status === "pending" && Date.parse(wait.expiresAt) > now()
+
+  /** Pending waits this person may answer, oldest first. */
+  async function pendingWaits(responder: Responder, runID?: string) {
+    const found = await options.store.waits({ status: "pending", ...(runID === undefined ? {} : { runID }) })
+    return found.filter((wait) => isOpen(wait) && mayAnswer(wait, responder))
+  }
+
+  /** A wait of any status, for someone who may answer it. */
+  async function getWait(waitID: string, responder: Responder) {
+    const wait = await options.store.getWait(waitID)
+    return wait && mayAnswer(wait, responder) ? wait : undefined
+  }
+
+  /** The reply's data as it may be stored. An edit that holds a secret cannot be kept at all. */
+  function storable(wait: WaitContract.Info, data: unknown) {
+    const secrets = secretsOf(wait.runID)
+    const edit = (data as { edit?: { arguments: string } } | undefined)?.edit
+    const safe = Redact.value(data, secrets) as { edit?: unknown } | undefined
+    return edit && Redact.text(edit.arguments, secrets) !== edit.arguments ? { ...safe, edit: { hidden: true } } : safe
+  }
+
+  /**
+   * Accepts one reply to a pending wait. The decision is stored before the waiting call hears of it, so a lost
+   * response or a restart shows the same decision, and no retry can continue the run twice. Replying again with the
+   * stored decision answers with it.
+   */
+  async function answer(waitID: string, reply: WaitContract.Reply, responder: Responder): Promise<Answer> {
+    const wait = await getWait(waitID, responder)
+    if (!wait) return { kind: "missing" }
+    if (reply.attempt !== undefined && reply.attempt !== wait.attempt) return { kind: "closed", wait }
+    if (!wait.actions.includes(reply.action))
+      return { kind: "invalid", error: `Action '${reply.action}' is not allowed` }
+    const refusal = reply.action === "reject" || reply.action === "rejected"
+    const given = reply.data ?? {}
+    const checker = Output.compile(wait.schema)
+    if ("error" in checker) return { kind: "invalid", error: checker.error }
+    // A refusal needs none of what a yes must carry.
+    const checked = refusal && wait.kind !== "approval" ? { ok: true as const } : checker.parse(given)
+    if (!checked.ok) return { kind: "invalid", error: checked.error }
+    const data = storable(wait, refusal && wait.kind !== "approval" ? undefined : given)
+    const same = (stored: WaitContract.Info) =>
+      stored.decision?.action === reply.action &&
+      stored.decision.by === responder.id &&
+      JSON.stringify(stored.decision.data) === JSON.stringify(data)
+    if (wait.status !== "pending") return { kind: same(wait) ? "accepted" : "closed", wait }
+    const result = await options.store.decideWait(
+      waitID,
+      {
+        status: refusal ? "denied" : "resolved",
+        action: reply.action,
+        ...(data === undefined ? {} : { data }),
+        by: responder.id,
+      },
+      now(),
+    )
+    if (!result) return { kind: "missing" }
+    if (!result.won) return { kind: same(result.wait) ? "accepted" : "closed", wait: result.wait }
+    waits.wake(waitID, given)
+    return { kind: "accepted", wait: result.wait }
+  }
+
+  /**
+   * Answers every wait for one account connection, only `userID`'s when given: those stored, whichever process waits
+   * on them, then those held here.
+   */
+  async function connected(
+    filter: { toolboxID: string; authSchemeID: string; userID?: string },
+    connectionID?: string,
+  ) {
+    const found = await options.store.waits({ status: "pending" })
+    for (const wait of found) {
+      if (wait.kind !== "connection" || (filter.userID !== undefined && wait.actor !== filter.userID)) continue
+      if (wait.request.toolboxID !== filter.toolboxID || wait.request.authSchemeID !== filter.authSchemeID) continue
+      const result = await options.store.decideWait(
+        wait.id,
+        { status: "resolved", action: "connected", ...(connectionID ? { data: { connectionID } } : {}) },
+        now(),
+      )
+      if (result?.won) waits.wake(wait.id)
+    }
+    connection.connected(filter, connectionID)
+  }
+
   return {
+    pendingWaits,
+    getWait,
+    answer,
+    connected,
+    /** Stops watching stored waits without deciding them, so the next process can continue them. */
+    close: () => waits.detach(),
     writes: (runID: string) => options.store.writes(runID),
     reviewWrite,
     get model() {

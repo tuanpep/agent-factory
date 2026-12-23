@@ -21,6 +21,11 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   attempt. An edit that changes the parsed arguments grants nothing; the edited call passes every check again and gets
   a new request. Authority and the named connection are checked again right before a call is sent. Events and pending
   requests carry screened arguments, never the originals.
+- Every ask is a durable wait (`wait.ts`): stored with the checkpoint under the run's lease before it is announced,
+  then ended only by `Store.decideWait`, which moves it once against the run's state and expiry. A gate's own reply,
+  timeout or cancel is a proposal; act on the stored decision. On resume the loop passes a call its stored waits
+  (`prior`) and runs every check again; a new gate takes `Wait.Binding` the same way. `Engine.close` detaches without
+  deciding, so the next process continues them. An HTTP reply goes through `Engine.answer`, never a gate.
 - A call that writes (any tool effect but `read`; not `task`, whose child records its own) has a `Run.Write` record:
   `requested`, `authorized`, then `dispatched` before any I/O, then `succeeded`, `failed` or `unknown`. Only the run's
   current owner moves it, each move is a compare-and-swap, and `dispatchWrite` is the only permission to send. The
@@ -82,6 +87,7 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 | `model/scripted.ts`    | Answers from a fixed script and records requests. For tests.                                                                                                                                                                                    |
 | `tool.ts`              | `Tool.define`, `Tool.registry` (`lookup`, `prepare`, `execute`, `definitions`), definition hashing, `Tool.Error`, `Tool.truncate`.                                                                                                              |
 | `tool/parameters.ts`   | `Parameters.strict`: the strict JSON Schema the model sees, made from a tool's Zod `input`. Throws when strict mode cannot express it.                                                                                                          |
+| `wait.ts`              | Durable waits: `open`/`settle`/`wake`, the gate for `review` and `external` waits, and `Superseded`.                                                                                                                                            |
 | `permission.ts`        | The gate: `ask`, `reply`, `list`, `release`. Pending requests, `always` per run and resource, timeout, saved approvals.                                                                                                                         |
 | `permission/policy.ts` | Pure rule evaluation: tool key beats `*`, last matching pattern wins, no match asks, strictest resource wins.                                                                                                                                   |
 | `store.ts`             | The `Store` port, `Store.memory()`, helpers `initial` and `finished`.                                                                                                                                                                           |
@@ -122,9 +128,9 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   `leaseMs`. With `resume`, a run that has a checkpoint is adopted and continued; `maxSteps` counts its earlier steps.
   Subagent runs, runs without a checkpoint and runs already resumed `maxResumes` times close as `interrupted`. Apps
   call it at startup and then periodically: a process that just died still holds its lease.
-- The loop checkpoints after the model's reply, after each tool result and after each step. On resume it publishes
-  `run.resumed` and a `tool.finished` for each call that had no result yet: from its write record when it was sent,
-  else `INTERRUPTED`. A process that finds it no longer holds a run throws `Loop.Superseded` and records nothing more.
+- The loop checkpoints after the model's reply, after each tool result and after each step, and with every wait. On
+  resume it publishes `run.resumed` and a `tool.finished` for each call that had no result yet: from its write record
+  when it was sent, by continuing it when it has stored waits, else `INTERRUPTED`. A process that finds it no longer holds a run throws `Loop.Superseded` and records nothing more.
 - Sessions: `createSession`, then `start({ task, sessionID })` continues from the previous run's messages. One run
   per session at a time. The first task sets the title to its first 80 characters; with `titles: true` (the host turns it
   on for the real model only) one extra model call then replaces it, through `renameSession`, a compare-and-swap on the

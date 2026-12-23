@@ -27,6 +27,7 @@ vi.mock("@/app/_lib/client", () => ({
   client: {
     agent: { draft: (...args: unknown[]) => mocks.draft(...args) },
     permission: { reply: (...args: unknown[]) => mocks.reply(...args) },
+    wait: { settled: async () => undefined },
     session: {
       create: (...args: unknown[]) => mocks.sessionCreate(...args),
       get: (...args: unknown[]) => mocks.sessionGet(...args),

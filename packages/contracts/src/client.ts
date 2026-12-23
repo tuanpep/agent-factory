@@ -19,6 +19,7 @@ import type { Session } from "./session"
 import { Sse } from "./sse"
 import type { ToolboxReview } from "./toolbox-review"
 import type { Usage } from "./usage"
+import type { Wait } from "./wait"
 
 export interface Options {
   /** Server origin. Empty means the current site, which is how the sites reach it through Next. */
@@ -986,6 +987,21 @@ export function create(options: Options = {}) {
         ),
     },
 
+    wait: {
+      list: async (runID?: string) =>
+        read(await send(Api.routes.wait.list, { query: runID ? { runID } : undefined }), Api.routes.wait.list.response),
+      get: async (waitID: string) =>
+        read(await send(Api.routes.wait.get, { params: { waitID } }), Api.routes.wait.get.response),
+      /** The stored decision of a request that is closed. Undefined while it is pending, or when it cannot be read. */
+      settled: async (waitID: string) => {
+        const wait = await send(Api.routes.wait.get, { params: { waitID } })
+          .then((response) => read(response, Api.routes.wait.get.response))
+          .catch(() => undefined)
+        return wait?.status === "pending" ? undefined : wait
+      },
+      reply: async (waitID: string, reply: Wait.Reply) =>
+        read(await send(Api.routes.wait.reply, { params: { waitID }, body: reply }), Api.routes.wait.reply.response),
+    },
     permission: {
       list: async () => read(await send(Api.routes.permission.list), Api.routes.permission.list.response),
       reply: async (

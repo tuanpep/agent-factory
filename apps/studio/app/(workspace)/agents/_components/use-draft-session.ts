@@ -342,14 +342,19 @@ export function useDraftSession({
   }
 
   // A refused answer means someone or something else got there first: read where the run stands now.
-  const settle = async (request: Promise<unknown>) => {
-    await request.catch(async (cause: unknown) => {
-      await refresh();
-      // A stream that is still open brings the rest itself, and restarting it would drop the reason shown.
-      if (stream.error !== undefined) stream.retry();
-      throw cause;
-    });
-  };
+  const settle = (requestID: string, request: Promise<unknown>) =>
+    request.then(
+      () => undefined,
+      async (cause: unknown) => {
+        await refresh();
+        // A stream that is still open brings the rest itself, and restarting it would drop the reason shown.
+        if (stream.error !== undefined) stream.retry();
+        // The stored decision takes the place of the controls, when the request is closed.
+        const settled = await client.wait.settled(requestID);
+        if (settled) return settled;
+        throw cause;
+      },
+    );
 
   return {
     revision: sessionRevision,
@@ -402,10 +407,11 @@ export function useDraftSession({
       edit?: Permission.Edit,
     ) =>
       settle(
+        requestID,
         client.permission.reply(requestID, reply, message, remember, edit),
       ),
     answer: (runID: string, requestID: string, answer: string) =>
-      settle(client.run.input(runID, { requestID, answer })),
+      settle(requestID, client.run.input(runID, { requestID, answer })),
   };
 }
 

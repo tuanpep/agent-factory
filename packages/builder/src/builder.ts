@@ -2203,7 +2203,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
             const { knowledgeBaseID, documentID } = citation
             const base = await bases(knowledgeBaseID)
             if (!base || !knowledgeCanRead(base, actor)) return KnowledgeIndex.unavailable(citation)
-            return KnowledgeIndex.holds(citation, await documents(documentID)) ? citation : KnowledgeIndex.unavailable(citation)
+            return KnowledgeIndex.holds(citation, await documents(documentID))
+              ? citation
+              : KnowledgeIndex.unavailable(citation)
           }),
         )
       },
@@ -3705,6 +3707,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     auditConfig: (query = {}) => AuditReport.config(auditStore, query),
     close: async () => {
       unwatchConnections()
+      // Waiting calls stop here and stay stored, for the next process to continue.
+      host.engine.close()
       await mcp.closeAll()
       await agentTestStore.close()
     },

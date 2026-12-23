@@ -35,6 +35,7 @@ import { ToolboxManifest } from "./toolbox-manifest"
 import { ToolboxReview } from "./toolbox-review"
 import { Trigger } from "./trigger"
 import { Usage } from "./usage"
+import { Wait } from "./wait"
 
 /** Re-reads a new OpenAPI document into an openapi source, keeping its overlay. */
 export const SyncInput = z.object({
@@ -1090,6 +1091,12 @@ export const routes = {
      * `Artifact.MAX_UPLOAD_BYTES`). Run attachments refer to the returned artifact ID.
      */
     upload: { method: "POST", path: "/api/sessions/:sessionID/files", response: Artifact.Info },
+  },
+  wait: {
+    /** Pending requests the caller may answer now. */
+    list: { method: "GET", path: "/api/waits", query: Wait.Query, response: z.array(Wait.Info) },
+    get: { method: "GET", path: "/api/waits/:waitID", response: Wait.Info },
+    reply: { method: "POST", path: "/api/waits/:waitID/reply", body: Wait.Reply, response: Wait.Info },
   },
   permission: {
     list: { method: "GET", path: "/api/permissions", response: z.array(Permission.Request) },

@@ -47,6 +47,7 @@ import { tokenHandlers } from "./handlers/token"
 import { toolboxHandlers } from "./handlers/toolbox"
 import { triggerHandlers } from "./handlers/trigger"
 import { usageHandlers } from "./handlers/usage"
+import { waitHandlers } from "./handlers/wait"
 import { writeHandlers } from "./handlers/write"
 import { runAsHandlers, userHandlers } from "./handlers/user"
 import { Http } from "./http"
@@ -309,6 +310,7 @@ export function create(
       .route("/", searchHandlers(app, artifacts))
       .route("/", sessionHandlers(app, artifacts))
       .route("/", permissionHandlers(app))
+      .route("/", waitHandlers(app))
       .route("/", writeHandlers(app))
       .route("/", registryHandlers(app, identity))
       .route("/", settingsHandlers(app))

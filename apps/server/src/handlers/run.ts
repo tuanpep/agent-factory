@@ -11,6 +11,7 @@ import { Middleware } from "../auth/middleware"
 import { EventFeed } from "../event-feed"
 import { Http } from "../http"
 import { artifactResponse, downloadResponse } from "./artifact"
+import { responderOf } from "./wait"
 
 export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   const engine = app.engine
@@ -129,10 +130,15 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
           return engine.send(run.id, data.message)
             ? Http.empty()
             : Http.error("not_found", "No running run with that ID")
-        const request = engine.permission.questions(run.id).find((candidate) => candidate.id === data.requestID)
-        if (!request || !engine.permission.answerQuestion(request.id, data.answer))
-          return Http.error("not_found", "No pending question with that ID in this run")
-        return Http.empty()
+        const responder = responderOf(Middleware.actorOf(c))
+        const wait = await engine.getWait(data.requestID, responder)
+        const answered =
+          wait?.kind === "question" && wait.runID === run.id && wait.status === "pending"
+            ? await engine.answer(wait.id, { action: "answer", data: { answer: data.answer } }, responder)
+            : undefined
+        return answered?.kind === "accepted"
+          ? Http.empty()
+          : Http.error("not_found", "No pending question with that ID in this run")
       })
   )
 

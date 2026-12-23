@@ -256,6 +256,52 @@ describe("approval and the ticket write", () => {
     expect(ctx.tickets.writes).toHaveLength(1)
   })
 
+  test("restart during approval keeps the request and accepts one reply", async () => {
+    const ctx = await setup([turns.ticket()], { dies: true })
+    const run = await ctx.launch()
+    await ctx.follow(run.id, { until: (event) => event.type === "permission.asked" })
+    const [asked] = await ctx.requester.client.wait.list(run.id)
+    expect(asked).toMatchObject({ kind: "approval", status: "pending", tool: ExpenseReview.TICKET_TOOL })
+
+    const next = await ctx.restart([turns.report(), turns.submit()])
+    // Found and readable before anything has resumed the run.
+    expect(await next.client.wait.list()).toEqual([asked!])
+    expect(await next.client.permission.list()).toEqual([expect.objectContaining({ id: asked!.id })])
+    expect(await next.engine.recover({ resume: true })).toMatchObject({ resumed: [run.id] })
+
+    const other = await userSession(ctx.url, ctx.identity, { email: "other@example.test" })
+    await expect(other.client.wait.get(asked!.id)).rejects.toMatchObject({ status: 404 })
+    await expect(other.client.wait.reply(asked!.id, { action: "once" })).rejects.toMatchObject({ status: 404 })
+    expect(await other.client.wait.list()).toEqual([])
+    await expect(next.client.wait.reply(asked!.id, { action: "maybe" })).rejects.toMatchObject({ status: 400 })
+    await expect(next.client.wait.reply(asked!.id, { action: "once", attempt: 2 })).rejects.toMatchObject({
+      status: 409,
+    })
+    expect(ctx.tickets.writes).toEqual([])
+
+    const saved = await next.client.wait.reply(asked!.id, { action: "once" })
+    expect(saved).toMatchObject({ status: "resolved", decision: { action: "once" } })
+    const events: Event.Info[] = []
+    await next.client.run.events(run.id, {
+      signal: AbortSignal.timeout(5000),
+      onEvent: (event) => void ("seq" in event && events.push(event)),
+    })
+
+    // As after a lost response: the decision reads back, and no retry sends the ticket again.
+    expect(await next.client.wait.get(asked!.id)).toEqual(saved)
+    expect(await next.client.wait.reply(asked!.id, { action: "once" })).toEqual(saved)
+    await expect(next.client.wait.reply(asked!.id, { action: "reject" })).rejects.toMatchObject({
+      status: 409,
+      current: expect.objectContaining({ status: "resolved" }),
+    })
+    await expect(next.client.permission.reply(asked!.id, "once")).rejects.toMatchObject({ status: 404 })
+    expect(await next.client.wait.list()).toEqual([])
+    expect(ctx.tickets.writes).toHaveLength(1)
+    expect(ExpenseReview.confirmations(events)).toHaveLength(1)
+    expect(events.filter((event) => event.type === "permission.replied")).toHaveLength(1)
+    expect(finished(events)).toMatchObject({ status: "completed", output: ExpenseReview.RESULT })
+  })
+
   test.each([true, false])("a restart before the ticket answer sends nothing again (lookup %p)", async (lookup) => {
     const ctx = await setup([turns.ticket()], { lookup, dies: true })
     ctx.tickets.hold()
@@ -382,7 +428,6 @@ describe("releases", () => {
 
 describe("not yet available", () => {
   test.todo("Chat and Studio render the run's decision and missing-report warning (apps: neither reads them)")
-  test.todo("restart during approval keeps the request and accepts one reply (engine: pending approvals are in memory)")
   test.todo("a reviewer other than the requester approves (access: only the run's user or an admin may reply)")
   test.todo("the policy is selected from trusted attributes (builder: an agent lists fixed knowledge bases)")
   test.todo("one unsupported citation is repaired (engine: citations are collected, never checked)")

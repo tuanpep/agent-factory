@@ -7,6 +7,7 @@ import type { Permission } from "./permission"
 import type { Presentation } from "./presentation"
 import type { Run } from "./run"
 import type { TokenUsage } from "./token-usage"
+import type { Wait } from "./wait"
 
 /**
  * How one run reads, from a stored snapshot plus its events in `seq` order. Both sites fold events through `apply`,
@@ -83,6 +84,14 @@ export type Item =
             connectionID?: string
           }
         | null
+      /** A review or outside reply the call waits for before it is sent. */
+      wait?: {
+        requestID: string
+        kind: "review" | "external"
+        prompt: string
+        status: Wait.Status
+        action?: string
+      }
       /** A built-in `ask_user` question asked through this call. */
       input?:
         | { state: "pending"; request: Permission.Question }
@@ -303,6 +312,7 @@ function waitingOn(call: Call) {
   if (call.permission?.state === "pending") return "approval" as const
   if (call.input?.state === "pending") return "question" as const
   if (call.connection?.state === "pending") return "connection" as const
+  if (call.wait?.status === "pending") return call.wait.kind
 }
 
 const DETAIL_LENGTH = 200
@@ -456,6 +466,7 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
     case "run.resumed": {
       // Approvals asked by the dead process can no longer be answered: show them like an ask that timed out.
       const interrupted = new Set(event.interruptedCalls)
+      const untouched = new Set(event.untouched)
       return {
         ...next,
         resumedAtSeq: event.seq,
@@ -475,12 +486,14 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
               item.input?.state === "pending"
                 ? { state: "unanswered" as const, request: item.input.request }
                 : item.input
+            const wait = item.wait?.status === "pending" ? { ...item.wait, status: "cancelled" as const } : item.wait
             return {
               ...item,
-              uncertain: true as const,
+              ...(untouched.has(item.callID) ? {} : { uncertain: true as const }),
               permission,
               ...(connection === undefined ? {} : { connection }),
               ...(input === undefined ? {} : { input }),
+              ...(wait === undefined ? {} : { wait }),
             }
           }),
           { kind: "resumed", step: event.fromStep },
@@ -612,6 +625,32 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
         ),
       }
     }
+    case "wait.opened":
+      return {
+        ...next,
+        trace: patchTool(
+          next.trace,
+          (item) => item === next.trace.findLast((entry) => entry.kind === "tool" && entry.callID === event.callID),
+          () => ({
+            wait: { requestID: event.requestID, kind: event.kind, prompt: event.prompt, status: "pending" },
+          }),
+        ),
+      }
+    case "wait.closed":
+      return {
+        ...next,
+        trace: patchTool(
+          next.trace,
+          (item) => item.wait?.status === "pending" && item.wait.requestID === event.requestID,
+          (item) => ({
+            wait: {
+              ...item.wait!,
+              status: event.status,
+              ...(event.action ? { action: event.action } : {}),
+            },
+          }),
+        ),
+      }
     case "connection.resolved":
       return {
         ...next,
@@ -793,12 +832,13 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
         ...next,
         trace: next.trace.map((item) => {
           if (item.kind !== "tool") return item
-          const { permission, connection, input } = item
+          const { permission, connection, input, wait } = item
           if (
             item.output !== undefined &&
             permission?.state !== "pending" &&
             connection?.state !== "pending" &&
-            input?.state !== "pending"
+            input?.state !== "pending" &&
+            wait?.status !== "pending"
           )
             return item
           return {
@@ -815,6 +855,7 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
                 }
               : {}),
             input: input?.state === "pending" ? { state: "unanswered", request: input.request } : input,
+            ...(wait?.status === "pending" ? { wait: { ...wait, status: "cancelled" as const } } : {}),
           }
         }),
         typing: null,

@@ -8,6 +8,7 @@ import type { Run } from "@xone/contracts/run"
 import type { Session } from "@xone/contracts/session"
 import { TokenUsage } from "@xone/contracts/token-usage"
 import type { Toolbox } from "@xone/contracts/toolbox"
+import type { Wait } from "@xone/contracts/wait"
 
 import type { Loop } from "./loop"
 import type { Model } from "./model"
@@ -119,6 +120,48 @@ export function held(write: Run.Write): boolean {
 /** The states a write of this call may still be sent from. */
 export const UNSENT: readonly Run.WriteState[] = ["requested", "authorized", "not_sent"]
 
+/** A decision to move a pending wait to. */
+export interface WaitDecision {
+  status: Exclude<Wait.Status, "pending">
+  action?: string
+  data?: unknown
+  by?: string
+}
+
+/**
+ * What a decision does to a wait, the same in every store. A wait moves once. A run that is no longer running cancels
+ * it, and an answer past its expiry expires it instead. `won` says whether this call's decision is the stored one.
+ */
+export function decided(
+  wait: Wait.Info,
+  running: boolean,
+  decision: WaitDecision,
+  at: number,
+): { won: boolean; wait: Wait.Info } {
+  if (wait.status !== "pending") return { won: false, wait }
+  const answered = decision.status === "resolved" || decision.status === "denied"
+  const applied: WaitDecision =
+    !running && decision.status !== "cancelled"
+      ? { status: "cancelled" }
+      : answered && at >= Date.parse(wait.expiresAt)
+        ? { status: "expired" }
+        : decision
+  const { status, action, data, by } = applied
+  return {
+    won: applied === decision,
+    wait: {
+      ...wait,
+      status,
+      decision: {
+        ...(action === undefined ? {} : { action }),
+        ...(data === undefined ? {} : { data }),
+        ...(by === undefined ? {} : { by }),
+        at: new Date(at).toISOString(),
+      },
+    },
+  }
+}
+
 /**
  * The run store port. An event is stored before anyone hears of it; the engine keeps each run's appends in order and
  * reads a run's past between them, so a reader that replays and then follows never misses or repeats an event.
@@ -222,6 +265,27 @@ export interface Store {
    * whose run has ended. Not a transition of the outcome, so it needs no lease.
    */
   reconcileWrite(id: string, reconciliation: Run.Reconciliation): Promise<Run.Write | undefined>
+  /**
+   * Stores a pending wait and the checkpoint to continue from, in one step, before anyone is asked. False, storing
+   * nothing, when `owner` no longer holds the running run.
+   */
+  openWait(owner: string, wait: Wait.Info, checkpoint?: Loop.Checkpoint): Promise<boolean>
+  getWait(id: string): Promise<Wait.Info | undefined>
+  /** Waits, oldest first. */
+  waits(query?: { runID?: string; status?: Wait.Status }): Promise<Wait.Info[]>
+  /**
+   * Moves a pending wait to its one terminal state, by `decided`, in one step against the run's state and `at`
+   * (epoch milliseconds). With `owner`, nothing changes unless it holds the run: a process that lost a run may not
+   * close what its successor waits on. Undefined for an unknown wait.
+   */
+  decideWait(
+    id: string,
+    decision: WaitDecision,
+    at: number,
+    owner?: string,
+  ): Promise<{ won: boolean; wait: Wait.Info } | undefined>
+  /** True while `owner` owns the run and it is running. */
+  holds(runID: string, owner: string): Promise<boolean>
   /** Approvals kept beyond a run, oldest first. */
   savedRules(): Promise<Permission.SavedRule[]>
   saveRule(rule: Permission.SavedRule): Promise<void>
@@ -261,6 +325,13 @@ export function memory(): Store {
   const leases = new Map<string, number>()
   const rules = new Map<string, Permission.SavedRule>()
   const effects = new Map<string, { write: Run.Write; scope: string }>()
+  const waiting = new Map<string, Wait.Info>()
+  /** A finished run waits for nothing. */
+  const closeWaits = (runID: string) =>
+    waiting.forEach((wait, id) => {
+      if (wait.runID !== runID || wait.status !== "pending") return
+      waiting.set(id, decided(wait, false, { status: "cancelled" }, Date.now()).wait)
+    })
   const holds = (runID: string, owner: string) => {
     const run = runs.get(runID)
     return run !== undefined && run.owner === owner && run.info.status === "running"
@@ -313,6 +384,7 @@ export function memory(): Store {
       if (run.info.status !== "running") return run.events.findLast((event) => event.type === "run.finished")
       run.info = finished(run.info, outcome)
       run.messages = outcome.messages
+      closeWaits(runID)
       return push(runID, finishedEvent(outcome))
     },
     get: async (runID) => runs.get(runID)?.info,
@@ -401,6 +473,9 @@ export function memory(): Store {
       runs.forEach((run, id) => {
         if (run.info.sessionID !== sessionID) return
         runs.delete(id)
+        waiting.forEach((wait, waitID) => {
+          if (wait.runID === id) waiting.delete(waitID)
+        })
         effects.forEach(({ write }, effectID) => {
           if (write.runID === id) effects.delete(effectID)
         })
@@ -484,6 +559,30 @@ export function memory(): Store {
       if (found.write.state !== "unknown" && !(found.write.state === "dispatched" && ended)) return undefined
       return set(id, { reconciliation })
     },
+    async openWait(owner, wait, checkpoint) {
+      if (!holds(wait.runID, owner)) return false
+      waiting.set(wait.id, structuredClone(wait))
+      if (checkpoint) entry(wait.runID).checkpoint = structuredClone(checkpoint)
+      return true
+    },
+    getWait: async (id) => structuredClone(waiting.get(id)),
+    waits: async (query = {}) =>
+      [...waiting.values()]
+        .filter(
+          (wait) =>
+            (query.runID === undefined || wait.runID === query.runID) &&
+            (query.status === undefined || wait.status === query.status),
+        )
+        .map((wait) => structuredClone(wait)),
+    async decideWait(id, decision, at, owner) {
+      const found = waiting.get(id)
+      if (!found) return undefined
+      if (owner !== undefined && !holds(found.runID, owner)) return { won: false, wait: structuredClone(found) }
+      const result = decided(found, runs.get(found.runID)?.info.status === "running", decision, at)
+      waiting.set(id, result.wait)
+      return structuredClone(result)
+    },
+    holds: async (runID, owner) => holds(runID, owner),
     savedRules: async () => [...rules.values()],
     saveRule: async (rule) => void rules.set(rule.id, rule),
     deleteRule: async (id) => rules.delete(id),

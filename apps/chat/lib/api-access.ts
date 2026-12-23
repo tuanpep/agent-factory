@@ -11,6 +11,7 @@ const {
   session,
   settings,
   permission,
+  wait,
   secret,
   memory,
 } = Api.routes;
@@ -70,6 +71,7 @@ const allowed = [
   settings.preferences,
   settings.updatePreferences,
   permission.reply,
+  wait.get,
   permission.rules,
   permission.forget,
   connection.list,

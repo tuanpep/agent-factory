@@ -5,6 +5,7 @@ import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
 
 import type { OnAsk } from "./permission"
+import type { Wait } from "./wait"
 
 /** What a tool needs connected before it may continue: one toolbox auth scheme. */
 export interface Need {
@@ -19,6 +20,8 @@ export interface AskInput extends Need {
   callID: string
   tool: string
   arguments: string
+  /** Stores the ask as a durable wait. */
+  wait?: Wait.Binding
 }
 
 export type Decision =
@@ -30,6 +33,9 @@ export interface Options {
   timeoutMs: number
   /** Awaited, so the ask is stored before anyone sees it and before the wait begins. */
   publish: (runID: string, input: Event.Input) => unknown
+  /** Stores asks and accepts one outcome for each. */
+  waits?: Wait.Waits
+  now?: () => number
 }
 
 interface Answered {
@@ -73,52 +79,111 @@ export function create(options: Options): Gate {
     if (existing) return existing.done
     if (signal?.aborted) return { connected: false, outcome: "cancelled" }
 
-    const request: ConnectionContract.Request = { id: Id.create("connection"), ...input }
-    const answered = Promise.withResolvers<Answered>()
+    const { wait, ...asked } = input
+    const fresh: ConnectionContract.Request = { id: Id.create("connection"), ...asked }
+    // Claimed before the first await, so a second call for the same scheme waits on this ask.
     const finished = Promise.withResolvers<Decision>()
+    const answered = Promise.withResolvers<Answered>()
     let settled = false
-    let timer: ReturnType<typeof setTimeout>
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let id = fresh.id
     const settle = (outcome: ConnectionContract.Outcome, connectionID?: string) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
       signal?.removeEventListener("abort", abort)
-      pending.delete(request.id)
-      if (byKey.get(key)?.request.id === request.id) byKey.delete(key)
+      pending.delete(id)
+      if (byKey.get(key)?.request.id === id) byKey.delete(key)
       answered.resolve({ outcome, ...(connectionID ? { connectionID } : {}) })
     }
     const abort = () => settle("cancelled")
-    timer = setTimeout(() => settle("timed_out"), timeoutMs)
     signal?.addEventListener("abort", abort, { once: true })
-    const entry: Pending = { request, key, ...(userID ? { userID } : {}), done: finished.promise, settle }
-    pending.set(request.id, entry)
+    const entry: Pending = { request: fresh, key, ...(userID ? { userID } : {}), done: finished.promise, settle }
     byKey.set(key, entry)
 
     void (async () => {
+      let stored: Awaited<ReturnType<Wait.Waits["open"]>> | undefined
       try {
+        stored =
+          wait && options.waits
+            ? await options.waits.open(
+                {
+                  id: fresh.id,
+                  runID: input.runID,
+                  callID: input.callID,
+                  attempt: 1,
+                  kind: "connection",
+                  tool: input.tool,
+                  ...(userID ? { actor: userID } : {}),
+                  request: { ...fresh },
+                  schema: { type: "object", additionalProperties: false, properties: {} },
+                  // Only saving a connection answers it `connected`; a person can only refuse.
+                  actions: ["rejected"],
+                  timeoutMs,
+                },
+                wait,
+              )
+            : undefined
+        const request = stored ? (stored.request as ConnectionContract.Request) : fresh
+        id = request.id
+        if (!settled) {
+          timer = setTimeout(
+            () => settle("timed_out"),
+            Math.max(0, stored ? Date.parse(stored.expiresAt) - (options.now ?? Date.now)() : timeoutMs),
+          )
+          entry.request = request
+          pending.set(id, entry)
+        }
+        const closing = stored
+          ? options.waits!.settle(stored, answered.promise.then(proposalOf)).then((closed) => {
+              settle("cancelled")
+              return storedOutcome(closed.wait)
+            })
+          : answered.promise
+        closing.catch(() => undefined)
         await options.publish(input.runID, { type: "connection.required", request })
+        // Saved between the caller's look and the ask: that save found nothing to answer, so look once more.
+        const found = pending.has(id) ? await current?.().catch(() => undefined) : undefined
+        if (found) settle("connected", found)
+        // An unattended run cannot wait for a person to connect an account.
+        if (onAsk === "reject" && pending.has(id)) settle("rejected")
+        const resolved = await closing
+        await options.publish(input.runID, {
+          type: "connection.resolved",
+          requestID: id,
+          callID: input.callID,
+          outcome: resolved.outcome,
+          ...(resolved.connectionID ? { connectionID: resolved.connectionID } : {}),
+        })
+        finished.resolve(decisionOf(resolved))
       } catch (cause) {
         // Nobody was asked, so nobody will answer: drop the request and its timer.
         settle("cancelled")
         finished.reject(cause)
-        return
       }
-      // Saved between the caller's look and the ask: that save found nothing to answer, so look once more.
-      const found = pending.has(request.id) ? await current?.().catch(() => undefined) : undefined
-      if (found) settle("connected", found)
-      // An unattended run cannot wait for a person to connect an account.
-      if (onAsk === "reject" && pending.has(request.id)) settle("rejected")
-      const resolved = await answered.promise
-      await options.publish(input.runID, {
-        type: "connection.resolved",
-        requestID: request.id,
-        callID: input.callID,
-        outcome: resolved.outcome,
-        ...(resolved.connectionID ? { connectionID: resolved.connectionID } : {}),
-      })
-      finished.resolve(decisionOf(resolved))
-    })().catch((cause: unknown) => finished.reject(cause))
+    })()
     return finished.promise
+  }
+
+  function proposalOf({ outcome, connectionID }: Answered): Wait.Proposal {
+    return {
+      status:
+        outcome === "connected"
+          ? "resolved"
+          : outcome === "rejected"
+            ? "denied"
+            : outcome === "timed_out"
+              ? "expired"
+              : "cancelled",
+      action: outcome,
+      ...(connectionID ? { data: { connectionID } } : {}),
+    }
+  }
+
+  function storedOutcome(wait: Wait.Closed["wait"]): Answered {
+    const connectionID = (wait.decision?.data as { connectionID?: string } | undefined)?.connectionID
+    if (wait.status === "resolved") return { outcome: "connected", ...(connectionID ? { connectionID } : {}) }
+    return { outcome: wait.status === "expired" ? "timed_out" : wait.status === "denied" ? "rejected" : "cancelled" }
   }
 
   const gate: Gate = {
@@ -159,7 +224,7 @@ export function create(options: Options): Gate {
 
     /** Ends a run: its pending connect asks count as cancelled. */
     release(runID: string) {
-      ;[...pending.values()]
+      ;[...new Set([...pending.values(), ...byKey.values()])]
         .filter((entry) => entry.request.runID === runID)
         .forEach((entry) => entry.settle("cancelled"))
     },
