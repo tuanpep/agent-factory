@@ -229,12 +229,12 @@ describe("completion rules", () => {
     ])
     expect(shown(process)).not.toContain("DRAFT")
     expect(of(process.events, "run.finished")).toHaveLength(1)
-    expect(of(process.events, "completion.evaluated").map((event) => [event.attempt, event.outcome, event.next])).toEqual(
-      [
-        [1, "unmet", "correct"],
-        [2, "met", "publish"],
-      ],
-    )
+    expect(
+      of(process.events, "completion.evaluated").map((event) => [event.attempt, event.outcome, event.next]),
+    ).toEqual([
+      [1, "unmet", "correct"],
+      [2, "met", "publish"],
+    ])
     // The judge is only asked once the evidence is there.
     expect(scoring.requests).toHaveLength(1)
     // The correction reads what was already confirmed, ticket identity included.
@@ -512,11 +512,7 @@ describe("child runs and handoffs", () => {
   test("a delegated child's answer is not published, so its rules do not apply", async () => {
     const store = Store.memory()
     const app = setup(store, undefined, { subagents: ["helper"] }, [helper(cited)])
-    const process = app.boot([
-      task("helper"),
-      { text: "child answer" },
-      { text: "final" },
-    ])
+    const process = app.boot([task("helper"), { text: "child answer" }, { text: "final" }])
     const info = await run(process, store)
 
     expect(info).toMatchObject({ stopReason: "completed", answer: "final" })
@@ -527,14 +523,8 @@ describe("child runs and handoffs", () => {
     test(`a handoff answer meets the rules of ${owner}, and its run reports the result`, async () => {
       const store = Store.memory()
       const mine = owner === "the handing-off agent"
-      const app = setup(store, mine ? cited : undefined, { subagents: ["helper"] }, [
-        helper(mine ? undefined : cited),
-      ])
-      const process = app.boot([
-        task("helper", "handoff"),
-        { text: DRAFT },
-        { text: "Still nothing." },
-      ])
+      const app = setup(store, mine ? cited : undefined, { subagents: ["helper"] }, [helper(mine ? undefined : cited)])
+      const process = app.boot([task("helper", "handoff"), { text: DRAFT }, { text: "Still nothing." }])
       const info = await run(process, store)
       const [child] = await store.children(info.id)
 

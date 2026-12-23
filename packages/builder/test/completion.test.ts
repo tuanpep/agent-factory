@@ -16,6 +16,7 @@ import { AgentStore } from "../src/agent-store"
 import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
 import { Hash } from "../src/hash"
+import { Scoring } from "../src/scoring"
 import { RegistryStore } from "../src/registry-store"
 
 const usage = { input: 10, output: 5, total: 15 }
@@ -99,6 +100,16 @@ async function setup() {
 }
 
 describe("completion policy", () => {
+  test("a flagged run fails the success checks of scorers", async () => {
+    await using ctx = await setup()
+    const agent = await ctx.saved("judged", rubric())
+    ctx.score(0)
+    const { info, events } = await ctx.run(agent.id)
+
+    expect(Scoring.outputValid(info).value).toBe(0)
+    expect(Scoring.evaluateAssertion({ type: "finished_ok" }, info, events).value).toBe(0)
+  })
+
   test("a disabled policy asks no judge and leaves the run as it was", async () => {
     await using ctx = await setup()
     const plain = await ctx.saved("plain")

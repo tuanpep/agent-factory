@@ -672,8 +672,8 @@ The rules run once the answer has passed the declared files, the result schema a
    prompt and the platform's `maxTokens`) or past the run's own budget or quota. Its usage counts as the run's.
 
 An unmet answer gives the agent one feedback turn within the run's remaining steps, tokens, cost and quotas, keeping
-what was already retrieved and done. The engine refuses every call in that turn that is not read-only: writes, MCP and
-toolbox operations, handoffs, delegation to agents that can write, `ask_user`, and the same in child runs. The
+what was already retrieved and done. The engine refuses every call in that turn that is not read-only, MCP and toolbox
+operations included, and also handoffs, delegation to agents that can write and `ask_user`, in child runs too. The
 corrected answer passes the schema and guardrails again, and invalid structured results count towards one limit across
 both attempts.
 
@@ -684,7 +684,7 @@ value; the MCP endpoint marks the result as an error. `completion.evaluated` rec
 evidence, score, threshold, rubric version, screened reason, model and usage.
 
 Until the rules decide, no answer text is streamed or recorded on `step.finished`; only `run.finished` carries the
-answer. A rejected draft is not part of the session's later history. The rules apply to the run a person started and to
+answer. A rejected text answer is not part of the session's later history. The rules apply to the run a person started and to
 an agent that takes over by handoff, which must meet the evidence of both agents and is judged by the handing-off
 agent's judge when it has one. A delegated child's answer goes to its caller, so its rules do not apply. A judge call
 is made at most once per checked answer: after a restart that interrupted one, the answer is `criteria_unverified`.

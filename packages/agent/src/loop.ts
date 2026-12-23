@@ -583,7 +583,10 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     const rules = options.completion
     if (!rules) return stop("completed", lastText(state.messages), finished)
     const progress = state.completion!
-    progress.candidate = { step: state.steps, ...(finished.presentation ? { presentation: finished.presentation } : {}) }
+    progress.candidate = {
+      step: state.steps,
+      ...(finished.presentation ? { presentation: finished.presentation } : {}),
+    }
     const { kind: _, ...valid } = finished
     const answer = lastText(state.messages)
     if (progress.verdict?.step !== state.steps) {
@@ -1418,8 +1421,7 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
 
 /** Marks the reply as the answer to check, so a restart checks it instead of asking the model again. */
 function candidate(state: State, presentation: Presentation.Info | undefined): StepOutcome {
-  if (state.completion)
-    state.completion.candidate = { step: state.steps, ...(presentation ? { presentation } : {}) }
+  if (state.completion) state.completion.candidate = { step: state.steps, ...(presentation ? { presentation } : {}) }
   return { kind: "done", presentation }
 }
 
@@ -1749,7 +1751,8 @@ async function generate(
   const streamedText = parts.join("")
   const reasoning =
     !projected &&
-    message.extraContent && !(await Screen.sensitive(policyOf(options), message.extraContent, contextOf(options)))
+    message.extraContent &&
+    !(await Screen.sensitive(policyOf(options), message.extraContent, contextOf(options)))
       ? message.extraContent
       : undefined
   /** Stores the reply as it may be seen, never as it came: calls, text and provider reasoning are all screened. */
@@ -1824,7 +1827,9 @@ async function generate(
   await record(
     checked,
     // Provider data on a call may hold the text of its arguments, as they were before projection.
-    pending.map(({ recorded: { extraContent, ...call } }) => (projected || !extraContent ? call : { ...call, extraContent })),
+    pending.map(({ recorded: { extraContent, ...call } }) =>
+      projected || !extraContent ? call : { ...call, extraContent },
+    ),
     withheld ? null : checked,
   )
   return { response, pending, presentation: action === "allow" ? selected?.presentation : undefined }

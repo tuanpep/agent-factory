@@ -126,11 +126,10 @@ function check(assertion: Exclude<AgentTest.Assertion, { type: "judge" }>, evide
         assertion.tool ?? "any approval request",
         asked,
       )
-    case "finished_ok":
-      {
-        const ended = Scoring.flagged(outcome) ? outcome.stopReason! : outcome.status
-        return verdict(ended === "completed", `Run finished as '${ended}'`, "completed", ended)
-      }
+    case "finished_ok": {
+      const ended = Scoring.flagged(outcome) ? outcome.stopReason! : outcome.status
+      return verdict(ended === "completed", `Run finished as '${ended}'`, "completed", ended)
+    }
     case "output_field": {
       const found = field(outcome.output, assertion.path)
       const passed = found.present && (assertion.equals === undefined || equal(found.value, assertion.equals))
