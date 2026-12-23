@@ -79,6 +79,7 @@ import { ManifestExport } from "./manifest-export"
 import { ManifestImport } from "./manifest-import"
 import { McpServers } from "./mcp-servers"
 import { OAuth } from "./oauth"
+import { MemoryPolicy } from "./memory-policy"
 import { MemoryStore } from "./memory-store"
 import { RegistryStore } from "./registry-store"
 import { ProviderStore } from "./provider-store"
@@ -698,11 +699,13 @@ export interface Info extends Host.Info {
     /** Synchronous live view for tool factories and run/tool consumers; updates apply without restart. */
     current(): Settings.Info
   }
+  /** The guarded memory store, for background writers such as extraction. */
+  memoryStore: MemoryStore.Store
   /** Own long-term memories across the user's user and user-agent namespaces. */
   memory: {
     listOwned(userID: string, options?: Memory.ListQuery): Promise<Memory.Info[]>
     /** Approves one pending entry in an owned namespace; undefined when it is missing or not pending. */
-    approveOwned(userID: string, memoryID: string): Promise<Memory.Info | undefined>
+    approveOwned(userID: string, memoryID: string, input?: Memory.ApproveQuery): Promise<Memory.Info | undefined>
     /** Edits one owned entry's text or kind or pins it; undefined when it is not owned. */
     updateOwned(userID: string, memoryID: string, input: Memory.OwnUpdateInput): Promise<Memory.Info | undefined>
     /** Every stored revision of one owned entry; undefined when it is not owned. */
@@ -720,6 +723,8 @@ export interface Info extends Host.Info {
     updatePreferences(userID: string, input: Memory.PreferencesInput): Promise<Memory.Preferences>
     /** Hard-deletes every entry and revision in namespaces owned by this user, for account deletion. */
     purgeUser(userID: string): Promise<number>
+    /** Deletes every memory of a user who is staying; their opt-out is kept. */
+    purgeAllOwned(userID: string): Promise<number>
     /** Shared memory at `agent:<id>`, readable and writable only by the agent's maintainers. */
     listShared(agentID: string, actor: Auth.Actor): Promise<Memory.Info[]>
     /** Shared and personal memory counts for this agent without private memory text. */
@@ -1077,7 +1082,22 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }),
   ]
   const secretStore = options.secretStore ?? SecretStore.memory()
-  const memoryStore = options.memoryStore ?? MemoryStore.memory()
+  // Every write goes through this: the API, the agent's memory tool and background extraction.
+  const memoryStore = MemoryPolicy.guarded(options.memoryStore ?? MemoryStore.memory(), {
+    keys: () => state.settings.memory.preferenceKeys,
+    guards: () => [
+      ...state.settings.guardrails.flatMap((id) => {
+        const item = items.get(id)
+        return item?.kind === "guardrail" ? [compileGuardrail(item, itemVersions.get(id) ?? 1)] : []
+      }),
+      ...Guardrail.memoryDefaults(redactionValues),
+    ],
+  })
+  /** When the conversation turn behind a run began; a sub-agent's run belongs to its parent's turn. */
+  const turnStartedAt = async (runID: string): Promise<string | undefined> => {
+    const run = await options.runs.get(runID)
+    return run?.parentRunID ? turnStartedAt(run.parentRunID) : run?.createdAt
+  }
   const knowledgeStore = options.knowledgeStore ?? KnowledgeStore.memory()
   const knowledgeRecords = new Map<string, Knowledge.Info>()
   for (const base of await knowledgeStore.listBases()) knowledgeRecords.set(base.id, base)
@@ -1610,8 +1630,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           ? await MemoryStore.recall(memoryStore, personalNamespace, { task, budgetChars: remaining, mode })
           : []
       return [
-        ...shared.map((entry) => ({ text: entry.text, shared: true as const, pinned: entry.pinned })),
-        ...personal.map((entry) => ({ text: entry.text, pinned: entry.pinned })),
+        ...shared.map((entry) => ({ text: Memory.promptText(entry), shared: true as const, pinned: entry.pinned })),
+        ...personal.map((entry) => ({ text: Memory.promptText(entry), pinned: entry.pinned })),
       ]
     },
     settings: (agent?: Host.Choice): Host.Settings => {
@@ -1879,12 +1899,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
       getRun: (agentID, runID) => agentTestStore.getRun(agentID, runID),
     },
     usage: usageReport,
+    memoryStore,
     memory: {
       listOwned: (userID, options) => memoryStore.listOwned(userID, options),
-      approveOwned: async (userID, memoryID) => {
+      approveOwned: async (userID, memoryID, input = {}) => {
         const owned = (await memoryStore.listOwned(userID)).find((entry) => entry.id === memoryID)
         if (!owned || owned.status !== "pending") return undefined
-        return memoryStore.update(owned.namespace, memoryID, { status: "active" })
+        return memoryStore.update(owned.namespace, memoryID, { status: "active", ...input })
       },
       updateOwned: async (userID, memoryID, input) => {
         const current = await memoryStore.get(memoryID)
@@ -1916,10 +1937,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
       removeOwned: (userID, memoryID) => memoryStore.removeOwned(userID, memoryID),
       exportOwned: async (userID) => {
         const owned = await memoryStore.listOwned(userID, { status: "all", includeInvalid: true })
+        // A secret saved after the memory was written must still not leave with the export.
+        const secretValues = [...redactionValues(), ...secrets.valuesFor(userID)]
+        const clean = (memory: Memory.Info): Memory.Info => ({
+          ...memory,
+          text: Memory.redact(memory.text, secretValues),
+          ...(memory.topic === undefined ? {} : { topic: Memory.redact(memory.topic, secretValues) }),
+        })
         const memories = await Promise.all(
           owned.map(async (memory) => ({
-            memory,
-            versions: await memoryStore.versions(memory.namespace, memory.id),
+            memory: clean(memory),
+            versions: (await memoryStore.versions(memory.namespace, memory.id)).map(clean),
           })),
         )
         return { version: 1, exportedAt: new Date().toISOString(), memories }
@@ -1927,6 +1955,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       preferences: (userID) => memoryStore.preferences(userID),
       updatePreferences: (userID, input) => memoryStore.setPreferences(userID, input),
       purgeUser: (userID) => memoryStore.purgeUser(userID),
+      purgeAllOwned: (userID) => memoryStore.purgeUser(userID, { keepOptOut: true }),
       listShared: async (agentID, actor) => {
         Access.requireSharedMemoryMaintainer(actor)
         return memoryStore.list(Memory.sharedNamespace(agentID))
@@ -1959,12 +1988,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
         const namespace = Memory.sharedNamespace(agentID)
         const source: Memory.Source = { by: "maintainer", userID: actor.id }
         if (input.memoryID !== undefined) {
+          // Read before the entry, so an owner's later change of mind refuses the write.
+          const asOf = new Date().toISOString()
           const personal = await memoryStore.get(input.memoryID)
-          if (!personal || !personal.namespace.startsWith("user:")) return undefined
+          if (!personal || !personal.namespace.startsWith("user:") || personal.status !== "active") return undefined
+          if (!Memory.ownedNamespace(personal.namespace, actor.id) && !personal.shareable)
+            throw new MemoryStore.Refused("no_consent")
           return memoryStore.save(namespace, personal.text, {
             kind: personal.kind,
             status: "active",
             source,
+            asOf,
+            subject: personal.namespace,
             pinned: personal.pinned,
             ...(personal.topic === undefined ? {} : { topic: personal.topic }),
             ...(personal.expiresAt === undefined ? {} : { expiresAt: personal.expiresAt }),
@@ -8760,6 +8795,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ...options.native,
         memory: memoryStore,
         isOptedOut: async (userID) => (await memoryStore.preferences(userID)).optedOut,
+        memoryStartedAt: turnStartedAt,
         redactMemory: (text, context) =>
           redactText(text, [
             ...(runSecrets.get(context.runID) ?? redactionValues()),

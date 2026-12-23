@@ -258,8 +258,8 @@ for (const [name, skip, open] of adapters) {
     }
 
     for (const [edit, input] of Object.entries({
-      text: { text: "Prefers aisle seats" },
-      pin: { pinned: true },
+      text: { text: "Prefers aisle seats", expectedRevision: 1 },
+      pin: { pinned: true, expectedRevision: 1 },
     })) {
       test(`does not overwrite a ${edit} edit made while consolidation holds the old revision`, async () => {
         await using ctx = await setup(open)
@@ -280,7 +280,7 @@ for (const [name, skip, open] of adapters) {
       await using ctx = await setup(open)
       const saved = await ctx.remembered("usr_a")
       await ctx.finishRun("usr_a")
-      await ctx.builder.memory.updateOwned("usr_a", saved.id, { text: "Prefers aisle seats" })
+      await ctx.builder.memory.updateOwned("usr_a", saved.id, { text: "Prefers aisle seats", expectedRevision: 1 })
       await ctx.extraction([candidates(), { text: '{"action":"add"}' }]).extractor.runDue()
       expect((await ctx.store.list(ctx.namespace("usr_a"))).map((record) => record.text)).toEqual([
         "Prefers aisle seats",
@@ -319,7 +319,9 @@ for (const [name, skip, open] of adapters) {
 
       expect(await ctx.builder.memory.forgetOwned("usr_b", mine.id)).toBe(false)
       expect(await ctx.builder.memory.purgeOwned("usr_b", mine.id)).toBe(false)
-      expect(await ctx.builder.memory.updateOwned("usr_b", mine.id, { text: "Changed" })).toBeUndefined()
+      expect(
+        await ctx.builder.memory.updateOwned("usr_b", mine.id, { text: "Changed", expectedRevision: 1 }),
+      ).toBeUndefined()
       expect(await ctx.builder.memory.versionsOwned("usr_b", mine.id)).toBeUndefined()
 
       await ctx.finishRun("usr_a")
@@ -396,7 +398,9 @@ for (const [name, skip, open] of adapters) {
       })
       // The owner can still correct what is stored.
       const own = await ctx.store.save(at, "Typed by the owner", { source: { by: "user", userID: "usr_a" } })
-      expect(await ctx.builder.memory.updateOwned("usr_a", own.id, { text: "Corrected" })).toMatchObject({
+      expect(
+        await ctx.builder.memory.updateOwned("usr_a", own.id, { text: "Corrected", expectedRevision: 1 }),
+      ).toMatchObject({
         text: "Corrected",
       })
     })

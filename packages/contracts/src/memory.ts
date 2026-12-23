@@ -162,20 +162,63 @@ export const UpdateInput = z.object({
 })
 export type UpdateInput = z.infer<typeof UpdateInput>
 
-/** What the owner of a memory may edit from Chat: text, kind or pin. */
+/**
+ * One allowlisted preference key. While the platform lists any keys, a saved preference names one of them in its
+ * `topic`, and its text is a value of the key's type. `retentionDays` is unset by default: nothing expires.
+ */
+export const PreferenceKey = z
+  .object({
+    key: z
+      .string()
+      .regex(/^[a-z][a-z0-9_.-]{0,63}$/, "Use lowercase letters, digits, '.', '_' or '-', starting with a letter"),
+    type: z.enum(["text", "choice", "number", "boolean"]).default("text"),
+    choices: z.array(z.string().trim().min(1).max(100)).min(1).max(50).optional(),
+    retentionDays: z.number().int().positive().optional(),
+  })
+  .refine((value) => (value.type === "choice") === (value.choices !== undefined), {
+    path: ["choices"],
+    message: "Give choices for a choice key, and only for a choice key",
+  })
+export type PreferenceKey = z.infer<typeof PreferenceKey>
+
+/** Why `text` is not a value of this key, or undefined when it is one. */
+export function valueError(key: PreferenceKey, text: string) {
+  const value = text.trim()
+  if (key.type === "boolean")
+    return value === "true" || value === "false" ? undefined : `'${key.key}' takes true or false.`
+  if (key.type === "number")
+    return value !== "" && Number.isFinite(Number(value)) ? undefined : `'${key.key}' takes a number.`
+  if (key.type === "choice")
+    return key.choices?.includes(value) ? undefined : `'${key.key}' takes one of: ${key.choices?.join(", ")}.`
+  return value === "" ? `'${key.key}' takes text.` : undefined
+}
+
+const revision = z.number().int().positive()
+
+/**
+ * What the owner of a memory may edit from Chat: text, kind, pin, or whether maintainers may copy it into shared
+ * memory. `expectedRevision` is the revision the owner was looking at; a newer one is a conflict.
+ */
 export const OwnUpdateInput = z
   .object({
     text: textInput.optional(),
     kind: Kind.optional(),
     pinned: z.boolean().optional(),
+    shareable: z.boolean().optional(),
+    expectedRevision: revision,
   })
-  .refine((value) => value.text !== undefined || value.kind !== undefined || value.pinned !== undefined, {
-    message: "Provide at least one field to update",
-  })
+  .refine(
+    (value) =>
+      value.text !== undefined ||
+      value.kind !== undefined ||
+      value.pinned !== undefined ||
+      value.shareable !== undefined,
+    { message: "Provide at least one field to update" },
+  )
 export type OwnUpdateInput = z.infer<typeof OwnUpdateInput>
 
 /** What a maintainer may change on one shared memory: content, lifecycle status or expiry. */
-export const SharedUpdateInput = UpdateInput.omit({ source: true })
+export const SharedUpdateInput = UpdateInput.omit({ source: true }).extend({ expectedRevision: revision.optional() })
 export type SharedUpdateInput = z.infer<typeof SharedUpdateInput>
 
 /** Seed shared memory with new text, or promote an existing personal entry by its ID. */
@@ -223,6 +266,8 @@ export const Info = z.object({
   source: Source.default({ by: "agent" }),
   revision: z.number().int().positive().default(1),
   pinned: z.boolean().default(false),
+  /** The owner's consent to copy this text into shared memory; a change of text withdraws it. */
+  shareable: z.boolean().default(false),
   topic: z.string().min(1).max(200).optional(),
   expiresAt: z.string().min(1).optional(),
   createdAt: z.string(),
@@ -241,6 +286,12 @@ export const RemoveQuery = z.object({
   purge: z.enum(["true", "false"]).optional(),
 })
 export type RemoveQuery = z.infer<typeof RemoveQuery>
+
+/** Approving a pending memory applies only to the revision the owner read. */
+export const ApproveQuery = z.object({
+  expectedRevision: z.coerce.number().int().positive().optional(),
+})
+export type ApproveQuery = z.infer<typeof ApproveQuery>
 
 /** Per-user memory preference: opting out stops recall and memory tools for that account. */
 export const Preferences = z.object({
@@ -285,6 +336,17 @@ export const Stats = z.object({
   personal: Counts,
 })
 export type Stats = z.infer<typeof Stats>
+
+/** Whether an entry's retention has run out. */
+export function expired(entry: { expiresAt?: string }, now = Date.now()) {
+  return entry.expiresAt !== undefined && Date.parse(entry.expiresAt) <= now
+}
+
+/** The text an agent reads: a bare number or true/false preference is meaningless without its key. */
+export function promptText(entry: { kind?: Kind; topic?: string; text: string }) {
+  const bare = /^(true|false|-?\d+(\.\d+)?)$/.test(entry.text)
+  return entry.kind === "preference" && entry.topic && bare ? `${entry.topic}: ${entry.text}` : entry.text
+}
 
 /** The namespace for an agent run, or undefined when memory is disabled or has no valid owner. */
 export function namespace(settings: Settings, ids: { userID?: string; agentID?: string }) {

@@ -28,6 +28,7 @@ export function memoryStore() {
       if (duplicate) return duplicate
       const now = new Date().toISOString()
       const record: Memory.Info = {
+        shareable: false,
         id: Id.create("memory"),
         namespace,
         text,

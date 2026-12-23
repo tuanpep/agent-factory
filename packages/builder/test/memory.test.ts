@@ -470,6 +470,12 @@ describe("agent memory", () => {
     await expect(ctx.builder.memory.createShared(spec.id, { memoryID: personal.id }, contributor)).rejects.toThrow(
       "Only an agent maintainer",
     )
+    await expect(ctx.builder.memory.createShared(spec.id, { memoryID: personal.id }, admin)).rejects.toMatchObject({
+      reason: "no_consent",
+    })
+    await ctx.builder.memory.updateOwned("usr_alice", personal.id, { shareable: true, expectedRevision: 1 })
+    // Consent is committed before this promotion starts.
+    await Bun.sleep(3)
     const promoted = await ctx.builder.memory.createShared(spec.id, { memoryID: personal.id }, admin)
     expect(promoted).toMatchObject({
       namespace,
@@ -600,9 +606,12 @@ describe("agent memory", () => {
     const other = await ctx.memoryStore.save(`user:${alice}`, "Shared user fact")
     const bobMemory = await ctx.memoryStore.save(`user:${bob}`, "Bob fact")
 
-    expect(await ctx.builder.memory.updateOwned(bob, personal.id, { text: "Nope" })).toBeUndefined()
+    expect(
+      await ctx.builder.memory.updateOwned(bob, personal.id, { text: "Nope", expectedRevision: 1 }),
+    ).toBeUndefined()
     const edited = await ctx.builder.memory.updateOwned(alice, personal.id, {
       text: "Budget is 2,000 USD",
+      expectedRevision: 1,
       kind: "preference",
       pinned: true,
     })

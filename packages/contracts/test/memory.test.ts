@@ -143,13 +143,21 @@ describe("shared memory contracts", () => {
 
 describe("owner memory contracts", () => {
   test("own update requires at least one editable field and ignores source or status", () => {
-    expect(Memory.OwnUpdateInput.parse({ text: "Edited", pinned: true })).toEqual({
+    expect(Memory.OwnUpdateInput.parse({ text: "Edited", pinned: true, expectedRevision: 1 })).toEqual({
       text: "Edited",
       pinned: true,
+      expectedRevision: 1,
     })
-    expect(Memory.OwnUpdateInput.safeParse({}).success).toBe(false)
-    expect(Memory.OwnUpdateInput.safeParse({ source: { by: "user" }, status: "active" }).success).toBe(false)
-    expect(Memory.OwnUpdateInput.parse({ text: "Edited", source: { by: "user" } })).toEqual({ text: "Edited" })
+    expect(Memory.OwnUpdateInput.safeParse({ expectedRevision: 1 }).success).toBe(false)
+    expect(
+      Memory.OwnUpdateInput.safeParse({ source: { by: "user" }, status: "active", expectedRevision: 1 }).success,
+    ).toBe(false)
+    expect(Memory.OwnUpdateInput.parse({ text: "Edited", source: { by: "user" }, expectedRevision: 1 })).toEqual({
+      text: "Edited",
+      expectedRevision: 1,
+    })
+    // A change that does not say which revision it saw is rejected.
+    expect(Memory.OwnUpdateInput.safeParse({ text: "Edited" }).success).toBe(false)
   })
 
   test("routes cover edit, versions, purge, export, preferences, stats and user deletion", () => {

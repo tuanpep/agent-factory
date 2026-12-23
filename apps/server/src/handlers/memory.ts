@@ -1,9 +1,17 @@
 import type { Builder } from "@xone/builder/builder"
+import { MemoryStore } from "@xone/builder/memory-store"
 import { Api } from "@xone/contracts/api"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
+
+/** A change to an entry that moved on answers with the latest one, so the screen can show it instead. */
+function stale(cause: unknown, latest: unknown) {
+  if (cause instanceof MemoryStore.Refused && cause.reason === "stale")
+    return Http.conflict([{ path: ["expectedRevision"], message: cause.message }], latest)
+  throw cause
+}
 
 export function memoryHandlers(app: Builder.Info) {
   const missingAgent = () => Http.error("not_found", "No agent with that ID")
@@ -32,8 +40,16 @@ export function memoryHandlers(app: Builder.Info) {
       if (!app.agents.get(agentID)) return missingAgent()
       const input = await Http.body(c.req.raw, Api.routes.agentMemory.update.body)
       if ("response" in input) return input.response
-      const updated = await app.memory.updateShared(agentID, c.req.param("memoryID"), input.data, Middleware.actorOf(c))
-      return updated ? Http.json(updated) : Http.error("not_found", "No shared memory with that ID")
+      const memoryID = c.req.param("memoryID")
+      const actor = Middleware.actorOf(c)
+      return app.memory.updateShared(agentID, memoryID, input.data, actor).then(
+        (updated) => (updated ? Http.json(updated) : Http.error("not_found", "No shared memory with that ID")),
+        async (cause: unknown) =>
+          stale(
+            cause,
+            (await app.memory.listShared(agentID, actor)).find((entry) => entry.id === memoryID),
+          ),
+      )
     })
     .delete(Api.routes.agentMemory.remove.path, async (c) => {
       const agentID = c.req.param("agentID")
@@ -54,6 +70,10 @@ export function memoryHandlers(app: Builder.Info) {
       if ("response" in input) return input.response
       return Http.json(await app.memory.updatePreferences(Middleware.actorOf(c).id, input.data))
     })
+    .delete(Api.routes.memory.purge.path, async (c) => {
+      await app.memory.purgeAllOwned(Middleware.actorOf(c).id)
+      return Http.empty()
+    })
     .get(Api.routes.memory.list.path, async (c) => {
       const query = Http.query(c.req.raw, Api.routes.memory.list.query)
       if ("response" in query) return query.response
@@ -62,16 +82,26 @@ export function memoryHandlers(app: Builder.Info) {
     .patch(Api.routes.memory.update.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.memory.update.body)
       if ("response" in input) return input.response
-      const updated = await app.memory.updateOwned(Middleware.actorOf(c).id, c.req.param("memoryID"), input.data)
-      return updated ? Http.json(updated) : missingMemory()
+      const userID = Middleware.actorOf(c).id
+      const memoryID = c.req.param("memoryID")
+      return app.memory.updateOwned(userID, memoryID, input.data).then(
+        (updated) => (updated ? Http.json(updated) : missingMemory()),
+        async (cause: unknown) => stale(cause, (await app.memory.versionsOwned(userID, memoryID))?.at(-1)),
+      )
     })
     .get(Api.routes.memory.versions.path, async (c) => {
       const versions = await app.memory.versionsOwned(Middleware.actorOf(c).id, c.req.param("memoryID"))
       return versions ? Http.json(versions) : missingMemory()
     })
     .post(Api.routes.memory.approve.path, async (c) => {
-      const approved = await app.memory.approveOwned(Middleware.actorOf(c).id, c.req.param("memoryID"))
-      return approved ? Http.json(approved) : Http.error("not_found", "No pending memory with that ID")
+      const query = Http.query(c.req.raw, Api.routes.memory.approve.query)
+      if ("response" in query) return query.response
+      const userID = Middleware.actorOf(c).id
+      const memoryID = c.req.param("memoryID")
+      return app.memory.approveOwned(userID, memoryID, query.data).then(
+        (approved) => (approved ? Http.json(approved) : Http.error("not_found", "No pending memory with that ID")),
+        async (cause: unknown) => stale(cause, (await app.memory.versionsOwned(userID, memoryID))?.at(-1)),
+      )
     })
     .post(Api.routes.memory.discard.path, async (c) => {
       const removed = await app.memory.removeOwned(Middleware.actorOf(c).id, c.req.param("memoryID"))

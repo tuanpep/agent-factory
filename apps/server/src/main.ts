@@ -143,7 +143,7 @@ const app = application.builder
 activeApp = app
 const memoryExtraction = MemoryExtraction.create({
   runs: app.engine.store,
-  memories: memoryStore,
+  memories: app.memoryStore,
   agents: app.engine.agents,
   agentStore: store,
   jobs: memoryJobs,

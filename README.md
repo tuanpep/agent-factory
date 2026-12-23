@@ -961,6 +961,26 @@ Lifecycle rules:
 - If the database fails during a run, that run ends as `failed`. An outcome that could not be stored is stored by the
   next recovery sweep.
 
+## Saved preferences
+
+Long-term memory is stored per user and agent, apart from session history. People review, correct, export, share, opt
+out of and delete their own entries in Chat. Every write, whether a person's edit, the agent's memory tool or
+background extraction, goes through the same checks: the platform's `memory.write` guardrails (secrets and personal
+data are redacted by default), consent, and the preference allowlist.
+
+- `memory.preferenceKeys` in the platform settings lists the keys a preference may use, as the entry's `topic`:
+  `{ key, type: "text" | "choice" | "number" | "boolean", choices?, retentionDays? }`. It is empty by default, which
+  allows any preference. A preference saved before its key was required can still be corrected by its owner.
+- Nothing expires unless someone sets a retention: per key (`retentionDays` above) or, for extracted memories,
+  `memory.retentionDays`. Both are unset by default. An expired entry is no longer recalled.
+- A run already under way cannot save again what its user deleted, corrected, purged or opted out of after it began.
+  A later run can, from a session whose history still holds the value: history is kept and deleted separately.
+- A maintainer can copy someone else's entry into shared memory only when its owner allowed sharing for that text.
+  Deleting the personal entry later does not delete the shared copy; maintainers purge it.
+- Search is lexical. `packages/builder/test/memory-relevance.test.ts` measures it on a small labeled set: 8 of 13
+  relevant entries found across 12 queries, all 8 answered first; the misses are queries that share no word with the
+  entry. There is no semantic index.
+
 ## HTTP API
 
 Defined once in `packages/contracts/src/api.ts`. Errors are `{ "error": { "code", "message" } }`.
@@ -1141,6 +1161,13 @@ field is the agent's name at the time, for display.
 | `PUT /api/settings/ceiling`                                    | Set or clear the ceiling. Recompiles every agent.                                                                                                                                                                     |
 | `GET /api/settings/preferences`                                | Chat preferences stored on the server: `{ pinnedAgentIDs }`.                                                                                                                                                          |
 | `PATCH /api/settings/preferences`                              | Update Chat preferences. Omitted fields keep their value.                                                                                                                                                             |
+| `GET /api/memory`                                                    | The caller's own memories across their user and user-agent namespaces.                                                                                                                                                |
+| `PATCH /api/memory/:memoryID`                                        | Correct text or kind, pin, or allow sharing. Body needs `expectedRevision`; a stale one is a 409 with the latest entry.                                                                                               |
+| `POST /api/memory/:memoryID/approve`                                 | Activate a pending memory, optionally only at `?expectedRevision=`.                                                                                                                                                   |
+| `DELETE /api/memory/:memoryID`                                       | Forget one memory; `?purge=true` removes it and its history.                                                                                                                                                          |
+| `DELETE /api/memory`                                                 | Permanently delete all of the caller's memories. The opt-out stays as it was.                                                                                                                                         |
+| `GET /api/memory/export`                                             | The caller's memories and revisions, with known secret values removed.                                                                                                                                                |
+| `GET/PATCH /api/memory/preferences`                                  | Opt out of recall, memory tools and extraction.                                                                                                                                                                       |
 | `GET /api/permissions`                                         | Pending approval requests for the caller's runs (all runs for an admin).                                                                                                                                              |
 | `POST /api/permissions/:requestID/reply`                       | Body `{ reply: "once" \| "always" \| "reject", message?, remember? }`. A reject message goes to the model.                                                                                                            |
 | `GET /api/permissions/rules`                                   | The caller's saved approvals (all for an admin).                                                                                                                                                                      |

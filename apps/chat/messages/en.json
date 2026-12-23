@@ -272,6 +272,12 @@
     "memoryRevision": "Revision {revision}",
     "memoryVersionsEmpty": "No earlier versions",
     "memoryPurge": "Delete permanently",
+    "memoryPurgeAll": "Delete all",
+    "memoryPurgeAllBody": "Permanently delete everything agents remember about you, including version history. Your pause setting stays as it is. Copies already shared with an agent are managed by its maintainers.",
+    "memoryConflict": "This memory changed since you opened it. The latest version is shown; check it and try again.",
+    "memoryShareable": "Allow sharing",
+    "memoryShareableHint": "Maintainers may copy this text into an agent's shared memory. Changing the text turns this off.",
+    "memoryExpires": "Expires {date}",
     "memoryKinds": {
       "fact": "Fact",
       "preference": "Preference",

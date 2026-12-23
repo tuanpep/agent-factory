@@ -690,10 +690,13 @@ test("memory API edits, pins, lists versions, exports, forgets, purges and opts 
   const second = memories.find((entry) => entry.text === "Second fact")!
   expect(first.pinned).toBe(false)
 
-  await expect(bob.client.memory.update(first.id, { text: "Nope" })).rejects.toMatchObject({ status: 404 })
+  await expect(bob.client.memory.update(first.id, { text: "Nope", expectedRevision: 1 })).rejects.toMatchObject({
+    status: 404,
+  })
   await expect(bob.client.memory.versions(first.id)).rejects.toMatchObject({ status: 404 })
   const updated = await alice.client.memory.update(first.id, {
     text: "First fact edited",
+    expectedRevision: first.revision,
     kind: "preference",
     pinned: true,
   })
@@ -781,6 +784,12 @@ test("agent shared memory API is maintainer-only, seeds, edits, promotes and pur
   })
   expect(edited).toMatchObject({ id: seeded.id, text: "Shared edit", kind: "instruction", revision: 2 })
 
+  // Copying someone's memory needs their consent.
+  await expect(ctx.client.agentMemory.create(ctx.assistantID, { memoryID: personal!.id })).rejects.toMatchObject({
+    status: 403,
+  })
+  await alice.client.memory.update(personal!.id, { shareable: true, expectedRevision: personal!.revision })
+  await Bun.sleep(3)
   const promoted = await ctx.client.agentMemory.create(ctx.assistantID, { memoryID: personal!.id })
   expect(promoted).toMatchObject({
     namespace: `agent:${ctx.assistantID}`,
@@ -3211,4 +3220,37 @@ test("registry checks, label gate and promote routes work over HTTP with admin w
   expect(
     (await call("POST", Api.routes.registry.checks, { itemID: "skl_00000000-0000-7000-8000-000000000099" })).status,
   ).toBe(404)
+})
+
+test("a stale memory edit is a conflict, and deleting everything keeps the opt-out and other users' data", async () => {
+  const ctx = await setup([
+    { calls: [{ name: "memory_save", arguments: { text: "Alice fact" } }] },
+    { text: "Saved." },
+    { calls: [{ name: "memory_save", arguments: { text: "Bob fact" } }] },
+    { text: "Saved." },
+  ])
+  const alice = await userSession(ctx.url, ctx.identity, { email: "alice-memory-stale@example.test" })
+  const bob = await userSession(ctx.url, ctx.identity, { email: "bob-memory-stale@example.test" })
+  for (const user of [alice, bob]) {
+    const run = await user.client.run.create({ task: "Remember a fact" })
+    await follow(user.client, run.id, 0, (event) => {
+      if (event.type === "permission.asked") void user.client.permission.reply(event.request.id, "once")
+      return event.type === "run.finished"
+    })
+  }
+  const [mine] = await alice.client.memory.list()
+  const updated = await alice.client.memory.update(mine!.id, { text: "First edit", expectedRevision: mine!.revision })
+
+  // The second screen still shows the old revision: it gets the newer entry back and nothing is overwritten.
+  await expect(
+    alice.client.memory.update(mine!.id, { text: "Second edit", expectedRevision: mine!.revision }),
+  ).rejects.toMatchObject({ status: 409, current: { text: "First edit", revision: updated.revision } })
+  expect((await alice.client.memory.list()).map((entry) => entry.text)).toEqual(["First edit"])
+
+  await alice.client.memory.updatePreferences({ optedOut: true })
+  await alice.client.memory.purge()
+  expect(await alice.client.memory.list()).toEqual([])
+  expect((await alice.client.memory.export()).memories).toEqual([])
+  expect(await alice.client.memory.preferences()).toEqual({ optedOut: true })
+  expect((await bob.client.memory.list()).map((entry) => entry.text)).toEqual(["Bob fact"])
 })

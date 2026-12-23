@@ -5,6 +5,7 @@ import path from "node:path"
 import type { Config } from "@xone/agent/config"
 import type { Model } from "@xone/agent/model"
 import { Access } from "@xone/builder/access"
+import { MemoryStore } from "@xone/builder/memory-store"
 import type { Artifacts } from "@xone/builder/artifacts"
 import { AuditStore } from "@xone/builder/audit-store"
 import { Builder } from "@xone/builder/builder"
@@ -318,12 +319,21 @@ export function create(
       .notFound(() => Http.error("not_found", "Not found"))
       .onError((cause) => {
         if (cause instanceof Access.ForbiddenError) return Http.error("forbidden", cause.message)
+        if (cause instanceof MemoryStore.Refused) return refused(cause)
         const fields = Unique.fields(cause)
         if (fields) return Http.conflict(fields, undefined)
         console.error(cause)
         return Http.error("internal", "Internal error")
       })
   )
+}
+
+/** A memory write that consent, the preference allowlist or a guardrail does not allow. */
+function refused(cause: MemoryStore.Refused) {
+  if (cause.reason === "no_consent") return Http.error("forbidden", cause.message)
+  if (cause.reason === "invalid_value" || cause.reason === "blocked")
+    return Http.invalid([{ path: ["text"], message: cause.message }])
+  return Http.conflict([{ path: [], message: cause.message }], undefined)
 }
 
 /** Deletes expired sessions now and on an hourly timer; returns the function that stops the timer. */

@@ -272,6 +272,12 @@
     "memoryRevision": "Phiên bản {revision}",
     "memoryVersionsEmpty": "Chưa có phiên bản trước",
     "memoryPurge": "Xóa vĩnh viễn",
+    "memoryPurgeAll": "Xóa tất cả",
+    "memoryPurgeAllBody": "Xóa vĩnh viễn mọi điều các tác tử ghi nhớ về bạn, kể cả lịch sử phiên bản. Cài đặt tạm dừng được giữ nguyên. Bản sao đã chia sẻ với tác tử do người bảo trì quản lý.",
+    "memoryConflict": "Ghi nhớ này đã thay đổi từ khi bạn mở. Đang hiển thị phiên bản mới nhất; hãy kiểm tra rồi thử lại.",
+    "memoryShareable": "Cho phép chia sẻ",
+    "memoryShareableHint": "Người bảo trì có thể sao chép nội dung này vào bộ nhớ chung của tác tử. Sửa nội dung sẽ tắt tùy chọn này.",
+    "memoryExpires": "Hết hạn {date}",
     "memoryKinds": {
       "fact": "Sự thật",
       "preference": "Sở thích",

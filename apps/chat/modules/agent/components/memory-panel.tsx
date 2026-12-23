@@ -17,6 +17,7 @@ import {
   VisuallyHidden,
 } from "@mantine/core";
 import type { Agent } from "@xone/contracts/agent";
+import { Client } from "@xone/contracts/client";
 import { Memory } from "@xone/contracts/memory";
 import {
   IconDownload,
@@ -33,6 +34,12 @@ import { client } from "@/modules/auth/client";
 import { errorMessage } from "../lib/format";
 
 const ROWS = [0, 1, 2];
+
+/** A change to an entry that moved on since this screen read it. */
+const isStale = (cause: unknown) =>
+  cause instanceof Client.Error &&
+  cause.status === 409 &&
+  cause.current !== undefined;
 
 /** The signed-in user's saved and pending memories, loaded when opened, with edit, pin, history and export actions. */
 export function MemoryPanel({ agents = [] }: { agents?: Agent.Summary[] }) {
@@ -52,6 +59,9 @@ export function MemoryPanel({ agents = [] }: { agents?: Agent.Summary[] }) {
   const [editText, setEditText] = useState("");
   const [editKind, setEditKind] = useState<Memory.Kind>("fact");
   const [editPinned, setEditPinned] = useState(false);
+  const [editShareable, setEditShareable] = useState(false);
+  const [confirmingPurge, setConfirmingPurge] = useState(false);
+  const [purgingAll, setPurgingAll] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [history, setHistory] = useState<Memory.Info | null>(null);
@@ -93,16 +103,33 @@ export function MemoryPanel({ agents = [] }: { agents?: Agent.Summary[] }) {
       current.map((memory) => (memory.id === updated.id ? updated : memory)),
     );
 
+  /** Shows what is stored now, and returns it. */
+  async function reload() {
+    const loaded = await client.memory.list();
+    setMemories(loaded);
+    return loaded;
+  }
+
   async function runAction(memoryID: string, work: () => Promise<void>) {
     setPending(memoryID);
     setError(null);
-    await work().catch((cause: unknown) => setError(errorMessage(cause)));
+    await work().catch(async (cause: unknown) => {
+      if (!isStale(cause)) return setError(errorMessage(cause));
+      await reload().then(
+        () => setError(t("memoryConflict")),
+        (failure: unknown) => setError(errorMessage(failure)),
+      );
+    });
     setPending(null);
   }
 
-  async function approve(memoryID: string) {
-    await runAction(memoryID, async () => {
-      replace(await client.memory.approve(memoryID));
+  async function approve(memory: Memory.Info) {
+    await runAction(memory.id, async () => {
+      replace(
+        await client.memory.approve(memory.id, {
+          expectedRevision: memory.revision,
+        }),
+      );
     });
   }
 
@@ -137,9 +164,23 @@ export function MemoryPanel({ agents = [] }: { agents?: Agent.Summary[] }) {
   async function togglePin(memory: Memory.Info) {
     await runAction(memory.id, async () => {
       replace(
-        await client.memory.update(memory.id, { pinned: !memory.pinned }),
+        await client.memory.update(memory.id, {
+          pinned: !memory.pinned,
+          expectedRevision: memory.revision,
+        }),
       );
     });
+  }
+
+  async function purgeAll() {
+    setPurgingAll(true);
+    setError(null);
+    await client.memory
+      .purge()
+      .then(() => setMemories([]))
+      .catch((cause: unknown) => setError(errorMessage(cause)));
+    setPurgingAll(false);
+    setConfirmingPurge(false);
   }
 
   function openEdit(memory: Memory.Info) {
@@ -147,6 +188,7 @@ export function MemoryPanel({ agents = [] }: { agents?: Agent.Summary[] }) {
     setEditText(memory.text);
     setEditKind(memory.kind);
     setEditPinned(memory.pinned);
+    setEditShareable(memory.shareable);
     setEditError(null);
   }
 
@@ -154,17 +196,42 @@ export function MemoryPanel({ agents = [] }: { agents?: Agent.Summary[] }) {
     if (!editing || !editText.trim()) return;
     setSavingEdit(true);
     setEditError(null);
-    await client.memory
-      .update(editing.id, {
-        text: editText.trim(),
-        kind: editKind,
-        pinned: editPinned,
-      })
-      .then((updated) => {
-        replace(updated);
-        setEditing(null);
-      })
-      .catch((cause: unknown) => setEditError(errorMessage(cause)));
+    const text = editText.trim();
+    const changes = {
+      ...(text === editing.text ? {} : { text }),
+      ...(editKind === editing.kind ? {} : { kind: editKind }),
+      ...(editPinned === editing.pinned ? {} : { pinned: editPinned }),
+      ...(editShareable === editing.shareable
+        ? {}
+        : { shareable: editShareable }),
+    };
+    if (Object.keys(changes).length === 0) setEditing(null);
+    else
+      await client.memory
+        .update(editing.id, {
+          ...changes,
+          expectedRevision: editing.revision,
+        })
+        .then((updated) => {
+          replace(updated);
+          setEditing(null);
+        })
+        .catch(async (cause: unknown) => {
+          if (!isStale(cause)) return setEditError(errorMessage(cause));
+          // Show the newer entry rather than overwrite it.
+          await reload().then(
+            (loaded) => {
+              const latest = loaded.find((entry) => entry.id === editing.id);
+              if (!latest) {
+                setEditing(null);
+                return setError(t("memoryConflict"));
+              }
+              openEdit(latest);
+              setEditError(t("memoryConflict"));
+            },
+            (failure: unknown) => setEditError(errorMessage(failure)),
+          );
+        });
     setSavingEdit(false);
   }
 
@@ -310,16 +377,27 @@ export function MemoryPanel({ agents = [] }: { agents?: Agent.Summary[] }) {
           disabled={savingPreferences || loading}
           onChange={(event) => void toggleOptOut(event.currentTarget.checked)}
         />
-        <Button
-          size="compact-xs"
-          variant="default"
-          leftSection={<IconDownload size={14} aria-hidden />}
-          loading={exporting}
-          disabled={loading}
-          onClick={() => void exportMemories()}
-        >
-          {t("memoryExport")}
-        </Button>
+        <Group gap={4} wrap="nowrap">
+          <Button
+            size="compact-xs"
+            variant="default"
+            leftSection={<IconDownload size={14} aria-hidden />}
+            loading={exporting}
+            disabled={loading}
+            onClick={() => void exportMemories()}
+          >
+            {t("memoryExport")}
+          </Button>
+          <Button
+            size="compact-xs"
+            variant="light"
+            color="red"
+            disabled={loading || pending !== null}
+            onClick={() => setConfirmingPurge(true)}
+          >
+            {t("memoryPurgeAll")}
+          </Button>
+        </Group>
       </Group>
       {error && <Alert color="red">{error}</Alert>}
       {loading ? (
@@ -388,7 +466,7 @@ export function MemoryPanel({ agents = [] }: { agents?: Agent.Summary[] }) {
                           variant="light"
                           loading={pending === memory.id}
                           disabled={pending !== null}
-                          onClick={() => void approve(memory.id)}
+                          onClick={() => void approve(memory)}
                         >
                           {t("memoryApprove")}
                         </Button>
@@ -440,6 +518,16 @@ export function MemoryPanel({ agents = [] }: { agents?: Agent.Summary[] }) {
                           {t("memoryPinned")}
                         </Badge>
                       )}
+                      {memory.topic && (
+                        <Badge size="xs" variant="outline">
+                          {memory.topic}
+                        </Badge>
+                      )}
+                      {memory.expiresAt && (
+                        <Text size="xs" c="dimmed">
+                          {t("memoryExpires", { date: date(memory.expiresAt) })}
+                        </Text>
+                      )}
                       <Text size="xs" c="dimmed">
                         {label(memory.namespace)}
                       </Text>
@@ -490,6 +578,14 @@ export function MemoryPanel({ agents = [] }: { agents?: Agent.Summary[] }) {
               checked={editPinned}
               onChange={(event) => setEditPinned(event.currentTarget.checked)}
             />
+            <Switch
+              label={t("memoryShareable")}
+              description={t("memoryShareableHint")}
+              checked={editShareable}
+              onChange={(event) =>
+                setEditShareable(event.currentTarget.checked)
+              }
+            />
             <Group justify="flex-end" gap="xs">
               <Button
                 variant="default"
@@ -509,6 +605,33 @@ export function MemoryPanel({ agents = [] }: { agents?: Agent.Summary[] }) {
             </Group>
           </Stack>
         )}
+      </Modal>
+      <Modal
+        opened={confirmingPurge}
+        onClose={() => setConfirmingPurge(false)}
+        title={t("memoryPurgeAll")}
+        centered
+      >
+        <Stack>
+          <Text size="sm">{t("memoryPurgeAllBody")}</Text>
+          <Group justify="flex-end" gap="xs">
+            <Button
+              variant="default"
+              size="xs"
+              onClick={() => setConfirmingPurge(false)}
+            >
+              {t("memoryCancel")}
+            </Button>
+            <Button
+              color="red"
+              size="xs"
+              loading={purgingAll}
+              onClick={() => void purgeAll()}
+            >
+              {t("memoryPurge")}
+            </Button>
+          </Group>
+        </Stack>
       </Modal>
       <Modal
         opened={history !== null}

@@ -66,6 +66,7 @@ export const MATRIX: Record<string, Policy> = {
   "memory.update": "authenticated",
   "memory.versions": "authenticated",
   "memory.remove": "authenticated",
+  "memory.purge": "authenticated",
   "memory.export": "authenticated",
   "memory.preferences": "authenticated",
   "memory.updatePreferences": "authenticated",
