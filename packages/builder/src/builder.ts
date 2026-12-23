@@ -36,6 +36,7 @@ import type { Catalog } from "@xone/contracts/catalog"
 import type { Connection } from "@xone/contracts/connection"
 import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
+import { Inputs } from "@xone/contracts/inputs"
 import { Knowledge } from "@xone/contracts/knowledge"
 import type { Manifest } from "@xone/contracts/manifest"
 import type { ModelChoice } from "@xone/contracts/model-choice"
@@ -3832,6 +3833,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
         {
           runs,
           release: (agentID, version) => versionRecordOfAgent(agentID, version)?.release,
+          declaredInputs: (agentID, version) => {
+            const spec = version === undefined ? specs.get(agentID) : versionRecordOfAgent(agentID, version)?.spec
+            return Inputs.formFields(spec?.io?.input?.schema).map((field) => field.name)
+          },
           scores: (id) => scoreStore.listByRun(id),
           evaluations: (id) => sampling.listByRun(id),
           secrets: runSecretValues,

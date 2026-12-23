@@ -17,6 +17,8 @@ import { Access } from "./access"
 export interface Sources {
   runs: Store.Store
   release(agentID: string, version: number): Release.Info | undefined
+  /** The input names the agent declares, in the version the run used or, for a draft run, in the draft as it is now. */
+  declaredInputs(agentID: string, version?: number): readonly string[]
   scores(runID: string): Promise<Score.Info[]>
   evaluations(runID: string): Promise<Evaluation.Info[]>
   /** Known secret values of one run, redacted again in case one became known after the run was stored. */
@@ -107,7 +109,9 @@ async function node(sources: Sources, run: Run.Info, actor: Auth.Actor): Promise
   const version = run.snapshot?.target.kind === "version" ? run.snapshot.target.version : undefined
   const release = version === undefined ? undefined : sources.release(run.agentID, version)
   const inputs = Object.keys(run.inputs ?? {})
-  const fields = inputs.filter((name) => /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/.test(name))
+  // A caller chooses any other name, so it may hold what an input value would.
+  const declared = new Set(sources.declaredInputs(run.agentID, version))
+  const fields = inputs.filter((name) => declared.has(name))
   const projection: Omit<RunAudit.Node, "children"> = {
     runID: run.id,
     parentRunID: run.parentRunID,

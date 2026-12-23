@@ -231,13 +231,13 @@ describe("quality and redaction", () => {
         input: { schema: { type: "object", properties: { employee: { type: "string" } } } },
       },
     })
-    const inputs = { employee: "PRIVATE-EMPLOYEE", "PRIVATE KEY NAME": "PRIVATE-VALUE" }
+    const inputs = { employee: "PRIVATE-EMPLOYEE", "PRIVATE KEY NAME": "PRIVATE-VALUE", PRIVATE_IDENTIFIER: 1 }
     const run = await ctx.requester.client.run.create({ agentID: agent.id, task: "PRIVATE-TASK", inputs })
     await ctx.follow(run.id)
 
     for (const read of [ctx.requester.client.run.audit, ctx.requester.client.run.auditExport]) {
       const audit = await read(run.id)
-      expect(audit.run.input).toMatchObject({ fields: ["employee"], hiddenFields: 1 })
+      expect(audit.run.input).toMatchObject({ fields: ["employee"], hiddenFields: 2 })
       expect(JSON.stringify(audit)).not.toContain("PRIVATE")
     }
   })

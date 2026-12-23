@@ -41,7 +41,7 @@ export const Input = z.object({
   taskCharacters: z.number().int().nonnegative(),
   /** Declared input names, without their values. */
   fields: z.array(z.string()),
-  /** Inputs whose name does not read as an identifier, so it is not shown either. */
+  /** Inputs the agent does not declare. Their names are the caller's own text, so they are only counted. */
   hiddenFields: z.number().int().nonnegative(),
 })
 export type Input = z.infer<typeof Input>

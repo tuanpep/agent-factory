@@ -1484,8 +1484,8 @@ and only for the run's user or an admin, so an export after access was taken awa
 An agent key has no audit.
 
 It never carries the task, input values, model text, messages, tool arguments or output, decision data, or the text of
-a score's or evaluation's explanation. Inputs are described by the task's length and the input names that read as
-identifiers. Totals are the run's recorded usage, which already holds what delegated runs used; `own` is the run without
+a score's or evaluation's explanation. Inputs are described by the task's length and the input names the agent
+declares. Totals are the run's recorded usage, which already holds what delegated runs used; `own` is the run without
 them. `tokens` and `cost` say how complete that record is (`recorded`/`estimated`, `partial`, `missing`, `unpriced`,
 `pending`), so a missing figure is never shown as zero. A run with no score is not scored, which is not a pass.
 
