@@ -25,11 +25,11 @@ export function RunContext({ events }: { events: Event.Info[] }) {
             <summary>
               <Text span size="sm">
                 {selection.overflow
-                  ? t("overflow", { window: selection.windowTokens })
+                  ? t("overflow", { max: selection.windowTokens })
                   : t("step", {
                       step: selection.step,
-                      omitted: omitted.length,
-                      window: selection.windowTokens,
+                      count: omitted.length,
+                      max: selection.windowTokens,
                     })}
               </Text>
             </summary>
@@ -60,7 +60,7 @@ export function RunContext({ events }: { events: Event.Info[] }) {
               >
                 {t("omitted", {
                   source: entry.unavailable ? t("unavailable") : entry.source,
-                  category: t(`categories.${entry.category}`),
+                  label: t(`categories.${entry.category}`),
                   tokens: entry.tokens,
                 })}
               </Text>

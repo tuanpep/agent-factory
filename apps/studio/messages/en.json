@@ -3415,12 +3415,12 @@
   },
   "RunContext": {
     "title": "Model context",
-    "step": "Step {step}: {omitted, plural, =0 {nothing left out} other {# left out}} ({window} token window)",
-    "overflow": "Not sent: the required content does not fit the {window} token window",
+    "step": "Step {step}: {count, plural, =0 {nothing left out} other {# left out}} ({max} token window)",
+    "overflow": "Not sent: the required content does not fit the {max} token window",
     "category": "Category",
     "sent": "Tokens sent",
     "leftOut": "Tokens left out",
-    "omitted": "Left out, no room: {source} ({category}, about {tokens} tokens)",
+    "omitted": "Left out, no room: {source} ({label}, about {tokens} tokens)",
     "unavailable": "A source you cannot open",
     "categories": {
       "instructions": "Instructions",

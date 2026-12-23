@@ -214,6 +214,8 @@ export interface Checkpoint {
     /** Index of the current task in `messages`. */
     task: number
     preferences?: ContextSelect.Preference[]
+    /** The provider's size of the last whole request, which compaction goes by. */
+    measured?: { tokens: number; messageCount: number }
     /** Knowledge passages each call's result holds, by call ID. */
     passages?: Record<string, ContextBudget.Passage[]>
   }
@@ -437,7 +439,10 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       task: resumed ? taskIndex(state.messages, task) : state.messages.length - 1,
       ...(!resumed && options.preferences?.length ? { preferences: options.preferences } : {}),
     }
-  const memory: Memory = { repeats: 0 }
+  const memory: Memory = {
+    repeats: 0,
+    ...(state.context?.measured ? { measured: state.context.measured } : {}),
+  }
   const end = (
     status: Run.Status,
     stopReason: Run.StopReason | undefined,
@@ -1294,6 +1299,7 @@ async function generate(
         ),
       )
       memory.measured = undefined
+      if (state.context) delete state.context.measured
       if (compacted.kept !== undefined) state.context!.task = compacted.kept
       await options.publish({ type: "context.compacted", removedMessages: compacted.removed })
     }
@@ -1426,6 +1432,8 @@ async function generate(
   if (usage) {
     state.usage = TokenUsage.add(state.usage, usage)
     memory.measured = complete ? { tokens: usage.input, messageCount: sent } : undefined
+    // Kept with the checkpoint, so a resumed run compacts, and so selects, as this one would have.
+    if (state.context) state.context.measured = memory.measured
   }
   const { message } = response
   const calls = Model.toolCalls(message)

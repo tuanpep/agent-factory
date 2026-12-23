@@ -3415,12 +3415,12 @@
   },
   "RunContext": {
     "title": "Ngữ cảnh của mô hình",
-    "step": "Bước {step}: {omitted, plural, =0 {không bỏ mục nào} other {bỏ # mục}} (cửa sổ {window} token)",
-    "overflow": "Chưa gửi: nội dung bắt buộc không vừa cửa sổ {window} token",
+    "step": "Bước {step}: {count, plural, =0 {không bỏ mục nào} other {bỏ # mục}} (cửa sổ {max} token)",
+    "overflow": "Chưa gửi: nội dung bắt buộc không vừa cửa sổ {max} token",
     "category": "Loại",
     "sent": "Token đã gửi",
     "leftOut": "Token bị bỏ",
-    "omitted": "Bị bỏ vì hết chỗ: {source} ({category}, khoảng {tokens} token)",
+    "omitted": "Bị bỏ vì hết chỗ: {source} ({label}, khoảng {tokens} token)",
     "unavailable": "Nguồn bạn không được mở",
     "categories": {
       "instructions": "Chỉ dẫn",

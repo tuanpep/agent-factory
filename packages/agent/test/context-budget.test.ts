@@ -264,12 +264,24 @@ describe("context budget", () => {
     expect(sent(selections(events).at(-1)!.entries)).toBe(measure(final).total)
   })
 
-  test("a restarted run selects exactly what an uninterrupted one does", async () => {
+  test.each([
+    { name: "something is left out", read: 2000, window: 1900, reported: 10, omits: true, compacts: false },
+    // Only the size the provider reported, which the checkpoint keeps, calls for compaction here.
+    { name: "the provider's measure compacts", read: 100, window: 8000, reported: 7950, omits: false, compacts: true },
+  ])("a restarted run selects exactly what an uninterrupted one does: $name", async (scenario) => {
     const script = (): ScriptedModel.Reply[][] => [
-      [{ calls: [call("knowledge_search", 500), call("skill", 100)] }, { calls: [call("read_file", 800)] }],
+      [
+        { calls: [call("knowledge_search", 500), call("skill", 100)] },
+        { calls: [call("read_file", scenario.read)], usage: measured(scenario.reported) },
+      ],
       [say()],
     ]
-    const options = { window: 1900, ruleset: { "*": "allow", read_file: "ask" }, waitPollMs: 20 } as const
+    const options = {
+      window: scenario.window,
+      compaction: { triggerTokens: 1_000_000, keepRecent: 2 },
+      ruleset: { "*": "allow", read_file: "ask" },
+      waitPollMs: 20,
+    } as const
     const run = async (restart: boolean) => {
       const [before, after] = script()
       const store = Store.memory()
@@ -291,13 +303,16 @@ describe("context budget", () => {
       const events = await store.events(info.id)
       return {
         selected: selections(events).map((event) => event.entries),
+        compacted: events.filter((event) => event.type === "context.compacted").length,
         last: second.requests.at(-1)!.messages,
       }
     }
     const uninterrupted = await run(false)
     const restarted = await run(true)
     expect(uninterrupted.selected).toHaveLength(3)
-    expect(uninterrupted.selected.at(-1)!.some((entry) => !entry.included)).toBe(true)
+    expect(uninterrupted.selected.at(-1)!.some((entry) => !entry.included)).toBe(scenario.omits)
+    if (scenario.compacts) expect(uninterrupted.compacted).toBeGreaterThan(0)
+    expect(restarted.compacted).toBe(uninterrupted.compacted)
     expect(restarted.selected).toEqual(uninterrupted.selected)
     expect(restarted.last).toEqual(uninterrupted.last)
   })
