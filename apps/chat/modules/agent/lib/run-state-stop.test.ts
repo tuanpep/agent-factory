@@ -3,7 +3,11 @@ import { Run } from "@xone/contracts/run";
 import { RUNS } from "@xone/ui/testing/runs";
 import { describe, expect, it } from "vitest";
 
-import { applyEvent, fromInfo, toolState, type ToolItem } from "./run-state";
+import { RunTimeline } from "@xone/contracts/run-timeline";
+import { fromInfo, type ToolItem } from "./run-state";
+
+const applyEvent = RunTimeline.apply;
+const toolState = RunTimeline.toolState;
 
 const info = Run.Info.parse({
   ...RUNS.deniedTicket.run,
@@ -64,9 +68,8 @@ describe("why a run stopped", () => {
       stopReason: "completed",
     });
     expect(fromInfo(stored).stopReason).toBe("completed");
-    expect(
-      fromInfo(Run.Info.parse(RUNS.success.run)).stopReason,
-    ).toBeUndefined();
+    const older = { ...RUNS.success.run, stopReason: undefined };
+    expect(fromInfo(Run.Info.parse(older)).stopReason).toBeUndefined();
   });
 
   it("shows a call cancelled while waiting as never run, not as declined", () => {
@@ -114,7 +117,7 @@ describe("why a run stopped", () => {
     ]);
     const call = run.trace[0] as ToolItem;
     expect(call.permission).toBeNull();
-    expect(toolState(call)).toBe("interrupted");
+    expect(toolState(call)).toBe("notRun");
   });
 
   it("folds a recorded run the same with repeated events", () => {

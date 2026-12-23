@@ -510,7 +510,7 @@ test("composer Stop shares the request with the turn, retries failures, and pres
   await expect(inlineStop).toBeEnabled();
   await stop.click();
   await expect(
-    page.getByText(en.Agent.status.aborted, { exact: true }),
+    page.getByText(en.RunOutcome.status.aborted, { exact: true }),
   ).toBeVisible();
   await expect(task).toHaveValue(draft);
   await expect(
@@ -703,7 +703,7 @@ test("first message, keyboard approval, reconnect and reload preserve the conver
   await expect(approval).toBeVisible();
   await expect(page.getByText(en.Agent.reconnecting)).toBeVisible();
   const allow = approval.getByRole("button", {
-    name: en.Agent.approve,
+    name: en.RunOutcome.approval.approve,
     exact: true,
   });
   await allow.focus();
@@ -1100,6 +1100,8 @@ test("a delegated approval appears after the first child lookup fails", async ({
     approval.getByText(`${en.Agent.approvalTitle} · Delegate`, { exact: true }),
   ).toBeVisible();
   expect(lookups).toBeGreaterThan(1);
-  await approval.getByRole("button", { name: en.Agent.approve }).click();
+  await approval
+    .getByRole("button", { name: en.RunOutcome.approval.approve })
+    .click();
   await expect(approval).not.toBeVisible();
 });

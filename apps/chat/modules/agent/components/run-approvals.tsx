@@ -1,14 +1,15 @@
 "use client";
 
 import { Group, Stack, Text } from "@mantine/core";
+import { RunApproval } from "@xone/ui/components/run-approval";
+import { DecisionMark, useDecisionLabel } from "@xone/ui/components/run-call";
+import { RunQuestion } from "@xone/ui/components/run-question";
 import { useTranslations } from "next-intl";
 
 import type { OnAnswer, OnReply } from "../lib/reply";
 import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
-import { ApprovalPrompt, QuestionPrompt } from "./approval-prompt";
 import { ConnectPrompt } from "./connect-prompt";
-import { DecisionMark, useDecisionLabel } from "./tool-marks";
 
 /** The calls waiting for the user. */
 export function RunApprovals({
@@ -27,13 +28,13 @@ export function RunApprovals({
     return [
       ...(item.permission?.state === "pending"
         ? [
-            <ApprovalPrompt
+            <RunApproval
               key={`permission:${key}`}
               tool={item.tool}
               agentName={run.agent}
-              request={item.permission.request}
+              resources={item.permission.request.resources}
               arguments={item.arguments}
-              onReply={onReply}
+              onReply={replyTo(item.permission.request.id, onReply)}
             />,
           ]
         : []),
@@ -47,19 +48,30 @@ export function RunApprovals({
         : []),
       ...(item.input?.state === "pending"
         ? [
-            <QuestionPrompt
+            <RunQuestion
               key={`${item.step}:${item.callID}:input`}
               agentName={run.agent}
-              request={item.input.request}
-              onAnswer={(requestID, answer) =>
-                onAnswer(run.runID, requestID, answer)
-              }
+              question={item.input.request.question}
+              choices={item.input.request.choices}
+              onAnswer={answerTo(run.runID, item.input.request.id, onAnswer)}
             />,
           ]
         : []),
     ];
   });
 }
+
+function replyTo(requestID: string, onReply: OnReply) {
+  return (...[value, message, remember, edit]: ReplyArguments) =>
+    onReply(requestID, value, message, remember, edit);
+}
+
+function answerTo(runID: string, requestID: string, onAnswer: OnAnswer) {
+  return (answer: string) => onAnswer(runID, requestID, answer);
+}
+
+type ReplyArguments =
+  Parameters<OnReply> extends [string, ...infer Rest] ? Rest : never;
 
 /** A delegated run's steps are not in the conversation, so its past decisions are listed here. */
 export function DelegatedDecisions({ run }: { run: RunView }) {

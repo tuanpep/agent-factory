@@ -1,0 +1,87 @@
+/**
+ * The rules of `RunTimeline` that are about one call, on small hand-made calls. Whole runs from a real server are
+ * checked in `apps/server/test/run-timeline.test.ts`.
+ */
+import { describe, expect, test } from "bun:test"
+
+import { Run } from "../src/run"
+import { RunTimeline } from "../src/run-timeline"
+
+const call = (patch: Partial<RunTimeline.Call> = {}): RunTimeline.Call => ({
+  kind: "tool",
+  step: 1,
+  callID: "c",
+  tool: "write_file",
+  arguments: "{}",
+  permission: null,
+  ...patch,
+})
+const done = { output: "ok", isError: false }
+
+describe("what a call did", () => {
+  test.each([
+    ["a result", done, false, null, "confirmed"],
+    ["no result yet", {}, false, null, "proposed"],
+    ["no result when the run ended", {}, true, "noResult", "unknown"],
+    ["an error", { output: "Error: boom", isError: true }, true, "failed", "unknown"],
+    ["a policy denial", { ...done, isError: true, approval: "denied" as const }, true, "blocked", "denied"],
+    ["a rejection", { ...done, approval: "rejected" as const }, true, "declined", "denied"],
+    ["a guardrail block before it ran", { ...done, notRun: "blocked" as const }, true, "blocked", "denied"],
+    ["arguments that were refused", { ...done, isError: true, notRun: "invalid" as const }, true, "notRun", "notRun"],
+    ["a cancel before it ran", { ...done, notRun: "cancelled" as const }, true, "notRun", "notRun"],
+    [
+      "an older cancel, told only by its text",
+      { ...done, output: "Cancelled: the run was cancelled before this call ran." },
+      true,
+      "notRun",
+      "notRun",
+    ],
+  ])("%s", (_name, patch, ended, problem, effect) => {
+    expect(RunTimeline.problem(call(patch), ended)).toBe(problem as RunTimeline.Problem | null)
+    expect(RunTimeline.effect(call(patch), ended)).toBe(effect as RunTimeline.Effect)
+  })
+
+  test("after its process died, only a plain success settles it", () => {
+    const lost = { uncertain: true as const }
+    expect(RunTimeline.effect(call({ ...lost, ...done }), true)).toBe("confirmed")
+    for (const patch of [
+      {},
+      { ...done, isError: true },
+      { ...done, approval: "rejected" as const },
+      { ...done, approval: "denied" as const },
+      { ...done, notRun: "cancelled" as const },
+    ])
+      expect(RunTimeline.effect(call({ ...lost, ...patch }), true)).toBe("unknown")
+  })
+})
+
+test("shows JSON answer text only when there is no validated result", () => {
+  expect(RunTimeline.visibleAnswer('{"amount":1}', undefined)).toBe('{"amount":1}')
+  expect(RunTimeline.visibleAnswer('```json\n{"amount":1}\n```', { amount: 2 })).toBeNull()
+  expect(RunTimeline.visibleAnswer("Needs review.", { amount: 2 })).toBe("Needs review.")
+})
+
+test("a snapshot of a running run adds nothing, and a finished one is taken once", () => {
+  const running = Run.Info.parse({
+    id: "run_1",
+    task: "t",
+    agentID: "a",
+    agent: "a",
+    model: "m",
+    parentRunID: null,
+    sessionID: null,
+    status: "running",
+    createdAt: "2026-12-23T00:00:00.000Z",
+    finishedAt: null,
+    answer: null,
+    steps: 0,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+  })
+  const view = RunTimeline.fromInfo(running)
+  expect(RunTimeline.update(view, running)).toBe(view)
+  const ended = RunTimeline.update(view, { ...running, status: "completed", answer: "Done." })
+  expect(RunTimeline.answerText(ended)).toBe("Done.")
+  expect(RunTimeline.update(ended, { ...running, status: "failed", answer: "Other." })).toBe(ended)
+})

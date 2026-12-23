@@ -1,11 +1,11 @@
 "use client";
 
 import { Group, Loader, Text } from "@mantine/core";
+import { summarizeArguments } from "@xone/ui/components/run-call";
 import { useInterval } from "@mantine/hooks";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
-import { summarizeArguments } from "../lib/format";
 import { currentActivity, type RunView } from "../lib/run-state";
 
 /** A phase shorter than this shows no time, so quick steps do not flicker. */

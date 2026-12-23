@@ -1,14 +1,10 @@
 "use client";
 
-import {
-  Alert,
-  Group,
-  Paper,
-  Stack,
-  Text,
-  VisuallyHidden,
-} from "@mantine/core";
-import { RunResult, visibleAnswer } from "@xone/ui/components/run-result";
+import { Group, Paper, Stack, Text, VisuallyHidden } from "@mantine/core";
+import { RunTimeline } from "@xone/contracts/run-timeline";
+import { RunError } from "@xone/ui/components/run-error";
+import { RunQuestionRecord } from "@xone/ui/components/run-question";
+import { RunResult } from "@xone/ui/components/run-result";
 import { RunSources } from "@xone/ui/components/run-sources";
 import { RunToolIssues } from "@xone/ui/components/run-tool-issues";
 import { RunWarnings } from "@xone/ui/components/run-warnings";
@@ -16,16 +12,10 @@ import { useTranslations } from "next-intl";
 
 import { downloadKnowledgeDocument } from "../lib/download-knowledge";
 import type { OnAnswer, OnReply } from "../lib/reply";
-import {
-  currentPlan,
-  questionExchanges,
-  toolFacts,
-  type RunView,
-} from "../lib/run-state";
+import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
 import { AgentAnswer } from "./agent-answer";
 import { AgentAvatar } from "./agent-avatar";
-import { QuestionHistory } from "./approval-prompt";
 import { CopyAction } from "./icon-action";
 import { RunActions, type RunStop } from "./run-actions";
 import { DelegatedDecisions, RunApprovals } from "./run-approvals";
@@ -56,13 +46,10 @@ export function RunCard({
   reconnecting: boolean;
 }) {
   const t = useTranslations("Agent");
-  const text =
-    run.answer === null
-      ? run.typing?.text
-      : visibleAnswer(run.answer, run.output);
+  const text = RunTimeline.answerText(run);
   const streaming = run.status === "running" && run.answer === null;
-  const plan = currentPlan(run);
-  const questions = questionExchanges(run);
+  const plan = RunTimeline.currentPlan(run);
+  const questions = RunTimeline.questions(run);
 
   return (
     <Stack component="article" id={`run-${run.runID}`} gap="md">
@@ -100,12 +87,20 @@ export function RunCard({
           />
         ))}
         {questions.map((exchange) => (
-          <QuestionHistory
+          <Stack
             key={`${exchange.item.step}:${exchange.item.callID}:question`}
-            agentName={run.agent}
-            exchange={exchange}
-            showText={plan?.step !== exchange.item.step}
-          />
+            gap="md"
+          >
+            {plan?.step !== exchange.item.step && exchange.text && (
+              <AgentAnswer answer={exchange.text} />
+            )}
+            <RunQuestionRecord
+              agentName={run.agent}
+              question={exchange.request.question}
+              answer={exchange.answer}
+              timedOut={exchange.timedOut}
+            />
+          </Stack>
         ))}
         {delegated.map((child) => (
           <DelegatedDecisions key={child.runID} run={child} />
@@ -113,19 +108,10 @@ export function RunCard({
         {(streaming || text) && (
           <AgentAnswer answer={text ?? ""} streaming={streaming} />
         )}
-        {run.error && (
-          <Alert color="red" title={t("errorTitle")}>
-            {run.error}
-          </Alert>
-        )}
+        <RunError message={run.error} />
         <RunResult value={run.output} />
         <RunWarnings warnings={run.warnings} />
-        <RunToolIssues
-          calls={run.trace.flatMap((item) =>
-            item.kind === "tool" ? [toolFacts(item)] : [],
-          )}
-          ended={run.status !== "running"}
-        />
+        <RunToolIssues issues={RunTimeline.problems(run)} />
         <RunSources
           citations={run.citations}
           onDownload={downloadKnowledgeDocument}

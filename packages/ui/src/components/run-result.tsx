@@ -3,16 +3,6 @@
 import { Box, Code, Paper, Stack, Text } from "@mantine/core";
 import { useTranslations } from "next-intl";
 
-/**
- * The answer text to show beside a structured result. Text that is itself JSON only restates the validated
- * object, or contradicts it, so the object is shown instead.
- */
-export function visibleAnswer(answer: string | null, output: unknown) {
-  if (answer === null || output === undefined) return answer;
-  const text = answer.trim().replace(/^```\w*\s*|\s*```$/g, "");
-  return text === "" || /^[[{]/.test(text) ? null : answer;
-}
-
 /** The run's validated structured result. Only the server's `output` belongs here, never parsed answer text. */
 export function RunResult({ value }: { value: unknown }) {
   const t = useTranslations("RunOutcome");

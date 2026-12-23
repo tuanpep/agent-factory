@@ -10,7 +10,8 @@ import {
 } from "@mantine/core";
 import { IconSparkles } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
-import { pendingApprovals, type RunView } from "../lib/run-state";
+import { RunTimeline } from "@xone/contracts/run-timeline";
+import { type RunView } from "../lib/run-state";
 import type { useAgentRuns } from "../lib/use-agent-runs";
 import type { RunStop } from "./run-actions";
 import { RunCard } from "./run-card";
@@ -39,7 +40,7 @@ export function ChatThread({
   const t = useTranslations("Agent");
   const delegated = turns.flatMap((run) => delegatedRuns(run, byID));
   const needsApproval = [...turns, ...delegated].some(
-    (run) => pendingApprovals(run) > 0,
+    (run) => RunTimeline.pendingApprovals(run) > 0,
   );
   const latestAnswerIndex = turns.findLastIndex((run) => run.answer);
   const latestAnswer = turns[latestAnswerIndex];

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 
 import { render } from "../testing/render";
 import { RunStatus } from "./run-status";
-import { toolIssue } from "./run-tool-issues";
 
 const region = () => screen.getByRole("status").textContent;
 
@@ -31,23 +30,5 @@ describe("RunStatus", () => {
     view.unmount();
     render(<RunStatus status="running" waiting="approval" />);
     expect(region()).toBe("Run status: Waiting for approval");
-  });
-});
-
-describe("toolIssue", () => {
-  it("reads the structured outcome, and old events by their text", () => {
-    const output = "Cancelled: the run was cancelled before this call ran.";
-    expect(toolIssue({ output }, true)).toBe("notRun");
-    expect(toolIssue({ output: "x", notRun: "stopped" }, true)).toBe("notRun");
-    expect(
-      toolIssue({ output: "x", notRun: "cancelled", declined: true }, true),
-    ).toBe("notRun");
-    expect(
-      toolIssue(
-        { output: "x", notRun: "rejected", approval: "rejected" },
-        true,
-      ),
-    ).toBe("declined");
-    expect(toolIssue({ output: "ok" }, true)).toBeNull();
   });
 });
