@@ -168,7 +168,15 @@ export interface StartedCall {
 }
 
 /** Everything needed to continue a run after its process died. */
+/**
+ * The version of the stored checkpoint. Raise it when an older process could not continue one correctly: it then
+ * leaves the run for a newer one.
+ */
+export const CHECKPOINT_FORMAT = 1
+
 export interface Checkpoint {
+  /** `CHECKPOINT_FORMAT` of the process that stored it. Absent on ones stored before it was recorded. */
+  format?: number
   messages: Model.Message[]
   steps: number
   toolCalls: number
@@ -662,7 +670,7 @@ async function resume(
     ...(calls.some((call) => priorOf(call).some((wait) => wait.status === "pending")) ? { waiting: true } : {}),
     ...(untouched.length ? { untouched } : {}),
   })
-  const cloned = structuredClone(checkpoint)
+  const { format: _, ...cloned } = structuredClone(checkpoint)
   const state: State = {
     ...cloned,
     tainted: cloned.tainted === true || cloned.messages.some(Prompts.hasUntrustedData),
@@ -1013,7 +1021,7 @@ function clearStarted(state: State, step: number, callID: string) {
 }
 
 function snapshot(state: State): Checkpoint {
-  return structuredClone(state)
+  return { ...structuredClone(state), format: CHECKPOINT_FORMAT }
 }
 
 type State = Checkpoint & { tainted: boolean }

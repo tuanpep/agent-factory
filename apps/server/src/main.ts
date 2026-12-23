@@ -199,6 +199,8 @@ const sweep = async () => {
     if (later.interrupted.length)
       console.log(`Marked ${later.interrupted.length} run(s) from a dead process as interrupted.`)
   }
+  if (later?.incompatible?.length)
+    console.log(`Left ${later.incompatible.length} run(s) for a worker that can continue them.`)
   await runCron()
   await runMemoryExtraction()
   if (stopped) return
