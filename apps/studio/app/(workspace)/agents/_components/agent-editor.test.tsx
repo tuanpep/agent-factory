@@ -679,3 +679,120 @@ it("shows an agent draft export failure alert", async () => {
   ).toBeInTheDocument();
   expect(screen.getByText("No agent with that ID")).toBeInTheDocument();
 });
+
+it("saves a display-name edit of a legacy agent without adding output defaults", async () => {
+  const save = stubSaveDraft((body) => draftFromBody(body, 2));
+  const io = {
+    output: {
+      schema: {
+        type: "object",
+        properties: { lines: { type: "array" }, amount: { type: "number" } },
+      },
+      files: [{ name: "review.md" }],
+    },
+  };
+  const stored = AgentSpec.Info.parse({ ...spec(), io });
+  renderEditor({ detail: detail({ spec: stored }) });
+  expect(screen.getByText("Kept as saved, not editable here: lines")).toBeInTheDocument();
+
+  fireEvent.change(nameField(), { target: { value: "renamed-agent" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(save.requests).toHaveLength(1));
+  const { id: _, ...rest } = stored;
+  expect(save.requests[0]!.body).toEqual({
+    ...rest,
+    name: "renamed-agent",
+    expectedRevision: undefined,
+  });
+});
+
+it("declares an expense result and review file and blocks save and test while they conflict", async () => {
+  // Wide screens show the draft test beside the editor.
+  vi.spyOn(window, "matchMedia").mockImplementation(
+    (query) =>
+      ({
+        matches: query.includes("min-width"),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }) as MediaQueryList,
+  );
+  const save = stubSaveDraft((body) => draftFromBody(body, 2));
+  renderEditor({ detail: detail(), onReload: vi.fn() });
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const fill = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
+  const pickType = (position: number, option: string) => {
+    fireEvent.click(screen.getAllByRole("combobox", { name: "Type" })[position]!);
+    fireEvent.click(screen.getAllByRole("option", { name: option, hidden: true })[position]!);
+  };
+
+  click("Add result field");
+  fill(screen.getByRole("textbox", { name: "Field name" }), "amount");
+  pickType(0, "Number");
+  click("Add result field");
+  fill(screen.getAllByRole("textbox", { name: "Field name" })[1]!, "decision");
+  pickType(1, "Choice");
+  click("Add expected file");
+  fill(screen.getByRole("textbox", { name: "File name" }), "review.md");
+  fireEvent.click(screen.getByRole("switch", { name: "Required file" }));
+
+  fill(screen.getByRole("textbox", { name: "Task" }), "Review this expense");
+  click("Test");
+  expect(screen.getByText(/Fix this before testing.*Add at least one option/)).toBeInTheDocument();
+  click("Save");
+  expect(save.requests).toHaveLength(0);
+  const choices = screen.getByRole("textbox", { name: "Choices" });
+  expect(choices).toHaveAccessibleDescription(/Add at least one option/);
+  await waitFor(() => expect(choices).toHaveFocus());
+
+  fill(choices, "approve, reject");
+  click("Save");
+  await waitFor(() => expect(save.requests).toHaveLength(1));
+  expect(save.requests[0]!.body.io).toEqual({
+    output: {
+      schema: {
+        type: "object",
+        properties: {
+          amount: { type: "number" },
+          decision: { type: "string", enum: ["approve", "reject"] },
+        },
+        additionalProperties: false,
+      },
+      files: [{ name: "review.md", required: true }],
+    },
+  });
+});
+
+it("refuses to test a draft whose stored result schema cannot compile", () => {
+  mocks.search = "tab=test";
+  const stored = AgentSpec.Info.parse({
+    ...spec(),
+    io: { output: { schema: { type: "array" } } },
+  });
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  renderEditor({ detail: detail({ spec: stored }) });
+
+  fireEvent.change(screen.getByRole("textbox", { name: "Task" }), { target: { value: "Go" } });
+  fireEvent.click(screen.getByRole("button", { name: "Test" }));
+
+  expect(screen.getByText(/Fix this before testing.*must describe an object/)).toBeInTheDocument();
+  expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/runs"))).toHaveLength(0);
+});
+
+it("keeps a result schema without an object root until the builder removes it", () => {
+  const stored = AgentSpec.Info.parse({
+    ...spec(),
+    io: { output: { schema: { type: "array" } } },
+  });
+  renderEditor({ detail: detail({ spec: stored }) });
+
+  expect(screen.getByRole("button", { name: "Add result field" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Remove result schema" }));
+  expect(screen.getByRole("button", { name: "Add result field" })).toBeEnabled();
+});

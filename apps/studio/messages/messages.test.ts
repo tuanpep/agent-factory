@@ -53,6 +53,8 @@ it.each([
       baseline: "x",
       current: "x",
       tool: "x",
+      field: "x",
+      message: "x",
       date: "x",
       index: 1,
       action: "redact",

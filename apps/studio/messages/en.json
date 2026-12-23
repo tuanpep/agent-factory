@@ -1313,7 +1313,37 @@
     "outputs": {
       "title": "Run outputs",
       "filenameTemplate": "Generated filename template",
-      "filenameTemplateHelp": "Applies to every file saved with the built-in write_file tool, not to uploads. Include {runToken} (run ID) and {indexToken} (call position). Use {nameToken} to keep the original name without its extension. For example: {example}. The extension is added automatically. Leave blank to keep the original filenames."
+      "filenameTemplateHelp": "Applies to every file saved with the built-in write_file tool, not to uploads. Include {runToken} (run ID) and {indexToken} (call position). Use {nameToken} to keep the original name without its extension. For example: {example}. The extension is added automatically. Leave blank to keep the original filenames.",
+      "description": "Declare what a run should produce. A declaration does not give the agent any tool or permission.",
+      "resultSchema": "Result fields",
+      "addResultField": "Add result field",
+      "noResultFields": "No result fields. The run answers in free text.",
+      "noEditableFields": "This result schema has no fields that can be edited here. It is kept as saved.",
+      "resultField": "Result field {name}",
+      "removeResultField": "Remove result field {name}",
+      "preservedFields": "Kept as saved, not editable here: {names}",
+      "unsupportedSchema": "This result schema does not describe an object, so it cannot be edited here. It is kept as saved.",
+      "removeSchema": "Remove result schema",
+      "files": "Expected files",
+      "addFile": "Add expected file",
+      "noFiles": "No expected files.",
+      "filesHelp": "A file is only created if the agent already has a tool that writes it and permission to use it. A missing required file is reported to the model once, then shown as a warning on the run.",
+      "file": "Expected file {name}",
+      "removeFile": "Remove expected file {name}",
+      "fileName": "File name",
+      "mediaType": "Media type (optional)",
+      "fileRequired": "Required file",
+      "testBlocked": "Fix this before testing. {field}: {message}",
+      "issues": {
+        "fieldName": "Name the result field.",
+        "duplicateField": "Use each result field name once.",
+        "preservedField": "This name is used by a preserved result field.",
+        "options": "Add at least one option.",
+        "schemaRoot": "The result schema must describe an object. Remove it to continue.",
+        "schema": "The result schema cannot be used. Fix or remove it.",
+        "fileName": "Name the file.",
+        "duplicateFile": "Another expected file already uses this name."
+      }
     }
   },
   "Toolboxes": {

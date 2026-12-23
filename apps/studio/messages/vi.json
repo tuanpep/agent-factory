@@ -1313,7 +1313,37 @@
     "outputs": {
       "title": "Đầu ra của lượt chạy",
       "filenameTemplate": "Mẫu tên tệp được tạo",
-      "filenameTemplateHelp": "Áp dụng cho mọi tệp do công cụ tích hợp write_file lưu, không áp dụng cho tệp tải lên. Cần có {runToken} (ID lượt chạy) và {indexToken} (vị trí của lần gọi công cụ). Dùng {nameToken} để giữ phần tên gốc. Ví dụ: {example}. Phần mở rộng gốc được tự động thêm vào. Để trống để giữ nguyên tên tệp."
+      "filenameTemplateHelp": "Áp dụng cho mọi tệp do công cụ tích hợp write_file lưu, không áp dụng cho tệp tải lên. Cần có {runToken} (ID lượt chạy) và {indexToken} (vị trí của lần gọi công cụ). Dùng {nameToken} để giữ phần tên gốc. Ví dụ: {example}. Phần mở rộng gốc được tự động thêm vào. Để trống để giữ nguyên tên tệp.",
+      "description": "Khai báo những gì một lượt chạy cần tạo ra. Việc khai báo không cấp thêm công cụ hay quyền nào cho trợ lý.",
+      "resultSchema": "Trường kết quả",
+      "addResultField": "Thêm trường kết quả",
+      "noResultFields": "Chưa có trường kết quả. Lượt chạy trả lời bằng văn bản tự do.",
+      "noEditableFields": "Schema kết quả này không có trường nào chỉnh sửa được tại đây. Nó được giữ nguyên như đã lưu.",
+      "resultField": "Trường kết quả {name}",
+      "removeResultField": "Xóa trường kết quả {name}",
+      "preservedFields": "Giữ nguyên như đã lưu, không chỉnh sửa được tại đây: {names}",
+      "unsupportedSchema": "Schema kết quả này không mô tả một đối tượng nên không chỉnh sửa được tại đây. Nó được giữ nguyên như đã lưu.",
+      "removeSchema": "Xóa schema kết quả",
+      "files": "Tệp mong đợi",
+      "addFile": "Thêm tệp mong đợi",
+      "noFiles": "Chưa có tệp mong đợi.",
+      "filesHelp": "Tệp chỉ được tạo nếu trợ lý đã có công cụ ghi tệp và được phép dùng công cụ đó. Nếu thiếu tệp bắt buộc, mô hình được nhắc một lần, sau đó lượt chạy hiển thị cảnh báo.",
+      "file": "Tệp mong đợi {name}",
+      "removeFile": "Xóa tệp mong đợi {name}",
+      "fileName": "Tên tệp",
+      "mediaType": "Loại media (không bắt buộc)",
+      "fileRequired": "Tệp bắt buộc",
+      "testBlocked": "Hãy sửa lỗi này trước khi kiểm thử. {field}: {message}",
+      "issues": {
+        "fieldName": "Đặt tên cho trường kết quả.",
+        "duplicateField": "Mỗi tên trường kết quả chỉ dùng một lần.",
+        "preservedField": "Tên này đã được một trường kết quả được giữ nguyên sử dụng.",
+        "options": "Thêm ít nhất một lựa chọn.",
+        "schemaRoot": "Schema kết quả phải mô tả một đối tượng. Hãy xóa nó để tiếp tục.",
+        "schema": "Không dùng được schema kết quả này. Hãy sửa hoặc xóa nó.",
+        "fileName": "Đặt tên cho tệp.",
+        "duplicateFile": "Một tệp mong đợi khác đã dùng tên này."
+      }
     }
   },
   "Toolboxes": {

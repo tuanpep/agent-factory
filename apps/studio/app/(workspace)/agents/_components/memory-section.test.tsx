@@ -14,6 +14,8 @@ const draft: AgentDraft = {
   prompts: [],
   tools: [],
   skills: [],
+  resultFields: [],
+  outputFiles: [],
   subagents: [],
   policies: [],
   guardrails: [],

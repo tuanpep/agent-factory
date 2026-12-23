@@ -705,3 +705,142 @@ it("maps indexed agent paths to readable labels", () => {
   );
   expect(fieldLabel("rules.1", labels)).toBe("Rules → Rule 2");
 });
+
+const agentWith = (io: unknown) =>
+  AgentSpec.Info.parse({
+    id: AGENT_ID,
+    name: "expenses",
+    ...(io === undefined ? {} : { io }),
+  });
+
+it.each([
+  ["no declarations", undefined],
+  ["an empty io", {}],
+  ["empty sections", { input: {}, output: {} }],
+  [
+    "bare object schemas and an empty file list",
+    { input: { schema: { type: "object" } }, output: { schema: { type: "object" }, files: [] } },
+  ],
+  [
+    "omitted file settings and unusual schema parts",
+    {
+      output: {
+        schema: {
+          required: ["elsewhere", "total"],
+          type: "object",
+          properties: { total: { type: "number" } },
+        },
+        files: [{ name: "review.md" }, { name: "raw.csv", required: false }],
+      },
+    },
+  ],
+])("sends a legacy spec with %s back unchanged apart from the name", (_, io) => {
+  const spec = agentWith(io);
+  const { id: __, ...stored } = spec;
+  expect(toInput({ ...toDraft(spec), name: "renamed" })).toStrictEqual({
+    input: { ...stored, name: "renamed" },
+  });
+});
+
+it("declares an expense result with a number, a choice and a required review file", () => {
+  const draft = {
+    ...emptyDraft(),
+    name: "expenses",
+    resultFields: [
+      { name: "amount", type: "number" as const, required: true, description: "", enumValues: "" },
+      { name: "decision", type: "enum" as const, required: true, description: "", enumValues: "approve, reject" },
+    ],
+    outputFiles: [{ name: "review.md", mediaType: "text/markdown", required: true }],
+  };
+
+  expect(toInput(draft)).toMatchObject({
+    input: {
+      io: {
+        output: {
+          schema: {
+            type: "object",
+            properties: {
+              amount: { type: "number" },
+              decision: { type: "string", enum: ["approve", "reject"] },
+            },
+            required: ["amount", "decision"],
+            additionalProperties: false,
+          },
+          files: [{ name: "review.md", mediaType: "text/markdown", required: true }],
+        },
+      },
+    },
+  });
+});
+
+it("keeps unsupported result schema parts when a supported field changes", () => {
+  const lines = { type: "array", items: { type: "object", properties: { sku: { type: "string" } } } };
+  const spec = agentWith({
+    output: {
+      schema: {
+        type: "object",
+        title: "Expense",
+        $defs: { id: { type: "string" } },
+        properties: {
+          lines,
+          amount: { type: "number", minimum: 0 },
+          owner: { $ref: "#/$defs/id" },
+        },
+        required: ["lines", "ghost"],
+        additionalProperties: true,
+      },
+    },
+  });
+  const draft = toDraft(spec);
+  expect(draft.resultFields.map((field) => field.name)).toEqual(["amount"]);
+
+  const saved = toInput({
+    ...draft,
+    resultFields: [{ ...draft.resultFields[0]!, required: true }],
+  });
+  expect(saved).toHaveProperty("input.io.output.schema", {
+    ...spec.io!.output!.schema,
+    required: ["lines", "amount", "ghost"],
+  });
+});
+
+it("reports invalid results and conflicting files at their field paths", () => {
+  const field = { type: "string" as const, required: false, description: "", enumValues: "" };
+  const file = { mediaType: "", required: false };
+  expect(
+    toInput({
+      ...emptyDraft(),
+      name: "a",
+      resultFields: [
+        { ...field, name: "" },
+        { ...field, name: "decision", type: "enum" },
+        { ...field, name: "decision" },
+      ],
+      outputFiles: [
+        { ...file, name: "review.md" },
+        { ...file, name: " review.md", mediaType: "not a type" },
+        { ...file, name: "a/b" },
+      ],
+    }),
+  ).toMatchObject({
+    issues: {
+      "io.output.schema.0.name": expect.any(String),
+      "io.output.schema.1.enumValues": expect.any(String),
+      "io.output.schema.2.name": expect.any(String),
+      "io.output.files.1.name": expect.any(String),
+      "io.output.files.1.mediaType": expect.any(String),
+      "io.output.files.2.name": expect.any(String),
+    },
+  });
+});
+
+it.each([
+  ["a non-object root", { type: "array", items: { type: "string" } }],
+  ["a keyword the engine cannot compile", { type: "object", properties: { a: { not: { type: "string" } } } }],
+])("blocks a stored result schema with %s until it is removed", (_, schema) => {
+  const draft = toDraft(agentWith({ output: { schema } }));
+  expect(toInput(draft)).toHaveProperty(["issues", "io.output.schema"]);
+  const removed = toInput({ ...draft, resultSchemaBase: undefined, resultFields: [] });
+  expect(removed).toHaveProperty("input");
+  expect(removed).not.toHaveProperty("input.io");
+});

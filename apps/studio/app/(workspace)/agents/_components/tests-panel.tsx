@@ -162,12 +162,14 @@ function CaseCard({
   entry,
   versions,
   readOnly,
+  draftBlocker,
   onChanged,
 }: {
   agentID: string;
   entry: AgentTest.Case;
   versions: { version: number }[];
   readOnly: boolean;
+  draftBlocker?: () => string | undefined;
   onChanged: () => void;
 }) {
   const t = useTranslations("Agents.tests");
@@ -222,6 +224,12 @@ function CaseCard({
   }
 
   async function runCase() {
+    const blocked = candidate.kind === "draft" ? draftBlocker?.() : undefined;
+    if (blocked) {
+      setRun(undefined);
+      setError(blocked);
+      return;
+    }
     await act(async () => {
       const result = await runAgentTestCase(agentID, {
         caseID: entry.id,
@@ -396,9 +404,12 @@ function CaseCard({
 export function AgentTestsPanel({
   agentID,
   readOnly = false,
+  draftBlocker,
 }: {
   agentID: string;
   readOnly?: boolean;
+  /** Why the draft cannot be run right now, if it cannot. */
+  draftBlocker?: () => string | undefined;
 }) {
   const t = useTranslations("Agents.tests");
   const loadCases = useCallback(() => listAgentTestCases(agentID), [agentID]);
@@ -480,6 +491,7 @@ export function AgentTestsPanel({
               entry={entry}
               versions={versions.data ?? []}
               readOnly={readOnly}
+              draftBlocker={draftBlocker}
               onChanged={() => cases.reload()}
             />
           ))}
