@@ -635,7 +635,7 @@ export function PermissionsSection({
         error={rulesError}
         disabled={disabled}
       />
-      <SimpleGrid cols={{ base: 1, sm: 3 }}>
+      <SimpleGrid cols={{ base: 1, sm: 2 }}>
         <NumberInput
           id={fieldAnchorId("limits.maxSteps")}
           label={t("maxSteps")}
@@ -643,6 +643,17 @@ export function PermissionsSection({
           value={draft.maxSteps}
           onChange={(value) => onChange({ maxSteps: value })}
           error={issueAt(issues, "limits.maxSteps")}
+          allowDecimal={false}
+          min={1}
+          disabled={disabled}
+        />
+        <NumberInput
+          id={fieldAnchorId("limits.maxDelegations")}
+          label={t("maxDelegations")}
+          placeholder={t("noLimit")}
+          value={draft.maxDelegations}
+          onChange={(value) => onChange({ maxDelegations: value })}
+          error={issueAt(issues, "limits.maxDelegations")}
           allowDecimal={false}
           min={1}
           disabled={disabled}

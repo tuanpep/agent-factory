@@ -55,7 +55,11 @@ it("saves an untouched stored agent unchanged, including ordered references and 
       },
     ],
     permission: { "*": "allow", write_file: { "*": "ask" } },
-    limits: { maxSteps: 5, budget: { maxTokens: 1000, maxCost: 2.5 } },
+    limits: {
+      maxSteps: 5,
+      maxDelegations: 3,
+      budget: { maxTokens: 1000, maxCost: 2.5 },
+    },
   });
   const { id: _, ...input } = spec;
   expect(toDraft(spec).prompts).toEqual([PROMPT_ID, PROMPT_ID]);

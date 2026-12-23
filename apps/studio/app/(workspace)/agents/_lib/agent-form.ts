@@ -84,6 +84,7 @@ export type AgentDraft = Omit<
   tools: ToolDraft[];
   rules: RuleRow[];
   maxSteps: number | string;
+  maxDelegations: number | string;
   maxTokens: number | string;
   maxCost: number | string;
   /** Incomplete rows stay editable; `toInput` lets the schema report what is missing. */
@@ -157,6 +158,7 @@ export const emptyDraft = (): AgentDraft => ({
   memory: { scope: "user_agent", shared: { access: "none" } },
   rules: [],
   maxSteps: "",
+  maxDelegations: "",
   maxTokens: "",
   maxCost: "",
   inputFields: [],
@@ -271,6 +273,7 @@ export function toDraft(spec: AgentSpec.Info): AgentDraft {
     tools: tools.map(toToolDraft),
     rules: toRows(permission),
     maxSteps: limits.maxSteps ?? "",
+    maxDelegations: limits.maxDelegations ?? "",
     maxTokens: limits.budget?.maxTokens ?? "",
     maxCost: limits.budget?.maxCost ?? "",
   };
@@ -700,6 +703,7 @@ export function toInput(
     tools,
     rules,
     maxSteps,
+    maxDelegations,
     maxTokens,
     maxCost,
     category,
@@ -742,6 +746,7 @@ export function toInput(
   });
 
   const maxStepsValue = optionalNumber(maxSteps);
+  const maxDelegationsValue = optionalNumber(maxDelegations);
   const maxTokensValue = optionalNumber(maxTokens);
   const maxCostValue = optionalNumber(maxCost);
   const budget = {
@@ -838,6 +843,9 @@ export function toInput(
     permission: "rules" in ruleset ? ruleset.rules : {},
     limits: {
       ...(maxStepsValue === undefined ? {} : { maxSteps: maxStepsValue }),
+      ...(maxDelegationsValue === undefined
+        ? {}
+        : { maxDelegations: maxDelegationsValue }),
       ...(Object.keys(budget).length === 0 ? {} : { budget }),
     },
   });

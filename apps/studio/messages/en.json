@@ -1176,6 +1176,8 @@
     "maxTokens": "Token budget",
     "maxCost": "Cost budget (USD)",
     "serverDefault": "Server default",
+    "maxDelegations": "Agent calls per run",
+    "noLimit": "No limit",
     "modelDescription": "Optional Studio model provider. Unset uses the platform default model.",
     "provider": "Model provider",
     "providerHint": "Unset uses the platform default model.",

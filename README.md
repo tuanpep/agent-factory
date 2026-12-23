@@ -479,7 +479,7 @@ or a legacy integer build number; see [Toolboxes and versions](#toolboxes-and-ve
 A published change to an agent applies to the next run, without a restart; its dependencies are fixed at publish (see
 [Releases](#releases)). The `permission` rules in platform settings are a ceiling: an
 agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent IDs, label refs or pinned
-versions), `limits.maxSteps`, `limits.budget`, `provider` (a Studio-managed model provider ID), `model` (a model from
+versions), `limits.maxSteps`, `limits.budget`, `limits.maxDelegations`, `provider` (a Studio-managed model provider ID), `model` (a model from
 that provider; unset uses its first model) and `mode`. One provider and API key can serve many models. Platform
 settings cap step and run-token limits at compile: `maxStepsCeiling` (default 100) and `maxTokensCeiling` (default
 1000000) clamp larger agent values with compile warnings. New saves also bound field sizes and counts (for example a
@@ -541,6 +541,30 @@ that delegates through the moved label would no longer compile.
 Subagent refs accept a bare agent ID (follows `production`), `{ "agent": "<agentID>", "label": "<label>" }` (follows
 that label), or `{ "agent": "<agentID>", "version": 3 }` (pins an exact published version).
 
+### Delegation and handoff
+
+An agent with `subagents` gets a `task` tool. With the default mode, `delegate`, the other agent runs as a child run and
+the answer comes back to the caller, which keeps the conversation. The child sees only the prompt, and the values for
+its declared input fields when the caller passes `inputs`; a field it does not declare is refused. A child with
+`io.output.schema` gives the caller its validated result as JSON, and a child that ends without one has failed.
+
+With `handoff` the other agent takes over the session: it sees the conversation, its final response ends the caller's
+run, and the session's next messages go to it, at the version that took over. Only one handoff per run takes effect. An
+agent can take over only if it promises what the caller promises: the same output schema when the caller declares one,
+and each output file the caller requires. A refused or denied handoff starts nothing and leaves the session as it was.
+The `task` permission rules decide which agents may be called, in either mode.
+
+A child is held to its parent's limits while it runs:
+
+- Permission rules are the stricter of both, including rules tightened after the parent started, and it loses its
+  authority to call tools when the parent's is gone. An approval the parent may not remember is not remembered for it.
+- When the parent has `limits.budget`, a child may use at most what the parent has left, or its own budget if smaller.
+  Children that run together reserve their share first, so one without its own budget runs alone. When nothing is left
+  the call is refused. Each child's usage counts once in the parent's total.
+- `limits.maxDelegations` caps how many child runs one run may start. Unset leaves only the step and budget limits.
+- At most four children of one run go at once; delegations to agents whose tools only read run in parallel, others one
+  at a time. Delegation goes two levels deep.
+
 `POST /api/sessions` accepts `{ agentID?, label?, version?, title? }` and `POST /api/runs` accepts
 `{ task, agentID?, label?, version?, draft?, expectedDraftRevision?, sessionID?, attachments? }`. Starting with a label resolves the agent's
 `production` label unless another label is named; `version` runs that exact published version instead. Passing both
@@ -560,7 +584,8 @@ Every start from outside the engine (the sites, personal access tokens, agent AP
 triggers) takes the same decision before anything is stored or called (`Builder.admitRun`). The run's origin and user
 come from the authenticated transport, never from the request body. Session ownership and draft rights are checked
 first, then the session's pins, attachment ownership and the input contract of the agent that would run. After a
-conversation transfer all of these follow the agent the session is now with.
+conversation transfer all of these follow the agent the session is now with, and its pins are the version and policies
+that agent took the conversation with.
 
 - An agent with nothing published runs its draft only for its maintainers and admins. Agent API keys, cron and webhook
   triggers and everyone else are refused: `409 conflict` on `agentID` over HTTP, `400 bad_request` from a webhook, a

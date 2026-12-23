@@ -1176,6 +1176,8 @@
     "maxTokens": "Ngân sách token",
     "maxCost": "Ngân sách chi phí (USD)",
     "serverDefault": "Mặc định máy chủ",
+    "maxDelegations": "Số lần gọi agent mỗi lượt chạy",
+    "noLimit": "Không giới hạn",
     "modelDescription": "Nhà cung cấp mô hình Studio tùy chọn. Bỏ trống sẽ dùng mô hình mặc định của nền tảng.",
     "provider": "Nhà cung cấp mô hình",
     "providerHint": "Bỏ trống sẽ dùng mô hình mặc định của nền tảng.",

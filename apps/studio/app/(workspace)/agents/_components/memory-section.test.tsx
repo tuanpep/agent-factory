@@ -42,6 +42,7 @@ const draft: AgentDraft = {
   scoring: { scorers: [] },
   rules: [],
   maxSteps: "",
+  maxDelegations: "",
   maxTokens: "",
   maxCost: "",
   inputFields: [],

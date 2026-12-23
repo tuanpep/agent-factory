@@ -214,6 +214,25 @@ type Launch = {
   after?: Promise<void>
 }
 
+/**
+ * The version and policies a session's next turn keeps, whatever its request names. They are the ones it started with,
+ * or, once it was handed to another agent, the ones that agent took it with. Undefined when it keeps none.
+ */
+export function sessionPin(
+  session: Store.SessionRecord,
+  previous: Run.Info | undefined,
+): { version?: number; policyPins?: Run.PartPin[] } | undefined {
+  if ((previous?.agentID ?? session.agentID) === session.agentID) {
+    return session.agentVersion === undefined && !session.policyPins?.length
+      ? undefined
+      : { version: session.agentVersion, policyPins: session.policyPins }
+  }
+  const target = previous?.snapshot?.target
+  return target?.kind === "version"
+    ? { version: target.version, policyPins: previous?.parts?.filter((part) => part.kind === "policy") }
+    : undefined
+}
+
 /** The final facts of a run, enough to reconnect a resumed child to its parent's `task` call. */
 type Ending = {
   status: Run.Status
@@ -830,21 +849,7 @@ export function create(options: Options) {
       const name = options.agents.get(sessionAgentID ?? session.agentID)?.name ?? session.agent
       throw new ConflictError(`Session '${session.id}' uses agent '${name}', not '${input.agentID}'`)
     }
-    const pinned =
-      session !== undefined &&
-      !mode?.handoff &&
-      sessionAgentID === session.agentID &&
-      (session.agentVersion !== undefined || (session.policyPins?.length ?? 0) > 0)
-    // A session that was handed over keeps the version that took it, as it kept the one it started with.
-    const taken =
-      !mode?.handoff && session !== undefined && sessionAgentID !== session.agentID && !input.draft
-        ? previous?.snapshot?.target
-        : undefined
-    const held = pinned
-      ? { version: session.agentVersion, policyPins: session.policyPins }
-      : taken?.kind === "version"
-        ? { version: taken.version, policyPins: previous?.parts?.filter((part) => part.kind === "policy") }
-        : undefined
+    const held = mode?.handoff || !session ? undefined : sessionPin(session, previous)
     // An explicit draft replaces the session's version pin, never the reverse; its policy pins still hold.
     const selector: AgentSelector | undefined = held
       ? {

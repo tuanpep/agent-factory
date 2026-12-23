@@ -12123,13 +12123,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (spec) requireRunRights(spec, person, draft)
 
     // The engine keeps these pins over anything the request names, so a different name is refused, not dropped.
-    const pinned =
-      session !== undefined &&
-      sessionAgentID === session.agentID &&
-      (session.agentVersion !== undefined || (session.policyPins?.length ?? 0) > 0)
-    if (pinned && (version !== undefined || label !== undefined)) {
-      const labels = agentLabels.get(session.agentID)
-      const runsVersion = session.agentVersion ?? labels?.production
+    const held = session && Engine.sessionPin(session, previous)
+    if (held && (version !== undefined || label !== undefined)) {
+      const labels = agentLabels.get(sessionAgentID!)
+      const runsVersion = held.version ?? labels?.production
       const named = version ?? labels?.[label!]
       if (named === undefined || named !== runsVersion)
         throw new Access.SelectorConflictError(
@@ -12150,10 +12147,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
 
     // The same selection `engine.start` makes. The engine checks the input again against what it resolves.
-    const selector: AgentSelector | undefined = pinned
+    const selector: AgentSelector | undefined = held
       ? {
-          ...(draft ? { draft } : session.agentVersion === undefined ? {} : { version: session.agentVersion }),
-          ...(session.policyPins?.length ? { policyPins: session.policyPins } : {}),
+          ...(draft ? { draft } : held.version === undefined ? {} : { version: held.version }),
+          ...(held.policyPins?.length ? { policyPins: held.policyPins } : {}),
         }
       : draft
         ? "draft"

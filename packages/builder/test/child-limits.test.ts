@@ -199,6 +199,14 @@ test("the same lookup delegated and transferred: next turn, versions and charges
   const afterDelegation = await next(delegated.session.id)
   const afterTransfer = await next(transferred.session.id)
 
+  // Naming another version after the transfer is refused at admission, as for any pinned session.
+  await expect(
+    builder.admitRun(
+      { actor: adminActor, transport: "chat" },
+      { task: "and then?", sessionID: transferred.session.id, version: 2 },
+    ),
+  ).rejects.toThrow("pinned to version 1")
+
   // Asking for information keeps the conversation; a transfer moves it, at the version that took it.
   expect(afterDelegation).toMatchObject({ agentID: parent.id, snapshot: { target: { version: 1 } } })
   expect(afterTransfer).toMatchObject({ agentID: child.id, snapshot: { target: { version: 1 } } })
