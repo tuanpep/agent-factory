@@ -3,8 +3,10 @@
 import { Button, Group, Stack, Text } from "@mantine/core";
 import type { Artifact } from "@xone/contracts/artifact";
 import { Client } from "@xone/contracts/client";
+import type { Connection } from "@xone/contracts/connection";
 import type { Event } from "@xone/contracts/event";
 import type { Knowledge } from "@xone/contracts/knowledge";
+import type { Permission } from "@xone/contracts/permission";
 import type { Run } from "@xone/contracts/run";
 import { RunTimeline } from "@xone/contracts/run-timeline";
 import { RunApproval } from "@xone/ui/components/run-approval";
@@ -23,20 +25,40 @@ import { RunStatus } from "@xone/ui/components/run-status";
 import { RunToolIssues } from "@xone/ui/components/run-tool-issues";
 import { RunWarnings } from "@xone/ui/components/run-warnings";
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { client } from "@/app/_lib/client";
 import { downloadBlob } from "@/app/_lib/download";
+import { useRunEvents } from "@/app/_lib/use-run-events";
+
+export type RunActions = {
+  reply: (
+    requestID: string,
+    reply: Permission.Reply,
+    message?: string,
+    remember?: boolean,
+    edit?: Permission.Edit,
+  ) => Promise<unknown>;
+  answer: (
+    runID: string,
+    requestID: string,
+    answer: string,
+  ) => Promise<unknown>;
+  connect: (request: Connection.Request) => ReactNode;
+};
 
 /** A run's outcome and steps, read from the same timeline as the reply in Chat. */
 export function RunOutcome({
   run,
   events,
   reconnecting,
+  actions,
 }: {
   run: Run.Info;
   events: Event.Info[];
   reconnecting: boolean;
+  /** How to answer what the run waits for. Without it the asks are shown to read only. */
+  actions?: RunActions;
 }) {
   const t = useTranslations("RunDetail");
   const view = RunTimeline.fold(run, events);
@@ -48,7 +70,14 @@ export function RunOutcome({
       (event.type === "tool.finished" && event.tool === "write_file"),
   ).length;
   return (
-    <Stack gap="sm">
+    <Stack
+      gap="sm"
+      role="group"
+      aria-label={t("run")}
+      // Where the keyboard goes once the person has answered what the run asked.
+      tabIndex={-1}
+      data-run-focus
+    >
       <RunStatus
         status={view.status}
         stopReason={view.stopReason}
@@ -59,7 +88,7 @@ export function RunOutcome({
           {t("reconnecting")}
         </Text>
       )}
-      <PendingAsks view={view} />
+      <PendingAsks view={view} actions={actions} />
       {answer && (
         <Stack gap={2}>
           <Text size="xs" fw={600} c="dimmed">
@@ -84,35 +113,112 @@ export function RunOutcome({
   );
 }
 
-/** What the run waits for, shown to read only: this screen does not answer for it. */
-function PendingAsks({ view }: { view: RunTimeline.Info }) {
+/** What the run waits for, and what its delegated runs wait for where the person can answer. */
+function PendingAsks({
+  view,
+  actions,
+}: {
+  view: RunTimeline.Info;
+  actions?: RunActions;
+}) {
+  const t = useTranslations("RunDetail");
   if (view.status !== "running") return null;
-  return view.trace.map((item) => {
-    if (item.kind !== "tool") return null;
-    const key = `${item.step}:${item.callID}`;
-    if (item.permission?.state === "pending")
-      return (
-        <RunApproval
-          key={item.permission.request.id}
-          tool={item.tool}
-          agentName={view.agent}
-          resources={item.permission.request.resources}
-          arguments={item.permission.request.arguments}
-        />
+  const waiting = RunTimeline.waiting(view) !== undefined;
+  return (
+    <>
+      {view.trace.map((item) => {
+        if (item.kind !== "tool") return null;
+        const key = `${item.step}:${item.callID}`;
+        if (item.permission?.state === "pending") {
+          const request = item.permission.request;
+          return (
+            <RunApproval
+              key={request.id}
+              tool={item.tool}
+              agentName={view.agent}
+              resources={request.resources}
+              arguments={request.arguments}
+              edited={(request.attempt ?? 1) > 1}
+              onReply={
+                actions &&
+                ((...[value, message, remember, edit]) =>
+                  actions.reply(request.id, value, message, remember, edit))
+              }
+            />
+          );
+        }
+        if (item.input?.state === "pending") {
+          const request = item.input.request;
+          return (
+            <RunQuestion
+              key={request.id}
+              agentName={view.agent}
+              question={request.question}
+              choices={request.choices}
+              onAnswer={
+                actions &&
+                ((answer) => actions.answer(view.runID, request.id, answer))
+              }
+            />
+          );
+        }
+        if (item.connection?.state === "pending")
+          return (
+            <RunConnection key={key} toolbox={item.connection.request.toolbox}>
+              {actions?.connect(item.connection.request)}
+            </RunConnection>
+          );
+        return actions && item.subagent && !item.subagent.status ? (
+          <DelegatedAsks
+            key={key}
+            runID={item.subagent.childRunID}
+            actions={actions}
+          />
+        ) : null;
+      })}
+      {actions && waiting && (
+        <Text size="xs" c="dimmed">
+          {t("waitsInServer")}
+        </Text>
+      )}
+    </>
+  );
+}
+
+/** A delegated run asks on its own events, so they are followed while it works. */
+function DelegatedAsks({
+  runID,
+  actions,
+}: {
+  runID: string;
+  actions: RunActions;
+}) {
+  const [run, setRun] = useState<Run.Info>();
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    // The child can be announced a moment before it is stored.
+    const load = () =>
+      void client.run.get(runID).then(
+        (found) => {
+          if (!stopped) setRun(found);
+        },
+        () => {
+          if (!stopped) timer = setTimeout(load, 1000);
+        },
       );
-    if (item.input?.state === "pending")
-      return (
-        <RunQuestion
-          key={key}
-          agentName={view.agent}
-          question={item.input.request.question}
-          choices={item.input.request.choices}
-        />
-      );
-    return item.connection?.state === "pending" ? (
-      <RunConnection key={key} toolbox={item.connection.request.toolbox} />
-    ) : null;
-  });
+    load();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [runID]);
+  return run ? <ChildAsks run={run} actions={actions} /> : null;
+}
+
+function ChildAsks({ run, actions }: { run: Run.Info; actions: RunActions }) {
+  const { events } = useRunEvents(run.id, run.status === "running");
+  return <PendingAsks view={RunTimeline.fold(run, events)} actions={actions} />;
 }
 
 function Steps({ view }: { view: RunTimeline.Info }) {

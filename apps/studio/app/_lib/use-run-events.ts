@@ -10,21 +10,45 @@ import { errorMessage } from "./errors";
 const RETRY_MS = 1000;
 const MAX_FAILURES = 5;
 
+type Followed = {
+  key: string;
+  events: Event.Info[];
+  error?: string;
+  settled: boolean;
+  reconnecting: boolean;
+};
+
+const empty = (key: string): Followed => ({
+  key,
+  events: [],
+  settled: false,
+  reconnecting: false,
+});
+
 /**
  * A run's stored events, followed until it finishes. A dropped stream resumes after the last `seq` seen.
- * `live` says the run was still running, so a stream that ends early is opened again.
+ * `live` says the run was still running, so a stream that ends early is opened again. Without a run ID nothing is
+ * followed, and another run ID starts afresh.
  */
-export function useRunEvents(runID: string, live: boolean) {
-  const [events, setEvents] = useState<Event.Info[]>([]);
-  const [error, setError] = useState<string>();
-  const [settled, setSettled] = useState(false);
-  const [reconnecting, setReconnecting] = useState(false);
+export function useRunEvents(runID: string | undefined, live: boolean) {
   const [attempt, setAttempt] = useState(0);
-  // Read once: the run finishing must not restart the stream.
-  const [wasLive] = useState(live);
+  const key = `${runID}:${attempt}`;
+  const [state, setState] = useState(() => empty(key));
+  const current = state.key === key ? state : empty(key);
+  // Read once for each run: the run finishing must not restart the stream.
+  const [first, setFirst] = useState({ runID, live });
+  if (first.runID !== runID) setFirst({ runID, live });
+  const wasLive = first.runID === runID ? first.live : live;
 
   useEffect(() => {
+    if (runID === undefined) return;
+    const followed = runID;
     const controller = new AbortController();
+    const change = (next: (previous: Followed) => Partial<Followed>) =>
+      setState((previous) => {
+        const base = previous.key === key ? previous : empty(key);
+        return { ...base, ...next(base) };
+      });
     const { signal } = controller;
     let after = 0;
     let failures = 0;
@@ -35,23 +59,21 @@ export function useRunEvents(runID: string, live: boolean) {
       const ended = (failure?: unknown) => {
         if (signal.aborted) return;
         if (finished || (failure === undefined && !wasLive)) {
-          setReconnecting(false);
-          setSettled(true);
+          change(() => ({ reconnecting: false, settled: true }));
           return;
         }
         if (
           failure !== undefined &&
           (refused(failure) || ++failures > MAX_FAILURES)
         ) {
-          setReconnecting(false);
-          setError(errorMessage(failure));
+          change(() => ({ reconnecting: false, error: errorMessage(failure) }));
           return;
         }
-        setReconnecting(true);
+        change(() => ({ reconnecting: true }));
         timer = setTimeout(follow, RETRY_MS);
       };
       void client.run
-        .events(runID, {
+        .events(followed, {
           after,
           signal,
           onEvent: (event) => {
@@ -60,8 +82,10 @@ export function useRunEvents(runID: string, live: boolean) {
             after = event.seq;
             failures = 0;
             finished ||= event.type === "run.finished";
-            setReconnecting(false);
-            setEvents((previous) => [...previous, event]);
+            change((previous) => ({
+              reconnecting: false,
+              events: [...previous.events, event],
+            }));
           },
         })
         .then(() => ended(), ended);
@@ -72,19 +96,14 @@ export function useRunEvents(runID: string, live: boolean) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [runID, attempt, wasLive]);
+  }, [runID, key, wasLive]);
 
   return {
-    events,
-    error,
-    settled,
-    reconnecting,
-    retry: () => {
-      setEvents([]);
-      setError(undefined);
-      setSettled(false);
-      setAttempt((value) => value + 1);
-    },
+    events: current.events,
+    error: current.error,
+    settled: current.settled,
+    reconnecting: current.reconnecting,
+    retry: () => setAttempt((value) => value + 1),
   };
 }
 

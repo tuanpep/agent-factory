@@ -1,146 +1,21 @@
 "use client";
 
-import { Button, Group, PasswordInput, Stack, Text } from "@mantine/core";
+import { ConnectFlow } from "@xone/contracts/connect-flow";
 import type { Connection } from "@xone/contracts/connection";
 import { RunConnection } from "@xone/ui/components/run-connection";
-import { useLocale } from "next-intl";
-import { useState } from "react";
-
-import {
-  isOAuthUnsupported,
-  saveConnectionSecret,
-  startOAuth,
-} from "../lib/connections";
-import { errorMessage } from "../lib/format";
-
-const messages = {
-  en: {
-    connect: "Connect",
-    useKey: "Use API key or token",
-    credentialLabel: "Credential",
-    save: "Save connection",
-    cancel: "Cancel",
-    saved: "Connection saved.",
-    minLength: "Enter a credential of at least 8 characters.",
-  },
-  vi: {
-    connect: "Kết nối",
-    useKey: "Dùng API key hoặc token",
-    credentialLabel: "Thông tin xác thực",
-    save: "Lưu kết nối",
-    cancel: "Hủy",
-    saved: "Đã lưu kết nối.",
-    minLength: "Nhập thông tin xác thực dài ít nhất 8 ký tự.",
-  },
-} as const;
+import { RunConnectionControls } from "@xone/ui/components/run-connection-controls";
 
 /** Asks the user to connect one toolbox auth scheme before the paused tool call can run. */
 export function ConnectPrompt({ request }: { request: Connection.Request }) {
-  const locale = useLocale();
-  const text = locale === "vi" ? messages.vi : messages.en;
-  const [busy, setBusy] = useState<"oauth" | "credential" | null>(null);
-  const [manual, setManual] = useState(false);
-  const [value, setValue] = useState("");
-  const [saved, setSaved] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  function connect() {
-    setBusy("oauth");
-    setError(null);
-    void startOAuth(request).then(
-      (url) => window.location.assign(url),
-      (cause: unknown) => {
-        setBusy(null);
-        if (isOAuthUnsupported(cause)) setManual(true);
-        else setError(errorMessage(cause));
-      },
-    );
-  }
-
-  function save() {
-    if (value.trim().length < 8) {
-      setError(text.minLength);
-      return;
-    }
-    setBusy("credential");
-    setError(null);
-    void saveConnectionSecret(request, value)
-      .then(
-        () => {
-          setValue("");
-          setManual(false);
-          setSaved(true);
-        },
-        (cause: unknown) => setError(errorMessage(cause)),
-      )
-      .finally(() => setBusy(null));
-  }
-
   return (
     <RunConnection toolbox={request.toolbox}>
-      {!manual && !saved && (
-        <Group gap="sm">
-          <Button
-            variant="filled"
-            size="xs"
-            loading={busy === "oauth"}
-            disabled={busy !== null}
-            onClick={connect}
-          >
-            {text.connect}
-          </Button>
-          <Button
-            size="xs"
-            variant="subtle"
-            disabled={busy !== null}
-            onClick={() => {
-              setManual(true);
-              setError(null);
-            }}
-          >
-            {text.useKey}
-          </Button>
-        </Group>
-      )}
-      {manual && (
-        <Stack gap="xs">
-          <PasswordInput
-            size="xs"
-            aria-label={text.credentialLabel}
-            label={text.credentialLabel}
-            value={value}
-            onChange={(event) => setValue(event.currentTarget.value)}
-            disabled={busy !== null}
-          />
-          <Group gap="sm">
-            <Button
-              size="xs"
-              loading={busy === "credential"}
-              disabled={busy !== null}
-              onClick={save}
-            >
-              {text.save}
-            </Button>
-            <Button
-              size="xs"
-              variant="subtle"
-              disabled={busy !== null}
-              onClick={() => {
-                setManual(false);
-                setError(null);
-              }}
-            >
-              {text.cancel}
-            </Button>
-          </Group>
-        </Stack>
-      )}
-      {saved && <Text size="sm">{text.saved}</Text>}
-      {error && (
-        <Text size="xs" c="red" role="alert">
-          {error}
-        </Text>
-      )}
+      <RunConnectionControls
+        onConnect={async () =>
+          window.location.assign(await ConnectFlow.startOAuth(request))
+        }
+        onSave={(value) => ConnectFlow.saveSecret(request, value)}
+        isUnsupported={ConnectFlow.isOAuthUnsupported}
+      />
     </RunConnection>
   );
 }
