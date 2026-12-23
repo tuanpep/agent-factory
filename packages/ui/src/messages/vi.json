@@ -141,6 +141,11 @@
       "loopNudged": "Lặp lại cùng lệnh gọi công cụ {repeats} lần; đã yêu cầu đổi cách làm",
       "loopStopped": "Lặp lại cùng lệnh gọi công cụ {repeats} lần; lượt chạy đã dừng",
       "guardrailTripped": "Chốt chặn {guardrail} {action} tại {stage}: {reason}",
+      "transform": {
+        "applied": "Đã áp dụng phép biến đổi {name} ở bước {stage}",
+        "skipped": "Bỏ qua phép biến đổi tùy chọn {name} ở bước {stage}",
+        "stopped": "Phép biến đổi {name} đã chặn giá trị ở bước {stage}"
+      },
       "memorySaved": "Đã ghi nhớ: {text}",
       "memoryUpdated": "Đã cập nhật bộ nhớ: {text}",
       "memoryForgotten": "Đã quên một bộ nhớ",

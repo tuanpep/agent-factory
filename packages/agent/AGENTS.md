@@ -44,6 +44,14 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   permission, at `memory.write` before a memory save, at `tool.output` before a tool result reaches the model,
   and at `output` before a final answer is recorded. `block` stops the guarded operation (and ends the run at
   `input`/`output`); `trip` always ends the run as `blocked`. Each non-allow verdict publishes `guardrail.tripped`.
+- Transforms (`transform.ts`, `AgentSpec.transforms`) are a closed set of normalizers, context trimmers and result
+  projectors, never code. At each stage the guards run first, then the transforms in `order`, and every changed value
+  passes the guards again before it is used; `tool.input` transforms also run before permission, so what is approved is
+  what is sent, and a call the rules deny as written stays denied. A refusal by policy always stops; a transform's own
+  failure (unreadable, over `maxChars`, breaks the output schema) stops unless `onFailure: "skip"`, which keeps the
+  checked value it was given. Trimmers change what context selection chooses from, never `state.messages`. A run with
+  output projectors records no text written while its result is owed. Each evaluation is a `transform.evaluated` event
+  with no content.
 - Leading deterministic redacting `output` guards stream with hold-back, so a split match is never published;
   classifier and other full-answer guards see the complete final answer, and list order is preserved. Memory saves
   always run the built-in secrets and PII redaction defaults after configured `memory.write` guards, including an
@@ -107,6 +115,7 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 | `compaction.ts`        | Summarizes older steps once the estimated prompt passes `triggerTokens` (measured usage plus chars/4). One rolling summary.                                                                                                                     |
 | `context-select.ts`    | `ContextSelect.select`: what of a conversation fits one request, with a reason and size per candidate. |
 | `prompts.ts`           | Default system prompt, the title prompt and the compaction prompt.                                                                                                                                                                              |
+| `transform.ts`         | `Transform`: applies an agent's declared transforms of one stage (`run`) or to a request's earlier steps (`trim`), with the policy check the caller passes. |
 | `screen.ts`            | `Screen`: what of model and tool content may be recorded or shown, over the run's guards and known secrets. |
 | `redact.ts`            | `Redact.text/value/body/ephemeral`: the shared known-secret redactor for text, nested values, JSON bodies and live streamed deltas with split-secret hold-back.                                                                                 |
 

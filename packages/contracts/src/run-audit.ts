@@ -116,7 +116,7 @@ export type Effect = z.infer<typeof Effect>
 
 /** Something else that changed the course of the run. `code` is a fixed word, never free text. */
 export const Note = z.object({
-  kind: z.enum(["resumed", "compacted", "retried", "switched", "loop", "guard", "budget"]),
+  kind: z.enum(["resumed", "compacted", "retried", "switched", "loop", "guard", "transform", "budget"]),
   step: z.number().int().optional(),
   code: z.string().optional(),
 })

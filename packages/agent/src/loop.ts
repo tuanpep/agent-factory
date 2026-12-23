@@ -9,6 +9,7 @@ import type { Permission as PermissionContract } from "@xone/contracts/permissio
 import { TOOL_NAMES } from "@xone/contracts/memory"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
+import type { Transform as TransformContract } from "@xone/contracts/transform"
 import { Id } from "@xone/contracts/id"
 import { TokenUsage } from "@xone/contracts/token-usage"
 
@@ -26,6 +27,7 @@ import { Redact } from "./redact"
 import { Screen } from "./screen"
 import { Store } from "./store"
 import { Tool } from "./tool"
+import { Transform } from "./transform"
 import { TaskTool } from "./tool/task"
 import { Wait } from "./wait"
 import type { Wait as WaitContract } from "@xone/contracts/wait"
@@ -143,6 +145,8 @@ export interface Options {
   handoff?: (callID: string) => Handoff | undefined
   /** Content guards for each stage. Evaluated in list order; see `Guard.evaluate` for the documented order. */
   guards?: readonly Guard.Guard[]
+  /** The agent's declarative transforms. Guards see each value before them and again after (see `Transform`). */
+  transforms?: readonly TransformContract.Info[]
   /** Known secret values redacted by the default memory-write guard when a memory is saved. */
   knownSecrets?: () => readonly string[]
   /** Start already tainted, for input from an untrusted source such as a webhook body. */
@@ -225,7 +229,7 @@ export interface Checkpoint {
   outputFiles?: NonNullable<Tool.Prepared["outputFile"]>[]
 }
 
-type Submission = { findings: Guard.Finding[] } & (
+type Submission = { findings: Guard.Finding[]; records?: Transform.Entry[] } & (
   | { valid: true; value: unknown }
   /** `broken` ends the run at once; `blocked` is the answer a guard stopped it with. */
   | { valid: false; error: string; broken?: true; blocked?: string }
@@ -236,10 +240,17 @@ type Pending = {
   call: Model.ToolCall
   recorded: Model.ToolCall
   /** The `tool.input` verdict, taken once so what is recorded is what runs. */
-  input?: Guard.Outcome
+  input?: Screened
   submission?: Submission
   /** Stored waits of this call from before a restart. */
   prior?: readonly WaitContract.Info[]
+}
+
+/** A guard verdict together with what the agent's transforms then did to the value. */
+type Screened = Guard.Outcome & {
+  records?: Transform.Entry[]
+  /** Why a transform refused the value, in place of a guardrail's reason. */
+  refusal?: string
 }
 
 /** A run fails after this many invalid structured results. */
@@ -403,8 +414,39 @@ function stopped(action: Guard.Outcome["action"]): boolean {
   return action === "block" || action === "trip"
 }
 
-function blockedMessage(outcome: Guard.Outcome): string {
-  return `Blocked by guardrail: ${outcome.findings.at(-1)?.reason ?? "Blocked by a guardrail."}`
+function blockedMessage(outcome: Screened): string {
+  return outcome.refusal ?? `Blocked by guardrail: ${outcome.findings.at(-1)?.reason ?? "Blocked by a guardrail."}`
+}
+
+/** True when a transform changed the value. */
+function rewritten(records: readonly Transform.Entry[] | undefined) {
+  return records?.some((record) => record.outcome === "applied") ?? false
+}
+
+async function announceTransforms(options: Options, records: readonly Transform.Entry[] = [], callID?: string) {
+  for (const record of records)
+    await options.publish({ type: "transform.evaluated", ...record, ...(callID === undefined ? {} : { callID }) })
+}
+
+/** The task or a follow-up message: platform policy first, then the agent's normalizers and policy again. */
+async function screenInput(options: Options, content: string): Promise<Screened> {
+  const first = await check(options, "input", content)
+  const transforms = Transform.at(options.transforms, "input")
+  if (!transforms.length || stopped(first.action)) return first
+  const result = await Transform.run(transforms, first.content, {
+    check: (next) => check(options, "input", next),
+  })
+  return transformed(first, result)
+}
+
+function transformed(first: Guard.Outcome, result: Transform.Result): Screened {
+  return {
+    action: result.stopped?.action ?? first.action,
+    content: result.content,
+    findings: [...first.findings, ...result.findings],
+    records: result.records,
+    ...(result.stopped ? { refusal: result.stopped.message } : {}),
+  }
 }
 
 /**
@@ -415,7 +457,7 @@ function blockedMessage(outcome: Guard.Outcome): string {
  */
 export async function execute(options: Options): Promise<Store.Outcome> {
   const resumed = options.resume ? await resume(options, options.resume) : undefined
-  const input = resumed ? undefined : await check(options, "input", options.task)
+  const input = resumed ? undefined : await screenInput(options, options.task)
   const task = input?.content ?? options.task
   const state: State = resumed
     ? resumed.state
@@ -484,6 +526,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
   if (!options.resume) {
     await options.publish({ type: "run.started", task, agent: options.agent, model: options.model.id })
     if (input) await announce(options, input)
+    await announceTransforms(options, input?.records)
     if (input && stopped(input.action)) return stop("blocked", blockedMessage(input))
   }
   if (resumed?.blocked !== undefined) return stop("blocked", resumed.blocked)
@@ -634,8 +677,9 @@ async function appendQueued(options: Options, state: State): Promise<{ appended:
   if (!queued.length) return { appended: false }
   let appended = false
   for (const content of queued) {
-    const input = await check(options, "input", content)
+    const input = await screenInput(options, content)
     await announce(options, input)
+    await announceTransforms(options, input.records)
     if (stopped(input.action)) return { appended, blocked: blockedMessage(input) }
     state.messages.push({ role: "user", content: input.content })
     appended = true
@@ -828,6 +872,7 @@ async function retryUnsafe(
   if ("error" in options.tools.prepare(call.name, stored.arguments, context)) return { retried: false }
   const input = await screenToolInput(options, stored, stored.arguments)
   await announceFindings(options, input.findings, call.id)
+  await announceTransforms(options, input.records, call.id)
   // A reconfirming gate asks even when the policy allows, keeps any deny in the governing ruleset, and ignores
   // saved, remembered and `always` approvals.
   const approved = await recheck(
@@ -883,6 +928,7 @@ async function continueCall(
     return { retried: false }
   const input = await screenToolInput(options, call, call.arguments)
   await announceFindings(options, input.findings, call.id)
+  await announceTransforms(options, input.records, call.id)
   const approved = await admit(options, state, { call, recorded: call, input, prior }, options.permission)
   const { trip } = await runAlone(options, state, approved)
   const blocked = trip ?? approved.blocked
@@ -930,11 +976,22 @@ async function guardPrepared(
   return { prepared: { ...redacted, outputFile: { ...prepared.outputFile, filename } }, arguments: input.arguments }
 }
 
-function screenToolInput(options: Options, call: Model.ToolCall, raw: string) {
+/**
+ * The arguments a call would run with: the `tool.input` guards, then the agent's transforms, then the guards again.
+ * Everything that records, asks about or sends a call starts from this, so what is approved is what is sent.
+ */
+async function screenToolInput(options: Options, call: Model.ToolCall, raw: string): Promise<Screened> {
   const guards = (options.guards ?? []).filter((guard) => guard.stages.includes("tool.input"))
-  if (!guards.length) return Promise.resolve<Guard.Outcome>({ action: "allow", content: raw, findings: [] })
   const meta = { callID: call.id, tool: call.name }
-  return Screen.json(policyOf(options), guards, "tool.input", raw, contextOf(options, meta))
+  const guarded = async (content: string): Promise<Guard.Outcome> =>
+    guards.length
+      ? Screen.json(policyOf(options), guards, "tool.input", content, contextOf(options, meta))
+      : { action: "allow", content, findings: [] }
+  const first = await guarded(raw)
+  const transforms = Transform.at(options.transforms, "tool.input", call.name)
+  // Arguments that are not JSON are refused by the tool's own parse, which says why.
+  if (!transforms.length || stopped(first.action) || typeof parse(first.content) !== "object") return first
+  return transformed(first, await Transform.run(transforms, first.content, { check: guarded }))
 }
 
 async function checkToolInput(
@@ -944,6 +1001,7 @@ async function checkToolInput(
 ): Promise<{ arguments: string } | { error: string; blocked?: string }> {
   const input = await screenToolInput(options, call, raw)
   await announce(options, input, call.id)
+  await announceTransforms(options, input.records, call.id)
   if (!stopped(input.action)) return { arguments: input.content }
   const error = blockedMessage(input)
   return { error, ...(input.action === "trip" ? { blocked: error } : {}) }
@@ -956,6 +1014,7 @@ type Judged = {
   /** The edit as it may be stored and shown. */
   recorded: string
   findings: Guard.Finding[]
+  records?: Transform.Entry[]
 } & ({ target: Target } | { error: string; blocked?: string })
 
 /** A call resolved to what would be sent: the parsed input and the arguments it came from. */
@@ -968,20 +1027,24 @@ async function judgeEdit(
   shown: string,
   raw: string,
   context: Tool.PrepareContext | undefined,
+  /** True when the rules deny the edit as it was written, whatever transforms then make of it. */
+  denied: (written: Tool.Prepared) => Promise<boolean>,
 ): Promise<Judged> {
   const unhidden = unhide(raw, shown, current.arguments)
   const input = await screenToolInput(options, call, unhidden.arguments)
   const findings = input.findings
+  const records = input.records
   if (stopped(input.action)) {
     const error = blockedMessage(input)
     const blocked = input.action === "trip" ? { blocked: error } : {}
-    return { changed: true, recorded: Screen.WITHHELD, findings, error, ...blocked }
+    return { changed: true, recorded: Screen.WITHHELD, findings, records, error, ...blocked }
   }
   const recorded = Screen.secrets(policyOf(options), input.content)
   const refused = (error: string, blocked?: string): Judged => ({
     changed: true,
     recorded,
     findings,
+    records,
     error,
     ...(blocked === undefined ? {} : { blocked }),
   })
@@ -992,8 +1055,13 @@ async function judgeEdit(
     changed: canonical(target.prepared.input) !== canonical(current.prepared.input),
     recorded,
     findings,
+    records,
     target,
   })
+  if (rewritten(records)) {
+    const written = options.tools.prepare(call.name, unhidden.arguments)
+    if (!("error" in written) && (await denied(written))) return refused("The permission policy does not allow it.")
+  }
   if ("error" in parsed) return refused(parsed.error)
   if (!outputFile) return judged({ prepared: parsed, arguments: input.content })
   // An editor may send the proposed effective arguments or the original, pre-template arguments.
@@ -1072,6 +1140,8 @@ type Memory = {
   measured?: { tokens: number; messageCount: number }
   /** Estimated size of each attached file's content, read once. */
   attachments?: Map<string, number>
+  /** The verdict on each text a trimmer shortened. */
+  trimmed?: Map<string, Guard.Outcome>
   signature?: string
   repeats: number
 }
@@ -1089,11 +1159,15 @@ type StepOutcome =
 /** The mandatory content of a request does not fit the context window. Thrown before the provider call. */
 class Overflow extends Error {}
 
+/** Policy refused what would have been sent to the model. Thrown before the provider call. */
+class Refused extends Error {}
+
 async function step(options: Options, state: State, memory: Memory): Promise<StepOutcome> {
   // A provider may quote the request back in its error.
   return advance(options, state, memory).catch(async (cause: unknown): Promise<StepOutcome> => {
     if (cause instanceof Superseded) throw cause
     if (cause instanceof Overflow) return { kind: "overflow", message: cause.message }
+    if (cause instanceof Refused) return { kind: "blocked", answer: cause.message }
     return { kind: "failed", message: await scrub(options, cause instanceof Error ? cause.message : String(cause)) }
   })
 }
@@ -1243,10 +1317,12 @@ async function generate(
   const definitions = definitionsOf(options)
   const budget = options.context
   const tools = budget ? Math.ceil(JSON.stringify(definitions).length / 4) : 0
-  const choose = async () =>
+  // Trimmers shorten what a request is chosen from, so selection counts exactly what is sent.
+  const conversation = () => trimmed(options, state, memory)
+  const choose = async (messages: readonly Model.Message[]) =>
     ContextSelect.select({
       window: budget!,
-      messages: state.messages,
+      messages,
       task: state.context!.task,
       tools: definitions,
       ...(notice === undefined ? {} : { notice }),
@@ -1271,7 +1347,7 @@ async function generate(
   }
   // Checked before compaction, which calls the model too.
   if (budget) {
-    const selection = await choose()
+    const selection = await choose((await conversation()).messages)
     if (selection.overflow) await refuse(selection)
   }
   if (options.compaction) {
@@ -1305,16 +1381,20 @@ async function generate(
     }
   }
 
-  const selection = budget ? await choose() : undefined
+  const view = await conversation()
+  await announceTransforms(options, view.records)
+  const selection = budget ? await choose(view.messages) : undefined
   if (selection?.overflow) await refuse(selection)
   if (selection) await report(selection)
   // A measured size only describes what compaction counts when the whole conversation was sent.
-  const complete = !selection || selection.entries.every((entry) => entry.included)
+  const complete =
+    view.messages.every((message, index) => message === state.messages[index]) &&
+    (!selection || selection.entries.every((entry) => entry.included))
   const sent = state.messages.length
   const request: Model.Request = {
     messages:
       selection?.messages ??
-      (notice === undefined ? state.messages : [{ role: "system", content: notice }, ...state.messages]),
+      (notice === undefined ? view.messages : [{ role: "system", content: notice }, ...view.messages]),
     tools: definitions,
     signal: options.signal,
     ...(options.attachments
@@ -1351,6 +1431,8 @@ async function generate(
   // A run that owes a structured result also holds text back: it may be an attempt at the result, which only counts
   // once it has been checked.
   const owed = Boolean(options.output?.schema) && state.result === undefined
+  // Text written around an unprojected result may repeat what the projection leaves out, so none of it is kept.
+  const projected = owed && Transform.at(options.transforms, "output").length > 0
   const buffering =
     Boolean(options.publishEphemeral) &&
     (owed || (streamActive ? remainingOutputGuards.length > 0 : outputGuards.length > 0))
@@ -1458,6 +1540,7 @@ async function generate(
   if (streamed) flushStreams()
   const streamedText = parts.join("")
   const reasoning =
+    !projected &&
     message.extraContent && !(await Screen.sensitive(policyOf(options), message.extraContent, contextOf(options)))
       ? message.extraContent
       : undefined
@@ -1515,12 +1598,13 @@ async function generate(
     }
   }
   // A reply that looks like the result but was not submitted is an attempt that nothing has validated.
-  const unsubmitted = owed && final && /^\s*(\{|\[|```)/.test(checked ?? "")
+  const unsubmitted = owed && final && (projected || /^\s*(\{|\[|```)/.test(checked ?? ""))
   if (unsubmitted) {
     await record(NOT_SUBMITTED, [], null)
     return { response, pending: [] }
   }
-  if (buffering && !control) {
+  if (projected) checked = null
+  if (buffering && !control && !projected) {
     if (checked === text) for (const delta of buffered) publishDelta(delta)
     else if (checked) publishDelta(checked)
   }
@@ -1529,9 +1613,34 @@ async function generate(
   // Keep every tool call, but never store the control reply as conversational text.
   await record(
     checked,
-    pending.map((entry) => entry.recorded),
+    // Provider data on a call may hold the text of its arguments, as they were before projection.
+    pending.map(({ recorded: { extraContent, ...call } }) => (projected || !extraContent ? call : { ...call, extraContent })),
   )
   return { response, pending, presentation: action === "allow" ? selected?.presentation : undefined }
+}
+
+/** The conversation as the agent's context trimmers leave it, each shortened text checked again. */
+async function trimmed(options: Options, state: State, memory: Memory) {
+  const transforms = Transform.at(options.transforms, "context")
+  if (!transforms.length) return { messages: state.messages, records: [] }
+  // A shortened text is the same on every later request, so it is judged and reported once.
+  const checked = (memory.trimmed ??= new Map<string, Guard.Outcome>())
+  const result = await Transform.trim(transforms, state.messages, async (role, content) => {
+    const key = `${role}:${content}`
+    const known = checked.get(key)
+    if (known) return { ...known, findings: [] }
+    const stage = role === "tool" ? "tool.output" : "output"
+    const guards = (options.guards ?? []).filter((guard) => guard.stages.includes(stage) && !guard.answerOnly)
+    const outcome = await evaluateGuards(options, guards, stage, content)
+    checked.set(key, outcome)
+    return outcome
+  })
+  await announceFindings(options, result.findings)
+  if (result.stopped) {
+    await announceTransforms(options, result.records)
+    throw new Refused(result.stopped.message)
+  }
+  return result
 }
 
 /** What the model may call: the run's tools, `ask_user` and, with an output schema, `submit_result`. */
@@ -1646,9 +1755,31 @@ async function screenResult(
     return { valid: false, error: blockedMessage(outcome), blocked: blockedMessage(outcome), findings }
   // A redaction that leaves no JSON (a number replaced, say) fails this check like any other.
   const safe = checker.parse(parse(Screen.secrets(policy, outcome.content)))
-  return safe.ok
-    ? { valid: true, value: safe.value, findings }
-    : { valid: false, error: BROKEN, broken: true, findings }
+  if (!safe.ok) return { valid: false, error: BROKEN, broken: true, findings }
+  const transforms = Transform.at(options.transforms, "output")
+  if (!transforms.length) return { valid: true, value: safe.value, findings }
+  const meta = contextOf(options, { callID: call.id, tool: call.name })
+  // The projected result takes the same path again: guards, known secrets and the schema.
+  const result = await Transform.run(transforms, JSON.stringify(safe.value), {
+    check: async (next) => {
+      const checked = await Screen.json(policy, guards, "output", next, meta)
+      return { ...checked, content: Screen.secrets(policy, checked.content) }
+    },
+    valid: (next) => checker.parse(parse(next)).ok,
+  })
+  const all = [...findings, ...result.findings]
+  if (result.stopped)
+    return {
+      valid: false,
+      error: result.stopped.message,
+      blocked: result.stopped.message,
+      findings: all,
+      records: result.records,
+    }
+  const projected = checker.parse(parse(result.content))
+  return projected.ok
+    ? { valid: true, value: projected.value, findings: all, records: result.records }
+    : { valid: false, error: BROKEN, broken: true, findings: all, records: result.records }
 }
 
 /**
@@ -1782,6 +1913,7 @@ async function begin(options: Options, state: State, entry: Pending): Promise<Ap
     ...(submission || call.name === ASK_USER ? {} : await operationOf(options, state, entry)),
   })
   await announceFindings(options, input?.findings ?? submission?.findings ?? [], call.id)
+  await announceTransforms(options, input?.records ?? submission?.records, call.id)
   return admit(options, state, entry, options.permission)
 }
 
@@ -1876,13 +2008,24 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
   if ("error" in guardedPrepared)
     return refused(
       "invalid",
-      Tool.failure(`Invalid arguments after guardrail redaction: ${guardedPrepared.error}`),
+      Tool.failure(
+        `Invalid arguments after ${rewritten(input!.records) ? "transforms" : "guardrail redaction"}: ${guardedPrepared.error}`,
+      ),
       lookedUpAudit(options, call, false),
     )
   const effective = await guardPrepared(options, call, guardedPrepared, guarded)
   if ("error" in effective)
     return refused("blocked", Tool.failure(effective.error), lookedUpAudit(options, call, false), effective.blocked)
   const { prepared: parsed, arguments: permissionArguments } = effective
+  // A transform must not turn a call the rules refuse as written into one they accept.
+  if (rewritten(input!.records) && (await denies(prepared)))
+    return refused(
+      "denied",
+      Tool.failure(
+        `The permission policy does not allow ${prepared.tool.name} on ${prepared.resources.join(", ") || "this input"}.`,
+      ),
+      { pin: prepared.tool.pin, resources: parsed.resources, approval: "denied" },
+    )
   // Every ask binds one request ID, held by the server, to this run, call, operation, target and arguments.
   let target: Target = { prepared: parsed, arguments: permissionArguments }
   let priorEdit: { original: string; edited: string } | undefined
@@ -1952,7 +2095,7 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
           person = repliedBy === undefined ? {} : { repliedBy }
         },
         review: async (raw) => {
-          judged = await judgeEdit(options, call, asked, shown.arguments, raw, context)
+          judged = await judgeEdit(options, call, asked, shown.arguments, raw, context, (written) => denies(written))
           return { changed: judged.changed, recorded: judged.recorded }
         },
       },
@@ -1983,6 +2126,7 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
     if (decision.arguments === undefined || !judged)
       return dispatch(target.prepared, connections, asking, person, asker)
     await announceFindings(options, judged.findings, call.id)
+    await announceTransforms(options, judged.records, call.id)
     if ("error" in judged)
       return refused(
         judged.blocked !== undefined || judged.recorded === Screen.WITHHELD ? "blocked" : "invalid",
@@ -1997,6 +2141,20 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
     }
     target = judged.target
     priorEdit = { original, edited: judged.recorded }
+  }
+
+  async function denies(written: Tool.Prepared) {
+    const authority = await options.authority?.()
+    const standing = await gate.standing({
+      runID: options.runID,
+      callID: call.id,
+      tool: written.tool.name,
+      resources: written.resources,
+      arguments: call.arguments,
+      effect: options.effectOf?.(written) ?? Tool.effectOf(written.tool),
+      ...(authority?.ruleset ? { current: authority.ruleset } : {}),
+    })
+    return standing === "deny"
   }
 
   /** `approvedConnections` are the ones the approval named, read before anyone was asked. */
@@ -2383,14 +2541,27 @@ async function finish(options: Options, state: State, running: Running): Promise
   let blocked: string | undefined
   let redacted = false
   const { advice, ...recorded } = await settleWrite(options, running, settled, meta)
-  if (running.guardOutput && options.guards?.length) {
+  // Only what a tool really returned is projected; an error is a message, not its result.
+  const projection =
+    running.guardOutput && !settled.isError ? await projectOutput(options, settled.output, meta) : undefined
+  const source = projection?.content ?? settled.output
+  if (projection && source !== settled.output) {
+    // A card or a cited passage may hold what was left out.
+    redacted = true
+    outcome = { output: source, isError: false }
+  }
+  if (projection?.stopped) {
+    redacted = true
+    outcome = { output: projection.stopped.message, isError: true }
+    if (projection.stopped.action === "trip") blocked = projection.stopped.message
+  } else if (running.guardOutput && options.guards?.length) {
     const guards = options.guards.filter((guard) => guard.stages.includes("tool.output"))
     // Redactors see the whole output first: shortening could cut a match in two and keep half of it.
     const whole = await evaluateGuards(
       options,
       guards.filter((guard) => guard.perValue),
       "tool.output",
-      settled.output,
+      source,
       meta,
     )
     // A stop on the whole output stands: the guards listed after it have not seen any of it.
@@ -2401,11 +2572,11 @@ async function finish(options: Options, state: State, running: Running): Promise
       (finding) => finding.action === "redact" && !output.findings.some((f) => f.guardrailID === finding.guardrailID),
     )
     await announceFindings(options, [...early, ...output.findings], running.call.id)
-    redacted = whole.action === "redact" || output.action === "redact" || stopped(output.action)
+    redacted ||= whole.action === "redact" || output.action === "redact" || stopped(output.action)
     if (stopped(output.action)) {
       outcome = { output: blockedMessage(output), isError: true }
       if (output.action === "trip") blocked = blockedMessage(output)
-    } else if (redacted) {
+    } else if (whole.action === "redact" || output.action === "redact") {
       // Drop a visual result with the text: the card may carry what the guard redacted.
       outcome = { output: output.content, isError: outcome.isError }
     }
@@ -2465,6 +2636,32 @@ async function finish(options: Options, state: State, running: Running): Promise
   // A crash after this keeps the result: the call does not run again on resume.
   await options.checkpoint?.(snapshot(state))
   return blocked
+}
+
+/**
+ * The agent's projectors over one tool result. The guards see the whole result first, so nothing a projector drops
+ * escapes them, and each projected value again. Undefined when the agent projects nothing of this tool.
+ */
+async function projectOutput(
+  options: Options,
+  output: string,
+  meta: Required<Meta>,
+): Promise<{ content: string; stopped?: Transform.Result["stopped"] } | undefined> {
+  const transforms = Transform.at(options.transforms, "tool.output", meta.tool)
+  if (!transforms.length) return undefined
+  const first = await check(options, "tool.output", output, meta)
+  await announce(options, first, meta.callID)
+  if (first.action === "block" || first.action === "trip")
+    return { content: first.content, stopped: { action: first.action, message: blockedMessage(first) } }
+  const result = await Transform.run(transforms, first.content, {
+    check: (next) => check(options, "tool.output", next, meta),
+  })
+  await announceFindings(options, result.findings, meta.callID)
+  await announceTransforms(options, result.records, meta.callID)
+  if (!result.stopped) return { content: result.content }
+  // The call itself ran, so the model must not make it again to get at the result.
+  const message = `${result.stopped.message} The call ran; do not repeat it to get its result.`
+  return { content: result.content, stopped: { ...result.stopped, message } }
 }
 
 /**

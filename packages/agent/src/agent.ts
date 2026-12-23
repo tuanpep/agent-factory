@@ -6,6 +6,7 @@ import type { Inputs } from "@xone/contracts/inputs"
 import type { Memory } from "@xone/contracts/memory"
 import type { Permission } from "@xone/contracts/permission"
 import type { Run } from "@xone/contracts/run"
+import type { Transform } from "@xone/contracts/transform"
 import type { Toolbox } from "@xone/contracts/toolbox"
 
 import type { Guard } from "./guard"
@@ -64,6 +65,8 @@ export interface Info {
   children?: readonly Info[]
   /** Resolved content guardrails applied to this agent's runs, in evaluation order. */
   guards?: readonly Guard.Guard[]
+  /** Declarative changes to what this agent's runs read, send and return. */
+  transforms?: readonly Transform.Info[]
   /**
    * Picks this run's prompt and model from facts about it, returning the given agent with only those replaced. It
    * throws when the selection is not approved. Set by registries for agents that declare routing.

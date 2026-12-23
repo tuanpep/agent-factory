@@ -6008,7 +6008,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const resolved = await ManifestImport.agentInput(manifest, locked, lookup)
     if ("errors" in resolved) return { errors: resolved.errors }
     return saveAgent(
-      resolved.input,
+      // A manifest cannot express transforms, so importing over an agent keeps the ones it has.
+      { ...resolved.input, ...(existing?.transforms ? { transforms: existing.transforms } : {}) },
       existing ? { id: existing.id, expectedRevision: specRevisions.get(existing.id) ?? 0 } : undefined,
       actor,
       { publish: false },
@@ -7147,6 +7148,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         knowledgeBases,
         platform: platformNow(ceilingPart ? part(ceilingPart) : null),
         subagents,
+        ...(spec.transforms?.length ? { transforms: spec.transforms } : {}),
         ...(spec.routing && routed
           ? {
               routing: {

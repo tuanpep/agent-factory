@@ -14,6 +14,7 @@ import { Registry } from "./registry"
 import { Release } from "./release"
 import { Scoring } from "./scoring"
 import { Toolbox } from "./toolbox"
+import { Transform } from "./transform"
 
 /** How a tool resolves one auth scheme: the org connection, or the connection of the run's user. */
 export const AuthMode = z.union([
@@ -272,6 +273,8 @@ export const Info = z.object({
   scoring: Scoring.Settings.default({ scorers: [] }),
   /** Selects prompts and a model from server-derived facts and public inputs. Unset: every run gets the same. */
   routing: Routing.optional(),
+  /** Declarative changes to what runs read, send and return. Platform policy applies before and after them. */
+  transforms: Transform.List.optional(),
 })
 export type Info = z.infer<typeof Info>
 
