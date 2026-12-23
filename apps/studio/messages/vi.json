@@ -1159,7 +1159,24 @@
       "userFeedback": "Góp ý người dùng",
       "addTestCase": "Thêm làm ca kiểm thử",
       "added": "Đã thêm",
-      "addedHint": "Đã sao chép nhiệm vụ và kiểm tra thất bại vào một ca kiểm thử."
+      "addedHint": "Đã sao chép nhiệm vụ và kiểm tra thất bại vào một ca kiểm thử.",
+      "sampledTitle": "Đánh giá lấy mẫu",
+      "sampledDescription": "Các lượt chạy đã trả kết quả được chấm theo chính sách lấy mẫu, theo từng bản phát hành. Kết quả không có được không tính là đạt hay không đạt.",
+      "sampledRelease": "v{version} · {policy} · tiêu chí {revision}",
+      "sampledCounts": "Đủ điều kiện {eligible} · Được chọn {selected} · Đã chấm {scored} · Không đạt {failed} · Không có kết quả {unavailable} · Đang chờ {pending}",
+      "sampledCoverage": "Độ phủ {coverage} số lượt đủ điều kiện",
+      "sampledReason": "{reason}: {count}",
+      "sampledReasons": {
+        "consent_revoked": "Đã thu hồi đồng ý",
+        "out_of_scope": "Không còn trong phạm vi",
+        "expired": "Quá thời hạn lưu giữ",
+        "rubric_changed": "Tiêu chí đã thay đổi",
+        "budget": "Không đủ ngân sách",
+        "scorer_unavailable": "Trình chấm không khả dụng",
+        "timeout": "Quá thời gian",
+        "unreadable_verdict": "Không đọc được kết luận",
+        "interrupted": "Bị gián đoạn"
+      }
     },
     "tests": {
       "title": "Các trường hợp kiểm thử",

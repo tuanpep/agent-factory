@@ -305,7 +305,10 @@ adapters.forEach(([name, skip, open]) => {
       for (let i = 0; i < 12; i++) first.push(await ctx.run())
       for (const runID of first) await ctx.settled(runID)
 
-      const updated = await ctx.builder.agents.update(ctx.agent.id, AgentSpec.Input.parse({ name: "measured", prompt: "New." }))
+      const updated = await ctx.builder.agents.update(
+        ctx.agent.id,
+        AgentSpec.Input.parse({ name: "measured", prompt: "New." }),
+      )
       if (!updated || !("spec" in updated)) throw new Error(JSON.stringify(updated))
       await ctx.settled(await ctx.run())
       // A run with no one to consent for it is not eligible.

@@ -190,3 +190,49 @@ it("hides the add action for read-only viewers", async () => {
   ).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Add as test case" })).toBeNull();
 });
+
+it("reports sampled evaluation counts and coverage by release", async () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(`/api/agents/${AGENT_ID}/scores`)) return json([]);
+    if (url.endsWith(`/api/agents/${AGENT_ID}/versions`))
+      return json(versions);
+    if (url.endsWith(`/api/agents/${AGENT_ID}/evaluations`)) {
+      return json([
+        {
+          release: { version: 2 },
+          policyID: "quality",
+          rubricRevision: "abcdef0123456789",
+          eligible: 8,
+          selected: 4,
+          scored: 2,
+          failed: 1,
+          unavailable: 2,
+          pending: 0,
+          reasons: { timeout: 2 },
+          coverage: 0.25,
+          cost: 0,
+        },
+      ]);
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(<ScoresPanel agentID={AGENT_ID} spec={spec} />);
+  const sampled = await screen.findByRole("region", {
+    name: "Sampled evaluation",
+  });
+  expect(
+    within(sampled).getByText("v2 · quality · rubric abcdef01"),
+  ).toBeInTheDocument();
+  expect(
+    within(sampled).getByText(
+      "Eligible 8 · Selected 4 · Scored 2 · Failed 1 · Unavailable 2 · Pending 0",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    within(sampled).getByText("Coverage 25% of eligible runs"),
+  ).toBeInTheDocument();
+  expect(within(sampled).getByText("Timed out: 2")).toBeInTheDocument();
+});

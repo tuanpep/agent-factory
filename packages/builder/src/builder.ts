@@ -1817,7 +1817,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       // A named provider that cannot be used must not silently become the platform's default.
       if (provider !== undefined && !providerKeys.has(provider)) return undefined
       if (policy.provider === undefined) return spec && host.modelFor(spec, override)
-      return host.modelFor({ provider: policy.provider }, override ?? providerRecords.get(policy.provider)?.info.models[0])
+      return host.modelFor(
+        { provider: policy.provider },
+        override ?? providerRecords.get(policy.provider)?.info.models[0],
+      )
     },
     secrets: runSecretValues,
     ...(options.activeUser

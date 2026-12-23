@@ -8,6 +8,8 @@ import { Config } from "@xone/agent/config"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
 import { AgentStore } from "@xone/builder/agent-store"
+import { Artifacts } from "@xone/builder/artifacts"
+import { ArtifactStore } from "@xone/builder/artifact-store"
 import { FileStore } from "@xone/builder/file-store"
 import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
@@ -20,11 +22,13 @@ import { adminSession, userSession } from "./lib/client"
 test("a user's consent, the release report and the run's records are scoped to who may see them", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-sampling-server-"))
   const identity = IdentityStore.memory()
+  const files = FileStore.memory()
   const application = await Server.compose(await Config.load({ directory }), {
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     identity,
-    files: FileStore.memory(),
+    files,
+    artifacts: Artifacts.create({ store: ArtifactStore.memory(), files, writes: true }),
     runs: Store.memory(),
     model: ScriptedModel.create([{ text: "One." }, { text: "Two." }]).model,
   })

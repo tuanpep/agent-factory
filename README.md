@@ -799,6 +799,44 @@ answers with field errors on `gate` / `gate.tests` and leaves the label unchange
 Release history is available through the builder (`releases`); the HTTP promote response is the updated registry item
 including its labels map.
 
+### Sampled evaluation of delivered runs
+
+Sampling policies score a share of finished runs on a background queue, after the answer was delivered. They are
+separate from an agent's `scoring.scorers`, and there are none by default. An admin sets them as `scoring.sampling`
+with `PUT /api/settings`:
+
+| Field            | Meaning                                                                                              |
+| ---------------- | ---------------------------------------------------------------------------------------------------- |
+| `id`             | Names the policy and its scorer                                                                      |
+| `enabled`        | `false` unless set                                                                                   |
+| `agentIDs`       | The agents in scope                                                                                  |
+| `check`          | The rubric: the same check shapes as agent scorers (`judge`, assertions, `output_valid`)             |
+| `provider`       | Model provider for a `judge` check; unset uses the agent's                                           |
+| `rate`           | Share of eligible runs, chosen deterministically from the run and policy IDs                         |
+| `origins`        | Run origins in scope; unset takes all                                                                |
+| `statuses`       | Terminal statuses in scope; `["completed"]` unless set                                               |
+| `threshold`      | A scored value below it is a failure; `0.5` unless set                                               |
+| `consent`        | Unset: nothing is eligible. `user`: only users who granted consent. `operator`: the operator has it |
+| `retentionDays`  | Days after a run finished to score it and keep the result; unset sets no limit                       |
+| `dailyBudget`    | US dollars of `judge` calls per UTC day, apart from `scoring.budget`. Unset: no judge call is made   |
+| `timeoutSeconds` | Limit for one judge call; `60` unless set                                                            |
+
+A user grants or revokes their own consent with `PUT /api/evaluation-consent` and body `{ "granted": true }`; it is not
+granted by default. Root runs of published releases are eligible; draft and delegated runs are not. Consent, scope,
+retention and budget are checked before a run is sampled and again before and after it is scored. Each eligible run gets
+one record per policy and rubric revision, so a repeated completion adds nothing. A selected run that could not be scored
+is `unavailable` with its reason (consent revoked, out of scope, expired, rubric changed, budget, scorer unavailable,
+timeout, unreadable verdict, or interrupted after an hour pending). It has no value and is neither a pass nor a fail.
+
+A record holds the release version and hash, rubric revision, scorer, usage and outcome, with no task, answer or
+transcript. The scorer's explanation has known secrets redacted and is dropped when the conversation is deleted. Records
+are not scores: they are never exported to traces, shown in score trends or copied into test cases, and they change no
+run or promotion decision. `GET /api/agents/:agentID/evaluations` counts eligible, selected, scored, failed,
+unavailable and pending runs and coverage (scored over eligible) by release, which Studio shows in the Scores tab;
+`GET /api/runs/:runID/evaluations` lists a run's records. Revoking consent stops further use but keeps results already
+recorded. A judge model with no configured price records no cost, so `dailyBudget` cannot limit it. Samples are scored
+one at a time in each server process, so several processes may each pass the budget by one call.
+
 ## Toolboxes and versions
 
 A toolbox draft is edited in Studio or through the API and published as immutable versions. Each published version
@@ -1080,6 +1118,9 @@ field is the agent's name at the time, for display.
 | Method And Path                                                | Purpose                                                                                                                                                                                                               |
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/health`                                              | `{ ok, model }`                                                                                                                                                                                                       |
+| `GET /api/agents/:agentID/evaluations`                         | Sampled evaluation counts and coverage by release (own runs for non-admins).                                                                                                                              |
+| `GET /api/runs/:runID/evaluations`                             | A run's sampled evaluation records (run owner or admin).                                                                                                                                                  |
+| `GET`/`PUT /api/evaluation-consent`                            | The signed-in user's own consent to sampled evaluation.                                                                                                                                                   |
 | `GET /api/auth/me`                                             | Current signed-in user (`Auth.User`), or `401` when signed out.                                                                                                                                                       |
 | `GET /api/tokens`                                              | Own personal access token metadata (`Auth.Token`, never raw tokens or digests).                                                                                                                                       |
 | `POST /api/tokens`                                             | Create a personal access token (`Auth.CreateTokenInput`); returns the raw `token` (`xone_pat_…`) once. Answers `201`.                                                                                                 |

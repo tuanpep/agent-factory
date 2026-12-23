@@ -136,13 +136,13 @@ adapters.forEach(([name, skip, open]) => {
           passed: true,
           note: "Good",
           usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0.25 },
-          finishedAt: "2026-01-01T00:00:01.000Z",
+          finishedAt: "2026-01-02T00:00:01.000Z",
         }
         expect(await store.settleEvaluation(scored)).toBe(true)
         expect(await store.settleEvaluation({ ...scored, value: 0 })).toBe(false)
         expect((await store.evaluationsByAgent("agt_1")).find((r) => r.id === scored.id)).toEqual(scored)
-        expect(await store.evaluationCost("quality", "2026-01-01T00:00:00.000Z")).toBe(0.25)
-        expect(await store.evaluationCost("quality", "2026-01-02T00:00:00.000Z")).toBe(0)
+        expect(await store.evaluationCost("quality", "2026-01-02T00:00:00.000Z")).toBe(0.25)
+        expect(await store.evaluationCost("quality", "2026-01-03T00:00:00.000Z")).toBe(0)
         expect(await store.evaluationCost("tone", "2026-01-01T00:00:00.000Z")).toBe(0)
 
         await store.redactEvaluations(["run_1"])

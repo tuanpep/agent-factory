@@ -21,7 +21,7 @@ export interface Store {
   evaluationsByRun(runID: string): Promise<Evaluation.Info[]>
   /** Oldest first. */
   evaluationsByAgent(agentID: string): Promise<Evaluation.Info[]>
-  /** Dollars spent by one policy's records created at or after `since`. */
+  /** Dollars spent by one policy's records that finished at or after `since`. */
   evaluationCost(policyID: string, since: string): Promise<number>
   /** Records still pending from before `before` become unavailable as `interrupted`: their process is gone. */
   interruptEvaluations(before: string, at: string): Promise<void>
@@ -80,7 +80,7 @@ export function memory(): Store {
     evaluationsByRun: async (runID) => listed((record) => record.runID === runID),
     evaluationsByAgent: async (agentID) => listed((record) => record.agentID === agentID),
     evaluationCost: async (policyID, since) =>
-      listed((record) => record.policyID === policyID && record.createdAt >= since).reduce(
+      listed((record) => record.policyID === policyID && (record.finishedAt ?? "") >= since).reduce(
         (total, record) => total + (record.usage?.cost ?? 0),
         0,
       ),

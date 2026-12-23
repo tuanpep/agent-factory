@@ -975,10 +975,7 @@ export function create(options: Options = {}) {
     evaluationConsent: {
       get: async () => read(await send(Api.routes.evaluationConsent.get), Api.routes.evaluationConsent.get.response),
       put: async (input: z.input<typeof Api.routes.evaluationConsent.put.body>) =>
-        read(
-          await send(Api.routes.evaluationConsent.put, { body: input }),
-          Api.routes.evaluationConsent.put.response,
-        ),
+        read(await send(Api.routes.evaluationConsent.put, { body: input }), Api.routes.evaluationConsent.put.response),
     },
     search: {
       query: async (query: Search.Query = {}) =>
