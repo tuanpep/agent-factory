@@ -61,7 +61,7 @@ async function setup(open: (typeof adapters)[number][2], options: { env?: Record
     id: "test-model",
     generate: async (request) => {
       if (!String(request.messages[0]?.content).startsWith("You are an evaluation judge"))
-        return { message: { role: "assistant", content: "The answer." }, finishReason: "stop" }
+        return { message: { role: "assistant", content: "The answer." }, finishReason: "stop", usage }
       judged.push(request)
       return judge(request)
     },
@@ -238,7 +238,11 @@ adapters.forEach(([name, skip, open]) => {
       expect((await sample()).unavailable).toBe("scorer_unavailable")
 
       await ctx.policies({ id: "garbled" })
-      ctx.useJudge(async () => ({ message: { role: "assistant", content: "Looks great!" }, finishReason: "stop" }))
+      ctx.useJudge(async () => ({
+        message: { role: "assistant", content: "Looks great!" },
+        finishReason: "stop",
+        usage,
+      }))
       expect((await sample()).unavailable).toBe("unreadable_verdict")
 
       await ctx.policies({ id: "slow", timeoutSeconds: 0.05 })

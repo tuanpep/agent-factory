@@ -102,6 +102,15 @@ it.each([
       rule: "x",
       profile: "x",
       calls: "x",
+      // Sampled evaluation.
+      policy: "x",
+      eligible: 1,
+      selected: 1,
+      scored: 1,
+      failed: 1,
+      unavailable: 1,
+      pending: 1,
+      coverage: "x",
     }),
   );
   expect(failed).toEqual([]);
