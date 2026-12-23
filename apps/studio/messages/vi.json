@@ -743,6 +743,90 @@
     }
   },
   "Agents": {
+    "preview": {
+      "title": "Xem trước khi chạy",
+      "description": "Những gì một lần chạy bản nháp đã lưu sẽ dùng cho bạn. Không có gì được khởi chạy.",
+      "notAllowed": "Chỉ người duy trì agent này và quản trị viên mới xem trước được bản nháp.",
+      "checkAgain": "Kiểm tra lại",
+      "freshness": {
+        "current": "Mới nhất",
+        "checking": "Đang kiểm tra",
+        "outdated": "Đã cũ",
+        "failed": "Chưa tải được"
+      },
+      "revision": "Bản đã lưu số {revision}",
+      "checkedAt": "kiểm tra lúc {time}",
+      "outdatedEdits": "Bạn có thay đổi chưa lưu. Hãy lưu để làm mới bản xem trước.",
+      "outdatedRevision": "Bản nháp đã lưu hiện là bản số {revision}. Hãy tải lại trình soạn thảo.",
+      "outdatedFailed": "Không thể kiểm tra lại: {error}",
+      "changedTitle": "Một thành phần mà bản nháp này phụ thuộc đã thay đổi",
+      "changedHint": "Bản xem trước bên dưới là trạng thái mới.",
+      "failedTitle": "Không tải được bản xem trước",
+      "blockedTitle": "Lần chạy bản nháp này sẽ bị từ chối",
+      "openToolboxes": "Mở Toolboxes",
+      "openConnections": "Mở Connections",
+      "hiddenTitle": "Có nội dung bị ẩn",
+      "hidden": {
+        "tools": "Agent này dùng công cụ mà bạn không được xem.",
+        "knowledge": "Agent này dùng kho tri thức mà bạn không được xem."
+      },
+      "status": {
+        "available": "Sẵn sàng",
+        "needs_setup": "Cần thiết lập",
+        "denied": "Bị từ chối"
+      },
+      "model": "Mô hình",
+      "fallback": "Dự phòng: {model}",
+      "tools": "Công cụ",
+      "noTools": "Không có công cụ để hiển thị.",
+      "builtins": "Do hệ thống thêm:",
+      "approval": {
+        "allow": "được phép",
+        "ask": "hỏi trước",
+        "deny": "bị từ chối"
+      },
+      "deferred": "Tìm khi cần",
+      "conditional": "tùy theo tham số",
+      "effect": {
+        "read": "chỉ đọc",
+        "idempotent": "lặp lại an toàn",
+        "unsafe": "có thay đổi"
+      },
+      "mode": {
+        "shared": "dùng chung",
+        "per-user": "của riêng bạn"
+      },
+      "state": {
+        "connected": "đã kết nối",
+        "missing": "còn thiếu",
+        "disabled": "đã tắt",
+        "unauthorized": "cần ủy quyền",
+        "outdated": "cần ủy quyền lại",
+        "set": "đã đặt"
+      },
+      "connection": "Kết nối {scheme} ({mode}): {state}",
+      "secret": "Bí mật {name}: {state}",
+      "parts": "Prompt, kỹ năng, chính sách và rào chắn",
+      "kind": {
+        "prompt": "Prompt",
+        "skill": "Kỹ năng",
+        "policy": "Chính sách",
+        "guardrail": "Rào chắn"
+      },
+      "version": "phiên bản {version}",
+      "knowledge": "Tri thức",
+      "child": "Ủy thác cho {name}",
+      "limits": "Giới hạn",
+      "maxSteps": "Số bước: {value}",
+      "maxTokens": "Ngân sách token mỗi lần chạy: {value}",
+      "maxCost": "Giới hạn chi phí (USD): {value}",
+      "completionTokens": "Token mỗi câu trả lời: {value}",
+      "context": "Ước tính ngữ cảnh",
+      "contextEstimate": "Khoảng {total} token trước nhiệm vụ: {prompt} cho chỉ dẫn, {tools} cho định nghĩa công cụ.",
+      "contextWindow": "Cửa sổ ngữ cảnh của mô hình: {value}",
+      "compaction": "Lịch sử được nén sau {value} token.",
+      "contextNote": "Chỉ là ước tính thô. Không tính công cụ đặt câu hỏi có sẵn (ask_user), bộ nhớ, lịch sử, nhiệm vụ và tệp đính kèm."
+    },
     "title": "Trợ lý",
     "intro": "Mỗi trợ lý có chỉ dẫn, mô hình và các công cụ được phép sử dụng.",
     "workspace": {

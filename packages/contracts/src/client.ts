@@ -302,6 +302,15 @@ export function create(options: Options = {}) {
         ),
       draft: async (agentID: string) =>
         read(await send(Api.routes.agent.draft, { params: { agentID } }), Api.routes.agent.draft.response),
+      /** What a run of the saved draft would use. Read only: it starts nothing. */
+      preview: async (agentID: string, query: z.input<typeof Api.routes.agent.preview.query> = {}) =>
+        read(
+          await send(Api.routes.agent.preview, {
+            params: { agentID },
+            query: { expectedDraftRevision: query.expectedDraftRevision },
+          }),
+          Api.routes.agent.preview.response,
+        ),
       saveDraft: async (agentID: string, input: z.input<typeof Api.routes.agent.saveDraft.body>) =>
         read(
           await send(Api.routes.agent.saveDraft, { params: { agentID }, body: input }),

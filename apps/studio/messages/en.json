@@ -743,6 +743,90 @@
     }
   },
   "Agents": {
+    "preview": {
+      "title": "Run preview",
+      "description": "What a run of the saved draft would use for you. Nothing is started.",
+      "notAllowed": "Only this agent's maintainers and admins can preview its draft.",
+      "checkAgain": "Check again",
+      "freshness": {
+        "current": "Current",
+        "checking": "Checking",
+        "outdated": "Out of date",
+        "failed": "Not loaded"
+      },
+      "revision": "Saved revision {revision}",
+      "checkedAt": "checked at {time}",
+      "outdatedEdits": "You have unsaved changes. Save to refresh the preview.",
+      "outdatedRevision": "The saved draft is now revision {revision}. Reload the editor to work on it.",
+      "outdatedFailed": "It could not be checked again: {error}",
+      "changedTitle": "Something this draft depends on changed",
+      "changedHint": "The preview below shows the new state.",
+      "failedTitle": "The preview could not be loaded",
+      "blockedTitle": "A run of this draft would be refused",
+      "openToolboxes": "Open Toolboxes",
+      "openConnections": "Open Connections",
+      "hiddenTitle": "Something is hidden",
+      "hidden": {
+        "tools": "This agent uses tools you may not see.",
+        "knowledge": "This agent uses knowledge you may not see."
+      },
+      "status": {
+        "available": "Available",
+        "needs_setup": "Needs setup",
+        "denied": "Denied"
+      },
+      "model": "Model",
+      "fallback": "Fallback: {model}",
+      "tools": "Tools",
+      "noTools": "No tools to show.",
+      "builtins": "Added by the engine:",
+      "approval": {
+        "allow": "allowed",
+        "ask": "asks first",
+        "deny": "denied"
+      },
+      "deferred": "Found by search",
+      "conditional": "depends on arguments",
+      "effect": {
+        "read": "reads",
+        "idempotent": "safe to repeat",
+        "unsafe": "changes things"
+      },
+      "mode": {
+        "shared": "shared",
+        "per-user": "your own"
+      },
+      "state": {
+        "connected": "connected",
+        "missing": "missing",
+        "disabled": "disabled",
+        "unauthorized": "needs authorization",
+        "outdated": "needs authorization again",
+        "set": "set"
+      },
+      "connection": "Connection {scheme} ({mode}): {state}",
+      "secret": "Secret {name}: {state}",
+      "parts": "Prompts, skills, policies and guardrails",
+      "kind": {
+        "prompt": "Prompt",
+        "skill": "Skill",
+        "policy": "Policy",
+        "guardrail": "Guardrail"
+      },
+      "version": "version {version}",
+      "knowledge": "Knowledge",
+      "child": "Delegates to {name}",
+      "limits": "Limits",
+      "maxSteps": "Steps: {value}",
+      "maxTokens": "Run token budget: {value}",
+      "maxCost": "Run cost limit (USD): {value}",
+      "completionTokens": "Tokens per reply: {value}",
+      "context": "Context estimate",
+      "contextEstimate": "About {total} tokens before the task: {prompt} instructions, {tools} tool definitions.",
+      "contextWindow": "Model context window: {value}",
+      "compaction": "History is compacted after {value} tokens.",
+      "contextNote": "A rough estimate. It leaves out the built-in question tool (ask_user), memory, history, the task and attachments."
+    },
     "title": "Agents",
     "intro": "Each agent is a prompt, a model and the tools it may use.",
     "workspace": {

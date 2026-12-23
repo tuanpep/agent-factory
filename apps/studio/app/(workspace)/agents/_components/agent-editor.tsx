@@ -83,6 +83,7 @@ import {
   ToolsSection,
 } from "./agent-sections";
 import { McpPanel } from "./mcp-panel";
+import { AgentPreviewPanel } from "./agent-preview-panel";
 import { ScoresPanel } from "./scores-panel";
 import { AgentTestsPanel } from "./tests-panel";
 import { AgentTestPanel } from "./agent-test-panel";
@@ -661,6 +662,9 @@ export function AgentEditor({
           label: t("tabs.effective"),
           content: (
             <Stack gap="xl">
+              {id && detail && (
+                <AgentPreviewPanel agentID={id} revision={release.revision} dirty={guard.dirty} allowed={!readOnly} />
+              )}
               <EffectiveConfiguration
                 effective={detail?.effective}
                 saved={Boolean(detail)}

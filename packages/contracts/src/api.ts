@@ -5,6 +5,7 @@ import { z } from "zod"
 import { Artifact } from "./artifact"
 
 import { Agent } from "./agent"
+import { AgentPreview } from "./agent-preview"
 import { AgentSpec } from "./agent-spec"
 import { AgentTest } from "./agent-test"
 import { Audit } from "./audit"
@@ -370,6 +371,12 @@ export const routes = {
     },
     update: { method: "PUT", path: "/api/agents/:agentID", body: AgentSpec.UpdateInput, response: AgentSpec.Info },
     draft: { method: "GET", path: "/api/agents/:agentID/draft", response: AgentSpec.Draft },
+    preview: {
+      method: "GET",
+      path: "/api/agents/:agentID/preview",
+      query: AgentPreview.Query,
+      response: AgentPreview.Info,
+    },
     saveDraft: {
       method: "PUT",
       path: "/api/agents/:agentID/draft",
