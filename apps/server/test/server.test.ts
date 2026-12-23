@@ -2200,7 +2200,7 @@ test("agent draft, publish and promote routes manage versions and labels, and wr
   ).toBe(404)
 
   const contributor = await userSession(ctx.url, ctx.identity, { email: "agent-release@example.test" })
-  expect((await call(Api.routes.agent.draft, { agentID: created.id }, { token: contributor.token })).status).toBe(200)
+  expect((await call(Api.routes.agent.draft, { agentID: created.id }, { token: contributor.token })).status).toBe(403)
   expect(
     (
       await call(
@@ -2320,6 +2320,78 @@ test("a run with draft: true executes the saved draft while live runs keep produ
   await expect(
     ctx.client.run.create({ task: "both", agentID: writer.id, draft: true, version: 1 }),
   ).rejects.toMatchObject({ status: 400 })
+})
+
+test("only an agent's maintainers and admins may read or run its draft, and agent keys never may", async () => {
+  const scripted = ScriptedModel.create([{ text: "one" }, { text: "two" }, { text: "three" }, { text: "four" }])
+  const ctx = await setup([], scripted.model)
+  const writer = await ctx.client.agent.create({ name: "writer", prompt: "Published." })
+  const maintainer = await userSession(ctx.url, ctx.identity, { email: "maintainer@example.test" })
+  const contributor = await userSession(ctx.url, ctx.identity, { email: "contributor@example.test" })
+  await ctx.client.agent.maintainers(writer.id, { maintainers: [maintainer.account.id] })
+  const jar = cookieJar(ctx.url)
+  await jar.request("/api/auth/login", {
+    body: { email: contributor.account.email, password: contributor.password },
+    origin: ctx.url,
+  })
+  const draftPath = Api.path(Api.routes.agent.draft.path, { agentID: writer.id })
+  const draft = { task: "test draft", agentID: writer.id, draft: true }
+
+  await expect(contributor.client.agent.draft(writer.id)).rejects.toMatchObject({ status: 403 })
+  await expect(contributor.client.run.create(draft)).rejects.toMatchObject({ status: 403 })
+  expect((await jar.request(draftPath)).status).toBe(403)
+  expect((await jar.request(Api.routes.run.create.path, { body: draft, origin: ctx.url })).status).toBe(403)
+
+  // A session does not open the draft either, with or without naming the agent.
+  const session = await contributor.client.session.create({ agentID: writer.id })
+  await expect(
+    contributor.client.run.create({ task: "in a session", sessionID: session.id, draft: true }),
+  ).rejects.toMatchObject({ status: 403 })
+
+  // Even a key that runs as an admin.
+  const created = await ctx.client.agentKey.create(writer.id, { name: "CI" })
+  const keyed = Client.create({ baseUrl: ctx.url, token: created.key })
+  await expect(keyed.run.create({ task: "key draft", draft: true })).rejects.toMatchObject({ status: 403 })
+  expect(scripted.requests).toHaveLength(0)
+
+  for (const allowed of [maintainer.client, ctx.client]) {
+    expect((await allowed.agent.draft(writer.id)).spec.prompt).toBe("Published.")
+    const run = await allowed.run.create(draft)
+    await follow(allowed, run.id, 0, (event) => event.type === "run.finished")
+  }
+
+  // Published versions stay open to everyone.
+  for (const open of [contributor.client, keyed]) {
+    const run = await open.run.create({ task: "live", agentID: writer.id })
+    await follow(open, run.id, 0, (event) => event.type === "run.finished")
+  }
+  expect(scripted.requests).toHaveLength(4)
+})
+
+test("a draft run after a handoff needs maintainer access to the agent that took over", async () => {
+  const scripted = ScriptedModel.create([
+    { calls: [{ name: "task", arguments: { agent: "helper", description: "d", prompt: "Go.", mode: "handoff" } }] },
+    { text: "Helper here." },
+  ])
+  const ctx = await setup([], scripted.model)
+  const helper = await ctx.client.agent.create({ name: "helper", prompt: "Help.", mode: "subagent" })
+  const front = await ctx.client.agent.create({ name: "front", prompt: "Route.", subagents: [helper.id] })
+  const maintainer = await userSession(ctx.url, ctx.identity, { email: "maintainer@example.test" })
+  await ctx.client.agent.maintainers(front.id, { maintainers: [maintainer.account.id] })
+
+  const session = await maintainer.client.session.create({ agentID: front.id })
+  const first = await maintainer.client.run.create({ task: "take over", sessionID: session.id })
+  await follow(maintainer.client, first.id, 0, (event) => {
+    if (event.type === "permission.asked") void maintainer.client.permission.reply(event.request.id, "once")
+    return event.type === "run.finished"
+  })
+  const latest = (await ctx.application.builder.engine.getSession(session.id))?.lastRunID
+  expect(latest).not.toBe(first.id)
+  await follow(maintainer.client, latest!, 0, (event) => event.type === "run.finished")
+
+  await expect(
+    maintainer.client.run.create({ task: "again", sessionID: session.id, draft: true }),
+  ).rejects.toMatchObject({ status: 403 })
 })
 
 test("run detail responses include part pins", async () => {

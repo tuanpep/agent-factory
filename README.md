@@ -502,6 +502,9 @@ errors, labels, createdAt, updatedAt }`, and an admin saves it with `PUT /api/ag
 its `revision` without publishing a version, so runs keep using published versions; invalid content answers `400`. The
 older `PUT /api/agents/:agentID` replace route still saves the draft and publishes a changed version in one step.
 
+A draft is unpublished work: only the agent's maintainers and admins may read it or run it with `draft: true`, from the
+browser or with a personal access token, and agent API keys never may. Others get `403`.
+
 An admin publishes the draft with `POST /api/agents/:agentID/versions` (body `{ changelog?, expectedDraftRevision? }`).
 Publishing snapshots the draft as the next version when its hash differs from the latest version, recording an optional
 `changelog` up to 500 characters, author and creation time; unchanged content is a no-op returning the latest version,
@@ -522,7 +525,7 @@ Subagent refs accept a bare agent ID (follows `production`), `{ "agent": "<agent
 that label), or `{ "agent": "<agentID>", "version": 3 }` (pins an exact published version).
 
 `POST /api/sessions` accepts `{ agentID?, label?, version?, title? }` and `POST /api/runs` accepts
-`{ task, agentID?, label?, version?, sessionID?, attachments? }`. Starting with a label resolves the agent's
+`{ task, agentID?, label?, version?, draft?, sessionID?, attachments? }`. Starting with a label resolves the agent's
 `production` label unless another label is named; `version` runs that exact published version instead. Passing both
 `label` and `version` answers `400`, and a missing label or version answers `400 bad_request`. Selecting a label or
 version without `agentID` applies it to the server's default agent.
