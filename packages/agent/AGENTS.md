@@ -82,6 +82,17 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   is stored, and `Run.Info.snapshot` records it in the same write. Never look a selector up again for an accepted run:
   delegate to `Agent.Info.children`, and recover from the snapshot and pins. Draft runs are not resumed.
 - An outcome the store could not take is kept, the run stays live, and the next `recover` records it.
+- A run is accepted (stored, no events), running, waiting or terminal. Waiting is not stored: `Event.phase` folds it
+  from the ask and reply events. A terminal run has a `status` and a `stopReason` (which limit or event), both written
+  once by `Store.finish` before `run.finished` is pushed; an adopted run refuses `append`
+  afterwards, so the process it was taken from adds nothing. Neither says anything about the business result in `output`.
+- Cancel: once `cancel` returned true the run ends `aborted`/`cancelled`, whatever the loop decided, until `close`
+  starts; after that `cancel` returns false. A model call in flight gets the signal and its reply is discarded from the
+  outcome. A tool call in flight gets the signal and its real result is recorded. Calls not yet started, or waiting for
+  approval, get `notRun: "cancelled"`. A retried `unsafe` call may have run before, so it is never marked `notRun`.
+- Limits: tokens and cost are checked after a reply that asks for tools, before they run; quotas also before each
+  model call; steps and the loop guard after a step's tools ran. A final answer is never stopped by a budget.
+- A message for a session with a running run joins it only as plain text; otherwise `QueuedInputError`.
 - `subscribe` replays stored events after `after`, then follows live ones until `run.finished`.
 - `recover({ resume })` renews the lease, then finds runs still `running` whose owner's lease is older than
   `leaseMs`. With `resume`, a run that has a checkpoint is adopted and continued; `maxSteps` counts its earlier steps.

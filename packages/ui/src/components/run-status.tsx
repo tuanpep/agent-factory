@@ -14,6 +14,18 @@ export type RunStatusValue =
   | "failed"
   | "interrupted";
 
+// The reasons whose words add to the status label. The others say what the label already says.
+const DETAILED = [
+  "tokens",
+  "cost",
+  "quota",
+  "guard",
+  "cancelled",
+  "process_ended",
+] as const;
+
+export type RunWaitingValue = "approval" | "question" | "connection";
+
 const colors: Record<RunStatusValue, string> = {
   running: "blue",
   completed: "gray",
@@ -32,33 +44,42 @@ export function useRunStatusLabel() {
 }
 
 /**
- * How the run itself ended, which says nothing about the business result: a completed run may hold a
- * rejected claim. The live region stays mounted so that a run finishing on screen is announced.
+ * How the run itself ended or what it waits for, which says nothing about the business result: a completed run may
+ * hold a rejected claim. The live region stays mounted so that a run finishing on screen is announced.
  */
 export function RunStatus({
   status,
+  stopReason,
+  waiting,
   visible = true,
 }: {
   status: RunStatusValue;
+  /** The recorded reason, when the run has one. Without it only the status is shown. */
+  stopReason?: string;
+  /** What a running run waits for. A running run that waits for nothing shows no status line. */
+  waiting?: RunWaitingValue;
   /** False keeps the region but shows nothing, for a run that needs no status line. */
   visible?: boolean;
 }) {
   const t = useTranslations("RunOutcome");
   const label = useRunStatusLabel();
+  const detail = DETAILED.find((reason) => reason === stopReason);
+  const shown = visible && (status !== "running" || waiting !== undefined);
   // Out of the flex flow while empty, so it adds no gap.
   return (
-    <Box
-      role="status"
-      pos={visible && status !== "running" ? undefined : "absolute"}
-    >
-      {visible && status !== "running" && (
+    <Box role="status" pos={shown ? undefined : "absolute"}>
+      {shown && (
         <Group gap={6} wrap="nowrap">
           <Text size="xs" c="dimmed">
             {t("runStatus")}
             {": "}
           </Text>
           <Badge color={colors[status]} variant="light">
-            {label(status)}
+            {status === "running" && waiting
+              ? t(`waiting.${waiting}`)
+              : detail
+                ? t(`stop.${detail}`)
+                : label(status)}
           </Badge>
         </Group>
       )}

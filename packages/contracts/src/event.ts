@@ -15,6 +15,14 @@ import { Toolbox } from "./toolbox"
 const base = { runID: z.string(), seq: z.number().int().positive(), time: z.string() }
 
 /**
+ * Why a tool call never ran: the run was `cancelled` or otherwise `stopped` first, policy `denied` it, the ask was
+ * `rejected` (by a person, a timeout or because nobody could be asked), its arguments were `invalid`, or a guardrail
+ * `blocked` it.
+ */
+export const NotRun = z.enum(["cancelled", "stopped", "denied", "rejected", "invalid", "blocked"])
+export type NotRun = z.infer<typeof NotRun>
+
+/**
  * Everything a run reports, in order, and the stored record of it. Names are `<domain>.<fact>`.
  * Events record facts only; views are built by folding them.
  */
@@ -94,6 +102,11 @@ export const Info = z.discriminatedUnion("type", [
     approval: z.enum(["allowed", "denied", "rejected", "none"]).optional(),
     /** Trust label of the tool that produced the output. Absent on events stored before trust labels. */
     trust: Toolbox.Trust.optional(),
+    /**
+     * Set only when the call never ran, with why. Absent when it ran, when it may have run (interrupted by a process
+     * end), and on events stored before it was recorded. A value this client does not know reads as `stopped`.
+     */
+    notRun: NotRun.optional().catch("stopped"),
     /** Source passages a knowledge tool returned for this call. */
     citations: z.array(Knowledge.Citation).optional(),
   }),
@@ -190,6 +203,8 @@ export const Info = z.discriminatedUnion("type", [
     ...base,
     type: z.literal("run.finished"),
     status: Run.Status,
+    /** Absent on events stored before it was recorded. */
+    stopReason: Run.StopReason.optional().catch(undefined),
     answer: z.string(),
     /** The validated structured result, when the run produced one. */
     output: z.unknown().optional(),
@@ -222,6 +237,53 @@ export const Ephemeral = z.discriminatedUnion("type", [
 ])
 export type Ephemeral = z.infer<typeof Ephemeral>
 export type EphemeralInput = DistributiveOmit<Ephemeral, "runID">
+
+/** A person or an account connection the run is waiting for. */
+export interface Waiting {
+  kind: "approval" | "question" | "connection"
+  requestID: string
+  callID: string
+}
+
+/** Folds one stored event, in `seq` order, into what the run is waiting for. */
+export function applyWaiting(waiting: readonly Waiting[], event: Info): readonly Waiting[] {
+  const asked = (kind: Waiting["kind"], request: { id: string; callID: string }) => [
+    ...waiting,
+    { kind, requestID: request.id, callID: request.callID },
+  ]
+  const without = (matches: (item: Waiting) => boolean) =>
+    waiting.some(matches) ? waiting.filter((item) => !matches(item)) : waiting
+  switch (event.type) {
+    case "permission.asked":
+      return asked("approval", event.request)
+    case "input.requested":
+      return asked("question", event.request)
+    case "connection.required":
+      return asked("connection", event.request)
+    case "permission.replied":
+    case "input.replied":
+    case "connection.resolved":
+      return without((item) => item.requestID === event.requestID)
+    case "tool.finished":
+      return without((item) => item.callID === event.callID)
+    // A resumed run asks again: nothing the dead process asked can be answered. A finished run waits for nothing.
+    case "run.resumed":
+    case "run.finished":
+      return waiting.length ? [] : waiting
+    default:
+      return waiting
+  }
+}
+
+/** Where a run is in its lifecycle. */
+export type Phase = "accepted" | "running" | "waiting" | "terminal"
+
+/** The phase from the run's stored status and events, so a reload says what a live view said. */
+export function phase(status: Run.Info["status"], events: readonly Info[]): Phase {
+  if (status !== "running" || events.some((event) => event.type === "run.finished")) return "terminal"
+  if (events.reduce(applyWaiting, []).length) return "waiting"
+  return events.length ? "running" : "accepted"
+}
 
 /** What a run's event stream carries: stored events (with `seq`) and live-only ones. */
 export const Streamed = z.union([Info, Ephemeral])

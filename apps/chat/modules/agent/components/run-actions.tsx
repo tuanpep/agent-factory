@@ -47,6 +47,7 @@ export function RunActions({
         {/* A plain completed reply speaks for itself; a result or warning needs the run's status beside it. */}
         <RunStatus
           status={status}
+          stopReason={run.stopReason}
           visible={
             status !== "completed" ||
             run.output !== undefined ||

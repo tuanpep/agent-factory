@@ -182,7 +182,7 @@ type Launch = {
 }
 
 /** The final facts of a run, enough to reconnect a resumed child to its parent's `task` call. */
-type Ending = { status: Run.Status; answer: string; usage: TokenUsage.Info }
+type Ending = { status: Run.Status; stopReason?: Run.StopReason; answer: string; usage: TokenUsage.Info }
 
 /** Engine-wide guards run first, then the agent's own compiled guardrails. */
 function mergedGuards(engine: readonly Guard.Guard[] | undefined, agent: readonly Guard.Guard[] | undefined) {
@@ -219,6 +219,19 @@ export class ConflictError extends Error {
 /** The caller named an agent or session that does not exist. Apps report it as a bad request. */
 export class UnknownError extends Error {
   override name = "UnknownError"
+}
+
+/**
+ * A message for a session whose run is still going joins that run, which keeps the agent, inputs and files it was
+ * accepted with. So it can only be plain text.
+ */
+export class QueuedInputError extends ConflictError {
+  override name = "QueuedInputError"
+  constructor() {
+    super(
+      "The session's previous run is still running, so a new message can only be plain text: wait for it to finish to choose a version, pass inputs or attach files",
+    )
+  }
 }
 
 /** The run's input does not satisfy the agent it resolved to. Nothing was stored or called. */
@@ -299,6 +312,8 @@ export function create(options: Options) {
     const run = active.get(runID)
     if (run) run.finishing = true
     return queue(runID, async () => {
+      // Another close got here first and published the run's one `run.finished`.
+      if (!live(runID)) return
       const held = options.flushEphemeral?.(runID)
       if (held) {
         const events = Array.isArray(held) ? held : [held]
@@ -537,13 +552,14 @@ export function create(options: Options) {
     }
   }
 
-  function endingOf(outcome: Store.Outcome): Ending {
-    return { status: outcome.status, answer: outcome.answer, usage: outcome.usage }
+  function endingOf({ status, stopReason, answer, usage }: Store.Outcome): Ending {
+    return { status, ...(stopReason ? { stopReason } : {}), answer, usage }
   }
 
   function endingOfInfo(info: Run.Info): Ending {
     return {
       status: info.status as Run.Status,
+      ...(info.stopReason ? { stopReason: info.stopReason } : {}),
       answer: info.answer ?? "",
       usage: info.usage,
     }
@@ -637,8 +653,8 @@ export function create(options: Options) {
     const tools = toolsFor(agent)
     if (!mode?.handoff && previous?.status === "running") {
       const running = active.get(previous.id)
-      // A draft request cannot join a run that may be executing something else.
-      if (input.draft || !running || running.finishing || !running.done) throw stillRunning()
+      if (!running || running.finishing || !running.done) throw stillRunning()
+      if (!isPlainText(input)) throw new QueuedInputError()
       // A message for a running session waits for the loop to append it before the next step.
       running.queued.push(task)
       return { info: previous, done: running.done }
@@ -938,6 +954,7 @@ export function create(options: Options) {
       // The loop turns failures into an outcome. What is left is the store failing at the very start.
       .catch((cause: unknown): Store.Outcome => ({
         status: "failed",
+        stopReason: "error",
         answer: `The run failed: ${cause instanceof Error ? cause.message : String(cause)}`,
         ...(resume?.citations?.length ? { citations: resume.citations } : {}),
         steps: info.steps,
@@ -950,8 +967,9 @@ export function create(options: Options) {
         permission.release(info.id)
         connection.release(info.id)
         // Children finish before their parent's tool call returns, so their usage is complete here.
+        // An accepted cancel wins over whatever the loop decided, up to here: `close` commits the outcome.
         const total = {
-          ...outcome,
+          ...(controller.signal.aborted && outcome.status !== "aborted" ? cancelled(outcome) : outcome),
           usage: TokenUsage.add(outcome.usage, childUsage.get(info.id) ?? TokenUsage.empty()),
         }
         ;[depths, children, childUsage, rulesets, runSettings, handoffs].forEach((map) => map.delete(info.id))
@@ -1067,6 +1085,7 @@ export function create(options: Options) {
     const refuse = async (errors: Agent.RecoveryErrors): Promise<Taken> => {
       const outcome: Store.Outcome = {
         status: "failed",
+        stopReason: "error",
         answer: `The run cannot resume: ${errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; ")}`,
         ...(checkpoint?.citations?.length ? { citations: checkpoint.citations } : {}),
         steps: info.steps,
@@ -1114,6 +1133,7 @@ export function create(options: Options) {
     }
     const outcome: Store.Outcome = {
       status: "interrupted",
+      stopReason: "process_ended",
       answer:
         recovery.resume && draft
           ? "The run stopped because its process ended. Draft runs are not resumed."
@@ -1283,6 +1303,23 @@ export function create(options: Options) {
   }
 }
 export type Engine = ReturnType<typeof create>
+
+/** Whether a request carries nothing but a message, so it can be queued on a running run. */
+function isPlainText(input: StartInput) {
+  return (
+    input.version === undefined &&
+    input.label === undefined &&
+    input.draft !== true &&
+    input.inputs === undefined &&
+    !input.attachments?.length &&
+    !input.files?.length
+  )
+}
+
+/** The same work recorded as cancelled: no result, warnings or presentation is claimed for it. */
+function cancelled({ output: _, warnings: __, presentation: ___, ...outcome }: Store.Outcome): Store.Outcome {
+  return { ...outcome, status: "aborted", stopReason: "cancelled", answer: "The run was cancelled." }
+}
 
 function toolPins(agent: Agent.Info) {
   return [...agent.tools, ...(agent.deferred ?? [])].flatMap((tool) => (tool.pin ? [tool.pin] : []))

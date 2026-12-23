@@ -40,7 +40,11 @@ export function RunOutcome({
   ).length;
   return (
     <Stack gap="sm">
-      <RunStatus status={facts.status} />
+      <RunStatus
+        status={facts.status}
+        stopReason={facts.stopReason}
+        waiting={facts.waiting[0]?.kind}
+      />
       {reconnecting && (
         <Text size="sm" c="dimmed" role="status">
           {t("reconnecting")}

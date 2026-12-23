@@ -70,6 +70,8 @@ const STEPS = [
   // A session pins its resolved agent version and policy versions at its first run.
   `ALTER TABLE session ADD COLUMN agent_version INTEGER CHECK (agent_version IS NULL OR agent_version >= 1);
    ALTER TABLE session ADD COLUMN policy_pins JSON;`,
+  // Marks a run another process took over, whose first process may still try to add events to it.
+  `ALTER TABLE run ADD COLUMN adopted BOOLEAN NOT NULL DEFAULT FALSE;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "run", steps: STEPS }
@@ -105,7 +107,7 @@ export function connect(sql: SQL): Store.Store {
         await insertRun(tx, input, info)
         return info
       }),
-    append: (runID, input) => insertEvent(sql, runID, input),
+    append: (runID, input) => insertEvent(sql, runID, input, true),
     finish: (runID, owner, outcome) =>
       sql.begin(async (tx) => {
         const rows: { owner: string; status: string; info: string }[] =
@@ -200,7 +202,7 @@ export function connect(sql: SQL): Store.Store {
     },
     async adopt(runID, from, to) {
       const rows: unknown[] =
-        await sql`UPDATE run SET owner = ${to} WHERE id = ${runID} AND owner = ${from} RETURNING id`
+        await sql`UPDATE run SET owner = ${to}, adopted = TRUE WHERE id = ${runID} AND owner = ${from} RETURNING id`
       return rows.length === 1
     },
     async createSession(input) {
@@ -315,15 +317,17 @@ async function insertRun(sql: SQL, input: Store.CreateInput, info: Run.Info) {
 }
 
 /** Takes the next `seq` and stores the event in one statement; the run's row lock makes other writers wait. */
-async function insertEvent(sql: SQL, runID: string, input: Event.Input): Promise<Event.Info> {
+/** `guarded` refuses an adopted run that has finished. The row lock makes a racing `finish` commit first and be seen. */
+async function insertEvent(sql: SQL, runID: string, input: Event.Input, guarded = false): Promise<Event.Info> {
   const time = new Date().toISOString()
   const rows: { seq: number }[] = await sql`WITH next AS (
-      UPDATE run SET last_seq = last_seq + 1 WHERE id = ${runID} RETURNING last_seq
+      UPDATE run SET last_seq = last_seq + 1
+      WHERE id = ${runID} AND NOT (${guarded}::boolean AND adopted AND status <> 'running') RETURNING last_seq
     )
     INSERT INTO run_event (run_id, seq, type, time, data)
     SELECT ${runID}::text, next.last_seq, ${input.type}::text, ${time}::text, ${json(input)}::text::json FROM next
     RETURNING run_event.seq::int AS seq`
-  if (!rows[0]) throw new Error(`Unknown run ${runID}`)
+  if (!rows[0]) throw new Error(`Unknown run ${runID}, or it was taken over and has finished`)
   return { ...input, runID, seq: rows[0].seq, time } as Event.Info
 }
 

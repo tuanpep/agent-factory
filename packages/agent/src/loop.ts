@@ -106,7 +106,22 @@ export interface Options {
 }
 
 /** What a `handoff` call replaces its run with: the child run's final status and answer. */
-export type Handoff = { status: Run.Status; answer: string }
+export type Handoff = { status: Run.Status; stopReason?: Run.StopReason; answer: string }
+
+/** The reason each status stands for. A budget stop has three limits, so the loop names which one. */
+export function stopReasonOf(status: Exclude<Run.Status, "budget_exceeded">): Run.StopReason {
+  return STOP_REASONS[status]
+}
+
+const STOP_REASONS = {
+  completed: "completed",
+  max_steps: "steps",
+  looped: "loop",
+  blocked: "guard",
+  aborted: "cancelled",
+  failed: "error",
+  interrupted: "process_ended",
+} as const satisfies Record<string, Run.StopReason>
 
 /** An `unsafe` call whose execution began before its result reached a checkpoint. */
 export interface StartedCall {
@@ -270,6 +285,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
   const memory: Memory = { repeats: 0 }
   const end = (
     status: Run.Status,
+    stopReason: Run.StopReason | undefined,
     answer: string,
     extra?: { presentation?: Presentation.Info; output?: unknown; warnings?: string[] },
   ): Store.Outcome => {
@@ -292,6 +308,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     void outputFiles
     return {
       status,
+      ...(stopReason ? { stopReason } : {}),
       answer,
       ...record,
       ...(extra?.presentation && { presentation: extra.presentation }),
@@ -299,53 +316,57 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       ...(extra?.warnings?.length ? { warnings: extra.warnings } : {}),
     }
   }
+  const stop = (status: Exclude<Run.Status, "budget_exceeded">, answer: string, extra?: Parameters<typeof end>[3]) =>
+    end(status, stopReasonOf(status), answer, extra)
+  const cancel = () => stop("aborted", "The run was cancelled.")
   if (!options.resume) {
     await options.publish({ type: "run.started", task, agent: options.agent, model: options.model.id })
     if (input) await announce(options, input)
-    if (input && stopped(input.action)) return end("blocked", blockedMessage(input))
+    if (input && stopped(input.action)) return stop("blocked", blockedMessage(input))
   }
-  if (resumed?.blocked !== undefined) return end("blocked", resumed.blocked)
-  if (resumed?.handoff !== undefined) return end(resumed.handoff.status, resumed.handoff.answer)
+  if (resumed?.blocked !== undefined) return stop("blocked", resumed.blocked)
+  if (resumed?.handoff !== undefined)
+    return end(resumed.handoff.status, resumed.handoff.stopReason, resumed.handoff.answer)
   if (resumed?.state.result !== undefined) {
     const finished = await checkCompletion(options, state, undefined)
-    if (finished.kind === "done") return end("completed", lastText(state.messages), finished)
+    if (finished.kind === "done") return stop("completed", lastText(state.messages), finished)
   }
 
   while (state.steps < options.maxSteps) {
-    if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
+    if (options.signal?.aborted) return cancel()
     // Also covers the start of the run (step 0): no model call starts once a quota is already over.
     const quota = await overQuota(options, state)
-    if (quota) return end("budget_exceeded", quota.message)
+    if (quota) return end("budget_exceeded", quota.limit, quota.message)
     const queued = await appendQueued(options, state)
-    if (queued.blocked !== undefined) return end("blocked", queued.blocked)
+    if (queued.blocked !== undefined) return stop("blocked", queued.blocked)
     state.steps++
     const outcome = await step(options, state, memory)
     if (outcome.kind !== "failed") await options.checkpoint?.(snapshot(state))
-    if (options.signal?.aborted) return end("aborted", "The run was cancelled.")
+    if (options.signal?.aborted) return cancel()
     if (outcome.kind === "done") {
       // A message that arrived while the model was finishing still gets a next step.
       const followUp = await appendQueued(options, state)
-      if (followUp.blocked !== undefined) return end("blocked", followUp.blocked)
+      if (followUp.blocked !== undefined) return stop("blocked", followUp.blocked)
       if (followUp.appended) continue
       const finished = await checkCompletion(options, state, outcome.presentation)
       if (finished.kind === "continue") continue
-      return end("completed", lastText(state.messages), finished)
+      return stop("completed", lastText(state.messages), finished)
     }
-    if (outcome.kind === "handoff") return end(outcome.status, outcome.answer)
-    if (outcome.kind === "budget") return end("budget_exceeded", outcome.message)
+    if (outcome.kind === "handoff") return end(outcome.status, outcome.stopReason, outcome.answer)
+    if (outcome.kind === "budget") return end("budget_exceeded", outcome.limit, outcome.message)
     if (outcome.kind === "continue") continue
-    if (outcome.kind === "blocked") return end("blocked", outcome.answer)
+    if (outcome.kind === "blocked") return stop("blocked", outcome.answer)
     if (outcome.kind === "looped") {
-      return end(
+      return stop(
         "looped",
         `Stopped after the model repeated the same tool calls ${memory.repeats} times in a row. Try rephrasing the task or give more detail.`,
       )
     }
     // The store may be what failed. The outcome still reaches the caller, which records it once the store is back.
     await Promise.resolve(options.publish({ type: "run.failed", message: outcome.message })).catch(() => undefined)
-    return end("failed", `The run failed: ${outcome.message}`)
+    return stop("failed", `The run failed: ${outcome.message}`)
   }
-  return end(
+  return stop(
     "max_steps",
     `Stopped after ${options.maxSteps} steps without a final answer. Try a narrower task or raise maxSteps.`,
   )
@@ -609,6 +630,15 @@ async function retryUnsafe(
     },
     options.signal,
   )
+  // Cancelled while asking. The first attempt may have happened, so this is not reported as never run.
+  if (options.signal?.aborted) {
+    await finish(
+      options,
+      state,
+      refused(Tool.failure(INTERRUPTED), { pin: parsed.tool.pin, resources: parsed.resources, approval: "none" }),
+    )
+    return { retried: true }
+  }
   const approval: Approval = decision.allowed ? "allowed" : decision.reason === "denied" ? "denied" : "rejected"
   const audit: Audit = { pin: parsed.tool.pin, resources: parsed.resources, approval }
   if (!decision.allowed && decision.reason === "denied") {
@@ -784,6 +814,8 @@ function snapshot(state: State): Checkpoint {
 }
 
 type State = Checkpoint & { tainted: boolean }
+/** A token, cost or quota limit that was passed. */
+type Exceeded = { kind: "budget"; limit: "tokens" | "cost" | "quota"; message: string }
 /** What the loop remembers between steps that is not part of the recorded outcome. */
 type Memory = {
   measured?: { tokens: number; messageCount: number }
@@ -793,7 +825,7 @@ type Memory = {
 type StepOutcome =
   | { kind: "done"; presentation?: Presentation.Info }
   | ({ kind: "handoff" } & Handoff)
-  | { kind: "budget"; message: string }
+  | Exceeded
   | { kind: "blocked"; answer: string }
   | { kind: "continue" }
   | { kind: "looped" }
@@ -847,7 +879,7 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
 }
 
 /** Ends the run when a limit in `options.budget` is passed. */
-async function overBudget(options: Options, state: State): Promise<StepOutcome | undefined> {
+async function overBudget(options: Options, state: State): Promise<Exceeded | undefined> {
   const budget = options.budget
   if (!budget) return undefined
   const usage = TokenUsage.add(state.usage, options.delegatedUsage?.() ?? TokenUsage.empty())
@@ -862,6 +894,7 @@ async function overBudget(options: Options, state: State): Promise<StepOutcome |
     })
     return {
       kind: "budget",
+      limit: "tokens",
       message: `Stopped: the run used ${tokens} tokens, over its budget of ${budget.maxTokens}.`,
     }
   }
@@ -876,6 +909,7 @@ async function overBudget(options: Options, state: State): Promise<StepOutcome |
     })
     return {
       kind: "budget",
+      limit: "cost",
       message: `Stopped: the run cost $${cost.toFixed(4)}, over its budget of $${budget.maxCost}.`,
     }
   }
@@ -883,7 +917,7 @@ async function overBudget(options: Options, state: State): Promise<StepOutcome |
 }
 
 /** Ends the run when the user's or the agent's daily/monthly cost quota is passed. */
-async function overQuota(options: Options, state: State): Promise<{ kind: "budget"; message: string } | undefined> {
+async function overQuota(options: Options, state: State): Promise<Exceeded | undefined> {
   if (!options.quotas) return undefined
   const now = options.now?.() ?? new Date()
   for (const scope of ["user", "agent"] as const) {
@@ -906,6 +940,7 @@ async function overQuota(options: Options, state: State): Promise<{ kind: "budge
         })
         return {
           kind: "budget",
+          limit: "quota",
           message: `Stopped: the ${scope} has spent $${used.toFixed(4)} this ${window}, over its quota of $${max}.`,
         }
       }
@@ -1246,6 +1281,8 @@ type Running = {
   guardOutput?: boolean
   /** Set when a trip ended the run; the call is still answered so history stays matched. */
   blocked?: string
+  /** Why the call never ran, when it did not. */
+  notRun?: Event.NotRun
   audit: Audit
   outputFile?: Tool.Prepared["outputFile"]
   /** Set for a built-in `submit_result` call, applied to run state when the call finishes. */
@@ -1277,6 +1314,7 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
     arguments: call.arguments,
   })
   const refused = (
+    notRun: Event.NotRun,
     outcome: Tool.Outcome,
     audit: Audit = { resources: [], approval: "none" },
     blocked?: string,
@@ -1284,13 +1322,14 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
     call,
     run: () => Promise.resolve(outcome),
     parallel: false,
+    notRun,
     audit,
     ...(blocked === undefined ? {} : { blocked }),
   })
   const guardInput = async (raw: string): Promise<string | Approved> => {
     const input = await checkToolInput(options, call, raw)
     return "error" in input
-      ? refused(Tool.failure(input.error), lookedUpAudit(options, call, false), input.blocked)
+      ? refused("blocked", Tool.failure(input.error), lookedUpAudit(options, call, false), input.blocked)
       : input.arguments
   }
   if (call.name === ASK_USER) {
@@ -1316,18 +1355,19 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
   }
   const context = prepareContext(options, state, call)
   const prepared = options.tools.prepare(call.name, call.arguments, context)
-  if ("error" in prepared) return refused(Tool.failure(prepared.error), lookedUpAudit(options, call, false))
+  if ("error" in prepared) return refused("invalid", Tool.failure(prepared.error), lookedUpAudit(options, call, false))
   const guarded = await guardInput(call.arguments)
   if (typeof guarded !== "string") return guarded
   const guardedPrepared = guarded === call.arguments ? prepared : options.tools.prepare(call.name, guarded, context)
   if ("error" in guardedPrepared)
     return refused(
+      "invalid",
       Tool.failure(`Invalid arguments after guardrail redaction: ${guardedPrepared.error}`),
       lookedUpAudit(options, call, false),
     )
   const effective = await guardPrepared(options, call, guardedPrepared, guarded)
   if ("error" in effective)
-    return refused(Tool.failure(effective.error), lookedUpAudit(options, call, false), effective.blocked)
+    return refused("blocked", Tool.failure(effective.error), lookedUpAudit(options, call, false), effective.blocked)
   const { prepared: parsed, arguments: permissionArguments } = effective
   const audit = { pin: parsed.tool.pin, resources: parsed.resources, approval: "none" as Approval }
   const decision = await options.permission.ask(
@@ -1342,8 +1382,12 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
     },
     options.signal,
   )
+  // Cancelling answers a pending ask with a rejection nobody gave.
+  if (!decision.allowed && decision.reason === "rejected" && options.signal?.aborted)
+    return refused("cancelled", { output: CANCELLED, isError: false }, audit)
   if (!decision.allowed && decision.reason === "denied") {
     return refused(
+      "denied",
       Tool.failure(
         `The permission policy does not allow ${parsed.tool.name} on ${parsed.resources.join(", ") || "this input"}.`,
       ),
@@ -1352,6 +1396,7 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
   }
   if (!decision.allowed) {
     return refused(
+      "rejected",
       {
         output: decision.message ? `The user rejected this action: ${decision.message}` : REJECTED,
         isError: false,
@@ -1362,6 +1407,7 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
   let edited = await withEdit(options, call, parsed, decision, context)
   if ("error" in edited)
     return refused(
+      edited.blocked ? "blocked" : "invalid",
       Tool.failure(`Edited arguments are invalid: ${edited.error}`),
       { ...audit, approval: "allowed" },
       edited.blocked,
@@ -1374,6 +1420,7 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
       if (stopped(write.action)) {
         const trip = write.action === "trip" ? blockedMessage(write) : undefined
         return refused(
+          "blocked",
           Tool.failure(blockedMessage(write)),
           { ...audit, resources: edited.resources, approval: "allowed" },
           trip,
@@ -1382,11 +1429,15 @@ async function begin(options: Options, state: State, call: Model.ToolCall): Prom
       if (write.action === "redact") {
         const rewritten = options.tools.prepare(edited.tool.name, JSON.stringify({ ...input, text: write.content }))
         if ("error" in rewritten)
-          return refused(Tool.failure(`Invalid memory input after guardrail redaction: ${rewritten.error}`), {
-            ...audit,
-            resources: edited.resources,
-            approval: "allowed",
-          })
+          return refused(
+            "invalid",
+            Tool.failure(`Invalid memory input after guardrail redaction: ${rewritten.error}`),
+            {
+              ...audit,
+              resources: edited.resources,
+              approval: "allowed",
+            },
+          )
         edited = rewritten
       }
     }
@@ -1526,6 +1577,7 @@ function resumedStopped(options: Options, call: Model.ToolCall, blocked: string)
     started: performance.now(),
     outcome: Promise.resolve(Tool.failure(blocked)),
     parallel: false,
+    // The call was in flight when the process died, so it may have run: no `notRun` here.
     audit: lookedUpAudit(options, call, true),
   }
 }
@@ -1547,6 +1599,7 @@ function cancelledResult(call: Model.ToolCall, audit: Audit): Running {
     started: performance.now(),
     outcome: Promise.resolve({ output: CANCELLED, isError: false }),
     parallel: false,
+    notRun: "cancelled",
     audit,
   }
 }
@@ -1565,6 +1618,7 @@ async function stoppedRunning(options: Options, step: number, call: Model.ToolCa
     started: performance.now(),
     outcome: Promise.resolve(Tool.failure(blocked)),
     parallel: false,
+    notRun: "stopped",
     audit: lookedUpAudit(options, call, true),
   }
 }
@@ -1615,6 +1669,7 @@ async function finish(options: Options, state: State, running: Running): Promise
     isError: outcome.isError,
     durationMs: Math.round(performance.now() - running.started),
     trust,
+    ...(running.notRun ? { notRun: running.notRun } : {}),
     ...(running.audit.pin ? { pin: running.audit.pin } : {}),
     resources: running.audit.resources,
     approval: running.audit.approval,
