@@ -1859,7 +1859,7 @@ event is stored once under its binding, workspace and event ID; the answer is `a
 
 - A sender is heard only while an admin's mapping names an enabled user. Anyone else gets nothing: no run, no reply.
 - A thread belongs to the first mapped user who wrote in it and to one Chat session of theirs; other users are ignored
-  there. Messages start ordinary runs with that user's rights, pinned like any session. A message that arrives while the
+  there. Messages start ordinary runs with that user's rights and the `chat` origin, pinned like any session. A message that arrives while the
   thread's run is still going or waiting is held and started afterwards.
 
 **Outbound.** Messages are `{ key, workspaceID, threadID, text, link, actions? }`, posted to `outboundURL` with the same

@@ -23,9 +23,7 @@ export function channelHandlers(channels: Channels.Service) {
       const created = await channels.create(input.data, Middleware.actorOf(c))
       return "errors" in created ? Http.invalid(created.errors) : Http.json(created.binding, 201)
     })
-    .post(Api.routes.channel.disable.path, (c) =>
-      setDisabled(c.req.param("channelID"), true, Middleware.actorOf(c)),
-    )
+    .post(Api.routes.channel.disable.path, (c) => setDisabled(c.req.param("channelID"), true, Middleware.actorOf(c)))
     .post(Api.routes.channel.enable.path, (c) => setDisabled(c.req.param("channelID"), false, Middleware.actorOf(c)))
     .get(Api.routes.channel.senders.path, async (c) => {
       const senders = await channels.senders(c.req.param("channelID"))

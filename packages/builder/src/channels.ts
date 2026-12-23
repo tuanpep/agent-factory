@@ -437,12 +437,7 @@ export function create(options: Options) {
       Access.requireAdmin(actor)
       const record = await store.setDisabled(bindingID, disabled ? time() : null)
       if (record)
-        await audit(
-          disabled ? "config.channel.disabled" : "config.channel.enabled",
-          actor,
-          bindingID,
-          record.binding,
-        )
+        await audit(disabled ? "config.channel.disabled" : "config.channel.enabled", actor, bindingID, record.binding)
       return record?.binding
     },
 

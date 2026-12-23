@@ -17,9 +17,7 @@ export const TIMESTAMP_HEADER = "X-Xone-Channel-Timestamp"
 export const SIGNATURE_HEADER = "X-Xone-Channel-Signature"
 
 /** An identifier the channel chose: a workspace, event, thread or sender. */
-export const ExternalID = z
-  .string()
-  .regex(/^[A-Za-z0-9._:~-]{1,200}$/, "Use 1 to 200 letters, digits or . _ : ~ -")
+export const ExternalID = z.string().regex(/^[A-Za-z0-9._:~-]{1,200}$/, "Use 1 to 200 letters, digits or . _ : ~ -")
 
 /** Shared keys for HMAC. Write-only: no response, record or export carries one. */
 const SigningSecret = z.string().min(32).max(200)

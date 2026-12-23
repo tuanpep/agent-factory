@@ -577,10 +577,7 @@ export function create(options: Options = {}) {
       create: async (input: Channel.BindingInput) =>
         read(await send(Api.routes.channel.create, { body: input }), Api.routes.channel.create.response),
       disable: async (channelID: string) =>
-        read(
-          await send(Api.routes.channel.disable, { params: { channelID } }),
-          Api.routes.channel.disable.response,
-        ),
+        read(await send(Api.routes.channel.disable, { params: { channelID } }), Api.routes.channel.disable.response),
       enable: async (channelID: string) =>
         read(await send(Api.routes.channel.enable, { params: { channelID } }), Api.routes.channel.enable.response),
       senders: async (channelID: string) =>

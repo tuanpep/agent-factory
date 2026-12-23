@@ -102,8 +102,7 @@ export function connect(sql: SQL): Store {
         ${json(record)}::text::json, ${record.binding.disabledAt}::timestamptz)`
     },
     async binding(id) {
-      const rows: BindingRow[] =
-        await sql`SELECT data::text AS data, disabled_at FROM channel_binding WHERE id = ${id}`
+      const rows: BindingRow[] = await sql`SELECT data::text AS data, disabled_at FROM channel_binding WHERE id = ${id}`
       return rows[0] && readBinding(rows[0])
     },
     async listBindings() {

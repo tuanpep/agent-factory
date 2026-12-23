@@ -275,7 +275,18 @@ export async function compose(
  * runs, so a page whose DNS name was rebound to this machine cannot drive the API.
  */
 export function create(
-  { builder: app, artifacts, identity, resolveSecret, secretBox, audit, rateLimit, mailer, publicUrl, channels }: Application,
+  {
+    builder: app,
+    artifacts,
+    identity,
+    resolveSecret,
+    secretBox,
+    audit,
+    rateLimit,
+    mailer,
+    publicUrl,
+    channels,
+  }: Application,
   options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
