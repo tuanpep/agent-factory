@@ -115,6 +115,7 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 | `guardrail.ts`         | `Guardrail.compile`: deterministic pattern, PII (Luhn cards, IBAN, national IDs), secret-format/known-value, JSON Schema, classifier (Model port, Studio provider, rubric) and HTTP-endpoint guardrails compiled to `Guard.Guard`; failures follow `onError`; streamed hold-back redaction and default memory-write guards. |
 | `loop.ts`              | `Loop.execute`: the step loop. Returns a `Store.Outcome`. `tool.finished` carries audit pin/resources/approval, including parse failures and cancellations via registry lookup.                                                                                                                                             |
 | `engine.ts`            | `Engine.create`: `start` (returns at once), `run` (start and wait), `subscribe(runID, after, fn)`, `subscribeAll`, `cancel`, `isActive`, `recover`.                                                                                                                                                                         |
+| `completion.ts`        | `Completion`: compiled completion rules, the required-evidence check, the judge port, feedback and warning texts.                                                                                                                                                                                                           |
 | `compaction.ts`        | Summarizes older steps once the estimated prompt passes `triggerTokens` (measured usage plus chars/4). One rolling summary.                                                                                                                                                                                                 |
 | `context-select.ts`    | `ContextSelect.select`: what of a conversation fits one request, with a reason and size per candidate.                                                                                                                                                                                                                      |
 | `prompts.ts`           | Default system prompt, the title prompt and the compaction prompt.                                                                                                                                                                                                                                                          |
@@ -159,6 +160,10 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   when it was sent, by continuing it when it has stored waits, else `INTERRUPTED`. A result that reaches the run this
   way (a child's answer, a service's reconciled answer, a stored tool error) passes `tool.output` guards and projectors
   like any other; only the loop's own fixed messages do not. A process that finds it no longer holds a run throws `Loop.Superseded` and records nothing more.
+- Completion rules (`completion.ts`, `Loop.Options.completion`): after a candidate answer is valid, required evidence
+  then the judge. One feedback turn, during which `admit` refuses every call that is not `read`, child runs included.
+  Text is held until decided, a judge call is checkpointed as sent before it is made, and verdict and granted turn are
+  each stored in one checkpoint. Only checkpoints of runs with rules carry format 2.
 - Sessions: `createSession`, then `start({ task, sessionID })` continues from the previous run's messages. One run
   per session at a time. The first task sets the title to its first 80 characters; with `titles: true` (the host turns it
   on for the real model only) one extra model call then replaces it, through `renameSession`, a compare-and-swap on the

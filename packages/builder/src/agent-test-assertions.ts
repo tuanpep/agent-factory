@@ -7,6 +7,7 @@ import type { Event } from "@xone/contracts/event"
 import type { Run } from "@xone/contracts/run"
 
 import { AgentTestIsolation } from "./agent-test-isolation"
+import { Scoring } from "./scoring"
 
 const MAX_DETAIL = 500
 
@@ -126,7 +127,10 @@ function check(assertion: Exclude<AgentTest.Assertion, { type: "judge" }>, evide
         asked,
       )
     case "finished_ok":
-      return verdict(outcome.status === "completed", `Run finished as '${outcome.status}'`, "completed", outcome.status)
+      {
+        const ended = Scoring.flagged(outcome) ? outcome.stopReason! : outcome.status
+        return verdict(ended === "completed", `Run finished as '${ended}'`, "completed", ended)
+      }
     case "output_field": {
       const found = field(outcome.output, assertion.path)
       const passed = found.present && (assertion.equals === undefined || equal(found.value, assertion.equals))

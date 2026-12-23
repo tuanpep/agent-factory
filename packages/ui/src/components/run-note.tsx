@@ -6,6 +6,7 @@ import {
   IconArrowsMinimize,
   IconBrain,
   IconBulb,
+  IconChecklist,
   IconCoin,
   IconPlayerPlay,
   IconRefresh,
@@ -29,6 +30,25 @@ export type RunNoteValue =
       guardrailID: string;
       action: string;
       reason: string;
+    }
+  | {
+      kind: "completion";
+      attempt: number;
+      outcome: "met" | "unmet" | "unavailable";
+      next: "publish" | "correct";
+      missing?: string[];
+      score?: number;
+      threshold?: number;
+      reason?: string;
+      unavailable?:
+        | "unconfigured"
+        | "unpriced"
+        | "cost_ceiling"
+        | "budget"
+        | "timeout"
+        | "judge_error"
+        | "unreadable_verdict"
+        | "interrupted";
     }
   | {
       kind: "transform";
@@ -58,6 +78,7 @@ const noteIcon: Record<RunNoteValue["kind"], typeof IconBulb> = {
   loop: IconRepeat,
   guard: IconShieldExclamation,
   transform: IconTransform,
+  completion: IconChecklist,
   memory: IconBrain,
   budget: IconCoin,
 };
@@ -119,6 +140,32 @@ export function RunNote({ item }: { item: RunNoteValue }) {
           stage: item.stage,
           reason: item.reason,
         });
+      case "completion": {
+        const detail =
+          item.outcome === "unavailable"
+            ? item.unavailable
+              ? t(`completion.why.${item.unavailable}`)
+              : ""
+            : [
+                ...(item.missing ?? []),
+                ...(item.outcome === "unmet" && item.score !== undefined
+                  ? [
+                      t("completion.score", {
+                        score: item.score,
+                        threshold: item.threshold ?? 0,
+                      }),
+                    ]
+                  : []),
+                ...(item.reason ? [item.reason] : []),
+              ].join("; ");
+        const line = t(`completion.${item.outcome}`, {
+          attempt: item.attempt,
+          detail,
+        });
+        return item.next === "correct"
+          ? `${line}. ${t("completion.correcting")}`
+          : line;
+      }
       case "transform":
         return t(`transform.${item.outcome}`, {
           name: item.transformID,

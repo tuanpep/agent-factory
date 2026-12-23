@@ -9,6 +9,7 @@ import { Access } from "./access"
 import type { Artifacts } from "./artifacts"
 import type { Admission, RunCaller, RunRequest } from "./builder"
 import { Hash } from "./hash"
+import { Scoring } from "./scoring"
 import { TriggerStore } from "./trigger-store"
 
 /** A request ID that was already used for something else, or work that may not be repeated. */
@@ -211,7 +212,11 @@ export function create(options: {
         ...(binding.operations.includes("outcome")
           ? {
               outcome: {
-                ...(run.status === "completed" && run.output !== undefined && schema !== undefined
+                // A result its completion rules did not accept is not handed on as one.
+                ...(run.status === "completed" &&
+                !Scoring.flagged(run) &&
+                run.output !== undefined &&
+                schema !== undefined
                   ? { output: { value: run.output, schemaDigest: Hash.sha256(schema) } }
                   : {}),
                 writes: writes.map((write) => ({

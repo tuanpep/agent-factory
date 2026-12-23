@@ -82,7 +82,9 @@
       "cancelled": "Stopped: cancelled",
       "process_ended": "Interrupted: the process ended",
       "refusal": "The model refused to answer",
-      "context": "Stopped: the required content does not fit the model's context"
+      "context": "Stopped: the required content does not fit the model's context",
+      "criteria_unmet": "Finished: completion criteria not met",
+      "criteria_unverified": "Finished: completion criteria not checked"
     },
     "waiting": {
       "approval": "Waiting for approval",
@@ -145,6 +147,23 @@
         "applied": "Transform {name} applied at {stage}",
         "skipped": "Optional transform {name} skipped at {stage}",
         "stopped": "Transform {name} blocked the value at {stage}"
+      },
+      "completion": {
+        "why": {
+          "unconfigured": "the judge's model cannot be used",
+          "unpriced": "the judge's model has no price",
+          "cost_ceiling": "the judge could exceed its cost ceiling",
+          "budget": "no budget left",
+          "timeout": "the judge timed out",
+          "judge_error": "the judge call failed",
+          "unreadable_verdict": "the verdict was unreadable",
+          "interrupted": "the process stopped while judging"
+        },
+        "met": "Completion check {attempt} passed",
+        "unmet": "Completion check {attempt} failed: {detail}",
+        "unavailable": "Completion check {attempt} could not be made: {detail}",
+        "correcting": "One correction turn given, with writes disabled",
+        "score": "score {score} below {threshold}"
       },
       "memorySaved": "Remembered: {text}",
       "memoryUpdated": "Updated memory: {text}",

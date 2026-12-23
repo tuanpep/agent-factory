@@ -82,7 +82,9 @@
       "cancelled": "Đã dừng: đã hủy",
       "process_ended": "Bị gián đoạn: tiến trình đã kết thúc",
       "refusal": "Mô hình từ chối trả lời",
-      "context": "Đã dừng: nội dung bắt buộc không vừa ngữ cảnh của mô hình"
+      "context": "Đã dừng: nội dung bắt buộc không vừa ngữ cảnh của mô hình",
+      "criteria_unmet": "Đã xong: chưa đạt tiêu chí hoàn thành",
+      "criteria_unverified": "Đã xong: chưa kiểm tra được tiêu chí hoàn thành"
     },
     "waiting": {
       "approval": "Đang chờ phê duyệt",
@@ -145,6 +147,23 @@
         "applied": "Đã áp dụng phép biến đổi {name} ở bước {stage}",
         "skipped": "Bỏ qua phép biến đổi tùy chọn {name} ở bước {stage}",
         "stopped": "Phép biến đổi {name} đã chặn giá trị ở bước {stage}"
+      },
+      "completion": {
+        "why": {
+          "unconfigured": "không dùng được mô hình chấm",
+          "unpriced": "mô hình chấm chưa có giá",
+          "cost_ceiling": "lượt chấm có thể vượt trần chi phí",
+          "budget": "hết ngân sách",
+          "timeout": "mô hình chấm quá thời gian",
+          "judge_error": "gọi mô hình chấm thất bại",
+          "unreadable_verdict": "không đọc được kết quả chấm",
+          "interrupted": "tiến trình dừng khi đang chấm"
+        },
+        "met": "Lần kiểm tra hoàn thành {attempt}: đạt",
+        "unmet": "Lần kiểm tra hoàn thành {attempt}: không đạt ({detail})",
+        "unavailable": "Không thực hiện được lần kiểm tra hoàn thành {attempt}: {detail}",
+        "correcting": "Đã cho một lượt sửa, không được ghi",
+        "score": "điểm {score} dưới ngưỡng {threshold}"
       },
       "memorySaved": "Đã ghi nhớ: {text}",
       "memoryUpdated": "Đã cập nhật bộ nhớ: {text}",

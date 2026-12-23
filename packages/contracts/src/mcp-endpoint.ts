@@ -109,6 +109,9 @@ export const RunResult = z.object({
   runID: z.string(),
   agent: z.string(),
   status: Run.Info.shape.status,
+  stopReason: Run.StopReason.optional(),
+  /** Such as why the answer did not meet the agent's completion rules. */
+  warnings: z.array(z.string()).optional(),
   answer: z.string(),
   presentation: Presentation.Info.optional(),
   /** The Xone session when the MCP session is mapped to one. */
