@@ -15,6 +15,7 @@ import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
 import { Compaction } from "./compaction"
+import { Completion as Rules } from "./completion"
 import { ContextSelect } from "./context-select"
 import type { Connection } from "./connection"
 import { Guard } from "./guard"
@@ -135,6 +136,10 @@ export interface Options {
   takeQueued?: () => string[]
   /** Declared output contract: structured result schema and/or expected workspace files. */
   output?: Agent.Info["output"]
+  /** Rules the answer must meet before it is published. Unset, it is published once it is valid. */
+  completion?: Rules.Rules
+  /** True while every write must be refused: a run that delegated this one is correcting its answer. */
+  writesOff?: () => boolean
   /** Files currently in the run's session workspace, for declared output file checks. */
   workspaceFiles?: () => Promise<readonly { filename: string; mediaType?: string }[]>
   /** Overrides a prepared tool's effect when the effect depends on the parsed input (such as `task`). */
@@ -191,10 +196,10 @@ export interface StartedCall {
 
 /** Everything needed to continue a run after its process died. */
 /**
- * The version of the stored checkpoint. Raise it when an older process could not continue one correctly: it then
- * leaves the run for a newer one.
+ * The newest checkpoint version this process continues. Raise it when an older process could not continue one
+ * correctly: it then leaves the run for a newer one.
  */
-export const CHECKPOINT_FORMAT = 1
+export const CHECKPOINT_FORMAT = 2
 
 export interface Checkpoint {
   /** `CHECKPOINT_FORMAT` of the process that stored it. Absent on ones stored before it was recorded. */
@@ -234,6 +239,8 @@ export interface Checkpoint {
   outputFilesNudged?: boolean
   /** Successful templated writes, so declared outputs still match the originally requested names. */
   outputFiles?: NonNullable<Tool.Prepared["outputFile"]>[]
+  /** What the agent's completion rules have done. A process that does not know it would skip them. */
+  completion?: Rules.Progress
 }
 
 type Submission = { findings: Guard.Finding[]; records?: Transform.Entry[] } & (
@@ -262,6 +269,8 @@ type Screened = Guard.Outcome & {
 
 /** A run fails after this many invalid structured results. */
 const MAX_INVALID = 2
+const CORRECTING =
+  "Not run: writes are disabled while the answer is being corrected. Do not repeat actions that were already carried out."
 const BROKEN = "The structured result could not be recorded: redacting it broke the output schema."
 const NOT_SUBMITTED = `[Withheld: a structured result is only accepted through '${Output.SUBMIT_RESULT}'.]`
 type DeclaredFile = NonNullable<NonNullable<Agent.Info["output"]>["files"]>[number]
@@ -483,6 +492,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
           (options.attachmentIDs?.length ?? 0) > 0 ||
           (options.history ?? []).some(Prompts.hasUntrustedData),
       }
+  if (options.completion) state.completion ??= { evaluations: 0, spent: 0 }
   if (options.context && !state.context)
     state.context = {
       task: resumed ? taskIndex(state.messages, task) : state.messages.length - 1,
@@ -509,8 +519,11 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       outputFiles,
       hidden: _hidden,
       context: _context,
+      completion,
       ...record
     } = state
+    // A rejected draft was never published, so the conversation does not carry it on.
+    record.messages = Rules.withoutRejected(record.messages, completion?.correction?.feedback)
     void result
     void invalidSubmissions
     void lastSubmissionError
@@ -551,16 +564,77 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       : stop("failed", BROKEN)
   }
   if (resumed?.handoff !== undefined) return handoff(resumed.handoff)
-  if (resumed?.state.result !== undefined) {
-    const finished = await checkCompletion(options, state, undefined)
-    if (finished.kind === "done") return stop("completed", lastText(state.messages), finished)
+  /** A published answer that does not meet the rules, or could not be checked, never reads as plain success. */
+  const flagged = (draft: Rules.Draft, note?: string) =>
+    end("completed", Rules.stopReason(draft.verdict), draft.answer, {
+      ...draft,
+      warnings: [...(draft.warnings ?? []), Rules.warning(draft.verdict, note)],
+    })
+  /**
+   * Publishes a candidate answer once it is valid and meets the completion rules. Undefined when the run goes on: to
+   * write a missing file, to correct the answer, or to answer a message that arrived while it was being checked.
+   */
+  const conclude = async (presentation: Presentation.Info | undefined): Promise<Store.Outcome | undefined> => {
+    const finished = await checkCompletion(options, state, presentation)
+    if (finished.kind === "continue") {
+      delete state.completion?.candidate
+      return undefined
+    }
+    const rules = options.completion
+    if (!rules) return stop("completed", lastText(state.messages), finished)
+    const progress = state.completion!
+    progress.candidate = { step: state.steps, ...(finished.presentation ? { presentation: finished.presentation } : {}) }
+    const { kind: _, ...valid } = finished
+    const answer = lastText(state.messages)
+    if (progress.verdict?.step !== state.steps) {
+      const verdict = await evaluate(options, state, rules, {
+        task,
+        answer: "output" in valid ? JSON.stringify(valid.output) : answer,
+      })
+      if (options.signal?.aborted) return cancel()
+      const correct = verdict.outcome === "unmet" && !progress.correction && (await roomToCorrect(options, state))
+      progress.verdict = { ...verdict, next: correct ? "correct" : "publish" }
+      progress.evaluations = verdict.attempt
+      await options.checkpoint?.(snapshot(state))
+    }
+    const verdict = progress.verdict!
+    // Published before it is acted on. After a restart it is reported again rather than checked again.
+    await publishVerdict(options, rules, verdict)
+    // A message that arrived meanwhile is answered first, and that answer is checked instead.
+    const followUp = await appendQueued(options, state)
+    if (followUp.blocked !== undefined) return stop("blocked", followUp.blocked)
+    if (followUp.appended) return undefined
+    if (verdict.outcome === "met") return stop("completed", answer, valid)
+    const draft = { ...valid, answer, verdict }
+    if (verdict.next === "publish") {
+      const unspent = verdict.outcome === "unmet" && !progress.correction
+      return flagged(draft, unspent ? "The run had no budget left for a correction." : undefined)
+    }
+    // One write of the checkpoint, so the turn is never granted twice.
+    const note = Rules.feedback(verdict, state.result !== undefined, Output.SUBMIT_RESULT)
+    progress.correction = { feedback: note, draft }
+    delete progress.candidate
+    delete progress.verdict
+    delete state.result
+    state.messages.push({ role: "user", content: note })
+    await options.checkpoint?.(snapshot(state))
+    return undefined
+  }
+  /** The first answer, when the turn given to correct it produced none. */
+  const uncorrected = (why: string) =>
+    state.completion?.correction
+      ? flagged(state.completion.correction.draft, `The correction did not finish: ${why}`)
+      : undefined
+  if (resumed && (resumed.state.result !== undefined || state.completion?.candidate?.step === state.steps)) {
+    const published = await conclude(state.completion?.candidate?.presentation)
+    if (published) return published
   }
 
   while (state.steps < options.maxSteps) {
     if (options.signal?.aborted) return cancel()
     // Also covers the start of the run (step 0): no model call starts once a quota is already over.
     const quota = await overQuota(options, state)
-    if (quota) return end("budget_exceeded", quota.limit, quota.message)
+    if (quota) return uncorrected(quota.message) ?? end("budget_exceeded", quota.limit, quota.message)
     const queued = await appendQueued(options, state)
     if (queued.blocked !== undefined) return stop("blocked", queued.blocked)
     state.steps++
@@ -574,38 +648,47 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       const followUp = await appendQueued(options, state)
       if (followUp.blocked !== undefined) return stop("blocked", followUp.blocked)
       if (followUp.appended) continue
-      const finished = await checkCompletion(options, state, outcome.presentation)
-      if (finished.kind === "continue") continue
-      return stop("completed", lastText(state.messages), finished)
+      const published = await conclude(outcome.presentation)
+      if (published) return published
+      continue
     }
     if (outcome.kind === "handoff") return handoff(outcome)
-    if (outcome.kind === "refused") return end("failed", "refusal", outcome.answer)
+    if (outcome.kind === "refused") return uncorrected(outcome.answer) ?? end("failed", "refusal", outcome.answer)
     // The nudge for a missing file is best effort: a decision already accepted is not lost when that step fails.
     if (
       (outcome.kind === "failed" || outcome.kind === "budget" || outcome.kind === "overflow") &&
       state.outputFilesNudged &&
       state.result
     ) {
-      const finished = await checkCompletion(options, state, undefined)
-      if (finished.kind === "done") return stop("completed", lastText(state.messages), finished)
+      const published = await conclude(undefined)
+      if (published) return published
     }
-    if (outcome.kind === "budget") return end("budget_exceeded", outcome.limit, outcome.message)
+    if (outcome.kind === "budget")
+      return uncorrected(outcome.message) ?? end("budget_exceeded", outcome.limit, outcome.message)
     if (outcome.kind === "continue") continue
     if (outcome.kind === "blocked") return stop("blocked", outcome.answer)
     if (outcome.kind === "looped") {
+      const draft = uncorrected("the model repeated the same tool calls.")
+      if (draft) return draft
       return stop(
         "looped",
         `Stopped after the model repeated the same tool calls ${memory.repeats} times in a row. Try rephrasing the task or give more detail.`,
       )
     }
     if (outcome.kind === "overflow") {
+      const draft = uncorrected(outcome.message)
+      if (draft) return draft
       await options.publish({ type: "run.failed", message: outcome.message })
       return end("failed", "context", outcome.message)
     }
     // The store may be what failed. The outcome still reaches the caller, which records it once the store is back.
+    const draft = uncorrected(outcome.message)
+    if (draft) return draft
     await Promise.resolve(options.publish({ type: "run.failed", message: outcome.message })).catch(() => undefined)
     return stop("failed", `The run failed: ${outcome.message}`)
   }
+  const draft = uncorrected("the run reached its step limit.")
+  if (draft) return draft
   return stop(
     "max_steps",
     `Stopped after ${options.maxSteps} steps without a final answer. Try a narrower task or raise maxSteps.`,
@@ -655,6 +738,96 @@ async function checkCompletion(
   }
 }
 
+/**
+ * Checks one candidate answer: the required evidence first, then the judge when there is one. A judge call is stored as
+ * sent before it is made, so a restart never makes it again.
+ */
+async function evaluate(
+  options: Options,
+  state: State,
+  rules: Rules.Rules,
+  candidate: { task: string; answer: string },
+): Promise<Rules.Verdict> {
+  const progress = state.completion!
+  const base = { step: state.steps, attempt: progress.evaluations + 1 }
+  const absent = Rules.missing(rules.evidence, {
+    answer: candidate.answer,
+    ...(state.citations ? { citations: state.citations } : {}),
+    ...(progress.tools ? { tools: progress.tools } : {}),
+  })
+  if (absent.length) return { ...base, outcome: "unmet", missing: absent }
+  const judge = rules.judge
+  if (!judge) return { ...base, outcome: "met" }
+  const unavailable = (reason: NonNullable<Rules.Verdict["unavailable"]>): Rules.Verdict => ({
+    ...base,
+    outcome: "unavailable",
+    unavailable: reason,
+  })
+  if (progress.judging === state.steps) return unavailable("interrupted")
+  const prepared = judge.prepare({
+    ...candidate,
+    messages: Rules.withoutRejected(state.messages, progress.correction?.feedback),
+    secrets: [...policyOf(options).secrets()],
+  })
+  if ("unavailable" in prepared) return unavailable(prepared.unavailable)
+  const { estimate, model } = prepared
+  if (estimate.cost > judge.maxCost - progress.spent) return unavailable("cost_ceiling")
+  const usage = TokenUsage.add(state.usage, options.delegatedUsage?.() ?? TokenUsage.empty())
+  const { maxTokens, maxCost } = options.budget ?? {}
+  if (
+    (maxTokens !== undefined && usage.total + estimate.tokens > maxTokens) ||
+    (maxCost !== undefined && usage.cost + estimate.cost > maxCost) ||
+    (await overQuota(options, state))
+  )
+    return unavailable("budget")
+  progress.judging = state.steps
+  await options.checkpoint?.(snapshot(state))
+  const timeout = AbortSignal.timeout(judge.timeoutMs)
+  const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout
+  const response = await Promise.race([
+    model.generate({ messages: prepared.messages, signal }),
+    // For an adapter that ignores the signal.
+    new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })),
+  ]).catch(() => undefined)
+  const reported = response?.usage
+  const cost = reported ? (reported.cost ?? prepared.price(reported)) : estimate.cost
+  progress.spent += cost
+  // A call that never settled, or reported nothing, is charged at the most it may have cost.
+  const spent = reported ? TokenUsage.of({ ...reported, cost }) : undefined
+  state.usage = TokenUsage.add(state.usage, spent ?? { ...TokenUsage.empty(), cost })
+  const called = { model: response?.model ?? model.id, ...(spent ? { usage: spent } : {}) }
+  if (!response) return { ...unavailable(timeout.aborted ? "timeout" : "judge_error"), ...called }
+  const verdict = judge.verdict(response.message.content ?? "")
+  if (!verdict) return { ...unavailable("unreadable_verdict"), ...called }
+  return {
+    ...base,
+    outcome: verdict.value >= judge.threshold ? "met" : "unmet",
+    score: verdict.value,
+    // PostgreSQL JSON refuses NUL, which a model can reply with.
+    reason: (await scrub(options, verdict.reason.slice(0, 2000))).replaceAll("\u0000", ""),
+    ...called,
+  }
+}
+
+async function publishVerdict(options: Options, rules: Rules.Rules, verdict: NonNullable<Rules.Progress["verdict"]>) {
+  const judge = rules.judge
+  await options.publish({
+    type: "completion.evaluated",
+    ...verdict,
+    ...(judge ? { rubricVersion: judge.rubricVersion, threshold: judge.threshold } : {}),
+  })
+}
+
+/** Whether the run's limits leave room for one more turn. */
+async function roomToCorrect(options: Options, state: State): Promise<boolean> {
+  const usage = TokenUsage.add(state.usage, options.delegatedUsage?.() ?? TokenUsage.empty())
+  const { maxTokens, maxCost } = options.budget ?? {}
+  if (state.steps >= options.maxSteps) return false
+  if (maxTokens !== undefined && usage.total >= maxTokens) return false
+  if (maxCost !== undefined && usage.cost >= maxCost) return false
+  return !(await overQuota(options, state))
+}
+
 /** True when a token or cost budget is already passed, so no further work should be asked for. */
 function spent(options: Options, state: State) {
   const usage = TokenUsage.add(state.usage, options.delegatedUsage?.() ?? TokenUsage.empty())
@@ -699,6 +872,8 @@ async function appendQueued(options: Options, state: State): Promise<{ appended:
     state.messages.push({ role: "user", content: input.content })
     appended = true
   }
+  // The answer the new message followed is no longer the one to check.
+  if (appended) delete state.completion?.candidate
   if (appended) await options.checkpoint?.(snapshot(state))
   return { appended }
 }
@@ -1151,7 +1326,8 @@ function clearStarted(state: State, step: number, callID: string) {
 }
 
 function snapshot(state: State): Checkpoint {
-  return { ...structuredClone(state), format: CHECKPOINT_FORMAT }
+  // Only a run with completion rules needs a process that knows them.
+  return { ...structuredClone(state), format: state.completion ? CHECKPOINT_FORMAT : 1 }
 }
 
 type State = Checkpoint & { tainted: boolean }
@@ -1219,7 +1395,7 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
         message: `The model finished without calling '${Output.SUBMIT_RESULT}' with a valid result.`,
       }
     }
-    return { kind: "done", presentation }
+    return candidate(state, presentation)
   }
   // A crash from here on resumes with this reply instead of asking the model again.
   await options.checkpoint?.(snapshot(state))
@@ -1228,7 +1404,7 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
   const answered = await answerCalls(options, state, pending)
   if (answered.blocked !== undefined) return { kind: "blocked", answer: answered.blocked }
   if (answered.handoff !== undefined) return { kind: "handoff", ...answered.handoff }
-  if (state.result !== undefined) return { kind: "done", presentation }
+  if (state.result !== undefined) return candidate(state, presentation)
   if (options.output?.schema && (state.invalidSubmissions ?? 0) >= MAX_INVALID)
     return {
       kind: "failed",
@@ -1238,6 +1414,13 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
           : `The model did not submit a valid structured result: ${state.lastSubmissionError ?? "validation failed"}`,
     }
   return guard(options, state, memory, calls)
+}
+
+/** Marks the reply as the answer to check, so a restart checks it instead of asking the model again. */
+function candidate(state: State, presentation: Presentation.Info | undefined): StepOutcome {
+  if (state.completion)
+    state.completion.candidate = { step: state.steps, ...(presentation ? { presentation } : {}) }
+  return { kind: "done", presentation }
 }
 
 /** Ends the run when a limit in `options.budget` is passed. */
@@ -1455,9 +1638,12 @@ async function generate(
   const owed = Boolean(options.output?.schema) && state.result === undefined
   // Text written around an unprojected result may repeat what the projection leaves out, so none of it is kept.
   const projected = owed && Transform.at(options.transforms, "output").length > 0
+  // With completion rules, no text is shown before it is known not to be an answer still to be checked.
+  const correcting = state.completion?.correction !== undefined
+  const ruled = options.completion !== undefined
   const buffering =
     Boolean(options.publishEphemeral) &&
-    (owed || (streamActive ? remainingOutputGuards.length > 0 : outputGuards.length > 0))
+    (ruled || owed || (streamActive ? remainingOutputGuards.length > 0 : outputGuards.length > 0))
   // Buffer only the possible control reply. Ordinary text streams as soon as it differs. Deterministic output
   // guards redact deltas as they arrive; classifier and other full-answer guards hold the stream back until they
   // see the whole final answer.
@@ -1626,7 +1812,9 @@ async function generate(
     return { response, pending: [] }
   }
   if (projected) checked = null
-  if (buffering && !control && !projected) {
+  // The answer, or in a correction anything that may restate it: only `run.finished` shows it.
+  const withheld = ruled && (correcting || final || calls.some((call) => call.name === Output.SUBMIT_RESULT))
+  if (buffering && !control && !projected && !withheld) {
     if (checked === text) for (const delta of buffered) publishDelta(delta)
     else if (checked) publishDelta(checked)
   }
@@ -1637,6 +1825,7 @@ async function generate(
     checked,
     // Provider data on a call may hold the text of its arguments, as they were before projection.
     pending.map(({ recorded: { extraContent, ...call } }) => (projected || !extraContent ? call : { ...call, extraContent })),
+    withheld ? null : checked,
   )
   return { response, pending, presentation: action === "allow" ? selected?.presentation : undefined }
 }
@@ -1931,7 +2120,8 @@ async function begin(options: Options, state: State, entry: Pending): Promise<Ap
     step: state.steps,
     callID: call.id,
     tool: call.name,
-    arguments: recorded.arguments,
+    // A structured result still to be checked against the completion rules is not shown yet.
+    arguments: submission && options.completion ? Screen.WITHHELD : recorded.arguments,
     ...(submission || call.name === ASK_USER ? {} : await operationOf(options, state, entry)),
   })
   await announceFindings(options, input?.findings ?? submission?.findings ?? [], call.id)
@@ -2009,7 +2199,10 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
       input!.action === "trip" ? error : undefined,
     )
   }
+  const writesOff = state.completion?.correction !== undefined || options.writesOff?.() === true
   if (call.name === ASK_USER) {
+    // A question could carry the unpublished answer to the person.
+    if (writesOff) return refused("denied", Tool.failure(CORRECTING))
     const guarded = guardInput()
     if (typeof guarded !== "string") return guarded
     const effective = guarded === call.arguments ? call : { ...call, arguments: guarded }
@@ -2065,6 +2258,8 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
     }
     original ??= shown.arguments
     const effect = options.effectOf?.(target.prepared) ?? Tool.effectOf(tool)
+    if (writesOff && effect !== "read")
+      return refused("denied", Tool.failure(CORRECTING), { ...audit, approval: "denied" })
     // Delegation writes nothing itself: the child records its own writes.
     const claim =
       options.writes && effect !== "read" && tool.name !== TaskTool.NAME
@@ -2649,6 +2844,9 @@ async function finish(options: Options, state: State, running: Running): Promise
     ...(citations?.length ? { citations } : {}),
   })
   state.toolCalls++
+  const succeeded = !settled.isError && !running.notRun
+  if (succeeded && state.completion && !state.completion.tools?.includes(running.call.name))
+    (state.completion.tools ??= []).push(running.call.name)
   if (!settled.isError && running.outputFile) (state.outputFiles ??= []).push(running.outputFile)
   if (outcome.isError) state.toolErrors++
   if (running.submission) {

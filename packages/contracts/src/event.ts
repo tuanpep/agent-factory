@@ -2,6 +2,7 @@ export * as Event from "./event"
 
 import { z } from "zod"
 
+import { Completion } from "./completion"
 import { Connection } from "./connection"
 import { ContextBudget } from "./context-budget"
 import { Knowledge } from "./knowledge"
@@ -266,6 +267,28 @@ export const Info = z.discriminatedUnion("type", [
     reason: Transform.Reason.optional(),
     /** Set for tool-related stages. */
     callID: z.string().optional(),
+  }),
+  /** One check of a candidate answer against the agent's completion rules. */
+  z.object({
+    ...base,
+    type: z.literal("completion.evaluated"),
+    step: z.number().int(),
+    /** 1 for the first candidate answer of the run, counting up. */
+    attempt: z.number().int().positive(),
+    outcome: Completion.Outcome,
+    /** `correct` gives the agent its one feedback turn; `publish` ends the run with this answer. */
+    next: z.enum(["publish", "correct"]),
+    /** Required evidence the run did not have. The judge is not called while any is missing. */
+    missing: z.array(z.string()).optional(),
+    rubricVersion: z.number().int().positive().optional(),
+    threshold: z.number().optional(),
+    score: z.number().optional(),
+    /** The judge's words, screened like any other model text. */
+    reason: z.string().optional(),
+    unavailable: Completion.Unavailable.optional(),
+    model: z.string().optional(),
+    /** Absent when no judge call was made or its usage is unknown. */
+    usage: TokenUsage.Info.optional(),
   }),
   z.object({ ...base, type: z.literal("run.failed"), message: z.string() }),
   z.object({

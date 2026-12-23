@@ -9,6 +9,7 @@ import type { Run } from "@xone/contracts/run"
 import type { Transform } from "@xone/contracts/transform"
 import type { Toolbox } from "@xone/contracts/toolbox"
 
+import type { Completion } from "./completion"
 import type { Guard } from "./guard"
 import type { Tool } from "./tool"
 
@@ -69,6 +70,8 @@ export interface Info {
   guards?: readonly Guard.Guard[]
   /** Declarative changes to what this agent's runs read, send and return. */
   transforms?: readonly Transform.Info[]
+  /** What an answer of this agent's runs must meet before it is published. Unset when the policy is off. */
+  completion?: Completion.Rules
   /**
    * Picks this run's prompt and model from facts about it, returning the given agent with only those replaced. It
    * throws when the selection is not approved. Set by registries for agents that declare routing.

@@ -2,6 +2,7 @@ export * as Release from "./release"
 
 import { z } from "zod"
 
+import { Completion } from "./completion"
 import { Id } from "./id"
 import { ModelChoice } from "./model-choice"
 import { Permission } from "./permission"
@@ -101,6 +102,8 @@ export interface Node {
   routing?: Routing
   /** Absent for an agent without transforms, likewise. */
   transforms?: Transform.Info[]
+  /** Absent for an agent without completion rules, likewise. An enabled judge names its provider and model. */
+  completion?: Completion.Policy
 }
 
 export const Node: z.ZodType<Node> = z.lazy(() =>
@@ -117,6 +120,7 @@ export const Node: z.ZodType<Node> = z.lazy(() =>
     subagents: z.array(z.strictObject({ ref: z.string(), node: Node })),
     routing: Routing.optional(),
     transforms: Transform.List.optional(),
+    completion: Completion.Policy.optional(),
   }),
 )
 
