@@ -1,3 +1,4 @@
+import { Engine } from "@xone/agent/engine"
 import { Api } from "@xone/contracts/api"
 import type { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Builder } from "@xone/builder/builder"
@@ -31,6 +32,20 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
       .get(Api.routes.agent.draft.path, async (c) => {
         const draft = await app.agents.draft(c.req.param("agentID"), Middleware.actorOf(c))
         return draft ? Http.json(namedDraft(draft, await lookupNames())) : missing()
+      })
+      .get(Api.routes.agent.preview.path, async (c) => {
+        const query = Http.query(c.req.raw, Api.routes.agent.preview.query)
+        if ("response" in query) return query.response
+        return app.agents
+          .preview(c.req.param("agentID"), Middleware.actorOf(c), query.data.expectedDraftRevision)
+          .then(
+            (found) => (found ? Http.json(found) : missing()),
+            (cause) => {
+              if (cause instanceof Engine.StaleDraftError)
+                return Http.conflict([{ path: ["expectedDraftRevision"], message: cause.message }], undefined)
+              throw cause
+            },
+          )
       })
       .put(Api.routes.agent.saveDraft.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.saveDraft.body)

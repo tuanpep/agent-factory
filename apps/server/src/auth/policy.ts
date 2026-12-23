@@ -103,6 +103,7 @@ export const MATRIX: Record<string, Policy> = {
   "agent.get": "authenticated",
   "agent.update": "authenticated",
   "agent.draft": "authenticated",
+  "agent.preview": "authenticated",
   "agent.saveDraft": "authenticated",
   "agent.publish": "authenticated",
   "agent.promote": "authenticated",

@@ -24,6 +24,7 @@ import { Queue } from "@xone/agent/queue"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
+import type { AgentPreview } from "@xone/contracts/agent-preview"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { AgentTest } from "@xone/contracts/agent-test"
 import { Api } from "@xone/contracts/api"
@@ -61,6 +62,7 @@ import { Native } from "@xone/tools/native"
 import { Access } from "./access"
 import { AgentTestStore } from "./agent-test-store"
 import { AgentStore } from "./agent-store"
+import { AgentPreviewEstimate } from "./agent-preview"
 import type { Artifacts } from "./artifacts"
 import { AuditReport } from "./audit"
 import { ConnectionStore } from "./connection-store"
@@ -291,6 +293,8 @@ export type RunCaller =
   | { transport: "chat" | "api" | "mcp"; actor: Auth.Actor; agentKey?: { id: string; agentID: string } }
   | { transport: "cron" | "webhook"; triggerID: string; runAs: string }
 
+type PersonCaller = Extract<RunCaller, { actor: Auth.Actor }>
+
 /** What a caller may choose about a run. */
 export type RunRequest = Pick<
   Engine.StartInput,
@@ -326,6 +330,12 @@ export interface Info extends Host.Info {
      * when such a run would be refused or cannot compile. Without an actor, unpublished agents are never included.
      */
     runnable(id: string, actor?: Auth.Actor): AgentSpecContract.Info | undefined
+    /**
+     * What a run of the saved draft would use for this person, chosen by the same rights and selection as `admitRun`.
+     * Read only: it starts nothing, asks no model or outside service and returns no secret. Its input is not checked.
+     * Throws `Access.ForbiddenError` unless the person maintains the agent, and the engine's `StaleDraftError`.
+     */
+    preview(id: string, actor: Auth.Actor, expectedDraftRevision?: number): Promise<AgentPreview.Info | undefined>
     get(
       id: string,
       actor?: Auth.Actor,
@@ -2112,6 +2122,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     admitRun,
     agents: {
+      preview: (id, actor, expectedDraftRevision) => previewAgent(id, actor, expectedDraftRevision),
       runnable(id, actor) {
         const spec = specs.get(id)
         if (!spec) return undefined
@@ -5956,11 +5967,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (resolution?.failedIds.has(id)) return undefined
       return items.get(id)
     }
-    const authModes = new Map<string, Record<string, AgentSpecContract.AuthMode>>()
-    for (const ref of spec.tools) {
-      if (!("toolbox" in ref) || !ref.auth) continue
-      authModes.set(ref.toolbox, { ...(authModes.get(ref.toolbox) ?? {}), ...ref.auth })
-    }
+    const authModes = authModesOf(spec)
     const subagentErrors: FieldError[] = []
     const validSubagents: AgentSpecContract.SubagentRef[] = []
     const targetsByID = new Map<string, AgentSpecContract.Info>()
@@ -6073,6 +6080,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
       warnings,
       ceilingSource,
     }
+  }
+
+  /** How each referenced toolbox's auth schemes resolve for this agent. */
+  function authModesOf(spec: AgentSpecContract.Info) {
+    const authModes = new Map<string, Record<string, AgentSpecContract.AuthMode>>()
+    for (const ref of spec.tools) {
+      if (!("toolbox" in ref) || !ref.auth) continue
+      authModes.set(ref.toolbox, { ...(authModes.get(ref.toolbox) ?? {}), ...ref.auth })
+    }
+    return authModes
   }
 
   function subagentCompiledErrors(spec: AgentSpecContract.Info): FieldError[] {
@@ -7321,44 +7338,56 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
   }
 
+  type ConnectionState = "missing" | "disabled" | "unauthorized" | "outdated"
+  /** The connection a call would use, or why it has none. Reads stored records only: nothing is decrypted or sent. */
+  type PickedConnection = { record: ConnectionStore.Record } | { state: ConnectionState; error: string }
+
   function usableConnection(
     record: ConnectionStore.Record | undefined,
     scheme: Toolbox.AuthScheme,
     toolboxID: string,
     shared: boolean,
-  ): ConnectionStore.Record {
+  ): PickedConnection {
     if (!record)
-      throw new Tool.Error(
-        shared
+      return {
+        state: "missing",
+        error: shared
           ? `No shared connection is configured for auth scheme '${scheme.id}'`
           : `No connection is configured for auth scheme '${scheme.id}'`,
-      )
-    if (record.disabled) throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' is disabled`)
+      }
+    if (record.disabled)
+      return { state: "disabled", error: `Connection '${record.id}' for auth scheme '${scheme.id}' is disabled` }
     const clientRegistrationID = scheme.type === "oauth2" ? (record.clientID ?? null) : null
     if (!matchesFingerprint(record, toolboxID, scheme, clientRegistrationID))
-      throw new Tool.Error(`Connection '${record.id}' no longer matches auth scheme '${scheme.id}'; authorize it again`)
+      return {
+        state: "outdated",
+        error: `Connection '${record.id}' no longer matches auth scheme '${scheme.id}'; authorize it again`,
+      }
     if (record.status !== "authorized")
-      throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' needs authorization`)
-    return record
+      return {
+        state: "unauthorized",
+        error: `Connection '${record.id}' for auth scheme '${scheme.id}' needs authorization`,
+      }
+    return { record }
   }
 
-  async function sharedConnectionValue(scheme: Toolbox.AuthScheme, context: CompileContext): Promise<string> {
-    const toolboxID = context.toolboxID!
+  async function pickSharedConnection(scheme: Toolbox.AuthScheme, toolboxID: string): Promise<PickedConnection> {
     const shared = await connectionStore.find({ toolboxID, authSchemeID: scheme.id, scope: "shared" })
-    return resolveConnectionValue(usableConnection(shared, scheme, toolboxID, true), scheme, context)
+    return usableConnection(shared, scheme, toolboxID, true)
   }
 
-  async function resolveAuthValue(scheme: Toolbox.AuthScheme, context: CompileContext): Promise<string> {
+  async function pickConnection(scheme: Toolbox.AuthScheme, context: CompileContext): Promise<PickedConnection> {
     const toolboxID = context.toolboxID
     if (!toolboxID) throw new Tool.Error(`Auth scheme '${scheme.id}' is not bound to a toolbox`)
     const mode = context.authModes?.[scheme.id] ?? "shared"
     const perUser = mode !== "shared"
     const allowShared = typeof mode === "object" && mode.allowShared
-    if (!perUser) return sharedConnectionValue(scheme, context)
+    if (!perUser) return pickSharedConnection(scheme, toolboxID)
     if (scheme.type === "oauth2" && scheme.flow === "clientCredentials")
-      throw new Tool.Error(
-        `Auth scheme '${scheme.id}' uses client credentials and cannot resolve a per-user connection`,
-      )
+      return {
+        state: "missing",
+        error: `Auth scheme '${scheme.id}' uses client credentials and cannot resolve a per-user connection`,
+      }
     let userID = context.userID
     if (userID === undefined) {
       const runID = sessionScoped.getStore()?.runID
@@ -7374,7 +7403,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       })
       if (personal) {
         if (personal.disabled)
-          throw new Tool.Error(`Connection '${personal.id}' for auth scheme '${scheme.id}' is disabled`)
+          return { state: "disabled", error: `Connection '${personal.id}' for auth scheme '${scheme.id}' is disabled` }
         let registrationClientID: string | null = null
         if (scheme.type === "oauth2") {
           const registration = await connectionStore.find({
@@ -7383,30 +7412,73 @@ export async function create(config: Config.Resolved, options: Options): Promise
             scope: "shared",
           })
           if (!registration?.clientID)
-            throw new Tool.Error(`No OAuth client registration is configured for auth scheme '${scheme.id}'`)
+            return {
+              state: "missing",
+              error: `No OAuth client registration is configured for auth scheme '${scheme.id}'`,
+            }
           if (registration.disabled)
-            throw new Tool.Error(`The OAuth client registration for auth scheme '${scheme.id}' is disabled`)
+            return {
+              state: "disabled",
+              error: `The OAuth client registration for auth scheme '${scheme.id}' is disabled`,
+            }
           registrationClientID = registration.clientID
         }
         if (!matchesFingerprint(personal, toolboxID, scheme, registrationClientID))
-          throw new Tool.Error(
-            `Connection '${personal.id}' no longer matches auth scheme '${scheme.id}'; authorize it again`,
-          )
-        if (personal.status === "authorized") return resolveConnectionValue(personal, scheme, { ...context, userID })
-        throw new Tool.Error(`Connection '${personal.id}' for auth scheme '${scheme.id}' needs authorization`)
+          return {
+            state: "outdated",
+            error: `Connection '${personal.id}' no longer matches auth scheme '${scheme.id}'; authorize it again`,
+          }
+        if (personal.status === "authorized") return { record: personal }
+        return {
+          state: "unauthorized",
+          error: `Connection '${personal.id}' for auth scheme '${scheme.id}' needs authorization`,
+        }
       }
     }
     if (userID === null) {
-      if (allowShared) return sharedConnectionValue(scheme, context)
-      throw new Tool.Error(
-        `Auth scheme '${scheme.id}' requires a per-user connection, but the run has no signed-in user`,
-      )
+      if (allowShared) return pickSharedConnection(scheme, toolboxID)
+      return {
+        state: "missing",
+        error: `Auth scheme '${scheme.id}' requires a per-user connection, but the run has no signed-in user`,
+      }
     }
-    if (allowShared)
-      throw new Tool.Error(
-        `Auth scheme '${scheme.id}' requires the signed-in user's personal connection; shared fallback is only for runs without a signed-in user`,
-      )
-    throw new Tool.Error(`No connection is configured for auth scheme '${scheme.id}' and user '${userID}'`)
+    return {
+      state: "missing",
+      error: allowShared
+        ? `Auth scheme '${scheme.id}' requires the signed-in user's personal connection; shared fallback is only for runs without a signed-in user`
+        : `No connection is configured for auth scheme '${scheme.id}' and user '${userID}'`,
+    }
+  }
+
+  async function resolveAuthValue(scheme: Toolbox.AuthScheme, context: CompileContext): Promise<string> {
+    const picked = await pickConnection(scheme, context)
+    if ("error" in picked) throw new Tool.Error(picked.error)
+    const mode = context.authModes?.[scheme.id] ?? "shared"
+    // A personal connection resolves for its user even when the call itself named none.
+    return resolveConnectionValue(
+      picked.record,
+      scheme,
+      mode !== "shared" && picked.record.scope === "personal" ? { ...context, userID: picked.record.ownerID } : context,
+    )
+  }
+
+  /** Whether the picked connection holds what a call would need, judged without reading any credential. */
+  function connectionState(
+    record: ConnectionStore.Record,
+    scheme: Toolbox.AuthScheme,
+    context: CompileContext,
+  ): ConnectionState | "connected" {
+    if (scheme.type === "oauth2") {
+      if (!secretBox) return "unauthorized"
+      // Client credentials fetch a token when a call needs one; a consented token can only be refreshed.
+      if (scheme.flow === "authorizationCode" && needsRefresh(record) && !record.sealed.refreshToken)
+        return "unauthorized"
+      return "connected"
+    }
+    if (!record.secret) return "missing"
+    if (record.scope === "personal" && record.secretOwnerID !== record.ownerID) return "unauthorized"
+    const fallback = effectiveEnvFallback(context.ownerID ?? null, context.envFallback ?? true) && record.envFallback
+    return secrets.has(record.secretOwnerID, record.secret, fallback) ? "connected" : "missing"
   }
 
   function connectionMetadata(record: ConnectionStore.Record): Connection.Metadata {
@@ -10373,6 +10445,313 @@ export async function create(config: Config.Resolved, options: Options): Promise
     consumers.forEach(recompileAgent)
   }
 
+  /** Who may run which definition of an agent, for a run being admitted and for its preview. */
+  function requireRunRights(
+    spec: AgentSpecContract.Info,
+    person: PersonCaller | undefined,
+    draft: boolean | undefined,
+  ) {
+    const maintainers = agentMaintainers.get(spec.id) ?? []
+    const mayRunDraft = !!person && !person.agentKey && Access.canMaintain(maintainers, person.actor)
+    if (draft && person) Access.requireAgentRead(maintainers, person.actor)
+    // With nothing published, a run that names no draft would still execute the draft.
+    if (!mayRunDraft && !agentVersionRecords.get(spec.id)?.length)
+      throw new Access.NotPublishedError(
+        `Agent '${spec.name}' has nothing published yet. Publish a version to run it: until then only its maintainers and admins can run its draft.`,
+      )
+  }
+
+  /** The definition a run gets, before its input is looked at. */
+  async function selectAgent(
+    agentID: string | undefined,
+    selector: AgentSelector | undefined,
+    expectedDraftRevision: number | undefined,
+  ) {
+    const agent = agentID === undefined ? undefined : await resolveAgentFor(agentID, selector)
+    if (!agent) return undefined
+    const revision = agent.target?.kind === "draft" ? agent.target.revision : undefined
+    if (expectedDraftRevision !== undefined && expectedDraftRevision !== revision)
+      throw new Engine.StaleDraftError(expectedDraftRevision, revision)
+    return agent
+  }
+
+  /** See `Info.agents.preview`. */
+  async function previewAgent(
+    id: string,
+    actor: Auth.Actor,
+    expectedDraftRevision: number | undefined,
+  ): Promise<AgentPreview.Info | undefined> {
+    const spec = specs.get(id)
+    if (!spec) return undefined
+    requireRunRights(spec, { transport: "api", actor }, true)
+    const revision = specRevisions.get(id) ?? 1
+    const agent = await selectAgent(id, "draft", expectedDraftRevision)
+    const hiddenToolbox = (toolboxID: string) => {
+      const head = toolboxHeads.get(toolboxID)
+      return head !== undefined && !canReadHead(head, actor)
+    }
+    const hidden = new Set<AgentPreview.Info["hidden"][number]>()
+    if (spec.tools.some((ref) => "toolbox" in ref && hiddenToolbox(ref.toolbox))) hidden.add("tools")
+    if (
+      (spec.knowledgeBases ?? []).some((baseID) => {
+        const base = knowledgeRecords.get(baseID)
+        return base !== undefined && !knowledgeCanRead(base, actor)
+      })
+    )
+      hidden.add("knowledge")
+    const finish = (preview: Omit<AgentPreview.Info, "fingerprint" | "hidden">): AgentPreview.Info => {
+      const body = { ...preview, hidden: [...hidden].toSorted() }
+      return { ...body, fingerprint: Hash.sha256(body) }
+    }
+
+    if (!agent) {
+      if (expectedDraftRevision !== undefined && expectedDraftRevision !== revision)
+        throw new Engine.StaleDraftError(expectedDraftRevision, revision)
+      return finish({
+        agentID: id,
+        revision,
+        state: "blocked",
+        problems: previewProblems(spec, hiddenToolbox),
+        tools: [],
+        builtins: [],
+        parts: [],
+        knowledge: [],
+        children: [],
+      })
+    }
+
+    // Read what the run would capture now, before anything below waits.
+    const base = state.settings
+    const model = host.engine.modelFor(agent).id
+    const builtinNames = host.engine
+      .toolNames(agent)
+      .filter((name) => !agent.tools.some((tool) => tool.pin?.toolboxID && tool.name === name))
+    const record = agent.provider === undefined ? undefined : providerRecords.get(agent.provider)
+    const parts = (agent.parts ?? []).flatMap((pin): AgentPreview.Part[] => {
+      const item = items.get(pin.id)
+      return pin.kind === "agent" || !item
+        ? []
+        : [
+            {
+              kind: pin.kind,
+              id: pin.id,
+              name: item.name,
+              version: pin.version,
+              ...(pin.label === undefined ? {} : { label: pin.label }),
+              hash: pin.hash,
+              status: "available",
+            },
+          ]
+    })
+
+    await refreshConnections()
+    const saved = await host.engine.store.savedRules()
+    const describeKnowledge = (owner: Agent.Info) =>
+      (owner.knowledgeBases ?? []).flatMap((baseID): AgentPreview.Knowledge[] => {
+        const found = knowledgeRecords.get(baseID)
+        if (!found) return []
+        if (!knowledgeCanRead(found, actor)) {
+          hidden.add("knowledge")
+          return []
+        }
+        return [
+          {
+            id: found.id,
+            name: found.name,
+            updatedAt: found.updatedAt,
+            status: readableKnowledge(found, actor.id) ? "available" : "denied",
+          },
+        ]
+      })
+    const approvalOf = (owner: Agent.Info, rules: Permission.Ruleset, name: string, effect: Tool.Effect) =>
+      owner.noRemember?.includes(name)
+        ? PermissionPolicy.evaluateAll(rules, name, [], effect)
+        : PermissionPolicy.evaluateSaved(rules, saved, owner.id, name, [], actor.id, effect)
+    const describeTools = async (
+      owner: Agent.Info,
+      ownerSpec: AgentSpecContract.Info,
+      rules: Permission.Ruleset,
+    ): Promise<AgentPreview.Tool[]> => {
+      const authModes = authModesOf(ownerSpec)
+      const offered = [
+        ...owner.tools.map((tool) => ({ tool, deferred: false })),
+        ...(owner.deferred ?? []).map((tool) => ({ tool, deferred: true })),
+      ]
+      const found: AgentPreview.Tool[] = []
+      for (const { tool, deferred } of offered) {
+        const pin = tool.pin
+        if (!pin?.toolboxID || pin.toolboxVersion === undefined) continue
+        const head = toolboxHeads.get(pin.toolboxID)
+        const version = versionsOf(pin.toolboxID).find(
+          (entry) => entry.version === pin.toolboxVersion && entry.status === "published",
+        )
+        if (!head || !version || !canReadHead(head, actor)) {
+          hidden.add("tools")
+          continue
+        }
+        const requires = await requirementsOf(version, pin.toolboxID, authModes.get(pin.toolboxID), actor)
+        const effect = Tool.effectOf(tool)
+        const approval = approvalOf(owner, rules, tool.name, effect)
+        found.push({
+          toolboxID: pin.toolboxID,
+          toolboxName: head.name,
+          toolboxVersion: pin.toolboxVersion,
+          sourceID: pin.sourceID,
+          operationID: operationIDOf(version.spec, tool),
+          name: tool.name,
+          definitionHash: pin.definitionHash,
+          deferred,
+          effect,
+          ...(tool.risk === undefined ? {} : { risk: tool.risk }),
+          approval,
+          conditional: typeof (rules[tool.name] ?? rules["*"]) === "object",
+          requires,
+          status:
+            approval === "deny"
+              ? "denied"
+              : requires.every((need) => need.state === "connected" || need.state === "set")
+                ? "available"
+                : "needs_setup",
+        })
+      }
+      return found
+    }
+
+    // A child is never allowed more than the run that started it.
+    const rules = PermissionPolicy.merge(base.permission, agent.permission)
+    const children: AgentPreview.Child[] = []
+    const seen = new Set<string>()
+    const describeChildren = async (parent: Agent.Info, parentRules: Permission.Ruleset): Promise<void> => {
+      for (const child of parent.children ?? []) {
+        const target = child.target
+        const key = `${parent.id}:${child.id}`
+        if (seen.has(key) || target?.kind !== "version") continue
+        seen.add(key)
+        const childSpec = versionRecordOfAgent(child.id, target.version)?.spec
+        if (!childSpec) continue
+        const childRules = PermissionPolicy.strictest(
+          parentRules,
+          PermissionPolicy.merge(base.permission, child.permission),
+        )
+        const childModel = host.engine.modelFor(child).id
+        const tools = await describeTools(child, childSpec, childRules)
+        children.push({
+          parentID: parent.id,
+          agentID: child.id,
+          name: child.name,
+          version: target.version,
+          hash: target.hash,
+          model: childModel,
+          status: tools.some((tool) => tool.status === "needs_setup") ? "needs_setup" : "available",
+          tools,
+          knowledge: describeKnowledge(child),
+        })
+        await describeChildren(child, childRules)
+      }
+    }
+    const tools = await describeTools(agent, spec, rules)
+    await describeChildren(agent, rules)
+
+    const windowTokens = record?.info.pricing?.[model]?.contextTokens
+    return finish({
+      agentID: id,
+      revision: agent.target?.kind === "draft" ? agent.target.revision : revision,
+      state: "ready",
+      problems: [],
+      model: {
+        id: model,
+        ...(record ? { provider: { id: record.info.id, name: record.info.name } } : {}),
+        fallbacks: (agent.fallbacks ?? []).map((fallback) => ({
+          providerID: fallback.provider,
+          model: fallback.model,
+          status:
+            providerRecords.has(fallback.provider) && providerKeys.has(fallback.provider)
+              ? ("available" as const)
+              : ("needs_setup" as const),
+        })),
+        status: "available",
+      },
+      tools,
+      builtins: builtinNames.map((name) => ({
+        name,
+        approval: approvalOf(agent, rules, name, name === "tool_search" || name === "load_skill" ? "read" : "unsafe"),
+      })),
+      parts,
+      knowledge: describeKnowledge(agent),
+      children,
+      limits: {
+        maxSteps: agent.maxSteps,
+        ...(agent.budget?.maxTokens === undefined ? {} : { maxTokens: agent.budget.maxTokens }),
+        ...(agent.budget?.maxCost === undefined ? {} : { maxCost: agent.budget.maxCost }),
+        // The configured completion limit is applied by Host's model, not by an injected model.
+        ...(options.model ? {} : { completionTokens: base.maxTokens }),
+      },
+      context: {
+        ...AgentPreviewEstimate.context(agent),
+        ...(base.compaction ? { compactionTriggerTokens: base.compaction.triggerTokens } : {}),
+        ...(windowTokens === undefined ? {} : { windowTokens }),
+      },
+    })
+  }
+
+  /** Why the draft cannot run, without the text of errors that may name something the person may not see. */
+  function previewProblems(spec: AgentSpecContract.Info, hiddenToolbox: (toolboxID: string) => boolean) {
+    const errors = draftErrors(spec.id)
+    const withheld = spec.tools.map((ref) => "toolbox" in ref && hiddenToolbox(ref.toolbox))
+    return errors.map((error) => {
+      const [field, index] = error.path
+      const secret =
+        field === "tools" && (typeof index === "number" ? withheld[index] : withheld.some((entry) => entry))
+      return { path: error.path, message: secret ? "A tool you may not see cannot be used" : error.message }
+    })
+  }
+
+  /** What every call of a toolbox version sends besides its arguments, and whether it is there. */
+  async function requirementsOf(
+    version: ToolboxStore.VersionRecord,
+    toolboxID: string,
+    authModes: Record<string, AgentSpecContract.AuthMode> | undefined,
+    actor: Auth.Actor,
+  ): Promise<AgentPreview.Requirement[]> {
+    const context: CompileContext = {
+      toolboxID,
+      userID: actor.id,
+      ownerID: version.ownerID,
+      envFallback: version.envFallback,
+      ...(authModes ? { authModes } : {}),
+    }
+    const connections: AgentPreview.Requirement[] = []
+    for (const scheme of version.spec.auth ?? []) {
+      const picked = await pickConnection(scheme, context)
+      connections.push({
+        kind: "connection",
+        authSchemeID: scheme.id,
+        mode: (authModes?.[scheme.id] ?? "shared") === "shared" ? "shared" : "per-user",
+        state: "record" in picked ? connectionState(picked.record, scheme, context) : picked.state,
+      })
+    }
+    const names = version.spec.sources.flatMap((source) =>
+      source.type === "api" || source.type === "openapi" ? source.credentials.map((entry) => entry.secret) : [],
+    )
+    return [
+      ...connections,
+      ...[...new Set(names)].map((name) => ({
+        kind: "secret" as const,
+        name,
+        state: secrets.has(version.ownerID, name, effectiveEnvFallback(version.ownerID, version.envFallback))
+          ? ("set" as const)
+          : ("missing" as const),
+      })),
+    ]
+  }
+
+  function operationIDOf(spec: Toolbox.Spec, tool: Tool.Info) {
+    const source = spec.sources[0]
+    if (source?.type === "mcp") return tool.remoteName ?? tool.name
+    if (source?.type !== "api" && source?.type !== "openapi") return tool.name
+    return source.operations.find((entry) => `${spec.prefix}_${entry.name}` === tool.name)?.name ?? tool.name
+  }
+
   /** See `Info.admitRun`. */
   async function admitRun(caller: RunCaller, request: RunRequest): Promise<Admission> {
     const { task, inputs, label, version, draft, expectedDraftRevision, sessionID, attachments } = request
@@ -10399,16 +10778,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
 
     const spec = agentID === undefined ? undefined : specs.get(agentID)
-    if (spec) {
-      const maintainers = agentMaintainers.get(spec.id) ?? []
-      const mayRunDraft = !!person && !key && Access.canMaintain(maintainers, person.actor)
-      if (draft && person) Access.requireAgentRead(maintainers, person.actor)
-      // With nothing published, a run that names no draft would still execute the draft.
-      if (!mayRunDraft && !agentVersionRecords.get(spec.id)?.length)
-        throw new Access.NotPublishedError(
-          `Agent '${spec.name}' has nothing published yet. Publish a version to run it: until then only its maintainers and admins can run its draft.`,
-        )
-    }
+    if (spec) requireRunRights(spec, person, draft)
 
     // The engine keeps these pins over anything the request names, so a different name is refused, not dropped.
     const pinned =
@@ -10450,11 +10820,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           : label !== undefined
             ? { label }
             : undefined
-    const agent = agentID === undefined ? undefined : await resolveAgentFor(agentID, selector)
+    const agent = await selectAgent(agentID, selector, expectedDraftRevision)
     if (agent) {
-      const revision = agent.target?.kind === "draft" ? agent.target.revision : undefined
-      if (expectedDraftRevision !== undefined && expectedDraftRevision !== revision)
-        throw new Engine.StaleDraftError(expectedDraftRevision, revision)
       const checked = Input.validate(agent.input, {
         ...(task === undefined ? {} : { task }),
         ...(inputs === undefined ? {} : { inputs }),

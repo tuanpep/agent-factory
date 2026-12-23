@@ -553,6 +553,22 @@ conversation transfer all of these follow the agent the session is now with.
 - A message to a session whose run is still going joins that run, so it must be plain text: a version, label, draft,
   inputs or files answer `400`.
 
+### Preview of a saved draft
+
+`GET /api/agents/:agentID/preview` says what a run of the saved draft would use for the signed-in person: the model,
+prompt, skill, policy and guardrail versions, the operations (by toolbox and operation ID) with their effect, approval
+and credential requirements, knowledge bases, pinned delegation targets, limits and a context estimate. It chooses the
+draft with the same rights and selection as run admission, without checking inputs or files. Only the agent's
+maintainers and admins may call it, never an agent API key. It starts no run or session, calls no model or outside
+service and returns no secret value.
+
+Each resource is `available`, `needs_setup` or `denied`. Resources the person may not read are left out, and `hidden`
+says only that tools or knowledge were. A draft that cannot run answers `state: "blocked"` with `problems`. The answer
+carries the draft `revision`, the identity of each dependency and a `fingerprint` that changes with any of them;
+`?expectedDraftRevision=` answers `409` when the draft has moved on. The context estimate counts about four characters a
+token and leaves out the `ask_user` definition, recalled memory, history, the task and attachments. Studio shows the
+preview on the agent's effective configuration tab.
+
 ### How a run ended
 
 A finished run and its `run.finished` event carry `stopReason`, which says which limit or event stopped the run
@@ -982,6 +998,7 @@ field is the agent's name at the time, for display.
 | `PUT /api/agents/:agentID`                                     | Replace the agent draft; changed content publishes an immutable version (optional `changelog`).                                                                                                                       |
 | `GET /api/agents/:agentID/draft`                               | Editable draft: `revision`, `hash`, spec, validation errors and labels.                                                                                                                                               |
 | `PUT /api/agents/:agentID/draft`                               | Admin: save the draft without publishing, optionally compare-and-set on `expectedRevision`.                                                                                                                           |
+| `GET /api/agents/:agentID/preview`                             | What a run of the saved draft would use. Maintainers and admins.                                                                                                                                                      |
 | `POST /api/agents/:agentID/versions`                           | Admin: publish the draft as the next immutable version (`changelog` and `expectedDraftRevision` optional); unchanged content is a no-op.                                                                              |
 | `PUT /api/agents/:agentID/labels/:label`                       | Admin: move or create a label pointer (`{ version, expectedVersion?, reason? }`); a stale `expectedVersion` answers `409` with the current target.                                                                    |
 | `GET /api/agents/:agentID/versions`                            | Published agent versions, oldest first: version, hash, changelog, author and time.                                                                                                                                    |
