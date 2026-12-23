@@ -15,7 +15,8 @@ export function compatible(parent: Agent.Info, child: Agent.Info): boolean {
     .filter((file) => file.required)
     .every((file) =>
       (child.output?.files ?? []).some(
-        (other) => other.required && other.name === file.name && (!file.mediaType || other.mediaType === file.mediaType),
+        (other) =>
+          other.required && other.name === file.name && (!file.mediaType || other.mediaType === file.mediaType),
       ),
     )
 }

@@ -620,10 +620,7 @@ export function create(options: Options) {
       throw new Tool.Error(`'${child.name}' does not declare the input fields: ${undeclared.join(", ")}`)
     }
     // Files are the caller's to attach, so only the fields are checked here.
-    const checked = Input.validate(
-      { ...(child.input?.schema ? { schema: child.input.schema } : {}) },
-      { task, inputs },
-    )
+    const checked = Input.validate({ ...(child.input?.schema ? { schema: child.input.schema } : {}) }, { task, inputs })
     if ("errors" in checked) {
       throw new Tool.Error(
         `Invalid inputs for '${child.name}': ${checked.errors.map((error) => error.message).join("; ")}`,
