@@ -7,8 +7,10 @@ import {
   Button,
   Group,
   List,
+  Select,
   Stack,
   Text,
+  TextInput,
   Title,
 } from "@mantine/core";
 import type { AgentPreview } from "@xone/contracts/agent-preview";
@@ -60,6 +62,12 @@ export function AgentPreviewPanel({ agentID, allowed, ...props }: Props) {
   );
 }
 
+type Simulation = {
+  region?: string;
+  role?: "admin" | "contributor";
+  inputs?: string;
+};
+
 type State = {
   preview?: AgentPreview.Info;
   checkedAt?: Date;
@@ -73,12 +81,15 @@ function Preview({ agentID, revision, dirty }: Omit<Props, "allowed">) {
   const t = useTranslations("Agents.preview");
   const format = useFormatter();
   const [state, setState] = useState<State>({ checking: true });
+  // What routing is previewed with; the text fields apply when the button is pressed.
+  const [fields, setFields] = useState<Simulation>({});
+  const [applied, setApplied] = useState<Simulation>({});
   const latest = useRef(0);
 
   const check = useCallback(() => {
     const request = ++latest.current;
     setState((last) => ({ ...last, checking: true }));
-    client.agent.preview(agentID).then(
+    client.agent.preview(agentID, applied).then(
       (preview) => {
         if (request !== latest.current) return;
         setState((last) => ({
@@ -100,7 +111,7 @@ function Preview({ agentID, revision, dirty }: Omit<Props, "allowed">) {
         }));
       },
     );
-  }, [agentID]);
+  }, [agentID, applied]);
 
   useEffect(() => {
     // Unsaved changes are not previewed: saving is what refreshes it.
@@ -189,6 +200,72 @@ function Preview({ agentID, revision, dirty }: Omit<Props, "allowed">) {
           {error}
         </Alert>
       )}
+      {preview &&
+        (preview.route ||
+          preview.problems.some((problem) => problem.path[0] === "routing")) && (
+          <Section title={t("routing.title")}>
+            {preview.route && (
+              <Text size="sm">
+                {preview.route.rule === null
+                  ? t("routing.default")
+                  : t("routing.matched", { rule: preview.route.rule })}
+                {preview.route.profile
+                  ? ` · ${t("routing.profile", { profile: preview.route.profile })}`
+                  : ""}
+                {` · ${short(preview.route.revision)}`}
+              </Text>
+            )}
+            <Group align="flex-end" gap="xs">
+              <TextInput
+                label={t("routing.region")}
+                value={fields.region ?? ""}
+                onChange={(event) =>
+                  setFields({
+                    ...fields,
+                    region: event.currentTarget.value || undefined,
+                  })
+                }
+              />
+              <Select
+                label={t("routing.role")}
+                data={["admin", "contributor"]}
+                value={fields.role ?? null}
+                onChange={(value) =>
+                  setFields({
+                    ...fields,
+                    role: (value ?? undefined) as Simulation["role"],
+                  })
+                }
+                clearable
+              />
+              <TextInput
+                label={t("routing.inputs")}
+                placeholder='{"topic":"travel"}'
+                value={fields.inputs ?? ""}
+                onChange={(event) =>
+                  setFields({
+                    ...fields,
+                    inputs: event.currentTarget.value || undefined,
+                  })
+                }
+              />
+              <Button
+                type="button"
+                variant="default"
+                disabled={dirty}
+                onClick={() => {
+                  setState((last) => ({ checking: last.checking }));
+                  setApplied(fields);
+                }}
+              >
+                {t("routing.apply")}
+              </Button>
+            </Group>
+            <Text size="xs" c="dimmed">
+              {t("routing.note")}
+            </Text>
+          </Section>
+        )}
       {preview && <Contents preview={preview} />}
     </FormSection>
   );

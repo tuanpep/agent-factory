@@ -197,6 +197,7 @@ function EditUserForm({ user }: { user: Auth.User }) {
     name: user.name,
     role: user.role,
     disabled: user.disabled,
+    region: user.region ?? "",
   });
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState<string>();
@@ -213,7 +214,12 @@ function EditUserForm({ user }: { user: Auth.User }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(undefined);
-    const found = validateUpdateUser(draft);
+    const found = validateUpdateUser({
+      ...draft,
+      // Sent only when edited, so saving a name never clears or rewrites a region.
+      region:
+        draft.region === (user.region ?? "") ? undefined : draft.region,
+    });
     if ("issues" in found) {
       setIssues(found.issues);
       if (formRef.current) focusFirstInvalid(found.issues, formRef.current);
@@ -274,6 +280,19 @@ function EditUserForm({ user }: { user: Auth.User }) {
               error={issues.role}
               disabled={pending}
               required
+            />
+            <TextInput
+              id={fieldAnchorId("region")}
+              label={t("fields.region")}
+              description={t("edit.regionHint")}
+              placeholder="eu"
+              autoComplete="off"
+              value={draft.region}
+              onChange={(event) =>
+                setDraft({ ...draft, region: event.currentTarget.value })
+              }
+              error={issues.region}
+              disabled={pending}
             />
             <Switch
               id={fieldAnchorId("disabled")}

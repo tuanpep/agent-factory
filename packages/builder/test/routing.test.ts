@@ -45,7 +45,8 @@ function endpoint() {
     async fetch(request) {
       const body = (await request.json()) as { model: string; messages: { role: string; content: unknown }[] }
       seen.push({ model: body.model, system: String(body.messages[0]?.content) })
-      const clock = body.messages.some((message) => message.content === "use the clock")
+      const delegate = body.messages.some((message) => message.content === "delegate")
+      const clock = delegate || body.messages.some((message) => message.content === "use the clock")
       const called = body.messages.some((message) => message.role === "tool")
       if (clock && called && state.hold) await release.promise
       const delta =
@@ -53,7 +54,17 @@ function endpoint() {
           ? {
               role: "assistant",
               tool_calls: [
-                { index: 0, id: "call_1", type: "function", function: { name: "get_current_time", arguments: "{}" } },
+                {
+                  index: 0,
+                  id: "call_1",
+                  type: "function",
+                  function: delegate
+                    ? {
+                        name: "task",
+                        arguments: JSON.stringify({ agent: "expense", description: "Check", prompt: "child work" }),
+                      }
+                    : { name: "get_current_time", arguments: "{}" },
+                },
               ],
             }
           : { role: "assistant", content: "Done." }
@@ -325,6 +336,31 @@ describe("routing", () => {
     }
     const simulated = await builder.agents.preview(agent.id, actor, undefined, { role: "contributor", region: "eu" })
     expect(simulated).toMatchObject({ route: { rule: "eu" }, model: { id: "eu-model" }, parts: [{ id: eu.id }] })
+  })
+
+  test("routes a delegated run by the same user, and refuses to export the rules", async () => {
+    await using ctx = await setup()
+    const builder = await ctx.open()
+    const { agent, providerID } = await expense(ctx, builder, { mode: "all" })
+    const parent = await builder.agents.create(
+      AgentSpec.Input.parse({
+        name: "parent",
+        provider: providerID,
+        model: "base-model",
+        subagents: [agent.id],
+      }),
+      adminActor,
+    )
+    if (!("spec" in parent)) throw new Error(JSON.stringify(parent))
+    const settings = builder.settings.get()
+    await builder.settings.update({ ...settings, permission: { task: "allow" } })
+
+    const { run } = await ask(ctx, builder, parent.spec.id, EU, { task: "delegate" })
+    const [child] = await builder.engine.store.children(run.id)
+
+    expect(route(child!)).toMatchObject({ rule: "eu" })
+    expect(child!.model).toBe("eu-model")
+    expect(await builder.agents.export(agent.id, {}, adminActor)).toMatchObject({ errors: [{ path: ["routing"] }] })
   })
 
   test("keeps the hashes an agent without rules had before routing existed", () => {

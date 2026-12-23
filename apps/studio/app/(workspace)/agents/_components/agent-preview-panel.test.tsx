@@ -165,3 +165,23 @@ it("asks for nothing when the person may not read the draft", async () => {
   expect(screen.getByText(/Only this agent's maintainers/)).toBeInTheDocument();
   expect(requests).toEqual([]);
 });
+
+it("shows the matched routing rule and previews another region", async () => {
+  answers = [
+    preview({ route: { rule: "eu", revision: "b".repeat(64), profile: "eu" } }),
+  ];
+  render(panel());
+  await settle();
+
+  expect(
+    screen.getByText("Matched rule eu · model profile eu · bbbbbbbb"),
+  ).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("Preview as region"), {
+    target: { value: "us" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  await settle();
+
+  expect(requests.at(-1)).toContain("region=us");
+});
