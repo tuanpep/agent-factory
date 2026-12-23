@@ -33,6 +33,7 @@ import { Toolbox } from "@xone/contracts/toolbox"
 
 import { tmpDatabase, url as postgres } from "../../../packages/agent/test/lib/postgres"
 import { Server } from "../src/server"
+import { ChannelSandbox } from "./lib/channel-sandbox"
 import { adminSession, userSession } from "./lib/client"
 
 if (!postgres) console.log("Skipping the PostgreSQL channel tests: XONE_TEST_DATABASE_URL is not set")
@@ -76,47 +77,6 @@ function ticketService() {
   })
   cleanup.push(() => server.stop(true))
   return { url: `http://127.0.0.1:${server.port}`, writes }
-}
-
-/**
- * The channel's side. `ok` takes a message once per key; `silent` takes it and never answers; `down` takes nothing and
- * fails every request.
- */
-function sandbox() {
-  const messages: Channel.Message[] = []
-  const requests: string[] = []
-  const release = Promise.withResolvers<void>()
-  const state = { mode: "ok" as "ok" | "silent" | "down" }
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    async fetch(request) {
-      const url = new URL(request.url)
-      const body = await request.text()
-      const signed = request.method === "POST" ? body : decodeURIComponent(url.pathname.split("/").at(-1)!)
-      const timestamp = request.headers.get(Channel.TIMESTAMP_HEADER) ?? ""
-      const signature = request.headers.get(Channel.SIGNATURE_HEADER) ?? ""
-      if (!TriggerSignature.verify(OUTBOUND, timestamp, signed, signature)) return new Response(null, { status: 401 })
-      requests.push(request.method)
-      if (state.mode === "down") return new Response(null, { status: 503 })
-      if (request.method === "GET") {
-        const found = messages.find((message) => message.key === signed)
-        return found
-          ? Response.json({ key: found.key, reference: `ref-${messages.indexOf(found)}` })
-          : new Response(null, { status: 404 })
-      }
-      const message = Channel.Message.parse(JSON.parse(body))
-      if (!messages.some((entry) => entry.key === message.key)) messages.push(message)
-      if (state.mode === "silent") await release.promise
-      return Response.json({ key: message.key, reference: `ref-${messages.length - 1}` })
-    },
-  })
-  cleanup.push(() => {
-    release.resolve()
-    server.stop(true)
-  })
-  const posts = () => requests.filter((method) => method === "POST").length
-  return { url: `http://127.0.0.1:${server.port}/messages`, messages, requests, posts, state }
 }
 
 /** `ticket 7` files a ticket with that amount, which asks for approval; anything else is answered. */
@@ -178,7 +138,8 @@ async function setup(adapter: keyof typeof adapters, options: Options = {}) {
   const alice = await userSession(url, identity, { email: "alice@example.test" })
   const bob = await userSession(url, identity, { email: "bob@example.test" })
   const tickets = ticketService()
-  const channel = sandbox()
+  const channel = ChannelSandbox.start(OUTBOUND)
+  cleanup.push(channel.stop)
 
   const toolbox = await admin.client.toolbox.create(
     Toolbox.Input.parse({
@@ -256,24 +217,8 @@ async function setup(adapter: keyof typeof adapters, options: Options = {}) {
     })
   const work = worker()
 
-  /** A signed event as the channel sends it. */
-  async function post(
-    event: object,
-    signing: { secret?: string; age?: number; channelID?: string; body?: string } = {},
-  ) {
-    const body = JSON.stringify(event)
-    const timestamp = String(Math.floor((Date.now() - (signing.age ?? 0)) / 1000))
-    const response = await fetch(`${url}/api/channels/${signing.channelID ?? binding.id}/events`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        [Channel.TIMESTAMP_HEADER]: timestamp,
-        [Channel.SIGNATURE_HEADER]: TriggerSignature.sign(signing.secret ?? INBOUND, timestamp, body),
-      },
-      body: signing.body ?? body,
-    })
-    return { status: response.status, ...((await response.json()) as { status?: string }), http: response.status }
-  }
+  const post = (event: object, signing: { secret?: string; age?: number; channelID?: string; body?: string } = {}) =>
+    ChannelSandbox.post(url, signing.channelID ?? binding.id, event, { secret: INBOUND, ...signing })
   const message = (eventID: string, text: string, extra: object = {}) => ({
     type: "message",
     eventID,
