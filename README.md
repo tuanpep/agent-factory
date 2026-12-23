@@ -168,8 +168,8 @@ On PostgreSQL startup, existing published toolbox versions receive semantic vers
 `1.2.0`, and so on (minor increments, because changes published before computed bumps cannot be classified). Their
 integer build numbers, snapshots and hashes are unchanged. Existing agent refs with an integer `version` keep selecting
 that exact build. A toolbox that was only a draft gets `0.1.0` on its first publish. After upgrading, replace integer
-refs with ranges to receive compatible releases automatically; ranges only pick up new publishes and never change
-existing pins.
+refs with ranges to receive compatible releases automatically; ranges pick up new publishes when the agent is next
+published and never change existing pins.
 
 ### Migrate code tool packs to Studio toolboxes
 
@@ -466,7 +466,8 @@ curl -X POST localhost:3001/api/toolboxes/<toolboxID>/sources/catalog/sync \
 A toolbox ref's `version` accepts an exact semver (`"1.4.2"`), a patch range (`"~1.4"`), a compatible range (`"^1.4"`)
 or a legacy integer build number; see [Toolboxes and versions](#toolboxes-and-versions).
 
-A change applies to the next run, without a restart. The `permission` rules in platform settings are a ceiling: an
+A published change to an agent applies to the next run, without a restart; its dependencies are fixed at publish (see
+[Releases](#releases)). The `permission` rules in platform settings are a ceiling: an
 agent can be stricter, never looser. A spec also takes `permission`, `subagents` (agent IDs, label refs or pinned
 versions), `limits.maxSteps`, `limits.budget`, `provider` (a Studio-managed model provider ID), `model` (a model from
 that provider; unset uses its first model) and `mode`. One provider and API key can serve many models. Platform
@@ -553,6 +554,26 @@ conversation transfer all of these follow the agent the session is now with.
 - A message to a session whose run is still going joins that run, so it must be plain text: a version, label, draft,
   inputs or files answer `400`.
 
+### Releases
+
+Publishing resolves one immutable release from the draft and stores it with the version: every prompt, skill, policy and
+guardrail version, the policy ceiling, child agents, toolbox builds, knowledge bases, provider and model, and the
+platform settings that shape a run (`permission`, step and token limits and their ceilings, compaction, tool output size
+and repeat limit). Runs of that version use these pins. Its `digest` is a SHA-256 over them and the release format
+(`compiler`); `release` on a version is `{ digest, compiler, revision }`. Labels stay movable, but moving a registry,
+agent or toolbox label or range reaches a published agent only when that agent is published again. Publishing an
+unchanged draft whose dependencies resolve differently creates a new version.
+
+Current restrictions still apply to a release: stricter platform `permission` rules, a newly published ceiling, newly
+added platform guardrails and lower step and token ceilings. Loosening them needs a new publish. A run already accepted
+keeps its release, and a platform `deny` still applies to it. Publishing is refused, storing nothing, for a delegation
+cycle, a missing or unpublished dependency or a resource the publisher may not read. An item a release refers to cannot
+be removed while the agent exists. A release names secrets and connections but never holds their values.
+
+Versions published before releases keep their hashes, report `release: null` and still follow live labels. Agent test
+results carry `identity`: the draft revision or version tested, the release `digest` and the case hash. A result counts
+only for the identity it names.
+
 ### Preview of a saved draft
 
 `GET /api/agents/:agentID/preview` says what a run of the saved draft would use for the signed-in person: the model,
@@ -596,14 +617,14 @@ version (optional `changelog` and compare-and-set `expectedDraftRevision`; an un
 version) and moves `latest`. `PUT /api/registry/:itemID/labels/:label` moves a label such as `production` or a
 staging/custom label to a published `version`, with optional compare-and-set `expectedVersion` on the label's current
 pointer and an optional `reason`; a stale draft or pointer answers `409 conflict` with the current item. Moving a
-label to an older version is a rollback: no new version is created, agents following the label pick it up on their
-next run, and the release audit records it as `rolled_back`. Moving a label recompiles only the agents that follow
+label to an older version is a rollback: no new version is created, drafts and agents without a release pick it up on
+their next run (released versions when next published), and the release audit records it as `rolled_back`. Moving a label recompiles only the agents that follow
 that label (or every agent when it is the ceiling policy). `latest` cannot be moved through the API, and labels are
 absent from MCP servers.
 
 The `registry.autoPromote` platform setting (default on) matches the pre-versioning behavior: a save, file change or
-publish that creates a version also moves `production`, so the change is live for every agent following `production`
-on its next run without a separate promotion step. An explicit publish of unchanged content returns the existing
+publish that creates a version also moves `production`, so every agent following `production` takes the change at its
+next publish without a separate promotion step. An explicit publish of unchanged content returns the existing
 version without creating one, and with `autoPromote` on still moves `production` to that version. With `autoPromote`
 off, saves and publishes move only `latest`, so `production` changes only through an explicit promotion; until an item
 has been promoted to `production`, bare references to it do not resolve. A published version can be marked deprecated with
@@ -620,8 +641,8 @@ version numbers answer `400 bad_request`; a missing item, agent or version answe
 versioned, hashed or labelled: their save path, routes and MCP review baselines are unchanged, their versions list and
 release audit are empty, their version and diff routes answer `404`, and the publish, promote and deprecate routes
 answer `400` (`MCP items are not versioned, labelled or hashed`). The `registry.autoPromote` platform setting (default
-on) matches the pre-versioning behavior for registry items: a changed save is live for every agent on its next run
-without a separate promotion step. `GET /api/registry/:itemID/usage` lists each agent referencing the item with its
+on) matches the pre-versioning behavior for registry items: a changed save moves `production` without a separate
+promotion step. `GET /api/registry/:itemID/usage` lists each agent referencing the item with its
 reference form (`label` or exact `version`), the version it currently resolves to and `versionsBehind`: the number of
 published versions from that resolved version up to the `production` pointer (0 when `production` is unset or not
 ahead).
@@ -671,7 +692,8 @@ versions (`{ kind, id, version, label? }`) so a promotion candidate can be tried
 to `"scripted"` (deterministic CI with the scripted model adapter); `"agent"` uses the agent's configured model.
 The response is an `AgentTest.Run` with `status` (`pending`, `running`, `passed`, `failed`, `error`), per-assertion
 `results`, and optional `error`. List past runs with `GET .../tests/:testID/runs` (newest first) or read one by
-`GET .../test-runs/:runID`. Known secret values are redacted from stored results. Deleting an agent removes its cases
+`GET .../test-runs/:runID`. Each result's `identity` names the draft revision or version, release `digest` and case it
+ran against. Known secret values are redacted from stored results. Deleting an agent removes its cases
 and runs.
 
 ### Promotion gate and override
@@ -722,7 +744,8 @@ An agent's toolbox ref selects a version as:
   in `0.1.x`);
 - an integer build number, kept for stored specs; it selects exactly that build.
 
-Ranges resolve at compile, so a compatible release applies to the next run without editing agents. Each run records
+Ranges resolve when an agent is published, so a compatible release applies after publishing the agent again, without
+editing it (versions without a release resolve at each compile). Each run records
 the resolved build number and every tool's definition hash in its pins. A deprecated version still resolves and
 compile warns. A yanked version is skipped by range resolution; an exact version or integer build still resolves with
 a warning. The toolbox owner or an admin may deprecate, undeprecate or yank a published version; rollback publishes a

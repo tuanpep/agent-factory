@@ -43,6 +43,7 @@ import type { Permission } from "@xone/contracts/permission"
 import type { Preferences } from "@xone/contracts/preferences"
 import { Provider } from "@xone/contracts/provider"
 import { Registry } from "@xone/contracts/registry"
+import { Release as ReleaseContract } from "@xone/contracts/release"
 import type { Run } from "@xone/contracts/run"
 import { Score } from "@xone/contracts/score"
 import { Secret } from "@xone/contracts/secret"
@@ -82,6 +83,7 @@ import { MemoryStore } from "./memory-store"
 import { RegistryStore } from "./registry-store"
 import { ProviderStore } from "./provider-store"
 import { RateLimit } from "./rate-limit"
+import { Release } from "./release"
 import { Revision } from "./revision"
 import { ScoreStore } from "./score-store"
 import { Scoring } from "./scoring"
@@ -100,6 +102,11 @@ import { Tokens } from "./trigger-store/tokens"
 
 type CompiledInfo = Extract<AgentSpec.Compiled, { agent: Agent.Info }> & {
   ceilingSource: AgentContract.Effective["ceiling"]
+}
+
+/** What a release froze that the engine reads when a run starts, carried on its compiled agent. */
+type ReleasedAgent = Agent.Info & {
+  release?: Pick<ReleaseContract.Platform, "maxTokens" | "compaction" | "toolOutputMaxChars" | "repeatLimit">
 }
 
 type AgentSelector =
@@ -383,6 +390,11 @@ export interface Info extends Host.Info {
     versions(id: string, actor?: Auth.Actor): Promise<AgentSpecContract.VersionSummary[] | undefined>
     /** One published version. Undefined when the agent or version does not exist. */
     version(id: string, version: number, actor?: Auth.Actor): Promise<AgentSpecContract.Version | undefined>
+    /**
+     * The frozen manifest of a published version. Undefined when there is no such version, or it was published before
+     * releases existed.
+     */
+    release(id: string, version: number): ReleaseContract.Info | undefined
     /** Differences between two published versions. Undefined when the agent or either version does not exist. */
     diff(id: string, from: number, to: number, actor?: Auth.Actor): Promise<Registry.Diff | undefined>
     /**
@@ -1603,7 +1615,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       ]
     },
     settings: (agent?: Host.Choice): Host.Settings => {
-      const base = state.settings
+      const base = { ...state.settings, ...(agent as ReleasedAgent | undefined)?.release }
       const fallbacks = (agent?.fallbacks ?? []).flatMap((fallback) => {
         const record = providerRecords.get(fallback.provider)
         const apiKey = providerKeys.get(fallback.provider)
@@ -2039,7 +2051,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const base = await knowledgeStore.getBase(id)
           if (!base) return false
           requireKnowledgeManage(base, actor)
-          const users = [...specs.values()].filter((spec) => (spec.knowledgeBases ?? []).includes(id))
+          const users = [
+            ...new Set([
+              ...[...specs.values()].filter((spec) => (spec.knowledgeBases ?? []).includes(id)),
+              ...releaseUsersOf(id),
+            ]),
+          ]
           if (users.length) return inUse(["id"], "Used by", users)
           const documents = await knowledgeStore.listDocuments(id)
           await knowledgeStore.removeBase(id)
@@ -2243,6 +2260,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           return agentDraftView(id)
         }),
       saveDraft: (id, input, actor) => serialize(() => saveDraftAgent(id, input, actor)),
+      release: (id, version) => structuredClone(versionRecordOfAgent(id, version)?.release),
       publish: (id, input, actor) => serialize(() => publishAgent(id, input, actor)),
       promote: (id, label, input, actor) => serialize(() => promoteAgent(id, label, input, actor)),
       updatePin: (id, itemID, version, actor) =>
@@ -2511,9 +2529,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
         serialize(async () => {
           const previous = providerRecords.get(id)
           if (!previous) return false
-          const users = [...specs.values()].filter(
-            (spec) => spec.provider === id || spec.fallbacks.some((fallback) => fallback.provider === id),
-          )
+          const users = [
+            ...new Set([
+              ...[...specs.values()].filter(
+                (spec) => spec.provider === id || spec.fallbacks.some((fallback) => fallback.provider === id),
+              ),
+              ...releaseUsersOf(id),
+            ]),
+          ]
           if (users.length) return inUse(["id"], "Used by agents", users)
           const guardrails = [...items.values()].filter(
             (item): item is Registry.Of<"guardrail"> =>
@@ -2999,7 +3022,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (state.ceiling === id) return { errors: [{ path: ["id"], message: "It is the policy ceiling" }] }
           if (state.settings.guardrails.includes(id))
             return { errors: [{ path: ["id"], message: "Used by the platform guardrails" }] }
-          const users = usersOf(id)
+          const users = [...new Set([...usersOf(id), ...releaseUsersOf(id)])]
           if (users.length) return inUse(["id"], "Used by", users)
           const skillFiles =
             item.kind === "skill"
@@ -3354,9 +3377,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const head = activeHead(id)
           if (!head) return false
           Access.requireMaintain(maintainersOf(head), actor)
-          const users = [...specs.values()].filter((spec) =>
-            spec.tools.some((ref) => "toolbox" in ref && ref.toolbox === id),
-          )
+          const users = [
+            ...new Set([
+              ...[...specs.values()].filter((spec) => spec.tools.some((ref) => "toolbox" in ref && ref.toolbox === id)),
+              ...releaseUsersOf(id),
+            ]),
+          ]
           if (users.length) return inUse(["id"], "Used by", users)
           const now = new Date().toISOString()
           const removed = { ...head, deletedAt: now, updatedAt: now }
@@ -3641,12 +3667,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
     const createdAt = new Date().toISOString()
     const runID = Id.create("agentTestRun")
+    let identity: AgentTest.Identity | undefined
     const baseRun = (): AgentTest.Run =>
       AgentTest.Run.parse({
         id: runID,
         caseID: testCase.id,
         candidate: input.candidate,
         model: input.model,
+        ...(identity ? { identity } : {}),
         status: "pending",
         results: [],
         createdAt,
@@ -3674,20 +3702,29 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return agentTestStore.createRun(agentID, record)
     }
 
+    const identityOf = (target: AgentTest.Identity["target"]): AgentTest.Identity => ({
+      target,
+      compiler: ReleaseContract.COMPILER,
+      caseHash: Hash.sha256({ task: testCase.task, assertions: testCase.assertions }),
+    })
+
     let agentSpec: AgentSpecContract.Info
     let agentVersion: number | undefined
+    let release: ReleaseContract.Info | undefined
     if ("draft" in input.candidate.agent) {
       const draft = specs.get(agentID)
       if (!draft) return undefined
       agentSpec = draft
+      identity = identityOf({ kind: "draft", revision: specRevisions.get(agentID) ?? 1, hash: Hash.agent(draft) })
     } else {
       const record = await options.agents.version(agentID, input.candidate.agent.version)
       if (!record) return finish("error", [], `Agent has no published version ${input.candidate.agent.version}`)
       agentSpec = record.spec
       agentVersion = record.version
+      release = record.release
+      identity = identityOf({ kind: "version", version: record.version, hash: record.hash })
     }
 
-    const overrideItems = new Map<string, Registry.Item>()
     const overrideVersions = new Map<string, number>()
     for (const [index, override] of input.candidate.overrides.entries()) {
       const live = items.get(override.id)
@@ -3702,18 +3739,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
         )
       const restored = itemAtVersion(live, version)
       if ("error" in restored) return finish("error", [], `Override ${index}: ${restored.error}`)
-      overrideItems.set(override.id, restored.item)
       overrideVersions.set(override.id, override.version)
     }
 
-    const compiled = compile(agentSpec, undefined, {
-      items: overrideItems.size ? overrideItems : undefined,
-      versions: overrideVersions.size ? overrideVersions : undefined,
-      agentVersion,
-    })
-    if ("errors" in compiled) {
-      return finish("error", [], compiled.errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
-    }
+    // A release is tested as published; anything else is resolved now, the same way publishing would.
+    const resolved = release
+      ? { node: withPartVersions(release.manifest.agent, overrideVersions) }
+      : resolveNode(agentSpec, { partVersions: overrideVersions })
+    const failed = (errors: FieldError[]) =>
+      finish("error", [], errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
+    if ("errors" in resolved) return failed(resolved.errors)
+    const compiled = compileNode(resolved.node, agentSpec, { agentVersion })
+    if ("errors" in compiled) return failed(compiled.errors)
+    const manifest = ReleaseContract.Manifest.parse({ compiler: ReleaseContract.COMPILER, agent: resolved.node })
+    identity = { ...identity!, digest: Release.digest(manifest) }
 
     await agentTestStore.createRun(agentID, {
       ...baseRun(),
@@ -3735,7 +3774,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       store: testStore,
       ...(input.model === "scripted" ? { model: options.model ?? ScriptedModel.create([{ text: "" }]).model } : {}),
       settings: (agent?: Host.Choice): Host.Settings => {
-        const base = state.settings
+        const base = { ...state.settings, ...(agent as ReleasedAgent | undefined)?.release }
         if (!agent?.provider) return base
         const record = providerRecords.get(agent.provider)
         const apiKey = providerKeys.get(agent.provider)
@@ -3776,6 +3815,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             caseID: testCase.id,
             candidate: input.candidate,
             model: input.model,
+            identity,
             status,
             results,
             createdAt,
@@ -3794,6 +3834,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             caseID: testCase.id,
             candidate: input.candidate,
             model: input.model,
+            identity,
             status: "error",
             results: [],
             error: message(cause),
@@ -4587,6 +4628,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return {
         errors: [{ path: ["mode"], message: `'${brokenDependent.name}' uses this agent as a subagent` }],
       }
+    const frozen = freeze(spec, actor)
+    if ("errors" in frozen) return frozen
     let entry: Revision.Entry<AgentSpecContract.Info>
     try {
       entry = await options.agents.saveDraft(agentID, spec, specRevisions.get(agentID))
@@ -4602,6 +4645,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       author: actor.id,
       expectedRevision: entry.revision,
       promote: autoPromote(),
+      release: frozen.release,
     })
     if (!published.ok) {
       if (published.cause instanceof Revision.ConflictError) {
@@ -4951,13 +4995,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
 
   async function publishVersionFor(
     spec: AgentSpecContract.Info,
-    meta: { changelog: string | null; author: string; expectedRevision?: number; promote: boolean },
+    meta: {
+      changelog: string | null
+      author: string
+      expectedRevision?: number
+      promote: boolean
+      release: Pick<ReleaseContract.Info, "digest" | "manifest">
+    },
   ): Promise<{ ok: true; record: AgentStore.VersionRecord } | { ok: false; cause: unknown }> {
     let record: AgentStore.VersionRecord
     try {
       record = await options.agents.publish(spec.id, {
         author: meta.author,
         changelog: meta.changelog,
+        release: meta.release,
         ...(meta.expectedRevision === undefined ? {} : { expectedRevision: meta.expectedRevision }),
       })
     } catch (cause) {
@@ -5029,12 +5080,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (checkErrors.length) return { errors: checkErrors }
     // Saving through the legacy route also publishes and moves production; dependents that follow those labels must
     // still compile against the new version before anything is stored.
-    const willPublish =
+    const specChanges =
       options_.publish !== false && (existing === undefined || latestVersionOfAgent(spec.id)?.hash !== Hash.agent(spec))
-    if (willPublish) {
+    if (specChanges) {
       const failed = dependentFailure(spec.id, spec, publishLabels())
       if (failed) return { errors: [{ path: ["mode"], message: `'${failed}' uses this agent as a subagent` }] }
     }
+    // Resolved before anything is stored, so a release that cannot be frozen leaves no trace.
+    const frozen = options_.publish === false ? undefined : freeze(spec, actor)
+    if (frozen && "errors" in frozen) return frozen
+    const latest = latestVersionOfAgent(spec.id)
+    const changes = frozen && (latest?.hash !== Hash.agent(spec) || latest.release?.digest !== frozen.release.digest)
     // Agents that delegate to this one must still compile, for example after its mode changes.
     const dependents = others.filter((other) => other.subagents.includes(spec.id))
     const failed = dependents.find((other) => "errors" in compile(other, spec))
@@ -5055,12 +5111,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (!agentLabels.has(entry.value.id)) agentLabels.set(entry.value.id, {})
     if (!agentRouting.has(entry.value.id)) agentRouting.set(entry.value.id, {})
     let currentVersion = latestVersionOfAgent(entry.value.id)
-    if (options_.publish !== false && willPublish) {
+    if (frozen && changes) {
       const published = await publishVersionFor(entry.value, {
         changelog: changelog ?? null,
         author: actor?.id ?? "system",
         expectedRevision: entry.revision,
         promote: autoPromote(),
+        release: frozen.release,
       })
       if (!published.ok) return agentConflict(published.cause, entry.value.id)
       currentVersion = published.record
@@ -5117,15 +5174,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (actor) requireAgentMaintainer(id, actor)
     const result = compile(spec)
     if ("errors" in result) return result
+    const frozen = freeze(spec, actor)
+    if ("errors" in frozen) return frozen
     const latest = latestVersionOfAgent(id)
-    if (latest && latest.hash === Hash.agent(spec)) return { version: agentVersion(latest) }
+    if (latest && latest.hash === Hash.agent(spec) && latest.release?.digest === frozen.release.digest)
+      return { version: agentVersion(latest) }
     const failed = dependentFailure(id, spec, publishLabels())
     if (failed) return { errors: [{ path: ["mode"], message: `'${failed}' uses this agent as a subagent` }] }
     const published = await publishVersionFor(spec, {
       changelog: input.changelog ?? null,
       author: actor?.id ?? "system",
-      ...(input.expectedDraftRevision === undefined ? {} : { expectedRevision: input.expectedDraftRevision }),
+      expectedRevision: input.expectedDraftRevision ?? specRevisions.get(id),
       promote: autoPromote(),
+      release: frozen.release,
     })
     if (!published.ok) return draftConflict(published.cause, id)
     refresh()
@@ -5384,6 +5445,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
   }
 
+  function releaseSummary(release: ReleaseContract.Info | undefined): ReleaseContract.Summary | null {
+    if (!release) return null
+    return { digest: release.digest, compiler: release.manifest.compiler, revision: release.revision }
+  }
+
   function agentVersionSummary(record: AgentStore.VersionRecord): AgentSpecContract.VersionSummary {
     return {
       agentID: record.agentID,
@@ -5392,6 +5458,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       changelog: record.changelog,
       author: record.author,
       createdAt: record.createdAt,
+      release: releaseSummary(record.release),
     }
   }
 
@@ -5565,7 +5632,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
   }
 
-  function resolveSpecParts(spec: AgentSpecContract.Info) {
+  function resolveSpecParts(spec: AgentSpecContract.Info, versions?: ReadonlyMap<string, number>) {
     const resolvedItems = new Map<string, Registry.Item>()
     const failedIds = new Set<string>()
     const failures = new Map<string, FieldError>()
@@ -5599,7 +5666,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       refs.forEach((ref, index) => {
         const path = [field, index]
         const id = AgentSpec.partID(ref)
-        const result = resolvePartRef(ref, kind)
+        const version = versions?.get(id)
+        const result = version === undefined ? resolvePartRef(ref, kind) : resolvePart(id, kind, { version })
         if (result.kind === "error") return fail(path, result.message, id)
         if (result.kind === "wrong") {
           if (!resolvedItems.has(id)) resolvedItems.set(id, result.item)
@@ -5613,7 +5681,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     resolveList(spec.policies, "policy", "policies")
     let ceilingItem: Registry.Item | null = null
     if (state.ceiling) {
-      const result = resolvePart(state.ceiling, "policy", { label: Registry.DEFAULT_LABEL })
+      const version = versions?.get(state.ceiling)
+      const result = resolvePart(
+        state.ceiling,
+        "policy",
+        version === undefined ? { label: Registry.DEFAULT_LABEL } : { version },
+      )
       if (result.kind === "error") fail(["policies"], result.message, state.ceiling)
       else if (result.kind === "ok") {
         ceilingItem = result.part.item
@@ -5986,15 +6059,26 @@ export async function create(config: Config.Resolved, options: Options): Promise
       platformGuardrails?: string[]
       /** Exact ordered guardrail IDs from a paused run's pins; supersedes platform plus agent lists. */
       guardrails?: string[]
+      /** Live resolution, except that these items are taken at these versions. */
+      partVersions?: ReadonlyMap<string, number>
+      /** A release's platform settings and ceiling, instead of today's. */
+      platform?: ReleaseContract.Platform
+      /** Knowledge base descriptions as a release froze them. */
+      knowledge?: ReadonlyMap<string, string>
+      /** The exact build each toolbox reference compiles from, instead of resolving its range. */
+      toolboxBuilds?: ReadonlyMap<string, number>
     } = {},
   ): { errors: FieldError[] } | (CompiledAgent & { ceilingSource: AgentContract.Effective["ceiling"] }) {
     const pinned = overrides.items !== undefined || overrides.versions !== undefined
     const resolveItem = (id: string) => overrides.items?.get(id) ?? items.get(id)
-    const resolution = pinned ? undefined : resolveSpecParts(spec)
-    const ceilingChosen = pinned
-      ? (overrides.ceiling ?? (state.ceiling ? resolveItem(state.ceiling) : undefined))
-      : (resolution?.ceilingItem ?? null)
-    const { source: ceilingSource, ...defaults } = ceiling(ceilingChosen)
+    const resolution = pinned ? undefined : resolveSpecParts(spec, overrides.partVersions)
+    const platform = overrides.platform
+    const ceilingChosen = platform
+      ? (overrides.ceiling ?? null)
+      : pinned
+        ? (overrides.ceiling ?? (state.ceiling ? resolveItem(state.ceiling) : undefined))
+        : (resolution?.ceilingItem ?? null)
+    const { source: ceilingSource, ...defaults } = ceiling(ceilingChosen, platform?.permission)
     const catalogItem = (id: string) => {
       if (pinned) return resolveItem(id)
       const found = resolution?.items.get(id)
@@ -6032,14 +6116,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (!blob) throw new Error(`The text of file ${fileID} is missing from the file store`)
       return blob.text()
     }
+    const builds = overrides.toolboxBuilds
+    const tools = builds
+      ? spec.tools.map((ref) => ("toolbox" in ref ? { ...ref, version: builds.get(ref.toolbox) ?? ref.version } : ref))
+      : spec.tools
     const result = AgentSpec.compile(
-      { ...spec, subagents: validSubagents },
+      { ...spec, tools, subagents: validSubagents },
       {
         agent: (id) => targetsByID.get(id) ?? (candidate?.id === id ? candidate : specs.get(id)),
         item: catalogItem,
         knowledge: (id) => {
           const base = knowledgeRecords.get(id)
-          return base && { id: base.id, name: base.name, description: base.description }
+          return base && { id, name: base.name, description: overrides.knowledge?.get(id) ?? base.description }
         },
         toolbox: (id, version) => toolboxCatalog(id, version, authModes.get(id)),
         toolboxVersions: (id) => toolboxVersionCatalog(id),
@@ -6059,9 +6147,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
         },
       },
       {
-        maxSteps: state.settings.maxSteps,
-        maxStepsCeiling: state.settings.maxStepsCeiling,
-        maxTokensCeiling: state.settings.maxTokensCeiling,
+        maxSteps: platform?.maxSteps ?? state.settings.maxSteps,
+        maxStepsCeiling: platform?.maxStepsCeiling ?? state.settings.maxStepsCeiling,
+        maxTokensCeiling: platform?.maxTokensCeiling ?? state.settings.maxTokensCeiling,
         ...defaults,
       },
     )
@@ -6202,7 +6290,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
   function compiledFor(id: string, selector?: AgentSelector): CompiledInfo | undefined {
     const target = selectorTarget(id, selector)
     if (target === undefined) return undefined
-    const pins = pinnedPolicies(selector)
+    // A release already fixes its policies; only the other targets are rebuilt from a session's policy pins.
+    const pins = releaseOf(id, target) ? undefined : pinnedPolicies(selector)
     if (pins) return pinnedCompiled.get(pinnedKey(id, target, pins)) ?? undefined
     return compiled.get(compileKey(id, target))
   }
@@ -6227,6 +6316,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const candidate = (found: CompiledInfo, spec: AgentSpecContract.Info) =>
       withChildren(agentWithCurrentName(id, found.agent), spec)
     const specOf = () => (target === "draft" ? specs.get(id) : record?.spec)
+    if (record?.release) {
+      const found = compiledFor(id, selector)
+      return found && (await withSessionPolicies(agentWithCurrentName(id, found.agent), record.release, pins ?? []))
+    }
     if (!pins) {
       const found = compiledFor(id, selector)
       const spec = specOf()
@@ -6282,6 +6375,392 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const resolved = "errors" in result || !identity ? null : identified(result, identity)
     pinnedCompiled.set(key, resolved)
     return resolved ? candidate(resolved, spec) : undefined
+  }
+
+  function releaseOf(id: string, target: number | "draft"): ReleaseContract.Info | undefined {
+    return target === "draft" ? undefined : versionRecordOfAgent(id, target)?.release
+  }
+
+  /** A session's policy pins the release does not share only ever narrow it. */
+  async function withSessionPolicies(
+    agent: Agent.Info,
+    release: ReleaseContract.Info,
+    pins: readonly Run.PartPin[],
+  ): Promise<Agent.Info | undefined> {
+    const node = release.manifest.agent
+    const held = [...node.parts, ...(node.platform.ceiling ? [node.platform.ceiling] : [])]
+    let narrowed = agent
+    for (const pin of pins) {
+      if (held.some((part) => part.id === pin.id && part.version === pin.version)) continue
+      const record = await options.registry.version(pin.id, pin.version)
+      if (!record || record.hash !== pin.hash) return undefined
+      const policy = Registry.PolicySpec.safeParse(record.spec)
+      if (!policy.success) return undefined
+      narrowed = {
+        ...narrowed,
+        permission: Release.narrow(narrowed.permission ?? {}, AgentSpec.normalizeRules(policy.data.rules)),
+      }
+    }
+    return narrowed
+  }
+
+  /**
+   * Resolves everything a saved spec would run with into one manifest node. Refuses a missing dependency, a delegation
+   * cycle and a resource the publisher may not read.
+   */
+  function resolveNode(
+    spec: AgentSpecContract.Info,
+    context: { actor?: Auth.Actor; path?: readonly string[]; partVersions?: ReadonlyMap<string, number> } = {},
+  ): { node: ReleaseContract.Node } | { errors: FieldError[] } {
+    const path = [...(context.path ?? []), spec.id]
+    const errors: FieldError[] = []
+    const subagents: ReleaseContract.Node["subagents"] = []
+    spec.subagents.forEach((ref, index) => {
+      const at = ["subagents", index]
+      const id = subagentRefID(ref)
+      const cycle = (ids: readonly string[]) => {
+        const repeated = ids.find((entry) => path.includes(entry))
+        if (repeated === undefined) return false
+        const name = specs.get(repeated)?.name ?? repeated
+        errors.push({ path: at, message: `Delegation cycle: '${name}' would delegate back to itself` })
+        return true
+      }
+      if (cycle([id])) return
+      const target = resolveSubagentRef(ref)
+      if ("error" in target) return errors.push({ path: at, message: target.error })
+      const frozen = versionRecordOfAgent(id, target.version)?.release?.manifest.agent
+      if (frozen) {
+        if (!cycle(Release.nodes(frozen).map((node) => node.agentID)))
+          subagents.push({ ref: subagentRefKey(ref), node: { ...frozen, version: target.version } })
+        return
+      }
+      const child = resolveNode(target.spec, { ...(context.actor ? { actor: context.actor } : {}), path })
+      if ("errors" in child)
+        return errors.push(
+          ...child.errors.map((error) => ({ path: at, message: `'${target.spec.name}': ${error.message}` })),
+        )
+      subagents.push({ ref: subagentRefKey(ref), node: { ...child.node, version: target.version } })
+    })
+    if (errors.length) return { errors }
+
+    const compiled = compile(spec, undefined, { partVersions: context.partVersions })
+    if ("errors" in compiled) return compiled
+    const resolution = resolveSpecParts(spec, context.partVersions)
+    const part = (resolved: ResolvedPart): ReleaseContract.Part => ({
+      kind: resolved.kind,
+      id: resolved.id,
+      version: resolved.version,
+      hash: resolved.hash,
+      name: resolved.name,
+      description: resolved.item.description,
+    })
+    const listed = new Set([...spec.prompts, ...spec.skills, ...spec.policies].map((ref) => AgentSpec.partID(ref)))
+    const ceilingPart = resolution.pins.find((entry) => entry.id === state.ceiling)
+
+    const guardrails: ReleaseContract.Guardrail[] = []
+    for (const id of new Set([...state.settings.guardrails, ...spec.guardrails])) {
+      const at = spec.guardrails.indexOf(id)
+      const fail = (message: string) => errors.push({ path: at < 0 ? ["guardrails"] : ["guardrails", at], message })
+      const item = items.get(id)
+      if (item?.kind !== "guardrail") {
+        fail(item ? `'${item.name}' is a ${item.kind}, not a guardrail` : `Unknown guardrail '${id}'`)
+        continue
+      }
+      const version = context.partVersions?.get(id) ?? itemVersions.get(id)
+      const record = version === undefined ? undefined : itemHistory.get(id)?.get(version)
+      const parsed = record && versionItem("guardrail", id, record.spec, item)
+      if (!record || parsed?.kind !== "guardrail") {
+        fail(`The guardrail '${item.name}' has no published version`)
+        continue
+      }
+      const model =
+        parsed.spec.type === "classifier"
+          ? (parsed.spec.model ?? providerRecords.get(parsed.spec.provider)?.info.models[0])
+          : undefined
+      guardrails.push({
+        id,
+        version: record.version,
+        hash: record.hash,
+        name: item.name,
+        ...(model === undefined ? {} : { model }),
+      })
+    }
+
+    const knowledgeBases = (spec.knowledgeBases ?? []).flatMap((id, index) => {
+      const base = knowledgeRecords.get(id)
+      if (base && knowledgeCanRead(base, context.actor)) return [{ id, description: base.description }]
+      errors.push({ path: ["knowledgeBases", index], message: `Unknown knowledge base '${id}'` })
+      return []
+    })
+    spec.tools.forEach((ref, index) => {
+      const head = "toolbox" in ref ? toolboxHeads.get(ref.toolbox) : undefined
+      if (head && context.actor && !canReadHead(head, context.actor))
+        errors.push({ path: ["tools", index], message: `Unknown toolbox '${head.id}'` })
+    })
+    if (errors.length) return { errors }
+
+    const provider = spec.provider === undefined ? undefined : providerRecords.get(spec.provider)?.info
+    return {
+      node: {
+        agentID: spec.id,
+        hash: Hash.agent(spec),
+        model: {
+          provider: spec.provider ?? null,
+          ...(provider ? { kind: provider.kind ?? "openai" } : {}),
+          model: spec.provider === undefined ? null : (spec.model ?? provider?.models[0] ?? null),
+          fallbacks: spec.fallbacks.map((fallback) => ({ provider: fallback.provider, model: fallback.model })),
+        },
+        parts: resolution.pins.filter((entry) => listed.has(entry.id)).map(part),
+        guardrails,
+        tools: toolPinsOf(compiled.agent),
+        knowledgeBases,
+        platform: platformNow(ceilingPart ? part(ceilingPart) : null),
+        subagents,
+      },
+    }
+  }
+
+  function platformNow(ceilingPart: ReleaseContract.Part | null): ReleaseContract.Platform {
+    const settings = state.settings
+    return structuredClone({
+      ceiling: ceilingPart,
+      permission: settings.permission,
+      maxSteps: settings.maxSteps,
+      maxStepsCeiling: settings.maxStepsCeiling,
+      maxTokens: settings.maxTokens,
+      maxTokensCeiling: settings.maxTokensCeiling,
+      compaction: { triggerTokens: settings.compaction.triggerTokens, keepRecent: settings.compaction.keepRecent },
+      toolOutputMaxChars: settings.toolOutputMaxChars,
+      repeatLimit: settings.repeatLimit,
+    })
+  }
+
+  function toolPinsOf(agent: Agent.Info): Toolbox.ToolPin[] {
+    return [...agent.tools, ...(agent.deferred ?? [])]
+      .flatMap((tool) => (tool.pin ? [tool.pin] : []))
+      .toSorted((a, b) => `${a.sourceID}:${a.toolName}`.localeCompare(`${b.sourceID}:${b.toolName}`))
+  }
+
+  /**
+   * What a release can hold a tool to. A native tool is this server's own code, so its wording follows the build that
+   * is running, like the engine's prompts: only its presence is compared.
+   */
+  function externalPins(pins: readonly Toolbox.ToolPin[]) {
+    return pins.map((pin) => {
+      const native =
+        pin.toolboxID !== undefined &&
+        versionsOf(pin.toolboxID).find((entry) => entry.version === pin.toolboxVersion)?.spec.sources[0]?.type ===
+          "native"
+      return native ? { ...pin, definitionHash: "" } : pin
+    })
+  }
+
+  /**
+   * Builds the agent a manifest node describes, with its delegation targets, from immutable versions only. Today's
+   * platform restrictions can narrow it and never loosen it.
+   */
+  function compileNode(
+    node: ReleaseContract.Node,
+    spec: AgentSpecContract.Info,
+    run: {
+      agentVersion?: number
+      /** A run already accepted: the parts it recorded, and its delegation targets. Unset admits a new run. */
+      accepted?: { parts: readonly Run.PartPin[]; dependencies: readonly Run.Dependency[] }
+    } = {},
+  ): { errors: FieldError[] } | CompiledInfo {
+    const fail = (path: (string | number)[], message: string) => ({ errors: [{ path, message }] })
+    if (Hash.agent(spec) !== node.hash) return fail(["hash"], `Agent '${spec.name}' no longer matches its release`)
+    const overrideItems = new Map<string, Registry.Item>()
+    const versions = new Map<string, number>()
+    const load = (
+      kind: ResolvedPart["kind"] | "guardrail",
+      entry: { id: string; version: number; hash: string; name: string; description?: string },
+    ): FieldError | undefined => {
+      const record = itemHistory.get(entry.id)?.get(entry.version)
+      const live = items.get(entry.id)
+      const item =
+        record?.hash === entry.hash
+          ? versionItem(kind, entry.id, record.spec, {
+              ...live,
+              name: entry.name,
+              description: entry.description ?? live?.description ?? "",
+            } as Registry.Item)
+          : undefined
+      if (!item)
+        return { path: ["release"], message: `The ${kind} '${entry.name}' version ${entry.version} is unavailable` }
+      overrideItems.set(entry.id, item)
+      versions.set(entry.id, entry.version)
+      return undefined
+    }
+    for (const part of [...node.parts, ...(node.platform.ceiling ? [node.platform.ceiling] : [])]) {
+      const error = load(part.kind, part)
+      if (error) return { errors: [error] }
+    }
+    // Platform guardrails only add: today's for a new run, the recorded ones for a run already accepted.
+    const frozen = new Set(node.guardrails.map((guardrail) => guardrail.id))
+    const added = run.accepted
+      ? run.accepted.parts.filter((pin) => pin.kind === "guardrail" && !frozen.has(pin.id))
+      : state.settings.guardrails.flatMap((id): Run.PartPin[] => {
+          const version = itemVersions.get(id)
+          const hash = version === undefined ? undefined : itemHistory.get(id)?.get(version)?.hash
+          return frozen.has(id) || version === undefined || hash === undefined
+            ? []
+            : [{ kind: "guardrail", id, version, hash }]
+        })
+    const guardrails = [
+      ...node.guardrails,
+      ...added.map((pin) => ({ ...pin, name: items.get(pin.id)?.name ?? pin.id, model: undefined })),
+    ]
+    for (const guardrail of guardrails) {
+      const error = load("guardrail", guardrail)
+      if (error) return { errors: [error] }
+      const item = overrideItems.get(guardrail.id)
+      if (item?.kind === "guardrail" && item.spec.type === "classifier" && guardrail.model !== undefined)
+        overrideItems.set(guardrail.id, { ...item, spec: { ...item.spec, model: guardrail.model } })
+    }
+
+    const subagentTargets = new Map<string, { spec: AgentSpecContract.Info; version: number }>()
+    const children: { node: ReleaseContract.Node; spec: AgentSpecContract.Info; version: number }[] = []
+    for (const entry of node.subagents) {
+      const version = entry.node.version!
+      const record = versionRecordOfAgent(entry.node.agentID, version)
+      if (!record) return fail(["subagents"], `Subagent version ${version} is unavailable`)
+      subagentTargets.set(entry.ref, { spec: record.spec, version })
+      children.push({ node: entry.node, spec: record.spec, version })
+    }
+
+    const ceilingItem = node.platform.ceiling && overrideItems.get(node.platform.ceiling.id)
+    const result = compile(spec, undefined, {
+      items: overrideItems,
+      versions,
+      ...(ceilingItem ? { ceiling: ceilingItem } : {}),
+      platform: node.platform,
+      guardrails: guardrails.map((guardrail) => guardrail.id),
+      knowledge: new Map(node.knowledgeBases.map((base) => [base.id, base.description])),
+      toolboxBuilds: new Map(
+        node.tools.flatMap((pin) =>
+          pin.toolboxID && pin.toolboxVersion !== undefined ? [[pin.toolboxID, pin.toolboxVersion] as const] : [],
+        ),
+      ),
+      subagentTargets,
+    })
+    if ("errors" in result) return result
+    if (Hash.sha256(externalPins(toolPinsOf(result.agent))) !== Hash.sha256(externalPins(node.tools)))
+      return fail(["tools"], `The tool definitions of agent '${spec.name}' changed since it was published`)
+
+    const settings = Release.changed(node.platform.permission, state.settings.permission)
+    // The ceiling a new run is admitted under, where someone has published or chosen another since.
+    const resolved =
+      run.accepted || !state.ceiling
+        ? undefined
+        : resolvePart(state.ceiling, "policy", { label: Registry.DEFAULT_LABEL })
+    const current =
+      resolved?.kind === "ok" &&
+      (resolved.part.id !== node.platform.ceiling?.id || resolved.part.hash !== node.platform.ceiling.hash)
+        ? ceiling(resolved.part.item)
+        : undefined
+    const sessionPolicies = (run.accepted?.parts ?? []).flatMap((pin) => {
+      if (pin.kind !== "policy" || versions.get(pin.id) === pin.version) return []
+      const policy = Registry.PolicySpec.safeParse(itemHistory.get(pin.id)?.get(pin.version)?.spec)
+      return policy.success ? [AgentSpec.normalizeRules(policy.data.rules)] : []
+    })
+    const permission = [
+      AgentSpec.normalizeRules(settings),
+      ...(current ? [current.policy] : []),
+      ...sessionPolicies,
+    ].reduce((rules, cap) => Release.narrow(rules, cap), result.agent.permission ?? {})
+    const noRemember = [...new Set([...(result.agent.noRemember ?? []), ...(current?.noRemember ?? [])])]
+
+    const bound: Agent.Info[] = []
+    for (const child of children) {
+      const dependency = run.accepted?.dependencies.find(
+        (entry) => entry.agentID === child.node.agentID && entry.version === child.version,
+      )
+      const built = compileNode(child.node, child.spec, {
+        agentVersion: child.version,
+        ...(run.accepted
+          ? { accepted: { parts: dependency?.parts ?? [], dependencies: run.accepted.dependencies } }
+          : {}),
+      })
+      if ("errors" in built) return built
+      bound.push({
+        ...agentWithCurrentName(child.node.agentID, built.agent),
+        target: { kind: "version", version: child.version, hash: child.node.hash },
+      })
+    }
+
+    const labels = new Map(
+      [...spec.prompts, ...spec.skills, ...spec.policies].map((ref) => [
+        AgentSpec.partID(ref),
+        typeof ref === "string" ? Registry.DEFAULT_LABEL : "label" in ref ? ref.label : undefined,
+      ]),
+    )
+    const pin = (kind: Run.PartPin["kind"], entry: { id: string; version: number; hash: string }): Run.PartPin => {
+      const label = kind === "guardrail" ? undefined : labels.get(entry.id)
+      return { kind, id: entry.id, version: entry.version, ...(label ? { label } : {}), hash: entry.hash }
+    }
+    const parts = [
+      ...(run.agentVersion === undefined
+        ? []
+        : [{ kind: "agent" as const, id: spec.id, version: run.agentVersion, hash: node.hash }]),
+      ...node.parts.map((part) => pin(part.kind, part)),
+      ...(node.platform.ceiling && !node.parts.some((part) => part.id === node.platform.ceiling?.id)
+        ? [pin("policy", node.platform.ceiling)]
+        : []),
+      ...guardrails.map((guardrail) => pin("guardrail", guardrail)),
+    ]
+    const { maxTokens, compaction, toolOutputMaxChars, repeatLimit } = node.platform
+    const budget = result.agent.budget
+    const agent: ReleasedAgent = {
+      ...result.agent,
+      maxSteps: Math.min(result.agent.maxSteps, state.settings.maxStepsCeiling),
+      ...(budget?.maxTokens === undefined
+        ? {}
+        : { budget: { ...budget, maxTokens: Math.min(budget.maxTokens, state.settings.maxTokensCeiling) } }),
+      ...(node.model.provider ? { provider: node.model.provider, model: node.model.model ?? undefined } : {}),
+      permission,
+      ...(noRemember.length ? { noRemember } : {}),
+      ...(parts.length ? { parts } : {}),
+      ...(bound.length ? { children: bound } : {}),
+      release: { maxTokens, compaction, toolOutputMaxChars, repeatLimit },
+    }
+    return { ...result, agent }
+  }
+
+  /** A release's node with some registry versions swapped, for testing them against it. */
+  function withPartVersions(node: ReleaseContract.Node, versions: ReadonlyMap<string, number>): ReleaseContract.Node {
+    const swap = (part: ReleaseContract.Part): ReleaseContract.Part => {
+      const version = versions.get(part.id)
+      const record = version === undefined ? undefined : itemHistory.get(part.id)?.get(version)
+      return record ? { ...part, version: record.version, hash: record.hash } : part
+    }
+    return {
+      ...node,
+      parts: node.parts.map(swap),
+      platform: { ...node.platform, ceiling: node.platform.ceiling && swap(node.platform.ceiling) },
+    }
+  }
+
+  /** The release a publish of this spec would store, checked to run. Nothing is stored. */
+  function freeze(
+    spec: AgentSpecContract.Info,
+    actor?: Auth.Actor,
+  ): { release: Pick<ReleaseContract.Info, "digest" | "manifest"> } | { errors: FieldError[] } {
+    const resolved = resolveNode(spec, actor ? { actor } : {})
+    if ("errors" in resolved) return resolved
+    const manifest = ReleaseContract.Manifest.parse({ compiler: ReleaseContract.COMPILER, agent: resolved.node })
+    const built = compileNode(manifest.agent, spec)
+    if ("errors" in built) return built
+    return { release: { digest: Release.digest(manifest), manifest } }
+  }
+
+  /** Agents with a published version that needs this resource to run. */
+  function releaseUsersOf(id: string) {
+    return [...specs.values()].filter((spec) =>
+      (agentVersionRecords.get(spec.id) ?? []).some(
+        (record) => record.release && Release.references(record.release.manifest).has(id),
+      ),
+    )
   }
 
   function resolvedPartPins(
@@ -6359,7 +6838,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
    * key of settings `permission`, which the engine layers under each agent: otherwise a key only settings sets would
    * decide calls the ceiling leaves to its `*`.
    */
-  function ceiling(pinned?: Registry.Item | null): {
+  function ceiling(
+    pinned?: Registry.Item | null,
+    permission = state.settings.permission,
+  ): {
     policy: Permission.Ruleset
     noRemember: string[]
     source: AgentContract.Effective["ceiling"]
@@ -6367,12 +6849,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const chosen = pinned === null ? undefined : (pinned ?? (state.ceiling ? items.get(state.ceiling) : undefined))
     if (chosen?.kind !== "policy")
       return {
-        policy: AgentSpec.normalizeRules(state.settings.permission),
+        policy: AgentSpec.normalizeRules(permission),
         noRemember: [],
         source: { source: "server" },
       }
     const rules = AgentSpec.normalizeRules(chosen.spec.rules)
-    const settings = AgentSpec.normalizeRules(state.settings.permission)
+    const settings = AgentSpec.normalizeRules(permission)
     const fallback = rules["*"] ?? "ask"
     const covered = Object.fromEntries(Object.keys(settings).map((key) => [key, rules[key] ?? fallback]))
     return {
@@ -10006,6 +10488,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (agentPin?.version !== target.version || agentPin.hash !== target.hash)
       return { errors: [{ path: ["parts"], message: `The run has no pin for agent version ${target.version}` }] }
     const dependencies = snapshot.dependencies ?? []
+    const record = versionRecordOfAgent(info.agentID, target.version)
+    if (record?.release) return restoreRelease(info, record, record.release, snapshot)
     const restored = new Map<string, Agent.Info>()
     const errors: Agent.RecoveryErrors = []
     const restore = async (agent: Agent.Info): Promise<Agent.Info> => {
@@ -10038,7 +10522,37 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     const root = await recoverAgent(info, dependencies)
     if ("errors" in root) return root
-    // Limits may have tightened since; they never loosen for an accepted run.
+    const agent = await restore(withinLimits(root, snapshot))
+    return errors.length ? { errors } : agent
+  }
+
+  /** A run of a release is rebuilt from the manifest it was accepted with. */
+  function restoreRelease(
+    info: { pins?: Toolbox.ToolPin[]; parts?: Run.PartPin[] },
+    record: AgentStore.VersionRecord,
+    release: ReleaseContract.Info,
+    snapshot: Run.Snapshot,
+  ): Agent.Recovery {
+    const errors = recoverPins(info.pins ?? [])
+    if (errors.length) return { errors }
+    const built = compileNode(release.manifest.agent, record.spec, {
+      agentVersion: record.version,
+      accepted: { parts: info.parts ?? [], dependencies: snapshot.dependencies ?? [] },
+    })
+    if ("errors" in built) return built
+    // Every part the run recorded must still be what it compiles from; a session's own policies only narrow.
+    const compiled = built.agent.parts ?? []
+    const missing = (info.parts ?? []).find(
+      (pin) =>
+        pin.kind !== "policy" &&
+        !compiled.some((part) => part.id === pin.id && part.version === pin.version && part.hash === pin.hash),
+    )
+    if (missing) return { errors: [{ path: ["parts"], message: `The run's ${missing.kind} pin does not match` }] }
+    return withinLimits(built.agent, snapshot)
+  }
+
+  /** Limits may have tightened since; they never loosen for an accepted run. */
+  function withinLimits(root: Agent.Info, snapshot: Run.Snapshot): Agent.Info {
     const budget = {
       ...root.budget,
       ...(snapshot.limits.maxTokens === undefined
@@ -10048,12 +10562,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ? {}
         : { maxCost: Math.min(snapshot.limits.maxCost, root.budget?.maxCost ?? Infinity) }),
     }
-    const agent = await restore({
+    return {
       ...root,
       maxSteps: Math.min(root.maxSteps, snapshot.limits.maxSteps),
       ...(Object.keys(budget).length ? { budget } : {}),
-    })
-    return errors.length ? { errors } : agent
+    }
   }
 
   async function recoverAgent(
@@ -10458,7 +10971,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const versionKey = compileKey(spec.id, record.version)
       compiled.delete(versionKey)
       broken.delete(versionKey)
-      const versionResult = compile(record.spec, undefined, { agentVersion: record.version })
+      const versionResult = record.release
+        ? compileNode(record.release.manifest.agent, record.spec, { agentVersion: record.version })
+        : compile(record.spec, undefined, { agentVersion: record.version })
       if ("errors" in versionResult) broken.set(versionKey, versionResult.errors)
       else compiled.set(versionKey, identified(versionResult, versionTarget(record)))
     }

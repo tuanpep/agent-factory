@@ -4,6 +4,8 @@ import { describe, expect, test } from "bun:test"
 import { Migrations } from "@xone/agent/store/migrations"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Id } from "@xone/contracts/id"
+import { Release } from "@xone/contracts/release"
+import { Settings } from "@xone/contracts/settings"
 
 import { tmpDatabase, url } from "../../agent/test/lib/postgres"
 import { AgentStore } from "../src/agent-store"
@@ -38,6 +40,36 @@ const adapters: [string, boolean, () => Promise<AgentStore.Store & AsyncDisposab
   ],
 ]
 
+/** A minimal release for a spec: what the store holds is opaque to it, apart from the root hash. */
+const releaseFor = (spec: AgentSpec.Info) => {
+  const settings = Settings.Info.parse({ webhooks: [] })
+  const manifest = Release.Manifest.parse({
+    compiler: Release.COMPILER,
+    agent: {
+      agentID: spec.id,
+      hash: Hash.agent(spec),
+      model: { provider: null, model: null, fallbacks: [] },
+      parts: [],
+      guardrails: [],
+      tools: [],
+      knowledgeBases: [],
+      platform: {
+        ceiling: null,
+        permission: {},
+        maxSteps: settings.maxSteps,
+        maxStepsCeiling: settings.maxStepsCeiling,
+        maxTokens: settings.maxTokens,
+        maxTokensCeiling: settings.maxTokensCeiling,
+        compaction: settings.compaction,
+        toolOutputMaxChars: settings.toolOutputMaxChars,
+        repeatLimit: settings.repeatLimit,
+      },
+      subagents: [],
+    },
+  })
+  return { digest: Hash.sha256(manifest), manifest }
+}
+
 adapters.forEach(([name, skip, open]) => {
   describe.skipIf(skip)(`agent release store: ${name}`, () => {
     test("saves the draft separately from versions and moves latest on publish", async () => {
@@ -69,6 +101,25 @@ adapters.forEach(([name, skip, open]) => {
         name: "ConfigConflict",
       })
       expect((await store.draft(id))?.spec.prompt).toBe("second")
+    })
+
+    test("stores a release with its version and never invents one", async () => {
+      await using store = await open()
+      const id = Id.create("agent")
+      const spec = AgentSpec.Info.parse({ id, name: id, prompt: "first" })
+      await store.create(spec)
+      const before = await store.publish(id, { author: "usr_author" })
+      expect(before).not.toHaveProperty("release")
+
+      await expect(
+        store.publish(id, { author: "usr_author", release: releaseFor({ ...spec, prompt: "other" }) }),
+      ).rejects.toMatchObject({ name: "ConfigConflict" })
+      expect(await store.versions(id)).toHaveLength(1)
+
+      const release = releaseFor(spec)
+      await store.publish(id, { author: "usr_author", release })
+      expect((await store.version(id, 2))?.release).toEqual({ ...release, revision: 1 })
+      expect(await store.version(id, 1)).not.toHaveProperty("release")
     })
 
     test("promotes labels with compare-and-swap and resolves them", async () => {
@@ -153,7 +204,7 @@ test.skipIf(!url)("PostgreSQL backfills production labels to each agent's latest
         scope: PostgresAgentStore.migration.scope,
         // Labels, instruction drafts, maintainers, label routing and the MCP version rewrite ship after the
         // version table, so stop before them.
-        steps: PostgresAgentStore.migration.steps.slice(0, -5),
+        steps: PostgresAgentStore.migration.steps.slice(0, -6),
       },
     ])
     await sql`INSERT INTO agent (id, name, spec, revision)

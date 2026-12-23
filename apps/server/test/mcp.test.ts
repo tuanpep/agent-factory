@@ -403,6 +403,8 @@ test("output artifacts come back as resource links", async () => {
   ])
   const current = await ctx.admin.client.settings.get()
   await ctx.admin.client.settings.update({ ...current, permission: { write_file: "allow" } })
+  // A published version keeps the rules it was published under; publishing again picks up the looser one.
+  await ctx.admin.client.agent.publish(ctx.runner.id)
   const session = await connect(ctx, ctx.token)
   const result = await call(ctx, ctx.token, session, "ask_runner", { task: "write a report" })
   const link = result.content.find((part) => part.type === "resource_link")

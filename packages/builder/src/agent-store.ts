@@ -3,6 +3,7 @@ export * as AgentStore from "./agent-store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Change } from "@xone/contracts/change"
 import type { Memory } from "@xone/contracts/memory"
+import type { Release } from "@xone/contracts/release"
 
 import { Hash } from "./hash"
 import { Revision } from "./revision"
@@ -16,6 +17,8 @@ export interface VersionRecord {
   changelog: string | null
   author: string
   createdAt: string
+  /** Absent on versions published before releases existed. */
+  release?: Release.Info
 }
 
 /** Who publishes a version and when it must still match the head revision the caller read. */
@@ -23,6 +26,8 @@ export interface PublishOptions {
   author: string
   changelog?: string | null
   expectedRevision?: number
+  /** Stored with the version, in one write. Its root hash must be the draft's. */
+  release?: Pick<Release.Info, "digest" | "manifest">
 }
 
 /** A proposed instruction change opened by memory extraction; never mutates the agent head or published versions. */
@@ -131,6 +136,18 @@ export interface ChangeRequestRecord {
   conflicts?: Change.FieldError[]
   createdAt: string
   updatedAt: string
+}
+
+/** The release a new version is stored with, bound to the draft revision it is published from. */
+export function releaseOf(
+  revision: number,
+  spec: AgentSpec.Info,
+  options: PublishOptions,
+): Pick<VersionRecord, "release"> {
+  if (!options.release) return {}
+  if (options.release.manifest.agent.hash !== Hash.agent(spec))
+    throw new Revision.ConflictError(`Agent ${spec.id} changed while publishing`, { value: spec, revision })
+  return { release: structuredClone({ ...options.release, revision }) }
 }
 
 /** Thrown by the store when a change request write loses a revision race. */
@@ -261,6 +278,7 @@ export function memory(): Store {
         changelog: options.changelog ?? null,
         author: options.author,
         createdAt: new Date().toISOString(),
+        ...releaseOf(current.revision, spec, options),
       }
       list.push(record)
       history.set(agentID, list)

@@ -94,6 +94,8 @@ export async function exportAgent(source: AgentSource, id: string, query: unknow
   const spec = record?.spec ?? draft
   const version = record?.version
   const includeLock = parsedQuery.data.lock === "true"
+  // A released version locks what it was published with, wherever the labels point now.
+  const frozen = record?.release?.manifest.agent
   const errors: FieldError[] = []
   const lock: Manifest.LockEntry[] = []
 
@@ -118,6 +120,11 @@ export async function exportAgent(source: AgentSource, id: string, query: unknow
             : { version: ref.version }
       exported.push({ [kind]: item.name, ...selector })
       if (!includeLock) continue
+      const part = frozen?.parts.find((entry) => entry.id === itemID)
+      if (part) {
+        lock.push({ kind, name: item.name, ...selector, version: part.version, hash: part.hash })
+        continue
+      }
       if ("label" in selector) {
         const labels: Registry.Labels = "labels" in item && item.labels ? item.labels : {}
         const version = labels[selector.label]
@@ -180,6 +187,12 @@ export async function exportAgent(source: AgentSource, id: string, query: unknow
           : { label: ref.label }
     subagents.push({ agent: sub.name, ...selector })
     if (!includeLock) continue
+    const key = "label" in selector ? `${agentID}|label:${selector.label}` : `${agentID}|version:${selector.version}`
+    const node = frozen?.subagents.find((entry) => entry.ref === key)?.node
+    if (node) {
+      lock.push({ kind: "agent", name: sub.name, ...selector, version: node.version!, hash: node.hash })
+      continue
+    }
     if ("label" in selector) {
       const labels = source.labels ? await source.labels(sub.id) : undefined
       const pointed = labels?.[selector.label]

@@ -99,12 +99,31 @@ export const RunInput = z.object({
 })
 export type RunInput = z.infer<typeof RunInput>
 
+/**
+ * What a result is evidence about. A draft and a published version stay different targets even with equal content, and
+ * a result says nothing about a target or a digest it does not name.
+ */
+export const Identity = z.object({
+  target: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("draft"), revision: z.number().int().positive(), hash: z.string() }),
+    z.strictObject({ kind: z.literal("version"), version: z.number().int().positive(), hash: z.string() }),
+  ]),
+  /** Digest of the manifest the run was compiled from, part overrides included. Absent when nothing compiled. */
+  digest: z.string().optional(),
+  compiler: z.number().int().positive(),
+  /** Hash of the case's task and assertions as they were run. */
+  caseHash: z.string(),
+})
+export type Identity = z.infer<typeof Identity>
+
 /** One execution of a saved case against a candidate. */
 export const Run = z.object({
   id: Id.AgentTestRun,
   caseID: Id.AgentTest,
   candidate: Candidate,
   model: Model,
+  /** Absent on results recorded before identities were stored: they cannot be attributed to any configuration. */
+  identity: Identity.optional(),
   status: RunStatus,
   results: z.array(AssertionResult).default([]),
   /** Present when status is `error`. */
