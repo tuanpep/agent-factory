@@ -96,6 +96,12 @@ export async function exportAgent(source: AgentSource, id: string, query: unknow
   // Dropping the rules would give an imported copy other prompts and models, so nothing is exported instead.
   if (spec.routing)
     return { errors: [{ path: ["routing"], message: "An agent with routing rules cannot be exported yet" }] }
+  if (spec.providerSwitch)
+    return {
+      errors: [
+        { path: ["providerSwitch"], message: "An agent with an approved provider switch cannot be exported yet" },
+      ],
+    }
   const includeLock = parsedQuery.data.lock === "true"
   // A released version locks what it was published with, wherever the labels point now.
   const frozen = record?.release?.manifest.agent

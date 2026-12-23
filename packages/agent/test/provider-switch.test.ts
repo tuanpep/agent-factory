@@ -234,6 +234,15 @@ describe("an approved provider switch", () => {
     expect(ctx.first.requests).toHaveLength(0)
   })
 
+  test("never switches in a call that cannot record the switch", async () => {
+    const primary = ScriptedModel.create([{ error: offline() }])
+    const backup = ScriptedModel.create([{ text: "backup" }])
+    const model = FallbackModel.wrap(named(primary, "primary"), [named(backup, "backup")], { approved: true })
+    const switching = { held: async () => undefined, refuse: async () => undefined, revoked: async () => undefined }
+    await expect(model.generate({ messages: user, switching })).rejects.toThrow("offline")
+    expect(backup.requests).toHaveLength(0)
+  })
+
   test("gives the host the spend the run has left", async () => {
     const seen: unknown[] = []
     const ctx = setup({

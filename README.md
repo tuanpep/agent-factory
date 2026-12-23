@@ -720,7 +720,8 @@ the run or its session has an unknown outcome.
 
 An agent may instead opt in to one approved switch:
 `providerSwitch: { profiles: [<modelProfiles id>, ...], destinations: [<destination id>, ...] }`. It excludes
-`fallbacks` and routing. It can only be saved or published when an admin has approved each pair in the settings:
+`fallbacks` and routing, and such an agent cannot be exported as a manifest yet. It can only be saved or published when an
+admin has approved each pair in the settings:
 
 ```json
 {

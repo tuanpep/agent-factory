@@ -120,7 +120,8 @@ export function wrap(primary: Model.Info, fallbacks: readonly Model.Info[], opti
           ? "output_started"
           : request.signal?.aborted
             ? "cancelled"
-            : gate
+            : // A switch that cannot be recorded, such as during compaction, would not be remembered as the one.
+              gate && request.onSwitch
               ? "no_alternative"
               : "not_allowed"
       if (gate && kept === "no_alternative") {
