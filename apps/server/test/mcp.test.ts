@@ -17,6 +17,7 @@ import { SecretStore } from "@xone/builder/secret-store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Event } from "@xone/contracts/event"
 import { McpEndpoint } from "@xone/contracts/mcp-endpoint"
+import { RunTimeline } from "@xone/contracts/run-timeline"
 
 import { Server } from "../src/server"
 import { adminSession, cookieJar } from "./lib/client"
@@ -859,4 +860,37 @@ test("a task run asks for permission through elicitation and delivers its result
     (event): event is Extract<Event.Info, { type: "permission.replied" }> => event.type === "permission.replied",
   )
   expect(replied).toMatchObject({ reply: "once", timedOut: false })
+})
+
+test("an answer that never meets the completion rules is flagged to the MCP caller, the client and the audit", async () => {
+  const ctx = await setup([{ text: "I filed it." }, { text: "Still filed." }])
+  await ctx.app.agents.create(
+    AgentSpec.Input.parse({
+      name: "strict",
+      description: "Files tickets.",
+      completion: { enabled: true, evidence: [{ type: "tool", tool: "write_file" }] },
+    }),
+  )
+  const session = await connect(ctx, ctx.token)
+  const result = await call(ctx, ctx.token, session, "ask_strict", { task: "file it" })
+
+  expect(result.isError).toBe(true)
+  expect(result.structuredContent).toMatchObject({
+    status: "completed",
+    stopReason: "criteria_unmet",
+    answer: "Still filed.",
+  })
+  expect(JSON.stringify(result.content)).toContain("Completion criteria were not met")
+  const runID = result.structuredContent!.runID
+  const { run } = await ctx.admin.client.run.audit(runID)
+  expect(run.stopReason).toBe("criteria_unmet")
+  expect(run.outcome.warnings).toEqual([expect.stringContaining("Completion criteria were not met")])
+  const events: Event.Streamed[] = []
+  await ctx.admin.client.run.events(runID, { onEvent: (event) => events.push(event) })
+  const view = RunTimeline.fold(await ctx.admin.client.run.get(runID), events)
+  expect(view).toMatchObject({ stopReason: "criteria_unmet", answer: "Still filed." })
+  expect(view.trace.filter((item) => item.kind === "completion")).toEqual([
+    expect.objectContaining({ attempt: 1, outcome: "unmet", next: "correct" }),
+    expect.objectContaining({ attempt: 2, outcome: "unmet", next: "publish" }),
+  ])
 })

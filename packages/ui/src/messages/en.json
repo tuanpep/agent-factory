@@ -160,10 +160,10 @@
           "interrupted": "the process stopped while judging"
         },
         "met": "Completion check {attempt} passed",
-        "unmet": "Completion check {attempt} failed: {detail}",
-        "unavailable": "Completion check {attempt} could not be made: {detail}",
+        "unmet": "Completion check {attempt} failed: {message}",
+        "unavailable": "Completion check {attempt} could not be made: {message}",
         "correcting": "One correction turn given, with writes disabled",
-        "score": "score {score} below {threshold}"
+        "score": "score {value} below {max}"
       },
       "memorySaved": "Remembered: {text}",
       "memoryUpdated": "Updated memory: {text}",

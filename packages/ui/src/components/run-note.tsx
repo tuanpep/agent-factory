@@ -151,8 +151,8 @@ export function RunNote({ item }: { item: RunNoteValue }) {
                 ...(item.outcome === "unmet" && item.score !== undefined
                   ? [
                       t("completion.score", {
-                        score: item.score,
-                        threshold: item.threshold ?? 0,
+                        value: item.score,
+                        max: item.threshold ?? 0,
                       }),
                     ]
                   : []),
@@ -160,7 +160,7 @@ export function RunNote({ item }: { item: RunNoteValue }) {
               ].join("; ");
         const line = t(`completion.${item.outcome}`, {
           attempt: item.attempt,
-          detail,
+          message: detail,
         });
         return item.next === "correct"
           ? `${line}. ${t("completion.correcting")}`

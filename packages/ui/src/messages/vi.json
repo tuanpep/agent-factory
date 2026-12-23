@@ -160,10 +160,10 @@
           "interrupted": "tiến trình dừng khi đang chấm"
         },
         "met": "Lần kiểm tra hoàn thành {attempt}: đạt",
-        "unmet": "Lần kiểm tra hoàn thành {attempt}: không đạt ({detail})",
-        "unavailable": "Không thực hiện được lần kiểm tra hoàn thành {attempt}: {detail}",
+        "unmet": "Lần kiểm tra hoàn thành {attempt}: không đạt ({message})",
+        "unavailable": "Không thực hiện được lần kiểm tra hoàn thành {attempt}: {message}",
         "correcting": "Đã cho một lượt sửa, không được ghi",
-        "score": "điểm {score} dưới ngưỡng {threshold}"
+        "score": "điểm {value} dưới ngưỡng {max}"
       },
       "memorySaved": "Đã ghi nhớ: {text}",
       "memoryUpdated": "Đã cập nhật bộ nhớ: {text}",
