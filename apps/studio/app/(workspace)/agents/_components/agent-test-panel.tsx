@@ -14,9 +14,12 @@ import classes from "./agent-editor.module.css";
 export function AgentTestPanel({
   agentID,
   side = false,
+  blocker,
 }: {
   agentID: string;
   side?: boolean;
+  /** Why the draft cannot be tested right now, if it cannot. */
+  blocker?: () => string | undefined;
 }) {
   const t = useTranslations("Agents.test");
   const [task, setTask] = useState("");
@@ -44,7 +47,12 @@ export function AgentTestPanel({
   }, [run]);
 
   async function start() {
-    setError(undefined);
+    const blocked = blocker?.();
+    setError(blocked);
+    if (blocked) {
+      setRun(undefined);
+      return;
+    }
     setPending(true);
     try {
       // The run create route accepts the draft selector; the Studio sends it as written.

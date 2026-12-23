@@ -1,6 +1,7 @@
 import { AgentSpec } from "@xone/contracts/agent-spec";
 import { Inputs } from "@xone/contracts/inputs";
 import { Registry } from "@xone/contracts/registry";
+import { z } from "zod";
 
 import {
   type Issues,
@@ -68,6 +69,14 @@ export type InputFilesDraft = {
   description: string;
 };
 
+export type OutputFileDraft = {
+  name: string;
+  mediaType: string;
+  required: boolean;
+  /** Stored declaration this row edits, so an untouched row keeps exactly what was saved. */
+  source?: AgentSpec.OutputFile;
+};
+
 export type AgentDraft = Omit<
   AgentSpec.Input,
   "tools" | "permission" | "limits" | "fallbacks" | "io"
@@ -84,8 +93,12 @@ export type AgentDraft = Omit<
   /** Stored input schema; edited rows patch it so unsupported fields and constraints survive. */
   inputSchemaBase?: Record<string, unknown>;
   filenameTemplate: string;
-  /** Output declarations the editor does not edit. */
-  ioOutput?: Omit<AgentSpec.Output, "filenameTemplate">;
+  resultFields: InputFieldDraft[];
+  /** Stored result schema; edited rows patch it like `inputSchemaBase`. */
+  resultSchemaBase?: Record<string, unknown>;
+  outputFiles: OutputFileDraft[];
+  /** Stored declarations. A section the user did not edit is sent back exactly as it was. */
+  ioBase?: AgentSpec.IO;
 };
 
 export type RuleMessages = Record<RuleError, string>;
@@ -93,6 +106,29 @@ export type RuleMessages = Record<RuleError, string>;
 export const DEFAULT_RULE_MESSAGES: RuleMessages = {
   tool: "Every rule needs a tool.",
   duplicate: "Two rules cover the same tool and pattern.",
+};
+
+export type OutputMessages = {
+  fieldName: string;
+  duplicateField: string;
+  preservedField: string;
+  options: string;
+  schemaRoot: string;
+  /** Followed by the validator's reason. */
+  schema: string;
+  fileName: string;
+  duplicateFile: string;
+};
+
+export const DEFAULT_OUTPUT_MESSAGES: OutputMessages = {
+  fieldName: "Name the result field.",
+  duplicateField: "Use each result field name once.",
+  preservedField: "This name is used by a preserved result field.",
+  options: "Add at least one option.",
+  schemaRoot: "The result schema must describe an object. Remove it to continue.",
+  schema: "The result schema cannot be used. Fix or remove it.",
+  fileName: "Name the file.",
+  duplicateFile: "Another expected file already uses this name.",
 };
 
 const emptyInputFiles = (): InputFilesDraft => ({
@@ -126,6 +162,8 @@ export const emptyDraft = (): AgentDraft => ({
   inputFields: [],
   inputFiles: emptyInputFiles(),
   filenameTemplate: "",
+  resultFields: [],
+  outputFiles: [],
 });
 
 const editableFieldType = (
@@ -204,19 +242,29 @@ const toToolDraft = (tool: AgentSpec.ToolRef): ToolDraft =>
         tools: tool.tools ?? [],
       };
 
+const outputFileRows = (
+  files: AgentSpec.OutputFile[] | undefined,
+): OutputFileDraft[] =>
+  (files ?? []).map((file) => ({
+    name: file.name,
+    mediaType: file.mediaType ?? "",
+    required: file.required ?? false,
+    source: file,
+  }));
+
 /** Converts a stored agent into the editable draft, keeping reference and rule order. */
 export function toDraft(spec: AgentSpec.Info): AgentDraft {
   const { id: _, tools, permission, limits, io, ...rest } = spec;
   const inputSchemaBase = io?.input?.schema;
-  const { filenameTemplate, ...ioOutput } = io?.output ?? {};
+  const resultSchemaBase = io?.output?.schema;
   return {
     ...rest,
     fallbacks: spec.fallbacks.map((fallback) => ({ ...fallback })),
-    filenameTemplate: filenameTemplate ?? "",
-    ...(io?.output &&
-    (filenameTemplate === undefined || Object.keys(ioOutput).length)
-      ? { ioOutput }
-      : {}),
+    filenameTemplate: io?.output?.filenameTemplate ?? "",
+    ...(io === undefined ? {} : { ioBase: io }),
+    ...(resultSchemaBase === undefined ? {} : { resultSchemaBase }),
+    resultFields: inputFieldsFromSchema(resultSchemaBase),
+    outputFiles: outputFileRows(io?.output?.files),
     ...(inputSchemaBase === undefined ? {} : { inputSchemaBase }),
     inputFields: inputFieldsFromSchema(inputSchemaBase),
     inputFiles: inputFilesFrom(io?.input?.files),
@@ -486,6 +534,156 @@ export function inputSchema(
   return schema;
 }
 
+const sameJson = (a: unknown, b: unknown) =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/** The form can only add or change result fields under an object root. */
+export const resultSchemaEditable = (
+  base: Record<string, unknown> | undefined,
+) => base === undefined || base.type === "object";
+
+/** The result schema the form describes; the stored one, verbatim, while its rows are untouched. */
+export function resultSchema(
+  draft: Pick<AgentDraft, "resultFields" | "resultSchemaBase" | "ioBase">,
+): Record<string, unknown> | undefined {
+  const base = draft.resultSchemaBase;
+  const untouched =
+    sameJson(base, draft.ioBase?.output?.schema) &&
+    sameJson(draft.resultFields, inputFieldsFromSchema(base));
+  if (untouched || !resultSchemaEditable(base)) return base;
+  const schema = inputSchema({
+    inputFields: draft.resultFields,
+    inputSchemaBase: base,
+  });
+  // Required names without a property have no row, so carry them over.
+  const declared = isRecord(base?.properties) ? base.properties : {};
+  const orphans = Array.isArray(base?.required)
+    ? base.required.filter(
+        (name): name is string =>
+          typeof name === "string" && !Object.hasOwn(declared, name),
+      )
+    : [];
+  if (!schema || orphans.length === 0) return schema;
+  const required = Array.isArray(schema.required) ? schema.required : [];
+  return { ...schema, required: [...new Set([...required, ...orphans])] };
+}
+
+/** The same rule the engine applies to a result contract: an object root that compiles. */
+function resultSchemaIssue(
+  schema: Record<string, unknown>,
+  messages: OutputMessages,
+): string | undefined {
+  if (schema.type !== "object") return messages.schemaRoot;
+  try {
+    z.fromJSONSchema(schema as Parameters<typeof z.fromJSONSchema>[0]);
+    return undefined;
+  } catch (cause) {
+    return `${messages.schema} (${cause instanceof Error ? cause.message : String(cause)})`;
+  }
+}
+
+function outputFile(row: OutputFileDraft): AgentSpec.OutputFile {
+  const source = row.source;
+  if (
+    source &&
+    row.name === source.name &&
+    row.mediaType === (source.mediaType ?? "") &&
+    row.required === (source.required ?? false)
+  )
+    return source;
+  const mediaType = row.mediaType.trim();
+  return {
+    name: row.name.trim(),
+    ...(mediaType ? { mediaType } : {}),
+    ...(row.required || source?.required !== undefined
+      ? { required: row.required }
+      : {}),
+  };
+}
+
+type OutputParts = Pick<
+  AgentDraft,
+  | "resultFields"
+  | "resultSchemaBase"
+  | "outputFiles"
+  | "filenameTemplate"
+  | "ioBase"
+>;
+
+/** The declared output: the stored one with only the edited parts replaced. */
+function toOutput(draft: OutputParts): AgentSpec.Output | undefined {
+  const base = draft.ioBase?.output;
+  const output: AgentSpec.Output = { ...base };
+
+  const schema = resultSchema(draft);
+  if (schema === undefined) delete output.schema;
+  else output.schema = schema;
+
+  if (!sameJson(draft.outputFiles, outputFileRows(base?.files))) {
+    if (draft.outputFiles.length === 0) delete output.files;
+    else output.files = draft.outputFiles.map(outputFile);
+  }
+
+  const template = draft.filenameTemplate.trim();
+  if (template) output.filenameTemplate = template;
+  else delete output.filenameTemplate;
+
+  return Object.keys(output).length > 0 || sameJson(output, base)
+    ? output
+    : undefined;
+}
+
+/** What keeps the declared output from being saved or tested, keyed by the server's field paths. */
+export function outputIssues(
+  draft: OutputParts,
+  messages: OutputMessages = DEFAULT_OUTPUT_MESSAGES,
+): Issues {
+  const issues: Issues = {};
+  const preserved = new Set(
+    preservedInputProperties(draft.resultSchemaBase).map(([name]) => name),
+  );
+  const fieldNames = new Set<string>();
+  draft.resultFields.forEach((field, index) => {
+    const name = field.name.trim();
+    const path = `io.output.schema.${index}`;
+    if (!name) issues[`${path}.name`] = messages.fieldName;
+    else if (preserved.has(name))
+      issues[`${path}.name`] = messages.preservedField;
+    else if (fieldNames.has(name))
+      issues[`${path}.name`] = messages.duplicateField;
+    fieldNames.add(name);
+    if (field.type === "enum" && splitList(field.enumValues).length === 0)
+      issues[`${path}.enumValues`] = messages.options;
+  });
+
+  const fileNames = new Set<string>();
+  draft.outputFiles.forEach((file, index) => {
+    const name = file.name.trim();
+    const path = `io.output.files.${index}.name`;
+    if (!name) issues[path] = messages.fileName;
+    else if (fileNames.has(name)) issues[path] = messages.duplicateFile;
+    fileNames.add(name);
+  });
+
+  const output = toOutput(draft);
+  const parsed = AgentSpec.Output.optional().safeParse(output);
+  const found = parsed.success ? {} : toIssues(parsed.error.issues);
+  const schemaIssue =
+    output?.schema === undefined
+      ? undefined
+      : resultSchemaIssue(output.schema, messages);
+  return {
+    ...Object.fromEntries(
+      Object.entries(found).map(([path, message]) => [
+        `io.output.${path}`,
+        message,
+      ]),
+    ),
+    ...(schemaIssue ? { "io.output.schema": schemaIssue } : {}),
+    ...issues,
+  };
+}
+
 const optionalNumber = (
   value: number | string | undefined,
 ): number | undefined =>
@@ -496,6 +694,7 @@ export function toInput(
   draft: AgentDraft,
   ruleMessages: RuleMessages = DEFAULT_RULE_MESSAGES,
   changelog = "",
+  outputMessages: OutputMessages = DEFAULT_OUTPUT_MESSAGES,
 ): { input: AgentSpec.Input } | { issues: Issues } {
   const {
     tools,
@@ -511,7 +710,10 @@ export function toInput(
     inputFiles,
     inputSchemaBase,
     filenameTemplate,
-    ioOutput,
+    resultFields,
+    resultSchemaBase,
+    outputFiles,
+    ioBase,
     ...rest
   } = draft;
   const ruleset = toRuleset(rules);
@@ -569,20 +771,34 @@ export function toInput(
             : {}),
         }
       : undefined;
-  const input =
-    schema === undefined && files === undefined
+  const storedInput = ioBase?.input;
+  const inputUntouched =
+    sameJson(inputSchemaBase, storedInput?.schema) &&
+    sameJson(inputFields, inputFieldsFromSchema(storedInput?.schema)) &&
+    sameJson(inputFiles, inputFilesFrom(storedInput?.files));
+  const input = inputUntouched
+    ? storedInput
+    : schema === undefined && files === undefined
       ? undefined
       : {
           ...(schema === undefined ? {} : { schema }),
           ...(files === undefined ? {} : { files }),
         };
-  const template = filenameTemplate.trim();
-  const output = template
-    ? { ...ioOutput, filenameTemplate: template }
-    : ioOutput;
+  const outputParts = {
+    resultFields,
+    resultSchemaBase,
+    outputFiles,
+    filenameTemplate,
+    ioBase,
+  };
+  Object.assign(local, outputIssues(outputParts, outputMessages));
+  const output = toOutput(outputParts);
   const io =
     input === undefined && output === undefined
-      ? undefined
+      ? // A stored empty `io` stays as it was.
+        sameJson(ioBase, {})
+        ? ioBase
+        : undefined
       : {
           ...(input === undefined ? {} : { input }),
           ...(output === undefined ? {} : { output }),

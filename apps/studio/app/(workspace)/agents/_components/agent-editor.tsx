@@ -10,7 +10,6 @@ import {
   Stack,
   Text,
   Textarea,
-  TextInput,
   Title,
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
@@ -55,13 +54,14 @@ import { StatusBadge } from "@/app/_components/status-badge";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
 import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
-import { fieldLabel, issueAt, type Issues } from "@/app/_lib/issues";
+import { fieldLabel, type Issues } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import {
   agentPathLabels,
   emptyDraft,
   toDraft,
+  outputIssues,
   toInput,
   type AgentDraft,
 } from "../_lib/agent-form";
@@ -87,6 +87,7 @@ import { ScoresPanel } from "./scores-panel";
 import { AgentTestsPanel } from "./tests-panel";
 import { AgentTestPanel } from "./agent-test-panel";
 import { InputSection } from "./input-section";
+import { OutputSection } from "./output-section";
 import { TriggersPanel } from "./triggers-panel";
 import { AgentMemoryPanel } from "./agent-memory-panel";
 import { MemorySettingsSection } from "./memory-section";
@@ -269,9 +270,43 @@ export function AgentEditor({
     setServerErrors(record.errors ?? []);
   }
 
+  const outputMessages = {
+    fieldName: t("outputs.issues.fieldName"),
+    duplicateField: t("outputs.issues.duplicateField"),
+    preservedField: t("outputs.issues.preservedField"),
+    options: t("outputs.issues.options"),
+    schemaRoot: t("outputs.issues.schemaRoot"),
+    schema: t("outputs.issues.schema"),
+    fileName: t("outputs.issues.fileName"),
+    duplicateFile: t("outputs.issues.duplicateFile"),
+  };
+
+  /** A test runs the saved draft, so refuse while the edited outputs could not be saved. */
+  function testBlocker() {
+    const found = outputIssues(draft, outputMessages);
+    const [first] = Object.entries(found);
+    setIssues((last) => ({
+      ...Object.fromEntries(
+        Object.entries(last).filter(([path]) => !path.startsWith("io.output.")),
+      ),
+      ...found,
+    }));
+    if (!first) return undefined;
+    focusRequest.current = true;
+    return t("outputs.testBlocked", {
+      field: fieldLabel(first[0], labels),
+      message: first[1],
+    });
+  }
+
   async function submit() {
     if (readOnly || pending || conflict) return;
-    const found = toInput(draft, ruleMessages, versioned ? "" : changelog);
+    const found = toInput(
+      draft,
+      ruleMessages,
+      versioned ? "" : changelog,
+      outputMessages,
+    );
     if ("issues" in found) {
       focusRequest.current = true;
       setIssues(found.issues);
@@ -402,12 +437,11 @@ export function AgentEditor({
     subagents: agents.map(({ spec }) => ({ id: spec.id, name: spec.name })),
     toolboxes,
   });
-  const filenameTemplatePath = "io.output.filenameTemplate";
-  const filenameTemplateLabel = t("outputs.filenameTemplate");
-  const filenameTemplateExample = "report-{runId}-{index}";
   labels.items = {
     ...labels.items,
-    [filenameTemplatePath]: filenameTemplateLabel,
+    "io.output.schema": t("outputs.resultSchema"),
+    "io.output.files": t("outputs.files"),
+    "io.output.filenameTemplate": t("outputs.filenameTemplate"),
   };
   const fieldDisabled = readOnly || pending;
   const saveState: SaveState = pending
@@ -442,25 +476,12 @@ export function AgentEditor({
         issues={issues}
         disabled={fieldDisabled}
       />
-      <FormSection id="outputs" title={t("outputs.title")}>
-        <TextInput
-          id={fieldAnchorId(filenameTemplatePath)}
-          label={filenameTemplateLabel}
-          description={t("outputs.filenameTemplateHelp", {
-            nameToken: "{name}",
-            runToken: "{runId}",
-            indexToken: "{index}",
-            example: filenameTemplateExample,
-          })}
-          placeholder={filenameTemplateExample}
-          value={draft.filenameTemplate}
-          onChange={(event) =>
-            update({ filenameTemplate: event.currentTarget.value })
-          }
-          error={issueAt(issues, filenameTemplatePath)}
-          disabled={fieldDisabled}
-        />
-      </FormSection>
+      <OutputSection
+        draft={draft}
+        onChange={update}
+        issues={issues}
+        disabled={fieldDisabled}
+      />
       <ModelSection
         draft={draft}
         onChange={update}
@@ -532,13 +553,19 @@ export function AgentEditor({
           value: "tests",
           label: t("tabs.tests"),
           content: id ? (
-            <AgentTestsPanel agentID={id} readOnly={readOnly} />
+            <AgentTestsPanel
+              agentID={id}
+              readOnly={readOnly}
+              draftBlocker={testBlocker}
+            />
           ) : null,
         },
         {
           value: "test",
           label: t("tabs.test"),
-          content: id ? <AgentTestPanel agentID={id} /> : null,
+          content: id ? (
+            <AgentTestPanel agentID={id} blocker={testBlocker} />
+          ) : null,
         },
         {
           value: "versions",
@@ -788,7 +815,7 @@ export function AgentEditor({
         </Stack>
         {id && showTestAside && (
           <aside className={classes.test} aria-label={t("test.title")}>
-            <AgentTestPanel agentID={id} side />
+            <AgentTestPanel agentID={id} side blocker={testBlocker} />
           </aside>
         )}
       </div>
