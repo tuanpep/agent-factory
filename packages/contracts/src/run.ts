@@ -39,6 +39,7 @@ export const StopReason = z.enum([
   "guard",
   "cancelled",
   "process_ended",
+  "refusal",
   "error",
 ])
 export type StopReason = z.infer<typeof StopReason>

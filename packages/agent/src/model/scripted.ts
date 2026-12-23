@@ -8,6 +8,8 @@ export type Reply =
       calls?: { name: string; arguments: object }[]
       usage?: Model.Usage
       extraContent?: Record<string, unknown>
+      /** The model declines to answer, saying this. */
+      refusal?: string
       error?: undefined
     }
   | { error: Model.Error }
@@ -49,6 +51,7 @@ export function create(script: Reply[]) {
         ...(reply.extraContent ? { extraContent: reply.extraContent } : {}),
       },
       finishReason: toolCalls ? "tool_calls" : "stop",
+      ...(reply.refusal === undefined ? {} : { refusal: reply.refusal }),
       usage: reply.usage ?? { input: 10, output: 5, total: 15 },
     }
   }

@@ -16,6 +16,7 @@ describe("RunStatus", () => {
     ["aborted", "cancelled", "Stopped: cancelled"],
     ["interrupted", "process_ended", "Interrupted: the process ended"],
     ["completed", "completed", "Completed"],
+    ["failed", "refusal", "The model refused to answer"],
     // Stored without a reason: only what the status says.
     ["budget_exceeded", undefined, "Stopped: budget exceeded"],
     ["aborted", undefined, "Stopped"],

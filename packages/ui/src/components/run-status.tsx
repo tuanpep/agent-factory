@@ -22,6 +22,7 @@ const DETAILED = [
   "guard",
   "cancelled",
   "process_ended",
+  "refusal",
 ] as const;
 
 export type RunWaitingValue = "approval" | "question" | "connection";

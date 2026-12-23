@@ -107,6 +107,8 @@ export interface Response {
   usage: Usage | null
   /** The model that answered, when a fallback adapter can have switched. Absent means the requested model. */
   model?: string
+  /** Set when the model declined to answer: what it said about it, empty when it said nothing. */
+  refusal?: string
 }
 
 /**

@@ -25,6 +25,16 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   classifier and other full-answer guards see the complete final answer, and list order is preserved. Memory saves
   always run the built-in secrets and PII redaction defaults after configured `memory.write` guards, including an
   optional classifier; a blocked write is returned to the model as a tool failure.
+- Nothing a model or tool wrote is stored, published or sent back to the model unscreened (`screen.ts`). Keep the
+  original only in memory, to run the call. A new place that records model text goes through `Screen` too.
+- A structured result has one path: schema, `output` guards, known secrets, schema again. A redaction that breaks the
+  schema fails the run. Only the checked value is recorded; a failed or blocked attempt is stored as
+  `{"withheld":true}`, and its error message is built from the schema, never from the submitted input.
+- Tool calls are recorded as the `tool.input` guards left them, which is also what runs and what a person approves.
+  Known secrets are hidden in records only: execution receives the real value.
+- Text beside tool calls passes the `output` guards too, except `answerOnly` ones (`schema`). While a run owes a
+  structured result, its text is held back until checked. Failed tool output is redacted before it is shortened.
+- A model refusal ends the run `failed` with stop reason `refusal`; adapters set `Model.Response.refusal`.
 - Tool failures never throw to the loop. `Tool.Error` messages go to the model; any other throw is reported as
   unexpected.
 - A trusted tool can supply a presentation and text fallback. The loop attaches it only when a single usable result
@@ -72,6 +82,7 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 | `engine.ts`            | `Engine.create`: `start` (returns at once), `run` (start and wait), `subscribe(runID, after, fn)`, `subscribeAll`, `cancel`, `isActive`, `recover`.                                                                                             |
 | `compaction.ts`        | Summarizes older steps once the estimated prompt passes `triggerTokens` (measured usage plus chars/4). One rolling summary.                                                                                                                     |
 | `prompts.ts`           | Default system prompt, the title prompt and the compaction prompt.                                                                                                                                                                              |
+| `screen.ts`            | `Screen`: what of model and tool content may be recorded or shown, over the run's guards and known secrets. |
 | `redact.ts`            | `Redact.text/value/body/ephemeral`: the shared known-secret redactor for text, nested values, JSON bodies and live streamed deltas with split-secret hold-back.                                                                                 |
 
 ## Run lifecycle in the engine

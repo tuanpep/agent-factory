@@ -77,7 +77,8 @@
       "quota": "Đã dừng: hết hạn mức chi tiêu",
       "guard": "Bị quy tắc bảo vệ chặn",
       "cancelled": "Đã dừng: đã hủy",
-      "process_ended": "Bị gián đoạn: tiến trình đã kết thúc"
+      "process_ended": "Bị gián đoạn: tiến trình đã kết thúc",
+      "refusal": "Mô hình từ chối trả lời"
     },
     "waiting": {
       "approval": "Đang chờ phê duyệt",

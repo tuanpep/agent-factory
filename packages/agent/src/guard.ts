@@ -56,6 +56,10 @@ export interface Guard {
    * full-answer checks) evaluate the complete final answer.
    */
   stream?: () => Stream
+  /** A deterministic check that may also be applied to each string of a JSON document on its own. */
+  perValue?: boolean
+  /** Checks the shape of a whole answer, so it is not applied to the text a reply carries beside its tool calls. */
+  answerOnly?: boolean
 }
 
 /** One non-allow verdict, ready to be published as `guardrail.tripped`. */

@@ -77,7 +77,8 @@
       "quota": "Stopped: spending quota reached",
       "guard": "Blocked by a guardrail",
       "cancelled": "Stopped: cancelled",
-      "process_ended": "Interrupted: the process ended"
+      "process_ended": "Interrupted: the process ended",
+      "refusal": "The model refused to answer"
     },
     "waiting": {
       "approval": "Waiting for approval",
