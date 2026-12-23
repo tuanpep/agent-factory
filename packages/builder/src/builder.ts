@@ -26,6 +26,7 @@ import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentPreview } from "@xone/contracts/agent-preview"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import { AgentRelease } from "@xone/contracts/agent-release"
 import { AgentTest } from "@xone/contracts/agent-test"
 import { Api } from "@xone/contracts/api"
 import { Change } from "@xone/contracts/change"
@@ -87,6 +88,7 @@ import { RegistryStore } from "./registry-store"
 import { ProviderStore } from "./provider-store"
 import { RateLimit } from "./rate-limit"
 import { Release } from "./release"
+import { ReleaseGate } from "./release-gate"
 import { Revision } from "./revision"
 import { ScoreStore } from "./score-store"
 import { Scoring } from "./scoring"
@@ -519,6 +521,29 @@ export interface Info extends Host.Info {
     revoke(agentID: string, keyID: string, actor: Auth.Actor): Promise<Trigger.Key | undefined>
     /** Resolves a live, unexpired key's plaintext token to its agent and run-as user. */
     authenticate(token: string): Promise<{ keyID: string; agentID: string; userID: string } | undefined>
+  }
+  /**
+   * Release gates: the optional per-agent policy, stored comparisons of a candidate with what a label points to, and
+   * the history of label movements. `agents.promote` is where the policy is enforced. Undefined when no such agent.
+   */
+  agentReleases: {
+    policy(agentID: string, actor?: Auth.Actor): Promise<AgentRelease.PolicyInfo | undefined>
+    /** Admins only. Undefined `policy` removes it. */
+    setPolicy(
+      agentID: string,
+      policy: AgentRelease.Policy | undefined,
+      actor?: Auth.Actor,
+    ): Promise<AgentRelease.PolicyInfo | { errors: FieldError[] } | undefined>
+    /** Runs every saved case on the baseline and the candidate and stores the report. Moves nothing. */
+    compare(
+      agentID: string,
+      input: AgentRelease.CompareInput,
+      actor?: Auth.Actor,
+    ): Promise<AgentRelease.Report | { errors: FieldError[] } | undefined>
+    /** Newest first. */
+    reports(agentID: string, actor?: Auth.Actor): Promise<AgentRelease.Report[] | undefined>
+    /** Oldest first. */
+    history(agentID: string, actor?: Auth.Actor): Promise<AgentRelease.Movement[] | undefined>
   }
   /**
    * Saved agent test cases: compile a draft or versioned candidate with part overrides, run the case, evaluate
@@ -1858,6 +1883,25 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return () => scoreListeners.delete(listener)
       },
     },
+    agentReleases: {
+      policy: async (agentID, actor) => {
+        if (!specs.has(agentID)) return undefined
+        if (actor) requireAgentRead(agentID, actor)
+        return { policy: (await options.agents.releasePolicy(agentID)) ?? null }
+      },
+      setPolicy: (agentID, policy, actor) => serialize(() => setReleasePolicy(agentID, policy, actor)),
+      compare: compareReleases,
+      reports: async (agentID, actor) => {
+        if (!specs.has(agentID)) return undefined
+        if (actor) requireAgentRead(agentID, actor)
+        return options.agents.releaseReports(agentID)
+      },
+      history: async (agentID, actor) => {
+        if (!specs.has(agentID)) return undefined
+        if (actor) requireAgentRead(agentID, actor)
+        return options.agents.releaseHistory(agentID)
+      },
+    },
     agentTests: {
       list: async (agentID) => (specs.has(agentID) ? agentTestStore.listCases(agentID) : undefined),
       get: (agentID, caseID) => agentTestStore.getCase(agentID, caseID),
@@ -1902,12 +1946,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
             }),
           )
         }),
-      remove: (agentID, caseID) => agentTestStore.removeCase(agentID, caseID),
-      run: (agentID, input) => {
-        const next = agentTestQueue.then(() => runAgentTestCase(agentID, input))
-        agentTestQueue = next.catch(() => undefined)
-        return next
-      },
+      remove: (agentID, caseID) => serialize(() => agentTestStore.removeCase(agentID, caseID)),
+      run: queueAgentTest,
       runs: async (agentID, caseID) => {
         if (!specs.has(agentID)) return undefined
         if (!(await agentTestStore.getCase(agentID, caseID))) return undefined
@@ -3745,6 +3785,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
   }
 
+  /** One test run at a time. */
+  function queueAgentTest(agentID: string, input: Parameters<typeof runAgentTestCase>[1]) {
+    const next = agentTestQueue.then(() => runAgentTestCase(agentID, input))
+    agentTestQueue = next.catch(() => undefined)
+    return next
+  }
+
   /**
    * Compiles a candidate (draft or published agent version plus optional part pins), runs the saved case once, evaluates
    * assertions over the run's events, and stores a redacted record. Does not publish agents or registry items, and does
@@ -3824,13 +3871,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const identityOf = (target: AgentTest.Identity["target"]): AgentTest.Identity => ({
       target,
       compiler: ReleaseContract.COMPILER,
-      caseHash: Hash.sha256({
-        task: testCase.task,
-        assertions: testCase.assertions,
-        ...(testCase.script ? { script: testCase.script } : {}),
-        ...(testCase.dataset ? { dataset: testCase.dataset } : {}),
-        ...(testCase.approvals ? { approvals: testCase.approvals } : {}),
-      }),
+      caseHash: ReleaseGate.caseHash(testCase),
     })
 
     let agentSpec: AgentSpecContract.Info
@@ -3976,6 +4017,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
             ...baseRun(),
             status,
             results,
+            usage: {
+              latencyMs,
+              tokens: outcome.usage.total,
+              // Tokens that cost nothing have no configured price, so their cost is unknown.
+              ...(outcome.usage.cost > 0 || outcome.usage.total === 0 ? { cost: outcome.usage.cost } : {}),
+            },
             ...(unmatched.length ? { unmatched } : {}),
             ...(incomplete ? { error: `Nothing in the case answers ${unmatched.join(", ")}` } : {}),
             finishedAt: new Date().toISOString(),
@@ -5190,9 +5237,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const previousProduction = agentLabels.get(spec.id)?.production
     const labels = { ...(agentLabels.get(spec.id) ?? {}), latest: record.version }
     agentLabels.set(spec.id, labels)
-    if (meta.promote) {
+    // A guarded `production` moves only through `promoteAgent`, on evidence.
+    const policy = meta.promote ? await options.agents.releasePolicy(spec.id) : undefined
+    const promote =
+      meta.promote &&
+      !(policy && ReleaseGate.guards(policy, "production", agentRouting.get(spec.id)?.production ?? 0))
+    if (promote) {
       try {
-        const target = await options.agents.promote(spec.id, "production", record.version)
+        const target = await options.agents.promote(spec.id, "production", record.version, { actor: meta.author })
         agentLabels.set(spec.id, { ...labels, [target.label]: target.version })
       } catch (cause) {
         return { ok: false, cause }
@@ -5209,7 +5261,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       hash: record.hash,
       actor: meta.author,
     })
-    if (meta.promote && previousProduction !== record.version) {
+    if (promote && previousProduction !== record.version) {
       const action =
         previousProduction !== undefined && record.version < previousProduction ? "rolled_back" : "promoted"
       await emitWebhook({
@@ -5374,6 +5426,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return { errors: [{ path: ["label"], message: "Use lowercase letters, digits and -" }] }
     if (input.weight !== undefined && (!Number.isInteger(input.weight) || input.weight < 0))
       return { errors: [{ path: ["weight"], message: "Use a whole-number routing weight of 0 or more" }] }
+    const policy = await options.agents.releasePolicy(id)
+    // The binding and versions as stored now: another process may have moved them.
+    if (policy) {
+      await reloadAgentReleases(id)
+      refresh()
+    }
     const target = versionRecordOfAgent(id, input.version)
     if (!target)
       return {
@@ -5382,6 +5440,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ],
       }
     const current = agentLabels.get(id)?.[label]
+    const gate = await releaseGate(id, label, input, target, policy, actor)
+    if ("errors" in gate || "conflict" in gate) return gate
     if (current !== input.version) {
       const failed = dependentFailure(id, target.spec, [label])
       if (failed) return { errors: [{ path: ["version"], message: `'${failed}' uses this agent as a subagent` }] }
@@ -5392,6 +5452,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion }),
         ...(input.reason === undefined ? {} : { reason: input.reason }),
         ...(input.weight === undefined ? {} : { weight: input.weight }),
+        ...(input.expectedRevision === undefined ? {} : { expectedRevision: input.expectedRevision }),
+        ...gate.write,
       })
     } catch (cause) {
       if (!(cause instanceof Revision.ConflictError)) {
@@ -5433,6 +5495,199 @@ export async function create(config: Config.Resolved, options: Options): Promise
       })
     }
     return promoted
+  }
+
+  /**
+   * What `promoteAgent` rechecks just before it writes: the actor, the label's current target, the candidate's digest
+   * and the evidence. Without a policy only a named report is checked, and nothing else changes. Answers what the
+   * write must still hold and record.
+   */
+  async function releaseGate(
+    id: string,
+    label: string,
+    input: AgentSpecContract.PromoteInput,
+    target: AgentStore.VersionRecord,
+    policy: AgentRelease.Policy | undefined,
+    actor?: Auth.Actor,
+  ): Promise<
+    | { write: AgentStore.PromoteOptions }
+    | { errors: FieldError[] }
+    | { conflict: Conflict<AgentSpecContract.LabelTarget> }
+  > {
+    const current = agentLabels.get(id)?.[label]
+    const moved = (await options.agents.releaseHistory(id)).filter((entry) => entry.label === label)
+    const last = moved.at(-1)
+    // Putting back what the last promotion replaced needs no new evidence. Undoing that again does.
+    const restores =
+      input.reportID === undefined &&
+      current !== input.version &&
+      !!last &&
+      !last.restored &&
+      last.version === current &&
+      last.previousVersion === input.version
+    const before = agentRouting.get(id)?.[label] ?? 0
+    const weight = input.weight ?? before
+    const reject = (path: string, message: string) => ({ errors: [{ path: [path], message }] })
+    const write = {
+      ...(actor ? { actor: actor.id } : {}),
+      ...(restores ? { restored: true } : {}),
+    }
+    const guarded = policy && ReleaseGate.guards(policy, label, weight) ? policy : undefined
+    if (policy?.labels.includes("production") && label === "latest" && weight > 0)
+      return reject("weight", "A release policy guards production, so 'latest' cannot take routed traffic")
+    if (guarded) {
+      if (!actor) throw new Access.ForbiddenError("A release policy guards this label; sign in to move it")
+      if (guarded.reviewers.length && !guarded.reviewers.includes(actor.id as Auth.User["id"]))
+        throw new Access.ForbiddenError("Only a reviewer named in the release policy may move this label")
+    }
+    // A guarded movement is another version, or a label that starts to take new sessions.
+    const moves = !!guarded && (current !== input.version || (weight > 0 && before === 0))
+    if (moves && !restores && input.reportID === undefined)
+      return reject("reportID", "A release policy guards this label: compare the releases and name the report")
+    if (input.reportID !== undefined) {
+      const report = await options.agents.releaseReport(id, input.reportID)
+      if (!report || report.label !== label) return reject("reportID", `No report for label '${label}' has that ID`)
+      if (report.candidate.version !== input.version || report.candidate.digest !== target.release?.digest)
+        return reject("reportID", "The report compared another candidate")
+      if (guarded) {
+        if (report.compiler !== ReleaseContract.COMPILER || report.policyHash !== Hash.sha256(guarded))
+          return reject("reportID", "The release policy or compiler changed since the report; compare again")
+        if (!ReleaseGate.sameCases(report, await agentTestStore.listCases(id)))
+          return reject("reportID", "The test cases or their datasets changed since the report; compare again")
+        if ((report.baseline?.version ?? undefined) !== current || report.revision !== moved.length)
+          return {
+            conflict: {
+              fields: conflictFields("The label moved since the report; compare again."),
+              current: current === undefined ? undefined : { label, version: current },
+            },
+          }
+        if (report.blockers.length)
+          return { errors: report.blockers.map((message) => ({ path: ["reportID"], message })) }
+      }
+    }
+    return {
+      write: {
+        ...write,
+        ...(input.reportID === undefined ? {} : { reportID: input.reportID }),
+        // The checks above hold for this target only, so the write refuses any other.
+        ...(guarded ? { expectedVersion: current ?? null, expectedRevision: moved.length } : {}),
+      },
+    }
+  }
+
+  async function setReleasePolicy(
+    id: string,
+    input: AgentRelease.Policy | undefined,
+    actor?: Auth.Actor,
+  ): Promise<AgentRelease.PolicyInfo | { errors: FieldError[] } | undefined> {
+    if (!specs.has(id)) return undefined
+    if (actor && !Access.isAdmin(actor))
+      throw new Access.ForbiddenError("Only an admin may change an agent's release policy")
+    const parsed = input === undefined ? undefined : AgentRelease.Policy.safeParse(input)
+    if (parsed && !parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const policy = parsed?.data
+    if (policy) {
+      const saved = new Set<string>((await agentTestStore.listCases(id)).map((testCase) => testCase.id))
+      const errors = policy.mandatoryCases.flatMap((caseID, index) =>
+        saved.has(caseID) ? [] : [{ path: ["mandatoryCases", index], message: `No test case '${caseID}'` }],
+      )
+      if (errors.length) return { errors }
+    }
+    await options.agents.saveReleasePolicy(id, policy)
+    await recordConfig("config.agent.updated", actor?.id ?? null, id, null, Hash.sha256(policy ?? null))
+    return { policy: policy ?? null }
+  }
+
+  async function compareReleases(
+    id: string,
+    input: AgentRelease.CompareInput,
+    actor?: Auth.Actor,
+  ): Promise<AgentRelease.Report | { errors: FieldError[] } | undefined> {
+    if (!specs.has(id)) return undefined
+    if (actor) requireAgentMaintainer(id, actor)
+    const parsed = AgentRelease.CompareInput.safeParse(input)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const { version, label, model } = parsed.data
+    // One moment's binding, policy and cases; the runs themselves do not hold the config lock.
+    const facts = await serialize(async () => {
+      await reloadAgentReleases(id)
+      refresh()
+      const [policy, cases, history] = await Promise.all([
+        options.agents.releasePolicy(id),
+        agentTestStore.listCases(id),
+        options.agents.releaseHistory(id),
+      ])
+      const current = agentLabels.get(id)?.[label]
+      return {
+        policy,
+        cases,
+        revision: history.filter((entry) => entry.label === label).length,
+        baseline: current === undefined ? undefined : versionRecordOfAgent(id, current),
+        candidate: versionRecordOfAgent(id, version),
+      }
+    })
+    const { policy, cases, baseline, candidate } = facts
+    const reject = (path: string, message: string) => ({ errors: [{ path: [path], message }] })
+    if (!candidate) return reject("version", `The agent has no published version ${version}`)
+    if (!candidate.release)
+      return reject("version", `Version ${version} was published without a release manifest; publish again`)
+
+    const critical = new Set<string>(policy?.mandatoryCases)
+    const compared: AgentRelease.CaseComparison[] = []
+    // One at a time: test runs share a queue.
+    for (const testCase of cases) {
+      const sides: { side: AgentRelease.Side; fixtures?: AgentTest.Run["fixtureRevision"] }[] = []
+      for (const record of baseline ? [baseline, candidate] : [candidate]) {
+        const run = await queueAgentTest(id, {
+          caseID: testCase.id,
+          candidate: { agent: { version: record.version } },
+          model,
+        })
+        if (!run || "errors" in run) return reject("cases", `Case '${testCase.name}' changed while comparing; retry`)
+        if (run.identity && run.identity.caseHash !== ReleaseGate.caseHash(testCase))
+          return reject("cases", `Case '${testCase.name}' changed while comparing; retry`)
+        sides.push({ side: ReleaseGate.side(run), fixtures: run.fixtureRevision })
+      }
+      const after = sides.at(-1)!
+      compared.push({
+        ...ReleaseGate.compareCase({
+          testCase,
+          critical: critical.has(testCase.id),
+          hasBaseline: !!baseline,
+          ...(baseline ? { baseline: sides[0]!.side } : {}),
+          candidate: after.side,
+        }),
+        ...(after.fixtures ? { fixtureRevision: after.fixtures } : {}),
+      })
+    }
+    const saved = new Set<string>(cases.map((testCase) => testCase.id))
+    compared.push(...[...critical].filter((caseID) => !saved.has(caseID)).map(ReleaseGate.absentCase))
+    const target = (record: AgentStore.VersionRecord) => ({
+      version: record.version,
+      ...(record.release ? { digest: record.release.digest } : {}),
+    })
+    const report = AgentRelease.Report.parse({
+      id: Id.create("releaseReport"),
+      agentID: id,
+      label,
+      baseline: baseline ? target(baseline) : null,
+      candidate: target(candidate),
+      revision: facts.revision,
+      model,
+      compiler: ReleaseContract.COMPILER,
+      policy: policy ?? null,
+      policyHash: policy ? Hash.sha256(policy) : null,
+      cases: compared,
+      summary: ReleaseGate.summarize(compared),
+      blockers: [
+        ...ReleaseGate.blockers(policy ?? null, compared, !!baseline),
+        ...(policy?.model && policy.model !== model ? [`The policy requires evidence from the ${policy.model} model`] : []),
+      ],
+      createdBy: actor?.id ?? "system",
+      createdAt: new Date().toISOString(),
+    })
+    await options.agents.saveReleaseReport(report)
+    return report
   }
 
   /** Rejects an agent save when the new version would make a dependent that follows a moved label fail to compile. */

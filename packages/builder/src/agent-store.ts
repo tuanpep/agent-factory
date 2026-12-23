@@ -1,5 +1,6 @@
 export * as AgentStore from "./agent-store"
 
+import type { AgentRelease } from "@xone/contracts/agent-release"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Change } from "@xone/contracts/change"
 import type { Memory } from "@xone/contracts/memory"
@@ -57,6 +58,12 @@ export interface PromoteOptions {
   reason?: string
   /** Routing weight for new sessions; omitted keeps the current weight and `0` removes it. */
   weight?: number
+  /** Compare-and-swap on how often the label has moved. */
+  expectedRevision?: number
+  /** Who moved it, and on what evidence, for the release history. */
+  actor?: string
+  reportID?: string
+  restored?: boolean
 }
 
 /** Where agent definitions live. Names are unique, ignoring case. */
@@ -92,8 +99,22 @@ export interface Store {
   label(agentID: string, label: string): Promise<number | undefined>
   /** Positive label routing weights for new sessions, keyed by label; empty when routing is off. */
   routing(agentID: string): Promise<Record<string, number>>
-  /** Moves or creates a label pointer to a published version. */
+  /**
+   * Moves or creates a label pointer to a published version. A movement (another version, or one on evidence) appends
+   * to the release history in the same write.
+   */
   promote(agentID: string, label: string, version: number, options?: PromoteOptions): Promise<AgentSpec.LabelTarget>
+  /** Every label movement of one agent, oldest first. */
+  releaseHistory(agentID: string): Promise<AgentRelease.Movement[]>
+  /** Undefined when the agent has no release policy, the default. */
+  releasePolicy(agentID: string): Promise<AgentRelease.Policy | undefined>
+  /** Undefined removes it. */
+  saveReleasePolicy(agentID: string, policy: AgentRelease.Policy | undefined): Promise<void>
+  /** Reports are immutable and go only with their agent. */
+  saveReleaseReport(report: AgentRelease.Report): Promise<void>
+  /** Newest first. */
+  releaseReports(agentID: string): Promise<AgentRelease.Report[]>
+  releaseReport(agentID: string, id: string): Promise<AgentRelease.Report | undefined>
   /** Stored maintainers for one agent, oldest first by list order. */
   maintainers(agentID: string): Promise<string[]>
   /** Replaces an agent's maintainers. */
@@ -150,6 +171,30 @@ export function releaseOf(
   return { release: structuredClone({ ...options.release, revision }) }
 }
 
+/** The history entry a label write appends, or undefined when nothing moved. */
+export function movementOf(
+  agentID: string,
+  label: string,
+  version: number,
+  previousVersion: number | undefined,
+  revision: number,
+  options: PromoteOptions,
+): AgentRelease.Movement | undefined {
+  if (previousVersion === version && options.reportID === undefined) return undefined
+  return {
+    agentID,
+    label,
+    revision: revision + 1,
+    version,
+    previousVersion: previousVersion ?? null,
+    actor: options.actor ?? "system",
+    ...(options.reportID === undefined ? {} : { reportID: options.reportID }),
+    ...(options.reason === undefined ? {} : { reason: options.reason }),
+    ...(options.restored ? { restored: true } : {}),
+    createdAt: new Date().toISOString(),
+  }
+}
+
 /** Thrown by the store when a change request write loses a revision race. */
 export class ConflictError extends Error {
   override name = "AgentChangeConflict"
@@ -174,6 +219,9 @@ export function memory(): Store {
   const drafts = new Map<string, InstructionDraftRecord[]>()
   const maintainerRecords = new Map<string, string[]>()
   const changeRecords = new Map<string, ChangeRequestRecord>()
+  const movements = new Map<string, AgentRelease.Movement[]>()
+  const releasePolicies = new Map<string, AgentRelease.Policy>()
+  const reports = new Map<string, AgentRelease.Report[]>()
   const clone = (entry: { value: AgentSpec.Info; revision: number }): Revision.Entry<AgentSpec.Info> => ({
     value: structuredClone(entry.value),
     revision: entry.revision,
@@ -255,6 +303,9 @@ export function memory(): Store {
       maintainerRecords.delete(id)
       for (const [changeID, change] of changeRecords) if (change.agentID === id) changeRecords.delete(changeID)
       routing.delete(id)
+      movements.delete(id)
+      releasePolicies.delete(id)
+      reports.delete(id)
     },
     versions: async (agentID) =>
       (history.get(agentID) ?? []).map(cloneVersion).toSorted((a, b) => a.version - b.version),
@@ -353,9 +404,32 @@ export function memory(): Store {
           current === undefined ? undefined : { value: { label, version: current }, revision: current },
         )
       }
+      const moved = movements.get(agentID) ?? []
+      const revision = moved.filter((entry) => entry.label === label).length
+      if (options.expectedRevision !== undefined && options.expectedRevision !== revision) {
+        throw new Revision.ConflictError(
+          `Label ${label} on agent ${agentID} changed while saving`,
+          current === undefined ? undefined : { value: { label, version: current }, revision: current },
+        )
+      }
+      const movement = movementOf(agentID, label, version, current, revision, options)
+      if (movement) movements.set(agentID, [...moved, movement])
       setLabel(agentID, label, version)
       if (options.weight !== undefined) setRouting(agentID, label, options.weight)
       return AgentSpec.LabelTarget.parse({ label, version })
+    },
+    releaseHistory: async (agentID) => structuredClone(movements.get(agentID) ?? []),
+    releasePolicy: async (agentID) => structuredClone(releasePolicies.get(agentID)),
+    async saveReleasePolicy(agentID, policy) {
+      if (policy) releasePolicies.set(agentID, structuredClone(policy))
+      else releasePolicies.delete(agentID)
+    },
+    async saveReleaseReport(report) {
+      reports.set(report.agentID, [structuredClone(report), ...(reports.get(report.agentID) ?? [])])
+    },
+    releaseReports: async (agentID) => structuredClone(reports.get(agentID) ?? []),
+    async releaseReport(agentID, id) {
+      return structuredClone(reports.get(agentID)?.find((report) => report.id === id))
     },
     maintainers: async (agentID) => [...(maintainerRecords.get(agentID) ?? [])],
     async saveMaintainers(agentID, maintainers) {

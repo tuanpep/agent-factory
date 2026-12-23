@@ -6,6 +6,7 @@ import { Artifact } from "./artifact"
 
 import { Agent } from "./agent"
 import { AgentPreview } from "./agent-preview"
+import { AgentRelease } from "./agent-release"
 import { AgentSpec } from "./agent-spec"
 import { AgentTest } from "./agent-test"
 import { Audit } from "./audit"
@@ -410,6 +411,31 @@ export const routes = {
       path: "/api/agents/:agentID/labels/:label",
       body: AgentSpec.PromoteInput,
       response: AgentSpec.LabelTarget,
+    },
+    releasePolicy: { method: "GET", path: "/api/agents/:agentID/release-policy", response: AgentRelease.PolicyInfo },
+    setReleasePolicy: {
+      method: "PUT",
+      path: "/api/agents/:agentID/release-policy",
+      body: AgentRelease.Policy,
+      response: AgentRelease.PolicyInfo,
+    },
+    removeReleasePolicy: { method: "DELETE", path: "/api/agents/:agentID/release-policy" },
+    /** Runs every saved case against the label's current version and the candidate, and stores the comparison. */
+    compareReleases: {
+      method: "POST",
+      path: "/api/agents/:agentID/release-reports",
+      body: AgentRelease.CompareInput,
+      response: AgentRelease.Report,
+    },
+    releaseReports: {
+      method: "GET",
+      path: "/api/agents/:agentID/release-reports",
+      response: z.array(AgentRelease.Report),
+    },
+    releaseHistory: {
+      method: "GET",
+      path: "/api/agents/:agentID/release-history",
+      response: z.array(AgentRelease.Movement),
     },
     versions: {
       method: "GET",

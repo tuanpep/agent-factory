@@ -2,6 +2,7 @@ import { SQL } from "bun"
 import { describe, expect, test } from "bun:test"
 
 import { Migrations } from "@xone/agent/store/migrations"
+import { AgentRelease } from "@xone/contracts/agent-release"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Id } from "@xone/contracts/id"
 import { Release } from "@xone/contracts/release"
@@ -155,6 +156,35 @@ adapters.forEach(([name, skip, open]) => {
       expect(await store.labels(id)).toEqual({})
     })
 
+    test("records movements with their revision and lets one of two writers move a binding", async () => {
+      await using store = await open()
+      const id = Id.create("agent")
+      const spec = AgentSpec.Info.parse({ id, name: id, prompt: "first" })
+      await store.create(spec)
+      for (let version = 0; version < 3; version++) await store.publish(id, { author: "usr_author" })
+      await store.promote(id, "production", 1, { actor: "usr_owner" })
+
+      const move = (version: number) => store.promote(id, "production", version, { expectedRevision: 1 })
+      const outcomes = await Promise.allSettled([move(2), move(3)])
+      expect(outcomes.map((outcome) => outcome.status).toSorted()).toEqual(["fulfilled", "rejected"])
+      const history = await store.releaseHistory(id)
+      expect(history).toMatchObject([
+        { revision: 1, version: 1, previousVersion: null, actor: "usr_owner" },
+        { revision: 2, previousVersion: 1, actor: "system" },
+      ])
+      expect(history[1]!.version).toBe((await store.label(id, "production"))!)
+      // Writing the same target again is not a movement.
+      await store.promote(id, "production", history[1]!.version)
+      expect(await store.releaseHistory(id)).toHaveLength(2)
+
+      await store.saveReleasePolicy(id, AgentRelease.Policy.parse({ labels: ["production"] }))
+      expect((await store.releasePolicy(id))?.labels).toEqual(["production"])
+      await store.saveReleasePolicy(id, undefined)
+      expect(await store.releasePolicy(id)).toBeUndefined()
+      await store.remove(id)
+      expect(await store.releaseHistory(id)).toEqual([])
+    })
+
     test("stores label routing weights and session splits", async () => {
       await using store = await open()
       const id = Id.create("agent")
@@ -204,7 +234,7 @@ test.skipIf(!url)("PostgreSQL backfills production labels to each agent's latest
         scope: PostgresAgentStore.migration.scope,
         // Labels, instruction drafts, maintainers, label routing and the MCP version rewrite ship after the
         // version table, so stop before them.
-        steps: PostgresAgentStore.migration.steps.slice(0, -6),
+        steps: PostgresAgentStore.migration.steps.slice(0, -7),
       },
     ])
     await sql`INSERT INTO agent (id, name, spec, revision)

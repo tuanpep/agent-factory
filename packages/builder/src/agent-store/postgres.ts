@@ -2,6 +2,7 @@ export * as PostgresAgentStore from "./postgres"
 
 import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
+import { AgentRelease } from "@xone/contracts/agent-release"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Release } from "@xone/contracts/release"
 import { Change } from "@xone/contracts/change"
@@ -314,6 +315,25 @@ const STEPS = [
    CREATE INDEX agent_change_request_agent ON agent_change_request (agent_id, created_at, id);`,
   // The release frozen with a version. Earlier versions keep NULL: a manifest is never rebuilt for them.
   `ALTER TABLE agent_version ADD COLUMN release JSON;`,
+  // Release gates: the append-only history of label movements, each agent's optional release policy, and the stored
+  // comparisons promotions are checked against.
+  `CREATE TABLE agent_release_movement (
+      agent_id  TEXT NOT NULL REFERENCES agent (id) ON DELETE CASCADE,
+      label     TEXT NOT NULL,
+      revision  INTEGER NOT NULL CHECK (revision >= 1),
+      info      JSON NOT NULL,
+      PRIMARY KEY (agent_id, label, revision)
+    );
+  CREATE TABLE agent_release_policy (
+      agent_id  TEXT PRIMARY KEY REFERENCES agent (id) ON DELETE CASCADE,
+      info      JSON NOT NULL
+    );
+  CREATE TABLE agent_release_report (
+      id        TEXT COLLATE "C" PRIMARY KEY,
+      agent_id  TEXT NOT NULL REFERENCES agent (id) ON DELETE CASCADE,
+      info      JSON NOT NULL
+    );
+  CREATE INDEX agent_release_report_agent ON agent_release_report (agent_id, id);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }
@@ -617,6 +637,19 @@ export function connect(sql: SQL): AgentStore.Store {
             current === undefined ? undefined : { value: { label, version: current }, revision: current },
           )
         }
+        const [moved]: { revision: number }[] = await tx`SELECT COALESCE(MAX(revision), 0)::int AS revision
+          FROM agent_release_movement WHERE agent_id = ${agentID} AND label = ${label}`
+        const revision = moved?.revision ?? 0
+        if (options.expectedRevision !== undefined && options.expectedRevision !== revision) {
+          throw new Revision.ConflictError(
+            `Label ${label} on agent ${agentID} changed while saving`,
+            current === undefined ? undefined : { value: { label, version: current }, revision: current },
+          )
+        }
+        const movement = AgentStore.movementOf(agentID, label, version, current, revision, options)
+        if (movement)
+          await tx`INSERT INTO agent_release_movement (agent_id, label, revision, info)
+            VALUES (${agentID}, ${label}, ${movement.revision}::integer, ${JSON.stringify(movement)}::text::json)`
         await tx`INSERT INTO agent_label (agent_id, label, version) VALUES (${agentID}, ${label}, ${version})
           ON CONFLICT (agent_id, label) DO UPDATE SET version = EXCLUDED.version, updated_at = now()`
         if (options.weight === 0) {
@@ -628,6 +661,37 @@ export function connect(sql: SQL): AgentStore.Store {
         }
         return AgentSpec.LabelTarget.parse({ label, version })
       }) as Promise<AgentSpec.LabelTarget>,
+    async releaseHistory(agentID) {
+      const rows: { info: string }[] = await sql`SELECT info::text AS info FROM agent_release_movement
+        WHERE agent_id = ${agentID} ORDER BY info->>'createdAt', label, revision`
+      return rows.map((row) => AgentRelease.Movement.parse(JSON.parse(row.info)))
+    },
+    async releasePolicy(agentID) {
+      const rows: { info: string }[] =
+        await sql`SELECT info::text AS info FROM agent_release_policy WHERE agent_id = ${agentID}`
+      return rows[0] ? AgentRelease.Policy.parse(JSON.parse(rows[0].info)) : undefined
+    },
+    async saveReleasePolicy(agentID, policy) {
+      if (!policy) await sql`DELETE FROM agent_release_policy WHERE agent_id = ${agentID}`
+      else
+        await sql`INSERT INTO agent_release_policy (agent_id, info)
+          VALUES (${agentID}, ${JSON.stringify(policy)}::text::json)
+          ON CONFLICT (agent_id) DO UPDATE SET info = EXCLUDED.info`
+    },
+    async saveReleaseReport(report) {
+      await sql`INSERT INTO agent_release_report (id, agent_id, info)
+        VALUES (${report.id}, ${report.agentID}, ${JSON.stringify(report)}::text::json)`
+    },
+    async releaseReports(agentID) {
+      const rows: { info: string }[] = await sql`SELECT info::text AS info FROM agent_release_report
+        WHERE agent_id = ${agentID} ORDER BY id DESC`
+      return rows.map((row) => AgentRelease.Report.parse(JSON.parse(row.info)))
+    },
+    async releaseReport(agentID, id) {
+      const rows: { info: string }[] = await sql`SELECT info::text AS info FROM agent_release_report
+        WHERE agent_id = ${agentID} AND id = ${id}`
+      return rows[0] ? AgentRelease.Report.parse(JSON.parse(rows[0].info)) : undefined
+    },
     async maintainers(agentID) {
       const rows: { user_id: string }[] =
         await sql`SELECT user_id FROM agent_maintainer WHERE agent_id = ${agentID} ORDER BY ordinal, user_id`
