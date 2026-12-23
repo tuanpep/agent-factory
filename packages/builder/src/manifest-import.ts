@@ -230,6 +230,7 @@ export async function agentInput(
       scoring: { scorers: [] },
       ...(provider === undefined ? {} : { provider }),
       ...(manifest.model === undefined ? {} : { model: manifest.model }),
+      ...(manifest.io === undefined ? {} : { io: manifest.io }),
     },
   }
 }

@@ -14,6 +14,7 @@ import { Registry } from "@xone/contracts/registry"
 import { AgentStore } from "../src/agent-store"
 import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
+import { Hash } from "../src/hash"
 import { ProviderStore } from "../src/provider-store"
 import { RegistryStore } from "../src/registry-store"
 import { ToolboxStore } from "../src/toolbox-store"
@@ -542,5 +543,60 @@ describe("agent manifest import", () => {
       ],
     })
     expect(ctx.builder.agents.get(agent.id)?.spec.prompt).toBe("Locked change.")
+  })
+})
+
+describe("agent manifest io", () => {
+  const io = AgentSpec.IO.parse({
+    input: {
+      schema: { type: "object", properties: { month: { type: "string", format: "date" } }, required: ["month"] },
+      files: { accept: ["text/csv", ".pdf"], min: 1, max: 3, description: "Monthly receipts." },
+    },
+    output: {
+      schema: { type: "object", properties: { total: { type: "number" } }, required: ["total"] },
+      files: [{ name: "report.md", mediaType: "text/markdown", required: true }, { name: "notes.txt" }],
+      filenameTemplate: "{name}-{runId}-{index}",
+    },
+  })
+
+  async function exported(builder: Builder.Info, id: string, query: object = {}) {
+    const result = await builder.agents.export(id, query)
+    if (!result || "errors" in result) throw new Error(JSON.stringify(result))
+    return { manifest: Bun.YAML.parse(new TextDecoder().decode(result.content)) as Record<string, unknown> }
+  }
+
+  test("keeps io through draft export, version export and import", async () => {
+    await using ctx = await setup()
+    await using target = await setup()
+    const agent = await createdAgent(ctx.builder, { name: "expense-reporter", io })
+    const version = await exported(ctx.builder, agent.id, { version: 1 })
+    expect(version.manifest.io).toEqual(io)
+    const draft = await exported(ctx.builder, agent.id)
+    expect(draft.manifest.io).toEqual(io)
+
+    const created = importedAgent(await target.builder.agents.import({ manifest: version.manifest }, adminActor))
+    expect(created.io).toEqual(io)
+    expect((await exported(target.builder, created.id)).manifest.io).toEqual(io)
+
+    const updated = importedAgent(
+      await ctx.builder.agents.import({ manifest: draft.manifest, agentID: agent.id }, adminActor),
+    )
+    expect(updated.io).toEqual(io)
+    expect(Hash.agent(updated)).toBe(Hash.agent(agent))
+  })
+
+  test("leaves omitted io settings omitted and legacy specs unchanged", async () => {
+    await using ctx = await setup()
+    const legacy = await createdAgent(ctx.builder, { name: "legacy" })
+    const partial = await createdAgent(ctx.builder, { name: "partial", io: { output: { files: [{ name: "a.md" }] } } })
+
+    const manifest = (await exported(ctx.builder, legacy.id)).manifest
+    expect(manifest).not.toHaveProperty("io")
+    const imported = importedAgent(await ctx.builder.agents.import({ manifest, agentID: legacy.id }, adminActor))
+    expect(imported).not.toHaveProperty("io")
+    expect(Hash.agent(imported)).toBe(Hash.agent(legacy))
+
+    const again = (await exported(ctx.builder, partial.id)).manifest
+    expect(again.io).toStrictEqual({ output: { files: [{ name: "a.md" }] } })
   })
 })

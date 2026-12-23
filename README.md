@@ -752,7 +752,7 @@ is strict, so an unknown key fails validation with its field path.
 - `POST /api/registry/import` takes `{ kind, manifest, itemID?, expectedDraftRevision? }` and creates or updates the
   draft selected by `itemID` or by case-insensitive `name`, never publishing.
 - `GET /api/agents/:agentID/export` answers an agent YAML manifest; `?version=<n>` selects a published version and
-  `?lock=true` adds resolved pins.
+  `?lock=true` adds resolved pins. A declared `io` contract travels with it.
 - `POST /api/agents/import` takes `{ manifest, agentID?, expectedDraftRevision?, locked? }` and creates or updates the
   draft, never publishing. Every name resolves in the target install and `locked=true` verifies the lock.
 
