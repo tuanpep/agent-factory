@@ -223,11 +223,6 @@
     "promoteEmpty": "You do not manage a knowledge base yet.",
     "promoteSaved": "Saved {name} as a knowledge document.",
     "promoteClose": "Close",
-    "sources": "Sources",
-    "showPassage": "Show passage",
-    "hidePassage": "Hide passage",
-    "downloadSourceNamed": "Download {filename}",
-    "sourceDownloadFailed": "Could not download this document. Try again.",
     "copyAnswer": "Copy answer",
     "copyMessage": "Copy message",
     "copyCode": "Copy code",
@@ -391,6 +386,7 @@
     "security": "Security",
     "thumbsUp": "Good answer",
     "thumbsDown": "Bad answer",
-    "feedbackFailed": "Couldn’t save feedback. Try again."
+    "feedbackFailed": "Couldn’t save feedback. Try again.",
+    "artifactUnavailable": "File no longer available"
   }
 }

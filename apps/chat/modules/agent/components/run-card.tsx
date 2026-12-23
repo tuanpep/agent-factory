@@ -8,10 +8,20 @@ import {
   Text,
   VisuallyHidden,
 } from "@mantine/core";
+import { RunResult, visibleAnswer } from "@xone/ui/components/run-result";
+import { RunSources } from "@xone/ui/components/run-sources";
+import { RunToolIssues } from "@xone/ui/components/run-tool-issues";
+import { RunWarnings } from "@xone/ui/components/run-warnings";
 import { useTranslations } from "next-intl";
 
+import { downloadKnowledgeDocument } from "../lib/download-knowledge";
 import type { OnAnswer, OnReply } from "../lib/reply";
-import { currentPlan, questionExchanges, type RunView } from "../lib/run-state";
+import {
+  currentPlan,
+  questionExchanges,
+  toolFacts,
+  type RunView,
+} from "../lib/run-state";
 import classes from "./agent.module.css";
 import { AgentAnswer } from "./agent-answer";
 import { AgentAvatar } from "./agent-avatar";
@@ -21,7 +31,6 @@ import { RunActions, type RunStop } from "./run-actions";
 import { DelegatedDecisions, RunApprovals } from "./run-approvals";
 import { RunArtifacts } from "./run-artifacts";
 import { RunProgress } from "./run-progress";
-import { RunSources } from "./run-sources";
 import { RunSteps } from "./run-steps";
 
 /** One turn: the user's message, then the agent's reply from its steps to its actions. */
@@ -47,7 +56,10 @@ export function RunCard({
   reconnecting: boolean;
 }) {
   const t = useTranslations("Agent");
-  const text = run.answer ?? run.typing?.text;
+  const text =
+    run.answer === null
+      ? run.typing?.text
+      : visibleAnswer(run.answer, run.output);
   const streaming = run.status === "running" && run.answer === null;
   const plan = currentPlan(run);
   const questions = questionExchanges(run);
@@ -106,7 +118,18 @@ export function RunCard({
             {run.error}
           </Alert>
         )}
-        <RunSources citations={run.citations} />
+        <RunResult value={run.output} />
+        <RunWarnings warnings={run.warnings} />
+        <RunToolIssues
+          calls={run.trace.flatMap((item) =>
+            item.kind === "tool" ? [toolFacts(item)] : [],
+          )}
+          ended={run.status !== "running"}
+        />
+        <RunSources
+          citations={run.citations}
+          onDownload={downloadKnowledgeDocument}
+        />
         <RunArtifacts run={run} onRetry={onRetryArtifacts} />
         <RunProgress
           run={run}

@@ -9,14 +9,14 @@ vi.setConfig({ testTimeout: 20000 });
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
-  get: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
   client: {
     run: {
       create: (...args: unknown[]) => mocks.create(...args),
-      get: (...args: unknown[]) => mocks.get(...args),
+      events: async () => {},
+      artifacts: async () => [],
     },
   },
 }));
@@ -44,7 +44,6 @@ const finishedRun = Run.Info.parse({
 
 beforeEach(() => {
   mocks.create.mockReset();
-  mocks.get.mockReset();
 });
 
 it("runs the saved draft and shows its answer", async () => {
@@ -64,5 +63,5 @@ it("runs the saved draft and shows its answer", async () => {
     }),
   );
   expect(await screen.findByText("Draft answer.")).toBeInTheDocument();
-  expect(screen.getByText("Status: completed")).toBeInTheDocument();
+  expect(screen.getByText("Completed")).toBeInTheDocument();
 });

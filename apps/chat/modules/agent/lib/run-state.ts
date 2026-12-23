@@ -6,6 +6,7 @@ import type { Permission } from "@xone/contracts/permission";
 import type { Presentation } from "@xone/contracts/presentation";
 import type { Run } from "@xone/contracts/run";
 import type { TokenUsage } from "@xone/contracts/token-usage";
+import { toolIssue } from "@xone/ui/components/run-tool-issues";
 
 export type TraceItem =
   | {
@@ -59,6 +60,8 @@ export type TraceItem =
         | { state: "unanswered"; request: Permission.Question };
       output?: string;
       isError?: boolean;
+      /** What the permission gate recorded on the result. */
+      approval?: Event.Of<"tool.finished">["approval"];
       durationMs?: number;
       /** The run ended before a result arrived. */
       interrupted?: true;
@@ -135,6 +138,9 @@ export interface RunView {
   artifactListFailed?: boolean;
   /** Source passages the run's knowledge tools returned, shown with the answer. */
   citations?: Knowledge.Citation[];
+  /** The validated structured result. */
+  output?: unknown;
+  warnings?: string[];
   answer: string | null;
   presentation?: Presentation.Info;
   /** The model's text for the step in progress, from live deltas; replaced by `step.finished`. */
@@ -185,6 +191,8 @@ export function updateRunInfo(run: RunView, info: Run.Info): RunView {
     toolErrors: info.toolErrors,
     usage: info.usage,
     ...(info.citations ? { citations: info.citations } : {}),
+    ...(info.output === undefined ? {} : { output: info.output }),
+    ...(info.warnings ? { warnings: info.warnings } : {}),
     typing: null,
   };
 }
@@ -243,17 +251,30 @@ export function toolState(item: ToolItem): ToolState {
     item.input?.state === "pending"
   )
     return "waiting";
-  if (item.permission?.state === "reject") return "rejected";
-  if (
-    item.connection?.state === "rejected" ||
-    item.connection?.state === "timed_out" ||
-    item.connection?.state === "cancelled"
-  )
+  const issue = toolIssue(toolFacts(item), false);
+  if (issue === "declined" || issue === "blocked" || issue === "notConnected")
     return "rejected";
   if (item.output === undefined) {
     return item.interrupted ? "interrupted" : "running";
   }
-  return item.isError ? "error" : "done";
+  if (issue === "notRun") return "interrupted";
+  return issue === "failed" ? "error" : "done";
+}
+
+/** A trace call in the shape the shared result views read. */
+export function toolFacts(item: ToolItem) {
+  return {
+    id: `${item.step}:${item.callID}`,
+    tool: item.tool,
+    output: item.output,
+    isError: item.isError,
+    approval: item.approval,
+    declined: item.permission?.state === "reject",
+    notConnected:
+      item.connection?.state === "rejected" ||
+      item.connection?.state === "timed_out" ||
+      item.connection?.state === "cancelled",
+  };
 }
 
 export type Activity =
@@ -536,6 +557,7 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
         output: event.output,
         isError: event.isError,
         durationMs: event.durationMs,
+        ...(event.approval ? { approval: event.approval } : {}),
       }));
       return {
         ...next,
@@ -730,6 +752,8 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
           event.status === "failed" && next.error !== null
             ? null
             : event.answer,
+        ...(event.output === undefined ? {} : { output: event.output }),
+        ...(event.warnings ? { warnings: event.warnings } : {}),
         presentation:
           event.status === "completed" ? event.presentation : undefined,
         ...(event.citations
@@ -746,6 +770,8 @@ export function applyEvent(run: RunView, event: Event.Streamed): RunView {
 }
 
 function applyLive(run: RunView, event: Event.Ephemeral): RunView {
+  // A late delta must not bring text back after the final content replaced it.
+  if (run.status !== "running") return run;
   return {
     ...run,
     typing: {

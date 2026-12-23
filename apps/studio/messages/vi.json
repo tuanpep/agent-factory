@@ -1257,8 +1257,7 @@
       "taskPlaceholder": "Hỏi trợ lý bản nháp điều gì đó",
       "run": "Kiểm thử",
       "failed": "Không thể chạy bản nháp",
-      "status": "Trạng thái",
-      "answer": "Trả lời"
+      "retry": "Thử lại"
     },
     "manifest": {
       "open": "Nhập manifest",
@@ -3163,5 +3162,17 @@
       "confirm": "Xóa kết nối",
       "failed": "Không xóa được kết nối"
     }
+  },
+  "RunDetail": {
+    "answer": "Câu trả lời",
+    "errorTitle": "Lượt chạy thất bại",
+    "reconnecting": "Đang kết nối lại… Lượt chạy có thể vẫn tiếp tục.",
+    "files": "Tệp từ lượt chạy này",
+    "filesFailed": "Không thể cập nhật danh sách tệp của lượt chạy này.",
+    "retry": "Thử lại",
+    "download": "Tải xuống",
+    "downloadNamed": "Tải xuống {name}",
+    "downloadFailed": "Không thể tải tệp này. Hãy thử lại.",
+    "unavailable": "Tệp không còn khả dụng"
   }
 }

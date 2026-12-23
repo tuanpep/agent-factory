@@ -1,0 +1,177 @@
+import { Client } from "@xone/contracts/client";
+import type { Event } from "@xone/contracts/event";
+import { Run } from "@xone/contracts/run";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  EXPECTED,
+  RUNS,
+  shownFacts,
+  type RunName,
+} from "@xone/ui/testing/runs";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { useRunEvents } from "@/app/_lib/use-run-events";
+import { render } from "@/test/render";
+import { RunOutcome } from "./run-outcome";
+
+const mocks = vi.hoisted(() => ({
+  events: vi.fn(),
+  artifacts: vi.fn(),
+  download: vi.fn(),
+}));
+
+vi.mock("@/app/_lib/client", () => ({
+  client: { run: mocks },
+}));
+
+type Handlers = { after: number; onEvent: (event: Event.Streamed) => void };
+
+const names = Object.keys(RUNS) as RunName[];
+
+function recorded(name: RunName) {
+  const info = Run.Info.parse(RUNS[name].run);
+  const running = Run.Info.parse({
+    ...info,
+    status: "running",
+    answer: null,
+    finishedAt: null,
+    output: undefined,
+    warnings: undefined,
+    citations: undefined,
+  });
+  return { info, running, events: RUNS[name].events as Event.Streamed[] };
+}
+
+function Harness({ run }: { run: Run.Info }) {
+  const { events, reconnecting } = useRunEvents(
+    run.id,
+    run.status === "running",
+  );
+  return <RunOutcome run={run} events={events} reconnecting={reconnecting} />;
+}
+
+async function expectFacts(container: HTMLElement, name: RunName) {
+  const { answer, error, files, ...facts } = EXPECTED[name];
+  await waitFor(() => expect(shownFacts(container)).toEqual(facts), {
+    timeout: 3000,
+  });
+  await waitFor(() =>
+    expect(
+      screen
+        .queryAllByRole("button", { name: /^Download review/ })
+        .map((node) => node.getAttribute("aria-label")),
+    ).toEqual(files.map((file) => `Download ${file}`)),
+  );
+  const text = container.textContent ?? "";
+  if (answer) expect(text.split(answer)).toHaveLength(2);
+  if (error) expect(text).toContain(error);
+  expect(text).not.toContain('{"amount"');
+}
+
+beforeEach(() => {
+  mocks.events.mockReset();
+  mocks.artifacts.mockReset();
+  mocks.download.mockReset();
+});
+
+describe.each(names)("%s", (name) => {
+  const { info, running, events } = recorded(name);
+  beforeEach(() => {
+    mocks.artifacts.mockResolvedValue(RUNS[name].artifacts);
+  });
+
+  it("shows the same facts as Chat while the events arrive", async () => {
+    mocks.events.mockImplementation(async (_: string, { onEvent }: Handlers) =>
+      events.forEach(onEvent),
+    );
+    await expectFacts(render(<Harness run={running} />).container, name);
+  });
+
+  it("resumes after a dropped stream and ignores the overlap", async () => {
+    const stored = events.filter((event) => "seq" in event);
+    const half = Math.ceil(stored.length / 2);
+    mocks.events
+      .mockImplementationOnce(async (_: string, { onEvent }: Handlers) => {
+        stored.slice(0, half).forEach(onEvent);
+        throw new TypeError("network");
+      })
+      .mockImplementation(async (_: string, { onEvent }: Handlers) =>
+        stored.slice(Math.max(0, half - 2)).forEach(onEvent),
+      );
+    await expectFacts(render(<Harness run={running} />).container, name);
+    expect(mocks.events).toHaveBeenLastCalledWith(
+      info.id,
+      expect.objectContaining({ after: half }),
+    );
+  });
+
+  it("shows them after a reload", async () => {
+    mocks.events.mockImplementation(async (_: string, { onEvent }: Handlers) =>
+      events.filter((event) => "seq" in event).forEach(onEvent),
+    );
+    await expectFacts(render(<Harness run={info} />).container, name);
+  });
+});
+
+it("announces the end of a run without moving focus", async () => {
+  const { running, events } = recorded("deniedTicket");
+  mocks.artifacts.mockResolvedValue([]);
+  let finish = () => {};
+  mocks.events.mockImplementation(
+    (_: string, { onEvent }: Handlers) =>
+      new Promise<void>((resolve) => {
+        finish = () => {
+          events.forEach(onEvent);
+          resolve();
+        };
+      }),
+  );
+  render(
+    <>
+      <button>elsewhere</button>
+      <Harness run={running} />
+    </>,
+  );
+  const region = screen.getByRole("status");
+  expect(region).toBeEmptyDOMElement();
+  screen.getByRole("button", { name: "elsewhere" }).focus();
+  finish();
+  await waitFor(() =>
+    expect(region).toHaveTextContent("Run status: Completed"),
+  );
+  expect(screen.getByRole("button", { name: "elsewhere" })).toHaveFocus();
+});
+
+it("drops the download of a file that is gone and keeps focus on the reason", async () => {
+  const { info } = recorded("success");
+  mocks.events.mockResolvedValue(undefined);
+  mocks.artifacts.mockResolvedValue(RUNS.success.artifacts);
+  mocks.download.mockRejectedValue(new Client.Error(404, "Not found"));
+  render(<Harness run={info} />);
+
+  const button = await screen.findByRole("button", {
+    name: "Download review-report.md",
+  });
+  button.focus();
+  fireEvent.click(button);
+
+  const reason = await screen.findByText("File no longer available");
+  expect(reason).toHaveFocus();
+  expect(
+    screen.queryByRole("button", { name: "Download review-report.md" }),
+  ).not.toBeInTheDocument();
+});
+
+it("renders a repeated warning once", () => {
+  const { info } = recorded("missingFile");
+  const [warning] = EXPECTED.missingFile.warnings;
+  mocks.artifacts.mockResolvedValue([]);
+  render(
+    <RunOutcome
+      run={{ ...info, warnings: [warning, warning] }}
+      events={[]}
+      reconnecting={false}
+    />,
+  );
+  expect(screen.getAllByText(warning)).toHaveLength(1);
+});

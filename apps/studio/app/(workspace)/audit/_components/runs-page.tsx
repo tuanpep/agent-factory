@@ -9,20 +9,22 @@ import {
   Stack,
   Text,
 } from "@mantine/core";
-import type { Event } from "@xone/contracts/event";
 import type { Run } from "@xone/contracts/run";
 import { PageHeader } from "@xone/ui/components/page-header";
+import { useRunStatusLabel } from "@xone/ui/components/run-status";
 import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { EmptyState } from "@/app/_components/empty-state";
 import { FormSection } from "@/app/_components/form-section";
 import { LoadState } from "@/app/_components/load-state";
+import { RunOutcome } from "@/app/_components/run-outcome";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { useResource } from "@/app/_lib/use-request";
+import { useRunEvents } from "@/app/_lib/use-run-events";
 import { AuditTabs } from "./audit-tabs";
 import classes from "./runs-page.module.css";
 
@@ -30,7 +32,7 @@ const loadRuns = () => client.run.list();
 
 export function RunsPage() {
   const t = useTranslations("Audit.runs");
-  const statusLabel = useTranslations("Overview.triage.status");
+  const statusLabel = useRunStatusLabel();
   const format = useFormatter();
   const params = useSearchParams();
   const [status, setStatus] = useState<string | null>(null);
@@ -97,37 +99,15 @@ export function RunsPage() {
 
 function RunTrace({ run }: { run: Run.Info }) {
   const t = useTranslations("Audit.runs");
-  const statusLabel = useTranslations("Overview.triage.status");
+  const statusLabel = useRunStatusLabel();
   const format = useFormatter();
-  const [events, setEvents] = useState<Event.Info[]>([]);
-  const [error, setError] = useState<string>();
-  const [settled, setSettled] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void client.run
-      .events(run.id, {
-        signal: controller.signal,
-        onEvent: (event) => {
-          if ("seq" in event && !controller.signal.aborted)
-            setEvents((previous) => [...previous, event]);
-        },
-      })
-      .then(
-        () => {
-          if (!controller.signal.aborted) setSettled(true);
-        },
-        (cause: unknown) => {
-          if (!controller.signal.aborted) setError(errorMessage(cause));
-        },
-      );
-    return () => controller.abort();
-  }, [run.id, attempt]);
+  const { events, error, settled, reconnecting, retry } = useRunEvents(
+    run.id,
+    run.status === "running",
+  );
 
   const end = events.findLast((event) => event.type === "run.finished");
   const metrics = [
-    [t("status"), statusLabel(end?.status ?? run.status)],
     [t("steps"), format.number(end?.steps ?? run.steps)],
     [t("tokens"), format.number((end?.usage ?? run.usage).total)],
     [
@@ -151,7 +131,7 @@ function RunTrace({ run }: { run: Run.Info }) {
       <Text ff="monospace" c="dimmed" size="xs">
         {run.id}
       </Text>
-      <SimpleGrid cols={{ base: 2, lg: 4 }}>
+      <SimpleGrid cols={{ base: 2, sm: 3 }}>
         {metrics.map(([label, value]) => (
           <Stack key={label} gap={0}>
             <Text c="dimmed" size="xs">
@@ -161,17 +141,8 @@ function RunTrace({ run }: { run: Run.Info }) {
           </Stack>
         ))}
       </SimpleGrid>
-      {error !== undefined && (
-        <LoadState
-          error={error}
-          onRetry={() => {
-            setEvents([]);
-            setError(undefined);
-            setSettled(false);
-            setAttempt((value) => value + 1);
-          }}
-        />
-      )}
+      {error !== undefined && <LoadState error={error} onRetry={retry} />}
+      <RunOutcome run={run} events={events} reconnecting={reconnecting} />
       {events.length === 0 &&
         !error &&
         (settled ? <Text c="dimmed">{t("noEvents")}</Text> : <LoadState />)}

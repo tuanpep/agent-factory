@@ -11,7 +11,8 @@
     "./i18n/*": "./src/i18n/*.ts",
     "./messages/*": "./src/messages/*",
     "./testing/render": "./src/testing/render.tsx",
-    "./testing/setup": "./src/testing/setup.ts"
+    "./testing/setup": "./src/testing/setup.ts",
+    "./testing/runs": "./src/testing/runs.ts"
   },
   "scripts": {
     "lint": "eslint .",

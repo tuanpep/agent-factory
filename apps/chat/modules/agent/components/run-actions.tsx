@@ -1,12 +1,14 @@
 "use client";
 
-import { Alert, Badge, Group, Text } from "@mantine/core";
+import { Alert, Group, Text } from "@mantine/core";
 import {
   IconActivity,
   IconPlayerStopFilled,
   IconThumbDown,
   IconThumbUp,
 } from "@tabler/icons-react";
+import { RunStatus } from "@xone/ui/components/run-status";
+import { visibleAnswer } from "@xone/ui/components/run-result";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
@@ -15,19 +17,6 @@ import { errorMessage } from "../lib/format";
 import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
 import { CopyAction, IconAction } from "./icon-action";
-
-const statusColor: Record<
-  Exclude<RunView["status"], "running" | "completed">,
-  string
-> = {
-  max_steps: "orange",
-  looped: "orange",
-  blocked: "red",
-  budget_exceeded: "orange",
-  aborted: "gray",
-  failed: "red",
-  interrupted: "gray",
-};
 
 export type RunStop = {
   stopping: boolean;
@@ -55,18 +44,28 @@ export function RunActions({
   return (
     <>
       <Group gap="xs">
-        {status !== "running" && status !== "completed" && (
-          <Badge color={statusColor[status]} variant="light">
-            {t(`status.${status}`)}
-          </Badge>
-        )}
+        {/* A plain completed reply speaks for itself; a result or warning needs the run's status beside it. */}
+        <RunStatus
+          status={status}
+          visible={
+            status !== "completed" ||
+            run.output !== undefined ||
+            !!run.warnings?.length
+          }
+        />
         <Group
           gap={2}
           className={classes.actions}
           data-pinned={pinned || running || undefined}
         >
           {run.answer !== null && (
-            <CopyAction text={run.answer} label={t("copyAnswer")} />
+            <CopyAction
+              text={
+                visibleAnswer(run.answer, run.output) ??
+                JSON.stringify(run.output, null, 2)
+              }
+              label={t("copyAnswer")}
+            />
           )}
           <IconAction label={t("activityLabel")} onClick={onOpenActivity}>
             <IconActivity size={16} aria-hidden />
