@@ -154,6 +154,19 @@ export const sharedConsent = (current: Record, input: UpdateInput) =>
   input.shareable ??
   (input.text !== undefined && Memory.redact(input.text) !== current.text ? false : current.shareable)
 
+type AgentRevocation = NonNullable<Revocation["agentRevoked"]>
+
+/** Two agent revocations, the earlier first; a missing one counts as earliest. */
+const byTime = (a?: AgentRevocation, b?: AgentRevocation) =>
+  a !== undefined && (b === undefined || a.at > b.at) ? ([b, a] as const) : ([a, b] as const)
+
+/**
+ * Only one run's agent revocation is kept. When another run's is dropped, its time is returned so the caller can
+ * keep it as a person's, which binds every run; otherwise the remaining run could save back what the other forgot.
+ */
+export const displaced = (dropped: AgentRevocation | undefined, kept: AgentRevocation | undefined) =>
+  dropped !== undefined && dropped.runID !== kept?.runID ? dropped.at : undefined
+
 /** The stricter of two scopes' limits, for a write that carries content from one into the other. */
 export function mergeRevocations(left: Revocation, right: Revocation): Revocation {
   const latest = (a?: string, b?: string) =>
@@ -162,11 +175,11 @@ export function mergeRevocations(left: Revocation, right: Revocation): Revocatio
       .toSorted()
       .at(-1)
   const revokedAt = latest(left.revokedAt, right.revokedAt)
-  const personRevokedAt = latest(left.personRevokedAt, right.personRevokedAt)
-  const agentRevoked = [left.agentRevoked, right.agentRevoked]
-    .filter((value) => value !== undefined)
-    .toSorted((a, b) => a.at.localeCompare(b.at))
-    .at(-1)
+  const [earlier, agentRevoked] = byTime(left.agentRevoked, right.agentRevoked)
+  const personRevokedAt = latest(
+    latest(left.personRevokedAt, right.personRevokedAt),
+    displaced(earlier, agentRevoked),
+  )
   return {
     optedOut: left.optedOut || right.optedOut,
     ...(revokedAt === undefined ? {} : { revokedAt }),
@@ -265,9 +278,11 @@ export function memory(): Store {
   const revoke = (namespace: string, writer?: Memory.Source) => {
     const at = new Date().toISOString()
     revokedNamespaces.set(namespace, at)
-    if (writer?.by === "agent")
-      agentRevoked.set(namespace, { at, ...(writer.runID === undefined ? {} : { runID: writer.runID }) })
-    else personRevoked.set(namespace, at)
+    if (writer?.by !== "agent") return void personRevoked.set(namespace, at)
+    const next = { at, ...(writer.runID === undefined ? {} : { runID: writer.runID }) }
+    const lost = displaced(agentRevoked.get(namespace), next)
+    if (lost !== undefined && lost > (personRevoked.get(namespace) ?? "")) personRevoked.set(namespace, lost)
+    agentRevoked.set(namespace, next)
   }
   const drop = (record: Record) => {
     revoke(record.namespace)
