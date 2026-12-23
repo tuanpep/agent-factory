@@ -41,5 +41,35 @@
         "auto": "Theo hệ thống"
       }
     }
+  },
+  "RunOutcome": {
+    "runStatus": "Trạng thái lượt chạy",
+    "status": {
+      "running": "Đang chạy",
+      "completed": "Hoàn tất",
+      "max_steps": "Đã đạt giới hạn bước",
+      "looped": "Đã dừng: lặp lại",
+      "blocked": "Bị chặn",
+      "budget_exceeded": "Dừng: vượt ngân sách",
+      "aborted": "Đã dừng",
+      "failed": "Thất bại",
+      "interrupted": "Bị gián đoạn"
+    },
+    "result": "Kết quả",
+    "warnings": "Cảnh báo",
+    "toolIssues": "Thao tác không thành công",
+    "issue": {
+      "declined": "Bị từ chối",
+      "blocked": "Bị chính sách chặn",
+      "notConnected": "Chưa kết nối tài khoản",
+      "notRun": "Không được chạy",
+      "failed": "Thất bại",
+      "noResult": "Không ghi nhận kết quả"
+    },
+    "sources": "Nguồn",
+    "showPassage": "Hiện đoạn trích",
+    "hidePassage": "Ẩn đoạn trích",
+    "downloadNamed": "Tải xuống {name}",
+    "sourceDownloadFailed": "Không thể tải tài liệu này. Hãy thử lại."
   }
 }

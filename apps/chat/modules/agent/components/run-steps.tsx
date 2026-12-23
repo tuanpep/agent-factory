@@ -44,7 +44,13 @@ export function RunSteps({ run }: { run: RunView }) {
     item.kind === "tool"
       ? !["running", "waiting"].includes(toolState(item))
       : item !== plan &&
-        !(item.kind === "thought" && questionSteps.has(item.step)),
+        !(item.kind === "thought" && questionSteps.has(item.step)) &&
+        // Text written beside the last call can also be the answer; it is shown once, as the answer.
+        !(
+          item.kind === "thought" &&
+          item.step === run.steps &&
+          item.text === run.answer
+        ),
   );
   if (steps.length === 0) return null;
 
@@ -127,9 +133,9 @@ function CallStep({ item }: { item: ToolItem }) {
           </Text>
         )}
         <DecisionMark permission={permission} />
-        {(state === "error" || state === "interrupted") && (
-          <StateIcon state={state} />
-        )}
+        {(state === "error" ||
+          state === "interrupted" ||
+          (state === "rejected" && !permission)) && <StateIcon state={state} />}
         <Duration ms={item.durationMs} />
       </Group>
       {permission?.state === "reject" && permission.message && (

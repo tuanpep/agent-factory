@@ -1,26 +1,40 @@
 "use client";
 
-import { Button, Group, Paper, Stack, Text } from "@mantine/core";
+import {
+  ActionIcon,
+  Button,
+  Group,
+  Paper,
+  Stack,
+  Text,
+  Tooltip,
+} from "@mantine/core";
 import {
   IconChevronRight,
   IconDownload,
   IconFileText,
 } from "@tabler/icons-react";
-import type { Knowledge } from "@xone/contracts/knowledge";
 import { useTranslations } from "next-intl";
 import { useId, useState } from "react";
 
-import { downloadKnowledgeDocument } from "../lib/download-knowledge";
-import classes from "./agent.module.css";
-import { IconAction } from "./icon-action";
+export type RunSource = {
+  knowledgeBaseID: string;
+  knowledgeBaseName: string;
+  documentID: string;
+  documentName: string;
+  chunkIndex: number;
+  text: string;
+};
 
-/** Clickable source passages recorded by the run's knowledge tools. */
-export function RunSources({
+/** Source passages recorded by the run's knowledge tools. The app owns the download call. */
+export function RunSources<T extends RunSource>({
   citations,
+  onDownload,
 }: {
-  citations?: Knowledge.Citation[];
+  citations?: readonly T[];
+  onDownload: (citation: T) => Promise<void>;
 }) {
-  const t = useTranslations("Agent");
+  const t = useTranslations("RunOutcome");
   if (!citations?.length) return null;
   return (
     <Stack component="section" aria-label={t("sources")} gap="xs">
@@ -31,27 +45,25 @@ export function RunSources({
         <SourceCard
           key={`${citation.knowledgeBaseID}:${citation.documentID}:${citation.chunkIndex}`}
           citation={citation}
+          onDownload={() => onDownload(citation)}
         />
       ))}
     </Stack>
   );
 }
 
-function SourceCard({ citation }: { citation: Knowledge.Citation }) {
-  const t = useTranslations("Agent");
+function SourceCard({
+  citation,
+  onDownload,
+}: {
+  citation: RunSource;
+  onDownload: () => Promise<void>;
+}) {
+  const t = useTranslations("RunOutcome");
   const passageID = useId();
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<"downloading" | "failed" | null>(null);
-
-  async function download() {
-    setState("downloading");
-    try {
-      await downloadKnowledgeDocument(citation);
-      setState(null);
-    } catch {
-      setState("failed");
-    }
-  }
+  const download = t("downloadNamed", { name: citation.documentName });
 
   return (
     <Paper withBorder radius="md" p="xs">
@@ -76,22 +88,33 @@ function SourceCard({ citation }: { citation: Knowledge.Citation }) {
           aria-expanded={open}
           aria-controls={passageID}
           onClick={() => setOpen(!open)}
+          rightSection={
+            <IconChevronRight
+              size={14}
+              aria-hidden
+              style={{ transform: open ? "rotate(90deg)" : undefined }}
+            />
+          }
         >
           {open ? t("hidePassage") : t("showPassage")}
-          <IconChevronRight
-            size={14}
-            aria-hidden
-            className={classes.chevron}
-            data-open={open || undefined}
-          />
         </Button>
-        <IconAction
-          label={t("downloadSourceNamed", { filename: citation.documentName })}
-          loading={state === "downloading"}
-          onClick={() => void download()}
-        >
-          <IconDownload size={16} aria-hidden />
-        </IconAction>
+        <Tooltip label={download}>
+          <ActionIcon
+            variant="subtle"
+            color="gray"
+            aria-label={download}
+            loading={state === "downloading"}
+            onClick={() => {
+              setState("downloading");
+              void onDownload().then(
+                () => setState(null),
+                () => setState("failed"),
+              );
+            }}
+          >
+            <IconDownload size={16} aria-hidden />
+          </ActionIcon>
+        </Tooltip>
       </Group>
       {open && (
         <Text

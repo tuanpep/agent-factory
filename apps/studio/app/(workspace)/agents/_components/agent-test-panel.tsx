@@ -3,11 +3,13 @@
 import { Alert, Button, Group, Stack, Text, Textarea } from "@mantine/core";
 import type { Run } from "@xone/contracts/run";
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { FormSection } from "@/app/_components/form-section";
+import { RunOutcome } from "@/app/_components/run-outcome";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
+import { useRunEvents } from "@/app/_lib/use-run-events";
 import classes from "./agent-editor.module.css";
 
 /** Starts a test run against the saved draft without changing production. */
@@ -26,25 +28,6 @@ export function AgentTestPanel({
   const [run, setRun] = useState<Run.Info>();
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
-
-  useEffect(() => {
-    if (!run || run.status !== "running") return;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      client.run
-        .get(run.id)
-        .then((next) => {
-          if (!cancelled) setRun(next);
-        })
-        .catch((cause: unknown) => {
-          if (!cancelled) setError(errorMessage(cause));
-        });
-    }, 1000);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [run]);
 
   async function start() {
     const blocked = blocker?.();
@@ -78,21 +61,7 @@ export function AgentTestPanel({
             <Text size="sm">{error}</Text>
           </Alert>
         )}
-        {run && (
-          <Stack gap={4} role="status">
-            <Text size="sm">
-              {t("status")}: {run.status}
-            </Text>
-            {run.answer !== null && (
-              <Stack gap={2}>
-                <Text size="sm" fw={600}>
-                  {t("answer")}
-                </Text>
-                <Text size="sm">{run.answer}</Text>
-              </Stack>
-            )}
-          </Stack>
-        )}
+        {run && <TestOutcome key={run.id} run={run} />}
         <Stack gap="sm" className={classes.composer}>
           <Textarea
             label={t("task")}
@@ -118,5 +87,26 @@ export function AgentTestPanel({
         </Stack>
       </Stack>
     </FormSection>
+  );
+}
+
+function TestOutcome({ run }: { run: Run.Info }) {
+  const t = useTranslations("Agents.test");
+  const { events, error, reconnecting, retry } = useRunEvents(
+    run.id,
+    run.status === "running",
+  );
+  return (
+    <>
+      {error !== undefined && (
+        <Alert color="red" title={t("failed")} role="alert">
+          <Text size="sm">{error}</Text>
+          <Button variant="subtle" size="compact-xs" onClick={retry}>
+            {t("retry")}
+          </Button>
+        </Alert>
+      )}
+      <RunOutcome run={run} events={events} reconnecting={reconnecting} />
+    </>
   );
 }

@@ -223,11 +223,6 @@
     "promoteEmpty": "Bạn chưa quản lý cơ sở tri thức nào.",
     "promoteSaved": "Đã lưu {name} làm tài liệu tri thức.",
     "promoteClose": "Đóng",
-    "sources": "Nguồn",
-    "showPassage": "Hiện đoạn trích",
-    "hidePassage": "Ẩn đoạn trích",
-    "downloadSourceNamed": "Tải xuống {filename}",
-    "sourceDownloadFailed": "Không thể tải tài liệu này. Hãy thử lại.",
     "copyAnswer": "Sao chép câu trả lời",
     "copyMessage": "Sao chép tin nhắn",
     "copyCode": "Sao chép mã",
@@ -391,6 +386,7 @@
     "security": "Bảo mật",
     "thumbsUp": "Câu trả lời tốt",
     "thumbsDown": "Câu trả lời chưa tốt",
-    "feedbackFailed": "Không lưu được góp ý. Hãy thử lại."
+    "feedbackFailed": "Không lưu được góp ý. Hãy thử lại.",
+    "artifactUnavailable": "Tệp không còn khả dụng"
   }
 }

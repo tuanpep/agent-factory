@@ -41,5 +41,35 @@
         "auto": "System"
       }
     }
+  },
+  "RunOutcome": {
+    "runStatus": "Run status",
+    "status": {
+      "running": "Running",
+      "completed": "Completed",
+      "max_steps": "Step limit reached",
+      "looped": "Stopped: repeating itself",
+      "blocked": "Blocked",
+      "budget_exceeded": "Stopped: budget exceeded",
+      "aborted": "Stopped",
+      "failed": "Failed",
+      "interrupted": "Interrupted"
+    },
+    "result": "Result",
+    "warnings": "Warnings",
+    "toolIssues": "Actions that did not succeed",
+    "issue": {
+      "declined": "Declined",
+      "blocked": "Blocked by policy",
+      "notConnected": "Account not connected",
+      "notRun": "Not run",
+      "failed": "Failed",
+      "noResult": "No result recorded"
+    },
+    "sources": "Sources",
+    "showPassage": "Show passage",
+    "hidePassage": "Hide passage",
+    "downloadNamed": "Download {name}",
+    "sourceDownloadFailed": "Could not download this document. Try again."
   }
 }

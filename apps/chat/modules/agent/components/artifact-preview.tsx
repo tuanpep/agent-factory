@@ -3,6 +3,7 @@
 import { Box, Button, Drawer, Group, Loader, Stack, Text } from "@mantine/core";
 import { IconDownload } from "@tabler/icons-react";
 import type { Artifact } from "@xone/contracts/artifact";
+import { Client } from "@xone/contracts/client";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
@@ -19,17 +20,37 @@ export function ArtifactDownloadAction({
   labeled,
 }: ArtifactProps & { labeled?: boolean }) {
   const t = useTranslations("Agent");
-  const [state, setState] = useState<"downloading" | "failed" | null>(null);
+  const [state, setState] = useState<
+    "downloading" | "failed" | "unavailable" | null
+  >(null);
 
   async function download() {
     setState("downloading");
     try {
       await downloadArtifact(runID, file);
       setState(null);
-    } catch {
-      setState("failed");
+    } catch (cause) {
+      setState(
+        cause instanceof Client.Error && cause.status === 404
+          ? "unavailable"
+          : "failed",
+      );
     }
   }
+
+  // Focus was on the button that goes away, so it moves to the reason.
+  if (state === "unavailable")
+    return (
+      <Text
+        ref={(node: HTMLParagraphElement | null) => node?.focus()}
+        tabIndex={-1}
+        size="xs"
+        c="dimmed"
+        role="status"
+      >
+        {t("artifactUnavailable")}
+      </Text>
+    );
 
   return (
     <Stack gap={4} align="flex-start">

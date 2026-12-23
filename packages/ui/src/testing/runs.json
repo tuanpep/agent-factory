@@ -1,0 +1,1463 @@
+{
+  "success": {
+    "run": {
+      "id": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+      "task": "Review the attached receipt.",
+      "agentID": "agt_01a2a220-ea6c-7000-9b6e-0132fa6dd200",
+      "agent": "expense-reviewer",
+      "model": "scripted",
+      "parentRunID": null,
+      "sessionID": "session_01a2a220-ea7a-7000-97cb-b1d453823914",
+      "origin": {
+        "kind": "api"
+      },
+      "status": "completed",
+      "createdAt": "2026-12-23T08:59:55.908Z",
+      "finishedAt": "2026-12-23T08:59:55.949Z",
+      "answer": "The claim needs review.",
+      "output": {
+        "amount": 42,
+        "decision": "review"
+      },
+      "citations": [
+        {
+          "knowledgeBaseID": "knb_01a2a220-ea59-7000-8377-cc0d393eddd4",
+          "knowledgeBaseName": "expense-policy",
+          "documentID": "knd_01a2a220-ea5c-7000-878c-a3964c1f3188",
+          "documentName": "expense-policy.txt",
+          "chunkIndex": 0,
+          "text": "Expense policy: a claim above 25 units needs review before payment."
+        }
+      ],
+      "steps": 5,
+      "toolCalls": 5,
+      "toolErrors": 0,
+      "usage": {
+        "input": 70,
+        "output": 35,
+        "total": 105,
+        "cached": 0,
+        "cost": 0
+      }
+    },
+    "events": [
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 1,
+        "time": "2026-12-23T08:59:55.910Z",
+        "type": "run.started",
+        "task": "Review the attached receipt.",
+        "agent": "expense-reviewer",
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 2,
+        "time": "2026-12-23T08:59:55.912Z",
+        "type": "step.finished",
+        "step": 1,
+        "text": null,
+        "finishReason": "tool_calls",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 3,
+        "time": "2026-12-23T08:59:55.913Z",
+        "type": "tool.called",
+        "step": 1,
+        "callID": "call_1_0",
+        "tool": "task",
+        "arguments": "{\"agent\":\"limit-reader\",\"description\":\"Read limit\",\"prompt\":\"Read the limit.\"}"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 4,
+        "time": "2026-12-23T08:59:55.915Z",
+        "type": "subagent.started",
+        "step": 1,
+        "callID": "call_1_0",
+        "childRunID": "run_01a2a220-ea8b-7000-ab77-2d11d1ac4df1",
+        "agent": "limit-reader"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 5,
+        "time": "2026-12-23T08:59:55.935Z",
+        "type": "subagent.finished",
+        "step": 1,
+        "callID": "call_1_0",
+        "childRunID": "run_01a2a220-ea8b-7000-ab77-2d11d1ac4df1",
+        "status": "completed",
+        "usage": {
+          "input": 20,
+          "output": 10,
+          "total": 30,
+          "cached": 0,
+          "cost": 0
+        }
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 6,
+        "time": "2026-12-23T08:59:55.935Z",
+        "type": "tool.finished",
+        "step": 1,
+        "callID": "call_1_0",
+        "tool": "task",
+        "output": "The limit is 25.",
+        "isError": false,
+        "durationMs": 21,
+        "resources": [
+          "limit-reader"
+        ],
+        "approval": "allowed",
+        "trust": "trusted"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 7,
+        "time": "2026-12-23T08:59:55.935Z",
+        "type": "step.finished",
+        "step": 2,
+        "text": null,
+        "finishReason": "tool_calls",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 8,
+        "time": "2026-12-23T08:59:55.935Z",
+        "type": "tool.called",
+        "step": 2,
+        "callID": "call_4_0",
+        "tool": "knowledge_search",
+        "arguments": "{\"query\":\"claim above 25 needs review\"}"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 9,
+        "time": "2026-12-23T08:59:55.936Z",
+        "type": "tool.finished",
+        "step": 2,
+        "callID": "call_4_0",
+        "tool": "knowledge_search",
+        "output": "[1] expense-policy / expense-policy.txt (document knd_01a2a220-ea5c-7000-878c-a3964c1f3188, chunk 0):\nExpense policy: a claim above 25 units needs review before payment.",
+        "isError": false,
+        "durationMs": 1,
+        "resources": [],
+        "approval": "allowed",
+        "trust": "trusted",
+        "citations": [
+          {
+            "knowledgeBaseID": "knb_01a2a220-ea59-7000-8377-cc0d393eddd4",
+            "knowledgeBaseName": "expense-policy",
+            "documentID": "knd_01a2a220-ea5c-7000-878c-a3964c1f3188",
+            "documentName": "expense-policy.txt",
+            "chunkIndex": 0,
+            "text": "Expense policy: a claim above 25 units needs review before payment."
+          }
+        ]
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 10,
+        "time": "2026-12-23T08:59:55.937Z",
+        "type": "step.finished",
+        "step": 3,
+        "text": null,
+        "finishReason": "tool_calls",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 11,
+        "time": "2026-12-23T08:59:55.937Z",
+        "type": "tool.called",
+        "step": 3,
+        "callID": "call_5_0",
+        "tool": "write_file",
+        "arguments": "{\"filename\":\"review-report.md\",\"mediaType\":\"text/markdown\",\"content\":\"# Review\\n\\nAmount 42 needs review.\\n\"}"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 12,
+        "time": "2026-12-23T08:59:55.938Z",
+        "type": "tool.finished",
+        "step": 3,
+        "callID": "call_5_0",
+        "tool": "write_file",
+        "output": "{\"id\":\"art_01a2a220-eaa2-7000-8228-db536426269e\",\"filename\":\"review-report.md\"}",
+        "isError": false,
+        "durationMs": 1,
+        "resources": [
+          "review-report.md"
+        ],
+        "approval": "allowed",
+        "trust": "trusted"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 13,
+        "time": "2026-12-23T08:59:55.939Z",
+        "type": "step.finished",
+        "step": 4,
+        "text": null,
+        "finishReason": "tool_calls",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 14,
+        "time": "2026-12-23T08:59:55.939Z",
+        "type": "tool.called",
+        "step": 4,
+        "callID": "call_6_0",
+        "tool": "tickets_create_ticket",
+        "arguments": "{\"amount\":42}"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 15,
+        "time": "2026-12-23T08:59:55.939Z",
+        "type": "permission.asked",
+        "request": {
+          "id": "per_01a2a220-eaa3-7000-9436-47b517d28f5a",
+          "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+          "callID": "call_6_0",
+          "tool": "tickets_create_ticket",
+          "resources": [
+            "127.0.0.1"
+          ],
+          "arguments": "{\"amount\":42}",
+          "tainted": true
+        }
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 16,
+        "time": "2026-12-23T08:59:55.944Z",
+        "type": "permission.replied",
+        "requestID": "per_01a2a220-eaa3-7000-9436-47b517d28f5a",
+        "callID": "call_6_0",
+        "reply": "once",
+        "timedOut": false
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 17,
+        "time": "2026-12-23T08:59:55.947Z",
+        "type": "tool.finished",
+        "step": 4,
+        "callID": "call_6_0",
+        "tool": "tickets_create_ticket",
+        "output": "{\"id\":\"TICKET-0001\"}",
+        "isError": false,
+        "durationMs": 3,
+        "resources": [
+          "127.0.0.1"
+        ],
+        "approval": "allowed",
+        "trust": "untrusted"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "type": "text.delta",
+        "step": 5,
+        "delta": "The clai"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "type": "text.delta",
+        "step": 5,
+        "delta": "m needs "
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "type": "text.delta",
+        "step": 5,
+        "delta": "review."
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 18,
+        "time": "2026-12-23T08:59:55.947Z",
+        "type": "step.finished",
+        "step": 5,
+        "text": "The claim needs review.",
+        "finishReason": "tool_calls",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 19,
+        "time": "2026-12-23T08:59:55.947Z",
+        "type": "tool.called",
+        "step": 5,
+        "callID": "call_7_0",
+        "tool": "submit_result",
+        "arguments": "{\"amount\":42,\"decision\":\"review\"}"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 20,
+        "time": "2026-12-23T08:59:55.948Z",
+        "type": "tool.finished",
+        "step": 5,
+        "callID": "call_7_0",
+        "tool": "submit_result",
+        "output": "Result submitted.",
+        "isError": false,
+        "durationMs": 0,
+        "resources": [],
+        "approval": "none",
+        "trust": "untrusted"
+      },
+      {
+        "runID": "run_01a2a220-ea83-7000-ab72-d0b02c923993",
+        "seq": 21,
+        "time": "2026-12-23T08:59:55.949Z",
+        "type": "run.finished",
+        "status": "completed",
+        "answer": "The claim needs review.",
+        "output": {
+          "amount": 42,
+          "decision": "review"
+        },
+        "citations": [
+          {
+            "knowledgeBaseID": "knb_01a2a220-ea59-7000-8377-cc0d393eddd4",
+            "knowledgeBaseName": "expense-policy",
+            "documentID": "knd_01a2a220-ea5c-7000-878c-a3964c1f3188",
+            "documentName": "expense-policy.txt",
+            "chunkIndex": 0,
+            "text": "Expense policy: a claim above 25 units needs review before payment."
+          }
+        ],
+        "steps": 5,
+        "toolCalls": 5,
+        "toolErrors": 0,
+        "usage": {
+          "input": 70,
+          "output": 35,
+          "total": 105,
+          "cached": 0,
+          "cost": 0
+        }
+      }
+    ],
+    "artifacts": [
+      {
+        "id": "art_01a2a220-eaa2-7000-8228-db536426269e",
+        "filename": "review-report.md",
+        "mediaType": "text/markdown",
+        "sizeBytes": 34,
+        "version": 1,
+        "createdAt": "2026-12-23T08:59:55.938Z"
+      }
+    ]
+  },
+  "invalidResult": {
+    "run": {
+      "id": "run_01a2a220-eaff-7000-aa23-f411aea04131",
+      "task": "Review the attached receipt.",
+      "agentID": "agt_01a2a220-eaf2-7000-afe8-74a810132795",
+      "agent": "expense-reviewer",
+      "model": "scripted",
+      "parentRunID": null,
+      "sessionID": "session_01a2a220-eafc-7000-8421-ea587f92abff",
+      "origin": {
+        "kind": "api"
+      },
+      "status": "failed",
+      "createdAt": "2026-12-23T08:59:56.031Z",
+      "finishedAt": "2026-12-23T08:59:56.031Z",
+      "answer": "The run failed: The model finished without calling 'submit_result' with a valid result.",
+      "steps": 2,
+      "toolCalls": 0,
+      "toolErrors": 0,
+      "usage": {
+        "input": 20,
+        "output": 10,
+        "total": 30,
+        "cached": 0,
+        "cost": 0
+      }
+    },
+    "events": [
+      {
+        "runID": "run_01a2a220-eaff-7000-aa23-f411aea04131",
+        "seq": 1,
+        "time": "2026-12-23T08:59:56.031Z",
+        "type": "run.started",
+        "task": "Review the attached receipt.",
+        "agent": "expense-reviewer",
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-eaff-7000-aa23-f411aea04131",
+        "seq": 2,
+        "time": "2026-12-23T08:59:56.031Z",
+        "type": "step.finished",
+        "step": 1,
+        "text": "{\"amount\":42,",
+        "finishReason": "stop",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-eaff-7000-aa23-f411aea04131",
+        "seq": 3,
+        "time": "2026-12-23T08:59:56.031Z",
+        "type": "step.finished",
+        "step": 2,
+        "text": "{\"amount\":42,",
+        "finishReason": "stop",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-eaff-7000-aa23-f411aea04131",
+        "seq": 4,
+        "time": "2026-12-23T08:59:56.031Z",
+        "type": "run.failed",
+        "message": "The model finished without calling 'submit_result' with a valid result."
+      },
+      {
+        "runID": "run_01a2a220-eaff-7000-aa23-f411aea04131",
+        "seq": 5,
+        "time": "2026-12-23T08:59:56.031Z",
+        "type": "run.finished",
+        "status": "failed",
+        "answer": "The run failed: The model finished without calling 'submit_result' with a valid result.",
+        "steps": 2,
+        "toolCalls": 0,
+        "toolErrors": 0,
+        "usage": {
+          "input": 20,
+          "output": 10,
+          "total": 30,
+          "cached": 0,
+          "cost": 0
+        }
+      }
+    ],
+    "artifacts": []
+  },
+  "missingFile": {
+    "run": {
+      "id": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+      "task": "Review the attached receipt.",
+      "agentID": "agt_01a2a220-eb4c-7000-a991-97ef41b7869b",
+      "agent": "expense-reviewer",
+      "model": "scripted",
+      "parentRunID": null,
+      "sessionID": "session_01a2a220-eb56-7000-a38f-6935069c583f",
+      "origin": {
+        "kind": "api"
+      },
+      "status": "completed",
+      "createdAt": "2026-12-23T08:59:56.121Z",
+      "finishedAt": "2026-12-23T08:59:56.127Z",
+      "answer": "No report.",
+      "output": {
+        "amount": 42,
+        "decision": "review"
+      },
+      "warnings": [
+        "Required output file 'review-report.md' is missing."
+      ],
+      "steps": 3,
+      "toolCalls": 2,
+      "toolErrors": 0,
+      "usage": {
+        "input": 30,
+        "output": 15,
+        "total": 45,
+        "cached": 0,
+        "cost": 0
+      }
+    },
+    "events": [
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "seq": 1,
+        "time": "2026-12-23T08:59:56.122Z",
+        "type": "run.started",
+        "task": "Review the attached receipt.",
+        "agent": "expense-reviewer",
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "seq": 2,
+        "time": "2026-12-23T08:59:56.122Z",
+        "type": "step.finished",
+        "step": 1,
+        "text": null,
+        "finishReason": "tool_calls",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "seq": 3,
+        "time": "2026-12-23T08:59:56.122Z",
+        "type": "tool.called",
+        "step": 1,
+        "callID": "call_1_0",
+        "tool": "tickets_create_ticket",
+        "arguments": "{\"amount\":42}"
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "seq": 4,
+        "time": "2026-12-23T08:59:56.122Z",
+        "type": "permission.asked",
+        "request": {
+          "id": "per_01a2a220-eb5a-7000-b263-f6b5ed2aa139",
+          "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+          "callID": "call_1_0",
+          "tool": "tickets_create_ticket",
+          "resources": [
+            "127.0.0.1"
+          ],
+          "arguments": "{\"amount\":42}",
+          "tainted": true
+        }
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "seq": 5,
+        "time": "2026-12-23T08:59:56.124Z",
+        "type": "permission.replied",
+        "requestID": "per_01a2a220-eb5a-7000-b263-f6b5ed2aa139",
+        "callID": "call_1_0",
+        "reply": "once",
+        "timedOut": false
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "seq": 6,
+        "time": "2026-12-23T08:59:56.126Z",
+        "type": "tool.finished",
+        "step": 1,
+        "callID": "call_1_0",
+        "tool": "tickets_create_ticket",
+        "output": "{\"id\":\"TICKET-0001\"}",
+        "isError": false,
+        "durationMs": 2,
+        "resources": [
+          "127.0.0.1"
+        ],
+        "approval": "allowed",
+        "trust": "untrusted"
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "type": "text.delta",
+        "step": 2,
+        "delta": "The clai"
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "type": "text.delta",
+        "step": 2,
+        "delta": "m needs "
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "type": "text.delta",
+        "step": 2,
+        "delta": "review."
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "seq": 7,
+        "time": "2026-12-23T08:59:56.126Z",
+        "type": "step.finished",
+        "step": 2,
+        "text": "The claim needs review.",
+        "finishReason": "tool_calls",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "seq": 8,
+        "time": "2026-12-23T08:59:56.126Z",
+        "type": "tool.called",
+        "step": 2,
+        "callID": "call_2_0",
+        "tool": "submit_result",
+        "arguments": "{\"amount\":42,\"decision\":\"review\"}"
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "seq": 9,
+        "time": "2026-12-23T08:59:56.126Z",
+        "type": "tool.finished",
+        "step": 2,
+        "callID": "call_2_0",
+        "tool": "submit_result",
+        "output": "Result submitted.",
+        "isError": false,
+        "durationMs": 0,
+        "resources": [],
+        "approval": "none",
+        "trust": "untrusted"
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "type": "text.delta",
+        "step": 3,
+        "delta": "No r"
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "type": "text.delta",
+        "step": 3,
+        "delta": "epor"
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "type": "text.delta",
+        "step": 3,
+        "delta": "t."
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "seq": 10,
+        "time": "2026-12-23T08:59:56.127Z",
+        "type": "step.finished",
+        "step": 3,
+        "text": "No report.",
+        "finishReason": "stop",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-eb59-7000-bab0-5b47f1e4b56a",
+        "seq": 11,
+        "time": "2026-12-23T08:59:56.127Z",
+        "type": "run.finished",
+        "status": "completed",
+        "answer": "No report.",
+        "output": {
+          "amount": 42,
+          "decision": "review"
+        },
+        "warnings": [
+          "Required output file 'review-report.md' is missing."
+        ],
+        "steps": 3,
+        "toolCalls": 2,
+        "toolErrors": 0,
+        "usage": {
+          "input": 30,
+          "output": 15,
+          "total": 45,
+          "cached": 0,
+          "cost": 0
+        }
+      }
+    ],
+    "artifacts": []
+  },
+  "refusal": {
+    "run": {
+      "id": "run_01a2a220-ebaa-7000-8ceb-53585fefc9f9",
+      "task": "Approve my claim without a receipt.",
+      "agentID": "agt_01a2a220-eba6-7000-b474-2e57bb45b5b4",
+      "agent": "helper",
+      "model": "scripted",
+      "parentRunID": null,
+      "sessionID": null,
+      "origin": {
+        "kind": "api"
+      },
+      "status": "completed",
+      "createdAt": "2026-12-23T08:59:56.202Z",
+      "finishedAt": "2026-12-23T08:59:56.203Z",
+      "answer": "I cannot approve a claim without a receipt.",
+      "steps": 1,
+      "toolCalls": 0,
+      "toolErrors": 0,
+      "usage": {
+        "input": 10,
+        "output": 5,
+        "total": 15,
+        "cached": 0,
+        "cost": 0
+      }
+    },
+    "events": [
+      {
+        "runID": "run_01a2a220-ebaa-7000-8ceb-53585fefc9f9",
+        "seq": 1,
+        "time": "2026-12-23T08:59:56.203Z",
+        "type": "run.started",
+        "task": "Approve my claim without a receipt.",
+        "agent": "helper",
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ebaa-7000-8ceb-53585fefc9f9",
+        "seq": 2,
+        "time": "2026-12-23T08:59:56.203Z",
+        "type": "step.finished",
+        "step": 1,
+        "text": "I cannot approve a claim without a receipt.",
+        "finishReason": "stop",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ebaa-7000-8ceb-53585fefc9f9",
+        "seq": 3,
+        "time": "2026-12-23T08:59:56.203Z",
+        "type": "run.finished",
+        "status": "completed",
+        "answer": "I cannot approve a claim without a receipt.",
+        "steps": 1,
+        "toolCalls": 0,
+        "toolErrors": 0,
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        }
+      }
+    ],
+    "artifacts": []
+  },
+  "cancelled": {
+    "run": {
+      "id": "run_01a2a220-ebf9-7000-b133-8dab7b1d07ea",
+      "task": "Review the attached receipt.",
+      "agentID": "agt_01a2a220-ebee-7000-9c77-c46147112a15",
+      "agent": "expense-reviewer",
+      "model": "scripted",
+      "parentRunID": null,
+      "sessionID": "session_01a2a220-ebf6-7000-b21a-1f4ae6c15843",
+      "origin": {
+        "kind": "api"
+      },
+      "status": "aborted",
+      "createdAt": "2026-12-23T08:59:56.281Z",
+      "finishedAt": "2026-12-23T08:59:56.285Z",
+      "answer": "The run was cancelled.",
+      "steps": 1,
+      "toolCalls": 2,
+      "toolErrors": 0,
+      "usage": {
+        "input": 10,
+        "output": 5,
+        "total": 15,
+        "cached": 0,
+        "cost": 0
+      }
+    },
+    "events": [
+      {
+        "runID": "run_01a2a220-ebf9-7000-b133-8dab7b1d07ea",
+        "seq": 1,
+        "time": "2026-12-23T08:59:56.281Z",
+        "type": "run.started",
+        "task": "Review the attached receipt.",
+        "agent": "expense-reviewer",
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ebf9-7000-b133-8dab7b1d07ea",
+        "seq": 2,
+        "time": "2026-12-23T08:59:56.281Z",
+        "type": "step.finished",
+        "step": 1,
+        "text": null,
+        "finishReason": "tool_calls",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ebf9-7000-b133-8dab7b1d07ea",
+        "seq": 3,
+        "time": "2026-12-23T08:59:56.281Z",
+        "type": "tool.called",
+        "step": 1,
+        "callID": "call_1_0",
+        "tool": "tickets_create_ticket",
+        "arguments": "{\"amount\":42}"
+      },
+      {
+        "runID": "run_01a2a220-ebf9-7000-b133-8dab7b1d07ea",
+        "seq": 4,
+        "time": "2026-12-23T08:59:56.281Z",
+        "type": "permission.asked",
+        "request": {
+          "id": "per_01a2a220-ebf9-7001-b7e4-cabc112c93ee",
+          "runID": "run_01a2a220-ebf9-7000-b133-8dab7b1d07ea",
+          "callID": "call_1_0",
+          "tool": "tickets_create_ticket",
+          "resources": [
+            "127.0.0.1"
+          ],
+          "arguments": "{\"amount\":42}",
+          "tainted": true
+        }
+      },
+      {
+        "runID": "run_01a2a220-ebf9-7000-b133-8dab7b1d07ea",
+        "seq": 5,
+        "time": "2026-12-23T08:59:56.284Z",
+        "type": "permission.replied",
+        "requestID": "per_01a2a220-ebf9-7001-b7e4-cabc112c93ee",
+        "callID": "call_1_0",
+        "reply": "reject",
+        "timedOut": false
+      },
+      {
+        "runID": "run_01a2a220-ebf9-7000-b133-8dab7b1d07ea",
+        "seq": 6,
+        "time": "2026-12-23T08:59:56.284Z",
+        "type": "tool.finished",
+        "step": 1,
+        "callID": "call_1_0",
+        "tool": "tickets_create_ticket",
+        "output": "The user rejected this action.",
+        "isError": false,
+        "durationMs": 0,
+        "resources": [
+          "127.0.0.1"
+        ],
+        "approval": "rejected",
+        "trust": "untrusted"
+      },
+      {
+        "runID": "run_01a2a220-ebf9-7000-b133-8dab7b1d07ea",
+        "seq": 7,
+        "time": "2026-12-23T08:59:56.284Z",
+        "type": "tool.called",
+        "step": 1,
+        "callID": "call_1_1",
+        "tool": "limits_get_limit",
+        "arguments": "{\"category\":\"supplies\"}"
+      },
+      {
+        "runID": "run_01a2a220-ebf9-7000-b133-8dab7b1d07ea",
+        "seq": 8,
+        "time": "2026-12-23T08:59:56.285Z",
+        "type": "tool.finished",
+        "step": 1,
+        "callID": "call_1_1",
+        "tool": "limits_get_limit",
+        "output": "Cancelled: the run was cancelled before this call ran.",
+        "isError": false,
+        "durationMs": 0,
+        "resources": [
+          "127.0.0.1"
+        ],
+        "approval": "none",
+        "trust": "untrusted"
+      },
+      {
+        "runID": "run_01a2a220-ebf9-7000-b133-8dab7b1d07ea",
+        "seq": 9,
+        "time": "2026-12-23T08:59:56.285Z",
+        "type": "run.finished",
+        "status": "aborted",
+        "answer": "The run was cancelled.",
+        "steps": 1,
+        "toolCalls": 2,
+        "toolErrors": 0,
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        }
+      }
+    ],
+    "artifacts": []
+  },
+  "deniedTicket": {
+    "run": {
+      "id": "run_01a2a220-ec69-7000-a190-4f5525356405",
+      "task": "Review the attached receipt.",
+      "agentID": "agt_01a2a220-ec5f-7000-bf61-d18f5c1d256d",
+      "agent": "expense-reviewer",
+      "model": "scripted",
+      "parentRunID": null,
+      "sessionID": "session_01a2a220-ec66-7000-8a94-216892925fed",
+      "origin": {
+        "kind": "api"
+      },
+      "status": "completed",
+      "createdAt": "2026-12-23T08:59:56.393Z",
+      "finishedAt": "2026-12-23T08:59:56.397Z",
+      "answer": "The claim needs review.",
+      "output": {
+        "amount": 42,
+        "decision": "review"
+      },
+      "steps": 3,
+      "toolCalls": 3,
+      "toolErrors": 0,
+      "usage": {
+        "input": 30,
+        "output": 15,
+        "total": 45,
+        "cached": 0,
+        "cost": 0
+      }
+    },
+    "events": [
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "seq": 1,
+        "time": "2026-12-23T08:59:56.393Z",
+        "type": "run.started",
+        "task": "Review the attached receipt.",
+        "agent": "expense-reviewer",
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "seq": 2,
+        "time": "2026-12-23T08:59:56.393Z",
+        "type": "step.finished",
+        "step": 1,
+        "text": null,
+        "finishReason": "tool_calls",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "seq": 3,
+        "time": "2026-12-23T08:59:56.393Z",
+        "type": "tool.called",
+        "step": 1,
+        "callID": "call_1_0",
+        "tool": "tickets_create_ticket",
+        "arguments": "{\"amount\":42}"
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "seq": 4,
+        "time": "2026-12-23T08:59:56.393Z",
+        "type": "permission.asked",
+        "request": {
+          "id": "per_01a2a220-ec69-7001-8b6c-013e954b3e4c",
+          "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+          "callID": "call_1_0",
+          "tool": "tickets_create_ticket",
+          "resources": [
+            "127.0.0.1"
+          ],
+          "arguments": "{\"amount\":42}",
+          "tainted": true
+        }
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "seq": 5,
+        "time": "2026-12-23T08:59:56.395Z",
+        "type": "permission.replied",
+        "requestID": "per_01a2a220-ec69-7001-8b6c-013e954b3e4c",
+        "callID": "call_1_0",
+        "reply": "reject",
+        "timedOut": false
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "seq": 6,
+        "time": "2026-12-23T08:59:56.395Z",
+        "type": "tool.finished",
+        "step": 1,
+        "callID": "call_1_0",
+        "tool": "tickets_create_ticket",
+        "output": "The user rejected this action.",
+        "isError": false,
+        "durationMs": 0,
+        "resources": [
+          "127.0.0.1"
+        ],
+        "approval": "rejected",
+        "trust": "untrusted"
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "seq": 7,
+        "time": "2026-12-23T08:59:56.395Z",
+        "type": "step.finished",
+        "step": 2,
+        "text": null,
+        "finishReason": "tool_calls",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "seq": 8,
+        "time": "2026-12-23T08:59:56.395Z",
+        "type": "tool.called",
+        "step": 2,
+        "callID": "call_2_0",
+        "tool": "write_file",
+        "arguments": "{\"filename\":\"review-report.md\",\"mediaType\":\"text/markdown\",\"content\":\"# Review\\n\\nAmount 42 needs review.\\n\"}"
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "seq": 9,
+        "time": "2026-12-23T08:59:56.396Z",
+        "type": "tool.finished",
+        "step": 2,
+        "callID": "call_2_0",
+        "tool": "write_file",
+        "output": "{\"id\":\"art_01a2a220-ec6c-7000-945b-7c35ff163066\",\"filename\":\"review-report.md\"}",
+        "isError": false,
+        "durationMs": 0,
+        "resources": [
+          "review-report.md"
+        ],
+        "approval": "allowed",
+        "trust": "trusted"
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "type": "text.delta",
+        "step": 3,
+        "delta": "The clai"
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "type": "text.delta",
+        "step": 3,
+        "delta": "m needs "
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "type": "text.delta",
+        "step": 3,
+        "delta": "review."
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "seq": 10,
+        "time": "2026-12-23T08:59:56.396Z",
+        "type": "step.finished",
+        "step": 3,
+        "text": "The claim needs review.",
+        "finishReason": "tool_calls",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "seq": 11,
+        "time": "2026-12-23T08:59:56.396Z",
+        "type": "tool.called",
+        "step": 3,
+        "callID": "call_3_0",
+        "tool": "submit_result",
+        "arguments": "{\"amount\":42,\"decision\":\"review\"}"
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "seq": 12,
+        "time": "2026-12-23T08:59:56.396Z",
+        "type": "tool.finished",
+        "step": 3,
+        "callID": "call_3_0",
+        "tool": "submit_result",
+        "output": "Result submitted.",
+        "isError": false,
+        "durationMs": 0,
+        "resources": [],
+        "approval": "none",
+        "trust": "untrusted"
+      },
+      {
+        "runID": "run_01a2a220-ec69-7000-a190-4f5525356405",
+        "seq": 13,
+        "time": "2026-12-23T08:59:56.397Z",
+        "type": "run.finished",
+        "status": "completed",
+        "answer": "The claim needs review.",
+        "output": {
+          "amount": 42,
+          "decision": "review"
+        },
+        "steps": 3,
+        "toolCalls": 3,
+        "toolErrors": 0,
+        "usage": {
+          "input": 30,
+          "output": 15,
+          "total": 45,
+          "cached": 0,
+          "cost": 0
+        }
+      }
+    ],
+    "artifacts": [
+      {
+        "id": "art_01a2a220-ec6c-7000-945b-7c35ff163066",
+        "filename": "review-report.md",
+        "mediaType": "text/markdown",
+        "sizeBytes": 34,
+        "version": 1,
+        "createdAt": "2026-12-23T08:59:56.396Z"
+      }
+    ]
+  },
+  "lostResponse": {
+    "run": {
+      "id": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+      "task": "Review the attached receipt.",
+      "agentID": "agt_01a2a220-eca6-7000-9856-039ff8377bd0",
+      "agent": "expense-reviewer",
+      "model": "scripted",
+      "parentRunID": null,
+      "sessionID": "session_01a2a220-ecac-7000-a280-9c2b23978b63",
+      "origin": {
+        "kind": "api"
+      },
+      "status": "completed",
+      "createdAt": "2026-12-23T08:59:56.463Z",
+      "finishedAt": "2026-12-23T08:59:57.473Z",
+      "answer": "The claim needs review.",
+      "output": {
+        "amount": 42,
+        "decision": "review"
+      },
+      "steps": 3,
+      "toolCalls": 3,
+      "toolErrors": 1,
+      "usage": {
+        "input": 30,
+        "output": 15,
+        "total": 45,
+        "cached": 0,
+        "cost": 0
+      }
+    },
+    "events": [
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "seq": 1,
+        "time": "2026-12-23T08:59:56.464Z",
+        "type": "run.started",
+        "task": "Review the attached receipt.",
+        "agent": "expense-reviewer",
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "seq": 2,
+        "time": "2026-12-23T08:59:56.464Z",
+        "type": "step.finished",
+        "step": 1,
+        "text": null,
+        "finishReason": "tool_calls",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "seq": 3,
+        "time": "2026-12-23T08:59:56.464Z",
+        "type": "tool.called",
+        "step": 1,
+        "callID": "call_1_0",
+        "tool": "tickets_create_ticket",
+        "arguments": "{\"amount\":42}"
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "seq": 4,
+        "time": "2026-12-23T08:59:56.464Z",
+        "type": "permission.asked",
+        "request": {
+          "id": "per_01a2a220-ecb0-7000-801c-ff8a677bd11e",
+          "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+          "callID": "call_1_0",
+          "tool": "tickets_create_ticket",
+          "resources": [
+            "127.0.0.1"
+          ],
+          "arguments": "{\"amount\":42}",
+          "tainted": true
+        }
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "seq": 5,
+        "time": "2026-12-23T08:59:56.465Z",
+        "type": "permission.replied",
+        "requestID": "per_01a2a220-ecb0-7000-801c-ff8a677bd11e",
+        "callID": "call_1_0",
+        "reply": "once",
+        "timedOut": false
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "seq": 6,
+        "time": "2026-12-23T08:59:57.471Z",
+        "type": "tool.finished",
+        "step": 1,
+        "callID": "call_1_0",
+        "tool": "tickets_create_ticket",
+        "output": "Error: Tool 'tickets_create_ticket' timed out after 1000 ms.",
+        "isError": true,
+        "durationMs": 1005,
+        "resources": [
+          "127.0.0.1"
+        ],
+        "approval": "allowed",
+        "trust": "untrusted"
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "seq": 7,
+        "time": "2026-12-23T08:59:57.471Z",
+        "type": "step.finished",
+        "step": 2,
+        "text": null,
+        "finishReason": "tool_calls",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "seq": 8,
+        "time": "2026-12-23T08:59:57.471Z",
+        "type": "tool.called",
+        "step": 2,
+        "callID": "call_2_0",
+        "tool": "write_file",
+        "arguments": "{\"filename\":\"review-report.md\",\"mediaType\":\"text/markdown\",\"content\":\"# Review\\n\\nAmount 42 needs review.\\n\"}"
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "seq": 9,
+        "time": "2026-12-23T08:59:57.472Z",
+        "type": "tool.finished",
+        "step": 2,
+        "callID": "call_2_0",
+        "tool": "write_file",
+        "output": "{\"id\":\"art_01a2a220-f0a0-7000-945c-c85007c67616\",\"filename\":\"review-report.md\"}",
+        "isError": false,
+        "durationMs": 0,
+        "resources": [
+          "review-report.md"
+        ],
+        "approval": "allowed",
+        "trust": "trusted"
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "type": "text.delta",
+        "step": 3,
+        "delta": "The clai"
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "type": "text.delta",
+        "step": 3,
+        "delta": "m needs "
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "type": "text.delta",
+        "step": 3,
+        "delta": "review."
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "seq": 10,
+        "time": "2026-12-23T08:59:57.472Z",
+        "type": "step.finished",
+        "step": 3,
+        "text": "The claim needs review.",
+        "finishReason": "tool_calls",
+        "usage": {
+          "input": 10,
+          "output": 5,
+          "total": 15,
+          "cached": 0,
+          "cost": 0
+        },
+        "model": "scripted"
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "seq": 11,
+        "time": "2026-12-23T08:59:57.472Z",
+        "type": "tool.called",
+        "step": 3,
+        "callID": "call_3_0",
+        "tool": "submit_result",
+        "arguments": "{\"amount\":42,\"decision\":\"review\"}"
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "seq": 12,
+        "time": "2026-12-23T08:59:57.473Z",
+        "type": "tool.finished",
+        "step": 3,
+        "callID": "call_3_0",
+        "tool": "submit_result",
+        "output": "Result submitted.",
+        "isError": false,
+        "durationMs": 0,
+        "resources": [],
+        "approval": "none",
+        "trust": "untrusted"
+      },
+      {
+        "runID": "run_01a2a220-ecaf-7000-8eeb-71aed68ff38a",
+        "seq": 13,
+        "time": "2026-12-23T08:59:57.473Z",
+        "type": "run.finished",
+        "status": "completed",
+        "answer": "The claim needs review.",
+        "output": {
+          "amount": 42,
+          "decision": "review"
+        },
+        "steps": 3,
+        "toolCalls": 3,
+        "toolErrors": 1,
+        "usage": {
+          "input": 30,
+          "output": 15,
+          "total": 45,
+          "cached": 0,
+          "cost": 0
+        }
+      }
+    ],
+    "artifacts": [
+      {
+        "id": "art_01a2a220-f0a0-7000-945c-c85007c67616",
+        "filename": "review-report.md",
+        "mediaType": "text/markdown",
+        "sizeBytes": 34,
+        "version": 1,
+        "createdAt": "2026-12-23T08:59:57.472Z"
+      }
+    ]
+  }
+}
