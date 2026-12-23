@@ -359,6 +359,29 @@ for (const [name, skip, open] of adapters) {
       await expect(other).rejects.toMatchObject({ reason: "revoked" })
     })
 
+    test("a later run's forget does not hide what an earlier run forgot", async () => {
+      await using ctx = await setup(open, [{ text: "unused" }])
+      const at = ctx.namespace("usr_a")
+      const first = await ctx.remembered("usr_a")
+      const second = await ctx.store.save(at, "Prefers quiet rooms")
+      await clockTick()
+      // Runs A and B both start before either forgets.
+      const asOf = new Date().toISOString()
+      await clockTick()
+      const source = (runID: string): Memory.Source => ({ by: "agent", runID })
+      await ctx.store.update(at, first.id, { status: "invalid", source: source("run_a") })
+      await clockTick()
+      // Its own forget does not stop run B from saving.
+      const bAsOf = new Date().toISOString()
+      await clockTick()
+      await ctx.store.update(at, second.id, { status: "invalid", source: source("run_b") })
+      const again = ctx.store.save(at, PREFERENCE, { source: source("run_b"), asOf })
+      await expect(again).rejects.toMatchObject({ reason: "revoked" })
+      expect(await ctx.store.save(at, "Likes aisle seats", { source: source("run_b"), asOf: bAsOf })).toMatchObject({
+        status: "active",
+      })
+    })
+
     for (const [removal, act] of Object.entries({
       "opt-out": (ctx: Ctx) => ctx.builder.memory.updatePreferences("usr_a", { optedOut: true }),
       purge: (ctx: Ctx) => ctx.builder.memory.purgeAllOwned("usr_a"),

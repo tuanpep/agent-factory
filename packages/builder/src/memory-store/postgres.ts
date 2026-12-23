@@ -230,7 +230,11 @@ export function connect(sql: SQL): Store {
         ${agent ? (writer.runID ?? null) : null})
       ON CONFLICT (namespace) DO UPDATE SET
         revoked_at = GREATEST(memory_revocation.revoked_at, EXCLUDED.revoked_at),
-        person_revoked_at = GREATEST(memory_revocation.person_revoked_at, EXCLUDED.person_revoked_at),
+        -- Another run's agent revocation is about to be replaced: keep its time, binding every run.
+        person_revoked_at = GREATEST(memory_revocation.person_revoked_at, EXCLUDED.person_revoked_at,
+          CASE WHEN EXCLUDED.agent_revoked_at IS NOT NULL
+            AND memory_revocation.agent_revoked_run IS DISTINCT FROM EXCLUDED.agent_revoked_run
+            THEN memory_revocation.agent_revoked_at END),
         agent_revoked_at = COALESCE(EXCLUDED.agent_revoked_at, memory_revocation.agent_revoked_at),
         agent_revoked_run = CASE WHEN EXCLUDED.agent_revoked_at IS NULL THEN memory_revocation.agent_revoked_run
           ELSE EXCLUDED.agent_revoked_run END`
