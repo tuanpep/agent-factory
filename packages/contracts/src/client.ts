@@ -417,6 +417,33 @@ export function create(options: Options = {}) {
       specs: async () => read(await send(Api.routes.agent.specs), Api.routes.agent.specs.response),
       scores: async (agentID: string) =>
         read(await send(Api.routes.agent.scores, { params: { agentID } }), Api.routes.agent.scores.response),
+      releasePolicy: async (agentID: string) =>
+        read(
+          await send(Api.routes.agent.releasePolicy, { params: { agentID } }),
+          Api.routes.agent.releasePolicy.response,
+        ),
+      setReleasePolicy: async (agentID: string, input: z.input<typeof Api.routes.agent.setReleasePolicy.body>) =>
+        read(
+          await send(Api.routes.agent.setReleasePolicy, { params: { agentID }, body: input }),
+          Api.routes.agent.setReleasePolicy.response,
+        ),
+      removeReleasePolicy: async (agentID: string) =>
+        void (await send(Api.routes.agent.removeReleasePolicy, { params: { agentID } })),
+      compareReleases: async (agentID: string, input: z.input<typeof Api.routes.agent.compareReleases.body>) =>
+        read(
+          await send(Api.routes.agent.compareReleases, { params: { agentID }, body: input }),
+          Api.routes.agent.compareReleases.response,
+        ),
+      releaseReports: async (agentID: string) =>
+        read(
+          await send(Api.routes.agent.releaseReports, { params: { agentID } }),
+          Api.routes.agent.releaseReports.response,
+        ),
+      releaseHistory: async (agentID: string) =>
+        read(
+          await send(Api.routes.agent.releaseHistory, { params: { agentID } }),
+          Api.routes.agent.releaseHistory.response,
+        ),
       versions: async (agentID: string) =>
         read(await send(Api.routes.agent.versions, { params: { agentID } }), Api.routes.agent.versions.response),
       version: async (agentID: string, version: number) =>

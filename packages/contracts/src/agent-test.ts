@@ -233,6 +233,14 @@ export const Run = z.object({
   fixtureRevision: z.object({ revision: z.number().int().positive(), hash: z.string() }).optional(),
   /** Calls and approval requests nothing in the case answered. All were denied; none reached a service. */
   unmatched: z.array(z.string()).optional(),
+  /** What the run took. `cost` is absent when the model has no configured price. */
+  usage: z
+    .object({
+      latencyMs: z.number().nonnegative(),
+      tokens: z.number().int().nonnegative(),
+      cost: z.number().nonnegative().optional(),
+    })
+    .optional(),
   status: RunStatus,
   results: z.array(AssertionResult).default([]),
   /** Present when status is `error`. */

@@ -1498,6 +1498,71 @@
       "profile": "Hồ sơ mô hình",
       "profileHint": "Để trống để giữ mô hình của tác tử.",
       "default": "Mặc định, khi không quy tắc nào khớp"
+    },
+    "release": {
+      "title": "So sánh bản phát hành",
+      "description": "Chạy các bài kiểm thử đã lưu trên bản đang phát hành và bản ứng viên, rồi đưa lên dựa trên bằng chứng đó.",
+      "guarded": "Chính sách phát hành bảo vệ: {labels}.",
+      "unguarded": "Chưa có chính sách phát hành: kết quả so sánh chỉ để xem xét.",
+      "label": "Nhãn đích",
+      "candidate": "Phiên bản ứng viên",
+      "versionLabel": "v{version}",
+      "model": "Mô hình",
+      "models": {
+        "scripted": "Theo kịch bản",
+        "agent": "Mô hình của agent"
+      },
+      "compare": "So sánh",
+      "restore": "Khôi phục bản phát hành trước v{version}",
+      "restoreReason": "Khôi phục v{version}",
+      "reportTitle": "Báo cáo mới nhất: {label}, v{from} sang v{to}",
+      "reportFirst": "Báo cáo mới nhất: {label}, v{to} (chưa có bản phát hành)",
+      "summary": {
+        "regressions": "Hồi quy: {count}",
+        "missing": "Thiếu bằng chứng: {count}",
+        "failedCritical": "Lỗi trọng yếu: {count}",
+        "cost": "Chi phí: {value} USD",
+        "latency": "Độ trễ: {value} ms"
+      },
+      "blocked": "Bằng chứng này không cho phép đưa lên",
+      "casesCaption": "Kết quả từng bài kiểm thử",
+      "historyCaption": "Lịch sử phát hành",
+      "noCases": "Chưa có bài kiểm thử nào.",
+      "columns": {
+        "case": "Bài kiểm thử",
+        "baseline": "Hiện tại",
+        "candidate": "Ứng viên",
+        "outcome": "Kết quả",
+        "cost": "Thay đổi chi phí",
+        "latency": "Thay đổi độ trễ",
+        "label": "Nhãn",
+        "change": "Bản phát hành",
+        "actor": "Người thực hiện",
+        "report": "Báo cáo",
+        "createdAt": "Thời điểm"
+      },
+      "status": {
+        "pending": "Đang chờ",
+        "running": "Đang chạy",
+        "passed": "Đạt",
+        "failed": "Không đạt",
+        "error": "Lỗi"
+      },
+      "outcome": {
+        "passed": "Đạt",
+        "failed": "Không đạt",
+        "regressed": "Hồi quy",
+        "fixed": "Đã sửa",
+        "missing": "Thiếu"
+      },
+      "critical": "Trọng yếu",
+      "none": "Không có",
+      "unknown": "Không rõ",
+      "milliseconds": "{value} ms",
+      "first": "v{version}",
+      "change": "v{from} sang v{to}",
+      "restored": "Khôi phục",
+      "promote": "Đưa v{version} lên {label}"
     }
   },
   "Toolboxes": {

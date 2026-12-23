@@ -331,6 +331,10 @@ export const PromoteInput = z.object({
    * routing; a positive integer sets its relative share.
    */
   weight: z.number().int().nonnegative().optional(),
+  /** Refuse unless the label has moved exactly this often (see the release history). */
+  expectedRevision: z.number().int().nonnegative().optional(),
+  /** The comparison report required when a release policy guards this label. */
+  reportID: Id.ReleaseReport.optional(),
 })
 export type PromoteInput = z.infer<typeof PromoteInput>
 

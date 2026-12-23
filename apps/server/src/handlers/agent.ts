@@ -78,6 +78,36 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         )
         return saved ? promotedResult(saved) : missing()
       })
+      .get(Api.routes.agent.releasePolicy.path, async (c) => {
+        const found = await app.agentReleases.policy(c.req.param("agentID"), Middleware.actorOf(c))
+        return found ? Http.json(found) : missing()
+      })
+      .put(Api.routes.agent.setReleasePolicy.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.setReleasePolicy.body)
+        if ("response" in input) return input.response
+        const saved = await app.agentReleases.setPolicy(c.req.param("agentID"), input.data, Middleware.actorOf(c))
+        if (!saved) return missing()
+        return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved)
+      })
+      .delete(Api.routes.agent.removeReleasePolicy.path, async (c) => {
+        const removed = await app.agentReleases.setPolicy(c.req.param("agentID"), undefined, Middleware.actorOf(c))
+        return removed ? Http.empty() : missing()
+      })
+      .post(Api.routes.agent.compareReleases.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.compareReleases.body)
+        if ("response" in input) return input.response
+        const report = await app.agentReleases.compare(c.req.param("agentID"), input.data, Middleware.actorOf(c))
+        if (!report) return missing()
+        return "errors" in report ? Http.invalid(report.errors) : Http.json(report, 201)
+      })
+      .get(Api.routes.agent.releaseReports.path, async (c) => {
+        const reports = await app.agentReleases.reports(c.req.param("agentID"), Middleware.actorOf(c))
+        return reports ? Http.json(reports) : missing()
+      })
+      .get(Api.routes.agent.releaseHistory.path, async (c) => {
+        const history = await app.agentReleases.history(c.req.param("agentID"), Middleware.actorOf(c))
+        return history ? Http.json(history) : missing()
+      })
       .get(Api.routes.agent.versions.path, async (c) => {
         const versions = await app.agents.versions(c.req.param("agentID"), Middleware.actorOf(c))
         return versions ? Http.json(versions) : missing()

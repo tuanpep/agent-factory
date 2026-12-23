@@ -38,6 +38,7 @@ export const prefixes = {
   agentKey: "aak",
   agentTest: "ats",
   agentTestRun: "atr",
+  releaseReport: "rrp",
   pat: "pat",
   authToken: "atk",
 } as const
@@ -73,6 +74,7 @@ export const Score = schema(prefixes.score)
 export const AgentKey = schema(prefixes.agentKey)
 export const AgentTest = schema(prefixes.agentTest)
 export const AgentTestRun = schema(prefixes.agentTestRun)
+export const ReleaseReport = schema(prefixes.releaseReport)
 export const Token = schema(prefixes.pat)
 export const AuthToken = schema(prefixes.authToken)
 

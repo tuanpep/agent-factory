@@ -42,6 +42,9 @@ live registry, and wires the engine to it. Any save or settings update recompile
 - `routing.ts` applies an agent's routing choice: only prompt, recorded parts and models change. `builder.ts` compiles
   every choice when the agent compiles and pins it in the release. Rules read user attributes only from
   `Options.activeUser`, and a choice that is no longer approved or no longer selected is refused, never replaced.
+- `release-gate.ts` judges release comparisons; `Builder`'s `promoteAgent` is the only place a release policy is
+  enforced, and any new path that moves an agent label goes through it or skips guarded labels (as publish does). Label
+  movements are appended by the agent store's `promote` in the same write.
 - `agent-test-isolation.ts` binds what a test run may reach: only built-in file, memory, clock and skill tools run,
   over fresh stores; every other tool and service guardrail answers from the case's fixtures or is denied. A new tool
   or a guardrail type that leaves the process must be covered there. `agent-test-assertions.ts` judges what was recorded.

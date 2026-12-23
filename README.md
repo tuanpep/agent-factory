@@ -531,7 +531,8 @@ off, `production` stays put until moved explicitly (an agent created with it off
 is promoted).
 
 An admin moves or creates any label with `PUT /api/agents/:agentID/labels/:label` and body
-`{ version, expectedVersion?, reason? }`, which answers `{ label, version }`. Label names use lowercase letters, digits
+`{ version, expectedVersion?, expectedRevision?, reason?, reportID? }` (see release policy below), which answers
+`{ label, version }`. Label names use lowercase letters, digits
 and `-` and are at most 40 characters. `expectedVersion` compare-and-sets the label's target (`null` expects no current
 target), and a stale value answers `409` with the current label target. A label may point to an older version
 (rollback), or a new label may be created. Publishing or promoting a version is refused with `400` when an agent version
@@ -621,6 +622,41 @@ model the release pinned from it, refuses new runs that select it; other choices
 profile cannot run until edited. A run resumed after its process died is refused, not moved, when its model was revoked
 or its user would now be routed elsewhere. A message joining a running run selects nothing; each new run of a session
 selects again. Agents with routing cannot be exported as manifests yet.
+
+### Release comparisons, policy and restore
+
+`POST /api/agents/:agentID/release-reports` (`{ version, label?, model? }`, admin) runs every saved test case on the
+version the label points to (`production` by default) and on the candidate, and stores an immutable report: both release
+digests, per case its case hash, dataset revision, both results, the outcome (`passed`, `failed`, `regressed`, `fixed`
+or `missing`), and cost and latency deltas, plus totals and `blockers`. Cost is unknown when the model has no configured
+price. It moves nothing. Reports stay readable to the agent's maintainers and admins, as does
+`GET /api/agents/:agentID/release-history`, the append-only list of label movements
+(`label`, `revision`, `version`, `previousVersion`, `actor`, `reportID`, `reason`, `restored`).
+
+A release policy is optional and unset by default; without one, labels move as described above. An admin sets it with
+`PUT /api/agents/:agentID/release-policy` and removes it with `DELETE`:
+
+```json
+{ "labels": ["production"], "mandatoryCases": [], "thresholds": {}, "reviewers": [] }
+```
+
+`labels` are the guarded targets (never `latest`). `mandatoryCases` are the critical test cases. `thresholds` may set
+`maxRegressions`, `maxCostIncrease` and `maxLatencyIncrease` (fractions of the baseline total); unset ones are not
+checked. `reviewers` lists the user IDs who may move a guarded label (empty: any maintainer), and `model` may require
+`scripted` or `agent` evidence.
+
+Guarding a label changes these things:
+
+- Publishing no longer moves a guarded `production`, whatever `registry.autoPromote` says.
+- Moving it takes `reportID` on `PUT /api/agents/:agentID/labels/:label`. The report is refused when a critical case
+  failed, a case has no candidate result, a threshold is exceeded or cannot be measured, the candidate is another one,
+  or the policy, cases or datasets changed since. A label that moved since the report answers `409`.
+- Guarding `production` also guards giving any label routing weight, since that serves new sessions.
+- Putting back what the last promotion replaced needs no report, only the same actor checks. Moving forward again does.
+
+`expectedRevision` (the label's movement count) makes any promotion compare-and-set, with or without a policy. Restoring
+moves only the pointer: new sessions use the restored version, sessions and runs already pinned keep their own, and
+platform restrictions added since still apply to the restored release.
 
 ### Preview of a saved draft
 
@@ -1143,6 +1179,11 @@ field is the agent's name at the time, for display.
 | `GET /api/agents/:agentID/preview`                             | What a run of the saved draft would use. Maintainers and admins.                                                                                                                                                      |
 | `POST /api/agents/:agentID/versions`                           | Admin: publish the draft as the next immutable version (`changelog` and `expectedDraftRevision` optional); unchanged content is a no-op.                                                                              |
 | `PUT /api/agents/:agentID/labels/:label`                       | Admin: move or create a label pointer (`{ version, expectedVersion?, reason? }`); a stale `expectedVersion` answers `409` with the current target.                                                                    |
+| `GET /api/agents/:agentID/release-policy`                       | Maintainer or admin: `{ policy }`, null when unset. |
+| `PUT /api/agents/:agentID/release-policy`                       | Admin: set the release policy. `DELETE` removes it. |
+| `POST /api/agents/:agentID/release-reports`                     | Admin: compare a candidate with a label's version over every saved case (`{ version, label?, model? }`); answers `201`. |
+| `GET /api/agents/:agentID/release-reports`                      | Maintainer or admin: stored reports, newest first. |
+| `GET /api/agents/:agentID/release-history`                      | Maintainer or admin: label movements, oldest first. |
 | `GET /api/agents/:agentID/versions`                            | Published agent versions, oldest first: version, hash, changelog, author and time.                                                                                                                                    |
 | `GET /api/agents/:agentID/versions/:version`                   | One immutable agent version with its spec snapshot and hash.                                                                                                                                                          |
 | `GET /api/agents/:agentID/versions/:from/diff/:to`             | Field-level changes between two agent versions.                                                                                                                                                                       |
