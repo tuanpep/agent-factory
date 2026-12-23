@@ -16,6 +16,20 @@ import { Scoring } from "./scoring"
 /** A sample still pending after this long belongs to a process that is gone. Longer than any policy's timeout. */
 const INTERRUPTED_AFTER_MS = 60 * 60 * 1000
 const DAY_MS = 24 * 60 * 60 * 1000
+/** How long past its timeout a sent call may still be settling before its cost counts as lost. */
+const SETTLING_MS = 60 * 1000
+
+/** The model a judge check runs on, with the price its provider has configured for it. */
+export interface Judge {
+  model: Model.Info
+  price?: { inputPerMTok: number; outputPerMTok: number; cachedPerMTok?: number; cacheWritePerMTok?: number }
+}
+
+/** Only an explicit price of zero makes a call free. */
+const free = (price: NonNullable<Judge["price"]>) =>
+  [price.inputPerMTok, price.outputPerMTok, price.cachedPerMTok ?? 0, price.cacheWritePerMTok ?? 0].every(
+    (amount) => amount === 0,
+  )
 
 export interface Options {
   store: ScoreStore.Store
@@ -25,8 +39,8 @@ export interface Options {
   /** The spec of the release the run ran with. */
   spec: (run: Run.Info) => Promise<AgentSpec.Info | undefined>
   version: (run: Run.Info) => number
-  /** The model a judge check runs on; undefined when its provider cannot be used. */
-  model: (spec: AgentSpec.Info | undefined, policy: Evaluation.Policy) => Model.Info | undefined
+  /** Undefined when the provider cannot be used. The model has no fallbacks: only the priced one is called. */
+  judge: (spec: AgentSpec.Info | undefined, policy: Evaluation.Policy) => Judge | undefined
   secrets: (runID: string) => Promise<readonly string[]>
   /** Whether the run's user may still act. */
   active?: (userID: string) => Promise<boolean>
@@ -71,11 +85,22 @@ export function create(options: Options) {
     return expires !== undefined && expires <= now() ? "expired" : undefined
   }
 
-  /** Only a judge costs money. */
-  async function overBudget(policy: Evaluation.Policy) {
-    if (policy.check.type !== "judge") return false
-    if (policy.dailyBudget === undefined) return true
-    return (await store.evaluationCost(policy.id, `${now().slice(0, 10)}T00:00:00.000Z`)) >= policy.dailyBudget
+  /**
+   * Why no call may be made for this policy now. Only a judge costs money, and one whose cost cannot be bounded is not
+   * called: its model needs a price, and unless that is zero, no call sent today may have an unknown cost.
+   */
+  async function unaffordable(policy: Evaluation.Policy, judge: Judge | undefined) {
+    if (policy.check.type !== "judge") return undefined
+    if (policy.dailyBudget === undefined) return "budget"
+    // A provider that cannot be used is reported as that when the sample runs.
+    if (!judge) return undefined
+    if (!judge.price) return "unpriced"
+    const since = `${now().slice(0, 10)}T00:00:00.000Z`
+    if ((await store.evaluationCost(policy.id, since)) >= policy.dailyBudget) return "budget"
+    const staleBefore = new Date(Date.now() - policy.timeoutSeconds * 1000 - SETTLING_MS).toISOString()
+    return !free(judge.price) && (await store.evaluationCostUnknown(policy.id, since, staleBefore))
+      ? "cost_unknown"
+      : undefined
   }
 
   async function select(runID: string) {
@@ -88,7 +113,7 @@ export function create(options: Options) {
     for (const policy of policies) {
       if ((await refusal(run, policy)) !== undefined) continue
       const selected = Scoring.fraction(run.id, policy.id) < policy.rate
-      const short = selected && (await overBudget(policy))
+      const short = selected ? await unaffordable(policy, options.judge(await options.spec(run), policy)) : undefined
       const createdAt = now()
       const hash = run.snapshot?.target.hash
       const expires = expiresAt(run, policy)
@@ -105,7 +130,7 @@ export function create(options: Options) {
           ...(policy.provider === undefined ? {} : { provider: policy.provider }),
         },
         status: !selected ? "skipped" : short ? "unavailable" : "pending",
-        ...(short ? { unavailable: "budget" as const } : {}),
+        ...(short ? { unavailable: short } : {}),
         createdAt,
         finishedAt: selected && !short ? null : createdAt,
         ...(expires === undefined ? {} : { expiresAt: expires }),
@@ -119,14 +144,25 @@ export function create(options: Options) {
   async function execute(record: Evaluation.Info) {
     const stored = (await store.evaluationsByRun(record.runID)).find((entry) => entry.id === record.id)
     if (stored?.status !== "pending") return
-    const outcome = await evaluate(record).catch((cause: unknown): Partial<Evaluation.Info> => {
+    let current = record
+    // Stored before anything is sent, so a call that never settles still counts as one of unknown cost.
+    const dispatch = async (scorer: Evaluation.Info["scorer"]) => {
+      const sent = { ...current, scorer, sentAt: now(), costUnknown: true }
+      if (!(await store.settleEvaluation(sent))) return false
+      current = sent
+      return true
+    }
+    const outcome = await evaluate(record, dispatch).catch((cause: unknown): Partial<Evaluation.Info> => {
       report(record.runID)(cause)
       return { status: "unavailable", unavailable: "scorer_unavailable" }
     })
-    await store.settleEvaluation({ ...record, ...outcome, finishedAt: now() })
+    await store.settleEvaluation({ ...current, ...outcome, finishedAt: now() })
   }
 
-  async function evaluate(record: Evaluation.Info): Promise<Partial<Evaluation.Info>> {
+  async function evaluate(
+    record: Evaluation.Info,
+    dispatch: (scorer: Evaluation.Info["scorer"]) => Promise<boolean>,
+  ): Promise<Partial<Evaluation.Info>> {
     const unavailable = (reason: Evaluation.Unavailable) => ({ status: "unavailable" as const, unavailable: reason })
     const policy = options.policies().find((entry) => entry.id === record.policyID)
     const run = await runs.get(record.runID)
@@ -146,9 +182,11 @@ export function create(options: Options) {
     const check = policy.check
     if (check.type === "output_valid") return scored(Scoring.outputValid(run))
     if (check.type !== "judge") return scored(Scoring.evaluateAssertion(check, run, events))
-    if (await overBudget(policy)) return unavailable("budget")
-    const model = options.model(await options.spec(run), policy)
-    if (!model) return unavailable("scorer_unavailable")
+    const judge = options.judge(await options.spec(run), policy)
+    const short = await unaffordable(policy, judge)
+    if (short !== undefined) return unavailable(short)
+    if (!judge) return unavailable("scorer_unavailable")
+    const { model, price } = judge
     const scorer = { ...record.scorer, model: model.id }
     const messages = Scoring.judgeMessages({
       run,
@@ -157,6 +195,7 @@ export function create(options: Options) {
       rubric: check.rubric,
       secrets,
     })
+    if (!(await dispatch(scorer))) return {}
     const signal = AbortSignal.timeout(policy.timeoutSeconds * 1000)
     const response = await Promise.race([
       model.generate({ messages, signal }),
@@ -166,8 +205,13 @@ export function create(options: Options) {
       report(run.id)(cause)
       return undefined
     })
-    if (!response) return { ...unavailable(signal.aborted ? "timeout" : "scorer_unavailable"), scorer }
-    const spent = { scorer, ...(response.usage ? { usage: TokenUsage.of(response.usage) } : {}) }
+    // A free model's cost is known whatever happens to the call.
+    const freed = price !== undefined && free(price)
+    if (!response) return { ...unavailable(signal.aborted ? "timeout" : "scorer_unavailable"), costUnknown: !freed }
+    const spent = {
+      costUnknown: !freed && response.usage?.cost === undefined,
+      ...(response.usage ? { usage: TokenUsage.of(response.usage) } : {}),
+    }
     // Consent or scope may have gone while the model was answering: what it said is then not kept.
     const gone = await refusal(run, policy)
     if (gone !== undefined) return { ...unavailable(gone), ...spent }

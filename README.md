@@ -826,7 +826,7 @@ granted by default. Root runs of published releases are eligible; draft and dele
 retention and budget are checked before a run is sampled and again before and after it is scored. Each eligible run gets
 one record per policy and rubric revision, so a repeated completion adds nothing. A selected run that could not be scored
 is `unavailable` with its reason (consent revoked, out of scope, expired, rubric changed, budget, scorer unavailable,
-timeout, unreadable verdict, or interrupted after an hour pending). It has no value and is neither a pass nor a fail.
+unpriced, unknown cost, timeout, unreadable verdict, or interrupted after an hour pending). It has no value and is neither a pass nor a fail.
 
 A record holds the release version and hash, rubric revision, scorer, usage and outcome, with no task, answer or
 transcript. The scorer's explanation has known secrets redacted and is dropped when the conversation is deleted. Records
@@ -834,8 +834,15 @@ are not scores: they are never exported to traces, shown in score trends or copi
 run or promotion decision. `GET /api/agents/:agentID/evaluations` counts eligible, selected, scored, failed,
 unavailable and pending runs and coverage (scored over eligible) by release, which Studio shows in the Scores tab;
 `GET /api/runs/:runID/evaluations` lists a run's records. Revoking consent stops further use but keeps results already
-recorded. A judge model with no configured price records no cost, so `dailyBudget` cannot limit it. Samples are scored
-one at a time in each server process, so several processes may each pass the budget by one call.
+recorded.
+
+`dailyBudget` fails closed. A `judge` call is made only when the provider's `pricing` has an entry for the model (the
+check's `model`, else the agent's, else the provider's first; fallback models are never used); otherwise the sample is
+`unpriced`. An explicit price of 0 is a free model. When a call to a priced model that is not free times out, fails,
+reports no usage or never settles, its cost is unknown, and that policy makes no further judge call until the next UTC
+day (`cost_unknown`). This is stored with the record before the call is sent, so it holds across restarts and processes.
+Samples are scored one at a time in each server process, so several processes may each have one call in flight and pass
+the budget by it. Attempts that the model adapter retries within one call are not counted separately.
 
 ## Toolboxes and versions
 

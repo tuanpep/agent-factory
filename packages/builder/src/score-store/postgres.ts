@@ -34,12 +34,15 @@ const STEPS = [
       cost            DOUBLE PRECISION NOT NULL DEFAULT 0,
       created_at      TIMESTAMPTZ NOT NULL,
       finished_at     TIMESTAMPTZ,
+      sent_at         TIMESTAMPTZ,
+      cost_unknown    BOOLEAN NOT NULL DEFAULT FALSE,
       expires_at      TIMESTAMPTZ,
       info            JSONB NOT NULL,
       UNIQUE (run_id, rubric_revision, policy_id)
     );
     CREATE INDEX evaluation_agent ON evaluation (agent_id, created_at, id);
     CREATE INDEX evaluation_spend ON evaluation (policy_id, finished_at);
+    CREATE INDEX evaluation_unknown_cost ON evaluation (policy_id, sent_at) WHERE cost_unknown;
     CREATE INDEX evaluation_pending ON evaluation (created_at) WHERE status = 'pending';
     CREATE INDEX evaluation_expiry ON evaluation (expires_at) WHERE expires_at IS NOT NULL;
     CREATE TABLE evaluation_consent (
@@ -114,17 +117,20 @@ export function connect(sql: SQL): Store {
       return rows.map(readScore)
     },
     async claimEvaluation(record) {
-      const rows = await sql<unknown[]>`INSERT INTO evaluation
-        (id, run_id, agent_id, policy_id, rubric_revision, status, cost, created_at, finished_at, expires_at, info)
+      const rows = await sql<unknown[]>`INSERT INTO evaluation (id, run_id, agent_id, policy_id, rubric_revision,
+          status, cost, created_at, finished_at, expires_at, info)
         VALUES (${record.id}, ${record.runID}, ${record.agentID}, ${record.policyID}, ${record.rubricRevision},
-          ${record.status}, ${record.usage?.cost ?? 0}, ${record.createdAt}::timestamptz, ${record.finishedAt}::timestamptz,
-          ${record.expiresAt ?? null}::timestamptz, ${JSON.stringify(record)}::text::jsonb)
+          ${record.status}, ${record.usage?.cost ?? 0}, ${record.createdAt}::timestamptz,
+          ${record.finishedAt}::timestamptz, ${record.expiresAt ?? null}::timestamptz,
+          ${JSON.stringify(record)}::text::jsonb)
         ON CONFLICT (run_id, rubric_revision, policy_id) DO NOTHING RETURNING id`
       return rows.length > 0
     },
     async settleEvaluation(record) {
       const rows = await sql<unknown[]>`UPDATE evaluation SET status = ${record.status},
-        cost = ${record.usage?.cost ?? 0}, finished_at = ${record.finishedAt}::timestamptz, info = ${JSON.stringify(record)}::text::jsonb
+        cost = ${record.usage?.cost ?? 0}, finished_at = ${record.finishedAt}::timestamptz,
+        sent_at = ${record.sentAt ?? null}::timestamptz, cost_unknown = ${record.costUnknown ?? false},
+        info = ${JSON.stringify(record)}::text::jsonb
         WHERE id = ${record.id} AND status = 'pending' RETURNING id`
       return rows.length > 0
     },
@@ -142,6 +148,13 @@ export function connect(sql: SQL): Store {
       const [row] = await sql<{ cost: number }[]>`SELECT COALESCE(sum(cost), 0)::float8 AS cost FROM evaluation
         WHERE policy_id = ${policyID} AND finished_at >= ${since}::timestamptz`
       return row?.cost ?? 0
+    },
+    async evaluationCostUnknown(policyID, since, staleBefore) {
+      const rows = await sql<unknown[]>`SELECT 1 FROM evaluation
+        WHERE policy_id = ${policyID} AND cost_unknown AND sent_at >= ${since}::timestamptz
+          AND (status <> 'pending' OR sent_at < ${staleBefore}::timestamptz)
+        LIMIT 1`
+      return rows.length > 0
     },
     async interruptEvaluations(before, at) {
       const patch = JSON.stringify({ status: "unavailable", unavailable: "interrupted", finishedAt: at })

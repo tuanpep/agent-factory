@@ -41,7 +41,11 @@ export const Policy = z.strictObject({
   consent: ConsentBasis.optional(),
   /** Days after a run finished during which it may be scored and its result is kept; unset sets no limit. */
   retentionDays: z.number().int().positive().optional(),
-  /** US dollars of `judge` calls per UTC day, separate from `scoring.budget`. Unset: no judge call is made. */
+  /**
+   * US dollars of `judge` calls per UTC day, separate from `scoring.budget`. Unset: no judge call is made. A judge
+   * model is only called when its provider has a price for it. After a call to a priced model whose cost stays unknown,
+   * no further call is made for the rest of that day.
+   */
   dailyBudget: z.number().nonnegative().optional(),
   timeoutSeconds: z.number().positive().max(600).default(60),
 })
@@ -54,6 +58,10 @@ export const Unavailable = z.enum([
   "expired",
   "rubric_changed",
   "budget",
+  /** The judge model has no configured price, so no call was made. */
+  "unpriced",
+  /** An earlier call today cost an unknown amount, so no further call was made. */
+  "cost_unknown",
   "scorer_unavailable",
   "timeout",
   "unreadable_verdict",
@@ -88,6 +96,10 @@ export const Info = z.object({
   /** The scorer's explanation, with known secret values redacted. Cleared when the conversation is deleted. */
   note: z.string().optional(),
   usage: TokenUsage.Info.optional(),
+  /** When a judge call was sent for this record. */
+  sentAt: z.string().optional(),
+  /** A call was sent and what it cost is not known: it is in flight, or it failed, timed out or reported no usage. */
+  costUnknown: z.boolean().optional(),
   createdAt: z.string(),
   finishedAt: z.string().nullable(),
   expiresAt: z.string().optional(),

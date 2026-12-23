@@ -1172,6 +1172,8 @@
         "expired": "Quá thời hạn lưu giữ",
         "rubric_changed": "Tiêu chí đã thay đổi",
         "budget": "Không đủ ngân sách",
+        "unpriced": "Mô hình chấm chưa được cấu hình giá",
+        "cost_unknown": "Đã dừng sau một lượt gọi không rõ chi phí",
         "scorer_unavailable": "Trình chấm không khả dụng",
         "timeout": "Quá thời gian",
         "unreadable_verdict": "Không đọc được kết luận",

@@ -158,6 +158,27 @@ adapters.forEach(([name, skip, open]) => {
       }
     })
 
+    test("finds a sent call of unknown cost once it is over", async () => {
+      const { store, dispose } = await open()
+      try {
+        const record = evaluation()
+        await store.claimEvaluation(record)
+        const since = "2026-01-01T00:00:00.000Z"
+        const unknown = (from = since, staleBefore = since) => store.evaluationCostUnknown("quality", from, staleBefore)
+        const sent = { ...record, sentAt: "2026-01-01T10:00:00.000Z", costUnknown: true }
+        expect(await store.settleEvaluation(sent)).toBe(true)
+        // In flight: not yet lost.
+        expect(await unknown()).toBe(false)
+        expect(await unknown(since, "2026-01-01T10:00:01.000Z")).toBe(true)
+        await store.settleEvaluation({ ...sent, status: "unavailable", unavailable: "timeout" })
+        expect(await unknown()).toBe(true)
+        expect(await unknown("2026-01-02T00:00:00.000Z")).toBe(false)
+        expect(await store.evaluationCostUnknown("tone", since, since)).toBe(false)
+      } finally {
+        await dispose()
+      }
+    })
+
     test("removes expired evaluations and remembers consent", async () => {
       const { store, dispose } = await open()
       try {

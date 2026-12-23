@@ -9,6 +9,7 @@ import { Store } from "@xone/agent/store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Evaluation } from "@xone/contracts/evaluation"
 import { Id } from "@xone/contracts/id"
+import { Provider } from "@xone/contracts/provider"
 
 import { tmpDatabase } from "../../agent/test/lib/postgres"
 import { AgentStore } from "../src/agent-store"
@@ -67,9 +68,16 @@ async function setup(open: (typeof adapters)[number][2], options: { env?: Record
     },
   }
   const memory = Store.memory()
+  // Lets a test age a finished run, as waiting would.
+  let ageDays = 0
   const finished: Parameters<Store.Store["finish"]>[] = []
   const runs: Store.Store = {
     ...memory,
+    get: async (id) => {
+      const run = await memory.get(id)
+      if (!run?.finishedAt || !ageDays) return run
+      return { ...run, finishedAt: new Date(Date.parse(run.finishedAt) - ageDays * 86_400_000).toISOString() }
+    },
     finish: (...input) => {
       finished.push(input)
       return memory.finish(...input)
@@ -84,15 +92,29 @@ async function setup(open: (typeof adapters)[number][2], options: { env?: Record
     scores: scores.store,
     env: options.env ?? {},
     native: { workspaceDir: path.join(directory, "workspace") },
+    secretKeyring: { active: "k1", keys: { k1: Buffer.alloc(32, 9).toString("base64") } },
     model,
   })
-  const saved = await builder.agents.create(AgentSpec.Input.parse({ name: "measured", prompt: "Help." }))
+  const price = { inputPerMTok: 1, outputPerMTok: 1 }
+  const provider = await builder.providers.create(
+    Provider.CreateInput.parse({
+      name: "judging",
+      models: ["priced", "free", "unlisted"],
+      pricing: { priced: price, free: { inputPerMTok: 0, outputPerMTok: 0 } },
+      apiKey: "synthetic-key",
+    }),
+  )
+  if (!("provider" in provider)) throw new Error(JSON.stringify(provider))
+  const input = { name: "measured", prompt: "Help.", provider: provider.provider.id }
+  const saved = await builder.agents.create(AgentSpec.Input.parse(input))
   if (!("spec" in saved)) throw new Error(JSON.stringify(saved))
   const agent = saved.spec
 
   return {
     builder,
     agent,
+    input,
+    age: (days: number) => void (ageDays = days),
     judged,
     finished,
     store: scores.store,
@@ -300,6 +322,114 @@ adapters.forEach(([name, skip, open]) => {
       expect(ctx.judged).toHaveLength(1)
     })
 
+    test("does not score a queued sample whose retention ended while it waited", async () => {
+      await using ctx = await setup(open)
+      await ctx.builder.evaluations.setConsent(USER, true)
+      const released = Promise.withResolvers<Model.Response>()
+      ctx.useJudge(() => released.promise)
+      await ctx.policies({ id: "held" }, { id: "waiting", retentionDays: 1 })
+      const runID = await ctx.run()
+      while (ctx.judged.length === 0) await Bun.sleep(5)
+      ctx.age(2)
+      released.resolve(verdict(1))
+      const records = await ctx.settled(runID, 2)
+      expect(records.find((record) => record.policyID === "waiting")).toMatchObject({
+        status: "unavailable",
+        unavailable: "expired",
+      })
+      expect(ctx.judged).toHaveLength(1)
+    })
+
+    test("never calls a judge model without a price, and calls a free one", async () => {
+      await using ctx = await setup(open)
+      await ctx.builder.evaluations.setConsent(USER, true)
+      const judge = (model: string) => ({ type: "judge", rubric: "Is it helpful?", model })
+      // The adapter reports no cost, as for an unpriced model.
+      ctx.useJudge(async () => ({
+        message: { role: "assistant", content: '{"value":1}' },
+        finishReason: "stop",
+        usage: { input: 10, output: 5, total: 15 },
+      }))
+      await ctx.policies({ id: "unlisted", check: judge("unlisted"), dailyBudget: 0.01 })
+      for (let i = 0; i < 3; i++) {
+        const [record] = await ctx.settled(await ctx.run())
+        expect(record).toMatchObject({ status: "unavailable", unavailable: "unpriced" })
+      }
+      expect(ctx.judged).toHaveLength(0)
+
+      await ctx.policies({ id: "free", check: judge("free") })
+      for (let i = 0; i < 2; i++) expect((await ctx.settled(await ctx.run()))[0]!.status).toBe("scored")
+      // A free call that fails costs nothing, so the next one still goes out.
+      ctx.useJudge(async () => {
+        throw new Error("scorer is down")
+      })
+      for (let i = 0; i < 2; i++)
+        expect((await ctx.settled(await ctx.run()))[0]!.unavailable).toBe("scorer_unavailable")
+      expect(ctx.judged).toHaveLength(4)
+    })
+
+    test("makes no further call for the day after one of unknown cost", async () => {
+      await using ctx = await setup(open)
+      await ctx.builder.evaluations.setConsent(USER, true)
+      const lost: [Evaluation.Unavailable | "scored", Judge][] = [
+        ["timeout", () => new Promise<never>(() => {})],
+        [
+          "scorer_unavailable",
+          async () => {
+            throw new Error("scorer is down")
+          },
+        ],
+        // It answers, but says nothing about what that cost.
+        [
+          "scored",
+          async () => ({ message: { role: "assistant", content: '{"value":1}' }, finishReason: "stop", usage: null }),
+        ],
+      ]
+      for (const [outcome, scorer] of lost) {
+        ctx.useJudge(scorer)
+        await ctx.policies({ id: outcome, timeoutSeconds: 0.05 })
+        const calls = ctx.judged.length
+        const [first] = await ctx.settled(await ctx.run())
+        expect(first).toMatchObject({ costUnknown: true })
+        expect(first!.unavailable ?? first!.status).toBe(outcome)
+        for (let i = 0; i < 3; i++)
+          expect((await ctx.settled(await ctx.run()))[0]).toMatchObject({
+            status: "unavailable",
+            unavailable: "cost_unknown",
+          })
+        expect(ctx.judged).toHaveLength(calls + 1)
+      }
+    })
+
+    test("treats a sent call that never settled as one of unknown cost", async () => {
+      await using ctx = await setup(open)
+      await ctx.builder.evaluations.setConsent(USER, true)
+      await ctx.policies({})
+      // What a process leaves behind when it dies during a call.
+      const orphan: Evaluation.Info = {
+        id: Id.create("evaluation"),
+        runID: Id.create("run"),
+        agentID: ctx.agent.id,
+        release: { version: 1 },
+        policyID: "quality",
+        rubricRevision: "r",
+        scorer: { id: "quality", type: "judge" },
+        status: "pending",
+        createdAt: new Date().toISOString(),
+        finishedAt: null,
+      }
+      await ctx.store.claimEvaluation(orphan)
+      // Sent long enough ago to be over, but today.
+      const midnight = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`)
+      const sentAt = new Date(Math.max(midnight, Date.now() - 10 * 60_000)).toISOString()
+      await ctx.store.settleEvaluation({ ...orphan, sentAt, costUnknown: true })
+      await ctx.policies({ timeoutSeconds: 0.001 })
+      // In the first minute after midnight the call could still be running.
+      if (Date.now() - midnight < 2 * 60_000) return
+      expect((await ctx.settled(await ctx.run()))[0]!.unavailable).toBe("cost_unknown")
+      expect(ctx.judged).toHaveLength(0)
+    })
+
     test("reports eligible, selected, scored and unavailable counts for each release", async () => {
       await using ctx = await setup(open)
       await ctx.builder.evaluations.setConsent(USER, true)
@@ -311,7 +441,7 @@ adapters.forEach(([name, skip, open]) => {
 
       const updated = await ctx.builder.agents.update(
         ctx.agent.id,
-        AgentSpec.Input.parse({ name: "measured", prompt: "New." }),
+        AgentSpec.Input.parse({ ...ctx.input, prompt: "New." }),
       )
       if (!updated || !("spec" in updated)) throw new Error(JSON.stringify(updated))
       await ctx.settled(await ctx.run())

@@ -23,6 +23,11 @@ export interface Store {
   evaluationsByAgent(agentID: string): Promise<Evaluation.Info[]>
   /** Dollars spent by one policy's records that finished at or after `since`. */
   evaluationCost(policyID: string, since: string): Promise<number>
+  /**
+   * Whether a call sent at or after `since` cost an unknown amount. A record still pending counts only when it was sent
+   * before `staleBefore`: that call is no longer running.
+   */
+  evaluationCostUnknown(policyID: string, since: string, staleBefore: string): Promise<boolean>
   /** Records still pending from before `before` become unavailable as `interrupted`: their process is gone. */
   interruptEvaluations(before: string, at: string): Promise<void>
   /** Removes records whose retention ended at or before `now`. */
@@ -84,6 +89,14 @@ export function memory(): Store {
         (total, record) => total + (record.usage?.cost ?? 0),
         0,
       ),
+    evaluationCostUnknown: async (policyID, since, staleBefore) =>
+      listed(
+        (record) =>
+          record.policyID === policyID &&
+          record.costUnknown === true &&
+          (record.sentAt ?? "") >= since &&
+          (record.status !== "pending" || (record.sentAt ?? "") < staleBefore),
+      ).length > 0,
     interruptEvaluations: async (before, at) => {
       for (const [id, record] of evaluations)
         if (record.status === "pending" && record.createdAt < before)

@@ -1811,16 +1811,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
     spec: async (run) =>
       (await options.agents.version(run.agentID, agentVersionFor(run)))?.spec ?? specs.get(run.agentID),
     version: agentVersionFor,
-    model: (spec, policy) => {
-      const override = policy.check.type === "judge" ? policy.check.model : undefined
+    judge: (spec, policy) => {
       const provider = policy.provider ?? spec?.provider
-      // A named provider that cannot be used must not silently become the platform's default.
-      if (provider !== undefined && !providerKeys.has(provider)) return undefined
-      if (policy.provider === undefined) return spec && host.modelFor(spec, override)
-      return host.modelFor(
-        { provider: policy.provider },
-        override ?? providerRecords.get(policy.provider)?.info.models[0],
-      )
+      // A named provider that cannot be used must not silently become another one.
+      const record = provider === undefined || !providerKeys.has(provider) ? undefined : providerRecords.get(provider)
+      const name =
+        (policy.check.type === "judge" ? policy.check.model : undefined) ??
+        (policy.provider === undefined ? spec?.model : undefined) ??
+        record?.info.models[0]
+      if (!provider || !record || !name) return undefined
+      const price = record.info.pricing?.[name]
+      // Only the provider and model, so no fallback with another price can answer.
+      return { model: host.modelFor({ provider }, name), ...(price ? { price } : {}) }
     },
     secrets: runSecretValues,
     ...(options.activeUser

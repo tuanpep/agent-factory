@@ -209,7 +209,7 @@ it("reports sampled evaluation counts and coverage by release", async () => {
           failed: 1,
           unavailable: 2,
           pending: 0,
-          reasons: { timeout: 2 },
+          reasons: { timeout: 1, unpriced: 1 },
           coverage: 0.25,
           cost: 0,
         },
@@ -234,5 +234,8 @@ it("reports sampled evaluation counts and coverage by release", async () => {
   expect(
     within(sampled).getByText("Coverage 25% of eligible runs"),
   ).toBeInTheDocument();
-  expect(within(sampled).getByText("Timed out: 2")).toBeInTheDocument();
+  expect(within(sampled).getByText("Timed out: 1")).toBeInTheDocument();
+  expect(
+    within(sampled).getByText("No configured price for the judge model: 1"),
+  ).toBeInTheDocument();
 });

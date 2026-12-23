@@ -1172,6 +1172,8 @@
         "expired": "Past retention",
         "rubric_changed": "Rubric changed",
         "budget": "Budget insufficient",
+        "unpriced": "No configured price for the judge model",
+        "cost_unknown": "Stopped after a call of unknown cost",
         "scorer_unavailable": "Scorer unavailable",
         "timeout": "Timed out",
         "unreadable_verdict": "Unreadable verdict",
