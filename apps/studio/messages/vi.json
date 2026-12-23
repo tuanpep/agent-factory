@@ -525,6 +525,12 @@
       "delegated": "Lượt chạy được ủy quyền: {agent}",
       "openRun": "Mở lượt chạy",
       "dependencies": "Thành phần phụ thuộc",
+      "attempts": "Lệnh gọi mô hình thất bại",
+      "unreported": "{count, plural, other {# lệnh gọi mô hình thất bại không báo mức sử dụng và có thể đã bị tính phí}}",
+      "billing": {
+        "not_billed": "Không tính phí",
+        "unknown": "Không rõ: không có báo cáo sử dụng"
+      },
       "modelSteps": "Các bước mô hình",
       "actions": "Hành động",
       "approvals": "Phê duyệt và yêu cầu",
@@ -538,6 +544,8 @@
       "failed": "không đạt",
       "evaluation": "Đánh giá {policy}: {status}",
       "columns": {
+        "reason": "Lý do",
+        "billing": "Tính phí",
         "kind": "Loại",
         "name": "Tên",
         "version": "Phiên bản",
@@ -628,6 +636,7 @@
         "compacted": "Đã nén ngữ cảnh",
         "retried": "Đã gọi lại mô hình",
         "switched": "Đã đổi mô hình",
+        "unswitched": "Không chuyển nhà cung cấp",
         "loop": "Phát hiện vòng lặp",
         "guard": "Rào chắn",
         "budget": "Vượt ngân sách"

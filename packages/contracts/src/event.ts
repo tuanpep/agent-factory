@@ -52,6 +52,8 @@ export const Info = z.discriminatedUnion("type", [
     usage: TokenUsage.Info.nullable(),
     /** The model that answered this step: a fallback when the selected one could not. Older events lack it. */
     model: z.string().optional(),
+    /** The provider of that model, when known. */
+    provider: z.string().optional(),
   }),
   z.object({
     ...base,
@@ -196,6 +198,9 @@ export const Info = z.discriminatedUnion("type", [
     delayMs: z.number().int().nonnegative(),
     reason: z.string(),
     message: z.string(),
+    /** The model and provider that failed, when known. */
+    model: z.string().optional(),
+    provider: z.string().optional(),
   }),
   z.object({
     ...base,
@@ -207,6 +212,23 @@ export const Info = z.discriminatedUnion("type", [
     to: z.string(),
     /** Why the previous model failed: rate_limit, network, provider or auth. */
     reason: z.string(),
+    fromProvider: z.string().optional(),
+    toProvider: z.string().optional(),
+    /** An approved provider switch: the run stays on `to`, and may not switch again. */
+    approved: z.literal(true).optional(),
+  }),
+  /** A model call of an agent with an approved switch failed for good. */
+  z.object({
+    ...base,
+    type: z.literal("model.failed"),
+    step: z.number().int(),
+    model: z.string(),
+    provider: z.string().optional(),
+    reason: z.string(),
+    /** Why no other provider took over, such as `output_started`, `budget` or `already_switched`. */
+    kept: z.string(),
+    /** Set when no request was sent. */
+    unsent: z.literal(true).optional(),
   }),
   z.object({
     ...base,

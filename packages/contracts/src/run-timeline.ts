@@ -147,6 +147,8 @@ export type Item =
       to: string
       reason: string
     }
+  /** A model call failed for good and no other provider took over; `kept` says why. */
+  | { kind: "unswitched"; step: number; model: string; reason: string; kept: string }
   | {
       kind: "loop"
       step: number
@@ -777,6 +779,15 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
             to: event.to,
             reason: event.reason,
           },
+        ],
+      }
+    case "model.failed":
+      return {
+        ...next,
+        typing: null,
+        trace: [
+          ...next.trace,
+          { kind: "unswitched", step: event.step, model: event.model, reason: event.reason, kept: event.kept },
         ],
       }
     case "loop.detected":

@@ -21,6 +21,7 @@ export type RunNoteValue =
   | { kind: "resumed"; step: number }
   | { kind: "retried"; attempt: number; reason: string; message: string }
   | { kind: "switched"; from: string; to: string; reason: string }
+  | { kind: "unswitched"; model: string; reason: string; kept: string }
   | { kind: "loop"; repeats: number; action: "nudged" | "stopped" }
   | {
       kind: "guard";
@@ -48,6 +49,7 @@ const noteIcon: Record<RunNoteValue["kind"], typeof IconBulb> = {
   resumed: IconPlayerPlay,
   retried: IconRefresh,
   switched: IconArrowsExchange,
+  unswitched: IconArrowsExchange,
   loop: IconRepeat,
   guard: IconShieldExclamation,
   memory: IconBrain,
@@ -57,6 +59,7 @@ const noteIcon: Record<RunNoteValue["kind"], typeof IconBulb> = {
 const noteColor: Partial<Record<RunNoteValue["kind"], string>> = {
   retried: "var(--mantine-color-orange-text)",
   switched: "var(--mantine-color-orange-text)",
+  unswitched: "var(--mantine-color-red-text)",
   loop: "var(--mantine-color-orange-text)",
   guard: "var(--mantine-color-red-text)",
   budget: "var(--mantine-color-red-text)",
@@ -99,6 +102,12 @@ export function RunNote({ item }: { item: RunNoteValue }) {
           from: item.from,
           to: item.to,
           reason: item.reason,
+        });
+      case "unswitched":
+        return t("unswitched", {
+          model: item.model,
+          reason: item.reason,
+          why: t.has(`kept.${item.kept}`) ? t(`kept.${item.kept}`) : item.kept,
         });
       case "loop":
         return t(item.action === "nudged" ? "loopNudged" : "loopStopped", {

@@ -9,6 +9,7 @@ import { Evaluation } from "./evaluation"
 import { Id } from "./id"
 import { ModelChoice } from "./model-choice"
 import { Permission } from "./permission"
+import { ProviderSwitch } from "./provider-switch"
 import { Secret } from "./secret"
 import { Webhook } from "./webhook"
 
@@ -101,6 +102,8 @@ export const Info = z.object({
       (profiles) => new Set(profiles.map((profile) => profile.id)).size === profiles.length,
       "IDs must be unique",
     ),
+  /** Approved provider pairs, their evidence threshold and the data destinations. Unset: no agent may enable it. */
+  providerSwitch: ProviderSwitch.Platform.optional(),
   /**
    * MCP servers may fill `${env:NAME}` in header values from the server's environment, but only for the names
    * listed here. Empty: none. Never list a name that holds a secret an item's author should not see used.

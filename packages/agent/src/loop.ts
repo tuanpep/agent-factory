@@ -1349,6 +1349,7 @@ async function generate(
         message: await scrub(options, retry.message),
       }),
     onSwitch: (switched) => options.publish({ type: "model.switched", step: state.steps, ...switched }),
+    onStop: (stopped) => options.publish({ type: "model.failed", step: state.steps, ...stopped }),
   }
   const model = options.model
   const outputGuards = (options.guards ?? []).filter((guard) => guard.stages.includes("output"))
@@ -1493,6 +1494,7 @@ async function generate(
       finishReason: refused ? "refusal" : response.finishReason,
       usage,
       model: response.model ?? model.id,
+      ...((response.provider ?? model.provider) ? { provider: response.provider ?? model.provider } : {}),
     })
   }
   const block = async (outcome: Guard.Outcome) => {

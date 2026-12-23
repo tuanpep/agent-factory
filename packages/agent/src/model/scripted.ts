@@ -12,7 +12,13 @@ export type Reply =
       refusal?: string
       error?: undefined
     }
-  | { error: Model.Error }
+  | {
+      error: Model.Error
+      /** Text streamed before the failure. */
+      text?: string
+      /** A tool request had begun arriving when the call failed. */
+      toolRequest?: true
+    }
 
 /**
  * A model that answers from a fixed script, one reply per call, and records every request.
@@ -25,6 +31,11 @@ export function create(script: Reply[]) {
     id: "scripted",
     generate: (request) => answer(request),
     async stream(request, onDelta) {
+      const next = script[0]
+      if (next?.error) {
+        if (next.text) onDelta(next.text)
+        if (next.toolRequest) request.onOutput?.()
+      }
       const response = await answer(request)
       split(response.message.content ?? "").forEach(onDelta)
       return response

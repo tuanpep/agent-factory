@@ -45,6 +45,7 @@ import type { OpenApi as OpenApiContract } from "@xone/contracts/openapi"
 import type { Permission } from "@xone/contracts/permission"
 import type { Preferences } from "@xone/contracts/preferences"
 import { Provider } from "@xone/contracts/provider"
+import type { ProviderSwitch as ProviderSwitchContract } from "@xone/contracts/provider-switch"
 import { Registry } from "@xone/contracts/registry"
 import { Release as ReleaseContract } from "@xone/contracts/release"
 import type { RunAudit as RunAuditContract } from "@xone/contracts/run-audit"
@@ -93,6 +94,7 @@ import { ProviderStore } from "./provider-store"
 import { RateLimit } from "./rate-limit"
 import { Release } from "./release"
 import { Routing } from "./routing"
+import { ProviderSwitch } from "./provider-switch"
 import { ReleaseGate } from "./release-gate"
 import { RunAudit } from "./run-audit"
 import { Sampling } from "./sampling"
@@ -1709,6 +1711,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const host = Host.create(config, registry, {
     store: runs,
     authorize: authorizeCall,
+    approveSwitch: async (input) =>
+      ProviderSwitch.refusal({
+        ...input,
+        approvals: switchApprovals(),
+        maxTokens: (input.agent as ReleasedAgent).release?.maxTokens ?? state.settings.maxTokens,
+      }),
     model: options.model,
     workspaceFiles: async (runID) => {
       const artifacts = options.native.artifacts
@@ -1749,7 +1757,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     settings: (agent?: Host.Choice): Host.Settings => {
       const base = { ...state.settings, ...(agent as ReleasedAgent | undefined)?.release }
-      const fallbacks = (agent?.fallbacks ?? []).flatMap((fallback) => {
+      const switched = (agent as Agent.Info | undefined)?.approvedSwitch
+      const fallbacks = (switched?.alternatives ?? agent?.fallbacks ?? []).flatMap((fallback) => {
         const record = providerRecords.get(fallback.provider)
         const apiKey = providerKeys.get(fallback.provider)
         if (!record || apiKey === undefined) return []
@@ -1757,6 +1766,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return [
           {
             kind: record.info.kind,
+            providerID: fallback.provider,
             model: fallback.model,
             apiKey,
             ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
@@ -1774,12 +1784,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ...base,
         provider: {
           kind: record.info.kind,
+          providerID: agent.provider,
           model,
           apiKey,
           ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
           ...(price ? { price } : {}),
         },
         ...(fallbacks.length ? { fallbacks } : {}),
+        ...(switched ? { approvedSwitch: true } : {}),
       }
     },
     ...(options.attachments ? { attachments: options.attachments } : {}),
@@ -3586,6 +3598,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (guardrailErrors.length) return { errors: guardrailErrors }
           const profileErrors = settingProfileErrors(next.modelProfiles)
           if (profileErrors.length) return { errors: profileErrors }
+          const switchErrors = settingSwitchErrors(next.providerSwitch)
+          if (switchErrors.length) return { errors: switchErrors }
           const expectedRevision = input.revision ?? state.settingsRevision
           let entry: Revision.Entry<Settings.Info>
           try {
@@ -4849,6 +4863,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       errors.push({ path: ["name"], message: `An agent named '${spec.name}' already exists` })
     const result = compile(spec)
     if ("errors" in result) errors.push(...result.errors)
+    errors.push(...ProviderSwitch.errors(spec, switchApprovals()))
     return errors
   }
 
@@ -5485,6 +5500,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
     const result = compile(spec)
     if ("errors" in result) return result
+    const unapproved = ProviderSwitch.errors(spec, switchApprovals())
+    if (unapproved.length) return { errors: unapproved }
     const checkErrors = fieldErrorsFromFindings(agentStaticChecks(spec))
     if (checkErrors.length) return { errors: checkErrors }
     // Saving through the legacy route also publishes and moves production; dependents that follow those labels must
@@ -5559,6 +5576,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
     const result = compile(spec)
     if ("errors" in result) return result
+    const unapproved = ProviderSwitch.errors(spec, switchApprovals())
+    if (unapproved.length) return { errors: unapproved }
     let entry: Revision.Entry<AgentSpecContract.Info>
     try {
       entry = await options.agents.saveDraft(id, spec, expectedRevision)
@@ -6680,6 +6699,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     knowledge?: ReadonlyMap<string, string>
     /** The exact build each toolbox reference compiles from, instead of resolving its range. */
     toolboxBuilds?: ReadonlyMap<string, number>
+    /** The approved switch's alternatives as a release pinned them, instead of today's profiles. */
+    alternatives?: ProviderSwitchContract.Alternative[]
   }
 
   function compileOne(
@@ -6811,11 +6832,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
           ...guardrailPins(guardrailIDs, resolveItem, overrides.versions),
         ]
     const warnings = [...result.warnings, ...(resolution?.warnings ?? [])]
+    const choice = spec.providerSwitch
     return {
       agent: {
         ...result.agent,
         ...(guards.length ? { guards } : {}),
         ...(parts.length ? { parts } : {}),
+        ...(choice
+          ? {
+              approvedSwitch: {
+                alternatives: overrides.alternatives ?? ProviderSwitch.alternatives(choice, switchApprovals()),
+              },
+            }
+          : {}),
       },
       sources: result.sources,
       warnings,
@@ -7061,6 +7090,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     })
     if (errors.length) return { errors }
 
+    const unapproved = ProviderSwitch.errors(spec, switchApprovals())
+    if (unapproved.length) return { errors: unapproved }
     const compiled = compile(spec, undefined, { partVersions: context.partVersions })
     if ("errors" in compiled) return compiled
     const resolution = resolveSpecParts(spec, context.partVersions)
@@ -7140,6 +7171,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
           ...(provider ? { kind: provider.kind ?? "openai" } : {}),
           model: spec.provider === undefined ? null : (spec.model ?? provider?.models[0] ?? null),
           fallbacks: spec.fallbacks.map((fallback) => ({ provider: fallback.provider, model: fallback.model })),
+          ...(spec.providerSwitch
+            ? { alternatives: ProviderSwitch.alternatives(spec.providerSwitch, switchApprovals()) }
+            : {}),
         },
         parts: resolution.pins.filter((entry) => listed.has(entry.id)).map(part),
         guardrails,
@@ -7284,6 +7318,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ),
       ),
       subagentTargets,
+      ...(node.model.alternatives ? { alternatives: node.model.alternatives } : {}),
     }
     const result = compileOne(spec, undefined, compileOverrides)
     if ("errors" in result) return result
@@ -12521,6 +12556,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
         spec.policies.some((ref) => AgentSpec.partID(ref) === id) ||
         spec.guardrails.includes(id),
     )
+  }
+
+  function switchApprovals(): ProviderSwitch.Approvals {
+    return {
+      platform: state.settings.providerSwitch,
+      profiles: state.settings.modelProfiles,
+      provider: (id) => (providerKeys.has(id) ? providerRecords.get(id)?.info : undefined),
+    }
+  }
+
+  /** Only new or changed approvals are checked, like profiles. */
+  function settingSwitchErrors(next: Settings.Info["providerSwitch"]): FieldError[] {
+    if (!next || Hash.sha256(next) === Hash.sha256(state.settings.providerSwitch ?? null)) return []
+    return ProviderSwitch.settingErrors(next, (id) => providerRecords.get(id)?.info)
   }
 
   /** Only new or changed profiles are checked, so a provider edit never blocks saving other settings. */

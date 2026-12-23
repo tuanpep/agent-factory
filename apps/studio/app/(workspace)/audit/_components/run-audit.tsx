@@ -163,6 +163,11 @@ export function RunAuditView({ node, review }: Props) {
           })}
         </Text>
       )}
+      {usage.unreportedAttempts !== undefined && (
+        <Text size="xs" c="dimmed">
+          {t("unreported", { count: usage.unreportedAttempts })}
+        </Text>
+      )}
       <RunWarnings warnings={node.outcome.warnings} />
       {review?.(node)}
 
@@ -310,6 +315,35 @@ export function RunAuditView({ node, review }: Props) {
               key: "finish",
               header: t("columns.finish"),
               render: (row) => row.finishReason ?? "—",
+            },
+          ]}
+        />
+      )}
+      {node.attempts && (
+        <DataTable
+          caption={t("attempts")}
+          rows={node.attempts}
+          getRowKey={(row, index) => `${row.step}:${index}`}
+          columns={[
+            {
+              key: "step",
+              header: t("columns.step"),
+              render: (row) => format.number(row.step),
+            },
+            {
+              key: "model",
+              header: t("columns.model"),
+              render: (row) => row.model ?? t("notRecorded"),
+            },
+            {
+              key: "reason",
+              header: t("columns.reason"),
+              render: (row) => row.reason,
+            },
+            {
+              key: "billing",
+              header: t("columns.billing"),
+              render: (row) => t(`billing.${row.billing}`),
             },
           ]}
         />
