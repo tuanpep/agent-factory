@@ -72,8 +72,8 @@ tools resolve file names against that workspace:
   and `run.finished.output` (an invalid result is returned to the model once, then the run fails). With `files`, a
   missing `required` file is reported to the model once and then recorded in `Run.Info.warnings`.
 - An agent's `io.input` may declare a JSON Schema for the fields a task needs and accepted files (`accept` media
-  types or extensions, optional `min`/`max`). `POST /api/runs` validates `inputs` once against the schema at the HTTP
-  boundary; `task` becomes optional when inputs satisfy it, and the engine renders validated values into the first
+  types or extensions, optional `min`/`max`). `POST /api/runs` validates `inputs` once against the schema of the exact
+  draft revision or version the run will execute; `task` becomes optional when inputs satisfy it, and the engine renders validated values into the first
   user message as a fenced JSON block. Runs keep `Run.Info.inputs`. Accepted files are checked against the run's
   session attachments. Chat renders a form from the schema in the composer and uses `accept` for its file picker;
   Studio's agent editor builds the fields and previews that form. Webhook triggers map body fields to inputs with a
@@ -525,10 +525,17 @@ Subagent refs accept a bare agent ID (follows `production`), `{ "agent": "<agent
 that label), or `{ "agent": "<agentID>", "version": 3 }` (pins an exact published version).
 
 `POST /api/sessions` accepts `{ agentID?, label?, version?, title? }` and `POST /api/runs` accepts
-`{ task, agentID?, label?, version?, draft?, sessionID?, attachments? }`. Starting with a label resolves the agent's
+`{ task, agentID?, label?, version?, draft?, expectedDraftRevision?, sessionID?, attachments? }`. Starting with a label resolves the agent's
 `production` label unless another label is named; `version` runs that exact published version instead. Passing both
 `label` and `version` answers `400`, and a missing label or version answers `400 bad_request`. Selecting a label or
 version without `agentID` applies it to the server's default agent.
+
+The agent is resolved once per run, together with its delegation targets, and `Run.Info.snapshot` records what was
+chosen: the draft revision or version, limits and each target's version and model. Later edits and label moves change
+only later runs. With `draft: true`, `expectedDraftRevision` answers `409 conflict` when the saved draft is at another
+revision. A draft request replaces a session's version pin (its policy pins still apply) and is refused while the
+session's run is still going. Recovery rebuilds a run from its snapshot and pins, and fails it when one is missing.
+Draft definitions are not retained, so an interrupted draft run is closed as `interrupted`.
 
 ### Session pinning
 

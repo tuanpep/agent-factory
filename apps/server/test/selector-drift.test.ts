@@ -2,8 +2,7 @@
  * Does the server validate a run against the same agent definition that it executes?
  *
  * The published version requires a reference number; the saved draft requires a PDF receipt and a numeric amount.
- * `test.failing` marks a known deviation: the body states the correct behavior, so the marker must be removed once
- * AGE-4 or AGE-5 makes it pass.
+ * AGE-4 resolves the agent once, so every case states the behavior that now holds.
  */
 import { describe, expect, test } from "bun:test"
 
@@ -186,16 +185,12 @@ test("a session is pinned to the published version only when it was opened after
 })
 
 describe("session opened after publishing (the normal API flow)", () => {
-  // Deviation: validation ignores `draft` and checks the published schema, so the draft's input is refused.
-  // The session's version pin would also override `draft` at execution.
-  test.failing("saved draft, PDF receipt and amount: accepted", async () => {
+  test("saved draft, PDF receipt and amount: accepted", async () => {
     await using result = await inSession("after", { draft: true, ...receipt })
     expectAccepted(result.seen, DRAFT)
   })
 
-  // Deviation: validation checks the published schema, and the session's version pin then silently replaces the
-  // requested draft, so the published version runs.
-  test.failing("saved draft, reference only: rejected", async () => {
+  test("saved draft, reference only: rejected", async () => {
     await using result = await inSession("after", { draft: true, ...reference })
     expectRejected(result.seen, "attachments")
   })
@@ -213,14 +208,12 @@ describe("session opened after publishing (the normal API flow)", () => {
 
 /** No pin here, so `draft` reaches execution and only the choice made by validation is under test. */
 describe("session opened before the first publish (no version pin)", () => {
-  // Deviation: validation ignores `draft` and checks the published schema, so the draft's input is refused.
-  test.failing("saved draft, PDF receipt and amount: accepted", async () => {
+  test("saved draft, PDF receipt and amount: accepted", async () => {
     await using result = await inSession("before", { draft: true, ...receipt })
     expectAccepted(result.seen, DRAFT)
   })
 
-  // Deviation: input is validated against the published schema and executed with the draft, which never accepted it.
-  test.failing("saved draft, reference only: rejected", async () => {
+  test("saved draft, reference only: rejected", async () => {
     await using result = await inSession("before", { draft: true, ...reference })
     expectRejected(result.seen, "attachments")
   })
@@ -242,9 +235,7 @@ describe("files", () => {
     expectRejected(result.seen, "is not accepted")
   })
 
-  // Deviation: the published version accepts text files and the draft does not; the published rule is applied.
-  // The inputs satisfy both schemas, so only the file type can decide.
-  test.failing("saved draft, a file type only the published version accepts: rejected", async () => {
+  test("saved draft, a file type only the published version accepts: rejected", async () => {
     await using result = await inSession("before", {
       draft: true,
       inputs: { ...reference.inputs, ...receipt.inputs },
@@ -270,8 +261,7 @@ describe("files", () => {
   }
 })
 
-// Deviation: validation ignores `version` and checks what `production` points to.
-test.failing("an explicit older version is validated against that version, not production", async () => {
+test("an explicit older version is validated against that version, not production", async () => {
   await using ctx = await world()
   await ctx.publish(publishedSpec)
   await ctx.publish(draftSpec)
@@ -280,28 +270,28 @@ test.failing("an explicit older version is validated against that version, not p
 })
 
 /**
- * The memory run store with a gate on the second read of an armed session. The first read is the handler's access
- * check, before validation; the second is the engine's, after validation and before it resolves the agent.
+ * The memory run store with a gate on the next lease renewal once armed: the engine takes its lease after it has
+ * resolved the agent and checked the input, and before it stores the run.
  */
 function gatedRuns() {
   const store = Store.memory()
   const reached = Promise.withResolvers<void>()
   const opened = Promise.withResolvers<void>()
-  let armed: string | undefined
-  let reads = 0
+  let armed = false
   const runs: Store.Store = {
     ...store,
-    async getSession(sessionID) {
-      if (sessionID === armed && ++reads === 2) {
+    async heartbeat(owner, at) {
+      if (armed) {
+        armed = false
         reached.resolve()
         await opened.promise
       }
-      return store.getSession(sessionID)
+      return store.heartbeat(owner, at)
     },
   }
   return {
     runs,
-    arm: (sessionID: string) => void (armed = sessionID),
+    arm: () => void (armed = true),
     reached: reached.promise,
     open: () => opened.resolve(),
   }
@@ -316,7 +306,7 @@ async function pausedLaunch(between: (ctx: World) => Promise<unknown>) {
   await ctx.publish(draftSpec)
   await ctx.client.agent.promote(ctx.agentID, "production", { version: 1 })
 
-  gate.arm(sessionID)
+  gate.arm()
   const launched = launch(ctx, { sessionID, inputs: reference.inputs })
   // A launch that settles without reaching the gate must fail here instead of hanging.
   await Promise.race([
@@ -333,8 +323,7 @@ test("a launch paused between validation and start runs the validated version wh
   expectAccepted(await pausedLaunch(async () => undefined), PUBLISHED)
 })
 
-// Deviation: the label is resolved twice. Version 1 validates the input, then version 2 executes it.
-test.failing("moving production between validation and launch does not change what runs", async () => {
+test("moving production between validation and launch does not change what runs", async () => {
   expectAccepted(
     await pausedLaunch((ctx) => ctx.client.agent.promote(ctx.agentID, "production", { version: 2 })),
     PUBLISHED,

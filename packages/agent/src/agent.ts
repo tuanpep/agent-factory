@@ -56,6 +56,10 @@ export interface Info {
   output?: AgentSpec.Output
   /** The agent, prompt, skill, policy and guardrail versions compiled into this agent, recorded on its runs. */
   parts?: Run.PartPin[]
+  /** The saved draft or published version this was compiled from; set by registries that version agents. */
+  target?: Run.Target
+  /** The delegation targets resolved together with this agent. Without them the registry is asked when delegating. */
+  children?: readonly Info[]
   /** Resolved content guardrails applied to this agent's runs, in evaluation order. */
   guards?: readonly Guard.Guard[]
 }
@@ -88,6 +92,7 @@ export interface Registry {
     agentID: string
     pins?: Toolbox.ToolPin[]
     parts?: Run.PartPin[]
+    snapshot?: Run.Snapshot
   }): Recovery | Promise<Recovery> | undefined
 }
 

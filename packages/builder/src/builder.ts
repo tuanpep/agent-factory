@@ -257,9 +257,7 @@ export type SavedAgentChange =
   | { change: AgentSpecContract.ChangeRequest }
   | { errors: FieldError[] }
   | { conflict: { fields: FieldError[]; current: AgentSpecContract.ChangeRequest } }
-export type SavedAgentDetail =
-  | { detail: AgentSpecContract.Detail }
-  | { errors: FieldError[] }
+export type SavedAgentDetail = { detail: AgentSpecContract.Detail } | { errors: FieldError[] }
 export type SavedTrigger =
   { trigger: Trigger.Info; secret?: string } | { errors: Trigger.FieldError[] } | { conflict: Conflict<Trigger.Info> }
 /** Optional signed-mode proof from the HTTP request: timestamp header, signature header and exact raw JSON body. */
@@ -579,11 +577,7 @@ export interface Info extends Host.Info {
     /** False when the skill or file does not exist. */
     removeFile(id: string, fileID: string, actor?: Auth.Actor): Promise<boolean | { conflict: Conflict<Registry.Item> }>
     /** Replace an item's maintainers. Undefined when there is no such item. */
-    maintainers(
-      id: string,
-      input: Registry.MaintainersInput,
-      actor: Auth.Actor,
-    ): Promise<SavedItem | undefined>
+    maintainers(id: string, input: Registry.MaintainersInput, actor: Auth.Actor): Promise<SavedItem | undefined>
     /** Change requests against published item versions. Undefined when there is no such item. */
     changes(id: string, query?: Registry.ChangeListQuery, actor?: Auth.Actor): Registry.ChangeRequest[] | undefined
     change(id: string, changeID: string, actor?: Auth.Actor): Registry.ChangeRequest | undefined
@@ -1420,7 +1414,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return primary.find((agent) => agent.name === state.settings.defaultAgent) ?? primary[0]
     },
     recover(info) {
-      return recoverAgent(info)
+      return restoreAgent(info)
     },
   }
   const runSecrets = new Map<string, string[]>()
@@ -2110,8 +2104,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         }
         const { agent, sources, ceilingSource, warnings } = result
         const errors = subagentCompiledErrors(spec)
-        if (errors.length)
-          return { spec, errors, revision, maintainers, ...(warnings.length ? { warnings } : {}) }
+        if (errors.length) return { spec, errors, revision, maintainers, ...(warnings.length ? { warnings } : {}) }
         const budget = agent.budget?.maxTokens
         const routing = agentRouting.get(id) ?? {}
         return {
@@ -2280,16 +2273,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return change && toAgentChange(change)
       },
       openChange: (id, input, actor) => serialize(() => openAgentChange(id, input, actor)),
-      updateChange: (id, changeID, input, actor) =>
-        serialize(() => updateAgentChange(id, changeID, input, actor)),
-      submitChange: (id, changeID, input, actor) =>
-        serialize(() => submitAgentChange(id, changeID, input, actor)),
-      approveChange: (id, changeID, input, actor) =>
-        serialize(() => approveAgentChange(id, changeID, input, actor)),
-      rejectChange: (id, changeID, input, actor) =>
-        serialize(() => rejectAgentChange(id, changeID, input, actor)),
-      rebaseChange: (id, changeID, input, actor) =>
-        serialize(() => rebaseAgentChange(id, changeID, input, actor)),
+      updateChange: (id, changeID, input, actor) => serialize(() => updateAgentChange(id, changeID, input, actor)),
+      submitChange: (id, changeID, input, actor) => serialize(() => submitAgentChange(id, changeID, input, actor)),
+      approveChange: (id, changeID, input, actor) => serialize(() => approveAgentChange(id, changeID, input, actor)),
+      rejectChange: (id, changeID, input, actor) => serialize(() => rejectAgentChange(id, changeID, input, actor)),
+      rebaseChange: (id, changeID, input, actor) => serialize(() => rebaseAgentChange(id, changeID, input, actor)),
     },
     providers: {
       list: () =>
@@ -2650,6 +2638,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
               userID: trigger.runAs,
               triggerID: trigger.id,
               origin: { kind: "cron", triggerID: trigger.id },
+              files: [],
             })
             started.push(info.id)
           } catch (cause) {
@@ -2714,10 +2703,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
               triggerID,
               origin: { kind: "webhook", triggerID },
               tainted: true,
+              files: [],
             })
             return { run }
           } catch (cause) {
-            if (cause instanceof Engine.ConflictError || cause instanceof Engine.UnknownError)
+            if (
+              cause instanceof Engine.ConflictError ||
+              cause instanceof Engine.UnknownError ||
+              cause instanceof Engine.InputError
+            )
               return { error: "bad_request", message: message(cause) }
             throw cause
           }
@@ -3915,9 +3909,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const base = itemHistory.get(item.id)?.get(parsed.data.baseVersion)
     if (!base)
       return {
-        errors: [
-          { path: ["baseVersion"], message: `Version ${parsed.data.baseVersion} is not a published version` },
-        ],
+        errors: [{ path: ["baseVersion"], message: `Version ${parsed.data.baseVersion} is not a published version` }],
       }
     const spec = registryInputAtVersion(item, base)
     if (!spec)
@@ -4343,9 +4335,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const base = versionRecordOfAgent(agentID, parsed.data.baseVersion)
     if (!base)
       return {
-        errors: [
-          { path: ["baseVersion"], message: `Version ${parsed.data.baseVersion} is not a published version` },
-        ],
+        errors: [{ path: ["baseVersion"], message: `Version ${parsed.data.baseVersion} is not a published version` }],
       }
     const now = new Date().toISOString()
     const change: AgentStore.ChangeRequestRecord = {
@@ -6142,22 +6132,22 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const target = selectorTarget(id, selector)
     const pins = pinnedPolicies(selector)
     if (target === undefined) return undefined
+    const record =
+      target === "draft" ? undefined : (versionRecordOfAgent(id, target) ?? (await options.agents.version(id, target)))
+    // The draft is read after every await below, so its spec, revision and parts come from one moment.
+    const candidate = (found: CompiledInfo, spec: AgentSpecContract.Info) =>
+      withChildren(agentWithCurrentName(id, found.agent), spec)
+    const specOf = () => (target === "draft" ? specs.get(id) : record?.spec)
     if (!pins) {
       const found = compiledFor(id, selector)
-      return found && agentWithCurrentName(id, found.agent)
+      const spec = specOf()
+      return found && spec && candidate(found, spec)
     }
     const key = pinnedKey(id, target, pins)
     if (pinnedCompiled.has(key)) {
       const cached = pinnedCompiled.get(key)
-      return cached ? agentWithCurrentName(id, cached.agent) : undefined
-    }
-    const spec =
-      target === "draft"
-        ? specs.get(id)
-        : (versionRecordOfAgent(id, target) ?? (await options.agents.version(id, target)))?.spec
-    if (!spec) {
-      pinnedCompiled.set(key, null)
-      return undefined
+      const spec = specOf()
+      return cached && spec ? candidate(cached, spec) : undefined
     }
     const pinnedItems = new Map<string, Registry.Item>()
     const pinnedVersions = new Map<string, number>()
@@ -6188,6 +6178,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       pinnedItems.set(pin.id, item)
       pinnedVersions.set(pin.id, pin.version)
     }
+    const spec = specOf()
+    if (!spec) return undefined
     // A pinned policy the agent does not list is the ceiling policy it ran under.
     const ceilingPin = pins.find((pin) => !spec.policies.some((ref) => AgentSpec.partID(ref) === pin.id))
     const ceilingItem = ceilingPin ? pinnedItems.get(ceilingPin.id) : undefined
@@ -6197,9 +6189,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       ...(target === "draft" ? {} : { agentVersion: target }),
       ...(ceilingItem ? { ceiling: ceilingItem } : {}),
     })
-    const resolved = "errors" in result ? null : result
+    const identity = target === "draft" ? draftTarget(spec) : record && versionTarget(record)
+    const resolved = "errors" in result || !identity ? null : identified(result, identity)
     pinnedCompiled.set(key, resolved)
-    return resolved ? agentWithCurrentName(id, resolved.agent) : undefined
+    return resolved ? candidate(resolved, spec) : undefined
   }
 
   function resolvedPartPins(
@@ -9826,7 +9819,79 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return errors
   }
 
-  async function recoverAgent(info: { agentID: string; pins?: Toolbox.ToolPin[]; parts?: Run.PartPin[] }) {
+  /**
+   * Rebuilds what a run was accepted with: its pinned definition, delegation targets and limits. Runs stored without a
+   * snapshot recover from their pins alone.
+   */
+  async function restoreAgent(info: {
+    agentID: string
+    pins?: Toolbox.ToolPin[]
+    parts?: Run.PartPin[]
+    snapshot?: Run.Snapshot
+  }): Promise<Agent.Recovery> {
+    const snapshot = info.snapshot
+    if (!snapshot) return recoverAgent(info)
+    const target = snapshot.target
+    if (target.kind === "draft")
+      return { errors: [{ path: ["snapshot"], message: "The draft this run used was not retained" }] }
+    const agentPin = info.parts?.find((pin) => pin.kind === "agent" && pin.id === info.agentID)
+    if (agentPin?.version !== target.version || agentPin.hash !== target.hash)
+      return { errors: [{ path: ["parts"], message: `The run has no pin for agent version ${target.version}` }] }
+    const dependencies = snapshot.dependencies ?? []
+    const restored = new Map<string, Agent.Info>()
+    const errors: Agent.RecoveryErrors = []
+    const restore = async (agent: Agent.Info): Promise<Agent.Info> => {
+      const refs = dependencies.filter((entry) => entry.parentID === agent.id)
+      if (!refs.length) return agent
+      const children: Agent.Info[] = []
+      for (const ref of refs) {
+        const key = compileKey(ref.agentID, ref.version)
+        const known = restored.get(key)
+        if (known) {
+          children.push(known)
+          continue
+        }
+        const found = await recoverAgent(ref, dependencies)
+        if ("errors" in found) {
+          errors.push(...found.errors)
+          continue
+        }
+        const child = {
+          ...agentWithCurrentName(ref.agentID, found),
+          model: ref.model,
+          target: { kind: "version" as const, version: ref.version, hash: ref.hash },
+          children: [] as Agent.Info[],
+        }
+        restored.set(key, child)
+        child.children.push(...((await restore(child)).children ?? []))
+        children.push(child)
+      }
+      return { ...agent, children }
+    }
+    const root = await recoverAgent(info, dependencies)
+    if ("errors" in root) return root
+    // Limits may have tightened since; they never loosen for an accepted run.
+    const budget = {
+      ...root.budget,
+      ...(snapshot.limits.maxTokens === undefined
+        ? {}
+        : { maxTokens: Math.min(snapshot.limits.maxTokens, root.budget?.maxTokens ?? Infinity) }),
+      ...(snapshot.limits.maxCost === undefined
+        ? {}
+        : { maxCost: Math.min(snapshot.limits.maxCost, root.budget?.maxCost ?? Infinity) }),
+    }
+    const agent = await restore({
+      ...root,
+      maxSteps: Math.min(root.maxSteps, snapshot.limits.maxSteps),
+      ...(Object.keys(budget).length ? { budget } : {}),
+    })
+    return errors.length ? { errors } : agent
+  }
+
+  async function recoverAgent(
+    info: { agentID: string; pins?: Toolbox.ToolPin[]; parts?: Run.PartPin[] },
+    dependencies: readonly Run.Dependency[] = [],
+  ) {
     const pins = info.pins ?? []
     const errors = recoverPins(pins)
     if (errors.length) return { errors }
@@ -9839,6 +9904,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       ...(resolved.agentVersion === undefined ? {} : { agentVersion: resolved.agentVersion }),
       ...(resolved.ceiling === undefined ? {} : { ceiling: resolved.ceiling }),
       ...(resolved.guardrails === undefined ? {} : { guardrails: resolved.guardrails }),
+      ...subagentOverrides(spec, dependencies),
     }
     const base = compile(spec, undefined, overrides)
     if ("errors" in base) return { errors: base.errors }
@@ -9904,6 +9970,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     const result = compile({ ...spec, tools }, undefined, overrides)
     return "errors" in result ? { errors: result.errors } : result.agent
+  }
+
+  /** Checks delegation refs against the versions a run captured, not against where their labels point now. */
+  function subagentOverrides(spec: AgentSpecContract.Info, dependencies: readonly Run.Dependency[]) {
+    const targets = new Map(
+      spec.subagents.flatMap((ref) => {
+        const found = dependencies.find((entry) => entry.parentID === spec.id && entry.agentID === subagentRefID(ref))
+        const record = found && versionRecordOfAgent(found.agentID, found.version)
+        return record ? [[subagentRefKey(ref), { spec: record.spec, version: record.version }] as const] : []
+      }),
+    )
+    return targets.size ? { subagentTargets: targets } : {}
   }
 
   /** Loads the agent, prompt, skill and ceiling policy versions a run pinned, refusing mismatched content. */
@@ -10150,6 +10228,55 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return patterns
   }
 
+  function draftTarget(spec: AgentSpecContract.Info): Run.Target {
+    return { kind: "draft", revision: specRevisions.get(spec.id) ?? 1, hash: Hash.agent(spec) }
+  }
+
+  function versionTarget(record: AgentStore.VersionRecord): Run.Target {
+    return { kind: "version", version: record.version, hash: record.hash }
+  }
+
+  /** Stamps a compilation with the saved definition it came from, so both are always read together. */
+  function identified(result: CompiledInfo, target: Run.Target): CompiledInfo {
+    return { ...result, agent: { ...result.agent, target } }
+  }
+
+  /**
+   * Binds each delegation ref to the version it names now, down to the last descendant, so a later label move changes
+   * only later runs. Undefined when a target cannot run.
+   */
+  function withChildren(agent: Agent.Info, spec: AgentSpecContract.Info): Agent.Info | undefined {
+    const bound = new Map<string, Agent.Info>()
+    let missing = false
+    const bind = (parent: Agent.Info, refs: readonly AgentSpecContract.SubagentRef[]): Agent.Info => {
+      if (!refs.length) return parent
+      const children: Agent.Info[] = []
+      const node = { ...parent, children }
+      for (const ref of refs) {
+        const id = subagentRefID(ref)
+        const target = resolveSubagentRef(ref)
+        const key = "error" in target ? undefined : compileKey(id, target.version)
+        const found = key === undefined ? undefined : compiled.get(key)
+        if ("error" in target || key === undefined || !found) {
+          missing = true
+          continue
+        }
+        const known = bound.get(key)
+        if (known) {
+          children.push(known)
+          continue
+        }
+        const child = { ...agentWithCurrentName(id, found.agent), children: [] as Agent.Info[] }
+        bound.set(key, child)
+        child.children.push(...(bind(child, target.spec.subagents).children ?? []))
+        children.push(child)
+      }
+      return node
+    }
+    const result = bind(agent, spec.subagents)
+    return missing ? undefined : result
+  }
+
   /** Compiles one stored agent draft and its published versions, replacing their cached results. */
   function recompileAgent(spec: AgentSpecContract.Info) {
     pinnedCompiled.clear()
@@ -10158,14 +10285,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
     broken.delete(draftKey)
     const result = compile(spec)
     if ("errors" in result) broken.set(draftKey, result.errors)
-    else compiled.set(draftKey, result)
+    else compiled.set(draftKey, identified(result, draftTarget(spec)))
     for (const record of agentVersionRecords.get(spec.id) ?? []) {
       const versionKey = compileKey(spec.id, record.version)
       compiled.delete(versionKey)
       broken.delete(versionKey)
       const versionResult = compile(record.spec, undefined, { agentVersion: record.version })
       if ("errors" in versionResult) broken.set(versionKey, versionResult.errors)
-      else compiled.set(versionKey, versionResult)
+      else compiled.set(versionKey, identified(versionResult, versionTarget(record)))
     }
   }
 

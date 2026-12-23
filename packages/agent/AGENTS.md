@@ -78,6 +78,9 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 
 - `start` stores the run with the engine's `owner` ID (a `proc_` ID unless given) and resolves to its `Run.Info`. The loop
   continues in the process. `start` takes the owner's lease first; `heartbeat()` renews it.
+- A run's agent is resolved once. `StartInput.files` makes `begin` check the input against that agent before anything
+  is stored, and `Run.Info.snapshot` records it in the same write. Never look a selector up again for an accepted run:
+  delegate to `Agent.Info.children`, and recover from the snapshot and pins. Draft runs are not resumed.
 - An outcome the store could not take is kept, the run stays live, and the next `recover` records it.
 - `subscribe` replays stored events after `after`, then follows live ones until `run.finished`.
 - `recover({ resume })` renews the lease, then finds runs still `running` whose owner's lease is older than
