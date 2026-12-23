@@ -270,6 +270,8 @@ export const AgentInfo = z.strictObject({
   permission: Permission.Ruleset.default({}),
   memory: AgentMemory.default({ scope: "user_agent" }),
   limits: AgentLimits.default({}),
+  /** Declared input and output contracts, as stored on the agent; omitted when the agent declares none. */
+  io: AgentSpec.IO.optional(),
   /** Optional resolved pins for reproducible export; never stored in the draft. */
   lock: Lock,
 })

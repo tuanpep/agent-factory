@@ -281,6 +281,7 @@ export async function exportAgent(source: AgentSource, id: string, query: unknow
     permission: spec.permission,
     memory: shared.access === "none" ? memoryWithoutShared : spec.memory,
     limits: spec.limits,
+    ...(spec.io === undefined ? {} : { io: spec.io }),
     ...(includeLock ? { lock: uniqueLock } : {}),
   })
   if (!parsed.success) return { errors: issuesToFieldErrors(parsed.error.issues) }
