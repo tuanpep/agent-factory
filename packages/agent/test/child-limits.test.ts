@@ -176,6 +176,26 @@ describe("handoff", () => {
     expect((await ctx.engine.run({ task: "again", sessionID: session.id })).output).toEqual({ amount: 2 })
   })
 
+  test("a child that would publish what the parent's result transforms drop cannot take over", async () => {
+    const transforms: Agent.Info["transforms"] = [
+      { id: "t", type: "project.pick", stage: "output", order: 1, maxChars: 1000, onFailure: "stop", fields: ["amount"] },
+    ]
+    const contract = { output: { schema: AMOUNT } }
+    const refused = setup([lead({ ...contract, transforms }), clerk(contract)], {
+      lead: [handoff, submit({ amount: 1 })],
+      clerk: [],
+    })
+    expect(await refused.engine.run({ task: "go" })).toMatchObject({ status: "completed", output: { amount: 1 } })
+    expect(refused.results("lead")[0]).toContain("cannot take over this conversation")
+    expect(started(refused.events)).toHaveLength(0)
+
+    const same = setup([lead({ ...contract, transforms }), clerk({ ...contract, transforms })], {
+      lead: [handoff],
+      clerk: [submit({ amount: 7 })],
+    })
+    expect(await same.engine.run({ task: "go" })).toMatchObject({ status: "completed", output: { amount: 7 } })
+  })
+
   test("a required output file the parent promises must be promised by the child", async () => {
     const files = [{ name: "report.md", required: true }]
     const ctx = setup([lead({ output: { files } }), clerk()], {

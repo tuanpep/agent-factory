@@ -10,6 +10,7 @@ import { Permission } from "./permission"
 import { Presentation } from "./presentation"
 import { Run } from "./run"
 import { TokenUsage } from "./token-usage"
+import { Transform } from "./transform"
 import { Toolbox } from "./toolbox"
 import { Wait } from "./wait"
 
@@ -250,6 +251,19 @@ export const Info = z.discriminatedUnion("type", [
     version: z.number().int().positive(),
     action: z.enum(["redact", "block", "trip"]),
     reason: z.string(),
+    /** Set for tool-related stages. */
+    callID: z.string().optional(),
+  }),
+  /** What one declared transform did to one value: its identity and outcome, never the value. */
+  z.object({
+    ...base,
+    type: z.literal("transform.evaluated"),
+    transformID: z.string(),
+    transform: Transform.Type,
+    stage: Transform.Stage,
+    outcome: Transform.Outcome,
+    /** Why it was skipped or stopped. */
+    reason: Transform.Reason.optional(),
     /** Set for tool-related stages. */
     callID: z.string().optional(),
   }),

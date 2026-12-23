@@ -242,6 +242,8 @@ function notes(trace: readonly RunTimeline.Item[]): RunAudit.Note[] {
         return [{ kind: "loop", step: item.step, code: item.action }]
       case "guard":
         return [{ kind: "guard", code: `${item.stage}:${item.action}` }]
+      case "transform":
+        return [{ kind: "transform", code: `${item.stage}:${item.outcome}` }]
       case "budget":
         return [{ kind: "budget", step: item.step, code: item.limit }]
       default:

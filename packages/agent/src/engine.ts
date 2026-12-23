@@ -1338,6 +1338,7 @@ export function create(options: Options) {
             : {}),
           handoff: (callID) => handoffs.get(info.id)?.get(callID),
           ...(guards.length ? { guards } : {}),
+          ...(agent.transforms ? { transforms: agent.transforms } : {}),
           ...(options.knownSecrets ? { knownSecrets: () => options.knownSecrets!(info.id) } : {}),
           signal: controller.signal,
         }),

@@ -550,7 +550,7 @@ its declared input fields when the caller passes `inputs`; a field it does not d
 
 With `handoff` the other agent takes over the session: it sees the conversation, its final response ends the caller's
 run, and the session's next messages go to it, at the version that took over. Only one handoff per run takes effect. An
-agent can take over only if it promises what the caller promises: the same output schema when the caller declares one,
+agent can take over only if it promises what the caller promises: the same output schema when the caller declares one, the same transforms of the result,
 and each output file the caller requires. A refused or denied handoff starts nothing and leaves the session as it was.
 The `task` permission rules decide which agents may be called, in either mode.
 
@@ -614,6 +614,35 @@ be removed while the agent exists. A release names secrets and connections but n
 Versions published before releases keep their hashes, report `release: null` and still follow live labels. Agent test
 results carry `identity`: the draft revision or version tested, the release `digest` and the case hash. A result counts
 only for the identity it names.
+
+### Transforms
+
+An agent's `transforms` are declarative changes to what its runs read, send and return. The set is closed; there are no
+executable hooks. Each has an `id`, a `type`, a `stage`, an `order` (unique within its stage), a `maxChars` size cap and
+an `onFailure` policy (`stop`, the default, or `skip` for optional processing).
+
+| Type                                        | Stages                  | Effect                                                 |
+| ------------------------------------------- | ----------------------- | ------------------------------------------------------ |
+| `normalize.unicode`, `normalize.whitespace` | `input`, `tool.input`   | Plain Unicode (NFKC); collapsed spaces and blank lines |
+| `normalize.url`                             | `tool.input`            | Canonical form of the URLs in `fields`                 |
+| `trim.tool_results`, `trim.replies`         | `context`               | Shortens earlier steps' results or replies per request |
+| `project.pick`, `project.omit`              | `tool.output`, `output` | Keeps or removes `fields` (dot paths) of a JSON result |
+
+`tool.input` and `tool.output` transforms may name the `tools` they apply to. A wrong stage, a duplicate position, an
+unknown tool or an `output` projector without an output schema is a compile error.
+
+Platform guardrails and permission rules apply before the transforms and again to what they produce, before the value
+reaches a model, a tool or the store. Arguments are transformed before anyone is asked to approve them, a call the rules
+deny as written is not rewritten into an allowed one, and a projected result must still match the output schema. A
+refusal by policy stops whatever `onFailure` says. A transform's own failure (unreadable value, result over `maxChars`,
+schema no longer met) stops the run at `input` and `output`, refuses the call at `tool.input`, withholds the result at
+`tool.output`, or, when `skip`, continues with the value it was given. With output projectors, text the model writes
+while its structured result is owed is not kept.
+
+`transform.evaluated` records each transform's ID, type, stage, outcome (`applied`, `unchanged`, `skipped`, `stopped`)
+and reason code, never content. A release pins the list. An agent without transforms behaves, hashes and releases as
+before. Agents with transforms cannot be exported as manifests yet; importing over one keeps its transforms. They are
+set through the API (`transforms` on the agent); Studio keeps them when it saves but has no editor for them.
 
 ### Routing prompts and models
 

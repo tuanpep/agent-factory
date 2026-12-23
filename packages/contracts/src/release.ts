@@ -6,6 +6,7 @@ import { Id } from "./id"
 import { ModelChoice } from "./model-choice"
 import { Permission } from "./permission"
 import { Toolbox } from "./toolbox"
+import { Transform } from "./transform"
 
 /**
  * What one published agent version runs with, resolved once when it was published. A manifest names secrets and
@@ -98,6 +99,8 @@ export interface Node {
   subagents: { ref: string; node: Node }[]
   /** Absent for an agent without routing, so its digest is what it always was. */
   routing?: Routing
+  /** Absent for an agent without transforms, likewise. */
+  transforms?: Transform.Info[]
 }
 
 export const Node: z.ZodType<Node> = z.lazy(() =>
@@ -113,6 +116,7 @@ export const Node: z.ZodType<Node> = z.lazy(() =>
     platform: Platform,
     subagents: z.array(z.strictObject({ ref: z.string(), node: Node })),
     routing: Routing.optional(),
+    transforms: Transform.List.optional(),
   }),
 )
 

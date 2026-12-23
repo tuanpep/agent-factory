@@ -53,9 +53,13 @@ export function item(item: Registry.Item): string {
 
 /**
  * An agent's content hash, over its spec as written without resolving part references. An empty scoring list is
- * omitted so specs stored before scoring existed keep their hash.
+ * omitted so specs stored before scoring existed keep their hash, and so is an empty list of transforms.
  */
 export function agent(spec: AgentSpec.Info): string {
-  const { scoring, ...rest } = spec
-  return sha256(scoring && scoring.scorers.length > 0 ? spec : rest)
+  const { scoring, transforms, ...rest } = spec
+  return sha256({
+    ...rest,
+    ...(scoring && scoring.scorers.length > 0 ? { scoring } : {}),
+    ...(transforms?.length ? { transforms } : {}),
+  })
 }

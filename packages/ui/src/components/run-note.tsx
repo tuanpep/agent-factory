@@ -11,6 +11,7 @@ import {
   IconRefresh,
   IconRepeat,
   IconShieldExclamation,
+  IconTransform,
 } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 
@@ -28,6 +29,12 @@ export type RunNoteValue =
       guardrailID: string;
       action: string;
       reason: string;
+    }
+  | {
+      kind: "transform";
+      transformID: string;
+      stage: string;
+      outcome: "applied" | "skipped" | "stopped";
     }
   | {
       kind: "memory";
@@ -50,6 +57,7 @@ const noteIcon: Record<RunNoteValue["kind"], typeof IconBulb> = {
   switched: IconArrowsExchange,
   loop: IconRepeat,
   guard: IconShieldExclamation,
+  transform: IconTransform,
   memory: IconBrain,
   budget: IconCoin,
 };
@@ -110,6 +118,11 @@ export function RunNote({ item }: { item: RunNoteValue }) {
           action: item.action,
           stage: item.stage,
           reason: item.reason,
+        });
+      case "transform":
+        return t(`transform.${item.outcome}`, {
+          name: item.transformID,
+          stage: item.stage,
         });
       case "memory":
         if (item.action === "saved")

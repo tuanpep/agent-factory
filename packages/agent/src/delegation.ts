@@ -3,14 +3,19 @@ export * as Delegation from "./delegation"
 import type { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
+import { Transform } from "./transform"
 
 /**
  * Whether `child` can end a conversation in `parent`'s place: whatever `parent` promises its caller, `child` must
- * promise too. A result schema has to be the same one, and each required output file has to be required of the child.
+ * promise too. A result schema and the transforms of the result have to be the same, and each required output file has to
+ * be required of the child.
  */
 export function compatible(parent: Agent.Info, child: Agent.Info): boolean {
   const schema = parent.output?.schema
   if (schema !== undefined && canonical(schema) !== canonical(child.output?.schema)) return false
+  // The child's result is published as the parent's, so what the parent's transforms would drop must be dropped there.
+  if (canonical(Transform.at(parent.transforms, "output")) !== canonical(Transform.at(child.transforms, "output")))
+    return false
   return (parent.output?.files ?? [])
     .filter((file) => file.required)
     .every((file) =>

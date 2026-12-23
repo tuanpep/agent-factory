@@ -7,6 +7,7 @@ import { Memory } from "@xone/contracts/memory"
 import type { Permission } from "@xone/contracts/permission"
 import type { Registry } from "@xone/contracts/registry"
 import { Toolbox } from "@xone/contracts/toolbox"
+import { Transform } from "@xone/contracts/transform"
 
 import { Agent } from "./agent"
 import { Input } from "./input"
@@ -377,6 +378,13 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
     })
   }
 
+  errors.push(
+    ...Transform.issues(spec.transforms ?? [], {
+      outputSchema: spec.io?.output?.schema !== undefined,
+      tools: new Set(all.map((tool) => tool.name)),
+    }),
+  )
+
   if (errors.length) return { errors }
   // Fail-closed defaults by tool effect: reads allow, idempotent and unsafe calls ask. Explicit rules (including a
   // wildcard) win over those defaults. Destructive tools are never remembered by default.
@@ -479,6 +487,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       ...(spec.io?.input === undefined ? {} : { input: spec.io.input }),
       ...(spec.io?.output === undefined ? {} : { output: spec.io.output }),
       mode: spec.mode,
+      ...(spec.transforms?.length ? { transforms: spec.transforms } : {}),
       ...(spec.provider === undefined ? {} : { provider: spec.provider }),
       ...(spec.model === undefined ? {} : { model: spec.model }),
       ...(spec.fallbacks.length ? { fallbacks: spec.fallbacks.map((fallback) => ({ ...fallback })) } : {}),

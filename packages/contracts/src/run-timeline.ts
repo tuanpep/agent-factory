@@ -8,6 +8,7 @@ import type { Presentation } from "./presentation"
 import type { Run } from "./run"
 import type { ContextBudget } from "./context-budget"
 import type { TokenUsage } from "./token-usage"
+import type { Transform } from "./transform"
 import type { Wait } from "./wait"
 
 /**
@@ -160,6 +161,14 @@ export type Item =
       version: number
       action: "redact" | "block" | "trip"
       reason: string
+      callID?: string
+    }
+  | {
+      kind: "transform"
+      transformID: string
+      stage: Transform.Stage
+      outcome: Exclude<Transform.Outcome, "unchanged">
+      reason?: Transform.Reason
       callID?: string
     }
   | {
@@ -789,6 +798,23 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
             step: event.step,
             repeats: event.repeats,
             action: event.action,
+          },
+        ],
+      }
+    case "transform.evaluated":
+      // A transform that changed nothing is on record, not in the story of the run.
+      if (event.outcome === "unchanged") return next
+      return {
+        ...next,
+        trace: [
+          ...next.trace,
+          {
+            kind: "transform",
+            transformID: event.transformID,
+            stage: event.stage,
+            outcome: event.outcome,
+            ...(event.reason ? { reason: event.reason } : {}),
+            ...(event.callID ? { callID: event.callID } : {}),
           },
         ],
       }

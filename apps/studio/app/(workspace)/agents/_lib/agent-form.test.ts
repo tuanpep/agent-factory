@@ -848,3 +848,21 @@ it.each([
   expect(removed).toHaveProperty("input");
   expect(removed).not.toHaveProperty("input.io");
 });
+
+it("keeps the transforms Studio has no editor for when the draft is saved", () => {
+  const stored = AgentSpec.Info.parse({
+    id: AGENT_ID,
+    name: "clerk",
+    transforms: [
+      {
+        id: "plain",
+        type: "normalize.unicode",
+        stage: "input",
+        order: 1,
+        maxChars: 1000,
+      },
+    ],
+  });
+  const saved = toInput({ ...toDraft(stored), description: "edited" });
+  expect("input" in saved && saved.input.transforms).toEqual(stored.transforms);
+});

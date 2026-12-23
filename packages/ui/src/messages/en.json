@@ -141,6 +141,11 @@
       "loopNudged": "Repeated the same tool calls {repeats} times; asked to change approach",
       "loopStopped": "Repeated the same tool calls {repeats} times; run stopped",
       "guardrailTripped": "Guardrail {guardrail} {action} at {stage}: {reason}",
+      "transform": {
+        "applied": "Transform {name} applied at {stage}",
+        "skipped": "Optional transform {name} skipped at {stage}",
+        "stopped": "Transform {name} blocked the value at {stage}"
+      },
       "memorySaved": "Remembered: {text}",
       "memoryUpdated": "Updated memory: {text}",
       "memoryForgotten": "Forgot a saved memory",
