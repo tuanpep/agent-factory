@@ -105,3 +105,15 @@ describe("Knowledge contracts", () => {
     expect(Api.routes.knowledge.removeDocument.path).toBe("/api/knowledge/:knowledgeBaseID/documents/:documentID")
   })
 })
+
+test("citations stored without a revision or passage reference still parse", () => {
+  const legacy = {
+    knowledgeBaseID: Id.create("knowledgeBase"),
+    knowledgeBaseName: "policy",
+    documentID: Id.create("knowledgeDocument"),
+    documentName: "policy.txt",
+    chunkIndex: 0,
+    text: "Economy under six hours.",
+  }
+  expect(Knowledge.Citation.parse(legacy)).toEqual(legacy)
+})

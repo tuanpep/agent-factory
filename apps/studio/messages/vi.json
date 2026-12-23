@@ -74,7 +74,8 @@
       "sessions": "Phiên đăng nhập",
       "tokens": "Token truy cập",
       "security": "Bảo mật",
-      "connections": "Kết nối"
+      "connections": "Kết nối",
+      "knowledge": "Kho tri thức"
     },
     "groups": {
       "overview": "Tổng quan",
@@ -3293,5 +3294,28 @@
     "retry": "Thử lại",
     "run": "Lượt chạy",
     "waitsInServer": "Yêu cầu đang chờ này nằm trong máy chủ đang chạy. Khởi động lại máy chủ sẽ kết thúc nó và bạn phải chạy lại."
+  },
+  "Knowledge": {
+    "title": "Kho tri thức",
+    "description": "Kiểm tra những đoạn văn mà lượt chạy của bạn sẽ tìm thấy.",
+    "bases": "Kho tri thức",
+    "allBases": "Mọi kho bạn đọc được",
+    "query": "Câu hỏi",
+    "preview": "Xem thử tìm kiếm",
+    "noBases": "Chưa có kho tri thức nào",
+    "unavailable": "Không tìm trong các kho mà lượt chạy của bạn không đọc được: {names}",
+    "unnamed": "một kho không khả dụng",
+    "noResults": "Không có đoạn văn phù hợp.",
+    "index": "Trạng thái chỉ mục",
+    "passages": "Số đoạn",
+    "document": "Tài liệu",
+    "revision": "Phiên bản",
+    "vectors": "Tìm kiếm vector",
+    "hybrid": "Tìm theo từ khóa và vector · {model}",
+    "keyword": "Chỉ tìm theo từ khóa",
+    "indexed": "Đã lập chỉ mục",
+    "pending": "Cần lập lại chỉ mục",
+    "off": "Tắt",
+    "empty": "Chưa có tài liệu."
   }
 }

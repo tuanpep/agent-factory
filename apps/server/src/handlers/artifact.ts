@@ -72,7 +72,12 @@ export function artifactHandlers(
       const run = await app.engine.store.get(found.runID)
       if (!run || !Access.canManage(run.userID ?? null, actor))
         return Http.error("not_found", "No ready artifact with that ID")
-      const { token, expiresAt } = artifacts.link(artifactID, input.data.expiresInSeconds)
+      const { token, expiresAt } = artifacts.link(
+        artifactID,
+        input.data.expiresInSeconds,
+        Date.now(),
+        artifacts.expiresAt(found.info),
+      )
       const path = `${Api.path(Api.routes.artifact.download.path, { artifactID })}?token=${encodeURIComponent(token)}`
       const base = options.publicUrl?.replace(/\/+$/, "") ?? ""
       return Http.json({ url: `${base}${path}`, expiresAt })

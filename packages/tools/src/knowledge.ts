@@ -102,14 +102,7 @@ export function tools(options: Options = {}): Tool.Info[] {
                 `[${index + 1}] ${hit.knowledgeBaseName} / ${hit.documentName} (document ${hit.documentID}, chunk ${hit.chunkIndex}):\n${hit.text}`,
             )
             .join("\n\n"),
-          citations: hits.map((hit) => ({
-            knowledgeBaseID: hit.knowledgeBaseID,
-            knowledgeBaseName: hit.knowledgeBaseName,
-            documentID: hit.documentID,
-            documentName: hit.documentName,
-            chunkIndex: hit.chunkIndex,
-            text: hit.text,
-          })),
+          citations: hits.map(({ score: _, ...hit }) => citation(hit)),
         }
       },
     }),
@@ -154,18 +147,38 @@ export function tools(options: Options = {}): Tool.Info[] {
         const more = end < text.length ? ` Call again with offset ${end} to read on.` : " End of document."
         return {
           output: `${found.document.name} (document ${found.document.id})\n${text.slice(offset, end)}\n\n[Characters ${offset}-${end} of ${text.length}.${more}]`,
-          citations: chunksInRange(found.chunks, offset, end).map(({ chunkIndex, text: chunk }) => ({
-            knowledgeBaseID: found.document.knowledgeBaseID,
-            knowledgeBaseName: found.knowledgeBaseName,
-            documentID: found.document.id,
-            documentName: found.document.name,
-            chunkIndex,
-            text: chunk,
-          })),
+          citations: chunksInRange(found.chunks, offset, end).map(({ chunkIndex, text: chunk }) =>
+            citation({
+              knowledgeBaseID: found.document.knowledgeBaseID,
+              knowledgeBaseName: found.knowledgeBaseName,
+              documentID: found.document.id,
+              documentName: found.document.name,
+              revision: found.document.revision,
+              chunkIndex,
+              text: chunk,
+            }),
+          ),
         }
       },
     }),
   ]
+}
+
+/** The evidence a run records for one passage: the document revision, a reference to the passage and its source. */
+function citation(
+  passage: Omit<KnowledgeContract.Citation, "passage" | "source" | "unavailable">,
+): KnowledgeContract.Citation {
+  return {
+    knowledgeBaseID: passage.knowledgeBaseID,
+    knowledgeBaseName: passage.knowledgeBaseName,
+    documentID: passage.documentID,
+    documentName: passage.documentName,
+    chunkIndex: passage.chunkIndex,
+    text: passage.text,
+    ...(passage.revision === undefined ? {} : { revision: passage.revision }),
+    passage: `${passage.documentID}#${passage.chunkIndex}`,
+    source: `knowledge/${passage.knowledgeBaseID}/${passage.documentID}`,
+  }
 }
 
 /** Chunks whose spans in the `\n\n`-joined text overlap the returned page. */

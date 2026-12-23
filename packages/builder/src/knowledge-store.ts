@@ -167,6 +167,7 @@ export function memory(): Store {
             documentName: document.name,
             chunkIndex,
             text,
+            ...(document.revision === undefined ? {} : { revision: document.revision }),
             ...(embedding ? { embedding } : {}),
           })
         })

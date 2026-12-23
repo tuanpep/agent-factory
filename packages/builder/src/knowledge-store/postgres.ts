@@ -44,6 +44,7 @@ const STEPS = [
   `ALTER TABLE knowledge_chunk
       ADD COLUMN embedding_model TEXT,
       ADD COLUMN embedding JSONB;`,
+  `ALTER TABLE knowledge_document ADD COLUMN revision TEXT;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "knowledge", steps: STEPS }
@@ -77,6 +78,7 @@ interface DocumentRow {
   chars: number
   chunk_count: number
   uploaded_at: Date | string
+  revision: string | null
 }
 
 interface ChunkRow {
@@ -88,6 +90,7 @@ interface ChunkRow {
   text: string
   embedding_model: string | null
   embedding: string | null
+  revision: string | null
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString()
@@ -115,6 +118,7 @@ function readDocument(row: DocumentRow): Knowledge.Document {
     chars: row.chars,
     chunks: row.chunk_count,
     uploadedAt: iso(row.uploaded_at),
+    ...(row.revision === null ? {} : { revision: row.revision }),
   }
 }
 
@@ -123,7 +127,7 @@ export function connect(sql: SQL): Store {
     (SELECT count(*) FROM knowledge_document d WHERE d.knowledge_base_id = b.id)::int AS document_count,
     b.created_at, b.updated_at`
   const documentColumns = sql`d.id, d.knowledge_base_id, d.name, d.content_type, d.size_bytes, d.chars,
-    d.chunk_count, d.uploaded_at`
+    d.chunk_count, d.uploaded_at, d.revision`
   const getBase = async (id: string): Promise<Knowledge.Info | undefined> => {
     const rows: BaseRow[] = await sql`SELECT ${baseColumns} FROM knowledge_base b WHERE b.id = ${id}`
     return rows[0] && readBase(rows[0])
@@ -169,9 +173,10 @@ export function connect(sql: SQL): Store {
         throw new Error(`Expected ${textChunks.length} embedding vectors, received ${embedding.vectors.length}`)
       await Database.transaction(sql, async (tx) => {
         await tx`INSERT INTO knowledge_document
-          (id, knowledge_base_id, name, content_type, size_bytes, chars, chunk_count, uploaded_at)
+          (id, knowledge_base_id, name, content_type, size_bytes, chars, chunk_count, uploaded_at, revision)
           VALUES (${document.id}, ${document.knowledgeBaseID}, ${document.name}, ${document.contentType},
-            ${document.sizeBytes}, ${document.chars}, ${document.chunks}, ${document.uploadedAt}::timestamptz)`
+            ${document.sizeBytes}, ${document.chars}, ${document.chunks}, ${document.uploadedAt}::timestamptz,
+            ${document.revision ?? null})`
         for (const [index, text] of textChunks.entries()) {
           const vector = embedding ? JSON.stringify(embedding.vectors[index]!) : null
           await tx`INSERT INTO knowledge_chunk
@@ -235,7 +240,7 @@ export function connect(sql: SQL): Store {
       if (!baseIDs.length) return []
       const rows: ChunkRow[] = await sql`SELECT c.knowledge_base_id, b.name AS knowledge_base_name,
           c.document_id, d.name AS document_name, c.chunk_index, c.text,
-          c.embedding_model, c.embedding::text AS embedding
+          c.embedding_model, c.embedding::text AS embedding, d.revision
         FROM knowledge_chunk c
         JOIN knowledge_base b ON b.id = c.knowledge_base_id
         JOIN knowledge_document d ON d.id = c.document_id
@@ -256,6 +261,7 @@ export function connect(sql: SQL): Store {
             documentName: row.document_name,
             chunkIndex: row.chunk_index,
             text: row.text,
+            ...(row.revision === null ? {} : { revision: row.revision }),
             ...(embedding ? { embedding } : {}),
           }
         }),

@@ -55,6 +55,7 @@ export interface Candidate {
   documentName: string
   chunkIndex: number
   text: string
+  revision?: string
   /** Vector for the query's embedding model, when one is stored for this chunk. */
   embedding?: readonly number[]
 }
@@ -182,5 +183,59 @@ function hitOf(candidate: Candidate, score: number): Knowledge.Hit {
     chunkIndex: candidate.chunkIndex,
     score,
     text: candidate.text,
+    ...(candidate.revision === undefined ? {} : { revision: candidate.revision }),
+  }
+}
+
+/** A document's revision: the digest of its uploaded bytes. */
+export function revision(bytes: Uint8Array): string {
+  return new Bun.CryptoHasher("sha256").update(bytes).digest("hex")
+}
+
+/**
+ * Whether a stored citation still points at its evidence, given the document as it is now. Documents never change in
+ * place, so a passage is gone only with its document. Citations without a revision predate it and are judged by the rest.
+ */
+export function holds(citation: Knowledge.Citation, document: Knowledge.Document | undefined): boolean {
+  return (
+    document !== undefined &&
+    document.knowledgeBaseID === citation.knowledgeBaseID &&
+    citation.chunkIndex < document.chunks &&
+    (citation.revision === undefined || document.revision === undefined || citation.revision === document.revision)
+  )
+}
+
+/** The marker served in place of a citation whose evidence may not be shown. It names nothing and quotes nothing. */
+export function unavailable(citation: Knowledge.Citation): Knowledge.Citation {
+  return {
+    knowledgeBaseID: citation.knowledgeBaseID,
+    knowledgeBaseName: "",
+    documentID: citation.documentID,
+    documentName: "",
+    chunkIndex: citation.chunkIndex,
+    text: "",
+    unavailable: true,
+  }
+}
+
+/** Index status of one base. `pending` are the documents missing vectors for `model`. */
+export function status(
+  knowledgeBaseID: Knowledge.Info["id"],
+  documents: readonly Knowledge.Document[],
+  embedding: { model: string; pending: ReadonlySet<string> } | undefined,
+): Knowledge.IndexStatus {
+  return {
+    knowledgeBaseID,
+    mode: embedding ? "hybrid" : "keyword",
+    ...(embedding ? { model: embedding.model } : {}),
+    chunks: documents.reduce((total, document) => total + document.chunks, 0),
+    documents: documents.map((document) => ({
+      documentID: document.id,
+      name: document.name,
+      ...(document.revision === undefined ? {} : { revision: document.revision }),
+      chunks: document.chunks,
+      uploadedAt: document.uploadedAt,
+      embedding: !embedding ? "off" : embedding.pending.has(document.id) ? "pending" : "indexed",
+    })),
   }
 }

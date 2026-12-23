@@ -25,7 +25,10 @@ live registry, and wires the engine to it. Any save or settings update recompile
 - `secrets.ts` holds Phase 1 environment-backed secret references and `values()` redaction; `hash.ts` owns canonical
   JSON and definition hashing. Platform behavior settings are persisted through the registry store's `setting` table
   as the fixed `settings` key.
-- `artifacts.ts` owns generated file writes, scoped reads and cleanup. `artifact-store.ts` owns the metadata port;
+- `evidence.ts` checks stored citations against the viewer's current access before they are served; new places that
+  serve runs or events must go through it. Stored records are never rewritten.
+- `artifacts.ts` owns generated file writes, scoped reads and cleanup. A file past retention is refused by every read
+  at once, not only after the sweep removes it; signed links never outlive it. `artifact-store.ts` owns the metadata port;
   `file-store/s3.ts` stores the bytes. Artifact cleanup never touches skill attachments or ready files.
 - An item in use (by an agent, or as the ceiling) cannot be deleted. An MCP server must connect before it is stored;
   `${env:NAME}` in header values is filled from `env`, only for names in platform settings `registry.allowEnv` (never in a URL),

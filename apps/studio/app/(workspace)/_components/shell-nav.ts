@@ -1,6 +1,7 @@
 import type { Auth } from "@xone/contracts/auth";
 import {
   IconApps,
+  IconBooks,
   IconChartBar,
   IconClipboardCheck,
   IconDevices,
@@ -53,6 +54,7 @@ const NAVIGATION: {
       { href: "/toolboxes", label: "toolboxes", icon: IconTools },
       { href: "/catalog", label: "catalog", icon: IconApps },
       { href: "/registry", label: "registry", icon: IconLibrary },
+      { href: "/knowledge", label: "knowledge", icon: IconBooks },
     ],
   },
   {

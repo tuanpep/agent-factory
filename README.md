@@ -79,7 +79,8 @@ tools resolve file names against that workspace:
   Studio's agent editor builds the fields and previews that form. Webhook triggers map body fields to inputs with a
   JSON Pointer map (`inputMap`), and scheduled triggers can use computed `now`, `today` and `lastRunAt` input values.
 - `artifactRetentionDays` in platform settings optionally expires old session artifacts and uploaded files; unset
-  keeps them as long as the session. `POST /api/artifacts/:artifactID/links` creates a signed, expiring public
+  keeps them as long as the session. An expired file is refused at once, before the sweep removes it, and a signed link
+  never outlives its file. `POST /api/artifacts/:artifactID/links` creates a signed, expiring public
   download URL for one artifact, and `GET /api/artifacts/:artifactID/download?token=…` redeems it without a session.
   Set `XONE_ARTIFACT_LINK_SECRET` to keep links valid across server processes and restarts.
 
@@ -145,6 +146,15 @@ user, while only their owner and admins may change them. Admins may manage every
   call returned, and the run accumulates them once in `run.finished.citations` and `Run.Info.citations` as
   `{ knowledgeBaseID, knowledgeBaseName, documentID, documentName, chunkIndex, text }`. Chat shows them under the
   answer as sources, with the passage text and a download of the original document so a reader can check the claim.
+- Citations also record the document `revision` (digest of the uploaded bytes), a `passage` reference
+  (`<documentID>#<chunkIndex>`) and a `source` (`knowledge/<baseID>/<documentID>`). Stored citations without them
+  stay readable.
+- Access is checked before ranking and again each time a run is served (run get and list, session, event stream). A
+  citation the viewer may no longer read, or whose document was removed, is served as `unavailable: true` with no
+  names or text, and that call's tool output is withheld. The model's own answer is served as written, and a later
+  run in the same session still carries earlier tool results in its context.
+- `GET /api/knowledge/preview` searches exactly as the `knowledge_search` tool does for the caller, so an admin does
+  not get hits their runs would not. Studio's Knowledge page offers base selection, the preview and index status.
 - `POST /api/knowledge/:knowledgeBaseID/documents/from-artifact` copies a ready run artifact the caller can read into a
   base as a new document (body `{ artifactID, name? }`). It uses the same extraction, chunking, size and unique-name
   checks as an upload, and the source artifact stays in its workspace. In Chat, the save-to-knowledge action on a run
@@ -1040,6 +1050,8 @@ field is the agent's name at the time, for display.
 | `GET /api/knowledge`                                                 | Knowledge bases the caller may read.                                                                                                                                                                                                     |
 | `POST /api/knowledge`                                                | Create a knowledge base owned by the caller (`Knowledge.Input`). Answers `201`.                                                                                                                                                          |
 | `GET /api/knowledge/search`                                          | Hybrid or keyword search over readable bases. Query `q`, optional `knowledgeBaseID`, `limit` (max 20), `mode` (`hybrid` default or `keyword`).                                                                                           |
+| `GET /api/knowledge/preview`                                         | What a run of the caller would retrieve. Query `q`, optional comma-separated `knowledgeBaseIDs`, `limit`. Bases the run could not read come back `unavailable`. |
+| `GET /api/knowledge/:knowledgeBaseID/index`                          | Index status of a readable base: documents, revisions, passages and whether vectors exist. |
 | `POST /api/knowledge/:knowledgeBaseID/reindex`                       | Owner or admin: embed chunks missing vectors for the configured embedding model (`Knowledge.ReindexResult`).                                                                                                                             |
 | `GET /api/knowledge/:knowledgeBaseID`                                | One knowledge base, or `404` when it is not readable.                                                                                                                                                                                    |
 | `PUT /api/knowledge/:knowledgeBaseID`                                | Owner or admin: rename, describe or change visibility.                                                                                                                                                                                   |

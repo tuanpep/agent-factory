@@ -45,8 +45,18 @@ export interface Service extends Files.Artifacts {
   lookup(id: string, signal?: AbortSignal): Promise<{ runID: string; info: Artifact.Info } | undefined>
   /** Downloads a ready artifact by its globally unique ID, for signed public links. */
   downloadByID(id: string, signal?: AbortSignal): Promise<{ info: Artifact.Info; blob: Blob } | undefined>
-  /** Signs an expiring download token for one artifact; default lifetime is one hour. */
-  link(artifactID: string, expiresInSeconds?: number, now?: number): { token: string; expiresAt: string }
+  /**
+   * Signs an expiring download token for one artifact; default lifetime is one hour. `notAfter` keeps the link from
+   * outliving the file.
+   */
+  link(
+    artifactID: string,
+    expiresInSeconds?: number,
+    now?: number,
+    notAfter?: number,
+  ): { token: string; expiresAt: string }
+  /** When retention ends this file, in epoch milliseconds; undefined keeps it. Past it, nothing serves the file. */
+  expiresAt(info: Pick<Artifact.Info, "createdAt">): number | undefined
   /** Verifies a token produced by `link` for this artifact ID and checks that it has not expired. */
   verifyLink(artifactID: string, token: string, now?: number): boolean
   /** Metadata of a workspace file by ID: a run artifact, a session upload or a session artifact. */
@@ -104,8 +114,18 @@ export function create(options: {
       ? new TextEncoder().encode(options.linkSecret)
       : (options.linkSecret ?? crypto.getRandomValues(new Uint8Array(32)))
   const writeMs = options.writeMs ?? WRITE_MS
+  /** The sweep removes expired files later; reads refuse them as soon as they expire. */
+  const retention = () => {
+    const days = typeof options.retentionDays === "function" ? options.retentionDays() : options.retentionDays
+    return days !== undefined && days > 0 ? days * 24 * 60 * 60 * 1000 : undefined
+  }
+  const expiresAt = (info: Pick<Artifact.Info, "createdAt">) => {
+    const kept = retention()
+    return kept === undefined ? undefined : Date.parse(info.createdAt) + kept
+  }
+  const live = (info: Pick<Artifact.Info, "createdAt">) => (expiresAt(info) ?? Infinity) > Date.now()
   const list = (runID: string, signal?: AbortSignal) =>
-    readWithin(signal, (budget) => readStorage(budget, () => store.list(runID), "index"))
+    readWithin(signal, async (budget) => (await readStorage(budget, () => store.list(runID), "index")).filter(live))
 
   function sessionResolver() {
     if (options.sessionOf) return options.sessionOf
@@ -120,6 +140,10 @@ export function create(options: {
   }
 
   async function workspaceEntries(runID: string, sessionID: string | null): Promise<WorkspaceEntry[]> {
+    return (await storedEntries(runID, sessionID)).filter((entry) => live(entry.info))
+  }
+
+  async function storedEntries(runID: string, sessionID: string | null): Promise<WorkspaceEntry[]> {
     if (!sessionID) return (await store.list(runID)).map((info) => ({ info, key: key({ runID, id: info.id }) }))
     const [uploads, artifacts] = await Promise.all([
       store.listSessionFiles(sessionID),
@@ -153,6 +177,11 @@ export function create(options: {
   }
 
   async function findArtifact(runID: string, id: string, budget: AbortSignal): Promise<WorkspaceEntry | undefined> {
+    const found = await findStored(runID, id, budget)
+    return found && live(found.info) ? found : undefined
+  }
+
+  async function findStored(runID: string, id: string, budget: AbortSignal): Promise<WorkspaceEntry | undefined> {
     const own = await readStorage(budget, () => store.get(runID, id), "index")
     if (own) return { info: own, key: key({ runID, id }), reportRunID: runID }
     budget.throwIfAborted()
@@ -202,7 +231,7 @@ export function create(options: {
   async function load(runID: string, id: string, budget: AbortSignal) {
     const scope = { runID, id }
     const info = await readStorage(budget, () => store.get(runID, id), "index")
-    if (!info) return undefined
+    if (!info || !live(info)) return undefined
     budget.throwIfAborted()
     const blob = await readStorage(budget, () => files.get(key(scope)), "object").catch((cause: unknown) => {
       report?.({ event: "read_failed", ...scope, category: "object" })
@@ -218,7 +247,12 @@ export function create(options: {
   let sweeping: Promise<void> | undefined
   return {
     list,
-    search: (query) => readWithin(undefined, (budget) => readStorage(budget, () => store.search(query), "index")),
+    search: (query) =>
+      readWithin(undefined, async (budget) => {
+        const found = await readStorage(budget, () => store.search(query), "index")
+        const items = found.items.filter((hit) => live(hit.artifact))
+        return { items, total: found.total - (found.items.length - items.length) }
+      }),
     listWorkspace: (runID, signal) =>
       readWithin(signal, async (budget) => {
         const sessionID = await resolveSession(runID)
@@ -255,7 +289,7 @@ export function create(options: {
     lookup: (id, signal) =>
       readWithin(signal, async (budget) => {
         const found = await readStorage(budget, () => store.locate(id), "index")
-        return found ? { runID: found.runID, info: found.artifact } : undefined
+        return found && live(found.artifact) ? { runID: found.runID, info: found.artifact } : undefined
       }),
     downloadByID: (id, signal) =>
       readWithin(signal, async (budget) => {
@@ -263,9 +297,10 @@ export function create(options: {
         if (!found) return undefined
         return load(found.runID, id, budget)
       }),
-    link(artifactID, expiresInSeconds = 3600, now = Date.now()) {
+    expiresAt,
+    link(artifactID, expiresInSeconds = 3600, now = Date.now(), notAfter = Infinity) {
       const seconds = Math.min(Math.max(Math.floor(expiresInSeconds), 1), 30 * 24 * 60 * 60)
-      const expiresAt = now + seconds * 1000
+      const expiresAt = Math.min(now + seconds * 1000, notAfter)
       const payload = Buffer.from(JSON.stringify({ id: artifactID, exp: expiresAt })).toString("base64url")
       const signature = createHmac("sha256", linkKey).update(payload).digest("base64url")
       return { token: `${payload}.${signature}`, expiresAt: new Date(expiresAt).toISOString() }
@@ -294,10 +329,8 @@ export function create(options: {
       }),
     sessionInfo: (sessionID, id) =>
       readWithin(undefined, async (budget) => {
-        const upload = await readStorage(budget, () => store.getSessionFile(sessionID, id), "index")
-        if (upload) return upload
-        const artifacts = await readStorage(budget, () => store.listSessionArtifacts(sessionID), "index")
-        return artifacts.find(({ artifact }) => artifact.id === id)?.artifact
+        const entries = await readStorage(budget, () => workspaceEntries("", sessionID), "index")
+        return entries.find((entry) => entry.info.id === id)?.info
       }),
     attachment: (runID, id, signal) =>
       readWithin(signal, async (budget) => {
@@ -508,9 +541,9 @@ export function create(options: {
   }
 
   async function expire() {
-    const days = typeof options.retentionDays === "function" ? options.retentionDays() : options.retentionDays
-    if (days === undefined || !(days > 0)) return
-    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000
+    const kept = retention()
+    if (kept === undefined) return
+    const cutoff = Date.now() - kept
     const found = await until(AbortSignal.timeout(options.sweepMs ?? SWEEP_IO_MS), store.expired(cutoff)).catch(() => {
       report?.({ event: "cleanup_failed", category: "retention" })
       return undefined

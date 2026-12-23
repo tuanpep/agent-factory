@@ -1,6 +1,7 @@
 export * as Access from "./access"
 
 import type { Auth } from "@xone/contracts/auth"
+import type { Knowledge } from "@xone/contracts/knowledge"
 import type { Toolbox } from "@xone/contracts/toolbox"
 
 /** Thrown when the authenticated actor may not perform a toolbox operation. The server maps it to HTTP 403. */
@@ -81,6 +82,18 @@ export function canPropose(
   return canRead(maintainers, visibility, actor)
 }
 
+/** Owners and admins manage a knowledge base; org bases are readable by every signed-in user. */
+export function canReadKnowledge(base: Knowledge.Info, actor: Auth.Actor): boolean {
+  return canManage(base.ownerID, actor) || base.visibility === "org"
+}
+
+/**
+ * Whether a run may retrieve from a base. Narrower than reading it: an admin's runs see only org bases and their own.
+ */
+export function canRetrieveKnowledge(base: Knowledge.Info, userID: string | undefined): boolean {
+  return base.visibility === "org" || (userID !== undefined && base.ownerID === userID)
+}
+
 export function requireAdmin(actor: Auth.Actor): void {
   if (!isAdmin(actor)) throw new ForbiddenError("Admin role required")
 }
@@ -132,7 +145,8 @@ export function requireItemMaintainer(maintainers: readonly string[], actor: Aut
 }
 
 export function requireAgentMaintainer(maintainers: readonly string[], actor: Auth.Actor): void {
-  if (!canMaintain(maintainers, actor)) throw new ForbiddenError("Admin role required or agent maintainer role required to change this agent")
+  if (!canMaintain(maintainers, actor))
+    throw new ForbiddenError("Admin role required or agent maintainer role required to change this agent")
 }
 
 export function requireAgentRead(maintainers: readonly string[], actor: Auth.Actor): void {

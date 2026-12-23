@@ -22,6 +22,15 @@ export function knowledgeHandlers(app: Builder.Info) {
         if ("response" in query) return query.response
         return Http.json(await knowledge.search(query.data, Middleware.actorOf(c)))
       })
+      .get(Api.routes.knowledge.preview.path, async (c) => {
+        const query = Http.query(c.req.raw, Api.routes.knowledge.preview.query)
+        if ("response" in query) return query.response
+        return Http.json(await knowledge.preview(query.data, Middleware.actorOf(c)))
+      })
+      .get(Api.routes.knowledge.index.path, async (c) => {
+        const status = await knowledge.index(c.req.param("knowledgeBaseID"), Middleware.actorOf(c))
+        return status ? Http.json(status) : missingBase()
+      })
       .get(Api.routes.knowledge.get.path, async (c) => {
         const base = await knowledge.get(c.req.param("knowledgeBaseID"), Middleware.actorOf(c))
         return base ? Http.json(base) : missingBase()

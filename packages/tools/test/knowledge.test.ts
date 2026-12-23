@@ -85,6 +85,8 @@ describe("knowledge tools", () => {
         documentName: "travel-policy.txt",
         chunkIndex: 0,
         text: "Economy under six hours.",
+        passage: `${documentID}#0`,
+        source: `knowledge/${baseID}/${documentID}`,
       },
     ])
     expect(calls.at(-1)).toMatchObject({ baseIDs: [baseID], userID: "usr_alice" })
@@ -117,6 +119,8 @@ describe("knowledge tools", () => {
         documentName: "travel-policy.txt",
         chunkIndex: 0,
         text: "Economy under six hours.",
+        passage: `${documentID}#0`,
+        source: `knowledge/${baseID}/${documentID}`,
       },
     ])
     const next = await call(tools, "knowledge_read", { documentID, offset: 20, limit: 100 }, context)
