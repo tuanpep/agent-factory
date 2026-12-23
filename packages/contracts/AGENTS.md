@@ -17,6 +17,7 @@ parsing and framing.
 | Module           | Owns                                                                                                                                                                                            |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `event.ts`       | `Event.Info`, the union of everything a run reports. `Event.Input` is it without `runID`, `seq`, `time`. `applyWaiting` and `phase` fold the lifecycle.                                                                                        |
+| `provider-switch.ts`| Approved provider pairs, evidence, threshold, data destinations and an agent's opt-in.                                                                                                                            |
 | `run.ts`         | `Run.Info`, `Run.Status`, `Run.StopReason`, `Run.CreateInput`.                                                                                                                                                    |
 | `run-audit.ts`   | `RunAudit.Info`: a run explained for audit, without inputs or payloads. |
 | `evaluation.ts`  | `Evaluation.Policy`, `Info`, `Report`, `Consent`: sampled scoring of delivered runs.                                                                                                                              |

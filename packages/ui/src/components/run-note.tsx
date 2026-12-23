@@ -107,7 +107,7 @@ export function RunNote({ item }: { item: RunNoteValue }) {
         return t("unswitched", {
           model: item.model,
           reason: item.reason,
-          why: t.has(`kept.${item.kept}`) ? t(`kept.${item.kept}`) : item.kept,
+          message: t.has(`kept.${item.kept}`) ? t(`kept.${item.kept}`) : item.kept,
         });
       case "loop":
         return t(item.action === "nudged" ? "loopNudged" : "loopStopped", {

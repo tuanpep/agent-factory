@@ -29,7 +29,9 @@ export function alternatives(choice: Contract.Choice, approvals: Approvals): Con
   return choice.profiles.flatMap((id) => {
     const profile = approvals.profiles.find((entry) => entry.id === id)
     const destination = profile && destinationOf(profile.provider, choice, approvals)
-    return profile && destination ? [{ profile: id, provider: profile.provider, model: profile.model, destination }] : []
+    return profile && destination
+      ? [{ profile: id, provider: profile.provider, model: profile.model, destination }]
+      : []
   })
 }
 
@@ -78,7 +80,9 @@ export function settingErrors(platform: Contract.Platform, provider: Approvals["
     const info = provider(target.provider)
     if (!info) return [{ path: [...path, "provider"], message: `Unknown model provider '${target.provider}'` }]
     if (info.models.includes(target.model)) return []
-    return [{ path: [...path, "model"], message: `Model '${target.model}' is not available in provider '${info.name}'` }]
+    return [
+      { path: [...path, "model"], message: `Model '${target.model}' is not available in provider '${info.name}'` },
+    ]
   }
   return [
     ...platform.pairs.flatMap((pair, index) => [

@@ -91,7 +91,9 @@ async function node(sources: Sources, run: Run.Info, actor: Auth.Actor): Promise
     const effectID = effect?.id ?? item.write?.effectID
     // The write record is newer than the result event: a lost answer stays unknown until someone settles it.
     const unsettled =
-      (effect?.state === "unknown" || effect?.state === "dispatched") && !effect.reconciliation && item.output !== undefined
+      (effect?.state === "unknown" || effect?.state === "dispatched") &&
+      !effect.reconciliation &&
+      item.output !== undefined
     return [
       {
         step: item.step,
@@ -226,7 +228,10 @@ export function usage(
   if (run.status === "running") return { total, own, tokens: "pending", cost: "pending", ...extra }
   const silent = steps.some((step) => !step.usage) || (steps.length === 0 && own.total === 0)
   const complete =
-    !silent && unreported === 0 && run.status !== "interrupted" && children.every((child) => child.usage.tokens === "recorded")
+    !silent &&
+    unreported === 0 &&
+    run.status !== "interrupted" &&
+    children.every((child) => child.usage.tokens === "recorded")
   const tokens = complete ? "recorded" : total.total === 0 ? "missing" : "partial"
   if (tokens === "missing") return { total, own, tokens, cost: "missing", ...extra }
   if (total.cost === 0) return { total, own, tokens, cost: total.total === 0 ? "estimated" : "unpriced", ...extra }

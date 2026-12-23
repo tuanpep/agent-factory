@@ -138,7 +138,7 @@
       "resumed": "Resumed after a restart, from step {step}",
       "retried": "Model call failed ({reason}); retrying (attempt {attempt})",
       "switched": "Switched model from {from} to {to} ({reason})",
-      "unswitched": "{model} failed ({reason}) and no other provider took over: {why}",
+      "unswitched": "{model} failed ({reason}) and no other provider took over: {message}",
       "kept": {
         "not_switchable": "this kind of failure is never switched",
         "output_started": "the reply had already started",

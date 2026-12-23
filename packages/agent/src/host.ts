@@ -133,7 +133,13 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     if (options.model) return options.model
     const provider = settings.provider
     if (!provider) return unconfigured
-    const key = JSON.stringify([provider, settings.fallbacks, settings.maxTokens, settings.retry, settings.approvedSwitch])
+    const key = JSON.stringify([
+      provider,
+      settings.fallbacks,
+      settings.maxTokens,
+      settings.retry,
+      settings.approvedSwitch,
+    ])
     const cached = models.get(key)
     if (cached) return cached
     const primary = build(settings, provider)

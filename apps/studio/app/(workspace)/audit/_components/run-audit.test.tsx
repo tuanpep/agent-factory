@@ -103,6 +103,41 @@ describe("run audit view", () => {
   });
 });
 
+describe("run audit attempts", () => {
+  it("lists failed model calls and says which reported no usage", () => {
+    render(
+      <RunAuditView
+        node={RunAudit.Node.parse(
+          node({
+            usage: {
+              total: USAGE,
+              own: USAGE,
+              tokens: "partial",
+              cost: "partial",
+              unreportedAttempts: 1,
+            },
+            attempts: [
+              {
+                step: 1,
+                time: STAMP,
+                model: "model-main",
+                reason: "provider",
+                billing: "unknown",
+              },
+            ],
+          }),
+        )}
+      />,
+    );
+
+    expect(
+      screen.getByText(/1 failed model call reported no usage/),
+    ).toBeVisible();
+    expect(screen.getByText("model-main")).toBeVisible();
+    expect(screen.getByText("Unknown: no usage reported")).toBeVisible();
+  });
+});
+
 describe("run audit panel", () => {
   it("drops what it showed once an export is refused", async () => {
     let allowed = true;

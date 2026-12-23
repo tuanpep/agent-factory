@@ -138,7 +138,7 @@
       "resumed": "Tiếp tục sau khi khởi động lại, từ bước {step}",
       "retried": "Gọi mô hình thất bại ({reason}); đang thử lại (lần {attempt})",
       "switched": "Đã chuyển mô hình từ {from} sang {to} ({reason})",
-      "unswitched": "{model} gặp lỗi ({reason}) và không chuyển sang nhà cung cấp khác: {why}",
+      "unswitched": "{model} gặp lỗi ({reason}) và không chuyển sang nhà cung cấp khác: {message}",
       "kept": {
         "not_switchable": "lỗi loại này không bao giờ được chuyển",
         "output_started": "câu trả lời đã bắt đầu",

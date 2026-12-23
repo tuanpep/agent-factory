@@ -48,6 +48,9 @@ live registry, and wires the engine to it. Any save or settings update recompile
 - `routing.ts` applies an agent's routing choice: only prompt, recorded parts and models change. `builder.ts` compiles
   every choice when the agent compiles and pins it in the release. Rules read user attributes only from
   `Options.activeUser`, and a choice that is no longer approved or no longer selected is refused, never replaced.
+- `provider-switch.ts` owns the approved provider switch: what may be enabled (writes only, so a later revocation never
+  stops an agent from compiling), the pinned alternatives and the checks made again before each call of one. Current
+  settings can only take away what a release pinned.
 - `release-gate.ts` judges release comparisons; `Builder`'s `promoteAgent` is the only place a release policy is
   enforced, and any new path that moves an agent label goes through it or skips guarded labels (as publish does). Label
   movements are appended by the agent store's `promote` in the same write.
