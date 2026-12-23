@@ -16,6 +16,11 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 - One model call per step. Every tool call in a reply is answered, matched by ID, before the next step, even when the
   run is cancelled mid-batch. Order inside a tool call: parse, then permission, then execute. Parse and permission
   run in call order; approved `readOnly` tools may run in parallel; results are pushed in call order.
+- With a context window (`Behavior.context`), `context-select.ts` chooses each request from the whole conversation and
+  `context.selected` records it. Selection is a pure function of the messages and what the checkpoint keeps in
+  `context`, so a resumed run chooses alike. It trims the request only, never `state.messages`, and never sends a tool
+  call without its result. The record holds references and sizes, never content; a new source of content in a request
+  must be accounted there.
 - `repeatLimit` identical tool-call steps in a row get one nudge; twice that ends the run as `looped`.
 - An approval covers one call: its request ID is held in memory with the run, call, operation, target, arguments and
   attempt. An edit that changes the parsed arguments grants nothing; the edited call passes every check again and gets
@@ -100,6 +105,7 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 | `loop.ts`              | `Loop.execute`: the step loop. Returns a `Store.Outcome`. `tool.finished` carries audit pin/resources/approval, including parse failures and cancellations via registry lookup.                                                                 |
 | `engine.ts`            | `Engine.create`: `start` (returns at once), `run` (start and wait), `subscribe(runID, after, fn)`, `subscribeAll`, `cancel`, `isActive`, `recover`.                                                                                             |
 | `compaction.ts`        | Summarizes older steps once the estimated prompt passes `triggerTokens` (measured usage plus chars/4). One rolling summary.                                                                                                                     |
+| `context-select.ts`    | `ContextSelect.select`: what of a conversation fits one request, with a reason and size per candidate. |
 | `prompts.ts`           | Default system prompt, the title prompt and the compaction prompt.                                                                                                                                                                              |
 | `screen.ts`            | `Screen`: what of model and tool content may be recorded or shown, over the run's guards and known secrets. |
 | `redact.ts`            | `Redact.text/value/body/ephemeral`: the shared known-secret redactor for text, nested values, JSON bodies and live streamed deltas with split-secret hold-back.                                                                                 |

@@ -1692,8 +1692,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
           ? await MemoryStore.recall(memoryStore, personalNamespace, { task, budgetChars: remaining, mode })
           : []
       return [
-        ...shared.map((entry) => ({ text: Memory.promptText(entry), shared: true as const, pinned: entry.pinned })),
-        ...personal.map((entry) => ({ text: Memory.promptText(entry), pinned: entry.pinned })),
+        ...shared.map((entry) => ({
+          id: entry.id,
+          text: Memory.promptText(entry),
+          shared: true as const,
+          pinned: entry.pinned,
+        })),
+        ...personal.map((entry) => ({ id: entry.id, text: Memory.promptText(entry), pinned: entry.pinned })),
       ]
     },
     settings: (agent?: Host.Choice): Host.Settings => {

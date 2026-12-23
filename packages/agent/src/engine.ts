@@ -12,6 +12,7 @@ import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
 import { Connection } from "./connection"
+import type { ContextSelect } from "./context-select"
 import type { Guard } from "./guard"
 import { Input } from "./input"
 import { Loop } from "./loop"
@@ -39,6 +40,8 @@ export interface Behavior {
   /** What an unattended run does when a tool asks for approval or a question. Defaults to `reject`. */
   unattendedOnAsk?: SettingsContract.Info["unattended"]["onAsk"]
   compaction?: { triggerTokens: number; keepRecent: number }
+  /** The model's context window, when known. See `Loop.Options.context`. */
+  context?: ContextSelect.Window
   toolOutputMaxChars?: number
   repeatLimit?: number
   quotas?: SettingsContract.Info["quotas"]
@@ -49,6 +52,8 @@ export interface Behavior {
 
 /** One remembered text; shared entries are agent-wide and injected before personal ones with a label. */
 export interface MemoryEntry {
+  /** Names the entry in the record of what a request held. */
+  id?: string
   text: string
   shared?: boolean
   /** Pinned entries are always injected, ignoring the character budget. */
@@ -80,6 +85,7 @@ export interface Options {
   permissionTimeoutMs?: number
   unattendedOnAsk?: SettingsContract.Info["unattended"]["onAsk"]
   compaction?: { triggerTokens: number; keepRecent: number }
+  context?: ContextSelect.Window
   toolOutputMaxChars?: number
   repeatLimit?: number
   quotas?: SettingsContract.Info["quotas"]
@@ -713,7 +719,7 @@ export function create(options: Options) {
         : selected
     const own = snapshot(options, agent)
     // A child keeps its parent's run behavior, but always resolves the model its own provider selection names.
-    const settings = inheritedSettings ? { ...inheritedSettings, model: own.model } : own
+    const settings = inheritedSettings ? { ...inheritedSettings, model: own.model, context: own.context } : own
     const tools = toolsFor(agent)
     if (!mode?.handoff && previous?.status === "running") {
       const running = active.get(previous.id)
@@ -759,7 +765,17 @@ export function create(options: Options) {
       : await options.store.create(run)
     // Another request continued the session since it was read.
     if (!info) throw stillRunning()
-    if (session && fallback && settings.titles)
+    // A task that cannot fit the window stops before any model call, the title's included.
+    const roomy =
+      !settings.context ||
+      Loop.fits({
+        context: settings.context,
+        task,
+        tools,
+        systemPrompt: agent.prompt.trim() ? agent.prompt : Prompts.DEFAULT_SYSTEM,
+        ...(agent.output === undefined ? {} : { output: agent.output }),
+      })
+    if (session && fallback && settings.titles && roomy)
       void nameSession(session.id, fallback, info, agent, settings.model).catch((cause: unknown) =>
         console.error(cause),
       )
@@ -996,7 +1012,7 @@ export function create(options: Options) {
     const systemPrompt = async () => {
       const prompt = agent.prompt.trim() ? agent.prompt : Prompts.DEFAULT_SYSTEM
       const sharedAccess = agent.memory?.shared?.access ?? "none"
-      if (!options.memory || (agent.memory?.scope === "none" && sharedAccess === "none")) return prompt
+      if (!options.memory || (agent.memory?.scope === "none" && sharedAccess === "none")) return { prompt }
       const recall = agent.memory?.recall
       const budgetChars = recall?.budgetChars ?? Memory.DEFAULT_BUDGET_CHARS
       const mode = recall?.mode ?? Memory.DEFAULT_RECALL.mode
@@ -1014,19 +1030,30 @@ export function create(options: Options) {
         })
       const entries = loaded.map((entry) => (typeof entry === "string" ? { text: entry } : entry))
       const ordered = [...entries.filter((entry) => entry.shared), ...entries.filter((entry) => !entry.shared)]
-      const section = Prompts.memory(
+      const lines = Prompts.memoryLines(
         ordered.map((entry) => ({
           text: entry.shared ? `[shared] ${entry.text}` : entry.text,
+          ...(entry.id ? { id: entry.id } : {}),
           ...(entry.pinned ? { pinned: true } : {}),
         })),
         budgetChars,
       )
-      return section ? `${prompt}\n\n${section}` : prompt
+      if (!lines.length) return { prompt }
+      return {
+        prompt: `${prompt}\n\n${Prompts.memorySection(lines.map((entry) => entry.line))}`,
+        preferences: lines.map(({ line, entry }) => {
+          const { id, pinned } = entry as { id?: string; pinned?: boolean }
+          return { line, ...(id ? { id } : {}), ...(pinned ? { pinned } : {}) }
+        }),
+      }
     }
     const done = Promise.resolve(after)
       .then(systemPrompt)
-      .then((prompt) =>
+      .then(({ prompt, preferences }) =>
         Loop.execute({
+          ...(settings.context ? { context: settings.context } : {}),
+          ...(preferences ? { preferences } : {}),
+          ...(agent.promptSections ? { promptSections: agent.promptSections } : {}),
           runID: info.id,
           task: info.task,
           agent: agent.name,
@@ -1829,6 +1856,7 @@ function snapshot(options: Options, agent?: Agent.Info): Behavior {
     permissionTimeoutMs: options.permissionTimeoutMs,
     unattendedOnAsk: options.unattendedOnAsk,
     compaction: options.compaction,
+    context: options.context,
     toolOutputMaxChars: options.toolOutputMaxChars,
     repeatLimit: options.repeatLimit,
     quotas: options.quotas,

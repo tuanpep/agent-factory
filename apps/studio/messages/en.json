@@ -3413,6 +3413,28 @@
       "failed": "Could not delete the connection"
     }
   },
+  "RunContext": {
+    "title": "Model context",
+    "step": "Step {step}: {omitted, plural, =0 {nothing left out} other {# left out}} ({window} token window)",
+    "overflow": "Not sent: the required content does not fit the {window} token window",
+    "category": "Category",
+    "sent": "Tokens sent",
+    "leftOut": "Tokens left out",
+    "omitted": "Left out, no room: {source} ({category}, about {tokens} tokens)",
+    "unavailable": "A source you cannot open",
+    "categories": {
+      "instructions": "Instructions",
+      "tools": "Tool definitions",
+      "task": "Task",
+      "response": "Kept for the reply",
+      "history": "Earlier turns",
+      "preferences": "Saved preferences",
+      "knowledge": "Knowledge",
+      "skills": "Skills",
+      "attachments": "Attachments",
+      "tool_results": "Tool results"
+    }
+  },
   "RunDetail": {
     "answer": "Answer",
     "reconnecting": "Reconnecting… The run may still be active.",

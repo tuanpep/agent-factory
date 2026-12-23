@@ -23,6 +23,7 @@ const DETAILED = [
   "cancelled",
   "process_ended",
   "refusal",
+  "context",
 ] as const;
 
 export type RunWaitingValue =

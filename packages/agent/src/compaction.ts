@@ -3,7 +3,7 @@ export * as Compaction from "./compaction"
 import type { Model } from "./model"
 import { Prompts } from "./prompts"
 
-const SUMMARY_PREFIX = "[Summary of earlier steps]"
+export const SUMMARY_PREFIX = "[Summary of earlier steps]"
 const MIN_SUMMARY_CHARS = 40
 
 type Measured = { tokens: number; messageCount: number }
@@ -15,39 +15,57 @@ type Measured = { tokens: number; messageCount: number }
  * message from its tool results: the API rejects a tool message whose call is missing. An earlier summary is
  * summarized again and replaced, so summaries do not stack. A degenerate summary skips the summary and keeps the
  * history, with any cleared tool results still applied.
+ *
+ * `keep` is the index of a message that must survive word for word, such as the current task when earlier turns come
+ * before it; `kept` says where it ended up. A summary call that would itself pass `maxRequestTokens` is not made.
  */
 export async function compact(
   messages: Model.Message[],
   model: Model.Info,
-  options: { triggerTokens: number; keepRecent: number; measured?: Measured; signal?: AbortSignal },
-): Promise<{ removed: number; messages: Model.Message[] } | undefined> {
+  options: {
+    triggerTokens: number
+    keepRecent: number
+    measured?: Measured
+    signal?: AbortSignal
+    keep?: number
+    maxRequestTokens?: number
+  },
+): Promise<{ removed: number; messages: Model.Message[]; kept?: number } | undefined> {
   if (estimate(messages, options.measured) <= options.triggerTokens) return undefined
   const cut = boundary(messages, Math.max(2, messages.length - options.keepRecent))
-  const old = messages.slice(2, cut)
+  const inside = options.keep !== undefined && options.keep >= 2 && options.keep < cut
+  const old = messages.slice(2, cut).filter((_, index) => index + 2 !== options.keep)
   const cleared = clearToolResults(messages, cut)
   const changed = cleared !== messages
   const adjusted = clearedMeasured(messages, cleared, options.measured)
-  if (estimate(cleared, adjusted) <= options.triggerTokens) return { removed: 0, messages: cleared }
-  if (old.length < 2) return changed ? { removed: 0, messages: cleared } : undefined
+  const unsummarized = changed ? { removed: 0, messages: cleared, ...keptAt(options.keep) } : undefined
+  if (estimate(cleared, adjusted) <= options.triggerTokens)
+    return { removed: 0, messages: cleared, ...keptAt(options.keep) }
+  if (old.length < 2) return unsummarized
 
-  const summary = await model.generate({
-    messages: [
-      { role: "system", content: Prompts.COMPACTION },
-      { role: "user", content: JSON.stringify(cleared.slice(2, cut)) },
-    ],
-    signal: options.signal,
-  })
+  const request: Model.Message[] = [
+    { role: "system", content: Prompts.COMPACTION },
+    { role: "user", content: JSON.stringify(cleared.slice(2, cut).filter((_, index) => index + 2 !== options.keep)) },
+  ]
+  if (options.maxRequestTokens !== undefined && estimate(request) > options.maxRequestTokens) return unsummarized
+  const summary = await model.generate({ messages: request, signal: options.signal })
   const text = summary.message.content?.trim() ?? ""
-  if (text.length < MIN_SUMMARY_CHARS) return changed ? { removed: 0, messages: cleared } : undefined
+  if (text.length < MIN_SUMMARY_CHARS) return unsummarized
 
   return {
     removed: old.length,
     messages: [
       ...cleared.slice(0, 2),
       { role: "user", content: `${SUMMARY_PREFIX}\n${text}` } satisfies Model.Message,
+      ...(inside ? [cleared[options.keep!]!] : []),
       ...cleared.slice(cut),
     ],
+    ...keptAt(options.keep === undefined || options.keep < 2 ? options.keep : inside ? 3 : options.keep - cut + 3),
   }
+}
+
+function keptAt(kept: number | undefined) {
+  return kept === undefined ? {} : { kept }
 }
 
 /** Prompt size in tokens: the last measured size plus chars/4 of what came after it, or chars/4 of everything. */

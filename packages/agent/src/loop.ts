@@ -2,6 +2,7 @@ export * as Loop from "./loop"
 
 import { z } from "zod"
 
+import type { ContextBudget } from "@xone/contracts/context-budget"
 import type { Event } from "@xone/contracts/event"
 import type { Knowledge } from "@xone/contracts/knowledge"
 import type { Permission as PermissionContract } from "@xone/contracts/permission"
@@ -13,6 +14,7 @@ import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
 import { Compaction } from "./compaction"
+import { ContextSelect } from "./context-select"
 import type { Connection } from "./connection"
 import { Guard } from "./guard"
 import { Guardrail } from "./guardrail"
@@ -85,6 +87,15 @@ export interface Options {
   maxSteps: number
   /** Compact the history once the last request used more than `triggerTokens` input tokens. Off when unset. */
   compaction?: { triggerTokens: number; keepRecent: number }
+  /**
+   * The model's context window. When set, each request is chosen to fit it (see `ContextSelect`), the choice is
+   * recorded, and the run stops before a call whose mandatory content cannot fit. Unset sends everything.
+   */
+  context?: ContextSelect.Window
+  /** The recalled memories whose section `systemPrompt` holds, so they can be left out one by one. */
+  preferences?: ContextSelect.Preference[]
+  /** Parts of `systemPrompt` accounted apart from the other instructions. */
+  promptSections?: Agent.Info["promptSections"]
   /** Longest tool output the model sees, head and tail kept. Off when unset. */
   toolOutputMaxChars?: number
   /** Nudge the model after this many identical steps in a row, stop the run at twice that. Off when unset. */
@@ -198,6 +209,14 @@ export interface Checkpoint {
   citations?: Knowledge.Citation[]
   /** The model was already told it must call `submit_result` before finishing. */
   submissionNudged?: boolean
+  /** What budgeted requests are chosen from, kept so a resumed run chooses the same way. */
+  context?: {
+    /** Index of the current task in `messages`. */
+    task: number
+    preferences?: ContextSelect.Preference[]
+    /** Knowledge passages each call's result holds, by call ID. */
+    passages?: Record<string, ContextBudget.Passage[]>
+  }
   /** The model was already told a required declared output file is missing. */
   outputFilesNudged?: boolean
   /** Successful templated writes, so declared outputs still match the originally requested names. */
@@ -413,6 +432,11 @@ export async function execute(options: Options): Promise<Store.Outcome> {
           (options.attachmentIDs?.length ?? 0) > 0 ||
           (options.history ?? []).some(Prompts.hasUntrustedData),
       }
+  if (options.context && !state.context)
+    state.context = {
+      task: resumed ? taskIndex(state.messages, task) : state.messages.length - 1,
+      ...(!resumed && options.preferences?.length ? { preferences: options.preferences } : {}),
+    }
   const memory: Memory = { repeats: 0 }
   const end = (
     status: Run.Status,
@@ -430,6 +454,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       outputFilesNudged,
       outputFiles,
       hidden: _hidden,
+      context: _context,
       ...record
     } = state
     void result
@@ -477,7 +502,9 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     if (queued.blocked !== undefined) return stop("blocked", queued.blocked)
     state.steps++
     const outcome = await step(options, state, memory)
-    if (outcome.kind !== "failed") await options.checkpoint?.(snapshot(state))
+    // Nothing was asked of the model, so no step was taken.
+    if (outcome.kind === "overflow") state.steps--
+    if (outcome.kind !== "failed" && outcome.kind !== "overflow") await options.checkpoint?.(snapshot(state))
     if (options.signal?.aborted) return cancel()
     if (outcome.kind === "done") {
       // A message that arrived while the model was finishing still gets a next step.
@@ -491,7 +518,11 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     if (outcome.kind === "handoff") return handoff(outcome)
     if (outcome.kind === "refused") return end("failed", "refusal", outcome.answer)
     // The nudge for a missing file is best effort: a decision already accepted is not lost when that step fails.
-    if ((outcome.kind === "failed" || outcome.kind === "budget") && state.outputFilesNudged && state.result) {
+    if (
+      (outcome.kind === "failed" || outcome.kind === "budget" || outcome.kind === "overflow") &&
+      state.outputFilesNudged &&
+      state.result
+    ) {
       const finished = await checkCompletion(options, state, undefined)
       if (finished.kind === "done") return stop("completed", lastText(state.messages), finished)
     }
@@ -503,6 +534,10 @@ export async function execute(options: Options): Promise<Store.Outcome> {
         "looped",
         `Stopped after the model repeated the same tool calls ${memory.repeats} times in a row. Try rephrasing the task or give more detail.`,
       )
+    }
+    if (outcome.kind === "overflow") {
+      await options.publish({ type: "run.failed", message: outcome.message })
+      return end("failed", "context", outcome.message)
     }
     // The store may be what failed. The outcome still reaches the caller, which records it once the store is back.
     await Promise.resolve(options.publish({ type: "run.failed", message: outcome.message })).catch(() => undefined)
@@ -1030,6 +1065,8 @@ type Exceeded = { kind: "budget"; limit: "tokens" | "cost" | "quota"; message: s
 /** What the loop remembers between steps that is not part of the recorded outcome. */
 type Memory = {
   measured?: { tokens: number; messageCount: number }
+  /** Estimated size of each attached file's content, read once. */
+  attachments?: Map<string, number>
   signature?: string
   repeats: number
 }
@@ -1042,11 +1079,16 @@ type StepOutcome =
   | { kind: "looped" }
   | { kind: "refused"; answer: string }
   | { kind: "failed"; message: string }
+  | { kind: "overflow"; message: string }
+
+/** The mandatory content of a request does not fit the context window. Thrown before the provider call. */
+class Overflow extends Error {}
 
 async function step(options: Options, state: State, memory: Memory): Promise<StepOutcome> {
   // A provider may quote the request back in its error.
   return advance(options, state, memory).catch(async (cause: unknown): Promise<StepOutcome> => {
     if (cause instanceof Superseded) throw cause
+    if (cause instanceof Overflow) return { kind: "overflow", message: cause.message }
     return { kind: "failed", message: await scrub(options, cause instanceof Error ? cause.message : String(cause)) }
   })
 }
@@ -1189,9 +1231,56 @@ async function generate(
   blocked?: string
   refused?: string
 }> {
+  const visual = state.visual?.kind === "single" && state.visual.fallback ? state.visual : undefined
+  const notice = visual
+    ? `The last usable visual result is from ${visual.tool}. If that result alone fully answers the user's request, reply with exactly ${Presentation.USE} and nothing else. If you need to ask a question, give a caveat, or include anything the card does not cover, reply in plain text without that marker.`
+    : undefined
+  const definitions = definitionsOf(options)
+  const budget = options.context
+  const tools = budget ? Math.ceil(JSON.stringify(definitions).length / 4) : 0
+  const choose = async () =>
+    ContextSelect.select({
+      window: budget!,
+      messages: state.messages,
+      task: state.context!.task,
+      tools: definitions,
+      ...(notice === undefined ? {} : { notice }),
+      ...(state.context!.preferences ? { preferences: state.context!.preferences } : {}),
+      ...(options.promptSections ? { sections: options.promptSections } : {}),
+      attachments: await attachmentSizes(options, state, memory),
+      ...(state.context!.passages ? { passages: state.context!.passages } : {}),
+    })
+  const report = (selection: ContextSelect.Output) =>
+    options.publish({
+      type: "context.selected",
+      step: state.steps,
+      windowTokens: budget!.windowTokens,
+      entries: selection.entries,
+      ...(selection.overflow ? { overflow: true as const } : {}),
+    })
+  const refuse = async (selection: ContextSelect.Output): Promise<never> => {
+    await report(selection)
+    throw new Overflow(
+      `Stopped: the instructions, the task and the room for a reply need about ${selection.required} tokens, but the model's context holds ${budget!.windowTokens}. Shorten the task or choose a model with a larger context.`,
+    )
+  }
+  // Checked before compaction, which calls the model too.
+  if (budget) {
+    const selection = await choose()
+    if (selection.overflow) await refuse(selection)
+  }
   if (options.compaction) {
+    const room = budget ? budget.windowTokens - budget.responseTokens : undefined
     const compacted = await Compaction.compact(state.messages, options.model, {
       ...options.compaction,
+      // A window smaller than the trigger compacts sooner. A measured size already counts the tool definitions.
+      ...(room === undefined
+        ? {}
+        : {
+            triggerTokens: Math.min(options.compaction.triggerTokens, room - (memory.measured ? 0 : tools)),
+            keep: state.context!.task,
+            maxRequestTokens: room,
+          }),
       measured: memory.measured,
       signal: options.signal,
     })
@@ -1205,26 +1294,21 @@ async function generate(
         ),
       )
       memory.measured = undefined
+      if (compacted.kept !== undefined) state.context!.task = compacted.kept
       await options.publish({ type: "context.compacted", removedMessages: compacted.removed })
     }
   }
 
+  const selection = budget ? await choose() : undefined
+  if (selection?.overflow) await refuse(selection)
+  if (selection) await report(selection)
+  // A measured size only describes what compaction counts when the whole conversation was sent.
+  const complete = !selection || selection.entries.every((entry) => entry.included)
   const sent = state.messages.length
-  const visual = state.visual?.kind === "single" && state.visual.fallback ? state.visual : undefined
-  const definitions = options.tools.definitions()
-  if (!options.tools.lookup(ASK_USER)) definitions.push(askUserDefinition)
-  if (options.output?.schema && !options.tools.lookup(Output.SUBMIT_RESULT))
-    definitions.push(Output.definition(options.output.schema))
   const request: Model.Request = {
-    messages: visual
-      ? [
-          {
-            role: "system",
-            content: `The last usable visual result is from ${visual.tool}. If that result alone fully answers the user's request, reply with exactly ${Presentation.USE} and nothing else. If you need to ask a question, give a caveat, or include anything the card does not cover, reply in plain text without that marker.`,
-          },
-          ...state.messages,
-        ]
-      : state.messages,
+    messages:
+      selection?.messages ??
+      (notice === undefined ? state.messages : [{ role: "system", content: notice }, ...state.messages]),
     tools: definitions,
     signal: options.signal,
     ...(options.attachments
@@ -1341,7 +1425,7 @@ async function generate(
   const usage = response.usage ? TokenUsage.of(response.usage) : null
   if (usage) {
     state.usage = TokenUsage.add(state.usage, usage)
-    memory.measured = { tokens: usage.input, messageCount: sent }
+    memory.measured = complete ? { tokens: usage.input, messageCount: sent } : undefined
   }
   const { message } = response
   const calls = Model.toolCalls(message)
@@ -1441,6 +1525,57 @@ async function generate(
   )
   return { response, pending, presentation: action === "allow" ? selected?.presentation : undefined }
 }
+
+/** What the model may call: the run's tools, `ask_user` and, with an output schema, `submit_result`. */
+function definitionsOf(options: Pick<Options, "tools" | "output">): Model.ToolDefinition[] {
+  const definitions = options.tools.definitions()
+  if (!options.tools.lookup(ASK_USER)) definitions.push(askUserDefinition)
+  if (options.output?.schema && !options.tools.lookup(Output.SUBMIT_RESULT))
+    definitions.push(Output.definition(options.output.schema))
+  return definitions
+}
+
+/** Whether a run's mandatory content fits its window, known before anything is asked of a model. */
+export function fits(
+  options: Pick<Options, "tools" | "output" | "task" | "systemPrompt"> & { context: ContextSelect.Window },
+): boolean {
+  return !ContextSelect.select({
+    window: options.context,
+    messages: [
+      { role: "system", content: systemPrompt(options.systemPrompt ?? Prompts.DEFAULT_SYSTEM) },
+      { role: "user", content: options.task },
+    ],
+    task: 1,
+    tools: definitionsOf(options),
+  }).overflow
+}
+
+/** Where the current task is in a checkpoint stored before its index was recorded. */
+function taskIndex(messages: Model.Message[], task: string) {
+  const found = messages.findLastIndex((message) => message.role === "user" && message.content === task)
+  return found === -1 ? Math.min(1, messages.length - 1) : found
+}
+
+/** Estimated tokens of each attached file's content: its text, a flat figure for an image, else its bytes. */
+async function attachmentSizes(options: Options, state: State, memory: Memory) {
+  const sizes = (memory.attachments ??= new Map<string, number>())
+  for (const message of state.messages) {
+    if (message.role !== "user" || typeof message.content === "string") continue
+    for (const part of message.content) {
+      if (part.type === "text" || sizes.has(part.artifactID)) continue
+      const file = await options.attachments?.read(options.runID, part.artifactID)
+      if (!file) continue
+      sizes.set(
+        part.artifactID,
+        part.type === "image" ? IMAGE_TOKENS : Math.ceil((file.text?.length ?? file.bytes.length) / 4),
+      )
+    }
+  }
+  return sizes
+}
+
+/** A rough size of one image to a vision model; providers count by resolution, which is not known here. */
+const IMAGE_TOKENS = 1600
 
 /** Decides what of a call may be recorded, before the reply that holds it is stored. */
 async function screenCall(options: Options, call: Model.ToolCall): Promise<Pending> {
@@ -2275,6 +2410,17 @@ async function finish(options: Options, state: State, running: Running): Promise
   // A passage of a redacted result may hold what was redacted.
   const citations = redacted ? undefined : settled.citations
   if (citations?.length) state.citations = mergeCitations(state.citations, citations)
+  if (citations?.length && state.context)
+    (state.context.passages ??= {})[running.call.id] = [
+      // Some providers reuse call IDs, so every passage seen under one is kept: more is checked, never less.
+      ...(state.context.passages[running.call.id] ?? []),
+      ...citations.map(({ knowledgeBaseID, documentID, chunkIndex, revision }) => ({
+        knowledgeBaseID,
+        documentID,
+        chunkIndex,
+        ...(revision === undefined ? {} : { revision }),
+      })),
+    ]
   const trust = trustOf(options, running.call.name)
   // A refused call never took in tool output, so it neither taints the run nor needs spotlighting.
   const tookIn = running.effect !== undefined && trust === "untrusted"

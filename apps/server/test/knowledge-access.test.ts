@@ -49,6 +49,7 @@ async function setup() {
     identity,
     runs: Store.memory(),
     knowledgeStore: KnowledgeStore.memory(),
+    secretKeyring: { active: "k1", keys: { k1: Buffer.alloc(32, 7).toString("base64") } },
     model: ScriptedModel.create(script).model,
   })
   await application.builder.settings.update({ ...application.builder.settings.get(), permission: { "*": "allow" } })
@@ -309,4 +310,46 @@ test("an expired artifact has no download, no link and no listing, and a link ne
   await expect(ctx.alice.client.artifact.link(report.id, {})).rejects.toMatchObject({ status: 404 })
   expect(await ctx.alice.client.run.artifacts(run.id)).toEqual([])
   expect((await ctx.alice.client.artifact.list()).items).toEqual([])
+})
+
+test("the context record names a knowledge source only to someone who may still read it", async () => {
+  const ctx = await setup()
+  const made = await corpus(ctx)
+  // A recorded context window is what turns budgeting and its record on.
+  const provider = await ctx.admin.client.provider.create({
+    name: "Windowed",
+    models: ["model-one"],
+    apiKey: "test-key",
+    pricing: { "model-one": { inputPerMTok: 0, outputPerMTok: 0, contextTokens: 50_000 } },
+  })
+  const toolbox = (await ctx.admin.client.toolbox.list()).find((item) => item.name === "knowledge")!
+  const agent = await ctx.admin.client.agent.create(
+    AgentSpec.Input.parse({
+      name: "windowed",
+      provider: provider.id,
+      tools: [{ toolbox: toolbox.id, version: toolbox.publishedVersion! }],
+      knowledgeBases: [made.policy.id],
+    }),
+  )
+  await ctx.admin.client.agent.publish(agent.id)
+  const { run, events } = await search(ctx, agent.id, "economy class flights", 1)
+
+  const passages = (streamed: Event.Streamed[]) =>
+    streamed
+      .flatMap((event) => (event.type === "context.selected" ? event.entries : []))
+      .filter((entry) => entry.category === "knowledge" && entry.source !== "knowledge_list")
+  const [shown] = passages(events)
+  expect(shown).toMatchObject({
+    included: true,
+    source: expect.stringContaining("tool:knowledge_search:"),
+    knowledge: [{ knowledgeBaseID: made.policy.id, documentID: made.flights.id, chunkIndex: 0 }],
+  })
+
+  await ctx.alice.client.knowledge.update(made.policy.id, { name: "policy", visibility: "private" })
+  const revoked = await stream(ctx.bob.client, run.id)
+  expect(passages(revoked)).toMatchObject([{ source: "unavailable", unavailable: true, tokens: shown!.tokens }])
+  expect(JSON.stringify(revoked.filter((event) => event.type === "context.selected"))).not.toContain(made.flights.id)
+
+  await ctx.alice.client.knowledge.update(made.policy.id, { name: "policy", visibility: "org" })
+  expect(passages(await stream(ctx.bob.client, run.id))).toEqual(passages(events))
 })

@@ -81,7 +81,8 @@
       "guard": "Bị quy tắc bảo vệ chặn",
       "cancelled": "Đã dừng: đã hủy",
       "process_ended": "Bị gián đoạn: tiến trình đã kết thúc",
-      "refusal": "Mô hình từ chối trả lời"
+      "refusal": "Mô hình từ chối trả lời",
+      "context": "Đã dừng: nội dung bắt buộc không vừa ngữ cảnh của mô hình"
     },
     "waiting": {
       "approval": "Đang chờ phê duyệt",

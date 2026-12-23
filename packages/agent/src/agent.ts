@@ -27,6 +27,8 @@ export interface Info {
   /** What the agent is for: shown to people and to agents choosing whom to delegate to. */
   description: string
   prompt: string
+  /** Parts of `prompt` that the context inspector accounts apart from the other instructions. */
+  promptSections?: { category: "skills" | "knowledge"; text: string }[]
   /** The tools this agent may call. */
   tools: Tool.Info[]
   /** Hidden tools activated through `tool_search` on demand. */
