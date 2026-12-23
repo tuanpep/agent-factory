@@ -64,6 +64,7 @@ export function create(options: Options): Gate {
     timeoutMs: number,
     userID: string | undefined,
     signal?: AbortSignal,
+    current?: Current,
     onAsk?: OnAsk,
   ): Promise<Decision> {
     const key = `${input.runID}\u0000${input.toolboxID}\u0000${input.authSchemeID}`
@@ -102,6 +103,9 @@ export function create(options: Options): Gate {
         finished.reject(cause)
         return
       }
+      // Saved between the caller's look and the ask: that save found nothing to answer, so look once more.
+      const found = pending.has(request.id) ? await current?.().catch(() => undefined) : undefined
+      if (found) settle("connected", found)
       // An unattended run cannot wait for a person to connect an account.
       if (onAsk === "reject" && pending.has(request.id)) settle("rejected")
       const resolved = await answered.promise
@@ -118,12 +122,12 @@ export function create(options: Options): Gate {
   }
 
   const gate: Gate = {
-    ask: (input, signal) => ask(input, options.timeoutMs, undefined, signal),
+    ask: (input, signal, current) => ask(input, options.timeoutMs, undefined, signal, current),
 
     /** The same gate (shared pending asks) with this run's timeout, user and unattended ask policy. */
     scoped: (timeoutMs = options.timeoutMs, userID, onAsk) => ({
       ...gate,
-      ask: (input, signal) => ask(input, timeoutMs, userID, signal, onAsk),
+      ask: (input, signal, current) => ask(input, timeoutMs, userID, signal, current, onAsk),
     }),
 
     /** Returns false when no request with that ID is waiting. */
@@ -163,9 +167,15 @@ export function create(options: Options): Gate {
   return gate
 }
 
+/** The connection that already satisfies the ask, when there is one. */
+export type Current = () => Promise<string | undefined>
+
 export interface Gate {
-  /** `signal` is the run's (or call's): once aborted, the wait settles as cancelled. */
-  ask(input: AskInput, signal?: AbortSignal): Promise<Decision>
+  /**
+   * `signal` is the run's (or call's): once aborted, the wait settles as cancelled. `current` is read once the ask is
+   * pending, so a connection saved just before it is not waited for.
+   */
+  ask(input: AskInput, signal?: AbortSignal, current?: Current): Promise<Decision>
   /**
    * A gate that shares this one's pending asks but uses `timeoutMs`, `userID` and an unattended ask policy. Pending
    * entries remember the user, so `connected` never satisfies another user's ask.

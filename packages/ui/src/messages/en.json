@@ -167,9 +167,9 @@
       "credential": "Credential",
       "save": "Save connection",
       "cancel": "Cancel",
-      "saved": "Connection saved. If the run keeps waiting, stop it and send the message again.",
+      "saved": "Connection saved.",
       "openSignIn": "Open sign-in in a new tab",
-      "afterSignIn": "After signing in, come back here. If the run keeps waiting, stop it and send the message again.",
+      "afterSignIn": "After signing in, come back here.",
       "minLength": "Enter a credential of at least 8 characters."
     },
     "callState": {

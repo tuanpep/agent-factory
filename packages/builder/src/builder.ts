@@ -800,7 +800,7 @@ export interface Info extends Host.Info {
     remove(id: string, actor: Auth.Actor): Promise<boolean>
     oauthStart(input: Connection.OAuthStartInput, actor: Auth.Actor): Promise<OAuthStartResult>
     /** Consumes one pending attempt atomically; never trusts a user or connection ID from the query. */
-    oauthCallback(query: Connection.OAuthCallbackQuery): Promise<{ ok: boolean }>
+    oauthCallback(query: Connection.OAuthCallbackQuery): Promise<{ ok: boolean; connection?: Connection.Metadata }>
   }
   /** Versioned toolboxes: drafts edited here, published versions immutable, agents pin published versions. */
   toolboxes: {
@@ -8132,6 +8132,26 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return secrets.has(record.secretOwnerID, record.secret, fallback) ? "connected" : "missing"
   }
 
+  /** The `connect` mark of a target the run's user can fix by saving their own connection. */
+  async function connectable(
+    scheme: Toolbox.AuthScheme,
+    context: CompileContext,
+    state: ConnectionState | "connected",
+    toolbox: string,
+  ): Promise<Pick<Tool.Target, "connect">> {
+    if ((context.authModes?.[scheme.id] ?? "shared") === "shared" || context.userID == null) return {}
+    if (state === "connected" || state === "disabled") return {}
+    // Saving a key again does not move a key connection to a changed scheme; signing in again does for OAuth.
+    if (scheme.type !== "oauth2") return state === "outdated" ? {} : { connect: { toolbox } }
+    if (scheme.flow !== "authorizationCode") return {}
+    const registration = await connectionStore.find({
+      toolboxID: context.toolboxID!,
+      authSchemeID: scheme.id,
+      scope: "shared",
+    })
+    return registration?.clientID && !registration.disabled ? { connect: { toolbox } } : {}
+  }
+
   function connectionMetadata(record: ConnectionStore.Record): Connection.Metadata {
     return {
       id: record.id,
@@ -8643,7 +8663,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
   }
 
-  async function finishOAuth(query: Connection.OAuthCallbackQuery): Promise<{ ok: boolean }> {
+  async function finishOAuth(
+    query: Connection.OAuthCallbackQuery,
+  ): Promise<{ ok: boolean; connection?: Connection.Metadata }> {
     const stateHash = OAuth.hashState(query.state)
     const pending = oauthPending.get(stateHash)
     if (!pending) return { ok: false }
@@ -8770,7 +8792,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return { ok: false }
     }
     await refreshConnections()
-    return { ok: true }
+    return { ok: true, connection: connectionMetadata(next) }
   }
 
   interface CompileContext {
@@ -8947,14 +8969,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const resolved = { ...context, userID: context.userID ?? run.userID }
           const picked = await pickConnection(scheme, resolved)
           const named = { toolboxID, authSchemeID: scheme.id }
-          if (!("record" in picked)) return { ...named, state: picked.state }
+          if (!("record" in picked))
+            return { ...named, state: picked.state, ...(await connectable(scheme, resolved, picked.state, spec.name)) }
           const { record } = picked
+          const state = connectionState(record, scheme, resolved)
           return {
             ...named,
             connectionID: record.id,
             scope: record.scope,
             ...(record.ownerID === null ? {} : { ownerID: record.ownerID }),
-            state: connectionState(record, scheme, resolved),
+            state,
+            ...(await connectable(scheme, resolved, state, spec.name)),
           }
         }),
       )

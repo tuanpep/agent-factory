@@ -492,6 +492,11 @@ the org connection, `"per-user"` uses the connection of the user who started the
 interactive signed-in user. Client-credentials schemes accept only `"shared"`. See
 [Connections and OAuth](#connections-and-oauth).
 
+When a `per-user` call of an HTTP API toolbox has no usable personal connection, and the user can add one, the run
+publishes `connection.required` after any approval and waits, up to the permission timeout. It goes on when that user
+saves or authorizes their own connection for the scheme. Nothing is sent before that. Unattended runs, and runs started
+with a personal access token, reject the ask at once (the `unattended.onAsk` setting).
+
 ## Versions and history
 
 Skill, prompt and policy registry items keep immutable integer versions starting at 1. Creating or replacing one

@@ -984,7 +984,12 @@ export function create(options: Options) {
             info.userID,
             unattendedOnAsk,
           ),
-          connection: connection.scoped(settings.permissionTimeoutMs, info.userID, unattendedOnAsk),
+          // A token client has no page to connect an account on, so its connect asks count as unattended.
+          connection: connection.scoped(
+            settings.permissionTimeoutMs,
+            info.userID,
+            info.origin?.kind === "api" ? (settings.unattendedOnAsk ?? "reject") : unattendedOnAsk,
+          ),
           authority: (approvedBy) => authorityOf(info, approvedBy),
           writes: {
             request: (input) => options.store.requestWrite(owner, { ...input, runID: info.id, scope }),

@@ -111,6 +111,8 @@ export type Evidence = { reference: string; url?: string }
 /** A connection a call would use, and whether it can be used now. */
 export type Target = PermissionContract.ConnectionRef & {
   state: "connected" | "missing" | "disabled" | "unauthorized" | "outdated"
+  /** Set when the run's user can put this right by connecting their own account: the run then waits for them. */
+  connect?: Pick<Connection.Need, "toolbox">
 }
 
 /**

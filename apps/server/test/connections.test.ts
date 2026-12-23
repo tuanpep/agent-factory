@@ -1195,3 +1195,59 @@ test("token endpoint 429 and 408 responses keep tokens and fail transiently inst
     expect(await ConnectionStore.open(key, record!, "accessToken", record!.sealed.accessToken!)).toBe(access)
   }
 })
+
+test("signing in through the OAuth callback resumes the run that waits for that account", async () => {
+  const api = oauthApi()
+  api.setTokenHandler(() =>
+    Response.json({ access_token: "oauth-access-signed-in", token_type: "Bearer", expires_in: 3600 }),
+  )
+  const ctx = await setup({
+    script: [{ calls: [{ name: "orders_get_order", arguments: { id: "1" } }] }, { text: "Done." }],
+  })
+  const alice = await user(ctx.url, ctx.identity, "alice@example.test", "Alice")
+  const box = await published(
+    ctx,
+    oauthToolboxInput(api.url, {
+      id: "orders_oauth",
+      type: "oauth2",
+      flow: "authorizationCode",
+      authorizationUrl: `${api.url}/authorize`,
+      tokenUrl: `${api.url}/token`,
+      scopes: ["orders.read"],
+    }),
+  )
+  await ctx.admin.connection.create({
+    toolboxID: box.id,
+    authSchemeID: "orders_oauth",
+    scope: "shared",
+    clientID: "client-1-id",
+    clientSecret: "client-secret-value-123",
+  })
+  const agent = await createAgent(ctx.app, box.id, box.version, "oauth-waiter", { orders_oauth: "per-user" })
+  const asked = Promise.withResolvers<void>()
+  const finished = Promise.withResolvers<void>()
+  ctx.app.engine.subscribeAll((event) => {
+    if (event.type === "connection.required") asked.resolve()
+    if (event.type === "run.finished") finished.resolve()
+  })
+  const run = await ctx.app.engine.start({ task: "read", agentID: agent.id, userID: alice.account.id })
+  await asked.promise
+
+  // Starting to sign in makes an unauthorized connection, which answers nothing.
+  const started = await alice.connection.oauthStart({
+    toolboxID: box.id,
+    authSchemeID: "orders_oauth",
+    scope: "personal",
+  })
+  expect(ctx.app.engine.connection.list(run.id)).toHaveLength(1)
+  expect(api.apiRequests).toEqual([])
+
+  const state = new URL(started.authorizationUrl).searchParams.get("state")!
+  expect((await fetch(`${ctx.url}/api/connections/oauth/callback?state=${state}&code=code-1`)).status).toBe(200)
+  await finished.promise
+
+  expect(api.apiRequests.map((request) => request.auth)).toEqual(["Bearer oauth-access-signed-in"])
+  const events = await ctx.app.engine.store.events(run.id)
+  expect(events.find((event) => event.type === "connection.resolved")).toMatchObject({ outcome: "connected" })
+  expect(JSON.stringify(events)).not.toContain("oauth-access-signed-in")
+})

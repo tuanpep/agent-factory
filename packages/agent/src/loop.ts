@@ -1579,7 +1579,7 @@ async function connectionsOf(options: Options, prepared: Tool.Prepared): Promise
   return (await prepared.tool.connections?.(run)) ?? []
 }
 
-function reference({ state: _state, ...connection }: Tool.Target): PermissionContract.ConnectionRef {
+function reference({ state: _state, connect: _connect, ...connection }: Tool.Target): PermissionContract.ConnectionRef {
   return connection
 }
 
@@ -1831,6 +1831,10 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
         ? `Connection '${lost.before.connectionID}' for auth scheme '${lost.before.authSchemeID}' is disabled`
         : `The connection for auth scheme '${lost.before.authSchemeID}' changed since this call was approved. Call it again if it is still needed.`
     }
+    // Asked after the approval and before the write is marked as sent: waiting for a person is not a call in flight,
+    // and the tool's time limit does not cover it. `recheck` then confirms the call is still allowed.
+    const gaveUp = await connectMissing(options, call, edited, asking.shown!.arguments)
+    if (gaveUp) return refused(gaveUp.notRun, gaveUp.outcome, audit)
     const write = pending
     const execute = () =>
       options.tools.execute(edited, {
@@ -1896,6 +1900,42 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
       ...(priorEdit ? { edited: priorEdit.edited } : {}),
     }
   }
+}
+
+/**
+ * Waits for the run's user to connect each account the call needs and they can add. Returns why the call is not run,
+ * or nothing once it may go on.
+ */
+async function connectMissing(options: Options, call: Model.ToolCall, prepared: Tool.Prepared, shown: string) {
+  if (!options.connection) return undefined
+  const missing = (await connectionsOf(options, prepared)).filter((target) => target.connect)
+  for (const { toolboxID, authSchemeID, connect } of missing) {
+    const decision = await options.connection.ask(
+      {
+        runID: options.runID,
+        callID: call.id,
+        tool: prepared.tool.name,
+        arguments: shown,
+        toolboxID,
+        authSchemeID,
+        ...connect!,
+      },
+      options.signal,
+      async () =>
+        (await connectionsOf(options, prepared)).find(
+          (now) => now.toolboxID === toolboxID && now.authSchemeID === authSchemeID && now.state === "connected",
+        )?.connectionID,
+    )
+    if (options.signal?.aborted) return { notRun: "cancelled" as const, outcome: { output: CANCELLED, isError: false } }
+    if (!decision.connected)
+      return {
+        notRun: "rejected" as const,
+        outcome: Tool.failure(
+          `Nothing was sent: the user's ${connect!.toolbox} account is not connected. Ask them to connect it, then try again.`,
+        ),
+      }
+  }
+  return undefined
 }
 
 /** Right before a call is sent: authority and its connection must still be what they were when it was allowed. */

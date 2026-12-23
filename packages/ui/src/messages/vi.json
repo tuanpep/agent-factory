@@ -167,9 +167,9 @@
       "credential": "Thông tin xác thực",
       "save": "Lưu kết nối",
       "cancel": "Hủy",
-      "saved": "Đã lưu kết nối. Nếu lượt chạy vẫn chờ, hãy dừng và gửi lại tin nhắn.",
+      "saved": "Đã lưu kết nối.",
       "openSignIn": "Mở trang đăng nhập trong thẻ mới",
-      "afterSignIn": "Đăng nhập xong hãy quay lại đây. Nếu lượt chạy vẫn chờ, hãy dừng và gửi lại tin nhắn.",
+      "afterSignIn": "Đăng nhập xong hãy quay lại đây.",
       "minLength": "Nhập thông tin xác thực dài ít nhất 8 ký tự."
     },
     "callState": {

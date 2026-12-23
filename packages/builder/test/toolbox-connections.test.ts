@@ -45,6 +45,13 @@ function keyring(): SecretBox.Keyring {
   return { active: "k1", keys: { k1: Buffer.alloc(32, 9).toString("base64") } }
 }
 
+/** An attended run waits for a missing personal connection. This answers like a person who will not connect one. */
+function declineConnections(builder: Builder.Info) {
+  builder.engine.subscribeAll((event) => {
+    if (event.type === "connection.required") builder.engine.connection.reply(event.request.id, "rejected")
+  })
+}
+
 function getOrderOperation(overrides: object = {}) {
   return {
     name: "get_order",
@@ -374,7 +381,8 @@ test("shared connections resolve the org secret and per-user connections resolve
     expect(noUserTool).toMatchObject({ isError: true })
     expect(noUserTool?.type === "tool.finished" && noUserTool.output).toContain("signed-in user")
 
-    // allowShared does not silently switch an interactive run to the org connection.
+    // allowShared does not silently switch an interactive run to the org connection: it asks for a personal one.
+    declineConnections(ctx.builder)
     const unknownRun = await ctx.builder.engine.run({
       task: "unknown user",
       agentID: allowSharedAgent.id,
@@ -385,7 +393,8 @@ test("shared connections resolve the org secret and per-user connections resolve
       (event) => event.type === "tool.finished",
     )
     expect(unknownTool).toMatchObject({ isError: true })
-    expect(unknownTool?.type === "tool.finished" && unknownTool.output).toContain("shared fallback")
+    expect(unknownTool?.type === "tool.finished" && unknownTool.output).toContain("account is not connected")
+    expect(api.seen).toHaveLength(3)
 
     // allowShared falls back to the org connection for a non-interactive run.
     const fallbackRun = await ctx.builder.engine.run({
@@ -845,12 +854,14 @@ test("personal connections fail closed when their secret belongs to another user
       { orders_auth: "per-user" },
       "mismatched-personal",
     )
+    declineConnections(ctx.builder)
     const run = await ctx.builder.engine.run({ task: "mismatch", agentID: agent.id, userID: alice.id })
     expect(run.status).toBe("completed")
     const events = await ctx.builder.engine.store.events(run.runID)
     const tool = events.find((event) => event.type === "tool.finished")
     expect(tool).toMatchObject({ isError: true })
-    expect(tool?.type === "tool.finished" && tool.output).toContain("does not belong to its user")
+    expect(events.map((event) => event.type)).toContain("connection.required")
+    expect(tool?.type === "tool.finished" && tool.output).toContain("account is not connected")
     expect(api.seen).toHaveLength(0)
     expect(JSON.stringify(events)).not.toContain(adminSecret)
 

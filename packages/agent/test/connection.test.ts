@@ -110,6 +110,12 @@ describe("Connection gate", () => {
     gate.release("run_bob")
     expect(await bob).toEqual({ connected: false, outcome: "cancelled" })
   })
+
+  test("a connection saved just before the ask is pending answers it", async () => {
+    const { gate, published } = setupGate()
+    expect(await gate.ask(input, undefined, async () => connectionID)).toEqual({ connected: true, connectionID })
+    expect(published.map((event) => event.type)).toEqual(["connection.required", "connection.resolved"])
+  })
 })
 
 function engineSetup(script: ScriptedModel.Reply[], tools: Tool.Info[], options: Partial<Engine.Options> = {}) {
