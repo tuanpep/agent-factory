@@ -37,6 +37,7 @@ import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
 import { Knowledge } from "@xone/contracts/knowledge"
 import type { Manifest } from "@xone/contracts/manifest"
+import type { ModelChoice } from "@xone/contracts/model-choice"
 import { Memory } from "@xone/contracts/memory"
 import type { OpenApi as OpenApiContract } from "@xone/contracts/openapi"
 import type { Permission } from "@xone/contracts/permission"
@@ -86,6 +87,7 @@ import { RegistryStore } from "./registry-store"
 import { ProviderStore } from "./provider-store"
 import { RateLimit } from "./rate-limit"
 import { Release } from "./release"
+import { Routing } from "./routing"
 import { Revision } from "./revision"
 import { ScoreStore } from "./score-store"
 import { Scoring } from "./scoring"
@@ -176,10 +178,11 @@ export interface Options {
    */
   authorizeRunAs?: (actorID: string, runAs: string) => Promise<string | undefined>
   /**
-   * The current role of a user who may still act, or undefined when disabled or gone. With it, a run makes no more
-   * tool calls once its user, or the person who approved a call, lost that access.
+   * The current role and region of a user who may still act, or undefined when disabled or gone. With it, a run
+   * makes no more tool calls once its user, or the person who approved a call, lost that access, and routing rules
+   * read `user.role` and `user.region` from it.
    */
-  activeUser?: (userID: string) => Promise<{ role: Auth.Role } | undefined>
+  activeUser?: (userID: string) => Promise<{ role: Auth.Role; region?: string } | undefined>
   /** How long a redacted test preview token stays valid. Defaults to five minutes. */
   confirmationTtlMs?: number
   /** How long a pending OAuth authorization attempt stays valid. Defaults to ten minutes. */
@@ -203,6 +206,14 @@ export interface Options {
 }
 
 type FieldError = AgentSpecContract.FieldError
+/** What a preview routes with: the inputs and origin of the run it describes, and a region or role to try instead. */
+export interface RoutingPreview {
+  inputs?: Record<string, unknown>
+  origin?: Run.Origin
+  region?: string
+  role?: Auth.Role
+}
+
 /** A typed conflict: the field errors to show and the latest stored state to reconcile against. */
 export interface Conflict<T> {
   fields: FieldError[]
@@ -349,7 +360,12 @@ export interface Info extends Host.Info {
      * Read only: it starts nothing, asks no model or outside service and returns no secret. Its input is not checked.
      * Throws `Access.ForbiddenError` unless the person maintains the agent, and the engine's `StaleDraftError`.
      */
-    preview(id: string, actor: Auth.Actor, expectedDraftRevision?: number): Promise<AgentPreview.Info | undefined>
+    preview(
+      id: string,
+      actor: Auth.Actor,
+      expectedDraftRevision?: number,
+      routing?: RoutingPreview,
+    ): Promise<AgentPreview.Info | undefined>
     get(
       id: string,
       actor?: Auth.Actor,
@@ -1457,6 +1473,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
   await reconnectToolboxMcp()
   const compiled = new Map<string, CompiledInfo>()
   const pinnedCompiled = new Map<string, CompiledInfo | null>()
+  /** What each compiled `route` selects from, so a preview can ask it about another region or role. */
+  const routingTables = new WeakMap<NonNullable<Agent.Info["route"]>, Routing.Table>()
   const broken = new Map<string, FieldError[]>()
   const compileKey = (id: string, version: number | "draft") => `${id}:${version}`
   // Writes run one at a time, so a name check and its insert cannot interleave with another's.
@@ -2242,7 +2260,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     admitRun,
     agents: {
-      preview: (id, actor, expectedDraftRevision) => previewAgent(id, actor, expectedDraftRevision),
+      preview: (id, actor, expectedDraftRevision, routing) =>
+        previewAgent(id, actor, expectedDraftRevision, routing),
       runnable(id, actor) {
         const spec = specs.get(id)
         if (!spec) return undefined
@@ -2606,6 +2625,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
             ]),
           ]
           if (users.length) return inUse(["id"], "Used by agents", users)
+          const profile = state.settings.modelProfiles.find(
+            (entry) => entry.provider === id || entry.fallbacks.some((fallback) => fallback.provider === id),
+          )
+          if (profile) return { errors: [{ path: ["id"], message: `Used by model profile '${profile.id}'` }] }
           const guardrails = [...items.values()].filter(
             (item): item is Registry.Of<"guardrail"> =>
               item.kind === "guardrail" && item.spec.type === "classifier" && item.spec.provider === id,
@@ -3340,6 +3363,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const next = Settings.Info.parse(input)
           const guardrailErrors = settingGuardrailErrors(next.guardrails)
           if (guardrailErrors.length) return { errors: guardrailErrors }
+          const profileErrors = settingProfileErrors(next.modelProfiles)
+          if (profileErrors.length) return { errors: profileErrors }
           const expectedRevision = input.revision ?? state.settingsRevision
           let entry: Revision.Entry<Settings.Info>
           try {
@@ -6181,27 +6206,29 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return findings
   }
 
-  function compile(
+  interface CompileOverrides {
+    items?: Map<string, Registry.Item>
+    versions?: Map<string, number>
+    agentVersion?: number
+    ceiling?: Registry.Item
+    subagentTargets?: Map<string, { spec: AgentSpecContract.Info; version?: number }>
+    platformGuardrails?: string[]
+    /** Exact ordered guardrail IDs from a paused run's pins; supersedes platform plus agent lists. */
+    guardrails?: string[]
+    /** Live resolution, except that these items are taken at these versions. */
+    partVersions?: ReadonlyMap<string, number>
+    /** A release's platform settings and ceiling, instead of today's. */
+    platform?: ReleaseContract.Platform
+    /** Knowledge base descriptions as a release froze them. */
+    knowledge?: ReadonlyMap<string, string>
+    /** The exact build each toolbox reference compiles from, instead of resolving its range. */
+    toolboxBuilds?: ReadonlyMap<string, number>
+  }
+
+  function compileOne(
     spec: AgentSpecContract.Info,
     candidate?: AgentSpecContract.Info,
-    overrides: {
-      items?: Map<string, Registry.Item>
-      versions?: Map<string, number>
-      agentVersion?: number
-      ceiling?: Registry.Item
-      subagentTargets?: Map<string, { spec: AgentSpecContract.Info; version?: number }>
-      platformGuardrails?: string[]
-      /** Exact ordered guardrail IDs from a paused run's pins; supersedes platform plus agent lists. */
-      guardrails?: string[]
-      /** Live resolution, except that these items are taken at these versions. */
-      partVersions?: ReadonlyMap<string, number>
-      /** A release's platform settings and ceiling, instead of today's. */
-      platform?: ReleaseContract.Platform
-      /** Knowledge base descriptions as a release froze them. */
-      knowledge?: ReadonlyMap<string, string>
-      /** The exact build each toolbox reference compiles from, instead of resolving its range. */
-      toolboxBuilds?: ReadonlyMap<string, number>
-    } = {},
+    overrides: CompileOverrides = {},
   ): { errors: FieldError[] } | (CompiledAgent & { ceilingSource: AgentContract.Effective["ceiling"] }) {
     const pinned = overrides.items !== undefined || overrides.versions !== undefined
     const resolveItem = (id: string) => overrides.items?.get(id) ?? items.get(id)
@@ -6633,6 +6660,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
     })
     if (errors.length) return { errors }
 
+    const routed = spec.routing
+      ? choicesOf(spec.routing).map(({ choice }): ReleaseContract.Choice => {
+          const model = choice.profile === undefined ? undefined : profileModel(choice.profile)
+          const pins = resolveSpecParts(variantSpec(spec, choice), context.partVersions).pins
+          const added = new Set(choice.prompts.map((ref) => AgentSpec.partID(ref)))
+          return {
+            prompts: pins.filter((entry) => added.has(entry.id) && !listed.has(entry.id)).map(part),
+            ...(choice.profile === undefined ? {} : { profile: choice.profile }),
+            ...(model ? { model } : {}),
+          }
+        })
+      : undefined
+
     const provider = spec.provider === undefined ? undefined : providerRecords.get(spec.provider)?.info
     return {
       node: {
@@ -6650,6 +6690,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
         knowledgeBases,
         platform: platformNow(ceilingPart ? part(ceilingPart) : null),
         subagents,
+        ...(spec.routing && routed
+          ? {
+              routing: {
+                rules: spec.routing.rules.map((rule, index) => ({ ...routed[index]!, id: rule.id, when: rule.when })),
+                default: routed.at(-1)!,
+              },
+            }
+          : {}),
       },
     }
   }
@@ -6709,6 +6757,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const load = (
       kind: ResolvedPart["kind"] | "guardrail",
       entry: { id: string; version: number; hash: string; name: string; description?: string },
+      intoItems = overrideItems,
+      intoVersions = versions,
     ): FieldError | undefined => {
       const record = itemHistory.get(entry.id)?.get(entry.version)
       const live = items.get(entry.id)
@@ -6722,8 +6772,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           : undefined
       if (!item)
         return { path: ["release"], message: `The ${kind} '${entry.name}' version ${entry.version} is unavailable` }
-      overrideItems.set(entry.id, item)
-      versions.set(entry.id, entry.version)
+      intoItems.set(entry.id, item)
+      intoVersions.set(entry.id, entry.version)
       return undefined
     }
     for (const part of [...node.parts, ...(node.platform.ceiling ? [node.platform.ceiling] : [])]) {
@@ -6764,7 +6814,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
 
     const ceilingItem = node.platform.ceiling && overrideItems.get(node.platform.ceiling.id)
-    const result = compile(spec, undefined, {
+    const compileOverrides: CompileOverrides = {
       items: overrideItems,
       versions,
       ...(ceilingItem ? { ceiling: ceilingItem } : {}),
@@ -6777,7 +6827,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ),
       ),
       subagentTargets,
-    })
+    }
+    const result = compileOne(spec, undefined, compileOverrides)
     if ("errors" in result) return result
     if (Hash.sha256(externalPins(toolPinsOf(result.agent))) !== Hash.sha256(externalPins(node.tools)))
       return fail(["tools"], `The tool definitions of agent '${spec.name}' changed since it was published`)
@@ -6824,7 +6875,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
 
     const labels = new Map(
-      [...spec.prompts, ...spec.skills, ...spec.policies].map((ref) => [
+      [...AgentSpecContract.promptRefs(spec), ...spec.skills, ...spec.policies].map((ref) => [
         AgentSpec.partID(ref),
         typeof ref === "string" ? Registry.DEFAULT_LABEL : "label" in ref ? ref.label : undefined,
       ]),
@@ -6833,16 +6884,50 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const label = kind === "guardrail" ? undefined : labels.get(entry.id)
       return { kind, id: entry.id, version: entry.version, ...(label ? { label } : {}), hash: entry.hash }
     }
-    const parts = [
+    const partsWith = (added: readonly ReleaseContract.Part[]) => [
       ...(run.agentVersion === undefined
         ? []
         : [{ kind: "agent" as const, id: spec.id, version: run.agentVersion, hash: node.hash }]),
-      ...node.parts.map((part) => pin(part.kind, part)),
+      ...[...node.parts, ...added].map((part) => pin(part.kind, part)),
       ...(node.platform.ceiling && !node.parts.some((part) => part.id === node.platform.ceiling?.id)
         ? [pin("policy", node.platform.ceiling)]
         : []),
       ...guardrails.map((guardrail) => pin("guardrail", guardrail)),
     ]
+    const parts = partsWith([])
+    const choices: Routing.Choice[] = []
+    if (spec.routing && node.routing) {
+      const frozenChoices = [...node.routing.rules, node.routing.default]
+      for (const [index, { choice }] of choicesOf(spec.routing).entries()) {
+        const held = frozenChoices[index]!
+        const items = new Map(overrideItems)
+        const chosen = new Map(versions)
+        for (const part of held.prompts) {
+          const error = load("prompt", part, items, chosen)
+          if (error) return { errors: [error] }
+        }
+        const built = compileOne(variantSpec(spec, choice, held.model), undefined, {
+          ...compileOverrides,
+          items,
+          versions: chosen,
+        })
+        if ("errors" in built) return built
+        choices.push({
+          ...(held.profile === undefined ? {} : { profile: held.profile }),
+          prompt: built.agent.prompt,
+          parts: partsWith(held.prompts),
+          ...(held.model?.provider
+            ? {
+                model: {
+                  provider: held.model.provider,
+                  model: held.model.model ?? undefined,
+                  fallbacks: held.model.fallbacks,
+                },
+              }
+            : {}),
+        })
+      }
+    }
     const { maxTokens, compaction, toolOutputMaxChars, repeatLimit } = node.platform
     const budget = result.agent.budget
     const agent: ReleasedAgent = {
@@ -6858,7 +6943,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
       ...(bound.length ? { children: bound } : {}),
       release: { maxTokens, compaction, toolOutputMaxChars, repeatLimit },
     }
-    return { ...result, agent }
+    if (!node.routing) return { ...result, agent }
+    const table: Routing.Table = {
+      revision: Hash.sha256(spec.routing),
+      rules: node.routing.rules.map((rule, index) => ({ ...choices[index]!, id: rule.id, when: rule.when })),
+      default: choices.at(-1)!,
+    }
+    return { ...result, agent: routedAgent(agent, table) }
   }
 
   /** A release's node with some registry versions swapped, for testing them against it. */
@@ -6868,8 +6959,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const record = version === undefined ? undefined : itemHistory.get(part.id)?.get(version)
       return record ? { ...part, version: record.version, hash: record.hash } : part
     }
+    const swapChoice = <T extends ReleaseContract.Choice>(choice: T): T => ({
+      ...choice,
+      prompts: choice.prompts.map(swap),
+    })
     return {
       ...node,
+      ...(node.routing
+        ? { routing: { rules: node.routing.rules.map(swapChoice), default: swapChoice(node.routing.default) } }
+        : {}),
       parts: node.parts.map(swap),
       platform: { ...node.platform, ceiling: node.platform.ceiling && swap(node.platform.ceiling) },
     }
@@ -10632,12 +10730,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
    * Rebuilds what a run was accepted with: its pinned definition, delegation targets and limits. Runs stored without a
    * snapshot recover from their pins alone.
    */
-  async function restoreAgent(info: {
-    agentID: string
-    pins?: Toolbox.ToolPin[]
-    parts?: Run.PartPin[]
-    snapshot?: Run.Snapshot
-  }): Promise<Agent.Recovery> {
+  async function restoreAgent(
+    info: Agent.RouteFacts & {
+      agentID: string
+      pins?: Toolbox.ToolPin[]
+      parts?: Run.PartPin[]
+      snapshot?: Run.Snapshot
+    },
+  ): Promise<Agent.Recovery> {
     const snapshot = info.snapshot
     if (!snapshot) return recoverAgent(info)
     const target = snapshot.target
@@ -10686,12 +10786,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   /** A run of a release is rebuilt from the manifest it was accepted with. */
-  function restoreRelease(
-    info: { pins?: Toolbox.ToolPin[]; parts?: Run.PartPin[] },
+  async function restoreRelease(
+    info: Agent.RouteFacts & { pins?: Toolbox.ToolPin[]; parts?: Run.PartPin[] },
     record: AgentStore.VersionRecord,
     release: ReleaseContract.Info,
     snapshot: Run.Snapshot,
-  ): Agent.Recovery {
+  ): Promise<Agent.Recovery> {
     const errors = recoverPins(info.pins ?? [])
     if (errors.length) return { errors }
     const built = compileNode(release.manifest.agent, record.spec, {
@@ -10699,15 +10799,41 @@ export async function create(config: Config.Resolved, options: Options): Promise
       accepted: { parts: info.parts ?? [], dependencies: snapshot.dependencies ?? [] },
     })
     if ("errors" in built) return built
+    const routed = await restoreRoute(built.agent, info, snapshot.route)
+    if ("errors" in routed) return routed
     // Every part the run recorded must still be what it compiles from; a session's own policies only narrow.
-    const compiled = built.agent.parts ?? []
+    const compiled = routed.parts ?? []
     const missing = (info.parts ?? []).find(
       (pin) =>
         pin.kind !== "policy" &&
         !compiled.some((part) => part.id === pin.id && part.version === pin.version && part.hash === pin.hash),
     )
     if (missing) return { errors: [{ path: ["parts"], message: `The run's ${missing.kind} pin does not match` }] }
-    return withinLimits(built.agent, snapshot)
+    return withinLimits(routed, snapshot)
+  }
+
+  /**
+   * Applies the routing choice a run was accepted with, only while current authority still selects it: a run whose
+   * user would now be routed elsewhere, or whose model was revoked, is refused and never moved.
+   */
+  async function restoreRoute(
+    agent: Agent.Info,
+    facts: Agent.RouteFacts,
+    pinned: Run.Route | undefined,
+  ): Promise<Agent.Recovery> {
+    if (!agent.route && !pinned) return agent
+    const refused = (message: string) => ({ errors: [{ path: ["route"], message }] })
+    if (!agent.route || !pinned) return refused("The run's routing choice does not match its release")
+    return agent.route(agent, facts).then(
+      (routed) =>
+        Hash.sha256(routed.routed) === Hash.sha256(pinned)
+          ? routed
+          : refused("The run's user is no longer routed to the choice it was accepted with"),
+      (cause: unknown) => {
+        if (cause instanceof Engine.ConflictError) return refused(cause.message)
+        throw cause
+      },
+    )
   }
 
   /** Limits may have tightened since; they never loosen for an accepted run. */
@@ -11159,7 +11285,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const followers = [...specs.values()].filter(
       (spec) =>
         (id === state.ceiling && label === Registry.DEFAULT_LABEL) ||
-        refsFollowLabel(spec.prompts, id, label) ||
+        refsFollowLabel(AgentSpecContract.promptRefs(spec), id, label) ||
         refsFollowLabel(spec.skills, id, label) ||
         refsFollowLabel(spec.policies, id, label),
     )
@@ -11171,7 +11297,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const consumers = [...specs.values()].filter(
       (spec) =>
         id === state.ceiling ||
-        spec.prompts.some((ref) => AgentSpec.partID(ref) === id) ||
+        AgentSpecContract.promptRefs(spec).some((ref) => AgentSpec.partID(ref) === id) ||
         spec.skills.some((ref) => AgentSpec.partID(ref) === id) ||
         spec.policies.some((ref) => AgentSpec.partID(ref) === id),
     )
@@ -11213,12 +11339,33 @@ export async function create(config: Config.Resolved, options: Options): Promise
     id: string,
     actor: Auth.Actor,
     expectedDraftRevision: number | undefined,
+    routing: RoutingPreview = {},
   ): Promise<AgentPreview.Info | undefined> {
     const spec = specs.get(id)
     if (!spec) return undefined
     requireRunRights(spec, { transport: "api", actor }, true)
     const revision = specRevisions.get(id) ?? 1
-    const agent = await selectAgent(id, "draft", expectedDraftRevision)
+    const selected = await selectAgent(id, "draft", expectedDraftRevision)
+    // Routed exactly as a run would be; a region or role asked for stands in for the person's own.
+    const routeAs = async (owner: Agent.Info, inputs?: Record<string, unknown>) => {
+      const table = owner.route && routingTables.get(owner.route)
+      if (!table) return owner
+      const facts = await factsOf({ userID: actor.id, origin: routing.origin, inputs })
+      return Routing.select(
+        owner,
+        table,
+        { ...facts, region: routing.region ?? facts.region, role: routing.role ?? facts.role },
+        approvedModel,
+      )
+    }
+    const refused: AgentPreview.Problem[] = []
+    const agent =
+      selected &&
+      (await routeAs(selected, routing.inputs).catch((cause: unknown) => {
+        if (!(cause instanceof Engine.ConflictError)) throw cause
+        refused.push({ path: ["routing"], message: cause.message })
+        return undefined
+      }))
     const hiddenToolbox = (toolboxID: string) => {
       const head = toolboxHeads.get(toolboxID)
       return head !== undefined && !canReadHead(head, actor)
@@ -11244,7 +11391,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         agentID: id,
         revision,
         state: "blocked",
-        problems: previewProblems(spec, hiddenToolbox),
+        problems: refused.length ? refused : previewProblems(spec, hiddenToolbox),
         tools: [],
         builtins: [],
         parts: [],
@@ -11366,7 +11513,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           parentRules,
           PermissionPolicy.merge(base.permission, child.permission),
         )
-        const childModel = host.engine.modelFor(child).id
+        const childModel = host.engine.modelFor(await routeAs(child)).id
         const tools = await describeTools(child, childSpec, childRules)
         children.push({
           parentID: parent.id,
@@ -11404,6 +11551,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         })),
         status: "available",
       },
+      ...(agent.routed ? { route: agent.routed } : {}),
       tools,
       builtins: builtinNames.map((name) => ({
         name,
@@ -11801,7 +11949,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   function usageRefOf(spec: AgentSpecContract.Info, id: string): Registry.UsageRef {
-    const ref = [...spec.prompts, ...spec.skills, ...spec.policies].find(
+    const ref = [...AgentSpecContract.promptRefs(spec), ...spec.skills, ...spec.policies].find(
       (candidate) => AgentSpec.partID(candidate) === id,
     )
     if (ref === undefined || typeof ref === "string") return { label: Registry.DEFAULT_LABEL }
@@ -11850,7 +11998,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           },
         ],
       }
-    const refs = item.kind === "prompt" ? spec.prompts : item.kind === "skill" ? spec.skills : spec.policies
+    const refs =
+      item.kind === "prompt" ? AgentSpecContract.promptRefs(spec) : item.kind === "skill" ? spec.skills : spec.policies
     const current = refs.find((ref) => AgentSpec.partID(ref) === itemID)
     const field = item.kind === "prompt" ? "prompts" : item.kind === "skill" ? "skills" : "policies"
     if (!current)
@@ -11872,13 +12021,23 @@ export async function create(config: Config.Resolved, options: Options): Promise
           },
         ],
       }
-    if (item.kind === "prompt")
+    if (item.kind === "prompt") {
+      const pin = (refs: AgentSpecContract.PromptRef[]) =>
+        refs.map((ref) => (AgentSpec.partID(ref) === itemID ? { prompt: itemID as typeof spec.id, version } : ref))
+      const choice = <T extends AgentSpecContract.RoutingChoice>(found: T): T => ({
+        ...found,
+        prompts: pin(found.prompts),
+      })
       return {
         input: {
           ...spec,
-          prompts: spec.prompts.map((ref) => (AgentSpec.partID(ref) === itemID ? { prompt: itemID, version } : ref)),
+          prompts: pin(spec.prompts),
+          ...(spec.routing
+            ? { routing: { rules: spec.routing.rules.map(choice), default: choice(spec.routing.default) } }
+            : {}),
         },
       }
+    }
     if (item.kind === "skill")
       return {
         input: {
@@ -11897,11 +12056,132 @@ export async function create(config: Config.Resolved, options: Options): Promise
   function usersOf(id: string) {
     return [...specs.values()].filter(
       (spec) =>
-        spec.prompts.some((ref) => AgentSpec.partID(ref) === id) ||
+        AgentSpecContract.promptRefs(spec).some((ref) => AgentSpec.partID(ref) === id) ||
         spec.skills.some((ref) => AgentSpec.partID(ref) === id) ||
         spec.policies.some((ref) => AgentSpec.partID(ref) === id) ||
         spec.guardrails.includes(id),
     )
+  }
+
+  /** Only new or changed profiles are checked, so a provider edit never blocks saving other settings. */
+  function settingProfileErrors(profiles: Settings.Info["modelProfiles"]): FieldError[] {
+    return profiles.flatMap((profile, index) => {
+      const before = state.settings.modelProfiles.find((entry) => entry.id === profile.id)
+      if (before && Hash.sha256(before) === Hash.sha256(profile)) return []
+      return [profile, ...profile.fallbacks].flatMap((target, position) => {
+        const at = ["modelProfiles", index, ...(position ? ["fallbacks", position - 1] : [])]
+        const info = providerRecords.get(target.provider)?.info
+        if (!info) return [{ path: [...at, "provider"], message: `Unknown model provider '${target.provider}'` }]
+        if (info.models.includes(target.model)) return []
+        return [{ path: [...at, "model"], message: `Model '${target.model}' is not available in provider '${info.name}'` }]
+      })
+    })
+  }
+
+  function approvedModel(profileID: string, models: readonly ModelChoice.Fallback[]) {
+    const profile = state.settings.modelProfiles.find((entry) => entry.id === profileID)
+    if (!profile) return false
+    const approved = [profile, ...profile.fallbacks]
+    return models.every((used) =>
+      approved.some((entry) => entry.provider === used.provider && entry.model === used.model),
+    )
+  }
+
+  async function factsOf(run: Agent.RouteFacts): Promise<Routing.Facts> {
+    const user = run.userID === undefined ? undefined : await options.activeUser?.(run.userID)
+    return { role: user?.role, region: user?.region, origin: run.origin?.kind, inputs: run.inputs }
+  }
+
+  /** Attaches a compiled table to an agent. The engine calls it once per run, before anything is stored. */
+  function routedAgent<T extends Agent.Info>(agent: T, table: Routing.Table): T {
+    const route = async (base: Agent.Info, run: Agent.RouteFacts) =>
+      Routing.select(base, table, await factsOf(run), approvedModel)
+    routingTables.set(route, table)
+    return { ...agent, route }
+  }
+
+  /** An agent's spec with one choice applied: its blocks after the agent's own, and the profile's models. */
+  function variantSpec(
+    spec: AgentSpecContract.Info,
+    choice: AgentSpecContract.RoutingChoice,
+    model?: ReleaseContract.Model,
+  ): AgentSpecContract.Info {
+    const held = new Set(spec.prompts.map((ref) => JSON.stringify(ref)))
+    return {
+      ...spec,
+      prompts: [...spec.prompts, ...choice.prompts.filter((ref) => !held.has(JSON.stringify(ref)))],
+      ...(model?.provider
+        ? { provider: model.provider, model: model.model ?? undefined, fallbacks: model.fallbacks }
+        : {}),
+    }
+  }
+
+  /** The models a choice's profile approves now, as a release records them. */
+  function profileModel(profileID: string): ReleaseContract.Model | undefined {
+    const profile = state.settings.modelProfiles.find((entry) => entry.id === profileID)
+    if (!profile) return undefined
+    const kind = providerRecords.get(profile.provider)?.info.kind ?? "openai"
+    return { provider: profile.provider, kind, model: profile.model, fallbacks: profile.fallbacks }
+  }
+
+  /** Every routing choice of a spec with its path, rules first and the default last. */
+  function choicesOf(routing: AgentSpecContract.Routing) {
+    return [
+      ...routing.rules.map((choice, index) => ({ choice, at: ["routing", "rules", index] as (string | number)[] })),
+      { choice: routing.default, at: ["routing", "default"] as (string | number)[] },
+    ]
+  }
+
+  /**
+   * Compiles an agent and, when it routes, every choice it can make, so an unknown block or profile is found before
+   * anything runs.
+   */
+  function compile(
+    spec: AgentSpecContract.Info,
+    candidate?: AgentSpecContract.Info,
+    overrides: CompileOverrides = {},
+  ): ReturnType<typeof compileOne> {
+    const base = compileOne(spec, candidate, overrides)
+    if ("errors" in base || !spec.routing) return base
+    const errors: FieldError[] = []
+    const warnings = [...base.warnings]
+    const choices = choicesOf(spec.routing).map(({ choice, at }): Routing.Choice => {
+      const model = choice.profile === undefined ? undefined : profileModel(choice.profile)
+      const empty = { prompt: base.agent.prompt, profile: choice.profile }
+      if (choice.profile !== undefined && !model) {
+        errors.push({ path: [...at, "profile"], message: `Unknown model profile '${choice.profile}'` })
+        return empty
+      }
+      const built = compileOne(variantSpec(spec, choice, model), candidate, overrides)
+      if ("errors" in built) {
+        errors.push(
+          ...built.errors.map((error) => ({
+            path:
+              error.path[0] === "prompts"
+                ? [...at, "prompts", Math.max(0, Number(error.path[1] ?? 0) - spec.prompts.length)]
+                : [...at, "profile"],
+            message: error.message,
+          })),
+        )
+        return empty
+      }
+      warnings.push(...built.warnings.filter((warning) => !warnings.some((seen) => seen.message === warning.message)))
+      return {
+        ...(choice.profile === undefined ? {} : { profile: choice.profile }),
+        prompt: built.agent.prompt,
+        ...(built.agent.parts ? { parts: built.agent.parts } : {}),
+        ...(model
+          ? { model: { provider: built.agent.provider!, model: built.agent.model, fallbacks: built.agent.fallbacks } }
+          : {}),
+      }
+    })
+    if (errors.length) return { errors }
+    const table: Routing.Table = {
+      revision: Hash.sha256(spec.routing),
+      rules: spec.routing.rules.map((rule, index) => ({ ...choices[index]!, id: rule.id, when: rule.when })),
+      default: choices.at(-1)!,
+    }
+    return { ...base, warnings, agent: routedAgent(base.agent, table) }
   }
 
   function settingGuardrailErrors(ids: readonly string[]): FieldError[] {

@@ -62,6 +62,20 @@ export interface Info {
   children?: readonly Info[]
   /** Resolved content guardrails applied to this agent's runs, in evaluation order. */
   guards?: readonly Guard.Guard[]
+  /**
+   * Picks this run's prompt and model from facts about it, returning the given agent with only those replaced. It
+   * throws when the selection is not approved. Set by registries for agents that declare routing.
+   */
+  route?: (agent: Info, facts: RouteFacts) => Promise<Info>
+  /** The choice `route` made, recorded on the run. */
+  routed?: Run.Route
+}
+
+/** What routing may read: who the run is for and where it came from, as the server knows them, and its inputs. */
+export interface RouteFacts {
+  userID?: string
+  origin?: Run.Origin
+  inputs?: Record<string, unknown>
 }
 
 export type Input = Omit<Info, "id" | "maxSteps" | "mode"> & Partial<Pick<Info, "id" | "maxSteps" | "mode">>
@@ -93,6 +107,9 @@ export interface Registry {
     pins?: Toolbox.ToolPin[]
     parts?: Run.PartPin[]
     snapshot?: Run.Snapshot
+    userID?: string
+    origin?: Run.Origin
+    inputs?: Record<string, unknown>
   }): Recovery | Promise<Recovery> | undefined
 }
 

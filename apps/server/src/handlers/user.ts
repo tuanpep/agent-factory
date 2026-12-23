@@ -124,6 +124,7 @@ export function userHandlers(
         name: input.data.name ?? account.name,
         role: input.data.role ?? account.role,
         disabled: input.data.disabled ?? account.disabled,
+        region: input.data.region === undefined ? account.region : (input.data.region ?? undefined),
         updatedAt: new Date().toISOString(),
       }
       const actor = Middleware.actorOf(c)
@@ -150,6 +151,16 @@ export function userHandlers(
           userAgent: meta.userAgent,
           outcome: "ok",
           reason: `${account.role}->${next.role}`,
+        })
+      if (next.region !== account.region)
+        await audit.append({
+          type: "user.region_changed",
+          actor: actor.id,
+          subject: account.id,
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+          outcome: "ok",
+          reason: `${account.region ?? "none"}->${next.region ?? "none"}`,
         })
       if (next.disabled !== account.disabled)
         await audit.append({

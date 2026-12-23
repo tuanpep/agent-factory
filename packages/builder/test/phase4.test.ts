@@ -1096,6 +1096,10 @@ identityAdapters.forEach(([name, skip, open]) => {
         }
         await store.updateUser(updated)
         expect(await store.user(account.id)).toEqual(updated)
+        await store.updateUser({ ...updated, region: "eu" })
+        expect(await store.user(account.id)).toEqual({ ...updated, region: "eu" })
+        await store.updateUser(updated)
+        expect(await store.user(account.id)).toEqual(updated)
         expect(await store.listUsers()).toEqual([updated])
         const live = {
           tokenHash: "hash-live",

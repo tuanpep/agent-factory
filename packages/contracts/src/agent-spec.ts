@@ -8,6 +8,7 @@ import { Id } from "./id"
 import { Inputs } from "./inputs"
 import { JsonSchema } from "./json-schema"
 import { Memory } from "./memory"
+import { ModelChoice } from "./model-choice"
 import { Permission } from "./permission"
 import { Registry } from "./registry"
 import { Release } from "./release"
@@ -47,12 +48,8 @@ export type ToolboxRef = z.infer<typeof ToolboxRef>
 export const ToolRef = z.union([McpRef, ToolboxRef])
 export type ToolRef = z.infer<typeof ToolRef>
 
-/** A backup model, tried in order when the selected model cannot answer. */
-export const FallbackModel = z.strictObject({
-  provider: Id.Provider,
-  model: z.string().trim().min(1, "Use a model name").max(200, "Use a model name of at most 200 characters"),
-})
-export type FallbackModel = z.infer<typeof FallbackModel>
+export const FallbackModel = ModelChoice.Fallback
+export type FallbackModel = ModelChoice.Fallback
 
 /** A label name such as `production`, `staging` or `team-finance`. */
 export const Label = z
@@ -197,6 +194,39 @@ export const IO = z.strictObject({
 })
 export type IO = z.infer<typeof IO>
 
+/**
+ * What a matched rule selects: published prompt blocks, added after the agent's own, and an approved model profile
+ * from the platform settings. It has no tools, policies or permissions, so routing cannot grant any.
+ */
+export const RoutingChoice = z.strictObject({
+  prompts: z.array(PromptRef).max(20).default([]),
+  /** Unset keeps the agent's own model. */
+  profile: ModelChoice.Slug.optional(),
+})
+export type RoutingChoice = z.infer<typeof RoutingChoice>
+
+export const RoutingRule = RoutingChoice.extend({
+  id: ModelChoice.Slug,
+  /** All must hold. */
+  when: z.array(ModelChoice.Predicate).min(1, "Add a condition; the default covers everything else").max(10),
+})
+export type RoutingRule = z.infer<typeof RoutingRule>
+
+/** Rules in order: the first that matches is used, and `default` when none does. */
+export const Routing = z.strictObject({
+  rules: z.array(RoutingRule).min(1).max(20),
+  default: RoutingChoice,
+})
+export type Routing = z.infer<typeof Routing>
+
+/** Every prompt block an agent may compile in, whichever rule matches. */
+export function promptRefs(spec: { prompts: PromptRef[]; routing?: Routing }): PromptRef[] {
+  return [
+    ...spec.prompts,
+    ...(spec.routing ? [...spec.routing.rules, spec.routing.default].flatMap((choice) => choice.prompts) : []),
+  ]
+}
+
 /** An agent as pure data: what the server stores and `compile` turns into an engine agent. Unknown keys are dropped. */
 export const Name = z
   .string()
@@ -240,6 +270,8 @@ export const Info = z.object({
   fallbacks: z.array(FallbackModel).max(3, "Add at most 3 fallback models").default([]),
   /** Admission checks scored after a run finishes, on the background queue. */
   scoring: Scoring.Settings.default({ scorers: [] }),
+  /** Selects prompts and a model from server-derived facts and public inputs. Unset: every run gets the same. */
+  routing: Routing.optional(),
 })
 export type Info = z.infer<typeof Info>
 
@@ -269,6 +301,7 @@ function validateInput(
   ctx: { addIssue(issue: { code: "custom"; path: (string | number)[]; message: string }): void },
 ) {
   refuseMcpRefs(input, ctx)
+  for (const issue of routingIssues(input)) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
   for (const issue of boundViolations(input)) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
 }
 
@@ -477,7 +510,74 @@ export const UpdateChangeInput = inputFields
   .extend({ ...changeFields, changelog: z.string().trim().max(500).optional() })
   .superRefine((input, ctx) => {
     refuseMcpRefs(input, ctx)
+  for (const issue of routingIssues(input)) ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
     for (const issue of boundViolations({ ...input, description: input.description ?? "" }))
       ctx.addIssue({ code: "custom", path: issue.path, message: issue.message })
   })
 export type UpdateChangeInput = z.infer<typeof UpdateChangeInput>
+
+/** Whether every value `later` accepts is also accepted by some condition of `earlier`, field by field. */
+function shadows(earlier: RoutingRule, later: RoutingRule) {
+  return earlier.when.every((wide) =>
+    later.when.some((narrow) => narrow.field === wide.field && narrow.in.every((value) => wide.in.includes(value))),
+  )
+}
+
+function declaredInput(schema: Record<string, unknown> | undefined, name: string) {
+  return Inputs.formFields(schema).find((field) => field.name === name)
+}
+
+function valueProblem(predicate: ModelChoice.Predicate, schema: Record<string, unknown> | undefined): string | undefined {
+  const all = (test: (value: string | number | boolean) => boolean) => predicate.in.every(test)
+  if (predicate.field === "user.role")
+    return all((value) => value === "admin" || value === "contributor") ? undefined : "Use admin or contributor"
+  if (predicate.field === "run.origin")
+    return all((value) => (ModelChoice.ORIGINS as readonly unknown[]).includes(value))
+      ? undefined
+      : `Use one of ${ModelChoice.ORIGINS.join(", ")}`
+  if (predicate.field === "user.region")
+    return all((value) => ModelChoice.Slug.safeParse(value).success)
+      ? undefined
+      : "Regions use lowercase letters, digits and -"
+  const name = predicate.field.slice("input.".length)
+  const field = declaredInput(schema, name)
+  if (!field) return `The agent declares no input named '${name}'`
+  if (field.kind === "multi" || field.kind === "json") return `Input '${name}' is not a single value`
+  if (field.options)
+    return all((value) => field.options!.some((option) => option.raw === value))
+      ? undefined
+      : `Use values that input '${name}' allows`
+  const type = field.kind === "integer" ? "number" : field.kind
+  return all((value) => typeof value === type) ? undefined : `Input '${name}' takes a ${type}`
+}
+
+/** What makes a spec's routing unknown or ambiguous, at its field paths. */
+export function routingIssues(spec: Pick<Info, "routing" | "io">): FieldError[] {
+  const rules = spec.routing?.rules ?? []
+  return rules.flatMap((rule, index) => {
+    const at = ["routing", "rules", index]
+    const before = rules.slice(0, index)
+    const shadow = before.find((earlier) => shadows(earlier, rule))
+    return [
+      ...(rule.id === "default" ? [{ path: [...at, "id"], message: "'default' names the default choice" }] : []),
+      ...(before.some((earlier) => earlier.id === rule.id)
+        ? [{ path: [...at, "id"], message: `Two rules have the ID '${rule.id}'` }]
+        : []),
+      ...(shadow
+        ? [
+            {
+              path: [...at, "when"],
+              message: `Rule '${rule.id}' can never match: '${shadow.id}' before it already takes every case. Reorder or remove it.`,
+            },
+          ]
+        : []),
+      ...rule.when.flatMap((predicate, position) => {
+        const repeated = rule.when.slice(0, position).some((other) => other.field === predicate.field)
+        const problem = repeated
+          ? `'${predicate.field}' has two conditions; list the values in one`
+          : valueProblem(predicate, spec.io?.input?.schema)
+        return problem ? [{ path: [...at, "when", position], message: problem }] : []
+      }),
+    ]
+  })
+}

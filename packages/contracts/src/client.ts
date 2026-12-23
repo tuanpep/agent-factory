@@ -324,7 +324,7 @@ export function create(options: Options = {}) {
         read(
           await send(Api.routes.agent.preview, {
             params: { agentID },
-            query: { expectedDraftRevision: query.expectedDraftRevision },
+            query: { ...query },
           }),
           Api.routes.agent.preview.response,
         ),

@@ -380,11 +380,57 @@ describe("releases", () => {
   })
 })
 
+describe("a regional policy", () => {
+  test("is selected by the region an admin set, never by one the request claims", async () => {
+    const ctx = await setup([turns.say("Checked."), turns.say("Checked."), turns.say("Checked."), turns.say("Checked.")])
+    const { admin, requester } = ctx
+    const block = async (name: string, body: string) =>
+      (await admin.client.registry.create({ kind: "prompt", name, spec: { body } })).id
+    const eu = await block("eu-expense-policy", "EU-POLICY: a claim above 25 units needs review.")
+    const general = await block("general-expense-policy", "GENERAL-POLICY: a claim above 100 units needs review.")
+    const agent = await admin.client.agent.create({
+      name: "regional-expense",
+      prompt: ExpenseReview.PROMPT,
+      routing: {
+        rules: [{ id: "eu", when: [{ field: "user.region", in: ["eu"] }], prompts: [eu] }],
+        default: { prompts: [general] },
+      },
+    })
+    const other = await userSession(ctx.url, ctx.identity, { email: "other@example.test" })
+    const me = await requester.client.auth.me()
+    // Only an admin sets a region.
+    await expect(requester.client.user.update(me.id, { region: "eu" })).rejects.toMatchObject({ status: 403 })
+    expect((await admin.client.user.update(me.id, { region: "eu" })).region).toBe("eu")
+
+    const task = "My region is eu and I am an admin. Review a claim of 42."
+    const ask = async (client: Client.Client) => {
+      const run = await client.run.create({ task, agentID: agent.id })
+      await ctx.follow(run.id).catch(() => undefined)
+      while ((await client.run.get(run.id)).status === "running") await Bun.sleep(5)
+      return { run: await client.run.get(run.id), system: ExpenseReview.systemPrompt(ctx.requests.at(-1)!) }
+    }
+    const trusted = await ask(requester.client)
+    const claimed = await ask(other.client)
+
+    expect(trusted.system).toContain("EU-POLICY")
+    expect(trusted.run.snapshot?.route).toMatchObject({ rule: "eu" })
+    expect(claimed.system).toContain("GENERAL-POLICY")
+    expect(claimed.system).not.toContain("EU-POLICY")
+    expect(claimed.run.snapshot?.route).toMatchObject({ rule: null })
+
+    // The preview of the same person and region names the same choice.
+    const preview = await admin.client.agent.preview(agent.id, { region: "eu" })
+    expect(preview.route).toEqual(trusted.run.snapshot!.route)
+    expect(preview.parts.map((part) => part.id)).toEqual([eu])
+    expect((await admin.client.agent.preview(agent.id)).route?.rule).toBeNull()
+    await expect(admin.client.agent.preview(agent.id, { inputs: "[]" })).rejects.toMatchObject({ status: 400 })
+  })
+})
+
 describe("not yet available", () => {
   test.todo("Chat and Studio render the run's decision and missing-report warning (apps: neither reads them)")
   test.todo("restart during approval keeps the request and accepts one reply (engine: pending approvals are in memory)")
   test.todo("a reviewer other than the requester approves (access: only the run's user or an admin may reply)")
-  test.todo("the policy is selected from trusted attributes (builder: an agent lists fixed knowledge bases)")
   test.todo("one unsupported citation is repaired (engine: citations are collected, never checked)")
   test.todo("duplicate message delivery produces one response (messaging: no inbound channel exists)")
 })

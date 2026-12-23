@@ -218,7 +218,9 @@ export async function compose(
     authorizeRunAs,
     activeUser: async (userID: string) => {
       const account = await identity.user(userID)
-      return account && !account.disabled ? { role: account.role } : undefined
+      return account && !account.disabled
+        ? { role: account.role, ...(account.region ? { region: account.region } : {}) }
+        : undefined
     },
     attachments,
     artifacts,

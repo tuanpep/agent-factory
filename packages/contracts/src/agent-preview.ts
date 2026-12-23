@@ -2,7 +2,10 @@ export * as AgentPreview from "./agent-preview"
 
 import { z } from "zod"
 
+import { Auth } from "./auth"
+import { ModelChoice } from "./model-choice"
 import { Permission } from "./permission"
+import { Run } from "./run"
 import { Toolbox } from "./toolbox"
 
 /**
@@ -134,6 +137,8 @@ export const Info = z.object({
   state: z.enum(["ready", "blocked"]),
   problems: z.array(Problem),
   model: Model.optional(),
+  /** The routing choice these inputs get; absent for an agent without routing. */
+  route: Run.Route.optional(),
   tools: z.array(Tool),
   builtins: z.array(Builtin),
   parts: z.array(Part),
@@ -149,5 +154,10 @@ export type Info = z.infer<typeof Info>
 export const Query = z.object({
   /** Refuse with 409 unless the saved draft is still at this revision. */
   expectedDraftRevision: z.coerce.number<number>().int().positive().optional(),
+  /** Run inputs to route with, as a JSON object. */
+  inputs: z.string().max(10_000).optional(),
+  /** Preview routing as a user in this region or with this role would get it, instead of your own. */
+  region: ModelChoice.Slug.optional(),
+  role: Auth.Role.optional(),
 })
 export type Query = z.infer<typeof Query>

@@ -27,6 +27,11 @@ export function nodes(node: Contract.Node): Contract.Node[] {
 export function references(manifest: Contract.Manifest): Set<string> {
   return new Set(
     nodes(manifest.agent).flatMap((node) => [
+      ...(node.routing ? [...node.routing.rules, node.routing.default] : []).flatMap((choice) => [
+        ...choice.prompts.map((part) => part.id),
+        ...(choice.model?.provider ? [choice.model.provider] : []),
+        ...(choice.model?.fallbacks.map((fallback) => fallback.provider) ?? []),
+      ]),
       ...node.parts.map((part) => part.id),
       ...(node.platform.ceiling ? [node.platform.ceiling.id] : []),
       ...node.guardrails.map((guardrail) => guardrail.id),

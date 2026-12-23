@@ -36,8 +36,16 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
       .get(Api.routes.agent.preview.path, async (c) => {
         const query = Http.query(c.req.raw, Api.routes.agent.preview.query)
         if ("response" in query) return query.response
+        const inputs = query.data.inputs === undefined ? undefined : jsonObject(query.data.inputs)
+        if (query.data.inputs !== undefined && !inputs) return Http.error("bad_request", "inputs must be a JSON object")
         return app.agents
-          .preview(c.req.param("agentID"), Middleware.actorOf(c), query.data.expectedDraftRevision)
+          .preview(c.req.param("agentID"), Middleware.actorOf(c), query.data.expectedDraftRevision, {
+            ...(inputs ? { inputs } : {}),
+            // The origin a run started the same way would carry.
+            origin: { kind: Middleware.authMethodOf(c) === "cookie" ? "chat" : "api" },
+            region: query.data.region,
+            role: query.data.role,
+          })
           .then(
             (found) => (found ? Http.json(found) : missing()),
             (cause) => {
@@ -307,4 +315,13 @@ function versionResult(saved: Builder.PublishedAgent) {
 function promotedResult(saved: Builder.PromotedAgent) {
   if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
   return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved)
+}
+
+function jsonObject(text: string): Record<string, unknown> | undefined {
+  try {
+    const value: unknown = JSON.parse(text)
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
 }
