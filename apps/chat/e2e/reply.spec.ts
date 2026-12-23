@@ -372,7 +372,7 @@ test("a reply streams in place, folds its steps and offers icon actions", async 
   await steps.click();
   await expect(card.getByText("I'll look at the files first.")).toBeVisible();
   await expect(card.getByText("https://example.com/")).toBeVisible();
-  await expect(card.getByLabel(en.Agent.toolState.error)).toBeVisible();
+  await expect(card.getByLabel(en.RunOutcome.callState.unknown)).toBeVisible();
   await expect(card.getByText("5.2 s")).toBeVisible();
 
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText());

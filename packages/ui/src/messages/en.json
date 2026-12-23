@@ -63,8 +63,9 @@
       "blocked": "Blocked by policy",
       "notConnected": "Account not connected",
       "notRun": "Not run",
-      "failed": "Failed",
-      "noResult": "No result recorded"
+      "failed": "Failed, effect unknown",
+      "noResult": "No result recorded, effect unknown",
+      "interrupted": "Interrupted, effect unknown"
     },
     "sources": "Sources",
     "showPassage": "Show passage",
@@ -84,6 +85,87 @@
       "approval": "Waiting for approval",
       "question": "Waiting for an answer",
       "connection": "Waiting for a connection"
-    }
+    },
+    "approval": {
+      "title": "Approval needed",
+      "prompt": "The agent wants to run {tool} on {resources}. Allow it?",
+      "noResources": "no specific resources",
+      "approve": "Allow once",
+      "reject": "Decline",
+      "approveAlways": "Allow for this run",
+      "options": "Details and permission options",
+      "scope": "If policy permits, allow this tool and the listed resources for the rest of the run.",
+      "savedScope": "Ask to save this permission for future runs by {agent}",
+      "savedToolScope": "Without a resource list, a saved permission can apply to the entire tool.",
+      "savedPatternScope": "These resources contain wildcard characters. Use a one-time or run-only permission.",
+      "feedbackLabel": "Feedback",
+      "feedbackPlaceholder": "Tell the agent why (optional)",
+      "invalidArguments": "Arguments must be valid JSON.",
+      "editArguments": "Edit arguments",
+      "previewArguments": "Preview"
+    },
+    "arguments": "Arguments",
+    "output": "Result",
+    "question": {
+      "title": "Question from the agent",
+      "yourAnswer": "Your answer",
+      "unanswered": "No answer recorded",
+      "placeholder": "Type your answer",
+      "send": "Send answer"
+    },
+    "decision": {
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "allowedOnce": "Allowed once",
+      "saveRequested": "Approved; save requested",
+      "edited": "Approved with edits",
+      "timedOut": "No answer in time"
+    },
+    "argumentsEdited": "Arguments were edited before approval",
+    "duration": "{ms} ms",
+    "durationSeconds": "{seconds, number} s",
+    "note": {
+      "compacted": "Compacted {count} older messages",
+      "resumed": "Resumed after a restart, from step {step}",
+      "retried": "Model call failed ({reason}); retrying (attempt {attempt})",
+      "switched": "Switched model from {from} to {to} ({reason})",
+      "loopNudged": "Repeated the same tool calls {repeats} times; asked to change approach",
+      "loopStopped": "Repeated the same tool calls {repeats} times; run stopped",
+      "guardrailTripped": "Guardrail {guardrail} {action} at {stage}: {reason}",
+      "memorySaved": "Remembered: {text}",
+      "memoryUpdated": "Updated memory: {text}",
+      "memoryForgotten": "Forgot a saved memory",
+      "budgetExceeded": "Budget exceeded: {used} of {max} {limit}",
+      "budgetLimit": {
+        "tokens": "tokens",
+        "cost": "cost",
+        "quota": "quota"
+      }
+    },
+    "subagent": {
+      "running": "Delegated to {agent}",
+      "finished": "{agent} finished: {status} · {tokens} tokens",
+      "open": "Open run"
+    },
+    "errorTitle": "Run failed",
+    "file": {
+      "download": "Download",
+      "failed": "Could not download this file. Try again.",
+      "unavailable": "File no longer available"
+    },
+    "connection": {
+      "title": "Connect {toolbox}",
+      "prompt": "This run needs your {toolbox} connection to continue."
+    },
+    "callState": {
+      "running": "Running",
+      "waiting": "Waiting for approval",
+      "done": "Done",
+      "unknown": "Outcome unknown",
+      "notRun": "Not run",
+      "rejected": "Rejected"
+    },
+    "unanswered": "Interrupted",
+    "steps": "Steps"
   }
 }

@@ -171,17 +171,6 @@
   }
 }
 
-.tool-header {
-  display: block;
-  width: 100%;
-  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
-  border-radius: var(--mantine-radius-md);
-
-  &:hover {
-    background-color: var(--chat-hover);
-  }
-}
-
 .prompt {
   max-width: 90%;
   border-end-end-radius: var(--mantine-radius-sm);

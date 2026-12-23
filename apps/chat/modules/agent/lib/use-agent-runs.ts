@@ -7,6 +7,7 @@ import type { Event } from "@xone/contracts/event";
 import type { Permission } from "@xone/contracts/permission";
 import type { Preferences } from "@xone/contracts/preferences";
 import type { Run } from "@xone/contracts/run";
+import { RunTimeline } from "@xone/contracts/run-timeline";
 import type { Search } from "@xone/contracts/search";
 import type { Session } from "@xone/contracts/session";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -20,13 +21,7 @@ import {
   type SessionFilter,
 } from "./session-filter";
 import { SEARCH_DEBOUNCE_MS } from "./use-debounced-value";
-import {
-  applyEvent,
-  fromInfo,
-  isStored,
-  updateRunInfo,
-  type RunView,
-} from "./run-state";
+import { fromInfo, type RunView } from "./run-state";
 
 const RETRY_MS = 1000;
 /** Delay after a run ends to pick up the title its concurrent model call may still be writing. */
@@ -380,8 +375,8 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
         setRuns((current) =>
           current.map((run) => {
             if (run.runID !== runID) return run;
-            const streamed = batch.reduce(applyEvent, run);
-            return event ? applyEvent(streamed, event) : streamed;
+            const streamed = batch.reduce<RunView>(RunTimeline.apply, run);
+            return event ? RunTimeline.apply(streamed, event) : streamed;
           }),
         );
       }
@@ -406,7 +401,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
                 received = true;
                 markReconnecting(runID, false);
               }
-              if (!isStored(event)) {
+              if (!RunTimeline.isStored(event)) {
                 pending.push(event);
                 frame ??= requestAnimationFrame(() => flush());
                 return;
@@ -454,7 +449,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
           ...current.map((run) => {
             const info = remaining.get(run.runID);
             remaining.delete(run.runID);
-            return info ? updateRunInfo(run, info) : run;
+            return info ? RunTimeline.update(run, info) : run;
           }),
           ...Array.from(remaining.values(), fromInfo),
         ];

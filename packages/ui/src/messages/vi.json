@@ -63,8 +63,9 @@
       "blocked": "Bị chính sách chặn",
       "notConnected": "Chưa kết nối tài khoản",
       "notRun": "Không được chạy",
-      "failed": "Thất bại",
-      "noResult": "Không ghi nhận kết quả"
+      "failed": "Thất bại, không rõ đã có tác động hay chưa",
+      "noResult": "Không ghi nhận kết quả, không rõ đã có tác động hay chưa",
+      "interrupted": "Bị gián đoạn, không rõ đã có tác động hay chưa"
     },
     "sources": "Nguồn",
     "showPassage": "Hiện đoạn trích",
@@ -84,6 +85,87 @@
       "approval": "Đang chờ phê duyệt",
       "question": "Đang chờ trả lời",
       "connection": "Đang chờ kết nối"
-    }
+    },
+    "approval": {
+      "title": "Cần cho phép",
+      "prompt": "Trợ lý muốn chạy {tool} trên {resources}. Cho phép?",
+      "noResources": "không có tài nguyên cụ thể",
+      "approve": "Cho phép một lần",
+      "reject": "Từ chối",
+      "approveAlways": "Cho phép trong lượt này",
+      "options": "Chi tiết và tùy chọn cấp quyền",
+      "scope": "Nếu chính sách cho phép, cấp quyền cho công cụ và các tài nguyên được liệt kê đến hết lượt chạy.",
+      "savedScope": "Yêu cầu lưu quyền này cho các lượt chạy sau của {agent}",
+      "savedToolScope": "Nếu không có danh sách tài nguyên, quyền đã lưu có thể áp dụng cho toàn bộ công cụ.",
+      "savedPatternScope": "Tên tài nguyên có ký tự đại diện. Hãy cấp quyền một lần hoặc chỉ trong lượt này.",
+      "feedbackLabel": "Góp ý",
+      "feedbackPlaceholder": "Cho trợ lý biết lý do (không bắt buộc)",
+      "invalidArguments": "Tham số phải là JSON hợp lệ.",
+      "editArguments": "Sửa tham số",
+      "previewArguments": "Xem trước"
+    },
+    "arguments": "Tham số",
+    "output": "Kết quả",
+    "question": {
+      "title": "Câu hỏi từ trợ lý",
+      "yourAnswer": "Câu trả lời của bạn",
+      "unanswered": "Chưa có câu trả lời",
+      "placeholder": "Nhập câu trả lời",
+      "send": "Gửi câu trả lời"
+    },
+    "decision": {
+      "approved": "Đã cho phép",
+      "rejected": "Đã từ chối",
+      "allowedOnce": "Đã cho phép một lần",
+      "saveRequested": "Đã cho phép; đã yêu cầu lưu quyền",
+      "edited": "Đã cho phép sau khi sửa",
+      "timedOut": "Hết thời gian chờ"
+    },
+    "argumentsEdited": "Tham số đã được sửa trước khi cho phép",
+    "duration": "{ms} ms",
+    "durationSeconds": "{seconds, number} giây",
+    "note": {
+      "compacted": "Đã rút gọn {count} tin nhắn cũ",
+      "resumed": "Tiếp tục sau khi khởi động lại, từ bước {step}",
+      "retried": "Gọi mô hình thất bại ({reason}); đang thử lại (lần {attempt})",
+      "switched": "Đã chuyển mô hình từ {from} sang {to} ({reason})",
+      "loopNudged": "Lặp lại cùng lệnh gọi công cụ {repeats} lần; đã yêu cầu đổi cách làm",
+      "loopStopped": "Lặp lại cùng lệnh gọi công cụ {repeats} lần; lượt chạy đã dừng",
+      "guardrailTripped": "Chốt chặn {guardrail} {action} tại {stage}: {reason}",
+      "memorySaved": "Đã ghi nhớ: {text}",
+      "memoryUpdated": "Đã cập nhật bộ nhớ: {text}",
+      "memoryForgotten": "Đã quên một bộ nhớ",
+      "budgetExceeded": "Vượt ngân sách: {used}/{max} {limit}",
+      "budgetLimit": {
+        "tokens": "token",
+        "cost": "chi phí",
+        "quota": "hạn mức"
+      }
+    },
+    "subagent": {
+      "running": "Đã giao cho {agent}",
+      "finished": "{agent} xong: {status} · {tokens} token",
+      "open": "Mở lượt chạy"
+    },
+    "errorTitle": "Lượt chạy thất bại",
+    "file": {
+      "download": "Tải xuống",
+      "failed": "Không thể tải tệp này. Hãy thử lại.",
+      "unavailable": "Tệp không còn khả dụng"
+    },
+    "connection": {
+      "title": "Kết nối {toolbox}",
+      "prompt": "Lượt chạy này cần kết nối {toolbox} của bạn để tiếp tục."
+    },
+    "callState": {
+      "running": "Đang chạy",
+      "waiting": "Đang chờ cho phép",
+      "done": "Xong",
+      "unknown": "Không rõ kết quả",
+      "notRun": "Không được chạy",
+      "rejected": "Đã từ chối"
+    },
+    "unanswered": "Bị gián đoạn",
+    "steps": "Các bước"
   }
 }

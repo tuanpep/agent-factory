@@ -38,6 +38,7 @@ function recorded(name: RunName) {
     output: undefined,
     warnings: undefined,
     citations: undefined,
+    stopReason: undefined,
   });
   return { info, running, events: RUNS[name].events as Event.Streamed[] };
 }
@@ -174,4 +175,30 @@ it("renders a repeated warning once", () => {
     />,
   );
   expect(screen.getAllByText(warning)).toHaveLength(1);
+});
+
+it("shows a waiting approval to read, with the call still only proposed", async () => {
+  const { running, events } = recorded("deniedTicket");
+  const stored = events.filter((event) => "seq" in event);
+  const asked = stored.findIndex((event) => event.type === "permission.asked");
+  mocks.artifacts.mockResolvedValue([]);
+
+  render(
+    <RunOutcome
+      run={running}
+      events={stored.slice(0, asked + 1) as Event.Info[]}
+      reconnecting={false}
+    />,
+  );
+
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Run status: Waiting for approval",
+  );
+  expect(
+    screen.getByRole("group", { name: "Approval needed" }),
+  ).toHaveTextContent("tickets_create_ticket");
+  expect(
+    screen.queryByRole("button", { name: /Allow|Decline|Edit/ }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole("img", { name: "Done" })).not.toBeInTheDocument();
 });

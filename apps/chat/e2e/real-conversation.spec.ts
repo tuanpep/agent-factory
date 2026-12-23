@@ -51,7 +51,10 @@ test("a real conversation downloads parent and child artifacts through the Chat 
       await expect(page.getByText("Note written.")).toHaveCount(0);
     }
     await approval
-      .getByRole("button", { name: en.Agent.approve, exact: true })
+      .getByRole("button", {
+        name: en.RunOutcome.approval.approve,
+        exact: true,
+      })
       .click();
   }
   await expect(link("résumé.md")).toBeVisible();
@@ -87,7 +90,7 @@ test("a real conversation downloads parent and child artifacts through the Chat 
   await expect(link("second-child.md")).toHaveCount(0);
   await page.getByRole("button", { name: en.Agent.activityLabel }).click();
   const children = page.getByRole("button", {
-    name: en.Agent.openRun,
+    name: en.RunOutcome.subagent.open,
     exact: true,
   });
   await expect(children).toHaveCount(2);

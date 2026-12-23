@@ -3252,14 +3252,9 @@
   },
   "RunDetail": {
     "answer": "Answer",
-    "errorTitle": "Run failed",
     "reconnecting": "Reconnecting… The run may still be active.",
     "files": "Files from this run",
     "filesFailed": "Could not load files from this run.",
-    "retry": "Try again",
-    "download": "Download",
-    "downloadNamed": "Download {name}",
-    "downloadFailed": "Could not download this file. Try again.",
-    "unavailable": "File no longer available"
+    "retry": "Try again"
   }
 }

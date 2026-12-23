@@ -1,14 +1,8 @@
 "use client";
 
-import {
-  Button,
-  Group,
-  Paper,
-  PasswordInput,
-  Stack,
-  Text,
-} from "@mantine/core";
+import { Button, Group, PasswordInput, Stack, Text } from "@mantine/core";
 import type { Connection } from "@xone/contracts/connection";
+import { RunConnection } from "@xone/ui/components/run-connection";
 import { useLocale } from "next-intl";
 import { useState } from "react";
 
@@ -21,8 +15,6 @@ import { errorMessage } from "../lib/format";
 
 const messages = {
   en: {
-    title: "Connect {toolbox}",
-    prompt: "This run needs your {toolbox} connection to continue.",
     connect: "Connect",
     useKey: "Use API key or token",
     credentialLabel: "Credential",
@@ -32,8 +24,6 @@ const messages = {
     minLength: "Enter a credential of at least 8 characters.",
   },
   vi: {
-    title: "Kết nối {toolbox}",
-    prompt: "Lượt chạy này cần kết nối {toolbox} của bạn để tiếp tục.",
     connect: "Kết nối",
     useKey: "Dùng API key hoặc token",
     credentialLabel: "Thông tin xác thực",
@@ -86,87 +76,71 @@ export function ConnectPrompt({ request }: { request: Connection.Request }) {
       .finally(() => setBusy(null));
   }
 
-  const title = text.title.replace("{toolbox}", request.toolbox);
-
   return (
-    <Paper
-      p="md"
-      bg="var(--mantine-color-blue-light)"
-      withBorder={false}
-      role="group"
-      aria-label={title}
-    >
-      <Stack gap="sm">
-        <Text size="sm" fw={600}>
-          {title}
-        </Text>
-        <Text size="sm" style={{ overflowWrap: "anywhere" }}>
-          {text.prompt.replace("{toolbox}", request.toolbox)}
-        </Text>
-        {!manual && !saved && (
+    <RunConnection toolbox={request.toolbox}>
+      {!manual && !saved && (
+        <Group gap="sm">
+          <Button
+            variant="filled"
+            size="xs"
+            loading={busy === "oauth"}
+            disabled={busy !== null}
+            onClick={connect}
+          >
+            {text.connect}
+          </Button>
+          <Button
+            size="xs"
+            variant="subtle"
+            disabled={busy !== null}
+            onClick={() => {
+              setManual(true);
+              setError(null);
+            }}
+          >
+            {text.useKey}
+          </Button>
+        </Group>
+      )}
+      {manual && (
+        <Stack gap="xs">
+          <PasswordInput
+            size="xs"
+            aria-label={text.credentialLabel}
+            label={text.credentialLabel}
+            value={value}
+            onChange={(event) => setValue(event.currentTarget.value)}
+            disabled={busy !== null}
+          />
           <Group gap="sm">
             <Button
-              variant="filled"
               size="xs"
-              loading={busy === "oauth"}
+              loading={busy === "credential"}
               disabled={busy !== null}
-              onClick={connect}
+              onClick={save}
             >
-              {text.connect}
+              {text.save}
             </Button>
             <Button
               size="xs"
               variant="subtle"
               disabled={busy !== null}
               onClick={() => {
-                setManual(true);
+                setManual(false);
                 setError(null);
               }}
             >
-              {text.useKey}
+              {text.cancel}
             </Button>
           </Group>
-        )}
-        {manual && (
-          <Stack gap="xs">
-            <PasswordInput
-              size="xs"
-              aria-label={text.credentialLabel}
-              label={text.credentialLabel}
-              value={value}
-              onChange={(event) => setValue(event.currentTarget.value)}
-              disabled={busy !== null}
-            />
-            <Group gap="sm">
-              <Button
-                size="xs"
-                loading={busy === "credential"}
-                disabled={busy !== null}
-                onClick={save}
-              >
-                {text.save}
-              </Button>
-              <Button
-                size="xs"
-                variant="subtle"
-                disabled={busy !== null}
-                onClick={() => {
-                  setManual(false);
-                  setError(null);
-                }}
-              >
-                {text.cancel}
-              </Button>
-            </Group>
-          </Stack>
-        )}
-        {saved && <Text size="sm">{text.saved}</Text>}
-        {error && (
-          <Text size="xs" c="red" role="alert">
-            {error}
-          </Text>
-        )}
-      </Stack>
-    </Paper>
+        </Stack>
+      )}
+      {saved && <Text size="sm">{text.saved}</Text>}
+      {error && (
+        <Text size="xs" c="red" role="alert">
+          {error}
+        </Text>
+      )}
+    </RunConnection>
   );
 }

@@ -15,8 +15,11 @@ import { NextIntlClientProvider, type AbstractIntlMessages } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import en from "@/messages/en.json";
-import { applyEvent, fromInfo, type RunView } from "../lib/run-state";
+import { RunTimeline } from "@xone/contracts/run-timeline";
+import { fromInfo, type RunView } from "../lib/run-state";
 import { RunCard } from "./run-card";
+
+const applyEvent = RunTimeline.apply;
 
 Object.defineProperty(window, "matchMedia", {
   writable: true,
@@ -46,6 +49,7 @@ function recorded(name: RunName) {
     output: undefined,
     warnings: undefined,
     citations: undefined,
+    stopReason: undefined,
   });
   return {
     info,
@@ -142,7 +146,12 @@ describe.each(names)("%s", (name) => {
 
 it("shows an older run without the new fields as before", () => {
   const { info } = recorded("refusal");
-  const view = render(card(fromInfo(info)));
+  const older = Run.Info.parse({
+    ...info,
+    status: "completed",
+    stopReason: undefined,
+  });
+  const view = render(card(fromInfo(older)));
   expect(view.container.textContent).toContain(EXPECTED.refusal.answer);
   expect(shownFacts(view.container)).toEqual({
     status: null,

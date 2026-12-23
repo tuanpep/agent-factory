@@ -3,17 +3,15 @@ import type { Connection } from "@xone/contracts/connection";
 import type { Event } from "@xone/contracts/event";
 import { describe, expect, it } from "vitest";
 
-import {
-  applyEvent,
-  currentActivity,
-  currentPlan,
-  fromInfo,
-  pendingApprovals,
-  pendingConnections,
-  questionExchanges,
-  toolState,
-  type ToolItem,
-} from "./run-state";
+import { RunTimeline } from "@xone/contracts/run-timeline";
+import { currentActivity, fromInfo, type ToolItem } from "./run-state";
+
+const applyEvent = RunTimeline.apply;
+const currentPlan = RunTimeline.currentPlan;
+const pendingApprovals = RunTimeline.pendingApprovals;
+const pendingConnections = RunTimeline.pendingConnections;
+const questionExchanges = RunTimeline.questions;
+const toolState = RunTimeline.toolState;
 
 const time = "2026-12-14T00:00:00.000Z";
 const runID = "run_1";
@@ -642,7 +640,7 @@ describe("toolState", () => {
     expect(pendingApprovals(finished)).toBe(0);
     expect(tool(finished).permission).toEqual({ state: "unanswered", request });
     expect(tool(finished).output).toBeUndefined();
-    expect(toolState(tool(finished))).toBe("interrupted");
+    expect(toolState(tool(finished))).toBe("unknown");
   });
 
   it.each([false, true])(
@@ -675,7 +673,7 @@ describe("toolState", () => {
         toolErrors: 0,
         usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
       });
-      expect(toolState(tool(finished))).toBe("interrupted");
+      expect(toolState(tool(finished))).toBe("unknown");
       expect(tool(finished).permission).toEqual(tool(running).permission);
       expect(tool(finished).output).toBeUndefined();
       expect(tool(finished).isError).toBeUndefined();

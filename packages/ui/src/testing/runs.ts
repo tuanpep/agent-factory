@@ -1,6 +1,6 @@
 /**
- * Runs recorded from a real server with the scripted model (the expense review, plus one plain refusal), and the
- * facts both sites must show for each. Tool pins, part pins and user IDs are left out of the recording.
+ * Runs recorded from a real server with the scripted model, and the facts both sites must show for each.
+ * `apps/server/test/run-timeline.test.ts` records them and fails when a fresh run no longer reads the same.
  */
 import recorded from "./runs.json";
 
@@ -59,8 +59,9 @@ export const EXPECTED: Record<
     files: [],
   },
   refusal: {
-    status: "Completed",
-    answer: "I cannot approve a claim without a receipt.",
+    status: "The model refused to answer",
+    answer:
+      "The model refused to answer: I cannot approve a claim without a receipt.",
     error: null,
     result: {},
     warnings: [],
@@ -69,12 +70,12 @@ export const EXPECTED: Record<
     files: [],
   },
   cancelled: {
-    status: "Stopped",
+    status: "Stopped: cancelled",
     answer: "The run was cancelled.",
     error: null,
     result: {},
     warnings: [],
-    issues: ["tickets_create_ticket: Declined", "limits_get_limit: Not run"],
+    issues: ["tickets_create_ticket: Not run", "limits_get_limit: Not run"],
     sources: [],
     files: [],
   },
@@ -95,10 +96,32 @@ export const EXPECTED: Record<
     result: DECISION,
     warnings: [],
     issues: [
-      "tickets_create_ticket: Failed — Error: Tool 'tickets_create_ticket' timed out after 1000 ms.",
+      "tickets_create_ticket: Failed, effect unknown — Error: Tool 'tickets_create_ticket' timed out after 1000 ms.",
     ],
     sources: [],
     files: ["review-report.md"],
+  },
+  cancelledWrite: {
+    status: "Stopped: cancelled",
+    answer: "The run was cancelled.",
+    error: null,
+    result: {},
+    warnings: [],
+    issues: [
+      "tickets_create_ticket: Failed, effect unknown — Error: Request cancelled.",
+    ],
+    sources: [],
+    files: [],
+  },
+  interruptedWrite: {
+    status: "Completed",
+    answer: "Stop.",
+    error: null,
+    result: {},
+    warnings: [],
+    issues: ["tickets_create_ticket: Interrupted, effect unknown"],
+    sources: [],
+    files: [],
   },
 };
 

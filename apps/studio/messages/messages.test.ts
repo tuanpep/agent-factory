@@ -16,10 +16,15 @@ it.each([
   ["en", mergeMessages(sharedEn, en)],
   ["vi", mergeMessages(sharedVi, vi)],
 ])("describes every native tool in %s", (locale, messages) => {
-  const nativeTools = (messages as { Toolboxes?: { nativeTools?: Record<string, string> } }).Toolboxes?.nativeTools;
+  const nativeTools = (
+    messages as { Toolboxes?: { nativeTools?: Record<string, string> } }
+  ).Toolboxes?.nativeTools;
   expect(nativeTools).toBeDefined();
   for (const tool of Toolbox.NATIVE_TOOLS) {
-    expect(nativeTools?.[tool], `${locale} Toolboxes.nativeTools.${tool}`).toBeTruthy();
+    expect(
+      nativeTools?.[tool],
+      `${locale} Toolboxes.nativeTools.${tool}`,
+    ).toBeTruthy();
   }
 });
 
@@ -71,6 +76,26 @@ it.each([
       allow: 1,
       ask: 1,
       deny: 1,
+      // Run views.
+      resources: "x",
+      agent: "x",
+      ms: 1,
+      seconds: 1,
+      step: 1,
+      reason: "x",
+      attempt: 1,
+      from: "x",
+      to: "x",
+      repeats: 1,
+      guardrail: "x",
+      stage: "x",
+      text: "x",
+      used: 1,
+      max: 1,
+      limit: "x",
+      status: "x",
+      tokens: 1,
+      toolbox: "x",
     }),
   );
   expect(failed).toEqual([]);

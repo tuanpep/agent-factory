@@ -7,8 +7,8 @@ import {
   IconThumbDown,
   IconThumbUp,
 } from "@tabler/icons-react";
+import { RunTimeline } from "@xone/contracts/run-timeline";
 import { RunStatus } from "@xone/ui/components/run-status";
-import { visibleAnswer } from "@xone/ui/components/run-result";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
 
@@ -62,7 +62,7 @@ export function RunActions({
           {run.answer !== null && (
             <CopyAction
               text={
-                visibleAnswer(run.answer, run.output) ??
+                RunTimeline.visibleAnswer(run.answer, run.output) ??
                 JSON.stringify(run.output, null, 2)
               }
               label={t("copyAnswer")}
