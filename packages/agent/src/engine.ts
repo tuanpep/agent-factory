@@ -12,6 +12,7 @@ import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
 import { Connection } from "./connection"
+import { Delegation } from "./delegation"
 import type { ContextSelect } from "./context-select"
 import type { Guard } from "./guard"
 import { Input } from "./input"
@@ -115,6 +116,8 @@ export interface Options {
   now?: () => number
   /** How deep delegation may go: a run at this depth cannot use `task`. Defaults to 2. */
   maxDepth?: number
+  /** How many children of one run go at once; further `task` calls wait. Defaults to 4. */
+  maxParallelChildren?: number
   /**
    * Name a session from its first task with one extra model call, started beside the run. Off by default, so a
    * scripted model's replies all go to runs. The session keeps the start of the task as its title when this fails.
@@ -200,8 +203,11 @@ type Launch = {
   /** Start tainted because the task came from an untrusted source such as a webhook body. */
   tainted?: boolean
   resume?: Loop.Checkpoint
-  /** Usage of direct children that finished before a crash, folded back into a resumed run, and the IDs it covers. */
-  delegated?: { usage: TokenUsage.Info; children: Set<string> }
+  /**
+   * Usage of direct children that finished before a crash, folded back into a resumed run, the IDs it covers, and how
+   * many children the run has started in all.
+   */
+  delegated?: { usage: TokenUsage.Info; children: Set<string>; started: number }
   settings: Behavior
   recovery?: Recovery
   /** The run does nothing until this resolves, and fails if it rejects. */
@@ -209,7 +215,14 @@ type Launch = {
 }
 
 /** The final facts of a run, enough to reconnect a resumed child to its parent's `task` call. */
-type Ending = { status: Run.Status; stopReason?: Run.StopReason; answer: string; usage: TokenUsage.Info }
+type Ending = {
+  status: Run.Status
+  stopReason?: Run.StopReason
+  answer: string
+  usage: TokenUsage.Info
+  output?: unknown
+  warnings?: string[]
+}
 
 /** Engine-wide guards run first, then the agent's own compiled guardrails. */
 function mergedGuards(engine: readonly Guard.Guard[] | undefined, agent: readonly Guard.Guard[] | undefined) {
@@ -342,6 +355,19 @@ export function create(options: Options) {
   const runSettings = new Map<string, Behavior>()
   // Final outcomes of `handoff` task calls, read by the loop to end the parent run.
   const handoffs = new Map<string, Map<string, Loop.Handoff>>()
+  /** The run each live run handed its conversation to; empty while that run is being stored. */
+  const successors = new Map<string, string>()
+  const pool = Delegation.pool(options.maxParallelChildren ?? 4)
+  /** The stored run, limits, approvals never remembered and child count of each live run. */
+  const runInfos = new Map<string, Run.Info>()
+  const budgets = new Map<string, Agent.Budget | undefined>()
+  const forgets = new Map<string, string[]>()
+  const delegations = new Map<string, number>()
+  /** What each live run had used, and whether it had read untrusted content, at its last checkpoint. */
+  const ownSpend = new Map<string, TokenUsage.Info>()
+  const taintedRuns = new Set<string>()
+  const spentBy = (runID: string) =>
+    TokenUsage.add(ownSpend.get(runID) ?? TokenUsage.empty(), childUsage.get(runID) ?? TokenUsage.empty())
 
   function notify(event: Event.Streamed) {
     listeners.get(event.runID)?.forEach((listener) => listener(event))
@@ -456,14 +482,18 @@ export function create(options: Options) {
         : agent.tools,
     )
     activate = (tools) => base.add(tools)
-    if (!agent.subagents?.length) return base
+    // A target the parent cannot resolve is left out, so naming it is refused as invalid arguments.
+    const roster = (agent.subagents ?? []).flatMap((id) => childOf(agent, id) ?? [])
+    if (!roster.length) return base
     const task = TaskTool.create({
-      agents: agent.subagents.map((id) => childOf(agent, id)!),
-      delegate: (call) =>
-        delegate(
-          call,
-          agent.children?.find((child) => child.id === call.agentID),
-        ),
+      agents: roster.map((child) => ({
+        id: child.id,
+        name: child.name,
+        description: child.description,
+        handoff: Delegation.compatible(agent, child),
+        ...(child.input?.schema ? { inputs: child.input.schema } : {}),
+      })),
+      delegate: (call) => delegate(call, agent),
     })
     return withTask(base, task)
   }
@@ -473,36 +503,99 @@ export function create(options: Options) {
     return parent.children ? parent.children.find((child) => child.id === id) : options.agents.get(id)
   }
 
-  /** Runs a child and returns what the parent's model should read. Throws `Tool.Error` for any non-success. */
-  async function delegate(call: TaskTool.Call, target: Agent.Info | undefined) {
+  /**
+   * Runs a child and returns what the parent's model should read. Throws `Tool.Error` for any non-success. Everything
+   * that can refuse a call is checked before a run is stored, so a refused transfer leaves the session as it was.
+   */
+  async function delegate(call: TaskTool.Call, parent: Agent.Info) {
     const depth = depths.get(call.runID) ?? 0
     if (depth >= maxDepth) {
       throw new Tool.Error(
         `Delegation is limited to ${maxDepth} levels and this run is at level ${depth}. Do the work yourself.`,
       )
     }
+    if (successors.has(call.runID)) {
+      throw new Tool.Error("This conversation was already handed to another agent. Do not call further agents.")
+    }
+    const target = childOf(parent, call.agentID)!
     const handoff = call.mode === "handoff"
+    if (handoff && !Delegation.compatible(parent, target)) {
+      throw new Tool.Error(
+        `'${target.name}' cannot take over this conversation: it does not promise the same result. Use 'delegate'.`,
+      )
+    }
+    const inputs = call.inputs === undefined ? undefined : childInputs(target, call.prompt, call.inputs)
+    const count = delegations.get(call.runID) ?? 0
+    if (parent.maxDelegations !== undefined && count >= parent.maxDelegations) {
+      throw new Tool.Error(
+        `This run may call other agents ${parent.maxDelegations} times and has done so. Do the rest yourself.`,
+      )
+    }
+    delegations.set(call.runID, count + 1)
+    if (handoff) successors.set(call.runID, "")
+    // Nothing was started, so the call does not count and the conversation stays.
+    const withdraw = () => {
+      delegations.set(call.runID, (delegations.get(call.runID) ?? 1) - 1)
+      if (handoff) successors.delete(call.runID)
+    }
+    const key = `${call.step}:${call.callID}`
+    const claimed = await pool.claim(
+      {
+        parent: call.runID,
+        key,
+        limit: budgets.get(call.runID),
+        own: target.budget,
+        spent: () => spentBy(call.runID),
+      },
+      call.signal,
+    )
+    if (claimed === "exhausted" || claimed === "cancelled") {
+      withdraw()
+      throw new Tool.Error(
+        claimed === "cancelled" ? Loop.CANCELLED : "Not run: this run has no budget left to give another agent.",
+      )
+    }
     // Linked to this call before the child may do anything, so a restart finds it instead of delegating again.
-    const announce = (child: Run.Info) =>
-      publish(call.runID, {
+    const announce = (child: Run.Info) => {
+      if (handoff) successors.set(call.runID, child.id)
+      return publish(call.runID, {
         type: "subagent.started",
         step: call.step,
         callID: call.callID,
         childRunID: child.id,
         agent: child.agent,
       })
+    }
+    const captured = parent.children?.find((child) => child.id === call.agentID)
     const { info: child, done } = await begin(
-      { task: call.prompt, agentID: call.agentID, parentRunID: call.runID },
+      {
+        task: call.prompt,
+        ...(inputs ? { inputs } : {}),
+        agentID: call.agentID,
+        parentRunID: call.runID,
+        ...(taintedRuns.has(call.runID) ? { tainted: true } : {}),
+      },
       runSettings.get(call.runID),
-      { announce, ...(handoff ? { handoff: true } : {}), ...(target ? { agent: target } : {}) },
-    )
+      {
+        announce,
+        ...(handoff ? { handoff: true } : {}),
+        ...(captured ? { agent: captured } : {}),
+        ...(claimed.budget ? { budget: claimed.budget } : {}),
+      },
+    ).catch((cause: unknown) => {
+      pool.release(call.runID, key)
+      withdraw()
+      throw cause
+    })
     const stop = () => active.get(child.id)?.controller.abort()
     // The parent may have been cancelled while the child was being stored.
     if (call.signal?.aborted) stop()
     call.signal?.addEventListener("abort", stop, { once: true })
     const outcome = await done
     call.signal?.removeEventListener("abort", stop)
+    // Charged and given back in one step, so a waiting sibling never sees the budget twice.
     childUsage.set(call.runID, TokenUsage.add(childUsage.get(call.runID) ?? TokenUsage.empty(), outcome.usage))
+    pool.release(call.runID, key)
     await publish(call.runID, {
       type: "subagent.finished",
       step: call.step,
@@ -511,11 +604,45 @@ export function create(options: Options) {
       status: outcome.status,
       usage: outcome.usage,
     })
-    if (handoff) markHandoff(call.runID, call.callID, outcome)
-    if (outcome.status !== "completed") {
-      throw new Tool.Error(`Subagent '${child.agent}' ended as ${outcome.status}: ${outcome.answer}`)
+    const result = resultOf(endingOf(outcome), target)
+    if (handoff) markHandoff(call.runID, call.callID, result)
+    if (result.status !== "completed") {
+      throw new Tool.Error(`Subagent '${child.agent}' ended as ${result.status}: ${result.answer}`)
     }
-    return outcome.answer
+    return result.answer
+  }
+
+  /** The inputs a `task` call passes on: only fields the child declares, checked against its schema. */
+  function childInputs(child: Agent.Info, task: string, inputs: Record<string, unknown>) {
+    const declared = (child.input?.schema as { properties?: Record<string, unknown> } | undefined)?.properties
+    const undeclared = Object.keys(inputs).filter((name) => !declared || !Object.hasOwn(declared, name))
+    if (undeclared.length) {
+      throw new Tool.Error(`'${child.name}' does not declare the input fields: ${undeclared.join(", ")}`)
+    }
+    // Files are the caller's to attach, so only the fields are checked here.
+    const checked = Input.validate(
+      { ...(child.input?.schema ? { schema: child.input.schema } : {}) },
+      { task, inputs },
+    )
+    if ("errors" in checked) {
+      throw new Tool.Error(
+        `Invalid inputs for '${child.name}': ${checked.errors.map((error) => error.message).join("; ")}`,
+      )
+    }
+    return checked.inputs
+  }
+
+  /**
+   * What a finished child gives its parent. An agent with a result schema gives the validated result, never its free
+   * text, and one that completed without it did not succeed.
+   */
+  function resultOf(ending: Ending, child: Agent.Info | undefined): Loop.Handoff {
+    const { status, stopReason, answer, output, warnings } = ending
+    const final = { status, ...(stopReason ? { stopReason } : {}), answer, ...(warnings ? { warnings } : {}) }
+    if (status !== "completed" || child?.output?.schema === undefined) return final
+    return output === undefined
+      ? { status: "failed", stopReason: "error", answer: "It finished without a validated result." }
+      : { ...final, answer: JSON.stringify(output), structured: true }
   }
 
   function markHandoff(runID: string, callID: string, outcome: Loop.Handoff) {
@@ -531,6 +658,7 @@ export function create(options: Options) {
    */
   async function resumeTask(
     runID: string,
+    parent: Agent.Info,
     call: Model.ToolCall,
     step: number,
     recovery: Recovery | undefined,
@@ -556,6 +684,7 @@ export function create(options: Options) {
     if (!seeded?.has(started.childRunID)) {
       childUsage.set(runID, TokenUsage.add(childUsage.get(runID) ?? TokenUsage.empty(), ending.usage))
     }
+    pool.release(runID, started.childRunID)
     if (!finished) {
       await publish(runID, {
         type: "subagent.finished",
@@ -566,11 +695,13 @@ export function create(options: Options) {
         usage: ending.usage,
       })
     }
-    if (isHandoffCall(call)) markHandoff(runID, call.id, ending)
-    if (ending.status !== "completed") {
-      return Tool.failure(`Subagent '${started.agent}' ended as ${ending.status}: ${ending.answer}`)
+    const child = await options.store.get(started.childRunID)
+    const result = resultOf(ending, child?.agentID ? childOf(parent, child.agentID) : undefined)
+    if (isHandoffCall(call)) markHandoff(runID, call.id, result)
+    if (result.status !== "completed") {
+      return Tool.failure(`Subagent '${started.agent}' ended as ${result.status}: ${result.answer}`)
     }
-    return { output: ending.answer, isError: false }
+    return { output: result.answer, isError: false }
   }
 
   function isHandoffCall(call: Model.ToolCall): boolean {
@@ -622,8 +753,15 @@ export function create(options: Options) {
     }
   }
 
-  function endingOf({ status, stopReason, answer, usage }: Store.Outcome): Ending {
-    return { status, ...(stopReason ? { stopReason } : {}), answer, usage }
+  function endingOf({ status, stopReason, answer, usage, output, warnings }: Store.Outcome): Ending {
+    return {
+      status,
+      ...(stopReason ? { stopReason } : {}),
+      answer,
+      usage,
+      ...(output === undefined ? {} : { output }),
+      ...(warnings ? { warnings } : {}),
+    }
   }
 
   function endingOfInfo(info: Run.Info): Ending {
@@ -632,6 +770,8 @@ export function create(options: Options) {
       ...(info.stopReason ? { stopReason: info.stopReason } : {}),
       answer: info.answer ?? "",
       usage: info.usage,
+      ...(info.output === undefined ? {} : { output: info.output }),
+      ...(info.warnings ? { warnings: info.warnings } : {}),
     }
   }
 
@@ -660,7 +800,13 @@ export function create(options: Options) {
   async function begin(
     input: StartInput,
     inheritedSettings?: Behavior,
-    mode?: { handoff?: boolean; agent?: Agent.Info; announce?: (info: Run.Info) => Promise<void> },
+    mode?: {
+      handoff?: boolean
+      agent?: Agent.Info
+      /** What the delegating run lets this child use, in place of the child's own budget. */
+      budget?: Agent.Budget
+      announce?: (info: Run.Info) => Promise<void>
+    },
   ) {
     if (input.task === undefined && input.inputs === undefined)
       throw new globalThis.Error("A run needs a task or inputs")
@@ -692,15 +838,21 @@ export function create(options: Options) {
       !mode?.handoff &&
       sessionAgentID === session.agentID &&
       (session.agentVersion !== undefined || (session.policyPins?.length ?? 0) > 0)
+    // A session that was handed over keeps the version that took it, as it kept the one it started with.
+    const taken =
+      !mode?.handoff && session !== undefined && sessionAgentID !== session.agentID && !input.draft
+        ? previous?.snapshot?.target
+        : undefined
+    const held = pinned
+      ? { version: session.agentVersion, policyPins: session.policyPins }
+      : taken?.kind === "version"
+        ? { version: taken.version, policyPins: previous?.parts?.filter((part) => part.kind === "policy") }
+        : undefined
     // An explicit draft replaces the session's version pin, never the reverse; its policy pins still hold.
-    const selector: AgentSelector | undefined = pinned
+    const selector: AgentSelector | undefined = held
       ? {
-          ...(input.draft
-            ? { draft: true }
-            : session.agentVersion === undefined
-              ? {}
-              : { version: session.agentVersion }),
-          ...(session.policyPins?.length ? { policyPins: session.policyPins } : {}),
+          ...(input.draft ? { draft: true } : held.version === undefined ? {} : { version: held.version }),
+          ...(held.policyPins?.length ? { policyPins: held.policyPins } : {}),
         }
       : mode?.handoff
         ? undefined
@@ -718,10 +870,11 @@ export function create(options: Options) {
     // Before the first await: a provider edit must not change which model a delegation target gets.
     pinChildModels(selected)
     // A message joining a running session starts nothing, so nothing is selected for it.
-    const agent =
+    const routed =
       selected.route && (mode?.handoff || previous?.status !== "running")
         ? await selected.route(selected, { userID, origin, inputs: input.inputs })
         : selected
+    const agent = mode?.budget ? { ...routed, budget: mode.budget } : routed
     const own = snapshot(options, agent)
     // A child keeps its parent's run behavior, but always resolves the model its own provider selection names.
     const settings = inheritedSettings ? { ...inheritedSettings, model: own.model, context: own.context } : own
@@ -797,6 +950,8 @@ export function create(options: Options) {
       settings,
       ...(announced ? { after: announced.promise } : {}),
     })
+    // Messages the delegating run had not read yet belong to whoever has the conversation now.
+    if (mode?.handoff) active.get(info.id)?.queued.push(...(active.get(input.parentRunID!)?.queued.splice(0) ?? []))
     await mode?.announce?.(info).then(announced!.resolve, (cause: unknown) => {
       announced!.reject(cause)
       throw cause
@@ -973,18 +1128,37 @@ export function create(options: Options) {
 
   /** What a run may do now. See `Loop.Options.authority`. */
   async function authorityOf(run: Run.Info, approvedBy?: string) {
-    const refusal = await options.authorize?.(run, approvedBy)
+    const refusal = (await options.authorize?.(run, approvedBy)) ?? (await refusedAbove(run))
     if (refusal !== undefined) return { refusal }
     const ruleset = currentRules.get(run.id)?.()
     return ruleset ? { ruleset } : { refusal: "The agent of this run is no longer available." }
   }
 
+  /** A child acts with the authority of the runs that started it, so it loses it when any of them does. */
+  async function refusedAbove(run: Run.Info): Promise<string | undefined> {
+    const parent = run.parentRunID === null ? undefined : runInfos.get(run.parentRunID)
+    return parent && ((await options.authorize?.(parent)) ?? (await refusedAbove(parent)))
+  }
+
   /** Runs the loop for a stored run and closes it when the loop ends. */
   function launch(
     info: Run.Info,
-    agent: Agent.Info,
+    compiled: Agent.Info,
     { tools, parent, history, attachments, tainted, resume, delegated, settings, recovery, after }: Launch,
   ) {
+    // A child taken over after a restart shares its parent's budget again, and gets no more than it was given before.
+    const { maxSteps: _, ...given } = info.snapshot?.limits ?? { maxSteps: 0, ...compiled.budget }
+    const shared =
+      parent && recovery
+        ? pool.take({
+            parent: parent.runID,
+            key: info.id,
+            limit: budgets.get(parent.runID),
+            own: given,
+            spent: () => spentBy(parent.runID),
+          })
+        : undefined
+    const agent = shared ? { ...compiled, budget: shared } : compiled
     const own = PermissionPolicy.merge(settings.ruleset, agent.permission)
     // A child may never be allowed more than the run that started it.
     const rules = parent?.rules ? PermissionPolicy.strictest(parent.rules, own) : own
@@ -996,7 +1170,19 @@ export function create(options: Options) {
     currentRules.set(info.id, () => rulesNow(agent, settings.ruleset, parent?.runID))
     runSettings.set(info.id, settings)
     depths.set(info.id, parent ? parent.depth + 1 : 0)
-    if (delegated) childUsage.set(info.id, delegated.usage)
+    if (delegated) {
+      childUsage.set(info.id, delegated.usage)
+      delegations.set(info.id, delegated.started)
+    }
+    runInfos.set(info.id, info)
+    budgets.set(info.id, agent.budget)
+    if (resume) {
+      ownSpend.set(info.id, resume.usage)
+      if (resume.tainted) taintedRuns.add(info.id)
+    }
+    // An approval the parent may not remember is not remembered for its children either.
+    const noRemember = [...new Set([...((parent && forgets.get(parent.runID)) ?? []), ...(agent.noRemember ?? [])])]
+    forgets.set(info.id, noRemember)
     // A parent that ended meanwhile is not in `active`: `delegate` stops the child itself.
     if (parent && active.has(parent.runID)) {
       children.set(parent.runID, (children.get(parent.runID) ?? new Set()).add(info.id))
@@ -1074,7 +1260,7 @@ export function create(options: Options) {
           permission: permission.scoped(
             rules,
             agent.id,
-            agent.noRemember,
+            noRemember,
             settings.permissionTimeoutMs,
             info.userID,
             unattendedOnAsk,
@@ -1115,7 +1301,11 @@ export function create(options: Options) {
           ...(attachments ? { attachmentIDs: attachments } : {}),
           ...(options.attachments ? { attachments: options.attachments } : {}),
           resume,
-          checkpoint: (snapshot) => options.store.checkpoint(info.id, snapshot, owner),
+          checkpoint: (snapshot) => {
+            ownSpend.set(info.id, snapshot.usage)
+            if (snapshot.tainted) taintedRuns.add(info.id)
+            return options.store.checkpoint(info.id, snapshot, owner)
+          },
           publishEphemeral: (event) => publishEphemeral(info.id, event),
           publish: (event) => publish(info.id, event),
           takeQueued: () => queued.splice(0),
@@ -1142,7 +1332,7 @@ export function create(options: Options) {
             return chosen && isReadAgent(chosen) ? "read" : Tool.effectOf(prepared.tool)
           },
           ...(resume
-            ? { resumeCall: (call, step) => resumeTask(info.id, call, step, recovery, delegated?.children) }
+            ? { resumeCall: (call, step) => resumeTask(info.id, agent, call, step, recovery, delegated?.children) }
             : {}),
           handoff: (callID) => handoffs.get(info.id)?.get(callID),
           ...(guards.length ? { guards } : {}),
@@ -1172,9 +1362,24 @@ export function create(options: Options) {
           ...(controller.signal.aborted && outcome.status !== "aborted" ? cancelled(outcome) : outcome),
           usage: TokenUsage.add(outcome.usage, childUsage.get(info.id) ?? TokenUsage.empty()),
         }
-        ;[depths, children, childUsage, rulesets, scopes, currentRules, runSettings, handoffs].forEach((map) =>
-          map.delete(info.id),
-        )
+        ;[
+          depths,
+          children,
+          childUsage,
+          rulesets,
+          scopes,
+          currentRules,
+          runSettings,
+          handoffs,
+          successors,
+          runInfos,
+          budgets,
+          forgets,
+          delegations,
+          ownSpend,
+          taintedRuns,
+        ].forEach((map) => map.delete(info.id))
+        pool.clear(info.id)
         if (parent) children.get(parent.runID)?.delete(info.id)
         await close(info.id, total).catch((cause: unknown) => {
           console.error(`Could not record the end of run ${info.id}; trying again later.`, cause)
@@ -1340,6 +1545,7 @@ export function create(options: Options) {
         throw cause
       })
       const finished = children.filter((child) => child.status !== "running")
+      if (checkpoint) await recallHandoffs(agent, checkpoint, children)
       const parent: Parent | undefined =
         parentID === null
           ? undefined
@@ -1353,7 +1559,11 @@ export function create(options: Options) {
         tools: toolsFor(agent),
         ...(parent ? { parent } : {}),
         resume: checkpoint,
-        delegated: { usage: usageOf(finished), children: new Set(finished.map((child) => child.id)) },
+        delegated: {
+          usage: usageOf(finished),
+          children: new Set(finished.map((child) => child.id)),
+          started: children.length,
+        },
         settings: inherited ? { ...inherited, model: own.model } : own,
         recovery,
       })
@@ -1374,6 +1584,26 @@ export function create(options: Options) {
     const outcome = await closeAdopted(info, closing, recovery)
     recovery.interrupted.push(runID)
     return { kind: "closed", ending: endingOf(outcome) }
+  }
+
+  /**
+   * A run that had handed its conversation over before the process ended must not go on as if it still held it. The
+   * loop asks for each call's outcome on resume, answered calls included.
+   */
+  async function recallHandoffs(agent: Agent.Info, checkpoint: Loop.Checkpoint, children: readonly Run.Info[]) {
+    const calls = checkpoint.messages.findLast((message) => message.role === "assistant")?.toolCalls ?? []
+    for (const child of children) {
+      const runID = child.parentRunID!
+      const started = (await options.store.events(runID)).find(
+        (event): event is Extract<Event.Info, { type: "subagent.started" }> =>
+          event.type === "subagent.started" && event.childRunID === child.id && event.step === checkpoint.steps,
+      )
+      const call = started && calls.find((call) => call.id === started.callID)
+      if (!call || !isHandoffCall(call)) continue
+      successors.set(runID, child.id)
+      if (child.status !== "running" && child.agentID)
+        markHandoff(runID, call.id, resultOf(endingOfInfo(child), childOf(agent, child.agentID)))
+    }
   }
 
   const usageOf = (runs: readonly Run.Info[]) =>
@@ -1746,7 +1976,7 @@ export function create(options: Options) {
 
     /** Queues a follow-up message for a running run to append before its next step. False when it is not running. */
     send(runID: string, message: string) {
-      const run = active.get(runID)
+      const run = active.get(successors.get(runID) || runID)
       if (!run || run.finishing) return false
       run.queued.push(message)
       return true

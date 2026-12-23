@@ -239,6 +239,7 @@ const AgentMemory = z.strictObject({
 
 const AgentLimits = z.strictObject({
   maxSteps: z.number().int().positive().optional(),
+  maxDelegations: z.number().int().positive().optional(),
   budget: z
     .strictObject({
       maxTokens: z.number().int().positive().optional(),

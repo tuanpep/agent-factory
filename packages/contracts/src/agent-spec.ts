@@ -122,6 +122,8 @@ export const Bounds = {
 /** Unset fields fall back to the settings. */
 export const Limits = z.object({
   maxSteps: z.number().int().positive().optional(),
+  /** How many child runs one run may start through the `task` tool. */
+  maxDelegations: z.number().int().positive().optional(),
   budget: z
     .object({
       maxTokens: z.number().int().positive().optional(),

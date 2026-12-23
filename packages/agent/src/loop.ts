@@ -151,7 +151,14 @@ export interface Options {
 }
 
 /** What a `handoff` call replaces its run with: the child run's final status and answer. */
-export type Handoff = { status: Run.Status; stopReason?: Run.StopReason; answer: string }
+export type Handoff = {
+  status: Run.Status
+  stopReason?: Run.StopReason
+  answer: string
+  /** True when `answer` is the child's validated result as JSON, which is then this run's result too. */
+  structured?: boolean
+  warnings?: string[]
+}
 
 /** The reason each status stands for. A budget stop has three limits, so the loop names which one. */
 export function stopReasonOf(status: Exclude<Run.Status, "budget_exceeded">): Run.StopReason {
@@ -488,9 +495,17 @@ export async function execute(options: Options): Promise<Store.Outcome> {
   }
   if (resumed?.blocked !== undefined) return stop("blocked", resumed.blocked)
   // A child's answer becomes this run's, so this run's output guards apply to it too.
-  const handoff = async ({ status, stopReason, answer }: Handoff) => {
+  const handoff = async ({ status, stopReason, answer, structured, warnings }: Handoff) => {
     const checked = await answerText(options, answer)
-    return checked.blocked ? stop("blocked", checked.answer) : end(status, stopReason, checked.answer)
+    if (checked.blocked) return stop("blocked", checked.answer)
+    const schema = structured ? options.output?.schema : undefined
+    if (!schema) return end(status, stopReason, checked.answer, { warnings })
+    // This run's guards may have redacted the result, which must still fit what this run promises.
+    const checker = checkerFor(schema)
+    const result = "error" in checker ? undefined : checker.parse(parse(checked.answer))
+    return result?.ok
+      ? end(status, stopReason, checked.answer, { output: result.value, warnings })
+      : stop("failed", BROKEN)
   }
   if (resumed?.handoff !== undefined) return handoff(resumed.handoff)
   if (resumed?.state.result !== undefined) {
@@ -721,6 +736,8 @@ async function resume(
     const ended = options.handoff?.(callID)
     if (ended !== undefined) handoff = ended
   }
+  // A handoff answered just before the crash still ends the run.
+  checkpoint.messages.findLast((message) => message.role === "assistant")?.toolCalls?.forEach((call) => mark(call.id))
   const resumeOne = async (call: Model.ToolCall) => {
     const prior = priorOf(call)
     if (blocked !== undefined) return void (await finish(options, state, resumedStopped(options, call, blocked)))

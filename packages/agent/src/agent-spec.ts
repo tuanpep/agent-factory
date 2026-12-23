@@ -483,6 +483,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       ...(spec.model === undefined ? {} : { model: spec.model }),
       ...(spec.fallbacks.length ? { fallbacks: spec.fallbacks.map((fallback) => ({ ...fallback })) } : {}),
       subagents,
+      ...(spec.limits.maxDelegations === undefined ? {} : { maxDelegations: spec.limits.maxDelegations }),
     }),
   }
 }

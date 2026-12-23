@@ -52,6 +52,8 @@ export interface Info {
   budget?: Budget
   /** IDs of the agents this one may delegate to through the `task` tool. */
   subagents?: string[]
+  /** How many child runs one run of this agent may start. Unset leaves only the step and budget limits. */
+  maxDelegations?: number
   /** Declared input contract: a field schema and/or accepted files. */
   input?: Inputs.Spec
   /** Declared output contract: a machine result schema and/or expected workspace files. */
