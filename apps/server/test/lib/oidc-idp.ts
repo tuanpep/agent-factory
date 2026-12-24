@@ -3,6 +3,8 @@ export interface IdpClaims {
   email?: string
   emailVerified?: boolean | string
   name?: string
+  /** Google Workspace hosted domain. */
+  hd?: string
   /** Overrides for negative protocol tests. */
   issuer?: string
   audience?: string
@@ -77,6 +79,7 @@ export function startIdp(options: { clientID: string; clientSecret: string }): I
     if (pending.claims.email !== undefined) claims.email = pending.claims.email
     if (pending.claims.emailVerified !== undefined) claims.email_verified = pending.claims.emailVerified
     if (pending.claims.name !== undefined) claims.name = pending.claims.name
+    if (pending.claims.hd !== undefined) claims.hd = pending.claims.hd
     const idToken = `${encode({ alg: "RS256", typ: "JWT" })}.${encode(claims)}.signature`
     return Response.json({ access_token: "access-token", token_type: "Bearer", expires_in: 3600, id_token: idToken })
   }

@@ -49,6 +49,24 @@ it("lists configured providers and starts sign-in", async () => {
   expect(mocks.start).toHaveBeenCalledWith({ provider: "acme" });
 });
 
+it("passes where to land after sign-in", async () => {
+  mocks.providers.mockResolvedValue([{ id: "acme", name: "Acme" }]);
+  mocks.start.mockResolvedValue({
+    authorizationUrl: "https://id.example.test/auth",
+  });
+  render(<SsoProviders navigate={vi.fn()} next="/agents" />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Sign in with Acme" }),
+  );
+  await waitFor(() =>
+    expect(mocks.start).toHaveBeenCalledWith({
+      provider: "acme",
+      next: "/agents",
+    }),
+  );
+});
+
 it("renders nothing when no provider is configured", async () => {
   mocks.providers.mockResolvedValue([]);
   render(<SsoProviders />);

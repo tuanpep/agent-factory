@@ -19,6 +19,7 @@ it("accepts only relative same-site next paths", () => {
   expect(safeNext("/agents#tools")).toBe("/agents#tools");
   expect(safeNext("//evil.example/path")).toBe("/");
   expect(safeNext("/\\evil.example")).toBe("/");
+  expect(safeNext("/.//evil.example")).toBe("/");
   expect(safeNext("https://evil.example/path")).toBe("/");
   expect(safeNext("javascript:alert(1)")).toBe("/");
   expect(safeNext("/login?next=/")).toBe("/");

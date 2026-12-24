@@ -180,6 +180,10 @@ export async function compose(
     identity: (provider, subject) => identity.identity(provider, subject),
     identitiesForUser: (userID) => identity.identitiesForUser(userID),
     createIdentity: (link) => identity.createIdentity(link),
+    createUserWithIdentity: async (account, link) => {
+      await identity.createUserWithIdentity(account, link)
+      remember(account)
+    },
     deleteIdentity: (provider, subject, userID) => identity.deleteIdentity(provider, subject, userID),
     listRunAsGrants: (userID) => identity.listRunAsGrants(userID),
     hasRunAsGrant: (userID, granteeID) => identity.hasRunAsGrant(userID, granteeID),
@@ -287,7 +291,13 @@ export function create(
     publicUrl,
     channels,
   }: Application,
-  options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean } = {},
+  options: {
+    log?: boolean
+    allowedHosts?: readonly string[]
+    cookieSecure?: boolean
+    /** Tests only: local issuers in place of social providers' fixed ones. */
+    ssoIssuers?: { google?: string }
+  } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
   const cookieSecure = options.cookieSecure ?? Bootstrap.defaultCookieSecure(allowedHosts)
@@ -331,6 +341,7 @@ export function create(
           limits: () => app.settings.current().rateLimit,
           mailer,
           publicUrl,
+          ssoIssuers: options.ssoIssuers,
         }),
       )
       .route("/", tokenHandlers(identity, { audit }))
@@ -410,6 +421,7 @@ export function listen(
     log?: boolean
     allowedHosts?: readonly string[]
     cookieSecure?: boolean
+    ssoIssuers?: { google?: string }
     sessionCleanupMs?: number
   },
 ) {
@@ -422,6 +434,7 @@ export function listen(
       log: options.log,
       allowedHosts: options.allowedHosts,
       cookieSecure: options.cookieSecure,
+      ssoIssuers: options.ssoIssuers,
     }).fetch,
   })
   const stopCleanup = cleanupExpiredSessions(app.identity, options.sessionCleanupMs)

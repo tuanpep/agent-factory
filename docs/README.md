@@ -25,6 +25,7 @@ Other starting points: [Project profile](profile/README.md) (historical snapshot
 | [Toolbox v2](proposals/toolbox-v2.md) | Historical proposal and open questions: versions, manifests, auth and contribution | 2026-12-19 |
 | [Toolbox v2 auth security](proposals/toolbox-v2-auth-security.md) | Design decision: connections, OAuth and per-user auth | 2026-12-19 |
 | [Registry v2](proposals/registry-v2.md) | Historical proposal plus decisions: releases, pins, manifests and checks | 2026-12-19 |
+| [Google and GitHub sign-in](proposals/social-login.md) | Proposal: provider adapters, account linking rules and rollout | 2026-12-24 · `02497c9` |
 | [Agent memory](proposals/agent-memory.md) | Research and proposal with current implementation notes | 2026-12 |
 | [Guardrails](proposals/guardrails.md) | Research and design with current implementation notes | 2026-12-20 |
 | [Knowledge and artifacts](proposals/knowledge-and-artifacts.md) | Research and design with current backend and UI scope notes | 2026-12-20 |

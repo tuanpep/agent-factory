@@ -1595,20 +1595,31 @@ routes still return the copyable link. `XONE_PUBLIC_URL` sets the link origin; o
 
 ### Single sign-on (OIDC)
 
-OIDC providers are configured in platform settings under `sso.providers`; each provider has an `id`, `name`, `issuer`,
-`clientID`, `clientSecretRef`, `allowedEmailDomains`, `defaultRole` and `autoProvision` (default off). The client secret
-is not stored in settings: `clientSecretRef` names an admin-owned encrypted secret resolved through the
-`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. `GET /api/auth/sso/providers` returns provider IDs and names only.
-`POST /api/auth/sso/start` requires an allowed `Origin`, derives the callback URI from it
+Providers are configured in platform settings under `sso.providers`; each has an `id`, `name`, `type`, `issuer`,
+`clientID`, `clientSecretRef`, `allowedEmailDomains`, `defaultRole` and `autoProvision` (default off). `type` is `oidc`
+(default), `google` or `github`. Google's issuer is `https://accounts.google.com` and may be omitted; an `oidc`
+provider with that issuer is treated as `google`, and neither can create an admin. `github` settings are accepted but
+GitHub sign-in is not available yet, so it is not listed or started. The client secret is not stored in settings:
+`clientSecretRef` names an admin-owned encrypted secret resolved through the
+`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. `GET /api/auth/sso/providers` returns provider IDs, names and types
+only. `POST /api/auth/sso/start` requires an allowed `Origin`, derives the callback URI from it
 (`${origin}/api/auth/sso/callback`), discovers the issuer, and starts authorization code + PKCE (S256) with state and
-nonce. The pending transaction expires after 10 minutes and is single-use, bound to a short-lived `HttpOnly`,
-`SameSite=Lax` `xone_sso` cookie scoped to `/api/auth/sso`. `GET /api/auth/sso/callback` is a top-level redirect from
-the identity provider, so it needs no `Origin`; it verifies the state, correlation cookie, code, issuer, audience and
-nonce, then links the account. External identities are unique on provider + subject. Linking to an existing email
-requires `email_verified: true` and an email domain allowed by the provider; unknown verified emails are provisioned
-only when `autoProvision` is on, with `defaultRole`. Disabled accounts are refused. Accounts with MFA enrolled receive
-a pending MFA challenge instead of a session. Linked identities are listed at `GET /api/auth/identities` and removed at
-`DELETE /api/auth/identities`, which is refused when it would remove the account's last sign-in method.
+nonce. It takes an optional `next`, a same-site path to open after sign-in; anything else becomes `/`. The pending
+transaction expires after 10 minutes and is single-use, bound to a short-lived `HttpOnly`, `SameSite=Lax` `xone_sso`
+cookie scoped to `/api/auth/sso`.
+
+`GET /api/auth/sso/callback` is a top-level redirect from the identity provider, so it needs no `Origin`; it verifies
+the state, correlation cookie, code, issuer, audience and nonce, then links the account. External identities are unique
+on provider + subject, and a linked identity signs in whatever its email says now. Otherwise the email must be
+`email_verified: true` and on an allowed domain, and for Google also a `@gmail.com` address or a Google Workspace one
+(`hd` claim). Such an email links to an existing account, or provisions one with `defaultRole` when `autoProvision` is
+on. Disabled and service accounts are refused. Accounts with MFA enrolled receive a pending MFA challenge instead of a
+session. A failure redirects to `/login?ssoError=<code>` with `cancelled`, `expired`, `refused`, `link_required`,
+`unavailable` or `failed`. The auth audit records `auth.signed_in` with reason `sso:<provider id>` (after the second
+factor when there is one) and `auth.sign_in_failed` with the code; a callback that matches no pending transaction
+records nothing. Linked identities are listed at
+`GET /api/auth/identities` and removed at `DELETE /api/auth/identities`, which is refused when it would remove the
+account's last sign-in method.
 
 ### MFA and passkeys
 

@@ -174,3 +174,18 @@ it("can complete the MFA step with a passkey", async () => {
   );
   expect(mocks.replace).toHaveBeenCalledWith("/");
 });
+
+it("explains a failed single sign-on and never shows an unknown code", async () => {
+  mocks.search = new URLSearchParams("ssoError=cancelled");
+  const { unmount } = render(<LoginPage />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Sign-in was cancelled.",
+  );
+  unmount();
+
+  mocks.search = new URLSearchParams("ssoError=%3Cb%3Eowned%3C%2Fb%3E");
+  render(<LoginPage />);
+  await screen.findByRole("button", { name: "Sign in" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/owned/)).toBeNull();
+});

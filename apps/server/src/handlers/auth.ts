@@ -9,6 +9,7 @@ import { Api } from "@xone/contracts/api"
 import { Auth } from "@xone/contracts/auth"
 import { Hosts } from "@xone/contracts/hosts"
 import { Id } from "@xone/contracts/id"
+import { NextPath } from "@xone/contracts/next-path"
 import { Settings } from "@xone/contracts/settings"
 import { Hono } from "hono"
 import type { Context } from "hono"
@@ -31,15 +32,14 @@ interface Pending {
   codeVerifier: string
   redirectUri: string
   origin: string
+  next: string
   correlation: string
   expiresAt: number
 }
 
-interface MfaPending {
-  userID: string
-  method: "cookie" | "sso"
-  expiresAt: number
-}
+type MfaSource = { method: "cookie" } | { method: "sso"; providerID: string }
+
+type MfaPending = MfaSource & { userID: string; expiresAt: number }
 
 type PasskeyPending =
   | { kind: "registration"; userID: string; expiresAt: number }
@@ -49,6 +49,7 @@ type PasskeyPending =
 type FactorCheck = { ok: true; kind: "totp" | "recovery"; mfa: IdentityStore.Mfa } | { ok: false; reason: string }
 
 const MAX_PENDING = 1000
+const MAX_NEXT_LENGTH = 2048
 const SSO_COOKIE = "xone_sso"
 const SSO_COOKIE_PATH = "/api/auth/sso"
 const MFA_CHALLENGE_TTL_MS = 5 * 60_000
@@ -114,6 +115,8 @@ export interface Options {
   limits?: () => Throttle.Limits
   mailer?: Mailer.Port
   publicUrl?: string
+  /** Tests only: a local issuer in place of a social provider's fixed one. Never read from settings. */
+  ssoIssuers?: { google?: string }
 }
 
 export function authHandlers(identity: IdentityStore.Store, options: Options = {}) {
@@ -144,8 +147,6 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
   const tooManyVerify = (retryAfterSeconds: number) =>
     tooMany(retryAfterSeconds, "Too many verification attempts. Try again later.")
   const invalidCode = () => Http.error("unauthorized", "Invalid verification code")
-  const ssoRefused = () => Http.error("forbidden", "Sign-in is not allowed for this account")
-  const ssoFailed = () => Http.error("unauthorized", "SSO sign-in could not be completed")
 
   const mfaSubject = (userID: string) => ({ email: userID, ip: null })
   async function mfaBlocked(userID: string) {
@@ -155,6 +156,15 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
 
   const providers = () => options.settings?.().sso.providers ?? []
   const providerByID = (id: string) => providers().find((provider) => provider.id === id)
+  const nextPath = (value: string | undefined) =>
+    NextPath.safe(value && value.length <= MAX_NEXT_LENGTH ? value : undefined)
+  /** GitHub is not OpenID Connect and has no adapter yet, so it is neither listed nor started. */
+  const usable = (provider: Settings.SsoProvider) => providerType(provider) !== "github"
+  function oidcProvider(provider: Settings.SsoProvider): Oidc.Provider {
+    const type = providerType(provider) === "google" ? "google" : "oidc"
+    const issuer = (type === "google" ? options.ssoIssuers?.google : undefined) ?? provider.issuer
+    return { type, issuer, clientID: provider.clientID }
+  }
 
   function prune(now = Date.now()) {
     for (const [state, entry] of pending) if (entry.expiresAt <= now) pending.delete(state)
@@ -192,7 +202,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     for (const [token, entry] of mfaChallenges) if (entry.expiresAt <= now) mfaChallenges.delete(token)
   }
 
-  function issueMfaChallenge(userID: string, method: MfaPending["method"], now = Date.now()): Auth.MfaChallenge {
+  function issueMfaChallenge(userID: string, source: MfaSource, now = Date.now()): Auth.MfaChallenge {
     pruneMfaChallenges(now)
     while (mfaChallenges.size >= MAX_PENDING) {
       const oldest = mfaChallenges.keys().next().value
@@ -201,7 +211,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     }
     const challenge = randomToken()
     const expiresAt = now + MFA_CHALLENGE_TTL_MS
-    mfaChallenges.set(challenge, { userID, method, expiresAt })
+    mfaChallenges.set(challenge, { ...source, userID, expiresAt })
     return { mfaRequired: true, challenge, expiresAt: new Date(expiresAt).toISOString() }
   }
 
@@ -377,26 +387,81 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     return new Response(null, { status: 302, headers })
   }
 
+  async function recordSsoSignIn(userID: string, providerID: string, meta: AuditStore.RequestMeta) {
+    await audit.append({
+      type: "auth.signed_in",
+      actor: userID,
+      subject: userID,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+      outcome: "ok",
+      reason: `sso:${providerID}`,
+    })
+  }
+
+  /** The callback is a page navigation, so every outcome is a redirect to a page a person can read. */
   async function finishSso(c: Context): Promise<Response> {
     const parameters = new URL(c.req.url).searchParams
     const transaction = consumePending(parameters.get("state"), c.req.header("cookie"))
-    if (!transaction) return Http.error("unauthorized", "SSO sign-in request is invalid or expired")
+    // Anyone can call this without a transaction, unthrottled, so nothing is recorded: the audit is append-only.
+    // Its origin is unknown too, so the redirect stays on the site that received the callback.
+    if (!transaction) return redirectWithHeaders("/login?ssoError=expired")
+    const meta = AuditStore.requestMeta(c.req.raw, c.env)
+    // Error causes can carry provider or account data, so only their kind is logged.
+    const report = (message: string) => (cause: unknown) =>
+      console.error(message, cause instanceof Error ? cause.name : "unknown error")
+    const result = await completeSso(c, transaction, parameters, meta).catch((cause: unknown) => {
+      report("Could not complete SSO sign-in.")(cause)
+      return { error: "failed" as const, userID: undefined }
+    })
+    if (result instanceof Response) return result
+    await audit
+      .append({
+        type: "auth.sign_in_failed",
+        actor: null,
+        subject: result.userID ?? null,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        outcome: "error",
+        reason: result.error,
+      })
+      .catch(report("Could not record a failed SSO sign-in."))
+    return redirectWithHeaders(`${transaction.origin}/login?ssoError=${result.error}`)
+  }
+
+  async function completeSso(
+    c: Context,
+    transaction: Pending,
+    parameters: URLSearchParams,
+    meta: AuditStore.RequestMeta,
+  ): Promise<Response | { error: Auth.SsoError; userID?: string }> {
+    if (parameters.get("error") === "access_denied") return { error: "cancelled" }
     const provider = providerByID(transaction.providerID)
-    if (!provider) return Http.error("unauthorized", "SSO sign-in request is invalid or expired")
+    if (!provider || !usable(provider)) return { error: "unavailable" }
     const clientSecret = await resolveSecret(provider.clientSecretRef).catch(() => undefined)
-    if (!clientSecret) return Http.error("internal", "SSO provider client secret is not available")
-    const claims = await Oidc.complete(provider, clientSecret, transaction.redirectUri, parameters, transaction).catch(
-      () => undefined,
-    )
-    if (!claims) return ssoFailed()
-    const account = await linkAccount(identity, provider, claims)
-    if (!account) return ssoRefused()
+    if (!clientSecret) return { error: "unavailable" }
+    const profile = await Oidc.complete(
+      oidcProvider(provider),
+      clientSecret,
+      transaction.redirectUri,
+      parameters,
+      transaction,
+    ).catch(() => undefined)
+    if (!profile) return { error: "failed" }
+    const linked = await linkAccount(identity, provider, profile)
+    if ("error" in linked) return linked
+    const { account } = linked
     if (hasMfa(account)) {
-      const challenge = issueMfaChallenge(account.id, "sso")
-      return redirectWithHeaders(`${transaction.origin}/login?mfaChallenge=${encodeURIComponent(challenge.challenge)}`)
+      const { challenge } = issueMfaChallenge(account.id, { method: "sso", providerID: provider.id })
+      const query = new URLSearchParams({
+        mfaChallenge: challenge,
+        ...(transaction.next === "/" ? {} : { next: transaction.next }),
+      })
+      return redirectWithHeaders(`${transaction.origin}/login?${query}`)
     }
     const cookies = await browserSession(c, account)
-    return redirectWithHeaders(`${transaction.origin}/`, cookies)
+    await recordSsoSignIn(account.id, provider.id, meta)
+    return redirectWithHeaders(`${transaction.origin}${transaction.next}`, cookies)
   }
 
   function createSession(userID: string, request: Request, policy: SessionSettings) {
@@ -482,12 +547,20 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       if ("response" in input) return input.response
       const signed = await signIn(input.data.email, input.data.password, AuditStore.requestMeta(c.req.raw, c.env))
       if ("response" in signed) return signed.response
-      if (hasMfa(signed.account)) return Http.json(issueMfaChallenge(signed.account.id, "cookie"))
+      if (hasMfa(signed.account)) return Http.json(issueMfaChallenge(signed.account.id, { method: "cookie" }))
       const cookies = await browserSession(c, signed.account)
       return Http.json(Account.publicUser(signed.account), 200, cookies)
     })
     .get(Api.routes.auth.ssoProviders.path, () =>
-      Http.json(providers().map((provider) => ({ id: provider.id, name: provider.name }))),
+      Http.json(
+        providers()
+          .filter(usable)
+          .map((provider): Auth.SsoProvider => ({
+            id: provider.id,
+            name: provider.name,
+            type: providerType(provider),
+          })),
+      ),
     )
     .post(Api.routes.auth.ssoStart.path, async (c) => {
       if (!Middleware.originAllowed(c.req.raw, allowedHosts))
@@ -500,9 +573,9 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       const input = await Http.body(c.req.raw, Api.routes.auth.ssoStart.body)
       if ("response" in input) return input.response
       const provider = providerByID(input.data.provider)
-      if (!provider) return Http.error("not_found", "No SSO provider with that ID")
+      if (!provider || !usable(provider)) return Http.error("not_found", "No SSO provider with that ID")
       const redirectUri = `${parsedOrigin}/api/auth/sso/callback`
-      const started = await Oidc.start(provider, redirectUri).catch(() => undefined)
+      const started = await Oidc.start(oidcProvider(provider), redirectUri).catch(() => undefined)
       if (!started) return Http.error("upstream", "The identity provider could not be reached")
       const correlation = randomToken()
       rememberPending({
@@ -512,6 +585,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
         codeVerifier: started.codeVerifier,
         redirectUri,
         origin: parsedOrigin,
+        next: nextPath(input.data.next),
         correlation,
         expiresAt: started.expiresAt,
       })
@@ -812,6 +886,9 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       if (checked.kind === "recovery") await recordAuthEvent("mfa.recovery_code_used", account.id, "verify")
       mfaChallenges.delete(input.data.challenge)
       const cookies = await browserSession(c, updated)
+      // A password sign-in was recorded when the password was accepted; SSO waits for the second factor.
+      if (challenge.method === "sso")
+        await recordSsoSignIn(updated.id, challenge.providerID, AuditStore.requestMeta(c.req.raw, c.env))
       return Http.json(Account.publicUser(updated), 200, cookies)
     })
     .get(Api.routes.auth.passkeys.path, async (c) => {
@@ -1043,8 +1120,17 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       await recordAuthEvent("passkey.used", account.id, passkey.name)
       mfaChallenges.delete(input.data.challenge)
       const cookies = await browserSession(c, updated)
+      if (challenge.method === "sso")
+        await recordSsoSignIn(updated.id, challenge.providerID, AuditStore.requestMeta(c.req.raw, c.env))
       return Http.json(Account.publicUser(updated), 200, cookies)
     })
+}
+
+/** A stored `oidc` provider pointed at Google gets Google's stricter rules too. */
+function providerType(provider: Settings.SsoProvider): Settings.SsoProviderType {
+  return provider.type === "oidc" && new URL(provider.issuer).href === new URL(Settings.SSO_ISSUERS.google).href
+    ? "google"
+    : provider.type
 }
 
 function emailDomainAllowed(provider: Settings.SsoProvider, email: string) {
@@ -1058,40 +1144,50 @@ function emailDomainAllowed(provider: Settings.SsoProvider, email: string) {
 }
 
 /**
- * Linking rules: an existing provider + subject wins first; otherwise only a verified email on an allowed domain
- * may link to an existing account (or provision one when enabled). Everything else is refused.
+ * Linking rules, for every provider. A linked provider + subject wins. Otherwise a verified email on an allowed
+ * domain may link to an existing account only when the provider is authoritative for it, and may provision a new one
+ * when enabled: from an authoritative address, or for GitHub from any verified one. Everything else is refused.
  */
 async function linkAccount(
   identity: IdentityStore.Store,
   provider: Settings.SsoProvider,
-  claims: Oidc.Claims,
-): Promise<IdentityStore.Account | undefined> {
-  const linked = await identity.identity(provider.id, claims.subject)
+  profile: Oidc.Profile,
+): Promise<{ account: IdentityStore.Account } | { error: "refused" | "link_required"; userID?: string }> {
+  const type = providerType(provider)
+  const linked = await identity.identity(provider.id, profile.subject)
   if (linked) {
     const account = await identity.user(linked.userID)
-    return account && !account.disabled ? account : undefined
+    return account && !account.disabled && !account.service ? { account } : { error: "refused", userID: linked.userID }
   }
-  if (!claims.emailVerified || !claims.email || !emailDomainAllowed(provider, claims.email)) return undefined
-  const email = Account.normalizeEmail(claims.email)
-  const existing = await identity.userByEmail(email)
-  if (existing) {
-    if (existing.disabled || existing.service) return undefined
-    await identity.createIdentity({ provider: provider.id, subject: claims.subject, userID: existing.id })
-    return existing
+  const candidates = profile.emails
+    .filter((email) => email.verified && emailDomainAllowed(provider, email.address))
+    .map((email) => ({ ...email, address: Account.normalizeEmail(email.address) }))
+    .toSorted((a, b) => Number(b.primary) - Number(a.primary) || a.address.localeCompare(b.address))
+  const matches = await Promise.all(
+    candidates.map(async (email) => ({ email, account: await identity.userByEmail(email.address) })),
+  )
+  const match = matches.find((candidate) => candidate.account)
+  if (match?.account) {
+    const { account, email } = match
+    if (account.disabled || account.service) return { error: "refused", userID: account.id }
+    if (!email.authoritative) return { error: type === "github" ? "link_required" : "refused", userID: account.id }
+    await identity.createIdentity({ provider: provider.id, subject: profile.subject, userID: account.id })
+    return { account }
   }
-  if (!provider.autoProvision) return undefined
+  const email = candidates.find((candidate) => candidate.authoritative || type === "github")?.address
+  if (!email || !provider.autoProvision) return { error: "refused" }
   const now = new Date().toISOString()
   const account: IdentityStore.Account = {
     id: Id.create("user"),
     email,
-    name: claims.name ?? email.split("@")[0] ?? email,
-    role: provider.defaultRole,
+    name: profile.name ?? email.split("@")[0] ?? email,
+    // Social accounts are never admins, including a stored `oidc` Google provider that predates that rule.
+    role: type === "oidc" ? provider.defaultRole : "contributor",
     passwordHash: "",
     disabled: false,
     createdAt: now,
     updatedAt: now,
   }
-  await identity.createUser(account)
-  await identity.createIdentity({ provider: provider.id, subject: claims.subject, userID: account.id })
-  return account
+  await identity.createUserWithIdentity(account, { provider: provider.id, subject: profile.subject })
+  return { account }
 }

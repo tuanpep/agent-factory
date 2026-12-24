@@ -9,6 +9,7 @@ import { Store } from "@xone/agent/store"
 import { AgentStore } from "@xone/builder/agent-store"
 import { Artifacts } from "@xone/builder/artifacts"
 import { ArtifactStore } from "@xone/builder/artifact-store"
+import { AuditStore } from "@xone/builder/audit-store"
 import { FileStore } from "@xone/builder/file-store"
 import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
@@ -23,7 +24,8 @@ import { Session } from "../src/auth/session"
 import { Server } from "../src/server"
 import { Totp } from "../src/auth/totp"
 import { ADMIN, adminSession, cookieJar, seedUser, userSession } from "./lib/client"
-import { startIdp } from "./lib/oidc-idp"
+import { startIdp, type Idp, type IdpClaims } from "./lib/oidc-idp"
+import { createAuthenticator } from "./lib/webauthn-authenticator"
 
 const cleanup: (() => unknown)[] = []
 afterEach(async () => {
@@ -43,12 +45,14 @@ async function setup(options: { secret?: string | null } = {}) {
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const identity = IdentityStore.memory()
   const secretStore = SecretStore.memory()
+  const audit = AuditStore.memory()
   const application = await Server.compose(config, {
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),
     secretStore,
     identity,
+    audit,
     secretKeyring: KEYRING,
     files,
     artifacts,
@@ -57,8 +61,9 @@ async function setup(options: { secret?: string | null } = {}) {
     model: ScriptedModel.create([]).model,
   })
   const app = application.builder
-  const server = Server.listen(application, { port: 0 })
   const idp = startIdp({ clientID: "client-1", clientSecret: CLIENT_SECRET })
+  // Google's issuer is fixed in settings, so the local provider stands in for it through a test-only option.
+  const server = Server.listen(application, { port: 0, ssoIssuers: { google: idp.issuer } })
   cleanup.push(
     () => server.stop(true),
     () => app.close(),
@@ -90,21 +95,25 @@ async function setup(options: { secret?: string | null } = {}) {
       },
     })
   }
-  return { app, config, identity, admin, url, idp, configure }
+  const google = (overrides: ProviderOverrides = {}) =>
+    configure({ type: "google", issuer: undefined, allowedEmailDomains: ["gmail.com", "example.test"], ...overrides })
+  const auditRecords = async () =>
+    (await audit.list()).filter((record) => ["auth.signed_in", "auth.sign_in_failed"].includes(record.type))
+  return { app, config, identity, admin, url, idp, configure, google, auditRecords }
 }
 
-function startSso(ctx: { url: string }, provider = "acme", origin: string | null = ctx.url) {
+function startSso(ctx: { url: string }, provider = "acme", origin: string | null = ctx.url, next?: string) {
   const headers: Record<string, string> = { "content-type": "application/json" }
   if (origin !== null) headers.origin = origin
   return fetch(`${ctx.url}/api/auth/sso/start`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ provider }),
+    body: JSON.stringify({ provider, next }),
   })
 }
 
-async function begin(ctx: { url: string }, provider = "acme") {
-  const response = await startSso(ctx, provider)
+async function begin(ctx: { url: string }, provider = "acme", next?: string) {
+  const response = await startSso(ctx, provider, ctx.url, next)
   expect(response.status).toBe(200)
   const setCookies = response.headers.getSetCookie()
   const correlation = setCookies.find((value) => value.startsWith("xone_sso="))
@@ -126,6 +135,38 @@ async function callback(ctx: { url: string }, callbackUrl: string, correlationCo
   return { response, token, cookie, location: response.headers.get("location"), cleared }
 }
 
+/** Starts, authorizes at the local provider and follows the callback in one browser. */
+async function signIn(ctx: { url: string; idp: Idp }, claims: IdpClaims, next?: string) {
+  const started = await begin(ctx, "acme", next)
+  return callback(ctx, ctx.idp.authorize(started.authorizationUrl, claims).callbackUrl, started.cookie)
+}
+
+const failedAt = (ctx: { url: string }, code: Auth.SsoError) => `${ctx.url}/login?ssoError=${code}`
+
+/** Signs in once, then enrolls TOTP with that session. */
+async function enrollTotp(ctx: { url: string; idp: Idp }, claims: IdpClaims) {
+  const first = await signIn(ctx, claims)
+  const headers = { cookie: `xone_session=${first.token}`, origin: ctx.url }
+  const started = await fetch(`${ctx.url}/api/auth/mfa/enroll`, { method: "POST", headers })
+  const enrollment = (await started.json()) as Auth.MfaEnrollResult
+  const step = Totp.stepAt()
+  const confirmed = await fetch(`${ctx.url}/api/auth/mfa/confirm`, {
+    method: "POST",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ code: Totp.code(enrollment.secret, step) }),
+  })
+  expect(confirmed.status).toBe(200)
+  return { secret: enrollment.secret, step }
+}
+
+function post(ctx: { url: string }, pathname: string, body: unknown, headers: Record<string, string> = {}) {
+  return fetch(`${ctx.url}${pathname}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ctx.url, ...headers },
+    body: JSON.stringify(body),
+  })
+}
+
 async function me(ctx: { url: string }, token: string) {
   const response = await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${token}` } })
   expect(response.status).toBe(200)
@@ -138,7 +179,7 @@ test("sso: public provider names only, PKCE start, cached discovery, verified au
   const providersResponse = await fetch(`${ctx.url}/api/auth/sso/providers`)
   expect(providersResponse.status).toBe(200)
   const providersText = await providersResponse.text()
-  expect(JSON.parse(providersText)).toEqual([{ id: "acme", name: "Acme" }])
+  expect(JSON.parse(providersText)).toEqual([{ id: "acme", name: "Acme", type: "oidc" }])
   expect(providersText).not.toContain(ctx.idp.issuer)
   expect(providersText).not.toContain(ctx.idp.clientID)
   expect(providersText).not.toContain("OIDC_CLIENT_SECRET")
@@ -188,7 +229,8 @@ test("sso: public provider names only, PKCE start, cached discovery, verified au
 
   // The state was consumed: replaying the callback cannot mint a second session.
   const replay = await callback(ctx, authorized.callbackUrl, started.cookie)
-  expect(replay.response.status).toBe(401)
+  expect(replay.response.status).toBe(302)
+  expect(replay.location).toBe("/login?ssoError=expired")
   expect(replay.token).toBeUndefined()
 
   // A later sign-in with the same subject reuses the linked account instead of provisioning another.
@@ -224,7 +266,8 @@ test("sso: binds the callback to the starting browser with a single-use correlat
 
   // A callback without the correlation cookie is refused before any account or token work.
   const missing = await callback(ctx, authorized.callbackUrl)
-  expect(missing.response.status).toBe(401)
+  expect(missing.response.status).toBe(302)
+  expect(missing.location).toBe("/login?ssoError=expired")
   expect(missing.token).toBeUndefined()
   expect(missing.cleared).toBe(true)
   expect(ctx.idp.tokenRequests()).toHaveLength(0)
@@ -234,7 +277,7 @@ test("sso: binds the callback to the starting browser with a single-use correlat
   // A correlation cookie from another browser/start does not match either.
   const other = await begin(ctx)
   const mismatched = await callback(ctx, authorized.callbackUrl, other.cookie)
-  expect(mismatched.response.status).toBe(401)
+  expect(mismatched.location).toBe("/login?ssoError=expired")
   expect(mismatched.token).toBeUndefined()
   expect(ctx.idp.tokenRequests()).toHaveLength(0)
   expect(await ctx.identity.userByEmail("carol@example.test")).toBeUndefined()
@@ -249,7 +292,7 @@ test("sso: binds the callback to the starting browser with a single-use correlat
   expect(await ctx.identity.userByEmail("carol@example.test")).toBeTruthy()
 
   const replay = await callback(ctx, authorized.callbackUrl, started.cookie)
-  expect(replay.response.status).toBe(401)
+  expect(replay.location).toBe("/login?ssoError=expired")
   expect(replay.token).toBeUndefined()
   expect(ctx.idp.tokenRequests()).toHaveLength(1)
 })
@@ -323,7 +366,7 @@ test("sso: refuses unverified email, disallowed domain, disabled account and dis
     const started = await begin(ctx)
     const authorized = ctx.idp.authorize(started.authorizationUrl, { ...claims, name: "Refused" })
     const result = await callback(ctx, authorized.callbackUrl, started.cookie)
-    expect(result.response.status).toBe(403)
+    expect(result.location).toBe(failedAt(ctx, "refused"))
     expect(result.token).toBeUndefined()
     expect(await ctx.identity.identity("acme", claims.subject)).toBeUndefined()
   }
@@ -335,7 +378,8 @@ test("sso: refuses unverified email, disallowed domain, disabled account and dis
     email: "disabled@example.test",
     emailVerified: true,
   })
-  expect((await callback(ctx, disabledAuthorized.callbackUrl, disabledStart.cookie)).response.status).toBe(403)
+  const disabledResult = await callback(ctx, disabledAuthorized.callbackUrl, disabledStart.cookie)
+  expect(disabledResult.location).toBe(failedAt(ctx, "refused"))
   expect(await ctx.identity.identity("acme", "sub-disabled")).toBeUndefined()
 
   // autoProvision off refuses an unknown email on an allowed domain.
@@ -346,7 +390,7 @@ test("sso: refuses unverified email, disallowed domain, disabled account and dis
     email: "new@example.test",
     emailVerified: true,
   })
-  expect((await callback(ctx, authorized.callbackUrl, start.cookie)).response.status).toBe(403)
+  expect((await callback(ctx, authorized.callbackUrl, start.cookie)).location).toBe(failedAt(ctx, "refused"))
   expect(await ctx.identity.userByEmail("new@example.test")).toBeUndefined()
   expect(await ctx.identity.identity("acme", "sub-new")).toBeUndefined()
   expect((await ctx.identity.listUsers()).map((account) => account.email).toSorted()).toEqual(
@@ -371,7 +415,7 @@ test("sso: start requires an allowed Origin and the provider secret comes only f
     emailVerified: true,
   })
   const blocked = await callback(ctx, blockedAuthorize.callbackUrl, blockedStart.cookie)
-  expect(blocked.response.status).toBe(500)
+  expect(blocked.location).toBe(failedAt(ctx, "unavailable"))
   expect(blocked.token).toBeUndefined()
   expect(ctx.idp.tokenRequests()).toHaveLength(0)
   expect(await ctx.identity.identity("acme", "sub-secret")).toBeUndefined()
@@ -456,7 +500,7 @@ test("sso: rejects ID tokens with a wrong issuer, audience or nonce before touch
       ...override,
     })
     const result = await callback(ctx, authorized.callbackUrl, started.cookie)
-    expect(result.response.status).toBe(401)
+    expect(result.location).toBe(failedAt(ctx, "failed"))
     expect(result.token).toBeUndefined()
   }
   expect((await ctx.identity.listUsers()).map((account) => account.email)).toEqual([ADMIN.email])
@@ -501,4 +545,250 @@ test("sso: lists linked identities and refuses unlinking the last sign-in method
   expect(await passwordClient.auth.identities()).toHaveLength(1)
   await passwordClient.auth.unlinkIdentity("acme", "sub-pass")
   expect(await passwordClient.auth.identities()).toEqual([])
+})
+
+test("sso google: asks which account, and trusts only Gmail and Workspace addresses", async () => {
+  const ctx = await setup()
+  await ctx.google()
+  expect(await (await fetch(`${ctx.url}/api/auth/sso/providers`)).json()).toEqual([
+    { id: "acme", name: "Acme", type: "google" },
+  ])
+  const started = await begin(ctx)
+  expect(new URL(started.authorizationUrl).searchParams.get("prompt")).toBe("select_account")
+
+  const gmail = await signIn(ctx, { subject: "g-1", email: "Ann@Gmail.com", emailVerified: true })
+  expect(await me(ctx, gmail.token!)).toMatchObject({ email: "ann@gmail.com", role: "contributor" })
+  const workspace = await signIn(ctx, {
+    subject: "g-2",
+    email: "wes@example.test",
+    emailVerified: true,
+    hd: "example.test",
+  })
+  expect(await me(ctx, workspace.token!)).toMatchObject({ email: "wes@example.test" })
+
+  // A work address without `hd` belongs to a personal Google account: it neither provisions nor links.
+  await seedUser(ctx.identity, { email: "owner@example.test" })
+  for (const [subject, email, hd] of [
+    ["g-3", "stranger@example.test", undefined],
+    ["g-4", "owner@example.test", undefined],
+    ["g-5", "owner@example.test", ""],
+  ] as const) {
+    const refused = await signIn(ctx, { subject, email, emailVerified: true, hd })
+    expect(refused.location).toBe(failedAt(ctx, "refused"))
+    expect(refused.token).toBeUndefined()
+    expect(await ctx.identity.identity("acme", subject)).toBeUndefined()
+  }
+  expect(await ctx.identity.userByEmail("stranger@example.test")).toBeUndefined()
+
+  const linked = await signIn(ctx, {
+    subject: "g-6",
+    email: "owner@example.test",
+    emailVerified: true,
+    hd: "example.test",
+  })
+  expect(await me(ctx, linked.token!)).toMatchObject({ email: "owner@example.test" })
+
+  // The subject is the identity: a changed address still signs in to the same account.
+  const moved = await signIn(ctx, { subject: "g-1", email: "ann@elsewhere.test", emailVerified: false })
+  expect(await me(ctx, moved.token!)).toMatchObject({ email: "ann@gmail.com" })
+})
+
+test("sso google: a stored oidc provider with Google's issuer keeps parsing and gets Google's rules", async () => {
+  const ctx = await setup()
+  const settings = await ctx.configure({ issuer: "https://accounts.google.com", defaultRole: "admin" })
+  expect(settings.sso.providers[0]).toMatchObject({ type: "oidc", defaultRole: "admin" })
+  await seedUser(ctx.identity, { email: "owner@example.test" })
+
+  const refused = await signIn(ctx, { subject: "o-1", email: "owner@example.test", emailVerified: true })
+  expect(refused.location).toBe(failedAt(ctx, "refused"))
+  const created = await signIn(ctx, {
+    subject: "o-2",
+    email: "new@example.test",
+    emailVerified: true,
+    hd: "example.test",
+  })
+  expect(await me(ctx, created.token!)).toMatchObject({ role: "contributor" })
+})
+
+test("sso: a github provider is neither listed nor started until it has an adapter", async () => {
+  const ctx = await setup()
+  await ctx.configure({ type: "github", issuer: undefined })
+  expect(await (await fetch(`${ctx.url}/api/auth/sso/providers`)).json()).toEqual([])
+  const response = await startSso(ctx)
+  expect(response.status).toBe(404)
+  expect(response.headers.getSetCookie()).toEqual([])
+  expect(ctx.idp.discoveryRequests()).toBe(0)
+})
+
+test("sso: a provider that changes to github or disappears mid-flow is unavailable", async () => {
+  const ctx = await setup()
+  await ctx.configure()
+  for (const change of [
+    () => ctx.configure({ type: "github", issuer: undefined }),
+    () => ctx.configure({ id: "other" }),
+  ]) {
+    await ctx.configure()
+    const started = await begin(ctx)
+    const authorized = ctx.idp.authorize(started.authorizationUrl, { subject: "gone" })
+    await change()
+    const result = await callback(ctx, authorized.callbackUrl, started.cookie)
+    expect(result.location).toBe(failedAt(ctx, "unavailable"))
+    expect(result.cleared).toBe(true)
+  }
+  expect(ctx.idp.tokenRequests()).toHaveLength(0)
+})
+
+test("sso: a denied consent is cancelled, and only for the browser that started it", async () => {
+  const ctx = await setup()
+  await ctx.configure()
+  const started = await begin(ctx)
+  const state = new URL(started.authorizationUrl).searchParams.get("state")!
+  const denied = `${ctx.url}/api/auth/sso/callback?error=access_denied&state=${state}`
+  expect((await callback(ctx, denied)).location).toBe("/login?ssoError=expired")
+  const result = await callback(ctx, denied, started.cookie)
+  expect(result.location).toBe(failedAt(ctx, "cancelled"))
+  expect(result.cleared).toBe(true)
+  expect((await callback(ctx, denied, started.cookie)).location).toBe("/login?ssoError=expired")
+
+  const other = await begin(ctx)
+  const otherState = new URL(other.authorizationUrl).searchParams.get("state")!
+  const broken = `${ctx.url}/api/auth/sso/callback?error=server_error&state=${otherState}`
+  expect((await callback(ctx, broken, other.cookie)).location).toBe(failedAt(ctx, "failed"))
+  expect(ctx.idp.tokenRequests()).toHaveLength(0)
+})
+
+test("sso: returns to a same-site next path and ignores anything else", async () => {
+  const ctx = await setup()
+  await ctx.configure()
+  const claims = { subject: "sub-next", email: "next@example.test", emailVerified: true }
+  expect((await signIn(ctx, claims, "/agents?tab=runs#top")).location).toBe(`${ctx.url}/agents?tab=runs#top`)
+  for (const next of [
+    "//evil.example/path",
+    "/\\evil.example",
+    "/a\\b",
+    "https://evil.example/path",
+    "javascript:alert(1)",
+    "agents",
+    "/\nevil",
+    "/next\u0000",
+    "/next\u007f",
+    "/.//evil.example",
+    "/a/..//evil.example",
+    "/login?next=/",
+    "/foo/../login",
+    `/${"a".repeat(3000)}`,
+    "",
+  ])
+    expect((await signIn(ctx, claims, next)).location, JSON.stringify(next)).toBe(`${ctx.url}/`)
+})
+
+test("sso audit: success and refusal are recorded without addresses, codes, tokens or subjects", async () => {
+  const ctx = await setup()
+  await ctx.configure()
+  await signIn(ctx, { subject: "sub-audit", email: "audit@example.test", emailVerified: true })
+  const disabled = await seedUser(ctx.identity, { email: "off@example.test", disabled: true })
+  await signIn(ctx, { subject: "sub-off", email: "off@example.test", emailVerified: true })
+  const started = await begin(ctx)
+  const failing = ctx.idp.authorize(started.authorizationUrl, { subject: "sub-bad", nonce: "wrong-nonce" })
+  await callback(ctx, failing.callbackUrl, started.cookie)
+
+  const account = (await ctx.identity.userByEmail("audit@example.test"))!
+  const records = (await ctx.auditRecords()).filter((record) => record.reason !== "password")
+  expect(records.map(({ type, actor, subject, reason }) => ({ type, actor, subject, reason }))).toEqual([
+    { type: "auth.signed_in", actor: account.id, subject: account.id, reason: "sso:acme" },
+    { type: "auth.sign_in_failed", actor: null, subject: disabled.account.id, reason: "refused" },
+    { type: "auth.sign_in_failed", actor: null, subject: null, reason: "failed" },
+  ])
+  const text = JSON.stringify(records)
+  for (const secret of ["example.test", "sub-audit", "sub-off", failing.code, "access-token", CLIENT_SECRET])
+    expect(text).not.toContain(secret)
+})
+
+test("sso audit: a callback without a matching transaction redirects and records nothing", async () => {
+  const ctx = await setup()
+  await ctx.configure()
+  const started = await begin(ctx)
+  const authorized = ctx.idp.authorize(started.authorizationUrl, {
+    subject: "sub-quiet",
+    email: "quiet@example.test",
+    emailVerified: true,
+  })
+  const before = (await ctx.auditRecords()).length
+  const unmatched = [
+    [`${ctx.url}/api/auth/sso/callback?state=unknown&code=x`, started.cookie],
+    [`${ctx.url}/api/auth/sso/callback?code=x`, started.cookie],
+    [authorized.callbackUrl, undefined],
+    [authorized.callbackUrl, "xone_sso=someone-else"],
+  ] as const
+  for (const [url, cookie] of unmatched)
+    expect((await callback(ctx, url, cookie)).location).toBe("/login?ssoError=expired")
+  expect(await ctx.auditRecords()).toHaveLength(before)
+
+  await callback(ctx, authorized.callbackUrl, started.cookie)
+  const signedIn = (await ctx.auditRecords()).length
+  expect(signedIn).toBe(before + 1)
+  expect((await callback(ctx, authorized.callbackUrl, started.cookie)).location).toBe("/login?ssoError=expired")
+  expect(await ctx.auditRecords()).toHaveLength(signedIn)
+})
+
+test("sso audit: with TOTP, success is recorded once, after the second factor, and next survives", async () => {
+  const ctx = await setup()
+  await ctx.configure()
+  const claims = { subject: "sub-totp", email: "totp@example.test", emailVerified: true }
+  const factor = await enrollTotp(ctx, claims)
+  const account = (await ctx.identity.userByEmail(claims.email))!
+  const signedIn = async () =>
+    (await ctx.auditRecords()).filter((record) => record.subject === account.id && record.type === "auth.signed_in")
+  expect(await signedIn()).toHaveLength(1)
+
+  const pending = await signIn(ctx, claims, "/agents?tab=runs")
+  const location = new URL(pending.location!)
+  expect(location.pathname).toBe("/login")
+  expect(location.searchParams.get("next")).toBe("/agents?tab=runs")
+  expect(await signedIn()).toHaveLength(1)
+
+  const challenge = location.searchParams.get("mfaChallenge")
+  expect((await post(ctx, "/api/auth/mfa/verify", { challenge, code: "000000" })).status).toBe(401)
+  expect(await signedIn()).toHaveLength(1)
+  const verified = await post(ctx, "/api/auth/mfa/verify", {
+    challenge,
+    code: Totp.code(factor.secret, factor.step + 1),
+  })
+  expect(verified.status).toBe(200)
+  expect((await signedIn()).map((record) => record.reason)).toEqual(["sso:acme", "sso:acme"])
+})
+
+test("sso audit: a passkey second factor records the SSO success", async () => {
+  const ctx = await setup()
+  await ctx.configure()
+  const claims = { subject: "sub-key", email: "key@example.test", emailVerified: true }
+  const first = await signIn(ctx, claims)
+  const authenticator = createAuthenticator({ rpID: new URL(ctx.url).hostname, origin: ctx.url })
+  const session = { cookie: `xone_session=${first.token}` }
+  const registration = (await (
+    await post(ctx, "/api/auth/passkeys/register/options", {}, session)
+  ).json()) as Auth.PasskeyRegistrationOptions
+  const registered = await post(
+    ctx,
+    "/api/auth/passkeys/register",
+    { name: "Key", response: authenticator.registrationResponse(registration.challenge) },
+    session,
+  )
+  expect(registered.status).toBe(201)
+
+  const pending = await signIn(ctx, claims)
+  const challenge = new URL(pending.location!).searchParams.get("mfaChallenge")
+  const account = (await ctx.identity.userByEmail(claims.email))!
+  const signedIn = async () =>
+    (await ctx.auditRecords()).filter((record) => record.subject === account.id && record.type === "auth.signed_in")
+  expect(await signedIn()).toHaveLength(1)
+  const options = (await (
+    await post(ctx, "/api/auth/passkeys/mfa/options", { challenge })
+  ).json()) as Auth.PasskeyAuthenticationOptions
+  const verified = await post(ctx, "/api/auth/passkeys/mfa/verify", {
+    challenge,
+    response: authenticator.authenticationResponse(options.challenge),
+  })
+  expect(verified.status).toBe(200)
+  expect((await signedIn()).map((record) => record.reason)).toEqual(["sso:acme", "sso:acme"])
 })

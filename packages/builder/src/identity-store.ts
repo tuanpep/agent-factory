@@ -160,6 +160,8 @@ export interface Store {
   /** Every external identity linked to one account, ordered by provider then subject. */
   identitiesForUser(userID: string): Promise<Identity[]>
   createIdentity(identity: Identity): Promise<void>
+  /** Creates an account with its first external identity, or neither when either one is taken. */
+  createUserWithIdentity(account: Account, identity: Omit<Identity, "userID">): Promise<void>
   /** Removes one identity from one account; false when it was not linked there. */
   deleteIdentity(provider: string, subject: string, userID: string): Promise<boolean>
   /**
@@ -312,6 +314,15 @@ export function memory(): Store {
       const key = identityKey(identity.provider, identity.subject)
       if (identities.has(key)) throw new Error("That identity is already linked")
       identities.set(key, clone(identity))
+    },
+    createUserWithIdentity: async (account, identity) => {
+      const key = identityKey(identity.provider, identity.subject)
+      if (identities.has(key)) throw new Error("That identity is already linked")
+      const email = account.email.toLowerCase()
+      if (accounts.has(account.id) || [...accounts.values()].some((other) => other.email.toLowerCase() === email))
+        throw new Error("That account already exists")
+      accounts.set(account.id, clone(account))
+      identities.set(key, clone({ ...identity, userID: account.id }))
     },
     deleteIdentity: async (provider, subject, userID) => {
       const key = identityKey(provider, subject)

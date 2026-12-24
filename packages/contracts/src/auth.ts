@@ -188,15 +188,18 @@ export type MfaVerifyInput = z.infer<typeof MfaVerifyInput>
 export const MfaVerifyResult = User
 export type MfaVerifyResult = z.infer<typeof MfaVerifyResult>
 
-/** Public provider listing: names only. Issuer, client IDs and secret references stay on the server. */
+/** Public provider listing: names and types only. Issuer, client IDs and secret references stay on the server. */
 export const SsoProvider = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  type: z.enum(["oidc", "google", "github"]),
 })
 export type SsoProvider = z.infer<typeof SsoProvider>
 
 export const SsoStartInput = z.object({
   provider: z.string().min(1),
+  /** Same-site path to open after sign-in. The server ignores anything else. */
+  next: z.string().optional(),
 })
 export type SsoStartInput = z.infer<typeof SsoStartInput>
 
@@ -204,6 +207,10 @@ export const SsoStartResult = z.object({
   authorizationUrl: z.string().url(),
 })
 export type SsoStartResult = z.infer<typeof SsoStartResult>
+
+/** Why a sign-in through a provider failed, sent to the login page as `?ssoError=`. */
+export const SsoError = z.enum(["cancelled", "expired", "refused", "link_required", "unavailable", "failed"])
+export type SsoError = z.infer<typeof SsoError>
 
 /** One external sign-in linked to the signed-in account. `name` is the configured provider's display name. */
 export const LinkedIdentity = z.object({

@@ -21,6 +21,7 @@ import {
 export const TRANSACTION_TTL_MS = 10 * 60 * 1000
 
 export interface Provider {
+  type: "oidc" | "google"
   issuer: string
   clientID: string
 }
@@ -39,11 +40,19 @@ export interface Transaction {
   codeVerifier: string
 }
 
-export interface Claims {
+export interface Email {
+  address: string
+  verified: boolean
+  /** The provider controls the address, so it may decide which local account the address belongs to. */
+  authoritative: boolean
+  primary: boolean
+}
+
+/** What every provider adapter returns about the person who signed in. */
+export interface Profile {
   subject: string
-  email?: string
-  emailVerified: boolean
   name?: string
+  emails: Email[]
 }
 
 interface Metadata {
@@ -100,12 +109,13 @@ export async function start(provider: Provider, redirectUri: string, now = Date.
   url.searchParams.set("nonce", nonce)
   url.searchParams.set("code_challenge", codeChallenge)
   url.searchParams.set("code_challenge_method", "S256")
+  if (provider.type === "google") url.searchParams.set("prompt", "select_account")
   return { authorizationUrl: url.href, state, nonce, codeVerifier, expiresAt: now + TRANSACTION_TTL_MS }
 }
 
 /**
  * Validates the authorization response against the single-use transaction, exchanges the code with PKCE, and
- * validates the OIDC issuer, audience and nonce before returning the verified claims.
+ * validates the OIDC issuer, audience and nonce before returning the signed-in profile.
  */
 export async function complete(
   provider: Provider,
@@ -113,7 +123,7 @@ export async function complete(
   redirectUri: string,
   callbackParameters: URLSearchParams,
   transaction: Transaction,
-): Promise<Claims> {
+): Promise<Profile> {
   const issuer = new URL(provider.issuer)
   const { authorizationServer, insecure } = await discover(issuer)
   const client: Client = { client_id: provider.clientID }
@@ -137,10 +147,25 @@ export async function complete(
   const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud]
   if (claims.iss !== authorizationServer.issuer || !audience.includes(provider.clientID))
     throw new Error("The ID token issuer or audience does not match the configured provider")
+  const verified = claims.email_verified === true
   return {
     subject: claims.sub,
-    email: typeof claims.email === "string" ? claims.email : undefined,
-    emailVerified: claims.email_verified === true,
     name: typeof claims.name === "string" && claims.name.trim() ? claims.name : undefined,
+    emails:
+      typeof claims.email === "string"
+        ? [
+            {
+              address: claims.email,
+              verified,
+              // Google vouches only for its own mailboxes and Workspace accounts (`hd`); other providers as before.
+              authoritative:
+                verified &&
+                (provider.type !== "google" ||
+                  claims.email.toLowerCase().endsWith("@gmail.com") ||
+                  (typeof claims.hd === "string" && claims.hd !== "")),
+              primary: true,
+            },
+          ]
+        : [],
   }
 }

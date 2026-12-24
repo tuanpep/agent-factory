@@ -38,6 +38,7 @@ parsing and framing.
 | `guardrail.ts`   | `Guardrail.Spec`: deterministic pattern, PII, secrets and JSON Schema specs, plus classifier (Model port + Studio provider/rubric) and HTTP endpoint guardrails, stages and test-bench results. |
 | `registry.ts`    | `Registry.Item`/`Input`: reusable policies, guardrails, skills and prompts. `Summary`, `Usage`, `Ceiling`.                                                                                      |
 | `catalog.ts`     | `Catalog.Tool`: compiled model-facing tools with source, risk, pin and permissions.                                                                                                             |
+| `next-path.ts`   | `NextPath.safe`: the one same-site check for a `next` path, used by the server and both sites. |
 | `health.ts`      | `Health.Info`.                                                                                                                                                                                  |
 | `error.ts`       | `ErrorBody`: the body of every non-2xx response.                                                                                                                                                |
 | `token-usage.ts` | `TokenUsage.Info`, `empty`, `add`.                                                                                                                                                              |

@@ -7,6 +7,8 @@ import type { Issues } from "@/app/_lib/issues";
 export type SsoProviderDraft = {
   id: string;
   name: string;
+  /** Kept as stored: saving must not turn a Google or GitHub provider into a plain OIDC one. */
+  type: Settings.SsoProviderType;
   issuer: string;
   clientID: string;
   clientSecretRef: string;
@@ -31,6 +33,7 @@ export function blankProvider(): SsoProviderDraft {
   return {
     id: "",
     name: "",
+    type: "oidc",
     issuer: "",
     clientID: "",
     clientSecretRef: "",
@@ -57,6 +60,7 @@ export function validateSsoSettings(
     const parsed = Settings.SsoProvider.safeParse({
       id: draft.id.trim(),
       name: draft.name.trim(),
+      type: draft.type,
       issuer: draft.issuer.trim(),
       clientID: draft.clientID.trim(),
       clientSecretRef: draft.clientSecretRef.trim(),
