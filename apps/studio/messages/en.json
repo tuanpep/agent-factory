@@ -2947,7 +2947,6 @@
       "guardrail": "Guardrail"
     },
     "tabs": {
-      "label": "Registry item sections",
       "editor": "Editor",
       "versions": "Versions",
       "labels": "Labels",
@@ -3245,9 +3244,7 @@
       "cancel": "Cancel"
     },
     "release": {
-      "unpublishedChanges": "Unpublished changes",
       "publish": "Publish",
-      "publishToProduction": "Publish to production",
       "saveFirst": "Save your changes before publishing."
     },
     "releases": {
@@ -3409,6 +3406,27 @@
         "missingSkillFile": "The zip must contain a SKILL.md file.",
         "unsupportedZip": "This zip uses unsupported compression; re-export it from Studio or the CLI.",
         "readFile": "Could not read the selected file."
+      }
+    },
+    "workbench": {
+      "savePublish": "Save and publish",
+      "saveLive": "Save and make live",
+      "publishLive": "Publish and make live",
+      "makeLive": "Make v{version} live",
+      "publishSaved": "Publish saved item",
+      "status": {
+        "new": "Not saved yet",
+        "unpublished": "Not published yet",
+        "latest": "v{version} is the latest version",
+        "live": "v{published} is live",
+        "pending": "v{published} is live · v{version} is not live yet",
+        "notLive": "v{version} is published · nothing is live yet",
+        "unsaved": "unsaved changes"
+      },
+      "effect": {
+        "default": "Publishing or moving a label updates agent drafts. A published agent keeps its version until you publish that agent again.",
+        "guardrail": "Published agents, platform guardrails included, keep the guardrail version they were published with until you publish them again. A guardrail newly added to the platform applies at once. Labels do not change which version agents get.",
+        "ceiling": "This policy is the permission ceiling. Stricter rules apply to the next run once published. Looser rules reach an agent only when you publish that agent again."
       }
     }
   },
@@ -3820,6 +3838,17 @@
     "noMatchesHint": "Try a different name, prefix or category.",
     "footer": {
       "hint": "↑↓ to move · Enter to open · Esc to close"
+    }
+  },
+  "Workbench": {
+    "more": "More actions",
+    "sections": "Page sections",
+    "tabs": {
+      "build": "Build",
+      "test": "Test",
+      "release": "Release",
+      "operate": "Operate",
+      "settings": "Settings"
     }
   }
 }

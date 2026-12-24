@@ -73,6 +73,32 @@ validation in feature libs. Use `@xone/ui` `PageHeader` for page titles and `Bas
 Lists are full width and sit on the page (no wrapping Card). Primary entities open on routes, not drawers or list-side
 forms.
 
+### Workbench frame
+
+`workbench-frame.tsx` is the page shared by library items, and next agents and toolboxes: header, status line, one
+primary action, an overflow menu and at most five tabs (Build, Test, Release, Operate, Settings). It holds no rules of
+any type, so a feature passes them in and keeps its own form, dirty guard, dialogs and conflict handling:
+
+```tsx
+<form onSubmit={save} onKeyDown={saveShortcut}>
+  <WorkbenchFrame
+    title={name}
+    health={<Badge />}
+    status="v2 is live · v3 is not live yet"
+    saveStatus={{ state: saveState, error }}
+    primary={{ label: "Save draft", submit: true }} // chosen by state; omit when nothing is waiting
+    menu={{ export: {...}, copy: {...}, delete: {...} }}
+    tabs={{ value: tab, onChange: setTab, groups: { build: [{ value: "editor", label, count, content }] } }}
+    notices={alerts}
+    aside={{ label: "Try it", content }} // optional side panel, beside the content from 75em
+  />
+</form>
+```
+
+Each tab holds sections. A section's `value` is what the feature keeps in `?tab=`, so existing links keep working; a tab
+with several sections shows a segmented control, a type shows only the tabs it gives sections to, and `count` adds a red
+badge. Leave `tabs` out for a new item and pass `children`. On desktop the header row stays visible while scrolling.
+
 ### Widths
 
 `PageContainer` (`PAGE_WIDTHS`) sets the content frame; all values are max widths in px and lists stay full width:
@@ -81,7 +107,7 @@ forms.
 | ---------- | --------- | ------------------------------------------------------- |
 | `full`     | none      | Lists, overview, catalog, full-width pages (`ListPage`) |
 | `agent`    | 880       | Agent editor (`EditorPage` default)                     |
-| `registry` | 880       | Registry item editor                                    |
+| `registry` | 880       | Library item workbench                                  |
 | `toolbox`  | 1040      | Toolbox editor (main + aside master-detail)             |
 | `form`     | 760       | Small forms such as users and secrets                   |
 | `ceiling`  | 640       | Ceiling policy form and small single-column cards       |

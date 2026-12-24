@@ -420,8 +420,8 @@ it("deprecates a version with an optional reason", async () => {
   );
 });
 
-it("shows unpublished changes only with autoPromote off and publishes with or without production", async () => {
-  nav.search = "editor";
+it("says what is not live, publishes the saved item and makes the latest version live", async () => {
+  nav.search = "tab=versions";
   const detail = policy({ labels: { latest: 2, production: 1 } });
   const version = Registry.Version.parse({
     itemID: POLICY_ID,
@@ -465,7 +465,14 @@ it("shows unpublished changes only with autoPromote off and publishes with or wi
         });
         return json(promoted);
       }
-      throw new Error(`Unexpected fetch ${url}`);
+      if (url.endsWith(`/api/registry/${POLICY_ID}/versions`)) {
+        return json([version]);
+      }
+      if (url.endsWith(`/labels/production/gate`)) {
+        return json({ requireTests: false });
+      }
+      if (url.endsWith(`/api/registry/${POLICY_ID}/checks`)) return json([]);
+      return json([]);
     },
   );
   vi.stubGlobal("fetch", fetchMock);
@@ -473,8 +480,10 @@ it("shows unpublished changes only with autoPromote off and publishes with or wi
 
   render(<RegistryEditor detail={detail} usage={unused} onReload={onReload} />);
 
-  expect(await screen.findByText("Unpublished changes")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+  expect(
+    await screen.findByText("v1 is live · v2 is not live yet"),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Publish saved item" }));
   await waitFor(() =>
     expect(writes).toEqual([
       {
@@ -485,16 +494,16 @@ it("shows unpublished changes only with autoPromote off and publishes with or wi
     ]),
   );
 
-  fireEvent.click(
-    screen.getByRole("button", { name: "Publish to production" }),
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Make v2 live" })).toBeEnabled(),
   );
+  fireEvent.click(screen.getByRole("button", { name: "Make v2 live" }));
+  const dialog = await screen.findByRole("dialog");
+  const confirm = within(dialog).getByRole("button", { name: "Promote" });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
   await waitFor(() =>
     expect(writes).toEqual([
-      {
-        url: `/api/registry/${POLICY_ID}/versions`,
-        method: "POST",
-        body: "{}",
-      },
       {
         url: `/api/registry/${POLICY_ID}/versions`,
         method: "POST",

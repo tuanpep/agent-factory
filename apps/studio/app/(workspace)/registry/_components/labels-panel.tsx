@@ -334,6 +334,7 @@ function LabelMoveDialog({
   currentVersion,
   versions,
   usage,
+  effect,
   onClose,
   onMoved,
 }: {
@@ -343,6 +344,7 @@ function LabelMoveDialog({
   currentVersion?: number;
   versions: Registry.VersionSummary[];
   usage?: Registry.Usage;
+  effect?: string;
   onClose: () => void;
   onMoved: (item: Registry.Item) => void;
 }) {
@@ -485,6 +487,7 @@ function LabelMoveDialog({
           </Text>
           <VersionDiff itemID={itemID} from={pair?.from} to={pair?.to} />
         </Stack>
+        {effect && <Text size="sm">{effect}</Text>}
         <ImpactList label={effectiveLabel} usage={usage} />
         <Textarea
           label={t("reason")}
@@ -515,11 +518,13 @@ export function RegistryLabelsPanel({
   usage,
   readOnly = false,
   onChanged,
+  effect,
 }: {
   item: Registry.Item;
   usage?: Registry.Usage;
   readOnly?: boolean;
   onChanged?: () => void;
+  effect?: string;
 }) {
   const t = useTranslations("Registry.labels");
   const itemID = item.id;
@@ -691,6 +696,7 @@ export function RegistryLabelsPanel({
           mode="add"
           versions={versionRows}
           usage={usage}
+          effect={effect}
           onClose={() => setDialog(undefined)}
           onMoved={handleMoved}
         />
@@ -704,6 +710,7 @@ export function RegistryLabelsPanel({
           currentVersion={labels[dialog.label]}
           versions={versionRows}
           usage={usage}
+          effect={effect}
           onClose={() => setDialog(undefined)}
           onMoved={handleMoved}
         />

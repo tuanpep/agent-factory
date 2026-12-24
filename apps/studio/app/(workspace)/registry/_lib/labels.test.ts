@@ -8,7 +8,6 @@ import {
   buildPromoteInput,
   comparisonPair,
   defaultTargetVersion,
-  hasUnpublishedChanges,
   labelEntries,
   labelImpact,
   labelsOf,
@@ -69,19 +68,11 @@ it("orders labels with production first, custom labels next and latest last", ()
   ]);
 });
 
-it("only flags unpublished changes when autoPromote is off", () => {
+it("reads labels and the autoPromote setting", () => {
   expect(labelsOf(item("prompt", { latest: 2 }))).toEqual({ latest: 2 });
   expect(autoPromoteOff(settings(true))).toBe(false);
   expect(autoPromoteOff(settings(false))).toBe(true);
   expect(autoPromoteOff(undefined)).toBe(false);
-  expect(hasUnpublishedChanges(item("prompt"))).toBe(true);
-  expect(hasUnpublishedChanges(item("prompt", { latest: 2 }))).toBe(true);
-  expect(
-    hasUnpublishedChanges(item("prompt", { latest: 2, production: 1 })),
-  ).toBe(true);
-  expect(
-    hasUnpublishedChanges(item("prompt", { latest: 2, production: 2 })),
-  ).toBe(false);
 });
 
 it("splits agents into followers of the label, unaffected pins and other labels", () => {
