@@ -9,7 +9,7 @@ Mantine UI; depends only on `@xone/contracts` and `@xone/ui`.
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `/login`                                          | Email/password sign-in; sets the HttpOnly session cookie used by `/api/*`                                                        |
 | `/`                                               | Overview workbench: counts, runs, spend, broken agents, toolbox drafts, pending reviews, role-aware shortcuts                    |
-| `/agents`, `/agents/new`, `/agents/[id]`          | Agents list (search/filter/sort in URL) and sectioned editor with saved effective config; writes are admin                       |
+| `/agents`, `/agents/new`, `/agents/[id]`          | Agents list (search/filter/sort in URL) and workbench (`?tab=`, see below); creating is admin                                    |
 | `/toolboxes`, `/toolboxes/new`, `/toolboxes/[id]` | Toolboxes list and tabbed editor (`?tab=general\|auth\|sources\|operations\|test\|versions\|changes\|settings`, `?op=`)          |
 | `/registry`, `/registry/new`, `/registry/[id]`    | Registry list with kind tabs (`?kind=policy\|guardrail\|skill\|prompt`) and per-kind editors; admin writes and files             |
 | `/catalog`, `/catalog/[tool]`                     | Compiled tool catalog with `?q=`/`?category=` server filters and read-only detail route                                          |
@@ -75,7 +75,7 @@ forms.
 
 ### Workbench frame
 
-`workbench-frame.tsx` is the page shared by library items, and next agents and toolboxes: header, status line, one
+`workbench-frame.tsx` is the page shared by agents, library items and toolboxes: header, status line, one
 primary action, an overflow menu and at most five tabs (Build, Test, Release, Operate, Settings). It holds no rules of
 any type, so a feature passes them in and keeps its own form, dirty guard, dialogs and conflict handling:
 
@@ -99,6 +99,11 @@ Each tab holds sections. A section's `value` is what the feature keeps in `?tab=
 with several sections shows a segmented control, a type shows only the tabs it gives sections to, and `count` adds a red
 badge. Leave `tabs` out for a new item and pass `children`. On desktop the header row stays visible while scrolling.
 
+The agent workbench keeps the old `?tab=` values as section names: `editor` and `effective` (Build), `tests`, `test`,
+`comparison` and `scores` (Test), `versions` and `changes` (Release), `runs`, `triggers` and `memory` (Operate) and
+`maintainers` (Settings). Triggers and stored memories are admin-only on the server, so others do not get them. From
+75em, "Try it" and "What will run" sit beside Build.
+
 ### Widths
 
 `PageContainer` (`PAGE_WIDTHS`) sets the content frame; all values are max widths in px and lists stay full width:
@@ -106,7 +111,7 @@ badge. Leave `tabs` out for a new item and pass `children`. On desktop the heade
 | Variant    | Max width | Use                                                     |
 | ---------- | --------- | ------------------------------------------------------- |
 | `full`     | none      | Lists, overview, catalog, full-width pages (`ListPage`) |
-| `agent`    | 880       | Agent editor (`EditorPage` default)                     |
+| `agent`    | 880       | `EditorPage` default                                    |
 | `registry` | 880       | Library item workbench                                  |
 | `toolbox`  | 1040      | Toolbox editor (main + aside master-detail)             |
 | `form`     | 760       | Small forms such as users and secrets                   |

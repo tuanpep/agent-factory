@@ -87,6 +87,10 @@ error count. Optional sections start collapsed with a one-line summary, such as 
 **Creating an agent takes three fields:** name, instructions and model. Tools are optional. Saving opens the full
 workbench, ready to try.
 
+**Agents have no review step of their own.** The only gate is a release policy on a label, so a guarded `production`
+offers *Check release* (the release comparison) instead of *Submit for review*. Creating an agent publishes version 1.
+Triggers and stored memories are admin-only on the server, so maintainers who are not admins do not see them.
+
 ## Other screens
 
 - **Home:** failed runs, broken agents, pending reviews, then drafts. Success rate shows its sample size.

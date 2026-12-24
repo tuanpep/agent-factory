@@ -1903,7 +1903,71 @@
       "restored": "Restored",
       "promote": "Promote v{version} to {label}"
     },
-    "viewToolboxVersions": "View {name} versions"
+    "viewToolboxVersions": "View {name} versions",
+    "workbench": {
+      "newStatus": "Creating saves the agent and publishes version 1.",
+      "create": "Create agent",
+      "saveDraft": "Save draft",
+      "publish": "Publish v{version}",
+      "publishLive": "Publish and make live",
+      "makeLive": "Make v{version} live",
+      "checkRelease": "Check release",
+      "publishTitle": "Publish v{version}",
+      "noVersions": "No published versions to compare yet.",
+      "tryIt": "Try it",
+      "whatWillRun": "What will run",
+      "side": "Side panel",
+      "status": {
+        "live": "v{published} is live",
+        "nothingLive": "Nothing is live yet",
+        "waiting": "v{version} is published, not live",
+        "draftChanges": "draft has changes",
+        "unsaved": "unsaved changes"
+      },
+      "sections": {
+        "instructions": "Instructions",
+        "io": "Inputs and outputs",
+        "setup": "Setup",
+        "cases": "Saved cases",
+        "comparison": "Release comparison",
+        "memories": "Stored memories",
+        "general": "General",
+        "references": "Knowledge and skills"
+      },
+      "summary": {
+        "tools": "{count, plural, =0 {none} one {# tool source} other {# tool sources}}",
+        "added": "{count, plural, =0 {none} other {# added}}",
+        "declared": "{count, plural, =0 {none} other {# declared}}",
+        "permissions": "{count, plural, =0 {defaults} one {# setting} other {# settings}}",
+        "on": "on",
+        "off": "off"
+      },
+      "effect": {
+        "publishLive": "Publishing freezes the draft and its parts as a new version and makes it live. New runs use it; runs already accepted keep their version.",
+        "publish": "Publishing freezes the draft and its parts as a new version. It is not live until you make it live.",
+        "publishGuarded": "Publishing freezes the draft and its parts as a new version. Production is guarded: it moves only after a release check passes.",
+        "makeLive": "New runs use this version. Runs already accepted and pinned sessions keep their own, and platform restrictions added since still apply."
+      }
+    },
+    "runs": {
+      "title": "Recent runs",
+      "description": "The newest runs of this agent that you can see.",
+      "task": "Task",
+      "status": "Status",
+      "started": "Started",
+      "empty": "No runs yet.",
+      "statuses": {
+        "running": "Running",
+        "completed": "Completed",
+        "max_steps": "Step limit",
+        "looped": "Looped",
+        "blocked": "Blocked",
+        "budget_exceeded": "Over budget",
+        "aborted": "Stopped",
+        "failed": "Failed",
+        "interrupted": "Interrupted"
+      }
+    }
   },
   "Toolboxes": {
     "title": "Toolboxes",

@@ -31,12 +31,15 @@ export function AgentReleasePanel({
   versions,
   labels,
   readOnly = false,
+  canCompare = true,
   onMoved,
 }: {
   agentID: string;
   versions: readonly AgentSpec.VersionSummary[];
   labels: Record<string, number>;
   readOnly?: boolean;
+  /** Running a comparison is admin-only on the server. */
+  canCompare?: boolean;
   onMoved: () => Promise<void>;
 }) {
   const t = useTranslations("Agents.release");
@@ -259,22 +262,24 @@ export function AgentReleasePanel({
               />
             </Group>
             <Group gap="sm">
-              <Button
-                type="button"
-                loading={action.pending}
-                disabled={selected === "" || label.trim() === ""}
-                onClick={() =>
-                  void perform(() =>
-                    client.agent.compareReleases(agentID, {
-                      version: Number(selected),
-                      label: label.trim(),
-                      model,
-                    }),
-                  )
-                }
-              >
-                {t("compare")}
-              </Button>
+              {canCompare && (
+                <Button
+                  type="button"
+                  loading={action.pending}
+                  disabled={selected === "" || label.trim() === ""}
+                  onClick={() =>
+                    void perform(() =>
+                      client.agent.compareReleases(agentID, {
+                        version: Number(selected),
+                        label: label.trim(),
+                        model,
+                      }),
+                    )
+                  }
+                >
+                  {t("compare")}
+                </Button>
+              )}
               {restorable && (
                 <Button
                   type="button"

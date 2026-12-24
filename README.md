@@ -772,7 +772,7 @@ says only that tools or knowledge were. A draft that cannot run answers `state: 
 carries the draft `revision`, the identity of each dependency and a `fingerprint` that changes with any of them;
 `?expectedDraftRevision=` answers `409` when the draft has moved on. The context estimate counts about four characters a
 token and leaves out the `ask_user` definition, recalled memory, history, the task and attachments. Studio shows the
-preview on the agent's effective configuration tab.
+preview in the agent workbench under "What will run".
 
 For a routing agent the preview carries `route` and describes the chosen prompts and model. It routes as a run started
 the same way would, with the caller's region and role; `?inputs=` (a JSON object) supplies inputs, and `?region=` and
