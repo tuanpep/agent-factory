@@ -5,20 +5,31 @@ import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresStore } from "@xone/agent/store/postgres"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
+import { PostgresAgentTestStore } from "@xone/builder/agent-test-store/postgres"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
+import { PostgresAuditStore } from "@xone/builder/audit-store/postgres"
 import type { Builder } from "@xone/builder/builder"
+import { PostgresChannelStore } from "@xone/builder/channel-store/postgres"
 import { S3FileStore } from "@xone/builder/file-store/s3"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
+import { PostgresKnowledgeStore } from "@xone/builder/knowledge-store/postgres"
+import { Mailer } from "@xone/builder/mailer"
+import { MemoryExtraction } from "@xone/builder/memory-extraction"
+import { PostgresMemoryStore } from "@xone/builder/memory-store/postgres"
 import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
+import { PostgresRateLimitStore } from "@xone/builder/rate-limit/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
+import { PostgresScoreStore } from "@xone/builder/score-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
+import { PostgresTriggerStore } from "@xone/builder/trigger-store/postgres"
 import { Hosts } from "@xone/contracts/hosts"
 import { Bootstrap } from "./bootstrap"
 import { Lease } from "./lease"
 import { Server } from "./server"
 import { Shutdown } from "./shutdown"
+import { Telemetry } from "./telemetry"
 
 const config = await Config.load({ env: process.env }).catch((cause: unknown) => {
   console.error(cause instanceof Error ? cause.message : cause)
@@ -34,6 +45,14 @@ const adapters = [
   PostgresIdentityStore,
   PostgresSecretStore,
   PostgresProviderStore,
+  PostgresAuditStore,
+  PostgresRateLimitStore,
+  PostgresMemoryStore,
+  PostgresTriggerStore,
+  PostgresScoreStore,
+  PostgresAgentTestStore,
+  PostgresKnowledgeStore,
+  PostgresChannelStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -42,8 +61,24 @@ await Migrations.applyAll(
   console.error("Cannot prepare PostgreSQL (XONE_DATABASE_URL):", cause instanceof Error ? cause.message : cause)
   process.exit(1)
 })
-const [runAdapter, agentAdapter, registryAdapter, , toolboxAdapter, identityAdapter, secretAdapter, providerAdapter] =
-  adapters
+const [
+  runAdapter,
+  agentAdapter,
+  registryAdapter,
+  ,
+  toolboxAdapter,
+  identityAdapter,
+  secretAdapter,
+  providerAdapter,
+  auditAdapter,
+  rateLimitAdapter,
+  memoryAdapter,
+  triggerAdapter,
+  scoreAdapter,
+  agentTestAdapter,
+  knowledgeAdapter,
+  channelAdapter,
+] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
 const registry = registryAdapter.connect(sql)
@@ -51,6 +86,15 @@ const toolboxes = toolboxAdapter.connect(sql)
 const identity = identityAdapter.connect(sql)
 const secretStore = secretAdapter.connect(sql)
 const providers = providerAdapter.connect(sql)
+const audit = auditAdapter.connect(sql)
+const rateLimit = rateLimitAdapter.connect(sql)
+const memoryStore = memoryAdapter.connect(sql)
+const memoryJobs = memoryAdapter.connectJobs(sql)
+const triggers = triggerAdapter.connect(sql)
+const scores = scoreAdapter.connect(sql)
+const agentTests = agentTestAdapter.connect(sql)
+const knowledgeStore = knowledgeAdapter.connect(sql)
+const channelStore = channelAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -63,12 +107,16 @@ if (createdAdmin) console.log("Created the bootstrap admin account.")
 const initialSettings = await registry.settings()
 let activeApp: Builder.Info | undefined
 const files = S3FileStore.open(config.files)
+const linkSecret = process.env.XONE_ARTIFACT_LINK_SECRET?.trim()
 const artifacts = Artifacts.create({
   store: PostgresArtifactStore.connect(sql),
   files,
   writes: () => activeApp?.settings.current().artifactWrites ?? initialSettings.artifactWrites,
+  retentionDays: () => activeApp?.settings.current().artifactRetentionDays ?? initialSettings.artifactRetentionDays,
+  ...(linkSecret ? { linkSecret } : {}),
   report: (entry) => console.info("artifact", entry),
 })
+const mailer = openMailer(process.env)
 const application = await Server.compose(config, {
   runs,
   agents: store,
@@ -78,12 +126,45 @@ const application = await Server.compose(config, {
   secretStore,
   secretKeyring,
   providers,
+  audit,
+  rateLimit,
+  memoryStore,
+  triggers,
+  scores,
+  agentTests,
+  knowledgeStore,
+  channelStore,
   files,
   artifacts,
   env: process.env,
+  mailer,
+  publicUrl: process.env.XONE_PUBLIC_URL,
+})
+// Subscribe before recovering orphaned runs so resumed and interrupted runs are traced too. No endpoint, no exporter.
+const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(process.env), {
+  scores: application.builder.scores,
 })
 const app = application.builder
 activeApp = app
+const memoryExtraction = MemoryExtraction.create({
+  runs: app.engine.store,
+  memories: app.memoryStore,
+  agents: app.engine.agents,
+  agentStore: store,
+  jobs: memoryJobs,
+  settings: () => app.settings.current(),
+  modelFor: ({ agent }) => {
+    const configured = app.settings.current().memory.extractionModel
+    if (!configured) return app.engine.modelFor(agent)
+    const providers = app.providers.list()
+    const provider =
+      providers.find((candidate) => candidate.models.includes(configured)) ??
+      (agent.provider === undefined ? undefined : app.providers.get(agent.provider)) ??
+      providers[0]
+    if (!provider) return app.engine.modelFor(agent)
+    return app.engine.modelFor({ ...agent, provider: provider.id, model: configured })
+  },
+})
 void artifacts.sweep()
 const artifactSweep = setInterval(() => void artifacts.sweep(), Artifacts.SWEEP_MS)
 // Runs whose process died continue from their last checkpoint; those without one are closed as interrupted.
@@ -93,6 +174,25 @@ const recovered = await app.engine.recover({ resume: app.settings.current().reco
 const stopLease = Lease.keep(app.engine, () => app.settings.current().recovery.leaseSeconds * 1000)
 let stopped = false
 let sweepTimer: ReturnType<typeof setTimeout> | undefined
+// Due cron triggers are claimed by compare-and-swap inside the same periodic loop as orphan recovery.
+const runCron = async () => {
+  const due = await app.triggers.runDue().catch((cause: unknown) => {
+    console.error("Could not check cron triggers; trying again at the next sweep.", cause)
+    return undefined
+  })
+  if (!due) return
+  if (due.started.length) console.log(`Started ${due.started.length} run(s) from cron triggers.`)
+  for (const failure of due.failed)
+    console.error(`Cron trigger ${failure.triggerID} could not start a run: ${failure.message}`)
+}
+await runCron()
+const runMemoryExtraction = async () => {
+  const extracted = await memoryExtraction.runDue().catch((cause: unknown) => {
+    console.error("Could not process background memory extraction; trying again at the next sweep.", cause)
+    return undefined
+  })
+  if (extracted?.processed) console.log(`Extracted memories from ${extracted.processed} run(s).`)
+}
 const sweep = async () => {
   const recovery = app.settings.current().recovery
   const later = await app.engine.recover({ resume: recovery.resume }).catch((cause: unknown) => {
@@ -104,6 +204,10 @@ const sweep = async () => {
     if (later.interrupted.length)
       console.log(`Marked ${later.interrupted.length} run(s) from a dead process as interrupted.`)
   }
+  if (later?.incompatible?.length)
+    console.log(`Left ${later.incompatible.length} run(s) for a worker that can continue them.`)
+  await runCron()
+  await runMemoryExtraction()
   if (stopped) return
   sweepTimer = setTimeout(() => void sweep(), Math.max(1, (app.settings.current().recovery.leaseSeconds * 1000) / 3))
 }
@@ -126,6 +230,17 @@ if (recovered.interrupted.length) {
   console.log(`Marked ${recovered.interrupted.length} run(s) from a previous process as interrupted.`)
 }
 if (recovered.resumed.length) console.log(`Resumed ${recovered.resumed.length} run(s) from a previous process.`)
+// Channel messages that wait, and replies owed to a channel, are picked up once a second.
+let channelTimer: ReturnType<typeof setTimeout> | undefined
+const channelSweep = async () => {
+  await application.channels
+    .tick()
+    .catch((cause: unknown) => console.error("Could not process messaging channels; trying again.", cause))
+  if (!stopped) channelTimer = setTimeout(() => void channelSweep(), 1000)
+}
+void channelSweep()
+// Extraction can make model calls for many finished runs, so it starts after the server is listening.
+void runMemoryExtraction()
 
 let shuttingDown = false
 const shutdown = () => {
@@ -135,9 +250,13 @@ const shutdown = () => {
   stopLease()
   if (sweepTimer !== undefined) clearTimeout(sweepTimer)
   clearInterval(artifactSweep)
+  if (channelTimer !== undefined) clearTimeout(channelTimer)
   void Shutdown.stop({
     server,
     close: async () => {
+      await application.channels.close()
+      await telemetry.close()
+      await memoryExtraction.close()
       await app.close()
       await sql.close()
     },
@@ -147,3 +266,29 @@ const shutdown = () => {
 }
 process.on("SIGINT", shutdown)
 process.on("SIGTERM", shutdown)
+
+/** Reads optional mail configuration. Without XONE_MAILER the server sends no mail and returns copyable links. */
+function openMailer(env: Record<string, string | undefined>): Mailer.Port | undefined {
+  const mode = env.XONE_MAILER?.trim().toLowerCase()
+  if (!mode) return undefined
+  if (mode === "console") return Mailer.console()
+  if (mode !== "smtp") throw new Error('XONE_MAILER must be "console" or "smtp"')
+  const host = env.XONE_SMTP_HOST?.trim()
+  if (!host) throw new Error("XONE_SMTP_HOST is required when XONE_MAILER=smtp")
+  const rawPort = env.XONE_SMTP_PORT?.trim()
+  const port = rawPort ? Number(rawPort) : undefined
+  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535))
+    throw new Error("XONE_SMTP_PORT must be an integer between 1 and 65535")
+  const from = env.XONE_MAIL_FROM?.trim()
+  if (!from) throw new Error("XONE_MAIL_FROM is required when XONE_MAILER=smtp")
+  const secure = ["1", "true"].includes(env.XONE_SMTP_SECURE?.trim().toLowerCase() ?? "")
+  const user = env.XONE_SMTP_USER?.trim()
+  return Mailer.smtp({
+    host,
+    port,
+    secure,
+    user: user || undefined,
+    password: user ? (env.XONE_SMTP_PASSWORD ?? "") : undefined,
+    from,
+  })
+}

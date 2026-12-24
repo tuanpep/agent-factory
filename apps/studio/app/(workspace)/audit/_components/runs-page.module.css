@@ -1,0 +1,37 @@
+.workbench {
+  display: grid;
+  grid-template-columns: minmax(180px, 30%) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.list {
+  max-height: 65dvh;
+  padding: 4px;
+  overflow: auto;
+}
+
+.fact {
+  overflow-wrap: anywhere;
+}
+
+.timeline {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timeline li {
+  padding: 8px 0;
+  border-top: 1px solid var(--antd-color-border-secondary);
+}
+
+@media (width < 56em) {
+  .workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .list {
+    max-height: 30dvh;
+  }
+}

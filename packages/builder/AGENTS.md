@@ -15,19 +15,65 @@ live registry, and wires the engine to it. Any save or settings update recompile
 - `provider-store.ts` and `provider-store/postgres.ts` persist Studio-managed model providers with their API keys only
   as `SecretBox` sealed ciphertext; plaintext keys never leave the builder except when constructing the selected
   provider's model client and are redacted from stored records, events and exports.
+- Classifier guardrails resolve their Studio provider and model through `@xone/agent`'s Model port; a provider used
+  by a guardrail cannot be removed. HTTP guardrails POST through `HttpRequest.send` (so every hop runs through
+  `Egress.inspect`) and resolve credential secret references through the `resolveSecret` server callback, never
+  storing or returning secret values.
 - `toolbox-store.ts` and `toolbox-store/postgres.ts` own versioned toolboxes in the current per-scope pattern:
   `toolbox` head, immutable `toolbox_version`, `tool_definition_snapshot` and `toolbox_test` in scope `toolbox`.
   The unified `config`/`config_version` store proposal remains a future cross-cutting migration.
 - `secrets.ts` holds Phase 1 environment-backed secret references and `values()` redaction; `hash.ts` owns canonical
   JSON and definition hashing. Platform behavior settings are persisted through the registry store's `setting` table
   as the fixed `settings` key.
-- `artifacts.ts` owns generated file writes, scoped reads and cleanup. `artifact-store.ts` owns the metadata port;
+- `sampling.ts` scores a sample of delivered runs under `scoring.sampling`. It only reads runs; its records live beside
+  scores in `score-store.ts` and never reach score listeners, traces or test cases. Every limit (consent, scope,
+  retention, budget) is checked when a run is sampled and again when it is scored. Money fails closed: no call without a
+  configured price, and a sent call is stored as of unknown cost before it goes out.
+- `completion.ts` compiles an agent's `completion` policy into the engine's rules, with the judge's prompt and verdict
+  from `scoring.ts`. An enabled judge with no usable provider or price is unavailable, never a pass; a release stores its
+  provider and model.
+- `run-audit.ts` projects one run and its delegated runs for audit on every read. It stores nothing and never adds the
+  task, inputs, model text, tool arguments or output; a new field must hold none of them.
+- `evidence.ts` checks stored citations against the viewer's current access before they are served; new places that
+  serve runs or events must go through it, `context.selected` references included. Stored records are never rewritten.
+- `artifacts.ts` owns generated file writes, scoped reads and cleanup. A file past retention is refused by every read
+  at once, not only after the sweep removes it; signed links never outlive it. `artifact-store.ts` owns the metadata port;
   `file-store/s3.ts` stores the bytes. Artifact cleanup never touches skill attachments or ready files.
 - An item in use (by an agent, or as the ceiling) cannot be deleted. An MCP server must connect before it is stored;
   `${env:NAME}` in header values is filled from `env`, only for names in platform settings `registry.allowEnv` (never in a URL),
   so secrets never reach the store. The registry never starts a command: a stored stdio server is recorded as an error.
 - Every write compiles first: a definition that cannot run is refused and stored nowhere.
+- `release.ts` and `Builder`'s `freeze`/`compileNode` own release manifests. A published version runs from its manifest:
+  anything new that changes behavior is pinned there (and bumps `Release.COMPILER` when old manifests would read
+  differently). Current platform settings may only narrow it. Never rewrite a stored manifest or hash, and never put a
+  secret value, or a digest of one, in it.
+
+- `routing.ts` applies an agent's routing choice: only prompt, recorded parts and models change. `builder.ts` compiles
+  every choice when the agent compiles and pins it in the release. Rules read user attributes only from
+  `Options.activeUser`, and a choice that is no longer approved or no longer selected is refused, never replaced.
+- `provider-switch.ts` owns the approved provider switch: what may be enabled (writes only, so a later revocation never
+  stops an agent from compiling), the pinned alternatives and the checks made again before each call of one. Current
+  settings can only take away what a release pinned.
+- `release-gate.ts` judges release comparisons; `Builder`'s `promoteAgent` is the only place a release policy is
+  enforced, and any new path that moves an agent label goes through it or skips guarded labels (as publish does). Label
+  movements are appended by the agent store's `promote` in the same write.
+- `agent-test-isolation.ts` binds what a test run may reach: only built-in file, memory, clock and skill tools run,
+  over fresh stores; every other tool and service guardrail answers from the case's fixtures or is denied. A new tool
+  or a guardrail type that leaves the process must be covered there. `agent-test-assertions.ts` judges what was recorded.
+
+- `integrations.ts` governs a bound agent key or trigger. `admitRun` applies it, so every entry point does; a new one
+  starts through `integrations.start` and a new read path for agent keys goes through `integrations.authorize` and
+  `project`. A caller that was ever bound never falls back to unbound access.
+
+- `channels.ts` is the messaging channel: verify, then claim the event, then dispatch through `admitRun` with the
+  event as the run's request identity. Replies are derived from stored runs and waits into the `channel-store` outbox.
+  A new channel adapter implements `ChannelPort.Port` in `channel/`; it must be able to look a delivery up, and it
+  reports `NotSent` only when the channel certainly took nothing. A channel action never carries admin rights.
 
 ## Tests
 
 `bun test` uses the memory store. Set `XONE_TEST_DATABASE_URL` to also run the store tests against PostgreSQL.
+
+- Long-term memory is written only through `memory-policy.ts` (guardrails, preference allowlist, retention); consent,
+  deletions and expected revisions are checked inside each `memory-store` adapter's write. Background writers take
+  `builder.memoryStore`, never the raw adapter.

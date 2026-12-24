@@ -2,6 +2,7 @@ import { describe, expect, setSystemTime, test } from "bun:test"
 import { z } from "zod"
 
 import { Api } from "../src/api"
+import { Client } from "../src/client"
 import { Event } from "../src/event"
 import { Identifier } from "../src/identifier"
 import { Run } from "../src/run"
@@ -27,6 +28,30 @@ describe("Event.Info", () => {
     expect(Event.Info.safeParse({ ...base, seq: 0, type: "run.failed", message: "x" }).success).toBe(false)
   })
 
+  test("parses model.switched and the answering model on step.finished", () => {
+    expect(
+      Event.Info.parse({
+        ...base,
+        type: "model.switched",
+        step: 2,
+        from: "primary",
+        to: "backup",
+        reason: "rate_limit",
+      }),
+    ).toMatchObject({ type: "model.switched", from: "primary", to: "backup" })
+    const finished = {
+      ...base,
+      type: "step.finished",
+      step: 2,
+      text: null,
+      finishReason: null,
+      usage: null,
+    }
+    expect(Event.Info.parse({ ...finished, model: "backup" })).toMatchObject({ type: "step.finished", model: "backup" })
+    // Events stored before the field existed still parse.
+    expect(Event.Info.parse(finished).type).toBe("step.finished")
+  })
+
   test("retains future presentation versions and keeps text when a visual envelope is invalid", () => {
     const terminal = {
       ...base,
@@ -36,7 +61,7 @@ describe("Event.Info", () => {
       steps: 1,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     }
     const future = { format: "openui", library: "future", version: 2, document: "unknown syntax" }
     expect(Event.Info.parse({ ...terminal, presentation: future })).toMatchObject({ presentation: future })
@@ -53,7 +78,98 @@ test("Run.CreateInput rejects an empty task", () => {
   expect(Run.CreateInput.safeParse({ task: "  " }).success).toBe(false)
 })
 
+test("Run.CreateInput accepts artifact attachments and rejects empty IDs", () => {
+  expect(Run.CreateInput.parse({ task: "read", sessionID: "ses_1", attachments: ["art_1", "art_2"] })).toMatchObject({
+    attachments: ["art_1", "art_2"],
+  })
+  expect(Run.CreateInput.safeParse({ task: "read", attachments: [""] }).success).toBe(false)
+})
 
+describe("Run.Origin", () => {
+  test("requires triggerID on cron/webhook origins and keyID on agent_key origins", () => {
+    for (const kind of ["chat", "api", "mcp"] as const) {
+      expect(Run.Origin.parse({ kind })).toEqual({ kind })
+    }
+    for (const kind of ["cron", "webhook"] as const) {
+      expect(Run.Origin.parse({ kind, triggerID: "trg_1" })).toEqual({ kind, triggerID: "trg_1" })
+      expect(Run.Origin.safeParse({ kind }).success).toBe(false)
+    }
+    expect(Run.Origin.parse({ kind: "agent_key", keyID: "key_1" })).toEqual({
+      kind: "agent_key",
+      keyID: "key_1",
+    })
+    expect(Run.Origin.safeParse({ kind: "agent_key" }).success).toBe(false)
+    expect(Run.Origin.safeParse({ kind: "other" }).success).toBe(false)
+  })
+
+  test("Run.Info carries an optional origin and rejects malformed values", () => {
+    const info = {
+      id: "run_1",
+      task: "Check the policy",
+      agentID: "agt_1",
+      agent: "researcher",
+      model: "gpt-4.1-mini",
+      parentRunID: null,
+      sessionID: null,
+      status: "completed",
+      createdAt: "2026-12-14T00:00:00.000Z",
+      finishedAt: "2026-12-14T00:00:01.000Z",
+      answer: "Okay",
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 1, output: 1, total: 2 },
+    }
+    expect(Run.Info.parse(info)).not.toHaveProperty("origin")
+    expect(Run.Info.parse({ ...info, origin: { kind: "cron", triggerID: "trg_1" } }).origin).toEqual({
+      kind: "cron",
+      triggerID: "trg_1",
+    })
+    expect(Run.Info.safeParse({ ...info, origin: { kind: "webhook" } }).success).toBe(false)
+  })
+})
+
+describe("Run.PartPin", () => {
+  const pin = {
+    kind: "skill" as const,
+    id: "skl_00000000-0000-7000-8000-000000000001",
+    version: 3,
+    hash: "sha256:abc",
+  }
+
+  test("accepts agent, skill, prompt and policy kinds with an optional label", () => {
+    for (const kind of ["agent", "skill", "prompt", "policy"]) {
+      expect(Run.PartPin.safeParse({ ...pin, kind }).success).toBe(true)
+    }
+    expect(Run.PartPin.parse({ ...pin, kind: "policy", label: "production" }).label).toBe("production")
+    expect(Run.PartPin.parse(pin)).not.toHaveProperty("label")
+    expect(Run.PartPin.safeParse({ ...pin, kind: "mcp" }).success).toBe(false)
+    expect(Run.PartPin.safeParse({ ...pin, kind: "skill", version: 0 }).success).toBe(false)
+  })
+
+  test("Run.Info carries optional parts next to pins", () => {
+    const info = {
+      id: "run_1",
+      task: "Check the policy",
+      agentID: "agt_1",
+      agent: "researcher",
+      model: "gpt-4.1-mini",
+      parentRunID: null,
+      sessionID: null,
+      status: "completed",
+      createdAt: "2026-12-14T00:00:00.000Z",
+      finishedAt: "2026-12-14T00:00:01.000Z",
+      answer: "Okay",
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 1, output: 1, total: 2 },
+    }
+    expect(Run.Info.parse(info)).not.toHaveProperty("parts")
+    expect(Run.Info.parse({ ...info, parts: [pin] }).parts).toEqual([pin])
+    expect(Run.Info.safeParse({ ...info, parts: [{ ...pin, hash: 1 }] }).success).toBe(false)
+  })
+})
 
 describe("Api", () => {
   test("every route lives under /api", () => {
@@ -70,6 +186,34 @@ test("Sse.parser joins events split across chunks and skips comments", () => {
   const push = Sse.parser()
   expect(push(Sse.heartbeat + 'id: 1\nevent: e\ndata: {"a"')).toEqual([])
   expect(push(":1}\n\n" + Sse.encode("e", 2, 2))).toEqual(['{"a":1}', "2"])
+})
+
+test("Client.run.events cancels and unlocks an open stream when its callback throws", async () => {
+  const sentinel = new Error("callback failed")
+  const event = { runID: "run_1", seq: 1, time: "2026-12-14T00:00:00.000Z", type: "run.failed", message: "x" }
+  let canceled = false
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(Sse.encode(Api.STREAM_EVENT, event, event.seq)))
+    },
+    cancel() {
+      canceled = true
+      // A slow source must not delay rejection or keep the body locked.
+      return new Promise<void>(() => {})
+    },
+  })
+  const response = new Response(body)
+  const client = Client.create({ fetch: Object.assign(async () => response, { preconnect: fetch.preconnect }) })
+
+  await expect(
+    client.run.events(event.runID, {
+      onEvent() {
+        throw sentinel
+      },
+    }),
+  ).rejects.toBe(sentinel)
+  expect(canceled).toBe(true)
+  expect(body.locked).toBe(false)
 })
 
 test("identifiers sort by creation order", () => {

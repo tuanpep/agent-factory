@@ -9,6 +9,7 @@ import { Store } from "@xone/agent/store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Id } from "@xone/contracts/id"
 import { Provider } from "@xone/contracts/provider"
+import { Settings } from "@xone/contracts/settings"
 
 import { tmpDatabase } from "../../agent/test/lib/postgres"
 import { AgentStore } from "../src/agent-store"
@@ -18,6 +19,7 @@ import { ProviderStore } from "../src/provider-store"
 import { PostgresProviderStore } from "../src/provider-store/postgres"
 import { RegistryStore } from "../src/registry-store"
 import { SecretBox } from "../src/secret-box"
+import { adminActor } from "./lib/native"
 
 function keyring(active = "k1"): SecretBox.Keyring {
   const k1 = Buffer.alloc(32, 1).toString("base64")
@@ -114,6 +116,88 @@ function openAIStub(apiKey: string, seen: { model?: string; authorization: strin
   })
 }
 
+function anthropicStub(
+  apiKey: string,
+  seen: { model?: string; authorization: string | null; path: string }[],
+  failingModel?: string,
+) {
+  return Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      const body = (await request.json()) as { model?: string; stream?: boolean }
+      const url = new URL(request.url)
+      seen.push({
+        model: body.model,
+        authorization: request.headers.get("authorization"),
+        path: url.pathname,
+      })
+      if (body.model === failingModel)
+        return Response.json(
+          { type: "error", error: { type: "rate_limit_error", message: "slow down" } },
+          { status: 429 },
+        )
+      const usage = { input_tokens: 3, output_tokens: 2, cache_read_input_tokens: 4, cache_creation_input_tokens: 2 }
+      if (body.stream) {
+        const events = [
+          {
+            event: "message_start",
+            data: {
+              type: "message_start",
+              message: {
+                id: "msg_1",
+                type: "message",
+                role: "assistant",
+                model: body.model ?? "provider-model",
+                content: [],
+                stop_reason: null,
+                stop_sequence: null,
+                usage: { ...usage, output_tokens: 0 },
+              },
+            },
+          },
+          {
+            event: "content_block_start",
+            data: { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+          },
+          {
+            event: "content_block_delta",
+            data: {
+              type: "content_block_delta",
+              index: 0,
+              delta: { type: "text_delta", text: `Done with ${apiKey}` },
+            },
+          },
+          { event: "content_block_stop", data: { type: "content_block_stop", index: 0 } },
+          {
+            event: "message_delta",
+            data: {
+              type: "message_delta",
+              delta: { stop_reason: "end_turn", stop_sequence: null },
+              usage: { output_tokens: usage.output_tokens },
+            },
+          },
+          { event: "message_stop", data: { type: "message_stop" } },
+        ]
+        return new Response(
+          events.map((item) => `event: ${item.event}\ndata: ${JSON.stringify(item.data)}\n\n`).join(""),
+          { headers: { "content-type": "text/event-stream" } },
+        )
+      }
+      return Response.json({
+        id: "msg_1",
+        type: "message",
+        role: "assistant",
+        model: body.model ?? "provider-model",
+        content: [{ type: "text", text: `Done with ${apiKey}` }],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage,
+      })
+    },
+  })
+}
+
 async function createdProvider(builder: Builder.Info, input: Provider.CreateInput) {
   const result = await builder.providers.create(input)
   if (!("provider" in result)) throw new Error(JSON.stringify(result))
@@ -121,7 +205,7 @@ async function createdProvider(builder: Builder.Info, input: Provider.CreateInpu
 }
 
 async function createdAgent(builder: Builder.Info, input: object) {
-  const result = await builder.agents.create(AgentSpec.Input.parse(input))
+  const result = await builder.agents.create(AgentSpec.Input.parse(input), adminActor)
   if (!("spec" in result)) throw new Error(JSON.stringify(result))
   return result.spec
 }
@@ -248,10 +332,12 @@ describe("managed model providers", () => {
     const spec = AgentSpec.Info.parse({ id: Id.agent(), name: "stored-agent", provider: id })
     await agents.create(spec)
     await using ctx = await setup({ providers, agents })
-    expect(ctx.builder.providers.list()).toEqual([info])
+    expect(ctx.builder.providers.list()).toEqual([{ ...info, revision: 1 }])
     expect(ctx.builder.agents.get(spec.id)).toEqual({
       spec,
       errors: [{ path: ["provider"], message: expect.stringContaining("keyring") }],
+      revision: 1,
+      maintainers: [],
     })
   })
 
@@ -335,10 +421,11 @@ describe("managed model providers", () => {
 
   test("agents can only select known providers, and a used provider cannot be removed", async () => {
     await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
-    const missing = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "missing-provider" }))
+    const missing = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "missing-provider" }), adminActor)
     expect(missing).toEqual({ errors: [{ path: ["provider"], message: "Select a model provider" }] })
     const unknown = await ctx.builder.agents.create(
       AgentSpec.Input.parse({ name: "broken", provider: Id.create("provider") }),
+      adminActor,
     )
     expect(unknown).toMatchObject({
       errors: [{ path: ["provider"], message: expect.stringContaining("Unknown model provider") }],
@@ -351,6 +438,7 @@ describe("managed model providers", () => {
     expect(
       await ctx.builder.agents.create(
         AgentSpec.Input.parse({ name: "bad-model", provider: provider.id, model: "gpt-3.5" }),
+        adminActor,
       ),
     ).toEqual({
       errors: [{ path: ["model"], message: "Model 'gpt-3.5' is not available in provider 'OpenAI'" }],
@@ -364,10 +452,99 @@ describe("managed model providers", () => {
     expect(await ctx.builder.providers.remove(provider.id)).toEqual({
       errors: [{ path: ["id"], message: "Used by agents: runner" }],
     })
-    expect(await ctx.builder.agents.remove(agent.id)).toBe(true)
+    expect(await ctx.builder.agents.remove(agent.id, adminActor)).toBe(true)
     expect(await ctx.builder.providers.remove(provider.id)).toBe(true)
     expect(await ctx.builder.providers.remove(provider.id)).toBe(false)
     expect(ctx.builder.providers.get(provider.id)).toBeUndefined()
+  })
+
+  test("provider model prices record cached-aware cost in run usage", async () => {
+    const apiKey = "sk-provider-secret"
+    const seen: { model?: string; authorization: string | null; path: string }[] = []
+    const server = openAIStub(apiKey, seen)
+    try {
+      await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+      const provider = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Priced provider",
+          models: ["provider-model"],
+          baseUrl: `${server.url}v1`,
+          apiKey,
+          pricing: { "provider-model": { inputPerMTok: 2_000_000, outputPerMTok: 4_000_000 } },
+        }),
+      )
+      expect(provider.pricing).toEqual({
+        "provider-model": { inputPerMTok: 2_000_000, outputPerMTok: 4_000_000 },
+      })
+      const agent = await createdAgent(ctx.builder, { name: "runner", provider: provider.id })
+      const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
+      expect(run.status).toBe("completed")
+      expect(run.usage).toMatchObject({ input: 3, output: 2, total: 5, cached: 0, cost: 14 })
+      expect((await ctx.builder.engine.store.get(run.runID))?.usage.cost).toBe(14)
+    } finally {
+      await server.stop(true)
+    }
+  })
+
+  test("a fallback model answers when the selected provider keeps failing", async () => {
+    const apiKey = "sk-provider-secret"
+    const seen: { model?: string; authorization: string | null; path: string }[] = []
+    const fallbackServer = openAIStub(apiKey, seen)
+    let primaryCalls = 0
+    const primaryServer = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch() {
+        primaryCalls++
+        return Response.json({ error: { message: "slow down" } }, { status: 429 })
+      },
+    })
+    try {
+      await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+      // No retries: the fallback must take over as soon as the primary provider refuses.
+      await ctx.builder.settings.update(
+        Settings.Info.parse({ ...ctx.builder.settings.get(), retry: { attempts: 0, baseMs: 1, maxMs: 1 } }),
+      )
+      const primary = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Primary",
+          models: ["primary-model"],
+          baseUrl: `${primaryServer.url}v1`,
+          apiKey,
+        }),
+      )
+      const fallback = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Fallback",
+          models: ["backup-model"],
+          baseUrl: `${fallbackServer.url}v1`,
+          apiKey,
+        }),
+      )
+      const agent = await createdAgent(ctx.builder, {
+        name: "runner",
+        provider: primary.id,
+        model: "primary-model",
+        fallbacks: [{ provider: fallback.id, model: "backup-model" }],
+      })
+      const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
+      expect(run.status).toBe("completed")
+      expect(primaryCalls).toBe(1)
+      expect(seen).toEqual([{ model: "backup-model", authorization: `Bearer ${apiKey}`, path: "/v1/chat/completions" }])
+      const events = await ctx.builder.engine.store.events(run.runID)
+      expect(events.find((event) => event.type === "model.switched")).toMatchObject({
+        from: "primary-model",
+        to: "backup-model",
+        reason: "rate_limit",
+      })
+      expect(events.flatMap((event) => (event.type === "step.finished" ? [event.model] : []))).toEqual(["backup-model"])
+    } finally {
+      primaryServer.stop(true)
+      await fallbackServer.stop(true)
+    }
   })
 
   test("an agent selects a provider and its model and key reach the OpenAI-compatible endpoint", async () => {
@@ -403,6 +580,89 @@ describe("managed model providers", () => {
       expect(JSON.stringify(events)).not.toContain(apiKey)
       expect(JSON.stringify(stored)).not.toContain(apiKey)
       expect(JSON.stringify(events)).toContain("***")
+    } finally {
+      await server.stop(true)
+    }
+  })
+
+  test("a provider's kind selects the native Anthropic adapter", async () => {
+    const apiKey = "sk-ant-provider-secret"
+    const seen: { model?: string; authorization: string | null; path: string }[] = []
+    const server = anthropicStub(apiKey, seen)
+    try {
+      await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+      const provider = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Claude",
+          kind: "anthropic",
+          models: ["claude-sonnet-5"],
+          baseUrl: `${server.url}v1`,
+          apiKey,
+          pricing: {
+            "claude-sonnet-5": {
+              inputPerMTok: 3_000_000,
+              outputPerMTok: 15_000_000,
+              cachedPerMTok: 300_000,
+              cacheWritePerMTok: 3_750_000,
+            },
+          },
+        }),
+      )
+      expect(provider.kind).toBe("anthropic")
+      const agent = await createdAgent(ctx.builder, { name: "runner", provider: provider.id })
+      const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
+      expect(run.status).toBe("completed")
+      // 3 uncached + 4 cached + 2 cache writes at their own prices, 2 output tokens.
+      expect(run.usage).toMatchObject({ input: 9, output: 2, total: 11, cached: 4, cost: 47.7 })
+      expect(seen).toEqual([{ model: "claude-sonnet-5", authorization: `Bearer ${apiKey}`, path: "/v1/messages" }])
+      const events = await ctx.builder.engine.store.events(run.runID)
+      expect(JSON.stringify(events)).not.toContain(apiKey)
+    } finally {
+      await server.stop(true)
+    }
+  })
+
+  test("an Anthropic fallback provider also uses the native adapter", async () => {
+    const apiKey = "sk-ant-fallback-secret"
+    const seen: { model?: string; authorization: string | null; path: string }[] = []
+    const server = anthropicStub(apiKey, seen, "claude-primary")
+    try {
+      await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+      await ctx.builder.settings.update(
+        Settings.Info.parse({ ...ctx.builder.settings.get(), retry: { attempts: 0, baseMs: 1, maxMs: 1 } }),
+      )
+      const primary = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Claude primary",
+          kind: "anthropic",
+          models: ["claude-primary"],
+          baseUrl: `${server.url}v1`,
+          apiKey,
+        }),
+      )
+      const fallback = await createdProvider(
+        ctx.builder,
+        createInput({
+          name: "Claude fallback",
+          kind: "anthropic",
+          models: ["claude-fallback"],
+          baseUrl: `${server.url}v1`,
+          apiKey,
+        }),
+      )
+      const agent = await createdAgent(ctx.builder, {
+        name: "runner",
+        provider: primary.id,
+        fallbacks: [{ provider: fallback.id, model: "claude-fallback" }],
+      })
+      const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
+      expect(run.status).toBe("completed")
+      expect(seen).toEqual([
+        { model: "claude-primary", authorization: `Bearer ${apiKey}`, path: "/v1/messages" },
+        { model: "claude-fallback", authorization: `Bearer ${apiKey}`, path: "/v1/messages" },
+      ])
     } finally {
       await server.stop(true)
     }

@@ -25,13 +25,18 @@ import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 
-import { errorMessage } from "../lib/format";
-import { pendingApprovals } from "../lib/run-state";
+import { accountSettings } from "@/app/_components/account-source";
+import { ReauthDialog } from "@/modules/auth/reauth-dialog";
+import { SecurityDialog } from "@/modules/auth/security-dialog";
+
+import { errorMessage, sessionAgentLabel } from "../lib/format";
+import { RunTimeline } from "@xone/contracts/run-timeline";
 import { useAgentRuns } from "../lib/use-agent-runs";
 import { ChatFooter } from "./chat-footer";
 import { ConversationHistory } from "./conversation-history";
 import { LibraryPage } from "./library";
 import { MasterSearch } from "./master-search";
+import { MemoryPanel } from "./memory-panel";
 import { ChatThread, delegatedRuns } from "./chat-thread";
 import { IconAction } from "./icon-action";
 import type { RunStop } from "./run-actions";
@@ -39,7 +44,14 @@ import { RunDetails } from "./run-details";
 import { SavedApprovals } from "./saved-approvals";
 import classes from "./workspace.module.css";
 
-type Overlay = "history" | "search" | "settings" | "permissions" | null;
+type Overlay =
+  | "history"
+  | "search"
+  | "settings"
+  | "security"
+  | "permissions"
+  | "memory"
+  | null;
 type StopAttempt = { resumedAtSeq: number; error?: string };
 
 export function AgentConsole() {
@@ -77,6 +89,9 @@ export function AgentConsole() {
   const agent =
     state.agents.find((item) => item.id === chosen) ?? state.agents[0];
   const startingChat = !history && !library && sessionID === null;
+  const composerAgent = startingChat
+    ? agent
+    : (state.agents.find((item) => item.id === session?.agentID) ?? agent);
   const title = library
     ? t("library")
     : history
@@ -94,7 +109,13 @@ export function AgentConsole() {
   for (const run of state.runs) {
     if (
       run.sessionID &&
-      (pendingApprovals(run) || delegatedRuns(run, byID).some(pendingApprovals))
+      (RunTimeline.pendingApprovals(run) ||
+        RunTimeline.pendingConnections(run) ||
+        delegatedRuns(run, byID).some(
+          (child) =>
+            RunTimeline.pendingApprovals(child) ||
+            RunTimeline.pendingConnections(child),
+        ))
     ) {
       approvalSessions.add(run.sessionID);
     }
@@ -202,7 +223,9 @@ export function AgentConsole() {
       onNavigate={navigate}
       onSearch={() => setOverlay("search")}
       onSettings={() => setOverlay("settings")}
+      onSecurity={() => setOverlay("security")}
       onPermissions={() => setOverlay("permissions")}
+      onMemory={() => setOverlay("memory")}
       onFilterChange={state.setSessionFilter}
       onShowArchivedChange={state.setShowArchived}
       onLoadMore={state.loadMoreSessions}
@@ -318,7 +341,9 @@ export function AgentConsole() {
                 </Title>
                 {session && (
                   <Text size="xs" c="dimmed" truncate flex="none" maw="40%">
-                    {session.agent}
+                    {sessionAgentLabel(session, (version) =>
+                      t("agentVersion", { version }),
+                    )}
                   </Text>
                 )}
               </Group>
@@ -347,7 +372,7 @@ export function AgentConsole() {
             visible={!history && !library}
             draftKey={key}
             sessionID={sessionID}
-            agent={startingChat ? agent : undefined}
+            agent={composerAgent}
             busy={busy}
             state={state}
             navigate={navigate}
@@ -427,7 +452,13 @@ export function AgentConsole() {
       <SettingsDialog
         opened={overlay === "settings"}
         onClose={() => setOverlay(null)}
+        account={accountSettings}
       />
+      <SecurityDialog
+        opened={overlay === "security"}
+        onClose={() => setOverlay(null)}
+      />
+      <ReauthDialog />
       <Modal
         opened={overlay === "permissions"}
         onClose={() => setOverlay(null)}
@@ -442,6 +473,14 @@ export function AgentConsole() {
             onForget={state.forget}
           />
         )}
+      </Modal>
+      <Modal
+        opened={overlay === "memory"}
+        onClose={() => setOverlay(null)}
+        title={t("memory")}
+        centered
+      >
+        {overlay === "memory" && <MemoryPanel agents={state.agents} />}
       </Modal>
     </Box>
   );

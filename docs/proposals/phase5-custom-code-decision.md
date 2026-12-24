@@ -6,8 +6,8 @@ requires custom code.
 
 ## Decision
 
-Do not add a custom-code operation source or build a Xone-owned sandbox now. `docs/proposals/studio-tools.md` already
-settles this direction: a safe sandbox is a separate security project, not a small extension of HTTP tool
+Do not add a custom-code operation source or build a Xone-owned sandbox now.
+A safe sandbox is a separate security project, not a small extension of HTTP tool
 configuration, and custom code remains an external MCP or later isolated execution integration.
 
 No product use case, owner or workload in the repository needs code execution that the existing HTTP/API toolbox,
@@ -16,9 +16,8 @@ second execution boundary, credential surface and network egress path without a 
 
 Custom code today goes through external MCP servers, which already run outside Xone and compile into `Tool.Info`
 instances, so they use the existing parse → permission → execute ordering, approval policy, redaction and audit
-requirements. Toolbox contracts accept only `api` and `native` sources with strict source fields, so a `code`,
-`custom-code` or `sandbox` source (or injected `code`/`command`/`runtime` fields) cannot be stored, validated or
-published as a toolbox version. Contract and builder tests cover this boundary.
+requirements. The current [toolbox contract](../../packages/contracts/src/toolbox.ts) also includes OpenAPI and MCP
+sources; it does not define a `code`, `custom-code` or `sandbox` source. Contract and builder tests cover the custom-code boundary.
 
 ## Options evaluated
 

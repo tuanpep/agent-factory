@@ -24,6 +24,14 @@
     "general": {
       "title": "Chung"
     },
+    "account": {
+      "title": "Tài khoản",
+      "loading": "Đang tải phương thức đăng nhập",
+      "empty": "Chưa liên kết phương thức đăng nhập nào.",
+      "unlink": "Ngắt liên kết",
+      "unlinkLabel": "Ngắt liên kết {name}",
+      "retry": "Thử lại"
+    },
     "appearance": {
       "title": "Giao diện",
       "colorScheme": "Chế độ màu",
@@ -31,6 +39,245 @@
         "light": "Sáng",
         "dark": "Tối",
         "auto": "Theo hệ thống"
+      }
+    }
+  },
+  "RunOutcome": {
+    "runStatus": "Trạng thái lượt chạy",
+    "status": {
+      "running": "Đang chạy",
+      "completed": "Hoàn tất",
+      "max_steps": "Đã đạt giới hạn bước",
+      "looped": "Đã dừng: lặp lại",
+      "blocked": "Bị chặn",
+      "budget_exceeded": "Dừng: vượt ngân sách",
+      "aborted": "Đã dừng",
+      "failed": "Thất bại",
+      "interrupted": "Bị gián đoạn"
+    },
+    "result": "Kết quả",
+    "warnings": "Cảnh báo",
+    "toolIssues": "Thao tác không thành công",
+    "issue": {
+      "declined": "Bị từ chối",
+      "blocked": "Bị chính sách chặn",
+      "notConnected": "Chưa kết nối tài khoản",
+      "notRun": "Không được chạy",
+      "failed": "Thất bại, không rõ đã có tác động hay chưa",
+      "noResult": "Không ghi nhận kết quả, không rõ đã có tác động hay chưa",
+      "interrupted": "Bị gián đoạn, không rõ đã có tác động hay chưa",
+      "readFailed": "Thất bại",
+      "heldBack": "Không gửi: chính hành động này đã được gửi nhưng chưa xác nhận, hoặc đã xảy ra"
+    },
+    "sources": "Nguồn",
+    "showPassage": "Hiện đoạn trích",
+    "hidePassage": "Ẩn đoạn trích",
+    "downloadNamed": "Tải xuống {name}",
+    "sourceDownloadFailed": "Không thể tải tài liệu này. Hãy thử lại.",
+    "stop": {
+      "tokens": "Đã dừng: đạt giới hạn token",
+      "cost": "Đã dừng: đạt giới hạn chi phí",
+      "quota": "Đã dừng: hết hạn mức chi tiêu",
+      "guard": "Bị quy tắc bảo vệ chặn",
+      "cancelled": "Đã dừng: đã hủy",
+      "process_ended": "Bị gián đoạn: tiến trình đã kết thúc",
+      "refusal": "Mô hình từ chối trả lời",
+      "context": "Đã dừng: nội dung bắt buộc không vừa ngữ cảnh của mô hình",
+      "criteria_unmet": "Đã xong: chưa đạt tiêu chí hoàn thành",
+      "criteria_unverified": "Đã xong: chưa kiểm tra được tiêu chí hoàn thành"
+    },
+    "waiting": {
+      "approval": "Đang chờ phê duyệt",
+      "question": "Đang chờ trả lời",
+      "connection": "Đang chờ kết nối",
+      "review": "Đang chờ xét duyệt",
+      "external": "Đang chờ phản hồi"
+    },
+    "approval": {
+      "title": "Cần cho phép",
+      "prompt": "Trợ lý muốn chạy {tool} trên {resources}. Cho phép?",
+      "noResources": "không có tài nguyên cụ thể",
+      "approve": "Cho phép một lần",
+      "reject": "Từ chối",
+      "approveAlways": "Cho phép trong lượt này",
+      "options": "Chi tiết và tùy chọn cấp quyền",
+      "scope": "Nếu chính sách cho phép, cấp quyền cho công cụ và các tài nguyên được liệt kê đến hết lượt chạy.",
+      "savedScope": "Yêu cầu lưu quyền này cho các lượt chạy sau của {agent}",
+      "savedToolScope": "Nếu không có danh sách tài nguyên, quyền đã lưu có thể áp dụng cho toàn bộ công cụ.",
+      "savedPatternScope": "Tên tài nguyên có ký tự đại diện. Hãy cấp quyền một lần hoặc chỉ trong lượt này.",
+      "feedbackLabel": "Góp ý",
+      "feedbackPlaceholder": "Cho trợ lý biết lý do (không bắt buộc)",
+      "invalidArguments": "Tham số phải là JSON hợp lệ.",
+      "editArguments": "Sửa tham số",
+      "previewArguments": "Xem trước",
+      "edited": "Bạn đã sửa tham số. Chưa có gì được gửi. Cho phép để gửi đúng nội dung đang hiển thị.",
+      "hiddenValue": "*** là giá trị được ẩn. Hãy giữ nguyên.",
+      "editNote": "Nội dung sửa sẽ được kiểm tra trước, sau đó bạn sẽ được hỏi lại để cho phép.",
+      "checkEdit": "Kiểm tra nội dung sửa"
+    },
+    "arguments": "Tham số",
+    "output": "Kết quả",
+    "question": {
+      "title": "Câu hỏi từ trợ lý",
+      "yourAnswer": "Câu trả lời của bạn",
+      "unanswered": "Chưa có câu trả lời",
+      "placeholder": "Nhập câu trả lời",
+      "send": "Gửi câu trả lời"
+    },
+    "decision": {
+      "approved": "Đã cho phép",
+      "rejected": "Đã từ chối",
+      "allowedOnce": "Đã cho phép một lần",
+      "saveRequested": "Đã cho phép; đã yêu cầu lưu quyền",
+      "edited": "Đã cho phép sau khi sửa",
+      "timedOut": "Hết thời gian chờ"
+    },
+    "argumentsEdited": "Tham số đã được sửa trước khi cho phép",
+    "duration": "{ms} ms",
+    "durationSeconds": "{seconds, number} giây",
+    "note": {
+      "compacted": "Đã rút gọn {count} tin nhắn cũ",
+      "resumed": "Tiếp tục sau khi khởi động lại, từ bước {step}",
+      "retried": "Gọi mô hình thất bại ({reason}); đang thử lại (lần {attempt})",
+      "switched": "Đã chuyển mô hình từ {from} sang {to} ({reason})",
+      "unswitched": "{model} gặp lỗi ({reason}) và không chuyển sang nhà cung cấp khác: {message}",
+      "kept": {
+        "not_switchable": "lỗi loại này không bao giờ được chuyển",
+        "output_started": "câu trả lời đã bắt đầu",
+        "run_has_output": "lượt chạy đã có đầu ra",
+        "cancelled": "lượt chạy đã bị hủy",
+        "not_allowed": "lệnh gọi này không được phép chuyển",
+        "no_alternative": "không có phương án thay thế",
+        "delegated": "lượt chạy được ủy quyền không chuyển",
+        "resumed": "lượt chạy được tiếp tục sau khi khởi động lại",
+        "write_unknown": "một thao tác ghi chưa rõ kết quả",
+        "access_revoked": "quyền truy cập đã bị thu hồi",
+        "target_unavailable": "mô hình không khả dụng",
+        "not_pinned": "bản phát hành không cho phép mô hình này",
+        "profile_revoked": "hồ sơ mô hình đã bị thu hồi",
+        "destination_revoked": "nơi nhận dữ liệu đã bị thu hồi",
+        "pair_revoked": "cặp nhà cung cấp chưa được phê duyệt",
+        "evidence_insufficient": "bằng chứng độ tin cậy dưới ngưỡng",
+        "tools_unsupported": "phương án thay thế không hỗ trợ công cụ",
+        "schema_unsupported": "phương án thay thế không hỗ trợ lược đồ nghiêm ngặt",
+        "attachments_unsupported": "phương án thay thế không hỗ trợ tệp đính kèm",
+        "context_too_small": "yêu cầu vượt quá ngữ cảnh của phương án thay thế",
+        "budget": "ngân sách còn lại không đủ",
+        "price_unknown": "phương án thay thế chưa có giá nên không kiểm tra được ngân sách",
+        "already_switched": "lần chuyển duy nhất đã được dùng"
+      },
+      "loopNudged": "Lặp lại cùng lệnh gọi công cụ {repeats} lần; đã yêu cầu đổi cách làm",
+      "loopStopped": "Lặp lại cùng lệnh gọi công cụ {repeats} lần; lượt chạy đã dừng",
+      "guardrailTripped": "Chốt chặn {guardrail} {action} tại {stage}: {reason}",
+      "transform": {
+        "applied": "Đã áp dụng phép biến đổi {name} ở bước {stage}",
+        "skipped": "Bỏ qua phép biến đổi tùy chọn {name} ở bước {stage}",
+        "stopped": "Phép biến đổi {name} đã chặn giá trị ở bước {stage}"
+      },
+      "completion": {
+        "why": {
+          "unconfigured": "không dùng được mô hình chấm",
+          "unpriced": "mô hình chấm chưa có giá",
+          "cost_ceiling": "lượt chấm có thể vượt trần chi phí",
+          "budget": "hết ngân sách",
+          "timeout": "mô hình chấm quá thời gian",
+          "judge_error": "gọi mô hình chấm thất bại",
+          "unreadable_verdict": "không đọc được kết quả chấm",
+          "interrupted": "tiến trình dừng khi đang chấm"
+        },
+        "met": "Lần kiểm tra hoàn thành {attempt}: đạt",
+        "unmet": "Lần kiểm tra hoàn thành {attempt}: không đạt ({message})",
+        "unavailable": "Không thực hiện được lần kiểm tra hoàn thành {attempt}: {message}",
+        "correcting": "Đã cho một lượt sửa, không được ghi",
+        "score": "điểm {value} dưới ngưỡng {max}"
+      },
+      "memorySaved": "Đã ghi nhớ: {text}",
+      "memoryUpdated": "Đã cập nhật bộ nhớ: {text}",
+      "memoryForgotten": "Đã quên một bộ nhớ",
+      "budgetExceeded": "Vượt ngân sách: {used}/{max} {limit}",
+      "budgetLimit": {
+        "tokens": "token",
+        "cost": "chi phí",
+        "quota": "hạn mức"
+      }
+    },
+    "subagent": {
+      "running": "Đã giao cho {agent}",
+      "finished": "{agent} xong: {status} · {tokens} token",
+      "open": "Mở lượt chạy"
+    },
+    "errorTitle": "Lượt chạy thất bại",
+    "file": {
+      "download": "Tải xuống",
+      "failed": "Không thể tải tệp này. Hãy thử lại.",
+      "unavailable": "Tệp không còn khả dụng"
+    },
+    "connection": {
+      "title": "Kết nối {toolbox}",
+      "prompt": "Lượt chạy này cần kết nối {toolbox} của bạn để tiếp tục.",
+      "connect": "Kết nối",
+      "useKey": "Dùng API key hoặc token",
+      "credential": "Thông tin xác thực",
+      "save": "Lưu kết nối",
+      "cancel": "Hủy",
+      "saved": "Đã lưu kết nối.",
+      "openSignIn": "Mở trang đăng nhập trong thẻ mới",
+      "afterSignIn": "Đăng nhập xong hãy quay lại đây.",
+      "minLength": "Nhập thông tin xác thực dài ít nhất 8 ký tự."
+    },
+    "callState": {
+      "running": "Đang chạy",
+      "waiting": "Đang chờ cho phép",
+      "done": "Xong",
+      "unknown": "Không rõ kết quả",
+      "notRun": "Không được chạy",
+      "rejected": "Đã từ chối",
+      "failed": "Thất bại"
+    },
+    "unanswered": "Bị gián đoạn",
+    "steps": "Các bước",
+    "write": {
+      "title": "Hành động cần kiểm tra",
+      "effect": "Mã tác động {id}",
+      "prompt": "Yêu cầu đã được gửi nhưng không nhận được phản hồi. Hãy kiểm tra trong dịch vụ xem hành động đã xảy ra chưa, rồi ghi lại kết quả.",
+      "happened": "Đã xảy ra",
+      "didNotHappen": "Chưa xảy ra",
+      "reference": "Mã tham chiếu",
+      "referenceHint": "Thông tin nhận dạng trong dịch vụ, chẳng hạn số phiếu.",
+      "link": "Liên kết (không bắt buộc)",
+      "appliedNote": "Không thể thay đổi sau khi lưu. Agent sẽ không gửi lại hành động này.",
+      "notAppliedNote": "Không thể thay đổi sau khi lưu. Sau đó agent có thể gửi lại chính hành động này.",
+      "saveApplied": "Ghi nhận đã xảy ra",
+      "saveNotApplied": "Ghi nhận chưa xảy ra",
+      "cancel": "Hủy",
+      "loadFailed": "Không tải được các hành động cần kiểm tra.",
+      "retry": "Thử lại",
+      "applied": {
+        "lookup": "Dịch vụ xác nhận hành động đã xảy ra:",
+        "person": "Đã có người xác nhận hành động đã xảy ra:"
+      },
+      "not_applied": {
+        "lookup": "Dịch vụ báo hành động chưa xảy ra.",
+        "person": "Đã có người xác nhận hành động chưa xảy ra."
+      }
+    },
+    "sourceUnavailable": "Nguồn không khả dụng. Tài liệu đã bị xóa hoặc bạn không còn quyền mở.",
+    "settled": {
+      "title": "Yêu cầu này đã đóng.",
+      "action": {
+        "once": "Đã cho phép một lần.",
+        "always": "Đã cho phép trong lượt chạy này.",
+        "reject": "Đã từ chối.",
+        "answer": "Đã trả lời.",
+        "connected": "Đã kết nối tài khoản.",
+        "rejected": "Đã từ chối."
+      },
+      "status": {
+        "pending": "Vẫn đang chờ.",
+        "resolved": "Đã trả lời.",
+        "denied": "Đã từ chối.",
+        "expired": "Không có ai trả lời kịp thời.",
+        "cancelled": "Đã huỷ."
       }
     }
   }

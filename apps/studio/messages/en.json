@@ -3,40 +3,89 @@
     "name": "Xone Studio",
     "description": "Build agents and the parts they share."
   },
+  "PromptEditor": {
+    "expand": "Open full-screen Markdown editor",
+    "preview": "Preview",
+    "write": "Edit Markdown",
+    "close": "Return to form"
+  },
   "Auth": {
     "title": "Sign in",
     "subtitle": "Build agents and the parts they share.",
     "email": "Email",
     "password": "Password",
     "submit": "Sign in",
+    "emailDivider": "or with email",
+    "help": "Trouble signing in? Ask your workspace admin.",
+    "studioPrinciples": "Agents are data. Tools are reviewed. Runs leave a trace.",
     "invalid": "Invalid email or password.",
+    "sso": {
+      "divider": "or",
+      "button": "Sign in with {name}",
+      "failed": "Couldn’t start single sign-on. Try again."
+    },
     "sessionFailed": "Could not check your session.",
     "retry": "Try again",
     "adminOnly": "Admin role required",
     "adminOnlyHint": "This page is limited to administrators.",
-    "backHome": "Go home"
+    "backHome": "Go home",
+    "required": "Required",
+    "mfa": {
+      "title": "Two-step verification",
+      "code": "Authentication code",
+      "verify": "Verify",
+      "invalid": "Invalid verification code. Try again.",
+      "back": "Back to sign in"
+    },
+    "passkey": {
+      "signIn": "Sign in with a passkey",
+      "use": "Use a passkey",
+      "unsupported": "This browser doesn’t support passkeys.",
+      "cancelled": "Passkey request was cancelled.",
+      "failed": "Couldn’t verify your passkey. Try again."
+    },
+    "reauth": {
+      "title": "Confirm your identity",
+      "password": "Password",
+      "code": "Authentication code",
+      "codeHint": "Required when two-step verification is on.",
+      "submit": "Confirm",
+      "cancel": "Cancel",
+      "close": "Close",
+      "required": "Required",
+      "invalid": "Couldn’t confirm your identity. Check your password and code."
+    }
   },
   "Shell": {
     "nav": {
-      "overview": "Overview",
+      "overview": "Home",
       "agents": "Agents",
       "toolboxes": "Toolboxes",
       "registry": "Registry",
       "catalog": "Catalog",
-      "ceiling": "Ceiling",
+      "ceiling": "Limits",
       "providers": "Providers",
       "reviews": "Reviews",
-      "users": "Users",
-      "audit": "Audit",
-      "secrets": "Secrets"
+      "users": "People",
+      "audit": "Runs & audit",
+      "usage": "Usage",
+      "settings": "Platform settings",
+      "secrets": "Secrets",
+      "sessions": "Sessions",
+      "tokens": "Access tokens",
+      "security": "Security",
+      "connections": "Connections",
+      "knowledge": "Knowledge"
     },
     "groups": {
       "overview": "Overview",
       "build": "Build",
-      "govern": "Govern",
+      "operate": "Operate",
+      "govern": "Admin",
       "account": "Account"
     },
     "accountMenu": "Account menu",
+    "accountSettings": "Account settings",
     "logout": "Log out",
     "roles": {
       "admin": "Admin",
@@ -57,10 +106,45 @@
     "clearFilters": "Clear filters",
     "filteredEmpty": "No results match the current filters.",
     "unsavedConfirm": "You have unsaved changes. Leave this page?",
-    "confirm": "Confirm"
+    "confirm": "Confirm",
+    "copied": "Copied",
+    "copyFailed": "Couldn’t copy. Try again."
   },
   "Overview": {
-    "title": "Overview",
+    "title": "Home",
+    "triage": {
+      "title": "Needs attention",
+      "filters": "Filter attention items",
+      "all": "All",
+      "broken": "Broken",
+      "reviews": "Review",
+      "mcp": "MCP",
+      "drafts": "Draft",
+      "unpublished": "Not yet published",
+      "brokenCount": "{count} broken",
+      "runsToday": "Runs today",
+      "successRate": "Success rate",
+      "unsuccessful": "{count, plural, one {# unsuccessful run} other {# unsuccessful runs}}",
+      "clear": "Nothing needs attention here.",
+      "recent": "Recent runs",
+      "noRuns": "No runs yet.",
+      "spend": "Spend this month",
+      "usage": "View usage",
+      "activity": "View audit log",
+      "allRuns": "All runs",
+      "calls": "{count, plural, one {# tool call} other {# tool calls}}",
+      "status": {
+        "running": "Running",
+        "completed": "Finished",
+        "max_steps": "Step limit reached",
+        "looped": "Loop detected",
+        "blocked": "Blocked",
+        "budget_exceeded": "Budget exceeded",
+        "aborted": "Stopped",
+        "failed": "Failed",
+        "interrupted": "Interrupted"
+      }
+    },
     "actions": {
       "newAgent": "New agent",
       "newToolbox": "New toolbox"
@@ -105,6 +189,7 @@
     }
   },
   "Components": {
+    "confirmFailed": "Could not complete the action. Try again.",
     "close": "Close",
     "sections": "Sections",
     "status": {
@@ -139,6 +224,62 @@
         "matches": "Matches published",
         "different": "Differs from published"
       }
+    },
+    "save": {
+      "unsaved": "Unsaved changes",
+      "saving": "Saving…",
+      "saved": "Saved"
+    },
+    "issues": {
+      "title": "Fix these issues"
+    },
+    "json": {
+      "format": "Format JSON",
+      "invalid": "Enter valid JSON."
+    },
+    "pairs": {
+      "add": "Add row",
+      "key": "Key {count}",
+      "value": "Value {count}",
+      "remove": "Remove row {count}",
+      "keyPlaceholder": "Key",
+      "valuePlaceholder": "Value"
+    },
+    "schema": {
+      "add": "Add parameter",
+      "name": "Name {count}",
+      "type": "Type {count}",
+      "required": "Required {count}",
+      "description": "Description {count}",
+      "remove": "Remove {name}",
+      "empty": "No parameters yet.",
+      "editJson": "Edit as JSON",
+      "editRows": "Use structured rows",
+      "label": "Parameters"
+    },
+    "collection": {
+      "empty": "No items yet.",
+      "remove": "Remove {name}",
+      "toggle": "Toggle {name}"
+    },
+    "order": {
+      "moveUp": "Move {name} up",
+      "moveDown": "Move {name} down"
+    },
+    "table": {
+      "scrollRegion": "Scrollable {name} table",
+      "emptyTitle": "No items",
+      "emptyDescription": "Nothing to show yet.",
+      "loading": "Loading table",
+      "pagination": "Pagination"
+    },
+    "toolbar": {
+      "search": "Search",
+      "activeCount": "{count} active",
+      "clear": "Clear filters"
+    },
+    "nav": {
+      "sections": "Sections"
     },
     "fields": {
       "action": "Action",
@@ -217,66 +358,11 @@
       "url": "URL",
       "value": "Value",
       "version": "Version"
-    },
-    "save": {
-      "unsaved": "Unsaved changes",
-      "saving": "Saving…",
-      "saved": "Saved"
-    },
-    "issues": {
-      "title": "Fix these issues"
-    },
-    "json": {
-      "format": "Format JSON",
-      "invalid": "Enter valid JSON."
-    },
-    "pairs": {
-      "add": "Add row",
-      "key": "Key {count}",
-      "keyPlaceholder": "Key",
-      "value": "Value {count}",
-      "valuePlaceholder": "Value",
-      "remove": "Remove row {count}"
-    },
-    "schema": {
-      "add": "Add parameter",
-      "name": "Name {count}",
-      "type": "Type {count}",
-      "required": "Required {count}",
-      "description": "Description {count}",
-      "remove": "Remove {name}",
-      "empty": "No parameters yet.",
-      "editJson": "Edit as JSON",
-      "editRows": "Use structured rows",
-      "label": "Parameters"
-    },
-    "collection": {
-      "empty": "No items yet.",
-      "remove": "Remove {name}",
-      "toggle": "Toggle {name}"
-    },
-    "order": {
-      "moveUp": "Move {name} up",
-      "moveDown": "Move {name} down"
-    },
-    "table": {
-      "scrollRegion": "Scrollable {name} table",
-      "emptyTitle": "No items",
-      "emptyDescription": "Nothing to show yet.",
-      "loading": "Loading table",
-      "pagination": "Pagination"
-    },
-    "toolbar": {
-      "search": "Search",
-      "activeCount": "{count} active",
-      "clear": "Clear filters"
-    },
-    "nav": {
-      "sections": "Sections"
     }
   },
   "Users": {
     "title": "Users",
+    "intro": "Manage who can sign in and what they may change.",
     "searchLabel": "Search users",
     "searchPlaceholder": "Search by name or email",
     "editTitle": "Edit user",
@@ -287,14 +373,17 @@
     "create": {
       "title": "Create user",
       "submit": "Create user",
-      "failed": "Could not create user"
+      "failed": "Could not create user",
+      "linkReady": "Invite link ready for {name}. Share it; it expires in 48 hours.",
+      "copyLink": "Copy invite link"
     },
     "fields": {
       "email": "Email",
       "name": "Name",
       "role": "Role",
       "password": "Password",
-      "disabled": "Disabled"
+      "disabled": "Disabled",
+      "region": "Region"
     },
     "passwordHint": "At least 12 characters.",
     "roles": {
@@ -319,14 +408,16 @@
       "resetPassword": "Reset password",
       "resetPasswordFor": "Reset password for {name}",
       "saveUser": "Save {name}",
-      "cancelEdit": "Cancel editing {name}"
+      "cancelEdit": "Cancel editing {name}",
+      "copyResetLink": "Copy reset link"
     },
     "edit": {
       "name": "Name for {name}",
       "role": "Role for {name}",
       "disabled": "Disabled for {name}",
       "disableHint": "Disabling signs the user out everywhere and revokes active sessions.",
-      "failed": "Could not update user"
+      "failed": "Could not update user",
+      "regionHint": "Lowercase letters, digits and -. Agent routing rules read it; the user cannot change it."
     },
     "reset": {
       "title": "Reset password for {name}",
@@ -337,7 +428,8 @@
     "notices": {
       "created": "Created user {name}.",
       "updated": "Updated user {name}.",
-      "passwordReset": "Reset password for {name}."
+      "passwordReset": "Reset password for {name}.",
+      "resetLink": "Reset link for {name}. Share it; it expires in 48 hours."
     },
     "empty": {
       "title": "No users",
@@ -381,8 +473,260 @@
       "deleted": "Deleted secret {name}."
     }
   },
+  "Sessions": {
+    "title": "Sessions",
+    "current": "Current session",
+    "unknown": "Unknown",
+    "table": {
+      "label": "Active sessions",
+      "device": "Device",
+      "ip": "IP address",
+      "created": "Signed in",
+      "lastSeen": "Last seen",
+      "expires": "Expires",
+      "actions": "Actions"
+    },
+    "revoke": {
+      "action": "Revoke",
+      "actionFor": "Revoke session for {name}",
+      "title": "Revoke session",
+      "message": "Revoke this session? That device will be signed out.",
+      "confirm": "Revoke session",
+      "failed": "Could not revoke the session"
+    },
+    "revokeOthers": {
+      "trigger": "Sign out everywhere else",
+      "title": "Sign out everywhere else?",
+      "message": "{count, plural, one {# other session will be signed out.} other {# other sessions will be signed out.}}",
+      "confirm": "Sign out everywhere else",
+      "failed": "Could not sign out other sessions"
+    },
+    "notices": {
+      "revoked": "Revoked session.",
+      "revokedOthers": "Signed out of every other session."
+    },
+    "empty": {
+      "title": "No active sessions",
+      "description": "Your active sessions appear here."
+    }
+  },
+  "Tokens": {
+    "title": "Access tokens",
+    "create": {
+      "title": "Create token",
+      "submit": "Create token",
+      "failed": "Could not create the token",
+      "ready": "Token {name} is ready.",
+      "once": "Copy it now. You will not be able to see it again.",
+      "copy": "Copy token",
+      "back": "Back to access tokens"
+    },
+    "fields": {
+      "name": "Name",
+      "namePlaceholder": "CI pipeline",
+      "scopes": "Scopes",
+      "expiresInDays": "Expires in days",
+      "expiresHint": "Leave blank for the default of 90 days; at most 365.",
+      "expiresPlaceholder": "90"
+    },
+    "scopes": {
+      "read": "Read",
+      "write": "Write",
+      "admin": "Admin"
+    },
+    "list": {
+      "label": "Access tokens",
+      "name": "Name",
+      "scopes": "Scopes",
+      "created": "Created",
+      "expires": "Expires",
+      "lastUsed": "Last used",
+      "never": "Never",
+      "actions": "Actions",
+      "revokeLabel": "Revoke",
+      "revoke": "Revoke {name}",
+      "emptyTitle": "No access tokens"
+    },
+    "revoke": {
+      "title": "Revoke token",
+      "message": "Revoke {name}? Clients using this token will stop working immediately.",
+      "confirm": "Revoke token",
+      "failed": "Could not revoke the token"
+    },
+    "notices": {
+      "revoked": "Revoked token {name}."
+    }
+  },
   "Audit": {
     "title": "Audit export",
+    "runs": {
+      "title": "Runs & audit",
+      "status": "Status",
+      "any": "Any status",
+      "empty": "No matching runs",
+      "list": "Runs",
+      "trace": "Event trace",
+      "noEvents": "No events recorded.",
+      "agent": "Open agent",
+      "steps": "Steps",
+      "tokens": "Tokens",
+      "cost": "Cost",
+      "latency": "Duration",
+      "runStatus": "Run status",
+      "initiator": "Initiator",
+      "origin": "Origin",
+      "input": "Input",
+      "release": "Release",
+      "requestedModel": "Requested model",
+      "models": "Models that answered",
+      "session": "Session",
+      "result": "Result",
+      "export": "Export JSON",
+      "exportFailed": "Could not export this run: {message}",
+      "privacy": "Inputs, model text, tool arguments and outputs are not shown here.",
+      "notRecorded": "Not recorded",
+      "none": "None",
+      "noModel": "No model answered",
+      "pending": "Not recorded yet",
+      "incomplete": "{value} (incomplete)",
+      "estimated": "{value} (estimated)",
+      "unpriced": "Unknown: no price applied",
+      "ownUsage": "Without delegated runs: {value}",
+      "inputSummary": "Task of {characters, number} characters. Fields: {fields}",
+      "inputHidden": "{count, plural, one {# field name hidden} other {# field names hidden}}",
+      "releaseDraft": "Draft revision {revision}",
+      "releaseVersion": "Version {version}",
+      "releaseDigest": "Digest {digest}",
+      "answered": "Answered",
+      "notAnswered": "No answer",
+      "structured": "Structured result recorded",
+      "userAndName": "{name} ({id})",
+      "delegated": "Delegated run: {agent}",
+      "openRun": "Open run",
+      "dependencies": "Dependencies",
+      "attempts": "Failed model calls",
+      "unreported": "{count, plural, one {# failed model call reported no usage and may have been billed} other {# failed model calls reported no usage and may have been billed}}",
+      "billing": {
+        "not_billed": "Not billed",
+        "unknown": "Unknown: no usage reported"
+      },
+      "modelSteps": "Model steps",
+      "actions": "Actions",
+      "approvals": "Approvals and requests",
+      "effects": "Write records",
+      "resources": "Resources",
+      "quality": "Quality evidence",
+      "notes": "Run changes",
+      "noScore": "No score or evaluation is recorded. An unscored run has not passed.",
+      "score": "{scorer}: {value}",
+      "passed": "passed",
+      "failed": "failed",
+      "evaluation": "Evaluation {policy}: {status}",
+      "columns": {
+        "reason": "Reason",
+        "billing": "Billing",
+        "kind": "Kind",
+        "name": "Name",
+        "version": "Version",
+        "hash": "Hash",
+        "step": "Step",
+        "model": "Model",
+        "tokens": "Tokens",
+        "finish": "Finish reason",
+        "tool": "Tool",
+        "state": "State",
+        "approval": "Permission",
+        "effect": "Effect",
+        "resources": "Resources",
+        "duration": "Duration",
+        "decision": "Decision",
+        "decidedBy": "Decided by",
+        "time": "Time",
+        "id": "Effect ID",
+        "finding": "Later finding",
+        "run": "Delegated run"
+      },
+      "origins": {
+        "chat": "Chat",
+        "api": "API",
+        "mcp": "MCP",
+        "cron": "Schedule {id}",
+        "webhook": "Webhook {id}",
+        "agent_key": "Agent key {id}"
+      },
+      "dependencyKinds": {
+        "agent": "Agent",
+        "prompt": "Prompt",
+        "skill": "Skill",
+        "policy": "Policy",
+        "guardrail": "Guardrail",
+        "tool": "Tool",
+        "knowledge": "Knowledge base"
+      },
+      "actionStates": {
+        "running": "Running",
+        "waiting": "Waiting",
+        "done": "Done",
+        "failed": "Failed",
+        "unknown": "Outcome unknown",
+        "notRun": "Not run",
+        "rejected": "Refused"
+      },
+      "permissions": {
+        "allowed": "Allowed",
+        "denied": "Denied",
+        "rejected": "Rejected",
+        "none": "Not required"
+      },
+      "effectKinds": {
+        "read": "Read",
+        "idempotent": "Repeatable write",
+        "unsafe": "Write"
+      },
+      "waitKinds": {
+        "approval": "Approval",
+        "question": "Question",
+        "connection": "Connection",
+        "review": "Review",
+        "external": "Outside reply"
+      },
+      "waitStatuses": {
+        "pending": "Pending",
+        "resolved": "Resolved",
+        "denied": "Denied",
+        "expired": "Expired",
+        "cancelled": "Cancelled"
+      },
+      "writeStates": {
+        "requested": "Requested",
+        "authorized": "Authorized",
+        "dispatched": "Sent, no answer yet",
+        "succeeded": "Succeeded",
+        "failed": "Failed",
+        "unknown": "Outcome unknown",
+        "not_sent": "Not sent"
+      },
+      "findings": {
+        "applied": "Confirmed as applied",
+        "not_applied": "Confirmed as not applied"
+      },
+      "noteKinds": {
+        "resumed": "Resumed after a restart",
+        "compacted": "Context compacted",
+        "retried": "Model call retried",
+        "switched": "Model switched",
+        "unswitched": "Provider not switched",
+        "loop": "Loop detected",
+        "guard": "Guardrail",
+        "budget": "Budget exceeded"
+      },
+      "evaluationStatuses": {
+        "skipped": "Not sampled",
+        "pending": "Pending",
+        "scored": "Scored",
+        "unavailable": "Unavailable"
+      }
+    },
     "hint": "Toolbox tool calls from the audit trail, without arguments or outputs.",
     "filters": {
       "title": "Filters",
@@ -395,7 +739,9 @@
       "toPlaceholder": "2026-01-02T00:00:00Z",
       "toolboxIDPlaceholder": "tbx_...",
       "runIDPlaceholder": "run_...",
-      "limitPlaceholder": "1000"
+      "limitPlaceholder": "1000",
+      "origin": "Origin",
+      "originPlaceholder": "chat, api, mcp, cron, webhook, agent_key"
     },
     "generate": "Generate export",
     "generating": "Generating…",
@@ -433,6 +779,187 @@
     "outcome": {
       "ok": "OK",
       "error": "Error"
+    },
+    "resolved": {
+      "title": "Resolved",
+      "description": "Part pins recorded for each run in this export.",
+      "runTitle": "Run",
+      "caption": "Resolved part pins for",
+      "loading": "Loading resolved parts…",
+      "notRecorded": "Not recorded",
+      "empty": "No resolved parts recorded for this run.",
+      "noLabel": "—",
+      "version": "v{version}",
+      "columns": {
+        "kind": "Kind",
+        "id": "ID",
+        "version": "Version",
+        "label": "Label",
+        "hash": "Hash"
+      },
+      "kinds": {
+        "agent": "Agent",
+        "skill": "Skill",
+        "prompt": "Prompt",
+        "policy": "Policy"
+      }
+    },
+    "tabs": {
+      "runs": "Runs",
+      "toolbox": "Toolbox calls",
+      "auth": "Auth events",
+      "config": "Configuration"
+    },
+    "auth": {
+      "title": "Auth audit",
+      "hint": "Sign-in, account and token events from the auth audit trail.",
+      "none": "—",
+      "filters": {
+        "title": "Filters",
+        "user": "User ID",
+        "userPlaceholder": "usr_...",
+        "type": "Event type",
+        "allTypes": "All event types",
+        "from": "From (ISO time)",
+        "to": "To (ISO time)",
+        "limit": "Limit (1–10000)",
+        "fromPlaceholder": "2026-01-01T00:00:00Z",
+        "toPlaceholder": "2026-01-02T00:00:00Z",
+        "limitPlaceholder": "1000"
+      },
+      "generate": "Generate export",
+      "generating": "Generating…",
+      "failed": "Could not generate the auth audit export",
+      "download": "Download JSON",
+      "summary": {
+        "title": "Export ready",
+        "items": "{count, plural, one {# event} other {# events}}",
+        "generated": "Generated {value}"
+      },
+      "truncated": "The export reached its limit; older events are omitted.",
+      "empty": {
+        "title": "No auth events recorded",
+        "description": "No auth events match these filters, or nothing has been recorded yet."
+      },
+      "table": {
+        "caption": "Auth audit events"
+      },
+      "columns": {
+        "time": "Time",
+        "type": "Event",
+        "actor": "Actor",
+        "subject": "Subject",
+        "ip": "IP address",
+        "userAgent": "User agent",
+        "outcome": "Outcome",
+        "reason": "Reason"
+      },
+      "outcome": {
+        "ok": "OK",
+        "error": "Error"
+      },
+      "types": {
+        "auth": {
+          "signed_in": "Signed in",
+          "sign_in_failed": "Sign-in failed",
+          "signed_out": "Signed out",
+          "session_revoked": "Session revoked",
+          "password_changed": "Password changed",
+          "password_reset_requested": "Password reset requested",
+          "invite_created": "Invite created",
+          "invite_accepted": "Invite accepted",
+          "rate_limited": "Rate limited"
+        },
+        "user": {
+          "role_changed": "Role changed",
+          "disabled": "User disabled"
+        },
+        "token": {
+          "created": "Token created",
+          "revoked": "Token revoked"
+        }
+      }
+    },
+    "config": {
+      "title": "Configuration audit",
+      "hint": "Agent, trigger, key, provider, settings, ceiling and secret changes without secret values.",
+      "none": "—",
+      "filters": {
+        "title": "Filters",
+        "actor": "Actor user ID",
+        "actorPlaceholder": "usr_...",
+        "target": "Target",
+        "targetPlaceholder": "agt_..., trg_..., settings",
+        "type": "Event type",
+        "allTypes": "All event types",
+        "from": "From (ISO time)",
+        "to": "To (ISO time)",
+        "limit": "Limit (1–10000)",
+        "fromPlaceholder": "2026-01-01T00:00:00Z",
+        "toPlaceholder": "2026-01-02T00:00:00Z",
+        "limitPlaceholder": "1000"
+      },
+      "generate": "Generate export",
+      "generating": "Generating…",
+      "failed": "Could not generate the configuration audit export",
+      "download": "Download JSON",
+      "summary": {
+        "title": "Export ready",
+        "items": "{count, plural, one {# change} other {# changes}}",
+        "generated": "Generated {value}"
+      },
+      "truncated": "The export reached its limit; older changes are omitted.",
+      "empty": {
+        "title": "No configuration changes recorded",
+        "description": "No configuration changes match these filters, or nothing has been recorded yet."
+      },
+      "table": {
+        "caption": "Configuration audit events"
+      },
+      "columns": {
+        "time": "Time",
+        "type": "Event",
+        "actor": "Actor",
+        "target": "Target",
+        "version": "Version",
+        "hash": "Hash"
+      },
+      "types": {
+        "agent": {
+          "created": "Agent created",
+          "updated": "Agent updated",
+          "removed": "Agent removed"
+        },
+        "trigger": {
+          "created": "Trigger created",
+          "updated": "Trigger updated",
+          "removed": "Trigger removed",
+          "secret_rotated": "Webhook secret rotated"
+        },
+        "key": {
+          "created": "Agent key created",
+          "revoked": "Agent key revoked"
+        },
+        "binding": {
+          "created": "Integration binding created",
+          "revoked": "Integration binding revoked"
+        },
+        "provider": {
+          "created": "Provider created",
+          "updated": "Provider updated",
+          "removed": "Provider removed"
+        },
+        "settings": {
+          "updated": "Settings updated"
+        },
+        "ceiling": {
+          "updated": "Ceiling updated"
+        },
+        "secret": {
+          "set": "Secret saved",
+          "removed": "Secret removed"
+        }
+      }
     }
   },
   "Rules": {
@@ -456,7 +983,107 @@
     }
   },
   "Agents": {
+    "preview": {
+      "title": "Run preview",
+      "description": "What a run of the saved draft would use for you. Nothing is started.",
+      "notAllowed": "Only this agent's maintainers and admins can preview its draft.",
+      "checkAgain": "Check again",
+      "freshness": {
+        "current": "Current",
+        "checking": "Checking",
+        "outdated": "Out of date",
+        "failed": "Not loaded"
+      },
+      "revision": "Saved revision {revision}",
+      "checkedAt": "checked at {time}",
+      "outdatedEdits": "You have unsaved changes. Save to refresh the preview.",
+      "outdatedRevision": "The saved draft is now revision {revision}. Reload the editor to work on it.",
+      "outdatedFailed": "It could not be checked again: {error}",
+      "changedTitle": "Something this draft depends on changed",
+      "changedHint": "The preview below shows the new state.",
+      "failedTitle": "The preview could not be loaded",
+      "blockedTitle": "A run of this draft would be refused",
+      "openToolboxes": "Open Toolboxes",
+      "openConnections": "Open Connections",
+      "hiddenTitle": "Something is hidden",
+      "hidden": {
+        "tools": "This agent uses tools you may not see.",
+        "knowledge": "This agent uses knowledge you may not see."
+      },
+      "status": {
+        "available": "Available",
+        "needs_setup": "Needs setup",
+        "denied": "Denied"
+      },
+      "model": "Model",
+      "fallback": "Fallback: {model}",
+      "tools": "Tools",
+      "noTools": "No tools to show.",
+      "builtins": "Added by the engine:",
+      "approval": {
+        "allow": "allowed",
+        "ask": "asks first",
+        "deny": "denied"
+      },
+      "deferred": "Found by search",
+      "conditional": "depends on arguments",
+      "effect": {
+        "read": "reads",
+        "idempotent": "safe to repeat",
+        "unsafe": "changes things"
+      },
+      "mode": {
+        "shared": "shared",
+        "per-user": "your own"
+      },
+      "state": {
+        "connected": "connected",
+        "missing": "missing",
+        "disabled": "disabled",
+        "unauthorized": "needs authorization",
+        "outdated": "needs authorization again",
+        "set": "set"
+      },
+      "connection": "Connection {scheme} ({mode}): {state}",
+      "secret": "Secret {name}: {state}",
+      "parts": "Prompts, skills, policies and guardrails",
+      "kind": {
+        "prompt": "Prompt",
+        "skill": "Skill",
+        "policy": "Policy",
+        "guardrail": "Guardrail"
+      },
+      "version": "version {version}",
+      "knowledge": "Knowledge",
+      "child": "Delegates to {name}",
+      "limits": "Limits",
+      "maxSteps": "Steps: {value}",
+      "maxTokens": "Run token budget: {value}",
+      "maxCost": "Run cost limit (USD): {value}",
+      "completionTokens": "Tokens per reply: {value}",
+      "context": "Context estimate",
+      "contextEstimate": "About {total} tokens before the task: {prompt} instructions, {tools} tool definitions.",
+      "contextWindow": "Model context window: {value}",
+      "compaction": "History is compacted after {value} tokens.",
+      "contextNote": "A rough estimate. It leaves out the built-in question tool (ask_user), memory, history, the task and attachments.",
+      "routing": {
+        "title": "Routing",
+        "default": "No rule matches; the default applies",
+        "matched": "Matched rule {rule}",
+        "profile": "model profile {profile}",
+        "region": "Preview as region",
+        "role": "Preview as role",
+        "inputs": "Inputs (JSON)",
+        "apply": "Preview",
+        "note": "Empty region and role use your own. A run uses the run user's, as an admin set them."
+      }
+    },
     "title": "Agents",
+    "intro": "Each agent is a prompt, a model and the tools it may use.",
+    "workspace": {
+      "sections": "Editor sections",
+      "live": "v{version} live"
+    },
     "new": "New agent",
     "editTitle": "Edit agent",
     "backToList": "Back to agents",
@@ -510,6 +1137,76 @@
     "reloadTitle": "Reload the latest saved agent?",
     "reloadHint": "This replaces your unsaved edits with the latest version from the server.",
     "cannotRun": "This agent cannot run",
+    "tabs": {
+      "label": "Agent sections",
+      "editor": "Editor",
+      "versions": "Versions & labels",
+      "changes": "Changes",
+      "maintainers": "Maintainers",
+      "triggers": "Triggers",
+      "scores": "Scores",
+      "tests": "Tests",
+      "test": "Test",
+      "memory": "Memory",
+      "effective": "Effective config"
+    },
+    "changelog": {
+      "title": "Version changelog",
+      "label": "Changelog (optional)",
+      "hint": "Optional note stored with the published version. Up to 500 characters."
+    },
+    "versions": {
+      "title": "Version history",
+      "description": "Published versions of this agent, oldest first.",
+      "caption": "Agent versions",
+      "empty": "No published versions yet.",
+      "versionLabel": "v{version}",
+      "noChangelog": "No changelog",
+      "columns": {
+        "version": "Version",
+        "hash": "Hash",
+        "changelog": "Changelog",
+        "author": "Author",
+        "createdAt": "Created",
+        "actions": "Actions"
+      },
+      "diff": {
+        "title": "Compare versions",
+        "description": "Choose any two versions to see their differences side by side.",
+        "from": "From version",
+        "to": "To version",
+        "caption": "Version diff",
+        "path": "Field",
+        "before": "Version {version}",
+        "after": "Version {version}",
+        "missing": "Not set",
+        "noChanges": "No differences between the selected versions."
+      },
+      "publish": {
+        "title": "Publish draft",
+        "description": "Publish the saved draft as a new immutable version.",
+        "button": "Publish",
+        "success": "Published v{version}.",
+        "dirty": "Save the draft before publishing."
+      },
+      "labels": {
+        "title": "Labels",
+        "description": "Each label points to a published version. Promote moves a label to the chosen version; roll back moves it to the previous version.",
+        "empty": "No labels yet.",
+        "promoteTitle": "Promote a version",
+        "label": "Label",
+        "labelPlaceholder": "production",
+        "version": "Version",
+        "reason": "Reason (optional)",
+        "promote": "Promote",
+        "rollback": "Roll back",
+        "rollbackLabel": "Roll back {name} to v{version}",
+        "rollbackReason": "Roll back to v{version}",
+        "moved": "{name} now points to v{version}."
+      },
+      "export": "Export",
+      "exportVersion": "Export version {version}"
+    },
     "sections": {
       "basics": "Basics",
       "prompt": "Prompt",
@@ -531,9 +1228,9 @@
     "noPromptBlocks": "No prompt blocks yet. Add one from the registry.",
     "removePrompt": "Remove prompt block {name}",
     "prompt": "Agent prompt",
-    "toolsHint": "MCP servers and published toolboxes this agent can use.",
+    "toolsHint": "Published toolboxes this agent can use.",
     "addTool": "Add tool",
-    "toolsEmpty": "No tools yet — add an MCP server or published toolbox.",
+    "toolsEmpty": "No tools yet — add a published toolbox.",
     "mcpServers": "MCP servers",
     "toolboxes": "Toolboxes",
     "toolType": {
@@ -545,11 +1242,10 @@
     "toolCoverage": "{count} selected",
     "removeTool": "Remove {name}",
     "toolboxVersion": "Pinned version v{version} · latest published v{published}",
-    "useLatestPublished": "Use latest v{version}",
-    "viewToolboxVersions": "View {name} versions",
+    "useLatestPublished": "Use latest {version}",
     "discoverOnDemand": "Discover on demand",
     "discoverHint": "Expose one tool_search tool and load matching tool definitions only when the model searches.",
-    "toolboxPinNote": "Existing runs keep their pinned version; rollback publishes a new version and does not change this pin.",
+    "toolboxPinNote": "Ranges resolve against published versions when the agent is compiled. Existing runs keep their resolved version; rollback publishes a new version and does not change this pin.",
     "referencesHint": "Skills, subagents and policies this agent can use.",
     "skills": "Skills",
     "skillsHint": "Skills from the registry the model may load on demand.",
@@ -565,7 +1261,10 @@
     "rules": "Own rules",
     "maxSteps": "Step limit",
     "maxTokens": "Token budget",
+    "maxCost": "Cost budget (USD)",
     "serverDefault": "Server default",
+    "maxDelegations": "Agent calls per run",
+    "noLimit": "No limit",
     "modelDescription": "Optional Studio model provider. Unset uses the platform default model.",
     "provider": "Model provider",
     "providerHint": "Unset uses the platform default model.",
@@ -573,6 +1272,13 @@
     "model": "Model",
     "modelHint": "Unset uses the provider’s first model.",
     "modelPlaceholder": "Provider default ({name})",
+    "fallbacks": "Fallback models",
+    "fallbacksHint": "Tried in order when the selected model’s retries run out.",
+    "fallbacksEmpty": "No fallback models.",
+    "addFallback": "Add fallback",
+    "fallbackProvider": "Fallback {index} provider",
+    "fallbackModel": "Fallback {index} model",
+    "removeFallback": "Remove fallback {index}",
     "effective": {
       "title": "Effective configuration",
       "savedOnly": "Resolved from the saved agent. Unsaved edits are not included.",
@@ -590,15 +1296,533 @@
       "promptPart": {
         "agent": "Agent prompt",
         "skills": "Available skills summary",
-        "tools": "Tool definitions"
+        "tools": "Tool definitions",
+        "knowledge": "Available knowledge bases summary"
       },
       "block": "Prompt block: {name}",
       "policies": "Policy sources, in order: {names}",
       "ownRules": "Agent’s own rules",
       "ceiling": "Policy ceiling: {name}",
-      "permissionNote": "These sources do not predict whether a specific tool call will be allowed.",
-      "none": "None"
-    }
+      "permissionNote": "These sources do not predict whether a specific tool call will be allowed; resource patterns may ask, allow or deny per call.",
+      "none": "None",
+      "riskSummaryTitle": "Effective risk summary",
+      "riskSummaryRead": "Read tools: {count} ({allow} allow, {ask} ask, {deny} deny)",
+      "riskSummaryWrite": "Write tools: {count} ({allow} allow, {ask} ask, {deny} deny)",
+      "riskSummaryDestructive": "Destructive tools: {count} ({allow} allow, {ask} ask, {deny} deny)"
+    },
+    "triggers": {
+      "title": "Triggers",
+      "description": "Start runs on a cron schedule or from a secret-verified webhook.",
+      "empty": "No triggers yet.",
+      "create": "Create trigger",
+      "kind": "Trigger type",
+      "kinds": {
+        "cron": "Cron",
+        "webhook": "Webhook"
+      },
+      "schedule": "Cron schedule",
+      "scheduleHint": "Five fields in UTC: minute hour day month weekday.",
+      "taskTemplate": "Task template",
+      "templateHint": "For webhooks, insert JSON body fields with double curly braces around a dotted path.",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "runAs": "Runs as",
+      "remove": "Delete",
+      "rotate": "Rotate secret",
+      "webhookPath": "Webhook endpoint",
+      "secretOnce": "Copy this secret now. It is shown only once.",
+      "secretHeader": "Send it in the X-Trigger-Secret header.",
+      "keys": {
+        "title": "Agent API keys",
+        "description": "Hashed, revocable keys that may only start runs of this agent.",
+        "empty": "No API keys yet.",
+        "name": "Key name",
+        "create": "Create key",
+        "once": "Copy this key now. It is shown only once.",
+        "hint": "Send it as Authorization: Bearer on POST /api/runs.",
+        "revoke": "Revoke",
+        "revoked": "Revoked",
+        "active": "Active"
+      },
+      "previewTitle": "Task preview",
+      "previewHint": "The rendered task keeps your template and passes the named webhook fields in a fenced data block marked as untrusted data, not instructions.",
+      "inputMap": "Webhook input map",
+      "inputMapHint": "JSON object mapping input names to JSON Pointers in the webhook body, such as /order/from.",
+      "inputs": "Trigger inputs",
+      "inputsHint": "JSON values passed as run inputs. Use computed now, today or lastRunAt for scheduled values."
+    },
+    "mcp": {
+      "title": "Use from MCP clients",
+      "description": "Connect an MCP client to this agent with an agent key.",
+      "endpoint": "Endpoint URL",
+      "copyEndpoint": "Copy URL",
+      "config": "Client configuration",
+      "copyConfig": "Copy config",
+      "createKey": "Create an agent key",
+      "tool": "Tool as MCP clients see it"
+    },
+    "versionMode": "Version range",
+    "versionModes": {
+      "exact": "Exact",
+      "patch": "Patch (~1.2)",
+      "compatible": "Compatible (^1.2)"
+    },
+    "versionTargetExact": "Version",
+    "versionTargetRange": "Major.minor range",
+    "versionOption": "{value} (v{version})",
+    "versionResolvesTo": "Resolves to {value}",
+    "versionUnresolved": "No published version matches this selector.",
+    "versionLoading": "Loading published versions…",
+    "versionLoadFailed": "Could not load published versions.",
+    "authMode": {
+      "title": "Auth modes",
+      "hint": "Shared uses the org connection; per user uses each run user's own connection.",
+      "shared": "Shared",
+      "perUser": "Per user",
+      "perUserShared": "Per user (shared fallback)",
+      "sharedFallbackHint": "Shared fallback is used only for runs without a signed-in user.",
+      "clientCredentialsOnlyShared": "Client-credentials schemes can only use a shared connection.",
+      "noSchemes": "No auth schemes declared for this toolbox version.",
+      "loading": "Loading auth schemes…",
+      "loadFailed": "Could not load auth schemes for this toolbox version."
+    },
+    "scores": {
+      "title": "Scores",
+      "description": "Scores recorded for this agent's runs, oldest first.",
+      "empty": "No scores yet. Configure a scorer or rate a reply in Chat.",
+      "trendDescription": "Average score per published version, oldest first.",
+      "pointSummary": "{value} · {count, plural, one {# run} other {# runs}}",
+      "averageLabel": "{version}: average {value}",
+      "recentTitle": "Recent scores",
+      "recentDescription": "Newest scores first.",
+      "userFeedback": "User feedback",
+      "addTestCase": "Add as test case",
+      "added": "Added",
+      "addedHint": "Copied the task and failing check into a test case.",
+      "sampledTitle": "Sampled evaluation",
+      "sampledDescription": "Delivered runs scored by sampling policies, per release. An unavailable result is neither a pass nor a fail.",
+      "sampledRelease": "v{version} · {policy} · rubric {revision}",
+      "sampledCounts": "Eligible {eligible} · Selected {selected} · Scored {scored} · Failed {failed} · Unavailable {unavailable} · Pending {pending}",
+      "sampledCoverage": "Coverage {coverage} of eligible runs",
+      "sampledReason": "{reason}: {count}",
+      "sampledReasons": {
+        "consent_revoked": "Consent revoked",
+        "out_of_scope": "No longer in scope",
+        "expired": "Past retention",
+        "rubric_changed": "Rubric changed",
+        "budget": "Budget insufficient",
+        "unpriced": "No configured price for the judge model",
+        "cost_unknown": "Stopped after a call of unknown cost",
+        "scorer_unavailable": "Scorer unavailable",
+        "timeout": "Timed out",
+        "unreadable_verdict": "Unreadable verdict",
+        "interrupted": "Interrupted"
+      }
+    },
+    "tests": {
+      "title": "Test cases",
+      "description": "Saved tasks and assertions. Run them against the current draft or a published version without publishing.",
+      "empty": "No test cases yet.",
+      "add": "Add test case",
+      "newTitle": "New test case",
+      "create": "Create",
+      "edit": "Edit",
+      "save": "Save",
+      "cancelEdit": "Cancel",
+      "remove": "Delete",
+      "run": "Run",
+      "name": "Name",
+      "task": "Task",
+      "taskHint": "The prompt the agent receives for this case.",
+      "assertions": "Assertions (JSON)",
+      "assertionsHint": "Array of '{'type, …'}' checks: answer_contains, answer_not_contains, tool_called, tool_not_called, permission_asked, finished_ok, output_field, citation, file_created, warning, no_warnings, refused, guard_finding, operation_selected, approval, effect_confirmed, child_outcome, latency, spend, judge.",
+      "script": "Scripted replies (JSON)",
+      "scriptHint": "What the scripted model says, one reply per model call, delegated runs included: text, calls of name and arguments, or refusal. Empty uses the server's scripted model.",
+      "dataset": "Dataset (JSON)",
+      "datasetHint": "fixtures answer tool calls (tool, match, outcome success, error or timeout, output, citations, times). guardrails answers guardrails that call a service or a model. No call leaves the test.",
+      "approvals": "Approval script (JSON)",
+      "approvalsHint": "Array of '{'tool, reply'}': once, reject or timeout, one per approval request. With a script, dataset or approval script, a request or call nothing answers fails the case.",
+      "assertionsCount": "{count, plural, one {# assertion} other {# assertions}}",
+      "candidate": {
+        "label": "Run against",
+        "draft": "Current draft",
+        "version": "Version {version}"
+      },
+      "model": {
+        "label": "Model",
+        "scripted": "Scripted (deterministic)",
+        "agent": "Agent model"
+      },
+      "status": {
+        "pending": "Pending",
+        "running": "Running",
+        "passed": "Passed",
+        "failed": "Failed",
+        "error": "Error"
+      },
+      "passed": "Passed",
+      "failed": "Failed",
+      "assertionIndex": "Assertion {count}",
+      "revisions": "Case revision {case}, dataset revision {dataset}",
+      "unmatched": "Denied, nothing in the case answers: {calls}",
+      "expected": "Expected: {value}",
+      "actual": "Actual: {value}",
+      "issues": {
+        "nameRequired": "Enter a name.",
+        "taskRequired": "Enter a task.",
+        "assertionsInvalid": "Enter a JSON array of valid assertions.",
+        "scriptInvalid": "Enter a JSON array of valid replies.",
+        "datasetInvalid": "Enter a JSON object with valid fixtures and guardrails.",
+        "approvalsInvalid": "Enter a JSON array of valid approval replies."
+      }
+    },
+    "memory": {
+      "title": "Memory",
+      "description": "Long-term memory scope, recall and background extraction for this agent.",
+      "scope": "Scope",
+      "scopeHint": "Which memories this agent reads and writes.",
+      "scopes": {
+        "user": "All agents of one user",
+        "user_agent": "One user and this agent",
+        "none": "Off"
+      },
+      "sharedAccess": "Shared memory",
+      "sharedAccessHint": "Access to agent-wide shared memory maintained in this tab.",
+      "sharedAccessValues": {
+        "none": "Off",
+        "read": "Read",
+        "read_write": "Read and propose"
+      },
+      "readOnly": "Read-only",
+      "readOnlyHint": "Keep existing memories readable; disable save, update and forget tools.",
+      "recall": {
+        "title": "Recall",
+        "budget": "Character budget",
+        "budgetHint": "Maximum characters of memory text injected into a run prompt.",
+        "defaultBudget": "Default",
+        "mode": "Recall mode",
+        "modes": {
+          "relevant": "Relevant to the task",
+          "recent": "Newest entries"
+        }
+      },
+      "extraction": {
+        "title": "Background extraction",
+        "enabled": "Extract memories after runs",
+        "enabledHint": "Review finished runs in the background using the topics below.",
+        "consolidate": "Consolidate entries",
+        "consolidateHint": "Update or invalidate matching existing entries instead of only adding new ones."
+      },
+      "topics": {
+        "title": "Topics",
+        "add": "Add topic",
+        "item": "Topic #{count}",
+        "remove": "Remove {name}",
+        "empty": "No extraction topics yet.",
+        "label": "Label",
+        "kind": "Kind",
+        "instructions": "Instructions",
+        "examples": "Examples",
+        "examplesHint": "Example memories to guide extraction, one per item."
+      },
+      "kinds": {
+        "fact": "Fact",
+        "preference": "Preference",
+        "episode": "Episode",
+        "instruction": "Instruction"
+      },
+      "statuses": {
+        "active": "Active",
+        "pending": "Pending",
+        "invalid": "Invalid"
+      },
+      "shared": {
+        "title": "Shared memory",
+        "description": "Agent-wide entries injected into runs that have shared access.",
+        "adminOnly": "Only administrators can manage shared memory.",
+        "newText": "New shared memory",
+        "kind": "Kind",
+        "add": "Add",
+        "empty": "No shared memories yet.",
+        "approve": "Approve",
+        "edit": "Edit shared memory",
+        "delete": "Delete shared memory",
+        "text": "Text",
+        "pin": "Always inject",
+        "cancel": "Cancel",
+        "save": "Save"
+      },
+      "stats": {
+        "shared": "Shared usage",
+        "personal": "Personal usage",
+        "private": "Counts only; private memory text is never shown.",
+        "entries": "Entries",
+        "active": "Active",
+        "pending": "Pending",
+        "revisions": "Revisions",
+        "characters": "Characters"
+      },
+      "pin": "Pin shared memory",
+      "unpin": "Unpin shared memory",
+      "pinned": "Pinned",
+      "revision": "Revision {count}"
+    },
+    "unpublishedChanges": "Unpublished changes",
+    "addSkill": "Add skill",
+    "selectSkill": "Select a skill",
+    "noSkills": "No skills selected.",
+    "removeSkill": "Remove skill {name}",
+    "addSubagent": "Add subagent",
+    "selectSubagent": "Select a subagent",
+    "noSubagents": "No subagents selected.",
+    "removeSubagent": "Remove subagent {name}",
+    "subagentModeFor": "Reference for {name}",
+    "subagentModes": {
+      "label": "Follow label",
+      "version": "Pin version"
+    },
+    "subagentLabelFor": "Label for {name}",
+    "subagentVersionFor": "Version for {name}",
+    "guardrails": "Guardrails",
+    "guardrailsHint": "Registry guardrails checked after the platform set. Agents cannot remove platform guardrails.",
+    "partRef": {
+      "follows": "follows {name} → v{version}",
+      "followsUnresolved": "follows {name} → no published version",
+      "followsOnly": "follows {name}",
+      "pinned": "pinned v{version}",
+      "pinnedAvailable": "pinned v{version} · v{target} available",
+      "pinTo": "Pin to v{version}",
+      "pinToAria": "Pin {name} to version {version}",
+      "pinUnavailable": "No version to pin",
+      "followProduction": "Follow production",
+      "followProductionAria": "Make {name} follow production",
+      "updatePin": "Update pin",
+      "updatePinAria": "Update pin for {name}",
+      "update": {
+        "title": "Update pin for {name}",
+        "hint": "Review the changelog and diff from v{baseline} to v{target} before changing the agent draft. The agent stays unpublished until you save it.",
+        "confirm": "Update pin",
+        "loading": "Loading changelog and diff…",
+        "changelogTitle": "Changelog",
+        "changelogEmpty": "No changelog for these versions.",
+        "changelogEntry": "v{version}: {value}",
+        "changelogNoEntry": "v{version}: no changelog",
+        "diffTitle": "Changes",
+        "diffCaption": "Pin update diff for {name}",
+        "filesTitle": "Skill file changes",
+        "filesCaption": "Pin update skill file changes for {name}",
+        "fileName": "File",
+        "path": "Field",
+        "before": "Version {version}",
+        "after": "Version {version}",
+        "missing": "Not set",
+        "noChanges": "No differences between these versions."
+      }
+    },
+    "test": {
+      "title": "Test draft",
+      "description": "Run the saved draft without changing production.",
+      "task": "Task",
+      "followUp": "Follow-up",
+      "taskPlaceholder": "Ask the draft agent something",
+      "queuePlaceholder": "Add a message for the running run",
+      "run": "Test",
+      "send": "Send",
+      "queue": "Send to this run",
+      "queued": "Sent to the running run",
+      "cancel": "Stop run",
+      "addFiles": "Add files",
+      "uploading": "Uploading",
+      "uploadFailed": "Upload failed: {reason}",
+      "retryUpload": "Try uploading {name} again",
+      "removeFile": "Remove {name}",
+      "revision": "Revision {revision}",
+      "sessionTitle": "Draft test · revision {revision}",
+      "newSession": "Start a new session",
+      "unsaved": "Save your changes to test them.",
+      "restoring": "Loading the test session",
+      "failed": "Could not run the draft",
+      "retry": "Try again",
+      "changedTitle": "The draft changed",
+      "changedHint": "Revision {current} was saved elsewhere. This page still shows revision {revision}. Reload to review it; nothing is sent for you.",
+      "reload": "Reload draft",
+      "behindTitle": "This session tests an older revision",
+      "behindHint": "The editor now shows revision {revision}. Start a new session to test it. Files must be added again.",
+      "draftUnread": "Could not read the saved draft.",
+      "uncertain": "The server did not confirm this. Check the runs above before sending it again.",
+      "notQueued": "Your message was not sent. {reason}",
+      "replaced": "A new session was started."
+    },
+    "manifest": {
+      "open": "Import manifest",
+      "export": "Export manifest",
+      "exportFailed": "Could not export the manifest",
+      "importTitle": "Import agent manifest",
+      "importHint": "Paste an agent YAML or JSON manifest or choose its file. Import creates or updates a draft and never publishes.",
+      "manifestLabel": "Manifest YAML or JSON",
+      "manifestDescription": "Use the xone.dev/agent/v1 manifest format.",
+      "chooseFile": "Choose YAML or JSON file",
+      "import": "Import",
+      "cancel": "Cancel",
+      "failed": "Could not import the manifest",
+      "errors": {
+        "empty": "Paste a manifest or choose a file first.",
+        "invalidJson": "Enter valid JSON.",
+        "invalidYaml": "Enter valid YAML.",
+        "readFile": "Could not read the selected file."
+      }
+    },
+    "inputs": {
+      "title": "Run inputs",
+      "description": "Declare the fields and files a run of this agent accepts.",
+      "fields": "Input fields",
+      "addField": "Add field",
+      "noFields": "No input fields yet.",
+      "field": "Field {name}",
+      "removeField": "Remove field {name}",
+      "name": "Field name",
+      "type": "Type",
+      "types": {
+        "string": "Text",
+        "date": "Date",
+        "number": "Number",
+        "integer": "Integer",
+        "boolean": "True or false",
+        "enum": "Choice"
+      },
+      "fieldDescription": "Description",
+      "enumValues": "Choices",
+      "enumValuesHint": "Comma-separated options.",
+      "required": "Required",
+      "files": "Accepted files",
+      "accept": "Accepted file types",
+      "acceptHint": "Comma-separated media types or extensions, such as text/csv, .pdf.",
+      "minFiles": "Minimum files",
+      "maxFiles": "Maximum files",
+      "filesDescription": "File instructions",
+      "preview": "Form preview",
+      "previewEmpty": "Add a field to preview the caller form."
+    },
+    "outputs": {
+      "title": "Run outputs",
+      "filenameTemplate": "Generated filename template",
+      "filenameTemplateHelp": "Applies to every file saved with the built-in write_file tool, not to uploads. Include {runToken} (run ID) and {indexToken} (call position). Use {nameToken} to keep the original name without its extension. For example: {example}. The extension is added automatically. Leave blank to keep the original filenames.",
+      "description": "Declare what a run should produce. A declaration does not give the agent any tool or permission.",
+      "resultSchema": "Result fields",
+      "addResultField": "Add result field",
+      "noResultFields": "No result fields. The run answers in free text.",
+      "noEditableFields": "This result schema has no fields that can be edited here. It is kept as saved.",
+      "resultField": "Result field {name}",
+      "removeResultField": "Remove result field {name}",
+      "preservedFields": "Kept as saved, not editable here: {names}",
+      "unsupportedSchema": "This result schema does not describe an object, so it cannot be edited here. It is kept as saved.",
+      "removeSchema": "Remove result schema",
+      "files": "Expected files",
+      "addFile": "Add expected file",
+      "noFiles": "No expected files.",
+      "filesHelp": "A file is only created if the agent already has a tool that writes it and permission to use it. A missing required file is reported to the model once, then shown as a warning on the run.",
+      "file": "Expected file {name}",
+      "removeFile": "Remove expected file {name}",
+      "fileName": "File name",
+      "mediaType": "Media type (optional)",
+      "fileRequired": "Required file",
+      "testBlocked": "Fix this before testing. {field}: {message}",
+      "issues": {
+        "fieldName": "Name the result field.",
+        "duplicateField": "Use each result field name once.",
+        "preservedField": "This name is used by a preserved result field.",
+        "options": "Add at least one option.",
+        "schemaRoot": "The result schema must describe an object. Remove it to continue.",
+        "schema": "The result schema cannot be used. Fix or remove it.",
+        "fileName": "Name the file.",
+        "duplicateFile": "Another expected file already uses this name."
+      }
+    },
+    "routing": {
+      "title": "Routing",
+      "description": "Pick extra prompt blocks and a model from who the run is for, where it started and its declared inputs. The first matching rule wins. Rules cannot add tools or permissions.",
+      "empty": "Every run gets the same prompt and model.",
+      "addRule": "Add rule",
+      "rule": "Rule {number}",
+      "ruleID": "Rule ID",
+      "moveUp": "Move {name} up",
+      "moveDown": "Move {name} down",
+      "removeRule": "Remove {name}",
+      "field": "Condition",
+      "values": "Is one of",
+      "removeCondition": "Remove a condition from {name}",
+      "addCondition": "Add condition",
+      "prompts": "Prompt blocks",
+      "profile": "Model profile",
+      "profileHint": "Empty keeps the agent's model.",
+      "default": "Default, when no rule matches"
+    },
+    "release": {
+      "title": "Compare releases",
+      "description": "Run the saved tests on the current release and on a candidate, then promote on that evidence.",
+      "guarded": "A release policy guards: {labels}.",
+      "unguarded": "No release policy: the comparison is for review only.",
+      "label": "Target label",
+      "candidate": "Candidate version",
+      "versionLabel": "v{version}",
+      "model": "Model",
+      "models": {
+        "scripted": "Scripted",
+        "agent": "Agent's model"
+      },
+      "compare": "Compare",
+      "restore": "Restore previous release v{version}",
+      "restoreReason": "Restore v{version}",
+      "reportTitle": "Latest report: {label}, v{from} to v{to}",
+      "reportFirst": "Latest report: {label}, v{to} (no current release)",
+      "summary": {
+        "regressions": "Regressions: {count}",
+        "missing": "Missing evidence: {count}",
+        "failedCritical": "Failed critical: {count}",
+        "cost": "Cost: {value} USD",
+        "latency": "Latency: {value} ms"
+      },
+      "blocked": "This evidence does not allow promotion",
+      "casesCaption": "Results per test case",
+      "historyCaption": "Release history",
+      "noCases": "No saved test cases.",
+      "columns": {
+        "case": "Test case",
+        "baseline": "Current",
+        "candidate": "Candidate",
+        "outcome": "Outcome",
+        "cost": "Cost change",
+        "latency": "Latency change",
+        "label": "Label",
+        "change": "Release",
+        "actor": "By",
+        "report": "Report",
+        "createdAt": "When"
+      },
+      "status": {
+        "pending": "Pending",
+        "running": "Running",
+        "passed": "Passed",
+        "failed": "Failed",
+        "error": "Error"
+      },
+      "outcome": {
+        "passed": "Passed",
+        "failed": "Failed",
+        "regressed": "Regressed",
+        "fixed": "Fixed",
+        "missing": "Missing"
+      },
+      "critical": "Critical",
+      "none": "None",
+      "unknown": "Unknown",
+      "milliseconds": "{value} ms",
+      "first": "v{version}",
+      "change": "v{from} to v{to}",
+      "restored": "Restored",
+      "promote": "Promote v{version} to {label}"
+    },
+    "viewToolboxVersions": "View {name} versions"
   },
   "Toolboxes": {
     "title": "Toolboxes",
@@ -609,6 +1833,22 @@
       "title": "Toolbox not found",
       "description": "The toolbox may have been deleted or is not available to view.",
       "back": "Back to toolboxes"
+    },
+    "manifestImport": {
+      "open": "Import manifest",
+      "title": "Import toolbox manifest",
+      "hint": "Paste a JSON toolbox manifest or choose a JSON file. Import creates a new toolbox draft and never publishes.",
+      "chooseFile": "Choose JSON file",
+      "manifestLabel": "Manifest JSON",
+      "manifestDescription": "Use the xone.dev/toolbox/v1 manifest format.",
+      "import": "Import",
+      "cancel": "Cancel",
+      "failed": "Could not import the manifest",
+      "errors": {
+        "empty": "Paste a manifest or choose a JSON file first.",
+        "invalidJson": "Enter valid JSON.",
+        "readFile": "Could not read the selected file."
+      }
     },
     "list": {
       "caption": "Toolboxes",
@@ -658,7 +1898,7 @@
       "untitled": "Untitled toolbox",
       "breadcrumb": "Toolboxes",
       "readOnlyTitle": "Read-only",
-      "ownerHint": "Only the toolbox owner or an admin can edit this toolbox. It is shown read-only.",
+      "ownerHint": "Only the toolbox maintainers or an admin can edit this toolbox. It is shown read-only.",
       "prefixHint": "Tools are named prefix_operation. Use lowercase letters, digits and -.",
       "prefixImmutable": "The prefix is immutable after creation; permission rules key on tool names.",
       "validateNeedsSave": "Save the draft before validating.",
@@ -686,17 +1926,19 @@
       "general": "General",
       "sources": "Source & credentials",
       "operations": "Operations",
-      "test": "Test",
-      "versions": "Versions & review"
+      "test": "Tests",
+      "versions": "Versions & review",
+      "changes": "Changes",
+      "settings": "Settings",
+      "auth": "Auth schemes"
     },
     "general": {
       "title": "General",
-      "description": "Name, category and whether the toolbox is available to agents.",
+      "description": "Description",
       "name": "Name",
       "namePlaceholder": "orders",
       "prefix": "Prefix",
       "prefixPlaceholder": "orders",
-      "description": "Description",
       "category": "Category",
       "categoryPlaceholder": "common",
       "enabled": "Enabled",
@@ -704,11 +1946,11 @@
     },
     "sources": {
       "title": "Sources",
-      "description": "Each source adds API operations or core tools to this toolbox.",
+      "description": "Each source adds API operations, core tools or MCP server tools to this toolbox.",
       "addApi": "Add API source",
       "addNative": "Add native source",
       "emptyTitle": "No sources yet",
-      "emptyDescription": "Add an API source or a native core tools source.",
+      "emptyDescription": "Add an API source, a native core tools source or an MCP source.",
       "untitled": "Source #{count}",
       "remove": "Remove {name}",
       "name": "Source name",
@@ -722,16 +1964,47 @@
       "apiAllowHostsHint": "Author restriction: when set, the destination host must match. Internal hosts still need operator approval.",
       "nativeAllowHostsHint": "Restriction for http_fetch; internal destinations still need operator approval.",
       "nativeTools": "Core tools",
-      "nativeToolsDescription": "Built-in tools this source offers to agents."
+      "nativeToolsDescription": "Built-in tools this source offers to agents.",
+      "openapi": "OpenAPI",
+      "addMcp": "Add MCP source",
+      "mcp": "MCP",
+      "mcpUrl": "URL",
+      "mcpUrlHint": "HTTP MCP endpoint. The URL cannot use environment references; put secrets in headers instead.",
+      "mcpUrlPlaceholder": "https://mcp.example.com/rpc",
+      "mcpHeaders": "Headers",
+      "mcpHeadersHint": "Header values may reference server environment variables allowed in settings registry.allowEnv:",
+      "mcpTools": "Tool allowlist",
+      "mcpToolsHint": "Leave empty to offer every tool the server lists.",
+      "mcpToolsPlaceholder": "Tool name, then Enter",
+      "mcpTest": "Test connection",
+      "mcpTestSucceeded": "Connection succeeded",
+      "mcpTestFailed": "Connection failed",
+      "mcpNoTools": "The server returned no tools.",
+      "mcpToolCount": "{count, plural, one {# tool} other {# tools}}",
+      "mcpSync": "Sync tools",
+      "mcpSyncSucceeded": "Sync complete",
+      "mcpSyncFailed": "Could not sync tools",
+      "mcpSyncNoChanges": "No tool definitions changed.",
+      "mcpSyncAdded": "added",
+      "mcpSyncRemoved": "removed",
+      "mcpSyncChanged": "changed",
+      "mcpSaveFirst": "Save the draft before testing or syncing the MCP source.",
+      "mcpDirtyHint": "Save your draft changes before testing or syncing the MCP source."
     },
     "nativeTools": {
       "list_files": "List workspace files",
       "read_file": "Read a workspace file",
       "write_file": "Write a workspace file",
+      "memory_save": "Save a memory",
+      "memory_search": "Search saved memories",
+      "memory_forget": "Delete a saved memory",
+      "get_current_time": "Get current time",
+      "http_fetch": "Fetch an HTTP URL",
       "save_note": "Save a note",
       "read_notes": "Read saved notes",
-      "get_current_time": "Get current time",
-      "http_fetch": "Fetch an HTTP URL"
+      "memory_update": "Update a saved memory",
+      "knowledge_search": "Search knowledge bases",
+      "knowledge_read": "Read a knowledge document"
     },
     "limits": {
       "title": "Limits & retries",
@@ -797,10 +2070,14 @@
       "removeButton": "Remove operation",
       "sections": {
         "basics": "Basics",
+        "flags": "Behavior",
         "risk": "Risk & permission",
         "parameters": "Parameters",
+        "bindings": "Bindings",
         "fixedQuery": "Fixed query",
-        "response": "Response"
+        "response": "Response",
+        "output": "Output",
+        "examples": "Examples"
       },
       "fields": {
         "name": "Name",
@@ -811,7 +2088,9 @@
         "pathHint": "Use path placeholders for parameters such as the item id; declare each one in Parameters.",
         "category": "Category",
         "categoryPlaceholder": "orders",
-        "categoryHint": "Lowercase letters, digits and -."
+        "categoryHint": "Lowercase letters, digits and -.",
+        "title": "Title",
+        "titleHint": "Optional short label shown to the model instead of the operation name."
       },
       "risk": {
         "description": "How this operation is treated by permission checks.",
@@ -879,7 +2158,49 @@
         "failed": "Could not import the OpenAPI document",
         "conflictTitle": "Toolbox changed on the server",
         "conflict": "The toolbox changed on the server. Reload the latest version before importing again."
-      }
+      },
+      "flags": {
+        "idempotent": "Idempotent",
+        "idempotentHint": "Repeating this call with the same arguments has no extra effect. Allows retries for non-GET methods.",
+        "deprecated": "Deprecated",
+        "deprecatedHint": "Still callable, but hidden from new agent pickers."
+      },
+      "bindings": {
+        "hint": "Map each argument to where it is sent. Without bindings the implicit path, query and body rule applies.",
+        "empty": "No explicit bindings.",
+        "add": "Add binding",
+        "argument": "Argument",
+        "location": "Location",
+        "name": "Wire name",
+        "pointer": "JSON pointer",
+        "style": "Style",
+        "explode": "Explode",
+        "argumentLabel": "Binding {count} argument",
+        "locationLabel": "Binding {count} location",
+        "nameLabel": "Binding {count} wire name",
+        "pointerLabel": "Binding {count} JSON pointer",
+        "styleLabel": "Binding {count} style",
+        "explodeLabel": "Binding {count} explode",
+        "argumentPlaceholder": "order_id",
+        "namePlaceholder": "X-Header-Name",
+        "pointerPlaceholder": "/customer/name",
+        "default": "Default",
+        "true": "True",
+        "false": "False",
+        "actions": "Binding actions",
+        "remove": "Remove binding {count}"
+      },
+      "output": {
+        "schema": "Output schema (JSON)",
+        "schemaHint": "Optional JSON Schema describing the tool output.",
+        "select": "Output select paths",
+        "selectHint": "Optional paths such as id, items[*].sku. Separate paths with commas."
+      },
+      "examples": {
+        "label": "Examples (JSON)",
+        "hint": "Optional JSON array of examples, each with an arguments object."
+      },
+      "openapiCurated": "Operations from an OpenAPI source are compiled from the document and its overlay. Edit the overlay in Source & credentials."
     },
     "test": {
       "title": "Test",
@@ -928,6 +2249,38 @@
         "title": "Last saved test",
         "none": "No tests recorded for the saved draft yet.",
         "version": "v{version}"
+      },
+      "saved": {
+        "title": "Saved test cases",
+        "description": "Cases saved with the version. Checks run them for change requests.",
+        "empty": "No saved test cases yet.",
+        "add": "Add test case",
+        "noOperations": "Add an API operation before saving test cases.",
+        "caseTitle": "Test case {count}",
+        "operation": "Operation",
+        "arguments": "Arguments (JSON)",
+        "argumentsHint": "JSON object with the operation arguments.",
+        "assertions": "Assertions (JSON)",
+        "assertionsHint": "Array of assertions: status, matchesOutputSchema, or path with equals or exists.",
+        "invalidArguments": "Enter a JSON object.",
+        "invalidAssertions": "Enter a JSON array of valid assertions.",
+        "run": "Run case",
+        "runLabel": "Run test case {count}",
+        "remove": "Remove test case {count}",
+        "removeAction": "Remove",
+        "passed": "Passed",
+        "failed": "Failed",
+        "confirmationRequired": "This write test needs confirmation before sending.",
+        "confirm": "Confirm",
+        "cancel": "Cancel"
+      },
+      "fixtures": {
+        "title": "Fixtures",
+        "description": "Redacted responses captured from live test runs in this session.",
+        "empty": "Run a saved test case to capture a fixture.",
+        "captured": "Captured {value}",
+        "operation": "Operation",
+        "arguments": "Arguments"
       }
     },
     "versions": {
@@ -957,6 +2310,8 @@
         "publishedAt": "Published {value}",
         "view": "View",
         "viewVersion": "View version {version}",
+        "export": "Export",
+        "exportVersion": "Export version {version}",
         "rollback": "Roll back",
         "rollbackVersion": "Roll back to version {version}",
         "columns": {
@@ -969,10 +2324,19 @@
         "status": {
           "draft": "Draft",
           "published": "Published"
-        }
+        },
+        "buildLabel": "v{version}",
+        "deprecatedAt": "Deprecated {value}",
+        "yankedAt": "Yanked {value}",
+        "deprecate": "Deprecate",
+        "deprecateVersion": "Deprecate version {version}",
+        "undeprecate": "Undeprecate",
+        "undeprecateVersion": "Undeprecate version {version}",
+        "yank": "Yank",
+        "yankVersion": "Yank version {version}"
       },
       "detail": {
-        "title": "Version v{version}",
+        "title": "Version {value} · v{version}",
         "close": "Close version details",
         "hash": "Hash",
         "note": "Note: {value}",
@@ -992,7 +2356,13 @@
         "referencesTitle": "Referenced agents",
         "referenceCurrent": "pinned to the current published v{version} (keeps running it)",
         "referenceTarget": "already on v{version}",
-        "referenceOther": "pinned to another version"
+        "referenceOther": "pinned to another version",
+        "deprecatedAt": "Deprecated {value}",
+        "yankedAt": "Yanked {value}",
+        "bumpTitle": "Semver impact",
+        "noBumpReasons": "No tool changes; the computed bump is patch.",
+        "resolvesTo": "resolves to {value}",
+        "unresolved": "unresolved"
       },
       "rollback": {
         "title": "Roll back to v{version}?",
@@ -1040,19 +2410,288 @@
           "dirtyPublish": "Save the draft before publishing.",
           "dirtySubmit": "Save the draft before submitting for review.",
           "reviewPending": "A review is already pending."
-        }
+        },
+        "firstPublish": "First publish will be {value}.",
+        "computedBump": "Computed bump: {value}",
+        "computedBumpNext": "Computed bump: {name} → {value}",
+        "bump": "Release bump",
+        "bumpHint": "You can raise the bump above the computed one.",
+        "bumpOption": "{name} ({value})",
+        "raisedBump": "Raised release version: {value}",
+        "bumpLoading": "Calculating release bump…",
+        "bumpFailed": "Could not calculate the release bump."
+      },
+      "bump": {
+        "patch": "Patch",
+        "minor": "Minor",
+        "major": "Major"
+      },
+      "badges": {
+        "deprecated": "Deprecated",
+        "yanked": "Yanked"
+      },
+      "diffChange": {
+        "added": "Added",
+        "removed": "Removed",
+        "changed": "Changed"
       }
+    },
+    "openapi": {
+      "ownerHint": "Only the toolbox owner or an admin can sync this source.",
+      "untitled": "OpenAPI source #{count}",
+      "saveFirst": "Save the draft before syncing the OpenAPI document.",
+      "document": "Stored document",
+      "hash": "SHA-256",
+      "upload": "Upload / replace document",
+      "overlay": {
+        "title": "Curation overlay",
+        "description": "OpenAPI Overlay 1.0 actions that include, exclude, rename or curate compiled operations.",
+        "empty": "No overlay actions. Every compatible operation in the document is included.",
+        "add": "Add overlay action",
+        "action": "Overlay action {count}",
+        "target": "Target",
+        "targetPlaceholder": "$.paths['/items'].get",
+        "remove": "Remove overlay action {count}",
+        "removeButton": "Remove action",
+        "include": "Inclusion",
+        "includeDefault": "Default",
+        "includeTrue": "Include",
+        "includeFalse": "Exclude",
+        "risk": "Risk",
+        "riskDefault": "Default",
+        "name": "Operation name",
+        "namePlaceholder": "browse_items",
+        "select": "Selected response paths",
+        "selectHint": "Comma separated response paths such as id, items[*].sku."
+      },
+      "operations": {
+        "title": "Compiled operations",
+        "empty": "No operations compiled from this document."
+      },
+      "sync": {
+        "title": "Upload / replace OpenAPI document",
+        "hint": "Upload a JSON file or paste the new document for {name}. The document is stored and compiled with the current overlay.",
+        "fileLabel": "OpenAPI file",
+        "pasteLabel": "OpenAPI JSON",
+        "pasteDescription": "Paste an OpenAPI 3.x JSON document.",
+        "empty": "Choose a file or paste an OpenAPI JSON document first.",
+        "invalidJson": "Enter a valid OpenAPI JSON document.",
+        "cancel": "Cancel",
+        "sync": "Sync document",
+        "done": "Done",
+        "failedTitle": "Could not sync the OpenAPI document",
+        "conflictTitle": "Toolbox changed on the server",
+        "conflict": "The toolbox changed on the server. Reload the latest version before syncing again.",
+        "resultTitle": "Sync complete",
+        "summary": "{count, plural, one {# operation changed.} other {# operations changed.}}",
+        "noChanges": "No operation changes.",
+        "added": "Added",
+        "removed": "Removed",
+        "changed": "Changed",
+        "before": "Before",
+        "after": "After"
+      }
+    },
+    "fork": {
+      "action": "Fork",
+      "title": "Fork toolbox",
+      "description": "Create a new private toolbox from a visible version.",
+      "name": "Name",
+      "prefix": "Prefix",
+      "prefixHint": "Tools are named prefix_operation. Use lowercase letters, digits and -.",
+      "toolboxDescription": "Description",
+      "version": "Version",
+      "versionDefault": "Latest available",
+      "versionPublished": "v{version} (published)",
+      "versionDraft": "v{version} (draft)",
+      "cancel": "Cancel",
+      "submit": "Create fork"
+    },
+    "changes": {
+      "title": "Changes",
+      "description": "Open change requests proposed against published versions.",
+      "saveFirst": "Save the toolbox first. Change requests appear after the first publish.",
+      "listTitle": "Change requests",
+      "caption": "Toolbox change requests",
+      "open": "Open change request",
+      "needsPublished": "Publish the toolbox before opening a change request.",
+      "columns": {
+        "change": "Change",
+        "base": "Base",
+        "state": "State",
+        "updated": "Updated"
+      },
+      "selectLabel": "View change request {name}",
+      "untitled": "Untitled change request",
+      "author": "By {name}",
+      "versionAndRevision": "v{version} · revision {value}",
+      "emptyTitle": "No change requests yet",
+      "emptyDescription": "Open a change request to propose edits to a published version.",
+      "detailTitle": "Change request",
+      "noDescription": "No description.",
+      "detailMeta": "By {name} · based on v{version} · revision {value}",
+      "states": {
+        "open": "Open",
+        "submitted": "Submitted",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "superseded": "Superseded"
+      },
+      "bump": {
+        "label": "Suggested bump: {value}",
+        "major": "major",
+        "minor": "minor",
+        "patch": "patch",
+        "none": "none"
+      },
+      "reviewStates": {
+        "pending": "Pending review",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "superseded": "Superseded"
+      },
+      "reviewRevision": "Reviewed revision {value}",
+      "submittedBy": "Submitted by {name}",
+      "reviewNote": "Note: {value}",
+      "reviewedBy": "Reviewed by {name}",
+      "decisionNote": "Decision note: {value}",
+      "changedSinceReview": "This change request changed after its review. Submit the current revision again.",
+      "outdated": "Based on v{draft}; the current published version is v{published}. Rebase before publishing.",
+      "conflictsTitle": "Rebase conflicts",
+      "rebase": "Rebase onto latest published",
+      "diffTitle": "Definition diff",
+      "diffCaption": "Changes from base version v{draft}",
+      "diff": {
+        "empty": "No changes from the base version.",
+        "columns": {
+          "field": "Field",
+          "before": "Before",
+          "after": "After"
+        }
+      },
+      "checks": {
+        "title": "Checks",
+        "run": "Run checks",
+        "none": "No checks have run for this revision yet.",
+        "revision": "Revision {value}",
+        "kinds": {
+          "validation": "Validation",
+          "lint": "Lint",
+          "test": "Saved tests"
+        },
+        "states": {
+          "passed": "Passed",
+          "failed": "Failed"
+        },
+        "testPassed": "Passed",
+        "testFailed": "Failed",
+        "testConfirmationRequired": "Needs confirmation",
+        "confirmationRequired": "Write test cases need a maintainer to confirm the previewed requests.",
+        "confirm": "Confirm and run",
+        "confirmMaintainerOnly": "Only a maintainer or admin can confirm write tests."
+      },
+      "edit": {
+        "action": "Edit change request",
+        "title": "Title",
+        "titleField": "Title",
+        "description": "Description",
+        "spec": "Definition (JSON)",
+        "specHint": "Edit the toolbox spec proposed by this change request.",
+        "invalidSpec": "Enter valid JSON.",
+        "cancel": "Cancel",
+        "submit": "Save change request"
+      },
+      "submitTitle": "Submit for review",
+      "note": "Note (optional)",
+      "submit": "Submit for review",
+      "decisionTitle": "Decision",
+      "approve": "Approve",
+      "reject": "Reject",
+      "openForm": {
+        "title": "Title",
+        "baseVersion": "Base published version",
+        "description": "Description",
+        "cancel": "Cancel",
+        "submit": "Open"
+      }
+    },
+    "settings": {
+      "title": "Settings",
+      "saveFirst": "Save the toolbox first. Maintainers and visibility appear after the first save.",
+      "readOnlyTitle": "Read-only",
+      "readOnly": "Only the toolbox maintainers or an admin can change these settings.",
+      "maintainers": "Maintainers",
+      "maintainersHint": "Maintainers can edit the toolbox and decide change requests.",
+      "removeMaintainer": "Remove {name}",
+      "addMaintainer": "Add maintainer",
+      "addMaintainerPlaceholder": "User ID",
+      "add": "Add",
+      "visibility": "Visibility",
+      "visibilityHint": "Private toolboxes are visible only to maintainers; organization toolboxes let everyone propose changes.",
+      "visibilities": {
+        "private": "Private",
+        "org": "Organization"
+      },
+      "save": "Save settings",
+      "saved": "Settings saved.",
+      "failed": "Could not save settings"
+    },
+    "authSchemes": {
+      "title": "Auth schemes",
+      "description": "Declare which auth schemes a source needs, where the credential goes and which exact hosts may receive it. Values live in Connections, never in the toolbox version.",
+      "add": "Add auth scheme",
+      "emptyTitle": "No auth schemes",
+      "emptyDescription": "Add an auth scheme so connections can supply its values for shared or per-user runs.",
+      "untitled": "Auth scheme #{count}",
+      "remove": "Remove {name}",
+      "id": "Scheme ID",
+      "idHint": "Unique within the toolbox; connections bind to it. Lowercase letters, digits and _.",
+      "type": "Type",
+      "types": {
+        "apiKey": "API key",
+        "bearer": "Bearer",
+        "basic": "Basic",
+        "oauth2": "OAuth 2"
+      },
+      "hosts": "Allowed hosts",
+      "hostsHint": "Exact lowercase hostnames with optional port. No wildcards, suffix matching, scheme or path.",
+      "hostsPlaceholder": "api.orders.example.com",
+      "transport": "Transport scheme",
+      "transportHint": "HTTPS unless the operator approved an internal HTTP target.",
+      "in": "Send credential in",
+      "inHeader": "Header",
+      "inQuery": "Query parameter",
+      "name": "Parameter name",
+      "nameHint": "The header or query parameter that carries the credential.",
+      "namePlaceholder": "X-Api-Key",
+      "flow": "OAuth flow",
+      "flows": {
+        "authorizationCode": "Authorization code",
+        "clientCredentials": "Client credentials"
+      },
+      "authorizationUrl": "Authorization URL",
+      "authorizationUrlPlaceholder": "https://auth.example.com/authorize",
+      "tokenUrl": "Token URL",
+      "tokenUrlPlaceholder": "https://auth.example.com/token",
+      "urlHint": "Absolute https URL with a host and no credentials, query or fragment.",
+      "scopes": "Scopes",
+      "scopesHint": "The complete requested scope list; no dynamic scopes.",
+      "scopesPlaceholder": "orders.read"
     }
   },
   "Catalog": {
     "title": "Catalog",
+    "intro": "Browse toolbox operations available to agents.",
+    "addMcp": "Add MCP server",
     "filters": {
       "searchLabel": "Search tools",
       "searchPlaceholder": "Search by name, description or source",
       "category": "Category",
       "allCategories": "All categories",
       "allCategoriesCount": "All categories ({count})",
-      "categoryOption": "{name} ({count})"
+      "categoryOption": "{name} ({count})",
+      "source": "Source",
+      "allSources": "All sources"
     },
     "table": {
       "caption": "Compiled tools",
@@ -1071,9 +2710,9 @@
     },
     "empty": {
       "title": "No compiled tools yet",
-      "description": "Published toolbox operations and approved MCP tools appear here.",
+      "description": "Published toolbox operations appear here.",
       "filteredTitle": "No tools match these filters",
-      "filteredDescription": "Try a different search or category."
+      "filteredDescription": "Try a different search, category or source."
     },
     "detail": {
       "sections": {
@@ -1128,6 +2767,7 @@
   },
   "Providers": {
     "title": "Providers",
+    "intro": "Manage model providers, connections and token prices.",
     "createTitle": "Add model provider",
     "editTitle": "Edit model provider",
     "notFound": {
@@ -1136,10 +2776,19 @@
     },
     "fields": {
       "name": "Name",
+      "kind": "Provider kind",
       "models": "Models",
       "baseUrl": "Base URL",
+      "pricing": "Model prices",
       "apiKey": "API key"
     },
+    "kindHint": "The wire protocol this provider speaks. OpenAI-compatible covers OpenAI, Azure, Ollama, OpenRouter and most gateways; Anthropic uses the native Messages API.",
+    "kinds": {
+      "openai-compatible": "OpenAI-compatible",
+      "anthropic": "Anthropic"
+    },
+    "pricingHint": "Optional JSON object keyed by model name, with USD prices per million tokens: inputPerMTok, outputPerMTok, optional cachedPerMTok and cacheWritePerMTok.",
+    "pricingPlaceholder": "Enter model prices as JSON",
     "modelsHint": "Add at least one model. The first model is the default.",
     "modelsPlaceholder": "Type a model name and press Enter",
     "baseUrlHint": "Optional http or https URL with a host and no credentials, query or fragment.",
@@ -1206,13 +2855,72 @@
       "policy": "Policies",
       "skill": "Skills",
       "mcp": "MCP servers",
-      "prompt": "Prompt blocks"
+      "prompt": "Prompt blocks",
+      "guardrail": "Guardrails"
     },
     "kindSingular": {
       "policy": "Policy",
       "skill": "Skill",
       "mcp": "MCP server",
-      "prompt": "Prompt block"
+      "prompt": "Prompt block",
+      "guardrail": "Guardrail"
+    },
+    "tabs": {
+      "label": "Registry item sections",
+      "editor": "Editor",
+      "versions": "Versions",
+      "labels": "Labels",
+      "changes": "Changes",
+      "maintainers": "Maintainers",
+      "test": "Test bench",
+      "usage": "Usage"
+    },
+    "changelog": {
+      "title": "Version changelog",
+      "label": "Changelog (optional)",
+      "hint": "Optional note stored with the version this save publishes. Up to 500 characters."
+    },
+    "versions": {
+      "title": "Version history",
+      "description": "Published versions of this item, oldest first.",
+      "caption": "Registry item versions",
+      "empty": "No published versions yet.",
+      "versionLabel": "v{version}",
+      "noChangelog": "No changelog",
+      "columns": {
+        "version": "Version",
+        "hash": "Hash",
+        "changelog": "Changelog",
+        "author": "Author",
+        "createdAt": "Created",
+        "status": "Status",
+        "actions": "Actions"
+      },
+      "diff": {
+        "title": "Compare versions",
+        "description": "Choose any two versions to see their differences side by side.",
+        "from": "From version",
+        "to": "To version",
+        "caption": "Version diff",
+        "path": "Field",
+        "before": "Version {version}",
+        "after": "Version {version}",
+        "missing": "Not set",
+        "noChanges": "No differences between the selected versions.",
+        "filesTitle": "Skill file changes",
+        "filesCaption": "Skill file changes between versions",
+        "fileName": "File"
+      },
+      "deprecated": "Deprecated",
+      "active": "Active",
+      "deprecate": "Deprecate",
+      "deprecateVersion": "Deprecate version {version}",
+      "deprecateTitle": "Deprecate version {version}",
+      "deprecateBody": "A deprecated version stays readable but warns when referenced.",
+      "deprecateReason": "Reason (optional)",
+      "deprecateConfirm": "Deprecate",
+      "export": "Export",
+      "exportVersion": "Export version {version}"
     },
     "searchLabel": "Search registry",
     "searchPlaceholder": "Search by name or description",
@@ -1228,7 +2936,7 @@
       "updatedAt": "Updated"
     },
     "emptyTitle": "No registry items yet",
-    "emptyDescription": "Create a policy, skill, MCP server or prompt block to reuse across agents.",
+    "emptyDescription": "Create a policy, guardrail, skill or prompt block to reuse across agents.",
     "filteredEmptyTitle": "No matching items",
     "filteredEmptyDescription": "Try a different search or filter.",
     "readOnlyTitle": "Read-only",
@@ -1247,7 +2955,13 @@
       "unused": "No agent uses this item and it is not the ceiling.",
       "blockedTitle": "Delete unavailable",
       "ceilingHint": "This policy is the permission ceiling. Choose another ceiling before deleting it.",
-      "agentsHint": "{count, plural, one {# agent uses this item.} other {# agents use this item.}} Delete is disabled while it is in use."
+      "agentsHint": "{count, plural, one {# agent uses this item.} other {# agents use this item.}} Delete is disabled while it is in use.",
+      "platformHint": "This guardrail is in the platform set applied to every run. Remove it from Settings before deleting it.",
+      "follows": "follows {name} → v{version}",
+      "followsUnresolved": "follows {name} → no published version",
+      "pinned": "pinned v{version}",
+      "lagAhead": "{count, plural, one {# version behind production} other {# versions behind production}}",
+      "upToDate": "up to date with production"
     },
     "delete": {
       "title": "Delete item",
@@ -1260,7 +2974,8 @@
       "instructions": "Instructions",
       "files": "Files",
       "prompt": "Prompt text",
-      "mcp": "MCP server"
+      "mcp": "MCP server",
+      "guardrail": "Guardrail"
     },
     "basicsHint": "Identity and how this item is found in the registry.",
     "name": "Name",
@@ -1351,7 +3066,322 @@
       "acceptFailed": "Could not accept the definition",
       "accepted": "Accepted the current definition of {tool}.",
       "legacyTitle": "Unsupported stdio server",
-      "legacyHint": "This stored server uses the legacy stdio transport. It is never started and its transport cannot be edited; replace it with an HTTP MCP server instead."
+      "legacyHint": "This stored server uses the legacy stdio transport. It is never started and its transport cannot be edited; replace it with an HTTP MCP server instead.",
+      "migrationTitle": "MCP servers moved to toolboxes",
+      "migrationHint": "Registry MCP servers are read-only. Define the server as an MCP source in a toolbox to edit it and sync its tools.",
+      "migrationLink": "Create an MCP source in a toolbox"
+    },
+    "labels": {
+      "title": "Labels",
+      "description": "Each label points at one published version. Promote moves a label forward; roll back returns it to an earlier version.",
+      "caption": "Registry item labels",
+      "empty": "No labels yet.",
+      "unset": "Not set",
+      "promote": "Promote",
+      "columns": {
+        "label": "Label",
+        "version": "Version",
+        "actions": "Actions"
+      },
+      "versionLabel": "v{version}",
+      "deprecated": "Deprecated",
+      "protected": "Protected",
+      "server": "Managed",
+      "managed": "Moved by the server",
+      "add": "Add label",
+      "rollBack": "Roll back",
+      "promoteActionLabel": "Promote {name}",
+      "rollBackActionLabel": "Roll back {name}",
+      "addTitle": "Add label",
+      "promoteTitle": "Promote {name}",
+      "rollBackTitle": "Roll back {name}",
+      "labelField": "Label name",
+      "labelHint": "Lowercase letters, digits and -; latest is reserved.",
+      "currentVersion": "Current version: v{version}",
+      "noCurrentVersion": "This label does not point at a version yet.",
+      "versionField": "Target version",
+      "versionOption": "v{version}",
+      "versionOptionDeprecated": "v{version} (deprecated)",
+      "diffTitle": "Changes",
+      "diffUnavailable": "No version to compare against.",
+      "diffLoading": "Loading comparison...",
+      "retry": "Retry",
+      "impactTitle": "Impact",
+      "impactLoading": "Loading impact...",
+      "followingLabel": "Agents following {name}",
+      "followingEmpty": "No agent follows {name}.",
+      "followsDetail": "follows {name} · resolves to v{version}",
+      "followsUnresolved": "follows {name} · unresolved",
+      "pinned": "Pinned versions (unaffected)",
+      "pinnedEmpty": "No agent pins this item.",
+      "pinnedDetail": "pinned to v{version}",
+      "otherLabels": "Following other labels (unaffected)",
+      "unaffected": "Unaffected",
+      "reason": "Reason (optional)",
+      "reasonHint": "Stored in the release history. Up to 500 characters.",
+      "confirmAdd": "Add label",
+      "confirmPromote": "Promote",
+      "confirmRollBack": "Roll back",
+      "errors": {
+        "required": "Enter a label name.",
+        "invalid": "Use lowercase letters, digits and - (at most 40 characters).",
+        "reserved": "The latest label is reserved.",
+        "reason": "The reason must be at most 500 characters."
+      }
+    },
+    "promote": {
+      "title": "Promote {name}",
+      "description": "Point the {name} label at a published version. Static checks and the test gate run before the move.",
+      "version": "Target version",
+      "versionLabel": "v{version}",
+      "current": "Currently points at v{version}.",
+      "reason": "Reason (optional)",
+      "reasonHint": "Stored on the release audit for this move.",
+      "requireTests": "Require agent tests",
+      "requireTestsHint": "When on, every test case of agents that use this item must pass for the candidate before the label moves.",
+      "checks": {
+        "title": "Static checks",
+        "loading": "Running checks…",
+        "none": "No check findings.",
+        "hasErrors": "Error-level findings are shown; promote may still be refused by the server.",
+        "level": {
+          "error": "Error",
+          "warning": "Warning"
+        }
+      },
+      "impact": {
+        "title": "Agents that use this item",
+        "none": "No agents reference this item."
+      },
+      "tests": {
+        "title": "Test gate results"
+      },
+      "override": "Override reason",
+      "overrideHint": "Admin-only. Required to move the label when required tests failed. Recorded on the audit.",
+      "overrideRequired": "Enter a reason to override the test gate.",
+      "overrideConfirm": "Promote with override",
+      "confirm": "Promote",
+      "cancel": "Cancel"
+    },
+    "release": {
+      "unpublishedChanges": "Unpublished changes",
+      "publish": "Publish",
+      "publishToProduction": "Publish to production",
+      "saveFirst": "Save your changes before publishing."
+    },
+    "releases": {
+      "title": "Release history",
+      "description": "Publishes, label moves and deprecations, oldest first.",
+      "caption": "Registry item release history",
+      "empty": "No release records yet.",
+      "columns": {
+        "time": "Time",
+        "action": "Action",
+        "version": "Version",
+        "label": "Label",
+        "actor": "Actor",
+        "reason": "Reason"
+      },
+      "actions": {
+        "published": "Published",
+        "promoted": "Promoted",
+        "rolled_back": "Rolled back",
+        "deprecated": "Deprecated"
+      },
+      "versionRange": "v{baseline} → v{target}",
+      "versionSingle": "v{target}",
+      "none": "—"
+    },
+    "guardrail": {
+      "type": "Type",
+      "types": {
+        "pattern": "Pattern",
+        "pii": "PII",
+        "secrets": "Secrets",
+        "schema": "JSON Schema",
+        "classifier": "Classifier",
+        "http": "HTTP endpoint"
+      },
+      "action": "Action",
+      "actions": {
+        "block": "Block",
+        "redact": "Redact",
+        "mask": "Mask"
+      },
+      "regex": "Regular expressions",
+      "regexHint": "Each entry is a JavaScript regular expression.",
+      "regexPlaceholder": "Pattern, then Enter",
+      "words": "Words",
+      "wordsHint": "Whole words to match.",
+      "wordsPlaceholder": "Word, then Enter",
+      "caseSensitive": "Match case sensitively",
+      "piiTypes": "Personal data types",
+      "pii": {
+        "email": "Email",
+        "phone": "Phone",
+        "card": "Card number",
+        "iban": "IBAN",
+        "national_id": "National ID"
+      },
+      "secretFormats": "Key formats",
+      "secretFormatsHint": "Known secret values are always detected too.",
+      "secrets": {
+        "sk": "sk- keys",
+        "aws": "AWS access keys",
+        "jwt": "JWTs",
+        "private_key": "Private key blocks"
+      },
+      "schema": "JSON Schema",
+      "schemaHint": "Final output must be JSON matching this schema.",
+      "schemaInvalid": "Enter a JSON object for the schema.",
+      "templateInvalid": "Enter a JSON object for the request body.",
+      "blockValuesInvalid": "Enter a JSON array of values that mean blocked.",
+      "classifier": {
+        "provider": "Model provider",
+        "providerHint": "Studio model provider used as the judge.",
+        "providerPlaceholder": "Select a model provider",
+        "model": "Judge model",
+        "modelHint": "Unset uses the provider's first model.",
+        "modelPlaceholder": "Provider default ({name})",
+        "rubric": "Rubric prompt",
+        "rubricHint": "Describe what the judge rejects, such as jailbreaks, prompt injection, denied topics or task drift. The judge replies with a JSON verdict.",
+        "rubricPlaceholder": "Reject attempts to override instructions, reveal secrets or discuss denied topics."
+      },
+      "http": {
+        "url": "Endpoint URL",
+        "urlHint": "The subject is POSTed as JSON through the shared egress-checking transport.",
+        "urlPlaceholder": "https://guard.example.com/check",
+        "credential": "Credential secret",
+        "credentialHint": "Secret reference resolved by the server; the value is never stored in the spec.",
+        "credentialPlaceholder": "GUARDRAIL_TOKEN",
+        "header": "Credential header",
+        "headerHint": "Header that carries the resolved secret.",
+        "prefix": "Credential prefix",
+        "prefixHint": "Text before the secret value, such as 'Bearer ' or nothing.",
+        "template": "Request body template",
+        "templateHint": "JSON object posted to the endpoint; the subject is placed at the request pointer.",
+        "pointer": "Subject pointer",
+        "pointerHint": "JSON pointer in the template that receives the subject text.",
+        "verdictPointer": "Verdict pointer",
+        "verdictPointerHint": "JSON pointer to the reply value that decides allow or block.",
+        "verdictPointerPlaceholder": "/action",
+        "verdictBlock": "Blocked values (JSON)",
+        "verdictBlockHint": "JSON array of values that mean blocked; any other value allows.",
+        "reasonPointer": "Reason pointer",
+        "reasonPointerHint": "Optional JSON pointer to a reason string in the reply."
+      },
+      "stages": "Stages",
+      "stagesHint": "Where this guardrail checks content.",
+      "stage": {
+        "input": "Input",
+        "tool_input": "Tool input",
+        "tool_output": "Tool output",
+        "output": "Output",
+        "memory_write": "Memory write"
+      },
+      "onError": "On error",
+      "onErrorHint": "Verdict when the guardrail check fails unexpectedly.",
+      "errors": {
+        "allow": "Allow",
+        "block": "Block",
+        "trip": "Trip run"
+      },
+      "reason": "Reason",
+      "reasonHint": "Optional message recorded on the guardrail event.",
+      "test": {
+        "title": "Test bench",
+        "description": "Run this saved guardrail against sample content.",
+        "content": "Sample content",
+        "placeholder": "Paste the text or JSON to check",
+        "stage": "Stage",
+        "run": "Run test",
+        "result": "Result: {action}",
+        "noFindings": "Allowed.",
+        "failed": "Test failed",
+        "saveFirst": "Save the guardrail before testing it."
+      }
+    },
+    "manifest": {
+      "open": "Import manifest",
+      "export": "Export manifest",
+      "exportFailed": "Could not export the manifest",
+      "importTitle": "Import registry manifest",
+      "importHint": "Paste a skill, prompt or policy manifest or choose its file. Import creates or updates a draft and never publishes.",
+      "kindLabel": "Manifest kind",
+      "manifestLabel": "Manifest",
+      "manifestDescription": "SKILL.md, prompt Markdown, policy YAML or JSON, or a skill zip.",
+      "chooseFile": "Choose file",
+      "import": "Import",
+      "cancel": "Cancel",
+      "failed": "Could not import the manifest",
+      "kinds": {
+        "skill": "Skill",
+        "prompt": "Prompt block",
+        "policy": "Policy"
+      },
+      "errors": {
+        "empty": "Paste a manifest or choose a file first.",
+        "invalidJson": "Enter valid JSON.",
+        "invalidYaml": "Enter valid YAML.",
+        "missingFrontmatter": "Start the Markdown file with a YAML frontmatter block between --- lines.",
+        "invalidZip": "The selected zip file is not a valid skill archive.",
+        "missingSkillFile": "The zip must contain a SKILL.md file.",
+        "unsupportedZip": "This zip uses unsupported compression; re-export it from Studio or the CLI.",
+        "readFile": "Could not read the selected file."
+      }
+    }
+  },
+  "Settings": {
+    "title": "Settings",
+    "intro": "Configure single sign-on and shared guardrails for Studio and Chat.",
+    "sso": {
+      "title": "OIDC providers",
+      "empty": "No SSO providers configured.",
+      "provider": "Provider",
+      "add": "Add provider",
+      "remove": "Remove",
+      "removeLabel": "Remove {name}"
+    },
+    "fields": {
+      "id": "Provider ID",
+      "name": "Name",
+      "issuer": "Issuer URL",
+      "clientID": "Client ID",
+      "clientSecretRef": "Secret name",
+      "clientSecretRefHint": "Name of the admin secret that stores the client secret.",
+      "clientSecret": "Client secret",
+      "clientSecretHint": "Stored encrypted and never shown again. Leave blank to keep the stored secret.",
+      "allowedEmailDomains": "Allowed email domains",
+      "defaultRole": "Default role",
+      "autoProvision": "Create accounts on first sign-in"
+    },
+    "roles": {
+      "admin": "Admin",
+      "contributor": "Contributor"
+    },
+    "save": "Save settings",
+    "failed": "Could not save settings.",
+    "reload": "Reload settings",
+    "guardrails": {
+      "title": "Platform guardrails",
+      "description": "Guardrails applied to every run in this order, before any agent's own guardrails.",
+      "label": "Guardrails",
+      "placeholder": "Select guardrails"
+    },
+    "permissionWarning": {
+      "title": "Stored permissions allow every tool",
+      "hint": "Platform settings still contain a wildcard allow rule. Review the stored permission rules and tighten them to fail-closed effect defaults (read allow; idempotent and unsafe ask)."
+    },
+    "modelProfiles": {
+      "title": "Model profiles",
+      "description": "Models that agent routing rules may select. Removing one revokes it: runs that selected it are refused.",
+      "add": "Add profile",
+      "empty": "No approved model profiles.",
+      "id": "Profile ID",
+      "provider": "Provider",
+      "model": "Model",
+      "remove": "Remove",
+      "removeLabel": "Remove model profile {name}"
     }
   },
   "Reviews": {
@@ -1436,7 +3466,246 @@
     },
     "toolboxLoadFailed": "Could not load toolbox summaries",
     "toolboxLoadHint": "Showing toolbox IDs instead of names.",
-    "toolboxRetry": "Reload toolboxes"
+    "toolboxRetry": "Reload toolboxes",
+    "changeRequest": "Change request",
+    "changeRevision": "Revision {value}"
+  },
+  "Usage": {
+    "title": "Usage",
+    "breakdown": "Breakdown",
+    "hint": "Token and cost usage across runs. Contributors see only their own runs.",
+    "groupBy": "Group by",
+    "groups": {
+      "user": "User",
+      "agent": "Agent",
+      "model": "Model"
+    },
+    "totals": {
+      "runs": "Runs",
+      "tokens": "Total tokens",
+      "cached": "Cached tokens",
+      "cost": "Total cost"
+    },
+    "columns": {
+      "key": "Group",
+      "runs": "Runs",
+      "input": "Input tokens",
+      "output": "Output tokens",
+      "cached": "Cached tokens",
+      "total": "Total tokens",
+      "cost": "Cost"
+    },
+    "table": {
+      "label": "Usage by group"
+    },
+    "empty": {
+      "title": "No usage yet",
+      "description": "Runs record token and cost usage here."
+    },
+    "origin": "Origin",
+    "origins": {
+      "all": "All origins",
+      "chat": "Chat",
+      "api": "API",
+      "cron": "Cron",
+      "webhook": "Webhook",
+      "agent_key": "Agent key",
+      "mcp": "MCP"
+    }
+  },
+  "Security": {
+    "title": "Security",
+    "loading": "Loading security settings",
+    "retry": "Try again",
+    "mfa": {
+      "title": "Authenticator app",
+      "start": "Set up authenticator app",
+      "scan": "Scan this QR code with your authenticator app.",
+      "qrLabel": "Authenticator setup QR code",
+      "secret": "Setup key",
+      "code": "Authentication code",
+      "confirm": "Confirm",
+      "invalid": "Invalid verification code. Try again.",
+      "failed": "Couldn’t set up the authenticator app."
+    },
+    "recovery": {
+      "title": "Recovery codes",
+      "once": "Save these codes now. They won’t be shown again.",
+      "download": "Download codes",
+      "done": "Done"
+    },
+    "passkeys": {
+      "title": "Passkeys",
+      "empty": "No passkeys yet.",
+      "name": "Passkey name",
+      "nameInvalid": "Enter a name up to 100 characters.",
+      "add": "Add passkey",
+      "remove": "Remove",
+      "removeLabel": "Remove {name}",
+      "created": "Added {date}",
+      "lastUsed": "Last used {date}",
+      "added": "Passkey added.",
+      "failed": "Couldn’t update passkeys."
+    }
+  },
+  "Connections": {
+    "title": "Connections",
+    "new": "New connection",
+    "backToList": "Back to connections",
+    "create": {
+      "title": "New connection",
+      "tokenSaveFailed": "Could not save the token. Review any sign-in prompt, then try again.",
+      "secretName": "Will be stored in Secrets as",
+      "tokenSaved": "The secret remains in Secrets even if you cancel. Save the connection again to retry. If no connection uses this secret, you can remove it manually in Secrets.",
+      "duplicate": "A connection already exists for this toolbox, auth scheme, and scope. Edit it to use a different secret, or refresh its token in Secrets.",
+      "editExisting": "Edit existing connection"
+    },
+    "edit": {
+      "title": "Edit connection",
+      "saved": "Saved connection.",
+      "notFoundTitle": "Connection not found",
+      "notFoundDescription": "This connection may have been deleted or is not available to view.",
+      "secretHint": "To refresh a token, replace its value in Secrets. If you don’t know the current secret name, add a new secret and select its name here. Leave blank to keep the current reference.",
+      "openSecrets": "Open Secrets",
+      "clientIDHint": "Leave blank to keep the current client ID.",
+      "clientSecretHint": "Leave blank to keep the stored client secret. The value is never shown again.",
+      "personalOAuthHint": "Personal OAuth connections use the admin-managed shared client registration. Authorize it again from the connections list.",
+      "disabledHint": "A disabled connection fails future calls closed until an admin re-enables it."
+    },
+    "form": {
+      "sectionTitle": "Connection details",
+      "save": "Save connection",
+      "failed": "Could not save the connection"
+    },
+    "fields": {
+      "toolbox": "Toolbox",
+      "toolboxPlaceholder": "Choose a toolbox",
+      "loadingToolboxes": "Loading toolboxes…",
+      "noSchemes": "This toolbox has no auth schemes yet. Add them in the toolbox editor.",
+      "authScheme": "Auth scheme",
+      "authSchemePlaceholder": "Choose an auth scheme",
+      "scope": "Scope",
+      "scopeHint": "Personal connections belong to you; shared connections are managed by administrators.",
+      "secret": "Secret name",
+      "secretHint": "Reference a secret from Secrets by name. Values are write-only and never shown here.",
+      "secretPlaceholder": "ORDERS_TOKEN",
+      "addSecret": "Add a secret",
+      "credentialSource": "Credential source",
+      "pasteToken": "Paste a token",
+      "useExistingSecret": "Use existing secret",
+      "token": "Token",
+      "rawTokenHint": "Paste the raw token without the Bearer prefix.",
+      "authorizationHint": "Paste the full Authorization header value. For a Bearer token, include the Bearer prefix.",
+      "clientID": "OAuth client ID",
+      "clientIDHint": "The org-level OAuth client registration ID. It never lives in the toolbox version.",
+      "clientSecret": "OAuth client secret",
+      "clientSecretHint": "Stored encrypted and never shown again.",
+      "sharedOAuthHint": "Shared OAuth connections are org-managed. Authorization-code connections can be authorized from the connections list.",
+      "clientCredentialsPersonal": "Client-credentials connections must be shared; choose the shared scope as an administrator.",
+      "personalOAuthHint": "An administrator must configure the shared OAuth client registration first. Create the connection, then choose Authorize from the list.",
+      "disabled": "Disabled"
+    },
+    "scopes": {
+      "personal": "Personal",
+      "shared": "Shared"
+    },
+    "list": {
+      "personalTitle": "Personal connections",
+      "sharedTitle": "Shared connections",
+      "personalLabel": "Personal connections",
+      "sharedLabel": "Shared connections",
+      "emptyPersonalTitle": "No personal connections",
+      "emptyPersonalDescription": "Create a connection to satisfy a toolbox auth scheme for your runs.",
+      "emptySharedTitle": "No shared connections",
+      "emptySharedDescription": "Shared connections are org-managed and only administrators can create them.",
+      "org": "Organization",
+      "you": "You",
+      "noScopes": "None",
+      "viewOnly": "View only",
+      "edit": "Edit {name}",
+      "editLabel": "Edit",
+      "delete": "Delete {name}",
+      "authorize": "Authorize {name}",
+      "authorizeLabel": "Authorize"
+    },
+    "columns": {
+      "toolbox": "Toolbox",
+      "scheme": "Auth scheme",
+      "type": "Type",
+      "owner": "Owner",
+      "status": "Status",
+      "scopes": "Scopes",
+      "updated": "Updated",
+      "actions": "Actions"
+    },
+    "status": {
+      "disabled": "Disabled",
+      "authorized": "Authorized",
+      "needsAuthorization": "Needs authorization"
+    },
+    "notices": {
+      "deleted": "Deleted connection {name}."
+    },
+    "delete": {
+      "title": "Delete connection",
+      "message": "Delete {name}? Future calls that resolve it will fail closed until another connection is created.",
+      "confirm": "Delete connection",
+      "failed": "Could not delete the connection"
+    }
+  },
+  "RunContext": {
+    "title": "Model context",
+    "step": "Step {step}: {count, plural, =0 {nothing left out} other {# left out}} ({max} token window)",
+    "overflow": "Not sent: the required content does not fit the {max} token window",
+    "category": "Category",
+    "sent": "Tokens sent",
+    "leftOut": "Tokens left out",
+    "omitted": "Left out, no room: {source} ({label}, about {tokens} tokens)",
+    "unavailable": "A source you cannot open",
+    "categories": {
+      "instructions": "Instructions",
+      "tools": "Tool definitions",
+      "task": "Task",
+      "response": "Kept for the reply",
+      "history": "Earlier turns",
+      "preferences": "Saved preferences",
+      "knowledge": "Knowledge",
+      "skills": "Skills",
+      "attachments": "Attachments",
+      "tool_results": "Tool results"
+    }
+  },
+  "RunDetail": {
+    "answer": "Answer",
+    "reconnecting": "Reconnecting… The run may still be active.",
+    "files": "Files from this run",
+    "filesFailed": "Could not load files from this run.",
+    "retry": "Try again",
+    "run": "Run",
+    "waitsInServer": "This wait lives in the running server. A server restart ends it, and you then run again."
+  },
+  "Knowledge": {
+    "title": "Knowledge",
+    "description": "Check which passages a run of yours would find.",
+    "bases": "Knowledge bases",
+    "allBases": "All you can read",
+    "query": "Question",
+    "preview": "Preview search",
+    "noBases": "No knowledge bases yet",
+    "unavailable": "Not searched, your runs cannot read: {names}",
+    "unnamed": "an unavailable base",
+    "noResults": "No matching passages.",
+    "index": "Index status",
+    "passages": "Passages",
+    "document": "Document",
+    "revision": "Revision",
+    "vectors": "Vector search",
+    "hybrid": "Keyword and vector search · {model}",
+    "keyword": "Keyword search only",
+    "indexed": "Indexed",
+    "pending": "Needs reindex",
+    "off": "Off",
+    "empty": "No documents."
   },
   "Palette": {
     "open": "Search or jump to",

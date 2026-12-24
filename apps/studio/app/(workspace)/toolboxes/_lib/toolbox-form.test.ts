@@ -8,16 +8,22 @@ import {
   apiOperationEntries,
   apiSourceEntries,
   argumentsFromForm,
+  bindRecord,
+  bindRows,
   conflictFromFailure,
+  disallowedEnvReferences,
   emptyDraft,
   fixedQueryPairs,
   fixedQueryText,
   flatParameters,
   formatOperationSelection,
   hasOperationIssues,
+  headersFromRows,
+  headerEnvReferences,
   importedOperation,
   initialTestInputs,
   newApiSource,
+  newMcpSource,
   newNativeSource,
   newOperation,
   operationIssues,
@@ -35,13 +41,20 @@ import {
 
 const invalidOperation: OperationDraft = {
   name: "get_item",
+  title: "",
   description: "Look up one item.",
   method: "GET",
   path: "/items/{id}",
   parameters: "[1]",
+  bind: [],
   fixedQuery: "nope",
   select: "",
   maxBytes: "",
+  outputSchema: "",
+  outputSelect: "",
+  examples: "",
+  idempotent: undefined,
+  deprecated: undefined,
   risk: "read",
   category: "",
 };
@@ -135,6 +148,85 @@ const detail = (
 it("round-trips every source, credential, limit and operation unchanged", () => {
   const result = toInput(toDraft(multiSpec));
   expect(result).toEqual({ input: multiSpec });
+});
+
+it("round-trips auth schemes and reports auth validation issues", () => {
+  const authed = Toolbox.Spec.parse({
+    ...multiSpec,
+    auth: [
+      {
+        id: "orders_key",
+        type: "apiKey",
+        in: "query",
+        name: "api_key",
+        hosts: ["api.orders.example.com"],
+        scheme: "https",
+      },
+      {
+        id: "orders_bearer",
+        type: "bearer",
+        hosts: ["api.orders.example.com:8443"],
+        scheme: "https",
+      },
+      {
+        id: "orders_oauth",
+        type: "oauth2",
+        flow: "authorizationCode",
+        authorizationUrl: "https://auth.orders.example.com/authorize",
+        tokenUrl: "https://auth.orders.example.com/token",
+        scopes: ["orders.read"],
+        hosts: ["api.orders.example.com"],
+        scheme: "https",
+      },
+      {
+        id: "orders_client",
+        type: "oauth2",
+        flow: "clientCredentials",
+        tokenUrl: "https://auth.orders.example.com/token",
+        scopes: [],
+        hosts: ["api.orders.example.com"],
+        scheme: "https",
+      },
+    ],
+  });
+  expect(toInput(toDraft(authed))).toEqual({ input: authed });
+
+  const draft = toDraft(authed);
+  const result = toInput({
+    ...draft,
+    auth: draft.auth.map((scheme, index) =>
+      index === 0
+        ? { ...scheme, id: "Bad ID", hosts: ["*.orders.example"], name: "" }
+        : index === 2
+          ? { ...scheme, tokenUrl: "http://auth.orders.example/token" }
+          : scheme,
+    ),
+  });
+  expect(result).toHaveProperty("issues");
+  if (!("issues" in result)) return;
+  expect(result.issues).toHaveProperty("auth.0.id");
+  expect(result.issues).toHaveProperty("auth.0.hosts.0");
+  expect(result.issues).toHaveProperty("auth.0.name");
+  expect(result.issues).toHaveProperty("auth.2.tokenUrl");
+});
+
+it("keeps saved test cases through a draft round trip and can clear them", () => {
+  const withTests = Toolbox.Spec.parse({
+    ...multiSpec,
+    tests: [
+      {
+        operation: "get_order",
+        arguments: { id: "42" },
+        assertions: [{ status: "2xx" }, { path: "$.status", equals: "paid" }],
+      },
+    ],
+  });
+  const draft = toDraft(withTests);
+  expect(draft.tests).toEqual(withTests.tests);
+  expect(toInput(draft)).toEqual({ input: withTests });
+  expect(toInput({ ...draft, tests: [] })).toMatchObject({
+    input: { tests: [] },
+  });
 });
 
 it("keeps all sources and operations when editing general fields", () => {
@@ -498,4 +590,331 @@ it("tracks the fresh draft while keeping the published version the editor loaded
     draftVersion: 1,
     publishedVersion: 4,
   });
+});
+
+it("round-trips operation v2 fields including bindings, output, examples and flags", () => {
+  const spec = Toolbox.Spec.parse({
+    name: "orders",
+    description: "Read orders.",
+    category: "sales",
+    prefix: "orders",
+    enabled: true,
+    sources: [
+      {
+        type: "api",
+        id: "orders-api",
+        name: "Orders API",
+        baseUrl: "https://orders.example/api",
+        operations: [
+          {
+            name: "get_order",
+            title: "Get order",
+            description: "Look up one order.",
+            method: "GET",
+            path: "/orders/{id}",
+            parameters: {
+              type: "object",
+              additionalProperties: false,
+              required: ["id"],
+              properties: {
+                id: { type: "string" },
+                expand: { type: "string" },
+              },
+            },
+            bind: {
+              id: "path",
+              expand: { in: "query", style: "form", explode: false },
+            },
+            fixed: { query: {} },
+            response: {},
+            output: {
+              schema: {
+                type: "object",
+                properties: { id: { type: "string" } },
+              },
+              select: ["id", "items[*].sku"],
+            },
+            examples: [{ arguments: { id: "ord_1" } }],
+            risk: "read",
+            idempotent: true,
+            lookup: {
+              path: "/orders",
+              query: { key: "{idempotencyKey}" },
+              items: "items",
+              match: "key",
+              reference: "id",
+            },
+            deprecated: false,
+          },
+        ],
+      },
+    ],
+  });
+  const draft = toDraft(spec);
+  const api = draft.sources[0];
+  if (!api || api.type !== "api") throw new Error("Expected API source");
+  const row = api.operations[0]!;
+  expect(row.title).toBe("Get order");
+  expect(row.bind).toEqual([
+    {
+      argument: "id",
+      location: "path",
+      name: "",
+      pointer: "",
+      style: "default",
+      explode: "default",
+    },
+    {
+      argument: "expand",
+      location: "query",
+      name: "",
+      pointer: "",
+      style: "form",
+      explode: "false",
+    },
+  ]);
+  expect(row.outputSelect).toBe("id, items[*].sku");
+  expect(row.idempotent).toBe(true);
+  expect(row.deprecated).toBe(false);
+  expect(toInput(draft)).toEqual({ input: spec });
+});
+
+it("reports local output schema and examples JSON issues and ignores blank bindings", () => {
+  const draft = toDraft(
+    Toolbox.Spec.parse({
+      name: "orders",
+      prefix: "orders",
+      sources: [
+        {
+          type: "api",
+          id: "api",
+          name: "API",
+          baseUrl: "https://orders.example",
+          operations: [
+            {
+              name: "get_order",
+              description: "Read one order.",
+              method: "GET",
+              path: "/orders",
+              risk: "read",
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  const source = draft.sources[0];
+  if (!source || source.type !== "api") throw new Error("Expected API source");
+  const operation = source.operations[0]!;
+  operation.bind = [
+    {
+      argument: "",
+      location: "query",
+      name: "",
+      pointer: "",
+      style: "default",
+      explode: "default",
+    },
+  ];
+  operation.outputSchema = "{bad";
+  operation.examples = "not json";
+  const result = toInput(draft);
+  expect(result).toHaveProperty("issues");
+  if (!("issues" in result)) return;
+  expect(result.issues["sources.0.operations.0.output.schema"]).toBe(
+    "Enter a JSON object.",
+  );
+  expect(result.issues["sources.0.operations.0.examples"]).toBe(
+    "Enter valid JSON.",
+  );
+});
+
+it("encodes shorthand and explicit bindings from rows", () => {
+  const rows = bindRows({
+    id: "path",
+    expand: { in: "query", name: "expand", style: "form", explode: false },
+  });
+  expect(bindRecord(rows)).toEqual({
+    id: "path",
+    expand: { in: "query", name: "expand", style: "form", explode: false },
+  });
+  expect(bindRecord([])).toEqual({});
+});
+
+it("round-trips an openapi source with document and overlay curation", () => {
+  const spec = Toolbox.Spec.parse({
+    name: "catalog",
+    prefix: "catalog",
+    sources: [
+      {
+        type: "openapi",
+        id: "catalog-openapi",
+        name: "Catalog API",
+        baseUrl: "https://catalog.example",
+        allowHosts: ["catalog.example"],
+        document: {
+          fileID: "fil_01900000-0000-7000-8000-000000000010",
+          hash: "a".repeat(64),
+        },
+        overlay: {
+          overlay: "1.0.0",
+          actions: [
+            {
+              target: "$.paths['/items'].get",
+              update: {
+                "x-xone-name": "browse_items",
+                "x-xone-include": true,
+                "x-xone-select": ["id"],
+              },
+            },
+          ],
+        },
+        operations: [
+          {
+            name: "browse_items",
+            description: "List items.",
+            method: "GET",
+            path: "/items",
+            response: { select: ["id"] },
+            risk: "read",
+          },
+        ],
+      },
+    ],
+  });
+  const draft = toDraft(spec);
+  expect(draft.sources[0]?.type).toBe("openapi");
+  expect(toInput(draft)).toEqual({ input: spec });
+});
+
+it("round-trips an MCP source with URL, headers and tool allowlist", () => {
+  const spec = Toolbox.Spec.parse({
+    name: "mcp-tools",
+    description: "MCP server tools.",
+    category: "common",
+    prefix: "echo",
+    enabled: true,
+    sources: [
+      {
+        type: "mcp",
+        id: "mcp",
+        name: "Echo MCP",
+        transport: {
+          type: "http",
+          url: "https://mcp.example.test/rpc",
+          headers: { Authorization: "Bearer ${env:ECHO_TOKEN}" },
+        },
+        tools: ["ping", "add"],
+      },
+    ],
+  });
+  const draft = toDraft(spec);
+  expect(draft.sources).toEqual([
+    {
+      type: "mcp",
+      id: "mcp",
+      name: "Echo MCP",
+      url: "https://mcp.example.test/rpc",
+      headers: [{ key: "Authorization", value: "Bearer ${env:ECHO_TOKEN}" }],
+      tools: ["ping", "add"],
+    },
+  ]);
+  expect(toInput(draft)).toEqual({ input: spec });
+
+  const allTools = Toolbox.Spec.parse({
+    ...spec,
+    sources: [
+      {
+        type: "mcp",
+        transport: {
+          type: "http",
+          url: "https://mcp.example.test/rpc",
+          headers: {},
+        },
+      },
+    ],
+  });
+  expect(toInput(toDraft(allTools))).toEqual({ input: allTools });
+  expect(toDraft(allTools).sources[0]).not.toHaveProperty("tools");
+
+  const noTools = Toolbox.Spec.parse({
+    ...allTools,
+    sources: [
+      {
+        type: "mcp",
+        transport: {
+          type: "http",
+          url: "https://mcp.example.test/rpc",
+          headers: {},
+        },
+        tools: [],
+      },
+    ],
+  });
+  expect(toDraft(noTools).sources[0]).toHaveProperty("tools", []);
+  expect(toInput(toDraft(noTools))).toEqual({ input: noTools });
+});
+
+it("reports MCP source validation issues and extracts header env references", () => {
+  const result = toInput({
+    ...emptyDraft(),
+    name: "mcp-tools",
+    prefix: "echo",
+    sources: [
+      {
+        type: "mcp",
+        id: "mcp",
+        name: "",
+        url: "not a url",
+        headers: [
+          { key: "Authorization", value: "Bearer ${env:ECHO_TOKEN}" },
+          { key: "authorization", value: "duplicate" },
+        ],
+        tools: [""],
+      },
+    ],
+  });
+  expect(result).toHaveProperty("issues");
+  if (!("issues" in result)) return;
+  expect(result.issues).toHaveProperty("sources.0.name");
+  expect(result.issues).toHaveProperty("sources.0.transport.url");
+  expect(result.issues["sources.0.transport.headers"]).toBe(
+    "Two headers have the same name.",
+  );
+});
+
+it("parses header rows and finds header environment references", () => {
+  expect(headersFromRows([])).toEqual({ headers: {} });
+  expect(
+    headersFromRows([
+      { key: "Authorization", value: "Bearer ${env:ECHO_TOKEN}" },
+      { key: " ", value: "" },
+    ]),
+  ).toEqual({
+    headers: { Authorization: "Bearer ${env:ECHO_TOKEN}" },
+  });
+  expect(headersFromRows([{ key: "", value: "value" }])).toEqual({
+    error: "emptyKey",
+  });
+  expect(
+    headersFromRows([
+      { key: "X-Test", value: "a" },
+      { key: "x-test", value: "b" },
+    ]),
+  ).toEqual({ error: "duplicate" });
+  expect(
+    headerEnvReferences({
+      Authorization: "Bearer ${env:ECHO_TOKEN}",
+      "X-Other": "${env:SECOND} ${env:ECHO_TOKEN}",
+    }),
+  ).toEqual(["ECHO_TOKEN", "SECOND"]);
+  expect(
+    disallowedEnvReferences({ Authorization: "Bearer ${env:ECHO_TOKEN}" }, []),
+  ).toEqual(["ECHO_TOKEN"]);
+  expect(
+    disallowedEnvReferences({ Authorization: "Bearer ${env:ECHO_TOKEN}" }, [
+      "ECHO_TOKEN",
+    ]),
+  ).toEqual([]);
+  expect(newMcpSource(["mcp"]).id).toBe("mcp-2");
 });

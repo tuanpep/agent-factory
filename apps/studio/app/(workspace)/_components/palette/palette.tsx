@@ -63,8 +63,8 @@ function PaletteContent({ onClose }: { onClose: () => void }) {
     registryKinds: {
       policy: tKind("policy"),
       skill: tKind("skill"),
-      mcp: tKind("mcp"),
       prompt: tKind("prompt"),
+      guardrail: tKind("guardrail"),
     },
   });
   const ranked = rankPaletteItems(items, query);

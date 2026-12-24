@@ -2,13 +2,40 @@ export * as Host from "./host"
 
 import type { Event } from "@xone/contracts/event"
 import type { Permission } from "@xone/contracts/permission"
+import type { Provider as ProviderContract } from "@xone/contracts/provider"
+import type { Settings as SettingsContract } from "@xone/contracts/settings"
 import { Model } from "./model"
 import type { Agent } from "./agent"
 import type { Config } from "./config"
 import { Engine } from "./engine"
+import type { Guard } from "./guard"
 import type { Store } from "./store"
+import { AnthropicModel } from "./model/anthropic"
 import { OpenAIModel } from "./model/openai"
 import { RetryModel } from "./model/retry"
+import { FallbackModel } from "./model/fallback"
+
+type Price = {
+  inputPerMTok: number
+  outputPerMTok: number
+  cachedPerMTok?: number
+  cacheWritePerMTok?: number
+  /** The model's context window, when the provider records one. */
+  contextTokens?: number
+}
+
+/** One model endpoint a run can call: what Studio stores for a provider, with its write-only key. */
+export interface ModelSettings {
+  /** Wire protocol; OpenAI-compatible when unset. */
+  kind?: ProviderContract.Kind
+  model: string
+  apiKey: string
+  baseURL?: string
+  /** The Studio provider's ID, recorded with what the model answers. */
+  providerID?: string
+  /** Optional price for this model, in US dollars per million tokens. */
+  price?: Price
+}
 
 /** Platform behavior needed by the engine; the builder supplies a live persisted view. */
 export interface Settings {
@@ -16,21 +43,51 @@ export interface Settings {
   retry: { attempts: number; baseMs: number; maxMs: number }
   permission: Permission.Ruleset
   permissionTimeoutSeconds: number
+  /** Unattended ask policy; omitted defaults to reject with feedback. */
+  unattended?: SettingsContract.Info["unattended"]
   compaction: { triggerTokens: number; keepRecent: number }
   toolOutputMaxChars: number
   repeatLimit: number
   recovery: { leaseSeconds: number; maxResumes: number }
   /** The Studio-managed provider selected by the agent, with its endpoint and write-only key. */
-  provider?: { model: string; apiKey: string; baseURL?: string }
+  provider?: ModelSettings
+  /** Backup models tried in order when the selected one cannot answer, each with its own key and price. */
+  fallbacks?: ModelSettings[]
+  /** `fallbacks` are the allowed alternatives of an approved provider switch. */
+  approvedSwitch?: boolean
+  /** Optional per-user and per-agent cost quotas, in US dollars. */
+  quotas?: SettingsContract.Info["quotas"]
+}
+
+/** The model-selection fields a settings callback reads. An `Agent.Info` satisfies it. */
+export interface Choice {
+  provider?: string
+  model?: string
+  fallbacks?: { provider: string; model: string }[]
+  approvedSwitch?: { alternatives: { provider: string; model: string }[] }
 }
 
 export interface Options {
   /** Where runs are kept. The caller opens it and closes it. */
   store: Store.Store
   /** Live persisted settings for an agent (unset for the default); new runs snapshot current values. */
-  settings: (agent?: Agent.Info) => Settings
+  settings: (agent?: Choice) => Settings
   /** In place of the configured model, for tests. */
   model?: Model.Info
+  /** Long-term memory entries to inject into a run's system prompt. */
+  memory?: Engine.MemorySource
+  /** Why a run may no longer make tool calls. See `Engine.Options.authorize`. */
+  authorize?: Engine.Options["authorize"]
+  /** See `Engine.Options.approveSwitch`. */
+  approveSwitch?: Engine.Options["approveSwitch"]
+  /** Content guards applied by the engine at each stage. */
+  guards?: readonly Guard.Guard[]
+  /** Known secret values redacted by the default memory-write guard when a memory is saved. */
+  knownSecrets?: (runID: string) => readonly string[]
+  /** Reads workspace attachments referenced by run input and later messages. */
+  attachments?: Model.AttachmentSource
+  /** Files currently in a run's session workspace, for declared output file checks. */
+  workspaceFiles?: (runID: string) => Promise<readonly { filename: string; mediaType?: string }[]>
   /** Redacts live-only events before they reach listeners. */
   redactEphemeral?: (
     runID: string,
@@ -44,6 +101,8 @@ export interface Options {
 export interface Info {
   config: Config.Resolved
   engine: Engine.Engine
+  /** The model for a selection, optionally overriding the model name within its selected provider. */
+  modelFor(selection?: Choice, model?: string): Model.Info
 }
 
 /** A model for an agent with no provider: calls fail clearly instead of using an environment key. */
@@ -59,24 +118,49 @@ const unconfigured: Model.Info = {
 
 export function create(config: Config.Resolved, agents: Agent.Registry, options: Options): Info {
   const models = new Map<string, Model.Info>()
+  const build = (settings: Settings, entry: ModelSettings) => {
+    const shared = {
+      apiKey: entry.apiKey,
+      baseURL: entry.baseURL,
+      model: entry.model,
+      maxTokens: settings.maxTokens,
+    }
+    const base = entry.kind === "anthropic" ? AnthropicModel.create(shared) : OpenAIModel.create(shared)
+    const priced = entry.price ? withPrice(base, entry.price) : base
+    return RetryModel.wrap(entry.providerID ? { ...priced, provider: entry.providerID } : priced, settings.retry)
+  }
   const currentModel = (settings: Settings) => {
     if (options.model) return options.model
     const provider = settings.provider
     if (!provider) return unconfigured
-    const key = JSON.stringify([provider.model, provider.apiKey, provider.baseURL, settings.maxTokens, settings.retry])
+    const key = JSON.stringify([
+      provider,
+      settings.fallbacks,
+      settings.maxTokens,
+      settings.retry,
+      settings.approvedSwitch,
+    ])
     const cached = models.get(key)
     if (cached) return cached
-    const built = RetryModel.wrap(
-      OpenAIModel.create({
-        apiKey: provider.apiKey,
-        baseURL: provider.baseURL,
-        model: provider.model,
-        maxTokens: settings.maxTokens,
-      }),
-      settings.retry,
+    const primary = build(settings, provider)
+    const built = FallbackModel.wrap(
+      primary,
+      (settings.fallbacks ?? []).map((entry) => build(settings, entry)),
+      { approved: settings.approvedSwitch },
     )
     models.set(key, built)
     return built
+  }
+  const modelFor = (selection?: Choice, override?: string) => {
+    if (options.model) return options.model
+    const settings = options.settings(
+      selection && override !== undefined ? { ...selection, model: override } : selection,
+    )
+    const provider = settings.provider
+    if (!provider) return unconfigured
+    const model = override ?? provider.model
+    if (model === provider.model) return currentModel(settings)
+    return currentModel({ ...settings, provider: { ...provider, model } })
   }
   const engine = Engine.create({
     settings: (agent?: Agent.Info) => {
@@ -85,9 +169,12 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
         model: currentModel(settings),
         ruleset: settings.permission,
         permissionTimeoutMs: settings.permissionTimeoutSeconds * 1000,
+        unattendedOnAsk: settings.unattended?.onAsk ?? "reject",
         compaction: settings.compaction,
+        context: windowOf(settings),
         toolOutputMaxChars: settings.toolOutputMaxChars,
         repeatLimit: settings.repeatLimit,
+        quotas: settings.quotas,
         leaseMs: settings.recovery.leaseSeconds * 1000,
         maxResumes: settings.recovery.maxResumes,
         // A model passed in is a test's script, and a title call would take a reply meant for a run.
@@ -96,8 +183,53 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     },
     agents,
     store: options.store,
+    ...(options.memory ? { memory: options.memory } : {}),
+    ...(options.authorize ? { authorize: options.authorize } : {}),
+    ...(options.approveSwitch ? { approveSwitch: options.approveSwitch } : {}),
+    ...(options.guards ? { guards: options.guards } : {}),
+    ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
+    ...(options.attachments ? { attachments: options.attachments } : {}),
+    ...(options.workspaceFiles ? { workspaceFiles: options.workspaceFiles } : {}),
     redactEphemeral: options.redactEphemeral,
     flushEphemeral: options.flushEphemeral,
   })
-  return { config, engine }
+  return { config, engine, modelFor }
+}
+
+/**
+ * The window every model that may get the request can hold: the smallest one recorded for the selected model and its
+ * fallbacks. Undefined when none is recorded.
+ */
+function windowOf(settings: Settings) {
+  const sizes = [settings.provider, ...(settings.fallbacks ?? [])].flatMap((entry) =>
+    entry?.price?.contextTokens === undefined ? [] : [entry.price.contextTokens],
+  )
+  return sizes.length ? { windowTokens: Math.min(...sizes), responseTokens: settings.maxTokens } : undefined
+}
+
+/** Adds the model's configured price as `usage.cost` when the adapter did not report one. */
+function withPrice(model: Model.Info, price: Price): Model.Info {
+  const apply = (response: Model.Response): Model.Response =>
+    response.usage && response.usage.cost === undefined
+      ? { ...response, usage: { ...response.usage, cost: costOf(response.usage, price) } }
+      : response
+  return {
+    id: model.id,
+    generate: (request) => model.generate(request).then(apply),
+    ...(model.stream ? { stream: (request, onDelta) => model.stream!(request, onDelta).then(apply) } : {}),
+  }
+}
+
+export function costOf(
+  usage: { input: number; output: number; cached?: number; cacheWrite?: number },
+  price: Price,
+): number {
+  const cached = Math.min(Math.max(usage.cached ?? 0, 0), usage.input)
+  const cacheWrite = Math.min(Math.max(usage.cacheWrite ?? 0, 0), usage.input - cached)
+  const uncached = usage.input - cached - cacheWrite
+  const inputCost =
+    uncached * price.inputPerMTok +
+    cached * (price.cachedPerMTok ?? price.inputPerMTok) +
+    cacheWrite * (price.cacheWritePerMTok ?? price.inputPerMTok)
+  return (inputCost + usage.output * price.outputPerMTok) / 1_000_000
 }

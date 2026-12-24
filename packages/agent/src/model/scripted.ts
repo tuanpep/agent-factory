@@ -3,8 +3,22 @@ export * as ScriptedModel from "./scripted"
 import { Model } from "../model"
 
 export type Reply =
-  | { text?: string; calls?: { name: string; arguments: object }[]; usage?: Model.Usage; error?: undefined }
-  | { error: Model.Error }
+  | {
+      text?: string
+      calls?: { name: string; arguments: object }[]
+      usage?: Model.Usage
+      extraContent?: Record<string, unknown>
+      /** The model declines to answer, saying this. */
+      refusal?: string
+      error?: undefined
+    }
+  | {
+      error: Model.Error
+      /** Text streamed before the failure. */
+      text?: string
+      /** A tool request had begun arriving when the call failed. */
+      toolRequest?: true
+    }
 
 /**
  * A model that answers from a fixed script, one reply per call, and records every request.
@@ -17,6 +31,11 @@ export function create(script: Reply[]) {
     id: "scripted",
     generate: (request) => answer(request),
     async stream(request, onDelta) {
+      const next = script[0]
+      if (next?.error) {
+        if (next.text) onDelta(next.text)
+        if (next.toolRequest) request.onOutput?.()
+      }
       const response = await answer(request)
       split(response.message.content ?? "").forEach(onDelta)
       return response
@@ -40,8 +59,10 @@ export function create(script: Reply[]) {
         role: "assistant" as const,
         content: reply.text ?? null,
         ...(toolCalls ? { toolCalls } : {}),
+        ...(reply.extraContent ? { extraContent: reply.extraContent } : {}),
       },
       finishReason: toolCalls ? "tool_calls" : "stop",
+      ...(reply.refusal === undefined ? {} : { refusal: reply.refusal }),
       usage: reply.usage ?? { input: 10, output: 5, total: 15 },
     }
   }

@@ -5,12 +5,25 @@ import type { Toolbox } from "@xone/contracts/toolbox"
 
 import { Files } from "./files"
 import { Http } from "./http"
+import { Knowledge } from "./knowledge"
 import { Notes } from "./notes"
 import { Time } from "./time"
 
 export interface Options extends Files.Options {
   /** Operator-managed internal destination approvals for `http_fetch`; agent options cannot widen them. */
   approvedInternalHosts?: () => readonly string[]
+  /** Long-term memory store behind the core memory tools. */
+  memory?: Notes.Store
+  /** Extra redaction applied to memory text before it is stored or emitted. */
+  redactMemory?: Notes.Options["redact"]
+  /** Known secret values redacted from memory text. */
+  knownSecrets?: Notes.Options["knownSecrets"]
+  /** Per-user memory opt-out check used by the core memory tools. */
+  isOptedOut?: Notes.Options["isOptedOut"]
+  /** When a run's turn began; the memory tools refuse to write back what was removed since then. */
+  memoryStartedAt?: Notes.Options["startedAt"]
+  /** Knowledge base retrieval behind the core knowledge tools. */
+  knowledge?: Knowledge.Store
 }
 
 export interface ToolOptions extends Options {
@@ -24,7 +37,14 @@ export interface ToolOptions extends Options {
 export function tools(options: ToolOptions): Tool.Info[] {
   const available = [
     ...Files.tools({ workspaceDir: options.workspaceDir, artifacts: options.artifacts }),
-    ...Notes.tools({ workspaceDir: options.workspaceDir }),
+    ...Notes.tools({
+      store: options.memory,
+      ...(options.redactMemory ? { redact: options.redactMemory } : {}),
+      ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
+      ...(options.isOptedOut ? { isOptedOut: options.isOptedOut } : {}),
+      ...(options.memoryStartedAt ? { startedAt: options.memoryStartedAt } : {}),
+    }),
+    ...Knowledge.tools({ store: options.knowledge }),
     ...Time.tools(),
     ...Http.tools({
       allowHosts: options.source.allowHosts,
@@ -38,9 +58,7 @@ export function tools(options: ToolOptions): Tool.Info[] {
     if (!tool || seen.has(name)) return []
     seen.add(name)
     const withCategory =
-      options.category !== undefined && tool.category === undefined
-        ? { ...tool, category: options.category }
-        : tool
+      options.category !== undefined && tool.category === undefined ? { ...tool, category: options.category } : tool
     const pin: Toolbox.ToolPin = {
       ...(options.toolboxID ? { toolboxID: options.toolboxID, toolboxVersion: options.toolboxVersion } : {}),
       sourceID: options.source.id,

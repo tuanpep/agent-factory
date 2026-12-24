@@ -13,11 +13,14 @@
     "typecheck:tsc": "tsc --noEmit"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "catalog:",
+    "@simplewebauthn/server": "14.2.1",
     "@xone/agent": "workspace:*",
     "@xone/builder": "workspace:*",
     "@xone/contracts": "workspace:*",
     "@xone/tools": "workspace:*",
     "hono": "4.13.26",
+    "oauth4webapi": "3.8.9",
     "zod": "catalog:"
   },
   "devDependencies": {

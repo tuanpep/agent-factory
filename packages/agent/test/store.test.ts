@@ -50,11 +50,87 @@ for (const [name, make] of Object.entries(adapters)) {
         steps: 2,
         toolCalls: 1,
         toolErrors: 0,
-        usage: { input: 1, output: 2, total: 3 },
+        usage: { input: 1, output: 2, total: 3, cached: 0, cost: 0 },
         messages: [{ role: "user", content: "t" }],
       })
       expect(await store.get("run_a")).toMatchObject({ status: "completed", answer: "done", steps: 2 })
       expect(await store.messages("run_a")).toEqual([{ role: "user", content: "t" }])
+    })
+
+    test("costSince counts a delegated run's own usage once for users and per agent", async () => {
+      await using made = await make()
+      const store = made.store
+      const outcome = (input: number, output: number, cost: number): Store.Outcome => ({
+        status: "completed",
+        answer: "ok",
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: { input, output, total: input + output, cached: 0, cost },
+        messages: [],
+      })
+      const create = (id: string, agentID: string, parentRunID?: string) =>
+        store.create({
+          id,
+          task: "t",
+          agentID,
+          agent: agentID,
+          model: "m",
+          owner: "proc_1",
+          userID: "usr_alice",
+          ...(parentRunID ? { parentRunID } : {}),
+        })
+      // lead own 1.0, researcher own 0.3, helper own 0.2. Each parent's recorded usage includes its direct child.
+      await create("run_lead", "lead")
+      await create("run_researcher", "researcher", "run_lead")
+      await create("run_helper", "helper", "run_researcher")
+      await store.finish("run_helper", "proc_1", outcome(10, 0, 0.2))
+      await store.finish("run_researcher", "proc_1", outcome(20, 0, 0.5))
+      await store.finish("run_lead", "proc_1", outcome(40, 0, 1.5))
+
+      const since = "1970-01-01T00:00:00.000Z"
+      expect(await store.costSince({ since, userID: "usr_alice" })).toBeCloseTo(1.5)
+      expect(await store.costSince({ since, agentID: "lead" })).toBeCloseTo(1)
+      expect(await store.costSince({ since, agentID: "researcher" })).toBeCloseTo(0.3)
+      expect(await store.costSince({ since, agentID: "helper" })).toBeCloseTo(0.2)
+      expect(await store.costSince({ since, userID: "usr_alice", excludeRunID: "run_lead" })).toBeCloseTo(0.5)
+    })
+
+    test("stores tool and part pins on the run record", async () => {
+      await using made = await make()
+      const store = made.store
+      const pins = [{ sourceID: "src", toolName: "tool", definitionHash: "0".repeat(64) }]
+      const parts = [
+        { kind: "agent" as const, id: "agt_00000000-0000-7000-8000-000000000001", version: 2, hash: "1".repeat(64) },
+        { kind: "prompt" as const, id: "prm_00000000-0000-7000-8000-000000000001", version: 1, hash: "2".repeat(64) },
+      ]
+      await store.create({
+        id: "run_pins",
+        task: "t",
+        agentID: parts[0]!.id,
+        agent: "a",
+        model: "m",
+        owner: "proc_1",
+        pins,
+        parts,
+      })
+      expect(await store.get("run_pins")).toMatchObject({ pins, parts })
+    })
+
+    test("records the server-set origin on the run record", async () => {
+      await using made = await make()
+      const store = made.store
+      const origin = { kind: "webhook" as const, triggerID: "trg_1" }
+      await store.create({
+        id: "run_origin",
+        task: "t",
+        agentID: "a",
+        agent: "a",
+        model: "m",
+        owner: "proc_1",
+        origin,
+      })
+      expect(await store.get("run_origin")).toMatchObject({ origin })
     })
 
     test("records the agent and the parent run", async () => {
@@ -73,6 +149,69 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.get("run_a")).toMatchObject({ agent: "planner", parentRunID: null })
       expect(await store.get("run_b")).toMatchObject({ agent: "worker", parentRunID: "run_a" })
       expect((await store.list()).map((run) => run.agent)).toEqual(["worker", "planner"])
+    })
+
+    test("lists a run's direct children", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.create({ id: "run_a", task: "t", agentID: "planner", agent: "planner", model: "m", owner: "proc_1" })
+      await store.create({
+        id: "run_b",
+        task: "t",
+        agentID: "worker",
+        agent: "worker",
+        model: "m",
+        owner: "proc_1",
+        parentRunID: "run_a",
+      })
+      await store.create({
+        id: "run_c",
+        task: "t",
+        agentID: "helper",
+        agent: "helper",
+        model: "m",
+        owner: "proc_1",
+        parentRunID: "run_b",
+      })
+      expect((await store.children("run_a")).map((run) => run.id)).toEqual(["run_b"])
+      expect((await store.children("run_b")).map((run) => run.id)).toEqual(["run_c"])
+      expect(await store.children("run_c")).toEqual([])
+    })
+
+    test("lists one user's runs newest first and leaves legacy runs out", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.create({
+        id: "run_a",
+        task: "a",
+        agentID: "a",
+        agent: "a",
+        model: "m",
+        owner: "proc_1",
+        userID: "usr_alice",
+      })
+      await store.create({
+        id: "run_b",
+        task: "b",
+        agentID: "a",
+        agent: "a",
+        model: "m",
+        owner: "proc_1",
+        userID: "usr_bob",
+      })
+      await store.create({
+        id: "run_c",
+        task: "c",
+        agentID: "a",
+        agent: "a",
+        model: "m",
+        owner: "proc_1",
+        userID: "usr_alice",
+      })
+      await store.create({ id: "run_legacy", task: "l", agentID: "a", agent: "a", model: "m", owner: "proc_1" })
+      expect((await store.listByUser("usr_alice")).map((run) => run.id)).toEqual(["run_c", "run_a"])
+      expect((await store.listByUser("usr_bob")).map((run) => run.id)).toEqual(["run_b"])
+      expect(await store.listByUser("usr_none")).toEqual([])
     })
 
     test("sessions: create, list newest first, touch, and their runs oldest first", async () => {
@@ -105,6 +244,81 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.getSession("session_none")).toBeUndefined()
     })
 
+    test("sessions: a continuing run binds its request identity in the same write", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.createSession({ id: "session_a", agentID: "x", agent: "x", title: "A" })
+      const run = (id: string) => ({
+        id,
+        task: "t",
+        agentID: "x",
+        agent: "x",
+        model: "m",
+        owner: "proc_1",
+        sessionID: "session_a",
+        request: { caller: "channel:one", id: "E1", digest: "d" },
+      })
+      expect(await store.continueSession(run("run_1"), null)).toMatchObject({ request: { id: "E1" } })
+      expect(await store.request("channel:one", "E1")).toEqual({ runID: "run_1", digest: "d" })
+
+      // A taken identity creates nothing and leaves the session as it was.
+      await expect(store.continueSession(run("run_2"), "run_1")).rejects.toThrow(Store.DuplicateRequestError)
+      expect(await store.getSession("session_a")).toMatchObject({ lastRunID: "run_1" })
+      expect((await store.runs("session_a")).map((info) => info.id)).toEqual(["run_1"])
+    })
+
+    test("sessions: pins the resolved agent version and policies", async () => {
+      await using made = await make()
+      const store = made.store
+      const policyPins = [
+        {
+          kind: "policy" as const,
+          id: "pol_00000000-0000-7000-8000-000000000001",
+          version: 2,
+          label: "production",
+          hash: "a".repeat(64),
+        },
+        {
+          kind: "policy" as const,
+          id: "pol_00000000-0000-7000-8000-000000000002",
+          version: 1,
+          hash: "b".repeat(64),
+        },
+      ]
+      const created = await store.createSession({
+        id: "session_pins",
+        agentID: "agent_a",
+        agent: "Assistant",
+        agentVersion: 5,
+        policyPins,
+        title: "Pinned",
+      })
+      expect(created).toMatchObject({ agentVersion: 5, policyPins })
+      // Stored pins do not share mutable input arrays.
+      policyPins[0]!.version = 99
+      expect(await store.getSession("session_pins")).toMatchObject({
+        agentVersion: 5,
+        policyPins: [
+          { id: "pol_00000000-0000-7000-8000-000000000001", version: 2, label: "production" },
+          { id: "pol_00000000-0000-7000-8000-000000000002", version: 1 },
+        ],
+      })
+      expect((await store.listSessions()).items.find((session) => session.id === "session_pins")).toMatchObject({
+        agentVersion: 5,
+        policyPins: [{ version: 2 }, { version: 1 }],
+      })
+
+      const legacy = await store.createSession({
+        id: "session_old",
+        agentID: "agent_a",
+        agent: "Assistant",
+        title: "Old",
+      })
+      expect(legacy).not.toHaveProperty("agentVersion")
+      expect(legacy).not.toHaveProperty("policyPins")
+      expect(await store.getSession("session_old")).not.toHaveProperty("policyPins")
+    })
+
     test("sessions: filter, search, paginate and count", async () => {
       await using made = await make()
       const store = made.store
@@ -135,6 +349,37 @@ for (const [name, make] of Object.entries(adapters)) {
       expect((await store.listSessions({ since: future })).total).toBe(0)
     })
 
+    test("sessions: record their owner and filter the list by owner", async () => {
+      await using made = await make()
+      const store = made.store
+      const alice = await store.createSession({
+        id: "session_a",
+        agentID: "x",
+        agent: "x",
+        title: "A",
+        userID: "usr_alice",
+      })
+      expect(alice).toMatchObject({ userID: "usr_alice" })
+      await Bun.sleep(5)
+      await store.createSession({ id: "session_b", agentID: "x", agent: "x", title: "B", userID: "usr_bob" })
+      await Bun.sleep(5)
+      await store.createSession({ id: "session_legacy", agentID: "x", agent: "x", title: "Legacy" })
+      expect(await store.getSession("session_a")).toMatchObject({ userID: "usr_alice" })
+      expect((await store.getSession("session_legacy"))?.userID).toBeUndefined()
+      const all = await store.listSessions()
+      expect(all.total).toBe(3)
+      expect(all.counts).toEqual({ active: 3, archived: 0 })
+      const own = await store.listSessions({ userID: "usr_alice" })
+      expect(own.items.map((session) => session.id)).toEqual(["session_a"])
+      expect(own.total).toBe(1)
+      expect(own.counts).toEqual({ active: 1, archived: 0 })
+      await store.updateSession("session_b", { archived: true })
+      const bob = await store.listSessions({ userID: "usr_bob" })
+      expect(bob.items.map((session) => session.id)).toEqual(["session_b"])
+      expect(bob.total).toBe(1)
+      expect(bob.counts).toEqual({ active: 0, archived: 1 })
+    })
+
     test("renameSession swaps the title only while it is still the one given", async () => {
       await using made = await make()
       const store = made.store
@@ -153,8 +398,12 @@ for (const [name, make] of Object.entries(adapters)) {
       await store.create({ id: "run_a", task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" })
       expect(await store.lastCheckpoint("run_a")).toBeUndefined()
       const snapshot = { messages: [{ role: "user" as const, content: "t" }], steps: 1, toolCalls: 0, toolErrors: 0 }
-      await store.checkpoint("run_a", { ...snapshot, usage: { input: 1, output: 1, total: 2 } })
-      await store.checkpoint("run_a", { ...snapshot, steps: 2, usage: { input: 2, output: 2, total: 4 } })
+      await store.checkpoint("run_a", { ...snapshot, usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 } })
+      await store.checkpoint("run_a", {
+        ...snapshot,
+        steps: 2,
+        usage: { input: 2, output: 2, total: 4, cached: 0, cost: 0 },
+      })
       expect(await store.lastCheckpoint("run_a")).toMatchObject({ steps: 2, usage: { total: 4 } })
       await store.heartbeat("proc_7", 1000)
       expect(await store.adopt("run_a", "proc_1", "proc_7")).toBe(true)
@@ -211,7 +460,7 @@ for (const [name, make] of Object.entries(adapters)) {
         steps: 1,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
         messages: [],
       })
       expect((await store.list()).map((info) => info.id)).toEqual(["run_d", "run_c", "run_b", "run_a"])
@@ -242,7 +491,7 @@ for (const [name, make] of Object.entries(adapters)) {
         steps: 1,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
         messages: [],
       }
       expect(await store.finish("run_a", "proc_2", outcome)).toBeUndefined()
@@ -289,7 +538,7 @@ for (const [name, make] of Object.entries(adapters)) {
         steps: 1,
         toolCalls: 0,
         toolErrors: 0,
-        usage: { input: 0, output: 0, total: 0 },
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
         messages: [],
       })
       expect(await store.deleteSession("session_a")).toBe(true)
@@ -304,7 +553,7 @@ for (const [name, make] of Object.entries(adapters)) {
       await store.create({ id: "run_a", task: odd, agentID: "a", agent: "a", model: "m", owner: "proc_1" })
       await store.append("run_a", { type: "run.failed", message: odd })
       const messages = [{ role: "user" as const, content: odd }]
-      const usage = { input: 0, output: 0, total: 0 }
+      const usage = { input: 0, output: 0, total: 0, cached: 0, cost: 0 }
       await store.checkpoint("run_a", { messages, steps: 1, toolCalls: 0, toolErrors: 0, usage })
       await store.finish("run_a", "proc_1", {
         status: "failed",
@@ -324,6 +573,39 @@ for (const [name, make] of Object.entries(adapters)) {
     })
   })
 }
+
+test.skipIf(!url)("PostgreSQL upgrades sessions with agent version and policy pin columns", async () => {
+  await using database = await tmpDatabase()
+  const sql = new SQL(database.url)
+  try {
+    await Migrations.applyAll(sql, [
+      { scope: PostgresStore.migration.scope, steps: PostgresStore.migration.steps.slice(0, 4) },
+    ])
+    await sql`INSERT INTO session (id, agent_id, agent, title) VALUES ('session_legacy', 'a', 'A', 'Old')`
+    await Migrations.applyAll(sql, [PostgresStore.migration])
+    const store = PostgresStore.connect(sql)
+    const legacy = await store.getSession("session_legacy")
+    expect(legacy).toMatchObject({ id: "session_legacy", title: "Old" })
+    expect(legacy).not.toHaveProperty("agentVersion")
+    expect(legacy).not.toHaveProperty("policyPins")
+
+    const policyPins = [
+      { kind: "policy" as const, id: "pol_00000000-0000-7000-8000-000000000001", version: 3, hash: "c".repeat(64) },
+    ]
+    const created = await store.createSession({
+      id: "session_new",
+      agentID: "a",
+      agent: "A",
+      agentVersion: 4,
+      policyPins,
+      title: "New",
+    })
+    expect(created).toMatchObject({ agentVersion: 4, policyPins })
+    expect(await store.getSession("session_new")).toMatchObject({ agentVersion: 4, policyPins })
+  } finally {
+    await sql.close()
+  }
+})
 
 describe.skipIf(!url)("Migrations", () => {
   test("each step runs once, servers starting together included, and a newer database is refused", async () => {

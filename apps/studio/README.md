@@ -8,10 +8,10 @@ Mantine UI; depends only on `@xone/contracts` and `@xone/ui`.
 | Path                                              | What it is                                                                                                                       |
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `/login`                                          | Email/password sign-in; sets the HttpOnly session cookie used by `/api/*`                                                        |
-| `/`                                               | Overview workbench: counts, broken agents, toolbox drafts, pending reviews, MCP attention, role-aware shortcuts                  |
+| `/`                                               | Overview workbench: counts, runs, spend, broken agents, toolbox drafts, pending reviews, role-aware shortcuts                    |
 | `/agents`, `/agents/new`, `/agents/[id]`          | Agents list (search/filter/sort in URL) and sectioned editor with saved effective config; writes are admin                       |
-| `/toolboxes`, `/toolboxes/new`, `/toolboxes/[id]` | Toolboxes list and tabbed editor (`?tab=general\|sources\|operations\|test\|versions`, `?op=`)                                   |
-| `/registry`, `/registry/new`, `/registry/[id]`    | Registry list with kind tabs (`?kind=policy\|skill\|mcp\|prompt`) and per-kind editors; admin writes, files and MCP reviews      |
+| `/toolboxes`, `/toolboxes/new`, `/toolboxes/[id]` | Toolboxes list and tabbed editor (`?tab=general\|auth\|sources\|operations\|test\|versions\|changes\|settings`, `?op=`)          |
+| `/registry`, `/registry/new`, `/registry/[id]`    | Registry list with kind tabs (`?kind=policy\|guardrail\|skill\|prompt`) and per-kind editors; admin writes and files             |
 | `/catalog`, `/catalog/[tool]`                     | Compiled tool catalog with `?q=`/`?category=` server filters and read-only detail route                                          |
 | `/providers`, `/providers/new`, `/providers/[id]` | Admin multi-model provider list and editor with write-only API keys                                                              |
 | `/users`, `/users/new`, `/users/[id]`             | Admin user list and editor with inline password reset                                                                            |
@@ -25,7 +25,7 @@ Design language: `docs/proposals/studio-design-language.md`.
 The header quick switch (Ctrl/⌘ K) opens an accessible command palette (`app/(workspace)/_components/palette/`) over
 role-filtered pages, agents, toolboxes, registry items and compiled catalog tools, loading the existing list endpoints
 lazily. Detail screens link related records: agent tool cards to toolbox versions, catalog tools to their source
-toolbox or MCP registry item, registry usage and toolbox rollback impact to agents, and Overview attention shortcuts
+toolbox, registry usage and toolbox rollback impact to agents, and Overview attention shortcuts
 to filtered lists.
 
 ## Roles and writes

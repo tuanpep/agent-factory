@@ -1,3 +1,4 @@
+import { AgentSpec } from "@xone/contracts/agent-spec";
 import { Client } from "@xone/contracts/client";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
@@ -29,10 +30,26 @@ const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
   approve: vi.fn(),
   reject: vi.fn(),
+  manifestExport: vi.fn(),
+  specs: vi.fn(),
+  diff: vi.fn(),
+  deprecate: vi.fn(),
+  undeprecate: vi.fn(),
+  yank: vi.fn(),
+}));
+
+vi.mock("../../_lib/toolbox-api", () => ({
+  diff: (...args: unknown[]) => mocks.diff(...args),
+  deprecateVersion: (...args: unknown[]) => mocks.deprecate(...args),
+  undeprecateVersion: (...args: unknown[]) => mocks.undeprecate(...args),
+  yankVersion: (...args: unknown[]) => mocks.yank(...args),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
   client: {
+    agent: {
+      specs: (...args: unknown[]) => mocks.specs(...args),
+    },
     toolbox: {
       list: (...args: unknown[]) => mocks.list(...args),
       get: (...args: unknown[]) => mocks.get(...args),
@@ -61,6 +78,12 @@ const nav = vi.hoisted(() => ({
   push: vi.fn(),
   pathname: "/toolboxes/tbx_01900000-0000-7000-8000-000000000005",
   search: "tab=versions",
+}));
+
+vi.mock("../../_lib/manifest-api", () => ({
+  manifestApi: {
+    export: (...args: unknown[]) => mocks.manifestExport(...args),
+  },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -138,6 +161,7 @@ function spec(name = "orders", description = "Read orders."): Toolbox.Spec {
             fixed: { query: {} },
             response: {},
             risk: "read",
+            trust: "untrusted",
           },
         ],
       },
@@ -179,10 +203,14 @@ function versionSummary(
   return {
     id: TOOLBOX_ID,
     version,
+    semver: `1.${version - 1}.0`,
+    build: version,
     status,
     hash,
     note: null,
     revertedFrom: null,
+    deprecatedAt: null,
+    yankedAt: null,
     createdAt: STAMP,
     publishedAt: status === "published" ? STAMP : null,
     ...overrides,
@@ -318,6 +346,12 @@ beforeEach(() => {
   mocks.submit.mockReset();
   mocks.approve.mockReset();
   mocks.reject.mockReset();
+  mocks.manifestExport.mockReset();
+  mocks.specs.mockReset().mockResolvedValue([]);
+  mocks.diff.mockReset().mockResolvedValue({ bump: "patch", tools: [] });
+  mocks.deprecate.mockReset();
+  mocks.undeprecate.mockReset();
+  mocks.yank.mockReset();
 });
 
 afterEach(() => {
@@ -410,7 +444,7 @@ it("shows published status, versions and a version detail with changes, snapshot
     expect(mocks.version).toHaveBeenCalledWith(TOOLBOX_ID, 2),
   );
   expect(mocks.version).toHaveBeenCalledWith(TOOLBOX_ID, 1);
-  expect(await screen.findByText("Version v2")).toBeInTheDocument();
+  expect(await screen.findByText("Version 1.1.0 · v2")).toBeInTheDocument();
   expect(screen.getByText("Changes from v1")).toBeInTheDocument();
   expect(document.body).toHaveTextContent('"description": "Read orders now."');
   expect(screen.getByText("Tool definition snapshots")).toBeInTheDocument();
@@ -763,6 +797,64 @@ it("shows read-only hints for contributors who do not own the toolbox and for ad
   second.unmount();
 });
 
+it("exports a manifest for a specific version and downloads the attachment", async () => {
+  const blobs: Blob[] = [];
+  const createObjectURL = vi.fn((blob: Blob) => {
+    blobs.push(blob);
+    return "blob:manifest";
+  });
+  const revokeObjectURL = vi.fn();
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: createObjectURL,
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: revokeObjectURL,
+  });
+  let clicked: { href: string; download: string } | undefined;
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      clicked = { href: this.href, download: this.download };
+    });
+  mocks.manifestExport.mockResolvedValueOnce({
+    blob: new Blob(['{"apiVersion":"xone.dev/toolbox/v1"}'], {
+      type: "application/json",
+    }),
+    filename: "orders.json",
+  });
+
+  renderPanel({ user: alice, initial: detail({ ownerID: BOB_ID }) });
+  await screen.findByRole("table", { name: "Toolbox versions" });
+  fireEvent.click(screen.getByRole("button", { name: "Export version 2" }));
+
+  await waitFor(() =>
+    expect(mocks.manifestExport).toHaveBeenCalledWith(
+      TOOLBOX_ID,
+      2,
+      "orders.json",
+    ),
+  );
+  expect(createObjectURL).toHaveBeenCalledTimes(1);
+  expect(blobs[0]).toBeInstanceOf(Blob);
+  expect(clicked).toEqual({ href: "blob:manifest", download: "orders.json" });
+  expect(revokeObjectURL).toHaveBeenCalledWith("blob:manifest");
+  click.mockRestore();
+});
+
+it("shows an export failure in the versions panel", async () => {
+  mocks.manifestExport.mockRejectedValueOnce(
+    new Error("No exported version with that number"),
+  );
+  renderPanel();
+  await screen.findByRole("table", { name: "Toolbox versions" });
+  fireEvent.click(screen.getByRole("button", { name: "Export version 1" }));
+  expect(
+    await screen.findByText("No exported version with that number"),
+  ).toBeInTheDocument();
+});
+
 it("shows a conflict on publish and reloads the latest detail after confirmation", async () => {
   const current = detail({
     ownerID: null,
@@ -845,4 +937,181 @@ it("closes rollback confirmation on a conflict and shows the reload notice", asy
     screen.getAllByText("This toolbox changed on the server").length,
   ).toBeGreaterThan(0);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("shows semver with build, lifecycle badges and deprecate/yank actions", async () => {
+  mocks.versions.mockResolvedValue([
+    versionSummary(1, "published", { deprecatedAt: STAMP }),
+    versionSummary(2, "published", { yankedAt: STAMP }),
+    versionSummary(3, "draft"),
+  ]);
+  mocks.deprecate.mockResolvedValue(
+    versionDetail(2, "published", { deprecatedAt: STAMP }),
+  );
+  mocks.undeprecate.mockResolvedValue(
+    versionDetail(1, "published", { deprecatedAt: null }),
+  );
+  mocks.yank.mockResolvedValue(
+    versionDetail(1, "published", {
+      deprecatedAt: STAMP,
+      yankedAt: STAMP,
+    }),
+  );
+  renderPanel({ user: admin, initial: detail({ ownerID: null }) });
+  await screen.findByRole("table", { name: "Toolbox versions" });
+
+  expect(screen.getByText("1.0.0")).toBeInTheDocument();
+  expect(screen.getByText("1.1.0")).toBeInTheDocument();
+  expect(screen.getByText("v1")).toBeInTheDocument();
+  expect(screen.getByText("v2")).toBeInTheDocument();
+  expect(screen.getByText("Deprecated")).toBeInTheDocument();
+  expect(screen.getByText("Yanked")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Deprecate version 2" }));
+  await waitFor(() =>
+    expect(mocks.deprecate).toHaveBeenCalledWith(TOOLBOX_ID, 2),
+  );
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Undeprecate version 1" }),
+  );
+  await waitFor(() =>
+    expect(mocks.undeprecate).toHaveBeenCalledWith(TOOLBOX_ID, 1),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Yank version 1" }));
+  await waitFor(() => expect(mocks.yank).toHaveBeenCalledWith(TOOLBOX_ID, 1));
+});
+
+it("shows the computed bump and sends a raised bump on publish", async () => {
+  mocks.versions.mockResolvedValue([
+    versionSummary(1, "published"),
+    versionSummary(2, "published"),
+    versionSummary(3, "draft"),
+  ]);
+  mocks.diff.mockResolvedValue({
+    bump: "minor",
+    tools: [
+      {
+        toolName: "orders_get_order",
+        change: "changed",
+        reasons: ["Description changed"],
+        bump: "minor",
+      },
+    ],
+  });
+  mocks.publish.mockResolvedValueOnce(
+    detail({
+      ownerID: null,
+      publishedVersion: 4,
+      publishedHash: "c".repeat(64),
+    }),
+  );
+  renderPanel({ user: admin, initial: detail({ ownerID: null }) });
+  expect(
+    await screen.findByText("Computed bump: Minor → 1.2.0"),
+  ).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("combobox", { name: "Release bump" }));
+  fireEvent.click(await screen.findByText("Major (2.0.0)"));
+  fireEvent.change(screen.getByLabelText(/Release note/), {
+    target: { value: "Raise" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+
+  await waitFor(() =>
+    expect(mocks.publish).toHaveBeenCalledWith(TOOLBOX_ID, {
+      note: "Raise",
+      expectedDraftVersion: 3,
+      expectedPublishedVersion: 2,
+      bump: "major",
+    }),
+  );
+});
+
+it("shows the version diff with bump reasons when a version is selected", async () => {
+  mocks.versions.mockResolvedValue([
+    versionSummary(1, "draft"),
+    versionSummary(2, "published"),
+    versionSummary(3, "draft"),
+    versionSummary(4, "published"),
+  ]);
+  mocks.version.mockImplementation(async (_id: string, version: number) =>
+    versionDetail(version, version % 2 === 0 ? "published" : "draft"),
+  );
+  mocks.diff.mockImplementation(
+    async (_id: string, from: number, to: number) =>
+      from === 2 && to === 4
+        ? {
+            bump: "major",
+            tools: [
+              {
+                toolName: "orders_get_order",
+                change: "changed",
+                reasons: ["Parameter 'id' type narrowed from string to number"],
+                bump: "major",
+              },
+            ],
+          }
+        : { bump: "patch", tools: [] },
+  );
+  renderPanel({
+    user: admin,
+    initial: detail({
+      ownerID: null,
+      draftVersion: 3,
+      publishedVersion: 4,
+    }),
+  });
+  await screen.findByRole("table", { name: "Toolbox versions" });
+  fireEvent.click(screen.getByRole("button", { name: "View version 4" }));
+
+  expect(await screen.findByText("Semver impact")).toBeInTheDocument();
+  await waitFor(() =>
+    expect(mocks.diff).toHaveBeenCalledWith(TOOLBOX_ID, 2, 4),
+  );
+  expect(mocks.diff).not.toHaveBeenCalledWith(TOOLBOX_ID, 3, 4);
+  expect(
+    screen.getByText("Parameter 'id' type narrowed from string to number"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("Changed")).toBeInTheDocument();
+  expect(screen.getAllByText("Major").length).toBeGreaterThan(0);
+});
+
+it("shows the stored selector range and its resolution in the used-by list", async () => {
+  const AGENT_ID = "agt_01900000-0000-7000-8000-000000000011";
+  mocks.specs.mockResolvedValue([
+    {
+      spec: AgentSpec.Info.parse({
+        id: AGENT_ID,
+        name: "agent-one",
+        tools: [{ toolbox: TOOLBOX_ID, version: "^1.0" }],
+      }),
+      errors: [],
+    },
+  ]);
+  mocks.version.mockImplementation(async (_id: string, version: number) =>
+    versionDetail(version, version === 3 ? "draft" : "published", {
+      references:
+        version === 2
+          ? [
+              {
+                agentID: AGENT_ID,
+                agentName: "agent-one",
+                version: 2,
+                tools: [],
+              },
+            ]
+          : [],
+    }),
+  );
+  renderPanel({ user: admin, initial: detail({ ownerID: null }) });
+  await screen.findByRole("table", { name: "Toolbox versions" });
+  fireEvent.click(screen.getByRole("button", { name: "View version 2" }));
+
+  expect(await screen.findByText("^1.0")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "agent-one" })).toBeInTheDocument();
+  expect(screen.getByText("^1.0").closest("li")).toHaveTextContent(
+    "resolves to 1.1.0",
+  );
 });

@@ -7,6 +7,7 @@ import type { Event } from "@xone/contracts/event";
 import type { Permission } from "@xone/contracts/permission";
 import type { Preferences } from "@xone/contracts/preferences";
 import type { Run } from "@xone/contracts/run";
+import { RunTimeline } from "@xone/contracts/run-timeline";
 import type { Search } from "@xone/contracts/search";
 import type { Session } from "@xone/contracts/session";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -20,13 +21,7 @@ import {
   type SessionFilter,
 } from "./session-filter";
 import { SEARCH_DEBOUNCE_MS } from "./use-debounced-value";
-import {
-  applyEvent,
-  fromInfo,
-  isStored,
-  updateRunInfo,
-  type RunView,
-} from "./run-state";
+import { fromInfo, type RunView } from "./run-state";
 
 const RETRY_MS = 1000;
 /** Delay after a run ends to pick up the title its concurrent model call may still be writing. */
@@ -53,8 +48,9 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     null,
   );
   const [rules, setRules] = useState<Permission.SavedRule[]>([]);
-  const [preferences, setPreferences] = useState<Preferences.Info>({
+  const [preferences, setPreferences] = useState<Preferences.Detail>({
     pinnedAgentIDs: [],
+    revision: 0,
   });
   const [loading, setLoading] = useState(true);
   const [sessionsLoading, setSessionsLoading] = useState(true);
@@ -330,7 +326,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     [refreshSessions],
   );
   const updatePreferences = useCallback(
-    async (input: Preferences.UpdateInput) => {
+    async (input: Omit<Preferences.UpdateInput, "revision">) => {
       const version = ++preferenceVersion.current;
       const previous = preferences.pinnedAgentIDs;
       if (input.pinnedAgentIDs)
@@ -339,7 +335,10 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
           pinnedAgentIDs: input.pinnedAgentIDs ?? current.pinnedAgentIDs,
         }));
       try {
-        const updated = await client.settings.updatePreferences(input);
+        const updated = await client.settings.updatePreferences({
+          ...input,
+          revision: preferences.revision,
+        });
         if (mounted.current && version === preferenceVersion.current)
           setPreferences(updated);
       } catch (cause) {
@@ -351,7 +350,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
         setError(errorMessage(cause));
       }
     },
-    [preferences.pinnedAgentIDs],
+    [preferences.pinnedAgentIDs, preferences.revision],
   );
 
   const follow = useCallback(
@@ -376,8 +375,8 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
         setRuns((current) =>
           current.map((run) => {
             if (run.runID !== runID) return run;
-            const streamed = batch.reduce(applyEvent, run);
-            return event ? applyEvent(streamed, event) : streamed;
+            const streamed = batch.reduce<RunView>(RunTimeline.apply, run);
+            return event ? RunTimeline.apply(streamed, event) : streamed;
           }),
         );
       }
@@ -402,7 +401,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
                 received = true;
                 markReconnecting(runID, false);
               }
-              if (!isStored(event)) {
+              if (!RunTimeline.isStored(event)) {
                 pending.push(event);
                 frame ??= requestAnimationFrame(() => flush());
                 return;
@@ -450,7 +449,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
           ...current.map((run) => {
             const info = remaining.get(run.runID);
             remaining.delete(run.runID);
-            return info ? updateRunInfo(run, info) : run;
+            return info ? RunTimeline.update(run, info) : run;
           }),
           ...Array.from(remaining.values(), fromInfo),
         ];
@@ -624,6 +623,8 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       task: string,
       agentID: string | null,
       onSessionCreated: (id: string) => void,
+      files: File[] = [],
+      inputs?: Record<string, unknown>,
     ) => {
       const session =
         sessionID ??
@@ -645,7 +646,21 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
         void refreshSessions().catch(() => undefined);
       }
       try {
-        const info = await client.run.create({ task, sessionID: session });
+        const attachments: string[] = [];
+        for (const file of files) {
+          const uploaded = await client.session.upload(
+            session,
+            file,
+            file.name,
+          );
+          attachments.push(uploaded.id);
+        }
+        const info = await client.run.create({
+          ...(task ? { task } : {}),
+          ...(inputs === undefined ? {} : { inputs }),
+          sessionID: session,
+          ...(attachments.length ? { attachments } : {}),
+        });
         show([info]);
         void refreshSessions().catch(() => undefined);
       } catch (cause) {
@@ -675,7 +690,17 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       value: Permission.Reply,
       message?: string,
       remember?: boolean,
-    ) => client.permission.reply(requestID, value, message, remember),
+      edit?: Permission.Edit,
+    ) =>
+      settledOr(
+        requestID,
+        client.permission.reply(requestID, value, message, remember, edit),
+      ),
+    [],
+  );
+  const answer = useCallback(
+    (runID: string, requestID: string, text: string) =>
+      settledOr(requestID, client.run.input(runID, { requestID, answer: text })),
     [],
   );
   const loadRules = useCallback(async () => {
@@ -748,6 +773,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     start,
     cancel,
     reply,
+    answer,
     rules,
     loadRules,
     forget,
@@ -779,5 +805,14 @@ function waitToRetry(signal: AbortSignal) {
       resolve();
     }, RETRY_MS);
     signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+/** A reply that was refused or whose response was lost shows the decision the server stored, when there is one. */
+function settledOr(requestID: string, sent: Promise<void>) {
+  return sent.catch(async (cause: unknown) => {
+    const settled = await client.wait.settled(requestID);
+    if (settled) return settled;
+    throw cause;
   });
 }

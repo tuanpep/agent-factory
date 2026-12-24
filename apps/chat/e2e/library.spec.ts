@@ -28,6 +28,7 @@ const entry: Artifact.Entry = {
   filename: "report.md",
   mediaType: "text/plain; charset=utf-8",
   sizeBytes: Buffer.byteLength(bytes),
+  version: 1,
   createdAt: time,
   runID: "run_report",
   agent: agent.name,
@@ -139,8 +140,11 @@ test("library has recents, artifacts and chats tabs with search, filters and dow
   const download = main.getByRole("button", {
     name: en.Agent.downloadArtifactNamed.replace("{filename}", entry.filename),
   });
-  await expect(download).toContainText(entry.filename);
-  await expect(download).toContainText(`${agent.name} · 10 B`);
+  const view = main.getByRole("button", {
+    name: en.Agent.viewArtifactNamed.replace("{filename}", entry.filename),
+  });
+  await expect(view).toContainText(entry.filename);
+  await expect(view).toContainText(`${agent.name} · 10 B`);
 
   await page.getByRole("tab", { name: en.Agent.libraryArtifacts }).click();
   await expect(download).toBeVisible();
@@ -148,7 +152,15 @@ test("library has recents, artifacts and chats tabs with search, filters and dow
   await search.fill("missing");
   await expect(main.getByText(en.Agent.noArtifacts)).toBeVisible();
   await search.fill("report");
-  await expect(download).toBeVisible();
+  await view.click();
+  const preview = page.getByRole("dialog", { name: entry.filename });
+  await expect(
+    preview.getByRole("heading", { name: "report", level: 1 }),
+  ).toBeVisible();
+  await preview
+    .getByRole("button", { name: en.Agent.closeArtifactPreview })
+    .click();
+  await expect(view).toBeFocused();
   const [file] = await Promise.all([
     page.waitForEvent("download"),
     download.click(),

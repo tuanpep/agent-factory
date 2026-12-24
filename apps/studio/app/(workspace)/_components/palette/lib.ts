@@ -70,22 +70,6 @@ export function isInternalHref(href: string): boolean {
   );
 }
 
-function catalogSourceKey(source: Catalog.Source): string {
-  return source.type === "toolbox"
-    ? `toolbox:${source.toolboxID}:${source.toolboxVersion}:${source.sourceID}`
-    : `mcp:${source.mcpID}:${source.remoteName}`;
-}
-
-function catalogSourceName(source: Catalog.Source): string {
-  return source.type === "toolbox" ? source.toolboxName : source.mcpName;
-}
-
-function catalogSourceKeywords(source: Catalog.Source): string[] {
-  return source.type === "toolbox"
-    ? [source.toolboxName, source.sourceID, String(source.toolboxVersion)]
-    : [source.mcpName, source.prefix, source.remoteName];
-}
-
 /** Builds searchable palette entries from the four list payloads plus role-filtered pages. */
 export function buildPaletteItems(input: PaletteInput): PaletteEntry[] {
   const entries: PaletteEntry[] = [
@@ -135,18 +119,20 @@ export function buildPaletteItems(input: PaletteInput): PaletteEntry[] {
       };
     }),
     ...(input.tools ?? []).map((tool) => ({
-      key: `catalog:${catalogSourceKey(tool.source)}:${tool.name}`,
+      key: `catalog:${tool.source.toolboxID}:${tool.source.toolboxVersion}:${tool.source.sourceID}:${tool.name}`,
       group: "catalog" as const,
       label: tool.name,
       detail: joinDetail([
-        catalogSourceName(tool.source),
+        tool.source.toolboxName,
         tool.category,
         tool.description,
       ]),
       href: `/catalog/${encodeURIComponent(tool.name)}`,
       keywords: [
         tool.name,
-        ...catalogSourceKeywords(tool.source),
+        tool.source.toolboxName,
+        tool.source.sourceID,
+        String(tool.source.toolboxVersion),
         tool.category,
         tool.description,
       ],

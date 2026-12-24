@@ -1,6 +1,5 @@
 import { AgentSpec } from "@xone/contracts/agent-spec";
 import { Catalog } from "@xone/contracts/catalog";
-import type { McpReview } from "@xone/contracts/mcp-review";
 import { Registry } from "@xone/contracts/registry";
 import { Toolbox } from "@xone/contracts/toolbox";
 import { ToolboxReview } from "@xone/contracts/toolbox-review";
@@ -19,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   registry: vi.fn(),
   catalog: vi.fn(),
   queue: vi.fn(),
+  runs: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -28,6 +28,7 @@ vi.mock("@/app/_lib/client", () => ({
     registry: { list: (...args: unknown[]) => mocks.registry(...args) },
     catalog: { tools: (...args: unknown[]) => mocks.catalog(...args) },
     review: { queue: (...args: unknown[]) => mocks.queue(...args) },
+    run: { list: () => mocks.runs() },
   },
 }));
 
@@ -41,7 +42,6 @@ const DRAFT_ID = "tbx_01900000-0000-7000-8000-000000000006";
 const BOB_TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000012";
 const ADMIN_TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000013";
 const REVIEW_ID = "tbr_01900000-0000-7000-8000-000000000007";
-const MCP_ID = "mcp_01900000-0000-7000-8000-000000000008";
 const STAMP = "2026-01-01T00:00:00.000Z";
 
 const contributor = {
@@ -69,7 +69,7 @@ function agent(
   name: string,
   errors: AgentSpec.FieldError[] = [],
 ): AgentSpec.Detail {
-  return { spec: AgentSpec.Info.parse({ id, name }), errors };
+  return { spec: AgentSpec.Info.parse({ id, name }), errors, revision: 1 };
 }
 
 function toolbox(
@@ -106,38 +106,20 @@ function registryItem(id: string, name: string): Registry.Summary {
   });
 }
 
-function tool(
-  name: string,
-  source: Catalog.Source,
-  state: McpReview.State = "approved",
-): Catalog.Tool {
+function tool(name: string, source: Catalog.Source): Catalog.Tool {
   return Catalog.Tool.parse({
     name,
     description: "",
     parameters: {},
     strict: false,
     source,
-    version: source.type === "toolbox" ? 1 : null,
+    version: 1,
     risk: "read",
     category: "common",
     pin: { sourceID: "src", toolName: name, definitionHash: "hash" },
-    review: {
-      state,
-      baselineHash: null,
-      currentHash: "hash",
-      reviewedAt: null,
-    },
     permission: { default: "allow", patterns: [] },
   });
 }
-
-const mcpSource: Catalog.Source = {
-  type: "mcp",
-  mcpID: MCP_ID,
-  mcpName: "GitHub",
-  prefix: "gh",
-  remoteName: "search",
-};
 
 const toolboxSource: Catalog.Source = {
   type: "toolbox",
@@ -174,6 +156,7 @@ function renderOverview(user: typeof contributor | typeof admin) {
 
 beforeEach(() => {
   clearClientCache();
+  mocks.runs.mockReset().mockResolvedValue([]);
   mocks.specs
     .mockReset()
     .mockResolvedValue([
@@ -204,10 +187,7 @@ beforeEach(() => {
     ]);
   mocks.catalog
     .mockReset()
-    .mockResolvedValue([
-      tool("gh_changed", mcpSource, "changed"),
-      tool("orders_list", toolboxSource, "approved"),
-    ]);
+    .mockResolvedValue([tool("orders_list", toolboxSource)]);
   mocks.queue.mockReset().mockResolvedValue([review]);
 });
 
@@ -217,7 +197,7 @@ it("shows only the contributor's own pending toolboxes without calling the queue
   renderOverview(contributor);
 
   expect(
-    await screen.findByRole("heading", { name: "Overview" }),
+    await screen.findByRole("heading", { name: "Home" }),
   ).toBeInTheDocument();
   expect(
     await screen.findByRole("link", { name: "broken-agent" }),
@@ -229,10 +209,6 @@ it("shows only the contributor's own pending toolboxes without calling the queue
   expect(screen.getByRole("link", { name: "draft-toolbox" })).toHaveAttribute(
     "href",
     `/toolboxes/${DRAFT_ID}`,
-  );
-  expect(screen.getByRole("link", { name: "gh_changed" })).toHaveAttribute(
-    "href",
-    `/registry/${MCP_ID}`,
   );
   expect(screen.queryByRole("link", { name: "bob-pending" })).toBeNull();
   expect(screen.queryByText("admin-own-pending")).toBeNull();
@@ -278,6 +254,52 @@ it("calls the review queue for admins and shows the New agent action", async () 
   ).toHaveAttribute("href", "/toolboxes?published=unpublished");
 });
 
+it("filters the attention queue without removing launch actions or unrelated panels", async () => {
+  renderOverview(contributor);
+  await screen.findByRole("link", { name: "broken-agent" });
+  fireEvent.click(await screen.findByRole("button", { name: "Review 1" }));
+  expect(
+    screen.queryByRole("link", { name: "broken-agent" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "alice-pending" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("heading", { name: "Recent runs" }),
+  ).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "New toolbox" })).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "All 3" }));
+  expect(
+    screen.getByRole("link", { name: "broken-agent" }),
+  ).toBeInTheDocument();
+});
+
+it("computes today's metrics and estimated spend from top-level run records", async () => {
+  const createdAt = new Date().toISOString();
+  const run = {
+    createdAt,
+    agent: "ok-agent",
+    agentID: HEALTHY_AGENT_ID,
+    parentRunID: null,
+    status: "completed",
+    toolCalls: 2,
+    usage: { cost: 0.25 },
+  };
+  mocks.runs.mockResolvedValue([
+    { ...run, id: "parent" },
+    { ...run, id: "child", parentRunID: "parent" },
+    { ...run, id: "failed", status: "failed", usage: { cost: 0.5 } },
+  ]);
+  renderOverview(contributor);
+  expect(await screen.findByText("50%")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Runs today" })).toHaveTextContent(
+    "2",
+  );
+  expect(
+    screen.getByRole("region", { name: "Spend this month" }),
+  ).toHaveTextContent("$0.75");
+});
+
 it("keeps other modules working when one resource fails and retries it", async () => {
   mocks.registry
     .mockRejectedValueOnce(new Error("Registry offline"))
@@ -291,7 +313,6 @@ it("keeps other modules working when one resource fails and retries it", async (
   expect(
     screen.getByRole("link", { name: "alice-pending" }),
   ).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "gh_changed" })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 

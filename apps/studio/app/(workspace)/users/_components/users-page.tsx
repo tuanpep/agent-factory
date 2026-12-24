@@ -3,10 +3,10 @@
 import {
   Alert,
   Anchor,
+  Avatar,
   Badge,
   Button,
   Group,
-  PasswordInput,
   Stack,
   Text,
 } from "@mantine/core";
@@ -18,17 +18,15 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
-import { ConfirmModal } from "@/app/_components/confirm-modal";
+import { CopyButton } from "@/app/_components/copy-button";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
 import { ListToolbar } from "@/app/_components/list-toolbar";
 import { PageContainer } from "@/app/_components/page-container";
 import { client } from "@/app/_lib/client";
-import { errorMessage, mapError } from "@/app/_lib/errors";
-import type { Issues } from "@/app/_lib/issues";
+import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
-import { validateResetPassword } from "../_lib/user-forms";
+import { useResource } from "@/app/_lib/use-request";
 import {
   filterUsers,
   parseUserListQuery,
@@ -37,84 +35,6 @@ import {
 } from "../_lib/list-query";
 
 const loadUsers = () => client.user.list();
-
-function ResetPasswordModal({
-  user,
-  onStart,
-  onReset,
-  onClose,
-}: {
-  user: Auth.User;
-  onStart: () => void;
-  onReset: (name: string) => void;
-  onClose: () => void;
-}) {
-  const t = useTranslations("Users");
-  const [password, setPassword] = useState("");
-  const [issues, setIssues] = useState<Issues>({});
-  const [error, setError] = useState<string>();
-  const { pending, runDetailed } = useAction();
-
-  function close() {
-    setPassword("");
-    setIssues({});
-    setError(undefined);
-    onClose();
-  }
-
-  async function confirm() {
-    onStart();
-    setError(undefined);
-    const found = validateResetPassword({ password });
-    if ("issues" in found) {
-      setIssues(found.issues);
-      return false;
-    }
-    setIssues({});
-    const result = await runDetailed(() =>
-      client.user.resetPassword(user.id, found.input),
-    );
-    if ("failure" in result) {
-      const mapped = mapError(result.failure);
-      setIssues(mapped.issues);
-      setError(mapped.message);
-      return false;
-    }
-    setPassword("");
-    onReset(user.name);
-    return undefined;
-  }
-
-  return (
-    <ConfirmModal
-      opened
-      onClose={close}
-      onConfirm={confirm}
-      title={t("reset.title", { name: user.name })}
-      confirmLabel={t("reset.confirm")}
-      pending={pending}
-    >
-      <Stack gap="sm">
-        <Text size="sm">{t("reset.message", { name: user.name })}</Text>
-        <PasswordInput
-          label={t("fields.password")}
-          description={t("passwordHint")}
-          autoComplete="new-password"
-          value={password}
-          onChange={(event) => setPassword(event.currentTarget.value)}
-          error={issues.password}
-          disabled={pending}
-          required
-        />
-        {error && (
-          <Alert color="red" title={t("reset.failed")} role="alert">
-            {error}
-          </Alert>
-        )}
-      </Stack>
-    </ConfirmModal>
-  );
-}
 
 /** P1 users catalog. Create and edit live on their own routes. */
 export function UsersPage() {
@@ -128,8 +48,9 @@ export function UsersPage() {
   );
   const query = useMemo(() => parseUserListQuery(params), [params]);
   const resource = useResource<Auth.User[]>("user.list", loadUsers);
-  const [notice, setNotice] = useState<string>();
-  const [resetTarget, setResetTarget] = useState<Auth.User>();
+  const [issued, setIssued] = useState<{ name: string; link: string }>();
+  const [resetting, setResetting] = useState<string>();
+  const [resetError, setResetError] = useState<string>();
 
   const replaceQuery = useCallback(
     (patch: Partial<UserListQuery>) => {
@@ -145,9 +66,18 @@ export function UsersPage() {
   const visible = useMemo(() => filterUsers(users, query), [users, query]);
   const filtersActive = Boolean(query.q?.trim());
 
-  function handleReset(name: string) {
-    setNotice(t("notices.passwordReset", { name }));
-    invalidate("user.list");
+  async function resetLink(user: Auth.User) {
+    setIssued(undefined);
+    setResetError(undefined);
+    setResetting(user.id);
+    try {
+      const result = await client.user.resetLink(user.id);
+      setIssued({ name: user.name, link: result.link });
+    } catch (cause) {
+      setResetError(errorMessage(cause));
+    } finally {
+      setResetting(undefined);
+    }
   }
 
   const columns: DataTableColumn<Auth.User>[] = [
@@ -155,18 +85,22 @@ export function UsersPage() {
       key: "name",
       header: t("table.name"),
       render: (user) => (
-        <Anchor component={Link} href={`/users/${user.id}`} size="sm" fw={600}>
-          {user.name}
-        </Anchor>
-      ),
-    },
-    {
-      key: "email",
-      header: t("table.email"),
-      render: (user) => (
-        <Text size="sm" c="dimmed">
-          {user.email}
-        </Text>
+        <Group gap="sm" wrap="nowrap">
+          <Avatar name={user.name} color="initials" size={28} aria-hidden />
+          <Stack gap={0}>
+            <Anchor
+              component={Link}
+              href={`/users/${user.id}`}
+              size="sm"
+              fw={600}
+            >
+              {user.name}
+            </Anchor>
+            <Text size="xs" c="dimmed">
+              {user.email}
+            </Text>
+          </Stack>
+        </Group>
       ),
     },
     {
@@ -206,11 +140,9 @@ export function UsersPage() {
             type="button"
             size="xs"
             variant="subtle"
+            loading={resetting === user.id}
             aria-label={t("actions.resetPasswordFor", { name: user.name })}
-            onClick={() => {
-              setNotice(undefined);
-              setResetTarget(user);
-            }}
+            onClick={() => void resetLink(user)}
           >
             {t("actions.resetPassword")}
           </Button>
@@ -255,9 +187,30 @@ export function UsersPage() {
             </Button>
           }
         />
-        {notice && (
+        <Text c="dimmed">{t("intro")}</Text>
+        {issued && (
           <Alert color="green" role="status">
-            {notice}
+            <Stack gap={4}>
+              <Text size="sm">
+                {t("notices.resetLink", { name: issued.name })}
+              </Text>
+              <Text
+                size="sm"
+                component="code"
+                style={{ wordBreak: "break-all", userSelect: "all" }}
+              >
+                {issued.link}
+              </Text>
+              <CopyButton
+                text={issued.link}
+                label={t("actions.copyResetLink")}
+              />
+            </Stack>
+          </Alert>
+        )}
+        {resetError && (
+          <Alert color="red" role="alert">
+            {resetError}
           </Alert>
         )}
         <ListToolbar
@@ -293,15 +246,6 @@ export function UsersPage() {
           }
         />
       </Stack>
-      {resetTarget && (
-        <ResetPasswordModal
-          key={resetTarget.id}
-          user={resetTarget}
-          onStart={() => setNotice(undefined)}
-          onReset={handleReset}
-          onClose={() => setResetTarget(undefined)}
-        />
-      )}
     </PageContainer>
   );
 }

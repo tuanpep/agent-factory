@@ -42,7 +42,7 @@ const ADMIN_ID = "usr_01900000-0000-7000-8000-000000000001";
 const ALICE_ID = "usr_01900000-0000-7000-8000-000000000002";
 const AGENT_ID = "agt_01900000-0000-7000-8000-000000000004";
 const TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000005";
-const MCP_ID = "mcp_01900000-0000-7000-8000-000000000008";
+const GUARDRAIL_ID = "grd_01900000-0000-7000-8000-000000000008";
 const STAMP = "2026-01-01T00:00:00.000Z";
 
 const contributor = {
@@ -73,6 +73,7 @@ function agentFixture(): AgentSpec.Detail {
       description: "Plans trips.",
       category: "travel",
     }),
+    revision: 1,
     errors: [],
   };
 }
@@ -97,11 +98,11 @@ function toolboxFixture(): Toolbox.Summary {
 
 function registryFixture(): Registry.Summary {
   return Registry.Summary.parse({
-    id: MCP_ID,
-    kind: "mcp",
-    name: "github-server",
+    id: GUARDRAIL_ID,
+    kind: "guardrail",
+    name: "pii-filter",
     category: "common",
-    description: "Finds repos.",
+    description: "Redacts emails.",
     updatedAt: STAMP,
   });
 }
@@ -217,15 +218,13 @@ it("does not load data while closed and loads lazily with grouped results on ope
   ).toHaveTextContent("pay");
   expect(
     within(dialog).getByRole("group", { name: "Registry" }),
-  ).toHaveTextContent("github-server");
+  ).toHaveTextContent("pii-filter");
   expect(
     within(dialog).getByRole("group", { name: "Catalog tools" }),
   ).toHaveTextContent("pay_charge");
 
-  fireEvent.click(
-    within(dialog).getByRole("option", { name: /github-server/ }),
-  );
-  expect(mocks.push).toHaveBeenCalledWith(`/registry/${MCP_ID}`);
+  fireEvent.click(within(dialog).getByRole("option", { name: /pii-filter/ }));
+  expect(mocks.push).toHaveBeenCalledWith(`/registry/${GUARDRAIL_ID}`);
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
@@ -325,12 +324,12 @@ it("keeps other results when one source fails and retries failed sources", async
     within(dialog).getByRole("option", { name: /^payments/ }),
   ).toBeInTheDocument();
   expect(
-    within(dialog).queryByRole("option", { name: /github-server/ }),
+    within(dialog).queryByRole("option", { name: /pii-filter/ }),
   ).toBeNull();
 
   fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
   expect(
-    await within(dialog).findByRole("option", { name: /github-server/ }),
+    await within(dialog).findByRole("option", { name: /pii-filter/ }),
   ).toBeInTheDocument();
   await waitFor(() => expect(mocks.registry).toHaveBeenCalledTimes(2));
   expect(within(dialog).queryByRole("alert")).toBeNull();
@@ -366,7 +365,7 @@ it("omits admin-only pages for contributors", async () => {
     .getAllByRole("option")
     .map((option) => option.textContent ?? "")
     .join("\n");
-  for (const adminPage of ["Providers", "Reviews", "Users", "Audit"]) {
+  for (const adminPage of ["Providers", "Reviews", "People", "Runs & audit"]) {
     expect(pageText).not.toContain(adminPage);
   }
   expect(pageText).toContain("Secrets");
@@ -391,7 +390,7 @@ it("shows admin-only pages for admins", async () => {
     .getAllByRole("option")
     .map((option) => option.textContent ?? "")
     .join("\n");
-  for (const adminPage of ["Providers", "Reviews", "Users", "Audit"]) {
+  for (const adminPage of ["Providers", "Reviews", "People", "Runs & audit"]) {
     expect(pageText).toContain(adminPage);
   }
 

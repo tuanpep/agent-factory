@@ -22,16 +22,33 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
   `secureHeaders`, `bodyLimit` (1 MiB, answers 413 with a `bad_request` body; responses and SSE are not limited),
   `logger` (only when `log` is set), then the auth middleware. No CORS: the sites proxy same-origin. `notFound` and
   `onError` use `Http.error`; `Access.ForbiddenError` from `@xone/builder/access` maps to 403.
-- `auth/policy.ts` is the one centralized route policy table (`public`, `authenticated`, `admin`) over `Api.routes`; an
-  unclassified route is denied with 403 and every route needs an explicit policy test. `auth/middleware.ts` resolves
-  `Authorization: Bearer` first, else the `xone_session` cookie, stores the actor for `Middleware.actorOf(c)`, enforces
-  the policy, and checks `Origin` for unsafe cookie-authenticated calls and `POST /api/auth/login` (bearer is exempt).
-  Resource ownership and admin role checks for toolbox writes stay in `@xone/builder`.
+- `auth/policy.ts` is the one centralized route policy table (`public`, `authenticated`, `recent`, `admin`,
+  `admin-recent`) over `Api.routes`; an unclassified route is denied with 403 and every route needs an explicit policy
+  test. `recent` requires the session to have authenticated within 10 minutes (`POST /api/auth/reauth` refreshes it);
+  `admin-recent` also requires the admin role. `auth/middleware.ts` resolves `Authorization: Bearer` first (personal
+  access tokens carry `xone_pat_`, enforce scopes `read`/`write`/`admin` per method and policy, and only admins may
+  grant `admin`), else the session cookie (`__Host-xone_session` when Secure, `xone_session` when not, with the legacy
+  `xone_session` name still read for one release), stores the actor for `Middleware.actorOf(c)`, enforces the policy,
+  checks `Origin` for unsafe cookie-authenticated calls and `POST /api/auth/login` (bearer is exempt), enforces the
+  10-minute `recent` window and the MFA enrollment grace gate (`403 mfa_enrollment_required` past `graceDays` without
+  TOTP or a passkey, except enrollment/logout/me). `auth/password`, MFA, passkey, identity, secret, user and settings
+  routes use `recent` or `admin-recent` (`401 reauth_required`). Resource ownership and admin role checks for toolbox
+  writes stay in `@xone/builder`.
+- Auth persistence lives in `@xone/builder`: `identity-store` (accounts, sessions, personal access tokens, link
+  tokens, SSO identities, MFA state and passkeys), `rate-limit` (persisted email/IP throttling), `audit-store`
+  (append-only auth audit) and `mailer` (console/SMTP adapter behind `Mailer.Port`).
+- `auth/oidc.ts` is the only `oauth4webapi` importer and `auth/webauthn.ts` the only `@simplewebauthn/server` importer;
+  `auth/totp.ts` uses `node:crypto`. SSO provider client secrets resolve from an admin-owned encrypted secret through the
+  keyring; external identities are unique on provider + subject with `email_verified` and allowed-domain checks.
 - `main.ts` creates the first admin from `XONE_BOOTSTRAP_ADMIN_EMAIL`/`XONE_BOOTSTRAP_ADMIN_PASSWORD` (optional
-  `XONE_BOOTSTRAP_ADMIN_NAME`) only when no accounts exist, failing startup when missing or invalid. Per-user secrets
-  and Studio model provider API keys need `XONE_SECRET_KEYS` (`id:base64key,...`) and `XONE_SECRET_KEY_ACTIVE`; setting
-  either validates both strictly, while neither leaves keyring-less writes refused. `XONE_COOKIE_SECURE=1|true` marks
-  session cookies `Secure`.
+  `XONE_BOOTSTRAP_ADMIN_NAME`) only when no accounts exist, failing startup when missing or invalid. Per-user secrets,
+  Studio model provider API keys, TOTP secrets and SSO provider client secrets need `XONE_SECRET_KEYS`
+  (`id:base64key,...`) and `XONE_SECRET_KEY_ACTIVE`; setting either validates both strictly, while neither leaves
+  keyring-less writes and MFA enrollment refused. Session cookies are `Secure` (and named `__Host-xone_session`) by
+  default unless every `XONE_ALLOWED_HOSTS` entry is localhost, 127.0.0.1 or `[::1]`; `XONE_COOKIE_SECURE=0|false`
+  opts out and `1|true` forces it. `XONE_PUBLIC_URL` sets invite/reset link origins; `XONE_MAILER=console|smtp` with
+  `XONE_MAIL_FROM`, `XONE_SMTP_HOST`, `XONE_SMTP_PORT`, `XONE_SMTP_USER`, `XONE_SMTP_PASSWORD` and `XONE_SMTP_SECURE`
+  configures outbound mail (unset sends none and admin routes still return copyable links).
 - Validate a JSON body once with `Http.body`, which also refuses bodies not sent as `application/json` (another
   site could post `text/plain` without a preflight). Return errors with `Http.error(code, message)`. Do not build error
   bodies by hand.
@@ -46,34 +63,42 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 
 ## Modules
 
-| Module                   | Owns                                                                                                                |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| `main.ts`                | Startup: config, migrations, stores, bootstrap admin/keyring env, recover orphaned runs, listen.                    |
-| `bootstrap.ts`           | First-admin bootstrap, strict secret keyring parsing and `XONE_COOKIE_SECURE` parsing.                              |
-| `server.ts`              | `Server.compose` (builder + identity), `Server.create` (Hono app, middleware, 404, 500) and `listen`.               |
-| `http.ts`                | `Http.json`, `Http.error`, `Http.empty`, `Http.body` (optional response headers).                                   |
-| `auth/account.ts`        | Email normalization and the public `Auth.User` shape without password hashes.                                       |
-| `auth/password.ts`       | argon2id hashing/verification with a dummy verify for unknown accounts.                                             |
-| `auth/session.ts`        | Opaque session tokens (hashed at rest) and `xone_session` cookie helpers.                                           |
-| `auth/throttle.ts`       | In-memory sign-in throttling by normalized email, pruned and capped.                                                |
-| `auth/policy.ts`         | Central `Api.routes` access-policy matrix (`public`, `authenticated`, `admin`) and route matching.                  |
-| `auth/middleware.ts`     | Bearer/cookie actor resolution, policy enforcement, unsafe-method and login `Origin` checks, actor helper.          |
-| `event-feed.ts`          | `EventFeed.response`: SSE response, heartbeat, disconnect signal.                                                   |
-| `handlers/agent.ts`      | Agent create, read, update, delete and specs.                                                                      |
-| `handlers/provider.ts`   | Model provider create, read, update and delete; API keys stay write-only.                                          |
-| `handlers/auth.ts`       | Login/token/logout/me/password, cookie and bearer sessions, login throttling.                                       |
-| `handlers/user.ts`       | Admin user list/create/update/password reset, session revocation and self/last-admin protection.                    |
-| `handlers/secret.ts`     | Per-user write-only secrets: metadata list, put, remove (values never returned or logged).                          |
-| `handlers/audit.ts`      | Admin toolbox-call audit export with attachment headers and `Cache-Control: no-store`.                              |
-| `handlers/health.ts`     | `GET /api/health`.                                                                                                  |
-| `handlers/registry.ts`   | Registry items (policies, skills, MCP servers, prompts), usage, test, categories, skill files, the ceiling setting. |
-| `lease.ts`               | `Lease.keep`: renews this process's lease on its own timer, six times per lease.                                    |
-| `handlers/run.ts`        | List, create, get, events, cancel, and run-scoped artifact listings and downloads.                                  |
-| `handlers/session.ts`    | List (with search, filters and paging), create, get with its runs, update and delete.                               |
-| `handlers/search.ts`     | Search conversations, agents and artifact files.                                                                    |
-| `handlers/settings.ts`   | Platform settings (`GET/PUT /api/settings`, `Settings.Info`) and Chat preferences (pinned agents).                  |
-| `handlers/toolbox.ts`    | Toolbox drafts, validation, tests, reviews/submission, publication, versions, rollback, audit names and catalog.    |
-| `handlers/permission.ts` | List pending, reply, saved approvals and forgetting one.                                                            |
+| Module                   | Owns                                                                                                                                                                                                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.ts`                | Startup: config, migrations, stores (including audit and rate-limit), mailer, public URL, bootstrap admin/keyring env, recover orphaned runs, listen.                                                                                                                     |
+| `bootstrap.ts`           | First-admin bootstrap, strict secret keyring parsing and `XONE_COOKIE_SECURE` parsing (Secure by default unless all allowed hosts are loopback).                                                                                                                          |
+| `server.ts`              | `Server.compose` (builder, identity, audit, rate limit, mailer, secret resolution), `Server.create` (Hono app, middleware, 404, 500) and `listen`; binds live settings for session lifetimes and MFA enforcement.                                                         |
+| `http.ts`                | `Http.json`, `Http.error`, `Http.empty`, `Http.body` (optional response headers).                                                                                                                                                                                         |
+| `auth/account.ts`        | Email normalization and the public `Auth.User` shape without password hashes.                                                                                                                                                                                             |
+| `auth/password.ts`       | argon2id hashing/verification with a dummy verify for unknown accounts.                                                                                                                                                                                                   |
+| `auth/session.ts`        | Opaque session tokens and SHA-256 digests, idle and absolute expiry, session metadata, and `__Host-xone_session` (Secure) / legacy `xone_session` cookie helpers.                                                                                                         |
+| `auth/throttle.ts`       | Email and IP throttling over the persisted rate-limit store for login, forgot-password, invite-accept and reset-accept attempts.                                                                                                                                          |
+| `auth/policy.ts`         | Central `Api.routes` access-policy matrix (`public`, `authenticated`, `recent`, `admin`, `admin-recent`) and route matching.                                                                                                                                              |
+| `auth/middleware.ts`     | Bearer personal-access-token/cookie actor resolution, token scope enforcement, policy and recent-auth enforcement, MFA enrollment grace gate, unsafe-method and login `Origin` checks, actor helper.                                                                      |
+| `auth/oidc.ts`           | OIDC discovery, authorization code + PKCE (S256) start and callback validation (state, nonce, issuer, audience) via `oauth4webapi`.                                                                                                                                       |
+| `auth/totp.ts`           | RFC 6238 TOTP generation/verification with replay protection and single-use hashed recovery codes (`node:crypto`).                                                                                                                                                        |
+| `auth/webauthn.ts`       | Passkey registration/authentication via `@simplewebauthn/server`; relying party and origins derived from `XONE_ALLOWED_HOSTS`, single-use 5-minute challenges.                                                                                                            |
+| `event-feed.ts`          | `EventFeed.response`: SSE response, heartbeat, disconnect signal.                                                                                                                                                                                                         |
+| `handlers/agent.ts`      | Agent create, read, update, delete and specs.                                                                                                                                                                                                                             |
+| `handlers/provider.ts`   | Model provider create, read, update and delete; API keys stay write-only.                                                                                                                                                                                                 |
+| `handlers/auth.ts`       | Login (cookie or MFA challenge), logout, me, password, reauth, session list/revoke, forgot-password, invite/reset accept, TOTP MFA enroll/confirm/disable/verify, passkey register/sign-in/MFA, SSO providers/start/callback and linked identities; throttling and audit. |
+| `handlers/token.ts`      | Personal access tokens: metadata list, create (raw `xone_pat_…` returned once), revoke; scope and expiry rules, audit.                                                                                                                                                    |
+| `handlers/user.ts`       | Admin user list, invite and reset-link issuance, update/disable, self/last-admin protection, link mail and audit.                                                                                                                                                         |
+| `handlers/secret.ts`     | Per-user write-only secrets: metadata list, put, remove (values never returned or logged).                                                                                                                                                                                |
+| `handlers/audit.ts`      | Admin toolbox-call and auth audit exports as JSON attachments with `Cache-Control: no-store`. Also one run's audit and export, for its user or an admin. |
+| `handlers/health.ts`     | `GET /api/health`.                                                                                                                                                                                                                                                        |
+| `handlers/registry.ts`   | Registry items (policies, guardrails, skills, MCP servers, prompts), usage, test, categories, skill files, the ceiling setting.                                                                                                                                             |
+| `lease.ts`               | `Lease.keep`: renews this process's lease on its own timer, six times per lease.                                                                                                                                                                                          |
+| `handlers/run.ts`        | List, create, get, events, cancel, and run-scoped artifact listings and downloads.                                                                                                                                                                                        |
+| `handlers/session.ts`    | List (with search, filters and paging), create, get with its runs, update and delete.                                                                                                                                                                                     |
+| `handlers/search.ts`     | Search conversations, agents and artifact files.                                                                                                                                                                                                                          |
+| `handlers/settings.ts`   | Platform settings (`GET/PUT /api/settings`, `Settings.Info`) and Chat preferences (pinned agents).                                                                                                                                                                        |
+| `handlers/toolbox.ts`    | Toolbox drafts, validation, tests, reviews/submission, publication, versions, rollback, audit names and catalog.                                                                                                                                                          |
+| `handlers/write.ts`      | A run's write records and the one-time review of an unknown one (`Engine.reviewWrite`).                                                                                                                                                                                  |
+| `handlers/channel.ts`    | Messaging channel bindings and sender mappings (admin) and the signed event route. `main.ts` calls `channels.tick()` every second. |
+| `handlers/wait.ts`       | Pending requests the caller may answer, one with its saved decision, and the accepted reply (`Engine.answer`).                                                                                                                                                            |
+| `handlers/integration.ts` | Integration bindings (admin) and a bound agent key's status by request ID.                                                                                                                                                                                                |
+| `handlers/permission.ts` | List pending, reply, saved approvals and forgetting one.                                                                                                                                                                                                                  |
 
 ## Run
 
@@ -83,6 +108,10 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 
 `test/server.test.ts` starts a real server on port 0 with a scripted model, and the memory store, and
 drives it with the real `Client` from `@xone/contracts/client`. `test/lib/client.ts` seeds memory identity accounts,
-obtains bearer tokens through `POST /api/auth/token`, returns authenticated clients and provides a cookie jar + raw
-fetch helper for cookie/Origin tests. `test/auth.test.ts` covers the route policy matrix, sessions, CSRF, users,
-contributor/admin toolbox review flow, per-user secrets and audit export. No mocks.
+signs in with a cookie session, creates a personal access token through `POST /api/tokens`, returns authenticated
+clients and provides a cookie jar + raw fetch helper for cookie/Origin tests. `test/auth.test.ts` covers the route
+policy matrix, sessions, CSRF, users, contributor/admin toolbox review flow, per-user secrets and audit export;
+`test/auth-links.test.ts`, `test/rate-limit.test.ts`, `test/audit-auth.test.ts`, `test/mailer.test.ts` and
+`test/bootstrap.test.ts` cover invites/reset links, throttling, auth audit, mail and bootstrap. `test/mfa.test.ts`,
+`test/mfa-enforcement.test.ts`, `test/passkey.test.ts`, `test/sso.test.ts` and `test/identity-store.test.ts` cover
+MFA, step-up, passkeys, OIDC SSO (with a local identity provider helper) and linked identities. No mocks.

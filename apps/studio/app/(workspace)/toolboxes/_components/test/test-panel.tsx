@@ -29,6 +29,7 @@ import { client } from "@/app/_lib/client";
 import { mapError } from "@/app/_lib/errors";
 import { issueRows, type Issues } from "@/app/_lib/issues";
 import { useAction } from "@/app/_lib/use-request";
+import { SavedTestsSection } from "./saved-cases";
 import {
   apiOperationEntries,
   argumentsFromForm,
@@ -503,12 +504,16 @@ export function TestPanel({
   lastTest,
   canManage,
   dirty,
+  issues,
+  onTestsChange,
 }: {
   toolboxID?: string;
   draft: ToolboxDraft;
   lastTest: Toolbox.TestRecord | null;
   canManage: boolean;
   dirty: boolean;
+  issues?: Issues;
+  onTestsChange?: (tests: Toolbox.TestCase[]) => void;
 }) {
   const t = useTranslations("Toolboxes");
   const locale = useLocale();
@@ -517,6 +522,16 @@ export function TestPanel({
   const entries = useMemo(
     () => apiOperationEntries(draft.sources),
     [draft.sources],
+  );
+  const operations = useMemo(
+    () => [
+      ...new Set(
+        entries
+          .map((entry) => entry.operation.name)
+          .filter((name) => name.trim() !== ""),
+      ),
+    ],
+    [entries],
   );
   const selectedEntry =
     entries.find((entry) => entry.operation.name === selectedName) ??
@@ -594,6 +609,26 @@ export function TestPanel({
             disabledReason={disabledReason}
           />
         </Stack>
+      )}
+
+      {onTestsChange && (
+        <SavedTestsSection
+          toolboxID={toolboxID}
+          tests={draft.tests ?? []}
+          operations={operations}
+          readOnly={!canManage}
+          issues={issues}
+          runDisabledReason={
+            !toolboxID
+              ? t("test.saveFirst")
+              : !canManage
+                ? t("editor.ownerHint")
+                : dirty
+                  ? t("test.saveFirst")
+                  : undefined
+          }
+          onChange={onTestsChange}
+        />
       )}
 
       <Stack gap="sm">

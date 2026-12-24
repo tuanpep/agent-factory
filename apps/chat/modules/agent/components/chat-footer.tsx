@@ -50,6 +50,10 @@ export function ChatFooter({
   const t = useTranslations("Agent");
   const {
     draft,
+    attachments,
+    setAttachments,
+    inputs,
+    setInputs,
     currentIssue,
     checkError,
     checking,
@@ -116,7 +120,12 @@ export function ChatFooter({
             : undefined
         }
         draft={draft}
+        attachments={attachments}
+        runInput={agent?.input}
+        inputValues={inputs}
         onDraftChange={setDraft}
+        onAttachmentsChange={setAttachments}
+        onInputValuesChange={setInputs}
         onSubmit={send}
         stop={stop}
         isSending={sendingKey === draftKey}

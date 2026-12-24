@@ -38,23 +38,54 @@ const baseUrl = z
     }
   }, "Use an http or https URL with a host and no credentials, query or fragment")
 
+/** The wire protocol a model provider speaks. Providers stored before this field are OpenAI-compatible. */
+export const Kind = z.enum(["openai-compatible", "anthropic"])
+export type Kind = z.infer<typeof Kind>
+
+/** Optional US-dollar prices per million tokens for one model, and its context window. */
+export const Price = z.object({
+  inputPerMTok: z.number().nonnegative(),
+  outputPerMTok: z.number().nonnegative(),
+  /** Cached prompt tokens; when unset they are charged at `inputPerMTok`. */
+  cachedPerMTok: z.number().nonnegative().optional(),
+  /** Prompt tokens written to the provider's cache; when unset they are charged at `inputPerMTok`. */
+  cacheWritePerMTok: z.number().nonnegative().optional(),
+  /** Prompt tokens the model can take. Agent fallback checks warn when a fallback's is much smaller. */
+  contextTokens: z.number().int().positive().optional(),
+})
+export type Price = z.infer<typeof Price>
+
+/** Model prices keyed by model name; models without an entry are largely unpriced (cost 0). */
+const pricing = z.record(z.string().trim().min(1), Price)
+
 /** A Studio-managed model provider; one endpoint and key shared by its models. The API key is write-only. */
 export const Info = z.object({
   id: Id.Provider,
   name,
+  /** The wire protocol this provider speaks; stored providers without one are OpenAI-compatible. */
+  kind: Kind.default("openai-compatible"),
   /** Models this provider's key can call; the first is the default. */
   models,
   baseUrl: baseUrl.optional(),
+  /** Optional per-model token prices used for cost tracking and budgets. */
+  pricing: pricing.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
 export type Info = z.infer<typeof Info>
 
+/** A stored provider with its optimistic revision for compare-and-set updates. */
+export const Detail = Info.extend({ revision: z.number().int().positive() })
+export type Detail = z.infer<typeof Detail>
+
 /** Create or replace a provider's display settings and model list. */
 export const Input = z.object({
   name,
+  /** Omitted keeps the stored provider's kind; a new provider is OpenAI-compatible. */
+  kind: Kind.optional(),
   models,
   baseUrl: baseUrl.optional(),
+  pricing: pricing.optional(),
 })
 export type Input = z.infer<typeof Input>
 
@@ -62,7 +93,10 @@ export type Input = z.infer<typeof Input>
 export const CreateInput = Input.extend({ apiKey: Secret.PutInput.shape.value })
 export type CreateInput = z.infer<typeof CreateInput>
 
-export const UpdateInput = Input.extend({ apiKey: Secret.PutInput.shape.value.optional() })
+export const UpdateInput = Input.extend({
+  apiKey: Secret.PutInput.shape.value.optional(),
+  revision: z.number().int().positive(),
+})
 export type UpdateInput = z.infer<typeof UpdateInput>
 
 /** One problem in a provider, at a path such as `["apiKey"]`. */

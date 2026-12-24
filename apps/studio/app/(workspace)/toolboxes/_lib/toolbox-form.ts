@@ -1,3 +1,4 @@
+import { Registry } from "@xone/contracts/registry";
 import { Toolbox } from "@xone/contracts/toolbox";
 
 import { conflictOf } from "@/app/_lib/errors";
@@ -11,35 +12,74 @@ export type CredentialDraft = {
   scheme: "http" | "https";
 };
 
+export type BindRowDraft = {
+  argument: string;
+  location: Toolbox.BindLocation;
+  /** Wire name when it differs from the argument, such as a header name. */
+  name: string;
+  /** JSON pointer inside the body. */
+  pointer: string;
+  style: "default" | Toolbox.BindStyle;
+  explode: "default" | "true" | "false";
+};
+
 export type OperationDraft = {
   name: string;
+  title: string;
   description: string;
   method: Toolbox.HttpMethod;
   path: string;
   /** Strict JSON Schema object text. */
   parameters: string;
+  /** Explicit argument bindings. Empty keeps the implicit path, query and body rule. */
+  bind: BindRowDraft[];
   /** JSON object of fixed query strings. */
   fixedQuery: string;
   /** Comma or newline separated top-level response fields. */
   select: string;
   maxBytes: number | string;
+  /** Strict JSON Schema object text for the output schema. */
+  outputSchema: string;
+  /** Comma or newline separated response selection paths such as items[*].sku. */
+  outputSelect: string;
+  /** JSON array of `{ arguments }` examples. */
+  examples: string;
+  idempotent: boolean | undefined;
+  /** Has no field in the editor, so it is kept as it was stored. */
+  lookup?: Toolbox.Lookup;
+  deprecated: boolean | undefined;
   risk: Toolbox.Risk;
   category: string;
 };
 
-export type ApiSourceDraft = {
-  type: "api";
-  id: string;
-  name: string;
-  baseUrl: string;
-  allowHosts: string[];
-  credentials: CredentialDraft[];
+export type LimitsDraft = {
   timeoutMs: number | string;
   maxRequestBytes: number | string;
   maxResponseBytes: number | string;
   maxRedirects: number | string;
   retries: number | string;
   rateLimitPerMinute: number | string;
+};
+
+export type ApiSourceDraft = LimitsDraft & {
+  type: "api";
+  id: string;
+  name: string;
+  baseUrl: string;
+  allowHosts: string[];
+  credentials: CredentialDraft[];
+  operations: OperationDraft[];
+};
+
+export type OpenApiSourceDraft = LimitsDraft & {
+  type: "openapi";
+  id: string;
+  name: string;
+  baseUrl: string;
+  allowHosts: string[];
+  credentials: CredentialDraft[];
+  document: Toolbox.OpenApiDocument;
+  overlay: Toolbox.OpenApiOverlay;
   operations: OperationDraft[];
 };
 
@@ -51,7 +91,35 @@ export type NativeSourceDraft = {
   allowHosts: string[];
 };
 
-export type SourceDraft = ApiSourceDraft | NativeSourceDraft;
+export type HeaderRow = { key: string; value: string };
+
+export type McpSourceDraft = {
+  type: "mcp";
+  id: string;
+  name: string;
+  url: string;
+  headers: HeaderRow[];
+  /** Undefined offers every tool the server lists. */
+  tools?: string[];
+};
+
+export type SourceDraft =
+  ApiSourceDraft | OpenApiSourceDraft | NativeSourceDraft | McpSourceDraft;
+
+export type AuthSchemeDraft = {
+  id: string;
+  type: Toolbox.AuthType;
+  hosts: string[];
+  scheme: Toolbox.TransportScheme;
+  /** apiKey placement and parameter name; ignored for other auth types. */
+  in: "header" | "query";
+  name: string;
+  /** OAuth fields; ignored for non-OAuth auth types. */
+  flow: Toolbox.OAuthFlow;
+  authorizationUrl: string;
+  tokenUrl: string;
+  scopes: string[];
+};
 
 export type ToolboxDraft = {
   name: string;
@@ -59,7 +127,10 @@ export type ToolboxDraft = {
   category: string;
   prefix: string;
   enabled: boolean;
+  auth: AuthSchemeDraft[];
   sources: SourceDraft[];
+  /** Undefined keeps the field absent so untouched drafts round-trip unchanged. */
+  tests?: Toolbox.TestCase[];
 };
 
 const defaultParameters = JSON.stringify(
@@ -75,13 +146,20 @@ const defaultParameters = JSON.stringify(
 
 export const emptyOperation = (): OperationDraft => ({
   name: "get_item",
+  title: "",
   description: "Look up one item by its ID.",
   method: "GET",
   path: "/items/{id}",
   parameters: defaultParameters,
+  bind: [],
   fixedQuery: "{}",
   select: "",
   maxBytes: "",
+  outputSchema: "",
+  outputSelect: "",
+  examples: "",
+  idempotent: undefined,
+  deprecated: undefined,
   risk: "read",
   category: "",
 });
@@ -106,7 +184,99 @@ export const emptyCredential = (): CredentialDraft => ({
   scheme: "https",
 });
 
+function uniqueAuthID(existing: readonly string[], base: string): string {
+  if (!existing.includes(base)) return base;
+  let index = 2;
+  while (existing.includes(`${base}_${index}`)) index += 1;
+  return `${base}_${index}`;
+}
+
+export const emptyAuthScheme = (
+  existingIDs: readonly string[] = [],
+): AuthSchemeDraft => ({
+  id: uniqueAuthID(existingIDs, "api_key"),
+  type: "apiKey",
+  hosts: [],
+  scheme: "https",
+  in: "header",
+  name: "X-Api-Key",
+  flow: "authorizationCode",
+  authorizationUrl: "",
+  tokenUrl: "",
+  scopes: [],
+});
+
+function toAuthSchemeDraft(scheme: Toolbox.AuthScheme): AuthSchemeDraft {
+  const common = {
+    id: scheme.id,
+    type: scheme.type,
+    hosts: [...scheme.hosts],
+    scheme: scheme.scheme,
+  };
+  if (scheme.type === "apiKey")
+    return {
+      ...common,
+      in: scheme.in,
+      name: scheme.name,
+      flow: "authorizationCode",
+      authorizationUrl: "",
+      tokenUrl: "",
+      scopes: [],
+    };
+  if (scheme.type === "oauth2")
+    return {
+      ...common,
+      in: "header",
+      name: "",
+      flow: scheme.flow,
+      authorizationUrl: scheme.authorizationUrl ?? "",
+      tokenUrl: scheme.tokenUrl,
+      scopes: [...scheme.scopes],
+    };
+  return {
+    ...common,
+    in: "header",
+    name: "",
+    flow: "authorizationCode",
+    authorizationUrl: "",
+    tokenUrl: "",
+    scopes: [],
+  };
+}
+
+function authSchemeInput(scheme: AuthSchemeDraft) {
+  const common = {
+    id: scheme.id,
+    hosts: [...scheme.hosts],
+    scheme: scheme.scheme,
+  };
+  if (scheme.type === "apiKey")
+    return {
+      ...common,
+      type: "apiKey" as const,
+      in: scheme.in,
+      name: scheme.name,
+    };
+  if (scheme.type === "oauth2")
+    return {
+      ...common,
+      type: "oauth2" as const,
+      flow: scheme.flow,
+      ...(scheme.flow === "authorizationCode"
+        ? { authorizationUrl: scheme.authorizationUrl }
+        : {}),
+      tokenUrl: scheme.tokenUrl,
+      scopes: [...scheme.scopes],
+    };
+  return { ...common, type: scheme.type };
+}
+
 export type ApiSourceEntry = { index: number; source: ApiSourceDraft };
+
+export type OperationSourceEntry = {
+  index: number;
+  source: ApiSourceDraft | OpenApiSourceDraft;
+};
 
 export type ApiOperationEntry = ApiSourceEntry & {
   operationIndex: number;
@@ -119,6 +289,17 @@ export function apiSourceEntries(
 ): ApiSourceEntry[] {
   return sources.flatMap((source, index) =>
     source.type === "api" ? [{ index, source }] : [],
+  );
+}
+
+/** Indexed HTTP sources (hand-written API and compiled OpenAPI) in draft order. */
+export function operationSourceEntries(
+  sources: readonly SourceDraft[],
+): OperationSourceEntry[] {
+  return sources.flatMap((source, index) =>
+    source.type === "api" || source.type === "openapi"
+      ? [{ index, source }]
+      : [],
   );
 }
 
@@ -171,25 +352,113 @@ export function newNativeSource(existingIDs: string[] = []): NativeSourceDraft {
   };
 }
 
+export function newMcpSource(existingIDs: string[] = []): McpSourceDraft {
+  return {
+    type: "mcp",
+    id: uniqueSourceID(existingIDs, "mcp"),
+    name: "MCP",
+    url: "https://",
+    headers: [],
+  };
+}
+
 export const emptyDraft = (): ToolboxDraft => ({
   name: "",
   description: "",
   category: "common",
   prefix: "",
   enabled: true,
+  auth: [],
   sources: [newApiSource()],
 });
+
+/** Draft binding rows for one operation's explicit `bind` map. */
+export function bindRows(
+  bind: Record<string, Toolbox.Bind> | undefined,
+): BindRowDraft[] {
+  return Object.entries(bind ?? {}).map(([argument, value]) => {
+    if (typeof value === "string") {
+      return {
+        argument,
+        location: value,
+        name: "",
+        pointer: "",
+        style: "default",
+        explode: "default",
+      };
+    }
+    return {
+      argument,
+      location: value.in,
+      name: value.name ?? "",
+      pointer: value.pointer ?? "",
+      style: value.style ?? "default",
+      explode:
+        value.explode === undefined
+          ? "default"
+          : String(value.explode) === "true"
+            ? "true"
+            : "false",
+    };
+  });
+}
+
+/** The `bind` map for draft rows; blank arguments are ignored. */
+export function bindRecord(
+  rows: readonly BindRowDraft[] | undefined,
+): Record<string, Toolbox.Bind> {
+  const record: Record<string, Toolbox.Bind> = {};
+  for (const row of rows ?? []) {
+    const argument = row.argument.trim();
+    if (!argument) continue;
+    const name = row.name.trim();
+    const pointer = row.pointer.trim();
+    const hasTarget =
+      Boolean(name) ||
+      Boolean(pointer) ||
+      row.style !== "default" ||
+      row.explode !== "default";
+    if (!hasTarget) {
+      record[argument] = row.location;
+      continue;
+    }
+    record[argument] = {
+      in: row.location,
+      ...(name ? { name } : {}),
+      ...(pointer ? { pointer } : {}),
+      ...(row.style === "default" ? {} : { style: row.style }),
+      ...(row.explode === "default" ? {} : { explode: row.explode === "true" }),
+    };
+  }
+  return record;
+}
 
 function toOperationDraft(operation: Toolbox.HttpOperation): OperationDraft {
   return {
     name: operation.name,
+    title: operation.title ?? "",
     description: operation.description,
     method: operation.method,
     path: operation.path,
     parameters: JSON.stringify(operation.parameters, null, 2),
+    bind: bindRows(operation.bind),
     fixedQuery: JSON.stringify(operation.fixed.query, null, 2),
     select: operation.response.select?.join(", ") ?? "",
     maxBytes: operation.response.maxBytes ?? "",
+    outputSchema:
+      operation.output?.schema === undefined
+        ? ""
+        : JSON.stringify(operation.output.schema, null, 2),
+    outputSelect: operation.output?.select?.join(", ") ?? "",
+    examples:
+      operation.examples === undefined
+        ? ""
+        : JSON.stringify(operation.examples, null, 2),
+    idempotent: operation.idempotent,
+    ...(operation.lookup === undefined
+      ? {}
+      : { lookup: structuredClone(operation.lookup) }),
+    deprecated: operation.deprecated,
     risk: operation.risk,
     category: operation.category ?? "",
   };
@@ -202,6 +471,10 @@ export function toDraft(spec: Toolbox.Spec): ToolboxDraft {
     category: spec.category,
     prefix: spec.prefix,
     enabled: spec.enabled,
+    auth: (spec.auth ?? []).map(toAuthSchemeDraft),
+    ...(spec.tests === undefined
+      ? {}
+      : { tests: spec.tests.map((test) => structuredClone(test)) }),
     sources: spec.sources.map((source): SourceDraft => {
       if (source.type === "native") {
         return {
@@ -212,8 +485,19 @@ export function toDraft(spec: Toolbox.Spec): ToolboxDraft {
           allowHosts: [...source.allowHosts],
         };
       }
-      return {
-        type: "api",
+      if (source.type === "mcp") {
+        return {
+          type: "mcp",
+          id: source.id,
+          name: source.name,
+          url: source.transport.url,
+          headers: Object.entries(source.transport.headers).map(
+            ([key, value]) => ({ key, value }),
+          ),
+          ...(source.tools === undefined ? {} : { tools: [...source.tools] }),
+        };
+      }
+      const common = {
         id: source.id,
         name: source.name,
         baseUrl: source.baseUrl,
@@ -229,6 +513,21 @@ export function toDraft(spec: Toolbox.Spec): ToolboxDraft {
         rateLimitPerMinute: source.limits.rateLimitPerMinute,
         operations: source.operations.map(toOperationDraft),
       };
+      if (source.type === "openapi") {
+        return {
+          ...common,
+          type: "openapi",
+          document: { ...source.document },
+          overlay: {
+            ...source.overlay,
+            actions: source.overlay.actions.map((action) => ({
+              ...action,
+              update: { ...action.update },
+            })),
+          },
+        };
+      }
+      return { ...common, type: "api" };
     }),
   };
 }
@@ -240,22 +539,47 @@ export function importedOperation(
   return toOperationDraft(operation);
 }
 
+/** Applies server-compiled OpenAPI operations and overlay back into the draft after a save. */
+export function mergeSavedOpenApi(
+  draft: ToolboxDraft,
+  savedSpec: Toolbox.Spec,
+): ToolboxDraft {
+  const saved = toDraft(savedSpec);
+  return {
+    ...draft,
+    sources: draft.sources.map((source, index) => {
+      const savedSource = saved.sources[index];
+      if (source.type !== "openapi" || savedSource?.type !== "openapi") {
+        return source;
+      }
+      return {
+        ...source,
+        document: savedSource.document,
+        overlay: savedSource.overlay,
+        operations: savedSource.operations,
+      };
+    }),
+  };
+}
+
 /** The API body, or what is wrong with the form. */
 export function toInput(
   draft: ToolboxDraft,
 ): { input: Toolbox.Input } | { issues: Issues } {
   const local: Issues = {};
-  const sources = draft.sources.map((source, index) =>
-    source.type === "native"
-      ? nativeSourceInput(source)
-      : apiSourceInput(source, index, local),
-  );
+  const sources = draft.sources.map((source, index) => {
+    if (source.type === "native") return nativeSourceInput(source);
+    if (source.type === "mcp") return mcpSourceInput(source, index, local);
+    return apiSourceInput(source, index, local);
+  });
   const parsed = Toolbox.Input.safeParse({
     name: draft.name,
     description: draft.description,
     category: draft.category || "common",
     prefix: draft.prefix,
     enabled: draft.enabled,
+    ...(draft.auth.length ? { auth: draft.auth.map(authSchemeInput) } : {}),
+    ...(draft.tests === undefined ? {} : { tests: draft.tests }),
     sources,
   });
   if (parsed.success && !Object.keys(local).length)
@@ -278,40 +602,157 @@ function nativeSourceInput(source: NativeSourceDraft) {
   };
 }
 
-function apiSourceInput(source: ApiSourceDraft, index: number, local: Issues) {
-  const operations = source.operations.map((operation, operationIndex) => {
-    const at = `sources.${index}.operations.${operationIndex}`;
-    const parameters = parseObject(
-      operation.parameters,
-      `${at}.parameters`,
-      local,
-    );
-    const fixedQuery = parseObject(
-      operation.fixedQuery,
-      `${at}.fixed.query`,
-      local,
-    );
-    const select = splitList(operation.select);
-    const maxBytes = numberOrUndefined(operation.maxBytes);
-    return {
-      name: operation.name,
-      description: operation.description,
-      method: operation.method,
-      path: operation.path,
-      ...(parameters === undefined ? {} : { parameters }),
-      fixed: { query: toStringRecord(fixedQuery) },
-      response: {
-        ...(select.length ? { select } : {}),
-        ...(maxBytes === undefined ? {} : { maxBytes }),
-      },
-      risk: operation.risk,
-      ...(operation.category.trim()
-        ? { category: operation.category.trim() }
-        : {}),
-    };
-  });
+/** Header rows as a map; a row with a value but no name is an issue, blank rows are ignored. */
+export function headersFromRows(
+  rows: readonly HeaderRow[],
+): { headers: Record<string, string> } | { error: "emptyKey" | "duplicate" } {
+  const entries: [string, string][] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const key = row.key.trim();
+    if (!key) {
+      if (row.value.trim() !== "") return { error: "emptyKey" };
+      continue;
+    }
+    const lower = key.toLowerCase();
+    if (seen.has(lower)) return { error: "duplicate" };
+    seen.add(lower);
+    entries.push([key, row.value]);
+  }
+  return { headers: Object.fromEntries(entries) };
+}
+
+export function headerEnvReferences(headers: Record<string, string>): string[] {
+  const names = new Set<string>();
+  for (const value of Object.values(headers)) {
+    for (const match of value.matchAll(new RegExp(Registry.ENV_REFERENCE))) {
+      if (match[1]) names.add(match[1]);
+    }
+  }
+  return [...names];
+}
+
+export function disallowedEnvReferences(
+  headers: Record<string, string>,
+  allowEnv: readonly string[],
+): string[] {
+  const allowed = new Set(allowEnv);
+  return headerEnvReferences(headers).filter((name) => !allowed.has(name));
+}
+
+function mcpSourceInput(source: McpSourceDraft, index: number, local: Issues) {
+  const headers = headersFromRows(source.headers);
+  if ("error" in headers) {
+    local[`sources.${index}.transport.headers`] =
+      headers.error === "emptyKey"
+        ? "Every header needs a name."
+        : "Two headers have the same name.";
+  }
   return {
-    type: "api" as const,
+    type: "mcp" as const,
+    id: source.id,
+    name: source.name,
+    transport: {
+      type: "http" as const,
+      url: source.url,
+      headers: "headers" in headers ? headers.headers : {},
+    },
+    ...(source.tools === undefined ? {} : { tools: [...source.tools] }),
+  };
+}
+
+function outputSpecInput(operation: OperationDraft, at: string, local: Issues) {
+  const select = splitList(operation.outputSelect ?? "");
+  let schema: Record<string, unknown> | undefined;
+  const schemaText = operation.outputSchema ?? "";
+  if (schemaText.trim()) {
+    const parsed = parseJsonText(schemaText);
+    if (!parsed.ok) local[`${at}.output.schema`] = "Enter a JSON object.";
+    else if (!isPlainObject(parsed.value))
+      local[`${at}.output.schema`] = "Enter a JSON object.";
+    else schema = parsed.value;
+  }
+  if (schema === undefined && select.length === 0) return undefined;
+  return {
+    ...(schema === undefined ? {} : { schema }),
+    ...(select.length ? { select } : {}),
+  };
+}
+
+function examplesInput(
+  operation: OperationDraft,
+  at: string,
+  local: Issues,
+): unknown {
+  const text = operation.examples ?? "";
+  if (!text.trim()) return undefined;
+  const parsed = parseJsonText(text);
+  if (!parsed.ok) {
+    local[`${at}.examples`] = "Enter valid JSON.";
+    return undefined;
+  }
+  return parsed.value;
+}
+
+function operationInput(operation: OperationDraft, at: string, local: Issues) {
+  const parameters = parseObject(
+    operation.parameters,
+    `${at}.parameters`,
+    local,
+  );
+  const fixedQuery = parseObject(
+    operation.fixedQuery,
+    `${at}.fixed.query`,
+    local,
+  );
+  const select = splitList(operation.select ?? "");
+  const maxBytes = numberOrUndefined(operation.maxBytes);
+  const bind = bindRecord(operation.bind);
+  const output = outputSpecInput(operation, at, local);
+  const examples = examplesInput(operation, at, local);
+  const title = (operation.title ?? "").trim();
+  return {
+    name: operation.name,
+    ...(title ? { title } : {}),
+    description: operation.description,
+    method: operation.method,
+    path: operation.path,
+    ...(parameters === undefined ? {} : { parameters }),
+    ...(Object.keys(bind).length ? { bind } : {}),
+    fixed: { query: toStringRecord(fixedQuery) },
+    response: {
+      ...(select.length ? { select } : {}),
+      ...(maxBytes === undefined ? {} : { maxBytes }),
+    },
+    ...(output === undefined ? {} : { output }),
+    risk: operation.risk,
+    ...(operation.category.trim()
+      ? { category: operation.category.trim() }
+      : {}),
+    ...(operation.idempotent === undefined
+      ? {}
+      : { idempotent: operation.idempotent }),
+    ...(operation.lookup === undefined ? {} : { lookup: operation.lookup }),
+    ...(operation.deprecated === undefined
+      ? {}
+      : { deprecated: operation.deprecated }),
+    ...(examples === undefined ? {} : { examples }),
+  };
+}
+
+function apiSourceInput(
+  source: ApiSourceDraft | OpenApiSourceDraft,
+  index: number,
+  local: Issues,
+) {
+  const operations = source.operations.map((operation, operationIndex) =>
+    operationInput(
+      operation,
+      `sources.${index}.operations.${operationIndex}`,
+      local,
+    ),
+  );
+  const common = {
     id: source.id,
     name: source.name,
     baseUrl: source.baseUrl,
@@ -333,6 +774,15 @@ function apiSourceInput(source: ApiSourceDraft, index: number, local: Issues) {
     }),
     operations,
   };
+  if (source.type === "openapi") {
+    return {
+      type: "openapi" as const,
+      ...common,
+      document: source.document,
+      overlay: source.overlay,
+    };
+  }
+  return { type: "api" as const, ...common };
 }
 
 export type ExpectedVersions = {

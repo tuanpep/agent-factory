@@ -1,15 +1,18 @@
 export * as Store from "./store"
 
 import type { Event } from "@xone/contracts/event"
+import type { Knowledge } from "@xone/contracts/knowledge"
 import type { Permission } from "@xone/contracts/permission"
 import type { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
 import type { Session } from "@xone/contracts/session"
 import { TokenUsage } from "@xone/contracts/token-usage"
 import type { Toolbox } from "@xone/contracts/toolbox"
+import type { Wait } from "@xone/contracts/wait"
 
 import type { Loop } from "./loop"
 import type { Model } from "./model"
+import { Wait as Waits } from "./wait"
 
 /** A session still has running runs; cancel or wait for them before deleting it. */
 export class SessionActiveError extends Error {
@@ -19,9 +22,30 @@ export class SessionActiveError extends Error {
   }
 }
 
+/** A stored session also keeps the resolved policy pins its first run started with. */
+export interface SessionRecord extends Session.Info {
+  policyPins?: Run.PartPin[]
+}
+
+export type SessionPage = Omit<Session.Page, "items"> & { items: SessionRecord[] }
+
+/** The request identity an integration caller started a run with, and the digest of what it sent. */
+export interface RequestInput {
+  caller: string
+  id: string
+  digest: string
+}
+
+/** This caller already used this request identity: nothing was created. */
+export class DuplicateRequestError extends Error {
+  override name = "DuplicateRequestError"
+}
+
 export interface CreateInput {
   id: string
   task: string
+  /** Validated declared run input values, kept for callers and display. */
+  inputs?: Record<string, unknown>
   agentID: string
   /** The agent's name now, kept for display after a rename. */
   agent: string
@@ -34,13 +58,31 @@ export interface CreateInput {
   owner: string
   /** The signed-in user who started it, when there is one. */
   userID?: string
+  /** The trigger that started it, when a trigger did; used for per-trigger concurrency limits. */
+  triggerID?: string
+  /** Server-set origin of the run, inherited by subagent runs. */
+  origin?: Run.Origin
+  /** Bound to the run in the same write. Only for runs without a session. */
+  request?: RequestInput
   /** Tool definitions the compiled agent resolved, kept for recovery. */
   pins?: Toolbox.ToolPin[]
+  /** The agent, prompt, skill and policy versions the compiled agent resolved, kept for recovery. */
+  parts?: Run.PartPin[]
+  /** The configuration the run was accepted with, stored with it in the same write. */
+  snapshot?: Run.Snapshot
 }
 
 export interface Outcome {
   status: Run.Status
+  /** Why it ended, recorded on the run and on `run.finished`. */
+  stopReason?: Run.StopReason
   answer: string
+  /** Validated structured result when the agent declared an output schema. */
+  output?: unknown
+  /** Source passages returned by successful knowledge tool calls, oldest first, without duplicates. */
+  citations?: Knowledge.Citation[]
+  /** Run-level warnings, such as declared output files still missing at the end. */
+  warnings?: string[]
   presentation?: Presentation.Info
   steps: number
   toolCalls: number
@@ -50,6 +92,16 @@ export interface Outcome {
   messages: Model.Message[]
 }
 
+/** Which runs to sum cost over for quota checks. */
+export interface CostQuery {
+  /** ISO time; runs finished (or created) before it are excluded. */
+  since: string
+  userID?: string
+  agentID?: string
+  /** The run currently open, whose usage the caller adds itself. */
+  excludeRunID?: string
+}
+
 export interface ListSessionsQuery {
   /** Matches title or agent name, ignoring case. */
   q?: string
@@ -57,8 +109,72 @@ export interface ListSessionsQuery {
   archived?: boolean
   /** ISO time; sessions updated before it are left out. */
   since?: string
+  /** Only sessions created by this user. Absent lists every session, legacy unowned ones included. */
+  userID?: string
   limit?: number
   offset?: number
+}
+
+export type WriteInput = Pick<Run.Write, "id" | "runID" | "step" | "callID" | "tool" | "arguments" | "repeatable"> & {
+  /** Where identical writes hold each other back: the session, or else the run at the top of the delegation tree. */
+  scope: string
+}
+
+/** `refused` names the write that stands in the way: the same call already sent, or an identical unresolved one. */
+export type WriteClaim = { write: Run.Write } & (
+  | { kind: "refused" }
+  /** `related`: another write of this tool in scope is unresolved and not safe to repeat. */
+  | { kind: "ready"; related: boolean }
+)
+
+/** Sent, or confirmed to exist since, so an identical call would write twice. */
+export function held(write: Run.Write): boolean {
+  return (write.state === "dispatched" || write.state === "unknown") && write.reconciliation?.outcome !== "not_applied"
+}
+
+/** The states a write of this call may still be sent from. */
+export const UNSENT: readonly Run.WriteState[] = ["requested", "authorized", "not_sent"]
+
+/** A decision to move a pending wait to. */
+export interface WaitDecision {
+  status: Exclude<Wait.Status, "pending">
+  action?: string
+  data?: unknown
+  by?: string
+}
+
+/**
+ * What a decision does to a wait, the same in every store. A wait moves once. A run that is no longer running cancels
+ * it, and an answer past its expiry expires it instead. `won` says whether this call's decision is the stored one.
+ */
+export function decided(
+  wait: Wait.Info,
+  running: boolean,
+  decision: WaitDecision,
+  at: number,
+): { won: boolean; wait: Wait.Info } {
+  if (wait.status !== "pending") return { won: false, wait }
+  const answered = decision.status === "resolved" || decision.status === "denied"
+  const applied: WaitDecision =
+    !running && decision.status !== "cancelled"
+      ? { status: "cancelled" }
+      : answered && at >= Date.parse(wait.expiresAt)
+        ? { status: "expired" }
+        : decision
+  const { status, action, data, by } = applied
+  return {
+    won: applied === decision,
+    wait: {
+      ...wait,
+      status,
+      decision: {
+        ...(action === undefined ? {} : { action }),
+        ...(data === undefined ? {} : { data }),
+        ...(by === undefined ? {} : { by }),
+        at: new Date(at).toISOString(),
+      },
+    },
+  }
 }
 
 /**
@@ -66,7 +182,12 @@ export interface ListSessionsQuery {
  * reads a run's past between them, so a reader that replays and then follows never misses or repeats an event.
  */
 export interface Store {
+  /** Throws `DuplicateRequestError`, creating nothing, when `input.request` names an identity already bound. */
   create(input: CreateInput): Promise<Run.Info>
+  /** What a caller's request identity was bound to. It outlives the run, so a deleted run is never run again. */
+  request(caller: string, id: string): Promise<{ runID: string; digest: string } | undefined>
+  /** The runs a caller started with this payload, oldest first. */
+  requestRuns(caller: string, digest: string): Promise<string[]>
   /**
    * Creates a run that continues a session and makes it the session's last run, in one step. Undefined, creating
    * nothing, when the session's last run is no longer `previousRunID`: someone else continued it first. A `title`
@@ -77,8 +198,13 @@ export interface Store {
     previousRunID: string | null,
     title?: string,
   ): Promise<Run.Info | undefined>
-  /** Stamps the event with the next `seq` and the time, and stores it. */
-  append(runID: string, input: Event.Input): Promise<Event.Info>
+  /**
+   * Stamps the event with the next `seq` and the time, and stores it. Refused on a run that was adopted and has
+   * finished: the process it was taken from may still be running it, and must add nothing after `run.finished`.
+   * With `owner`, throws `Wait.Superseded` unless it still owns the run, so a process that lost a run publishes
+   * nothing into it.
+   */
+  append(runID: string, input: Event.Input, owner?: string): Promise<Event.Info>
   /**
    * Records the outcome and appends `run.finished`, in one step. Finishing a finished run changes nothing and answers
    * with the event it already has, so a caller may retry. Undefined when `owner` does not own the run: another
@@ -90,6 +216,14 @@ export interface Store {
   getRuns(ids: string[]): Promise<Map<string, Run.Info>>
   /** Newest first. */
   list(limit?: number): Promise<Run.Info[]>
+  /** Every run started by this user, newest first, without the list page limit. */
+  listByUser(userID: string): Promise<Run.Info[]>
+  /** How many runs a trigger currently has in flight, for per-trigger concurrency limits. */
+  runningForTrigger(triggerID: string): Promise<number>
+  /** Direct child runs this run delegated, oldest first. */
+  children(parentRunID: string): Promise<Run.Info[]>
+  /** Sum of recorded `usage.cost` for runs matching the scope, finished at or after `since`. */
+  costSince(query: CostQuery): Promise<number>
   events(runID: string, after?: number): Promise<Event.Info[]>
   messages(runID: string): Promise<Model.Message[] | undefined>
   /** Renews the owner's lease: its runs are not orphans while `at` is recent. Times are epoch milliseconds. */
@@ -100,13 +234,23 @@ export interface Store {
    */
   orphans(staleBefore: number): Promise<{ runID: string; owner: string }[]>
   /**
-   * Takes over an orphan: compare-and-swap. The run becomes `to`'s only if `from` still owns it, so when two
-   * processes find the same orphan only one wins. Returns whether this call took it.
+   * Takes over an orphan: compare-and-swap. The run becomes `to`'s only if it is still running and `from` still owns
+   * it, so when two processes find the same orphan only one wins. Returns whether this call took it.
    */
   adopt(runID: string, from: string, to: string): Promise<boolean>
-  createSession(input: { id: string; agentID: string; agent: string; title: string }): Promise<Session.Info>
-  getSession(sessionID: string): Promise<Session.Info | undefined>
-  updateSession(sessionID: string, input: Session.UpdateInput): Promise<Session.Info | undefined>
+  createSession(input: {
+    id: string
+    agentID: string
+    agent: string
+    /** The agent version resolved when the session started. */
+    agentVersion?: number
+    /** The policy versions resolved when the session started, so a promotion never changes its permissions. */
+    policyPins?: Run.PartPin[]
+    title: string
+    userID?: string
+  }): Promise<SessionRecord>
+  getSession(sessionID: string): Promise<SessionRecord | undefined>
+  updateSession(sessionID: string, input: Session.UpdateInput): Promise<SessionRecord | undefined>
   deleteSession(sessionID: string): Promise<boolean>
   /**
    * Compare-and-swap: gives the session the title `to` only while its title is still `from`, so a title a person or
@@ -114,12 +258,59 @@ export interface Store {
    */
   renameSession(sessionID: string, from: string, to: string): Promise<boolean>
   /** Pinned first, then newest by last update. Answers one page, the matching total and archive counts. */
-  listSessions(query?: ListSessionsQuery): Promise<Session.Page>
+  listSessions(query?: ListSessionsQuery): Promise<SessionPage>
   /** A session's runs, oldest first. */
   runs(sessionID: string): Promise<Run.Info[]>
-  /** Stores what is needed to resume a run. Only the latest snapshot is kept. */
-  checkpoint(runID: string, snapshot: Loop.Checkpoint): Promise<void>
+  /**
+   * Stores what is needed to resume a run. Only the latest snapshot is kept. With `owner`, throws `Wait.Superseded`
+   * and stores nothing unless it holds the running run.
+   */
+  checkpoint(runID: string, snapshot: Loop.Checkpoint, owner?: string): Promise<void>
   lastCheckpoint(runID: string): Promise<Loop.Checkpoint | undefined>
+  /**
+   * Stores a write as `requested`, in one step with the checks. The same call with the same arguments keeps its
+   * record. A write that is not `repeatable` is refused while an identical one in scope is `held`. Undefined when
+   * `owner` no longer holds the running run, like every write transition.
+   */
+  requestWrite(owner: string, input: WriteInput): Promise<WriteClaim | undefined>
+  /** Compare-and-swap on the state. Undefined when the write is in none of `from`, or `owner` lost the run. */
+  moveWrite(
+    owner: string,
+    id: string,
+    from: readonly Run.WriteState[],
+    to: Run.WriteState,
+    detail?: string,
+  ): Promise<Run.Write | undefined>
+  /** `authorized` to `dispatched`, once: the only permission to send. Checks `held` again in the same step. */
+  dispatchWrite(owner: string, id: string): Promise<WriteClaim | undefined>
+  /** A run's writes, oldest first. */
+  writes(runID: string): Promise<Run.Write[]>
+  /**
+   * Records what was learned, once, beside the original outcome. Only for an `unknown` write, or a `dispatched` one
+   * whose run has ended. Not a transition of the outcome, so it needs no lease.
+   */
+  reconcileWrite(id: string, reconciliation: Run.Reconciliation): Promise<Run.Write | undefined>
+  /**
+   * Stores a pending wait and the checkpoint to continue from, in one step, before anyone is asked. False, storing
+   * nothing, when `owner` no longer holds the running run.
+   */
+  openWait(owner: string, wait: Wait.Info, checkpoint?: Loop.Checkpoint): Promise<boolean>
+  getWait(id: string): Promise<Wait.Info | undefined>
+  /** Waits, oldest first. */
+  waits(query?: { runID?: string; status?: Wait.Status }): Promise<Wait.Info[]>
+  /**
+   * Moves a pending wait to its one terminal state, by `decided`, in one step against the run's state and `at`
+   * (epoch milliseconds). With `owner`, nothing changes unless it holds the run: a process that lost a run may not
+   * close what its successor waits on. Undefined for an unknown wait.
+   */
+  decideWait(
+    id: string,
+    decision: WaitDecision,
+    at: number,
+    owner?: string,
+  ): Promise<{ won: boolean; wait: Wait.Info } | undefined>
+  /** True while `owner` owns the run and it is running. */
+  holds(runID: string, owner: string): Promise<boolean>
   /** Approvals kept beyond a run, oldest first. */
   savedRules(): Promise<Permission.SavedRule[]>
   saveRule(rule: Permission.SavedRule): Promise<void>
@@ -128,21 +319,68 @@ export interface Store {
   close(): Promise<void>
 }
 
+/**
+ * Each run's own usage: its recorded usage minus any direct child runs already folded into it. A parent records its
+ * children's totals, and each child also records its own, so aggregates must count every run's own share once.
+ * `runs` must include the direct children of every run whose own usage is read.
+ */
+export function ownUsage(runs: readonly Run.Info[]): Map<string, TokenUsage.Info> {
+  const folded = new Map<string, TokenUsage.Info>()
+  for (const run of runs) {
+    if (!run.parentRunID) continue
+    folded.set(run.parentRunID, TokenUsage.add(folded.get(run.parentRunID) ?? TokenUsage.empty(), run.usage))
+  }
+  return new Map(runs.map((run) => [run.id, TokenUsage.subtract(run.usage, folded.get(run.id) ?? TokenUsage.empty())]))
+}
+
 /** In-memory adapter: tests and evals, when nothing should be kept. */
 export function memory(): Store {
   const runs = new Map<
     string,
-    { info: Run.Info; owner: string; events: Event.Info[]; messages?: Model.Message[]; checkpoint?: Loop.Checkpoint }
+    {
+      info: Run.Info
+      owner: string
+      adopted?: true
+      events: Event.Info[]
+      messages?: Model.Message[]
+      checkpoint?: Loop.Checkpoint
+    }
   >()
-  const sessions = new Map<string, Session.Info>()
+  const sessions = new Map<string, SessionRecord>()
+  const requests = new Map<string, { runID: string; digest: string; caller: string }>()
+  const requestKey = (caller: string, id: string) => JSON.stringify([caller, id])
   const leases = new Map<string, number>()
   const rules = new Map<string, Permission.SavedRule>()
+  const effects = new Map<string, { write: Run.Write; scope: string }>()
+  const waiting = new Map<string, Wait.Info>()
+  /** A finished run waits for nothing. */
+  const closeWaits = (runID: string) =>
+    waiting.forEach((wait, id) => {
+      if (wait.runID !== runID || wait.status !== "pending") return
+      waiting.set(id, decided(wait, false, { status: "cancelled" }, Date.now()).wait)
+    })
+  const holds = (runID: string, owner: string) => {
+    const run = runs.get(runID)
+    return run !== undefined && run.owner === owner && run.info.status === "running"
+  }
+  const holding = (scope: string, tool: string) =>
+    [...effects.values()].filter((other) => other.scope === scope && other.write.tool === tool && held(other.write))
+  const set = (id: string, patch: Partial<Run.Write>) => {
+    const found = effects.get(id)!
+    found.write = { ...found.write, ...patch, updatedAt: new Date().toISOString() }
+    return structuredClone(found.write)
+  }
   const entry = (runID: string) => {
     const found = runs.get(runID)
     if (!found) throw new Error(`Unknown run ${runID}`)
     return found
   }
   const insert = (input: CreateInput) => {
+    if (input.request) {
+      const key = requestKey(input.request.caller, input.request.id)
+      if (requests.has(key)) throw new DuplicateRequestError("This request ID is already bound to a run")
+      requests.set(key, { runID: input.id, digest: input.request.digest, caller: input.request.caller })
+    }
     const info = initial(input)
     runs.set(input.id, { info, owner: input.owner, events: [] })
     return info
@@ -156,24 +394,40 @@ export function memory(): Store {
 
   return {
     create: async (input) => insert(input),
+    request: async (caller, id) => {
+      const found = requests.get(requestKey(caller, id))
+      return found && { runID: found.runID, digest: found.digest }
+    },
+    requestRuns: async (caller, digest) =>
+      [...requests.values()]
+        .filter((entry) => entry.caller === caller && entry.digest === digest)
+        .map((entry) => entry.runID),
     async continueSession(input, previousRunID, title) {
       const found = sessions.get(input.sessionID)
       if (!found || found.lastRunID !== previousRunID) return undefined
+      // Stored first: a taken request identity leaves the session as it was.
+      const info = insert(input)
       sessions.set(found.id, {
         ...found,
         title: title ?? found.title,
         lastRunID: input.id,
         updatedAt: new Date().toISOString(),
       })
-      return insert(input)
+      return info
     },
-    append: async (runID, input) => push(runID, input),
+    async append(runID, input, owner) {
+      const run = entry(runID)
+      if (owner !== undefined && run.owner !== owner) throw new Waits.Superseded()
+      if (run.adopted && run.info.status !== "running") throw new Error(`Run ${runID} was taken over and has finished`)
+      return push(runID, input)
+    },
     async finish(runID, owner, outcome) {
       const run = entry(runID)
       if (run.owner !== owner) return undefined
       if (run.info.status !== "running") return run.events.findLast((event) => event.type === "run.finished")
       run.info = finished(run.info, outcome)
       run.messages = outcome.messages
+      closeWaits(runID)
       return push(runID, finishedEvent(outcome))
     },
     get: async (runID) => runs.get(runID)?.info,
@@ -190,6 +444,28 @@ export function memory(): Store {
         .map((run) => run.info)
         .reverse()
         .slice(0, limit),
+    listByUser: async (userID) =>
+      [...runs.values()]
+        .filter((run) => run.info.userID === userID)
+        .map((run) => run.info)
+        .reverse(),
+    runningForTrigger: async (triggerID) =>
+      [...runs.values()].filter((run) => run.info.status === "running" && run.info.triggerID === triggerID).length,
+    children: async (parentRunID) =>
+      [...runs.values()].map((run) => run.info).filter((run) => run.parentRunID === parentRunID),
+    costSince: async (query) => {
+      const all = [...runs.values()].map((run) => run.info)
+      const own = ownUsage(all)
+      return all
+        .filter(
+          (info) =>
+            info.id !== query.excludeRunID &&
+            (query.userID === undefined || info.userID === query.userID) &&
+            (query.agentID === undefined || info.agentID === query.agentID) &&
+            (info.finishedAt ?? info.createdAt) >= query.since,
+        )
+        .reduce((sum, info) => sum + (own.get(info.id)?.cost ?? 0), 0)
+    },
     events: async (runID, after = 0) => (runs.get(runID)?.events ?? []).filter((event) => event.seq > after),
     messages: async (runID) => runs.get(runID)?.messages,
     heartbeat: async (owner, at) => void leases.set(owner, at),
@@ -199,23 +475,37 @@ export function memory(): Store {
         .map((run) => ({ runID: run.info.id, owner: run.owner })),
     async adopt(runID, from, to) {
       const run = runs.get(runID)
-      if (!run || run.owner !== from) return false
+      if (!run || run.owner !== from || run.info.status !== "running") return false
       run.owner = to
+      run.adopted = true
       return true
     },
     async createSession(input) {
       const now = new Date().toISOString()
-      const info = { ...input, pinned: false, archived: false, createdAt: now, updatedAt: now, lastRunID: null }
+      const { agentVersion, policyPins, ...fields } = input
+      const info: SessionRecord = {
+        ...fields,
+        ...(agentVersion === undefined ? {} : { agentVersion }),
+        ...(policyPins === undefined ? {} : { policyPins: structuredClone(policyPins) }),
+        pinned: false,
+        archived: false,
+        createdAt: now,
+        updatedAt: now,
+        lastRunID: null,
+      }
       sessions.set(input.id, info)
-      return info
+      return structuredClone(info)
     },
-    getSession: async (sessionID) => sessions.get(sessionID),
+    async getSession(sessionID) {
+      const found = sessions.get(sessionID)
+      return found && structuredClone(found)
+    },
     async updateSession(sessionID, input) {
       const found = sessions.get(sessionID)
       if (!found) return undefined
-      const next = { ...found, ...input, updatedAt: new Date().toISOString() }
+      const next: SessionRecord = { ...found, ...input, updatedAt: new Date().toISOString() }
       sessions.set(sessionID, next)
-      return next
+      return structuredClone(next)
     },
     async deleteSession(sessionID) {
       const active = [...runs.values()]
@@ -224,7 +514,14 @@ export function memory(): Store {
       if (active.length) throw new SessionActiveError(active)
       if (!sessions.delete(sessionID)) return false
       runs.forEach((run, id) => {
-        if (run.info.sessionID === sessionID) runs.delete(id)
+        if (run.info.sessionID !== sessionID) return
+        runs.delete(id)
+        waiting.forEach((wait, waitID) => {
+          if (wait.runID === id) waiting.delete(waitID)
+        })
+        effects.forEach(({ write }, effectID) => {
+          if (write.runID === id) effects.delete(effectID)
+        })
       })
       return true
     },
@@ -235,7 +532,9 @@ export function memory(): Store {
       return true
     },
     async listSessions(query = {}) {
-      const all = [...sessions.values()]
+      const all = [...sessions.values()].filter(
+        (session) => query.userID === undefined || session.userID === query.userID,
+      )
       const counts = { active: 0, archived: 0 }
       all.forEach((session) => (session.archived ? counts.archived++ : counts.active++))
       const term = query.q?.trim().toLowerCase()
@@ -257,8 +556,79 @@ export function memory(): Store {
       return { items: matching.slice(offset, offset + limit), total: matching.length, counts }
     },
     runs: async (sessionID) => [...runs.values()].map((run) => run.info).filter((info) => info.sessionID === sessionID),
-    checkpoint: async (runID, snapshot) => void (entry(runID).checkpoint = structuredClone(snapshot)),
+    async checkpoint(runID, snapshot, owner) {
+      if (owner !== undefined && !holds(runID, owner)) throw new Waits.Superseded()
+      entry(runID).checkpoint = structuredClone(snapshot)
+    },
     lastCheckpoint: async (runID) => runs.get(runID)?.checkpoint,
+    async requestWrite(owner, { scope, ...input }) {
+      if (!holds(input.runID, owner)) return undefined
+      const others = holding(scope, input.tool)
+      const related = others.some((other) => !other.write.repeatable && other.write.reconciliation === undefined)
+      const same = [...effects.values()].find(
+        ({ write }) =>
+          write.runID === input.runID &&
+          write.step === input.step &&
+          write.callID === input.callID &&
+          write.tool === input.tool &&
+          write.arguments === input.arguments,
+      )
+      if (same && !UNSENT.includes(same.write.state)) return { kind: "refused", write: structuredClone(same.write) }
+      const blocker = input.repeatable ? undefined : others.find((other) => other.write.arguments === input.arguments)
+      if (blocker) return { kind: "refused", write: structuredClone(blocker.write) }
+      if (same) return { kind: "ready", write: set(same.write.id, { state: "requested" }), related }
+      const now = new Date().toISOString()
+      const write: Run.Write = { ...input, state: "requested", createdAt: now, updatedAt: now }
+      effects.set(write.id, { write, scope })
+      return { kind: "ready", write: structuredClone(write), related }
+    },
+    async moveWrite(owner, id, from, to, detail) {
+      const found = effects.get(id)
+      if (!found || !holds(found.write.runID, owner) || !from.includes(found.write.state)) return undefined
+      return set(id, { state: to, ...(detail === undefined ? {} : { detail }) })
+    },
+    async dispatchWrite(owner, id) {
+      const found = effects.get(id)
+      if (!found || !holds(found.write.runID, owner) || found.write.state !== "authorized") return undefined
+      const { write, scope } = found
+      const others = holding(scope, write.tool).filter((other) => other.write.id !== id)
+      const blocker = write.repeatable ? undefined : others.find((other) => other.write.arguments === write.arguments)
+      if (blocker) return { kind: "refused", write: structuredClone(blocker.write) }
+      return { kind: "ready", write: set(id, { state: "dispatched" }), related: false }
+    },
+    writes: async (runID) =>
+      [...effects.values()].filter(({ write }) => write.runID === runID).map(({ write }) => structuredClone(write)),
+    async reconcileWrite(id, reconciliation) {
+      const found = effects.get(id)
+      if (!found || found.write.reconciliation) return undefined
+      const ended = runs.get(found.write.runID)?.info.status !== "running"
+      if (found.write.state !== "unknown" && !(found.write.state === "dispatched" && ended)) return undefined
+      return set(id, { reconciliation })
+    },
+    async openWait(owner, wait, checkpoint) {
+      if (!holds(wait.runID, owner)) return false
+      waiting.set(wait.id, structuredClone(wait))
+      if (checkpoint) entry(wait.runID).checkpoint = structuredClone(checkpoint)
+      return true
+    },
+    getWait: async (id) => structuredClone(waiting.get(id)),
+    waits: async (query = {}) =>
+      [...waiting.values()]
+        .filter(
+          (wait) =>
+            (query.runID === undefined || wait.runID === query.runID) &&
+            (query.status === undefined || wait.status === query.status),
+        )
+        .map((wait) => structuredClone(wait)),
+    async decideWait(id, decision, at, owner) {
+      const found = waiting.get(id)
+      if (!found) return undefined
+      if (owner !== undefined && !holds(found.runID, owner)) return { won: false, wait: structuredClone(found) }
+      const result = decided(found, runs.get(found.runID)?.info.status === "running", decision, at)
+      waiting.set(id, result.wait)
+      return structuredClone(result)
+    },
+    holds: async (runID, owner) => holds(runID, owner),
     savedRules: async () => [...rules.values()],
     saveRule: async (rule) => void rules.set(rule.id, rule),
     deleteRule: async (id) => rules.delete(id),
@@ -276,7 +646,13 @@ export function initial(input: CreateInput): Run.Info {
     parentRunID: input.parentRunID ?? null,
     sessionID: input.sessionID ?? null,
     ...(input.userID ? { userID: input.userID } : {}),
+    ...(input.triggerID ? { triggerID: input.triggerID } : {}),
+    ...(input.origin ? { origin: input.origin } : {}),
+    ...(input.request ? { request: { caller: input.request.caller, id: input.request.id } } : {}),
+    ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
     ...(input.pins?.length ? { pins: input.pins } : {}),
+    ...(input.parts?.length ? { parts: input.parts } : {}),
+    ...(input.snapshot ? { snapshot: input.snapshot } : {}),
     status: "running",
     createdAt: new Date().toISOString(),
     finishedAt: null,
@@ -292,8 +668,12 @@ export function finished(info: Run.Info, outcome: Outcome): Run.Info {
   return {
     ...info,
     status: outcome.status,
+    ...(outcome.stopReason ? { stopReason: outcome.stopReason } : {}),
     finishedAt: new Date().toISOString(),
     answer: outcome.answer,
+    ...(outcome.output !== undefined ? { output: outcome.output } : {}),
+    ...(outcome.citations?.length ? { citations: outcome.citations } : {}),
+    ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}),
     ...(outcome.status === "completed" && outcome.presentation && { presentation: outcome.presentation }),
     steps: outcome.steps,
     toolCalls: outcome.toolCalls,
@@ -307,7 +687,11 @@ export function finishedEvent(outcome: Outcome): Event.Input {
   return {
     type: "run.finished",
     status: outcome.status,
+    ...(outcome.stopReason ? { stopReason: outcome.stopReason } : {}),
     answer: outcome.answer,
+    ...(outcome.output !== undefined ? { output: outcome.output } : {}),
+    ...(outcome.citations?.length ? { citations: outcome.citations } : {}),
+    ...(outcome.warnings?.length ? { warnings: outcome.warnings } : {}),
     ...(outcome.status === "completed" && outcome.presentation && { presentation: outcome.presentation }),
     steps: outcome.steps,
     toolCalls: outcome.toolCalls,

@@ -1,105 +1,35 @@
 "use client";
 
-import { Group, Stack, Text } from "@mantine/core";
-import {
-  IconArrowsMinimize,
-  IconBulb,
-  IconCoin,
-  IconPlayerPlay,
-  IconRefresh,
-  IconRepeat,
-} from "@tabler/icons-react";
-import { useTranslations } from "next-intl";
+import { Stack } from "@mantine/core";
+import { RunCall } from "@xone/ui/components/run-call";
+import { RunNote } from "@xone/ui/components/run-note";
+import { RunTimeline } from "@xone/contracts/run-timeline";
 
-import type { ToolItem, TraceItem } from "../lib/run-state";
-import classes from "./agent.module.css";
-import { ToolCallItem } from "./tool-call-item";
+import type { RunView } from "../lib/run-state";
 
 /** The agent's steps in order, with every call's arguments and result. */
 export function RunTrace({
-  trace,
+  run,
   onOpen,
 }: {
-  trace: TraceItem[];
+  run: RunView;
   onOpen: (runID: string) => Promise<void>;
 }) {
+  const ended = run.status !== "running";
   return (
     <Stack gap="xs">
-      {trace.map((item, index) =>
+      {run.trace.map((item, index) =>
         item.kind === "tool" ? (
-          <ToolCallItem
+          <RunCall
             key={`${item.step}:${item.callID}`}
-            item={item}
-            onOpen={onOpen}
+            call={item}
+            state={RunTimeline.toolState(item, ended)}
+            onOpenRun={(runID) => void onOpen(runID)}
           />
         ) : (
-          <TraceNote key={`${item.kind}-${index}`} item={item} />
+          <RunNote key={`${item.kind}-${index}`} item={item} />
         ),
       )}
     </Stack>
   );
-}
-
-type Note = Exclude<TraceItem, ToolItem>;
-
-const noteIcon: Record<Note["kind"], typeof IconBulb> = {
-  thought: IconBulb,
-  compacted: IconArrowsMinimize,
-  resumed: IconPlayerPlay,
-  retried: IconRefresh,
-  loop: IconRepeat,
-  budget: IconCoin,
-};
-
-const noteColor: Partial<Record<Note["kind"], string>> = {
-  retried: "var(--mantine-color-orange-text)",
-  loop: "var(--mantine-color-orange-text)",
-  budget: "var(--mantine-color-red-text)",
-};
-
-/** A plan the agent wrote, or something that happened to the run. */
-export function TraceNote({ item }: { item: Note }) {
-  const t = useTranslations("Agent");
-  const Icon = noteIcon[item.kind];
-  return (
-    <Group gap="xs" align="start" wrap="nowrap">
-      <Icon
-        size={16}
-        aria-hidden
-        color={noteColor[item.kind] ?? "var(--mantine-color-dimmed)"}
-        style={{ flex: "none", marginTop: 2 }}
-      />
-      <Text
-        size="sm"
-        c="dimmed"
-        className={classes.text}
-        title={item.kind === "retried" ? item.message : undefined}
-      >
-        {text()}
-      </Text>
-    </Group>
-  );
-
-  function text() {
-    switch (item.kind) {
-      case "thought":
-        return item.text;
-      case "compacted":
-        return t("compacted", { count: item.removedMessages });
-      case "resumed":
-        return t("resumed", { step: item.step });
-      case "retried":
-        return t("retried", { reason: item.reason, attempt: item.attempt });
-      case "loop":
-        return t(item.action === "nudged" ? "loopNudged" : "loopStopped", {
-          repeats: item.repeats,
-        });
-      case "budget":
-        return t("budgetExceeded", {
-          limit: t(`budgetLimit.${item.limit}`),
-          used: item.used,
-          max: item.max,
-        });
-    }
-  }
 }

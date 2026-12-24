@@ -9,8 +9,6 @@ import {
   catalogToolHref,
   EMPTY_CATALOG_SEARCH,
   findCatalogTool,
-  formatDateTime,
-  formatHash,
   formatParameters,
   formatSourceDetail,
   formatVersion,
@@ -26,9 +24,7 @@ import {
 } from "./catalog-search";
 
 const TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000005";
-const MCP_ID = "mcp_01900000-0000-7000-8000-000000000008";
 const HASH = "a".repeat(64);
-const STAMP = "2026-01-15T10:30:00.000Z";
 
 const toolboxSource: Catalog.Source = {
   type: "toolbox",
@@ -36,14 +32,6 @@ const toolboxSource: Catalog.Source = {
   toolboxVersion: 2,
   toolboxName: "Orders",
   sourceID: "orders",
-};
-
-const mcpSource: Catalog.Source = {
-  type: "mcp",
-  mcpID: MCP_ID,
-  mcpName: "GitHub",
-  prefix: "gh",
-  remoteName: "search",
 };
 
 function tool(overrides: Partial<Catalog.Tool> = {}): Catalog.Tool {
@@ -62,12 +50,6 @@ function tool(overrides: Partial<Catalog.Tool> = {}): Catalog.Tool {
       sourceID: "orders",
       toolName: "list",
       definitionHash: HASH,
-    },
-    review: {
-      state: "approved",
-      baselineHash: HASH,
-      currentHash: HASH,
-      reviewedAt: null,
     },
     permission: { default: "allow", patterns: [] },
     ...overrides,
@@ -115,6 +97,11 @@ it("validates bounds and trims category/tool while keeping search input spacing"
   expect(parseCatalogSearch(new URLSearchParams("q=orders+")).q).toBe(
     "orders ",
   );
+  expect(parseCatalogSearch(new URLSearchParams("source=mcp&tool=x"))).toEqual({
+    q: "",
+    category: "",
+    tool: "x",
+  });
   expect(parseCatalogSearch(new URLSearchParams("q=%20%20"))).toEqual(
     EMPTY_CATALOG_SEARCH,
   );
@@ -136,14 +123,22 @@ it("validates bounds and trims category/tool while keeping search input spacing"
 
 it("builds server query and stable cache keys without tool selection", () => {
   expect(
-    catalogToolsQuery({ q: " orders ", category: " sales ", tool: "x" }),
+    catalogToolsQuery({
+      q: " orders ",
+      category: " sales ",
+      tool: "x",
+    }),
   ).toEqual({ q: "orders", category: "sales" });
   expect(catalogToolsQuery({ q: "orders", category: "", tool: "" })).toEqual({
     q: "orders",
   });
   expect(catalogToolsQuery(EMPTY_CATALOG_SEARCH)).toEqual({});
   expect(
-    catalogToolsKey({ q: " orders ", category: "sales", tool: "orders_list" }),
+    catalogToolsKey({
+      q: " orders ",
+      category: "sales",
+      tool: "orders_list",
+    }),
   ).toBe(catalogToolsKey({ q: "orders", category: "sales", tool: "" }));
   expect(
     catalogToolsKey({ q: "orders", category: "sales", tool: "" }),
@@ -154,7 +149,11 @@ it("builds server query and stable cache keys without tool selection", () => {
 it("counts active search and category filters but not tool selection", () => {
   expect(activeCatalogFilterCount(EMPTY_CATALOG_SEARCH)).toBe(0);
   expect(
-    activeCatalogFilterCount({ q: "", category: "", tool: "orders_list" }),
+    activeCatalogFilterCount({
+      q: "",
+      category: "",
+      tool: "orders_list",
+    }),
   ).toBe(0);
   expect(
     activeCatalogFilterCount({
@@ -167,24 +166,16 @@ it("counts active search and category filters but not tool selection", () => {
 
 it("builds unique row keys and source links", () => {
   const first = tool();
-  const duplicateNameOtherSource = tool({
-    source: mcpSource,
-    version: null,
-    pin: {
-      sourceID: MCP_ID,
-      toolName: "orders_list",
-      definitionHash: HASH,
-    },
+  const differentSource = tool({
+    source: { ...toolboxSource, toolboxVersion: 3 },
+    version: 3,
   });
   expect(toolRowKey(first)).toBe(toolRowKey(tool()));
-  expect(toolRowKey(first)).not.toBe(toolRowKey(duplicateNameOtherSource));
-  expect(sourceKey(toolboxSource)).not.toBe(sourceKey(mcpSource));
+  expect(toolRowKey(first)).not.toBe(toolRowKey(differentSource));
+  expect(sourceKey(toolboxSource)).toBe(`toolbox:${TOOLBOX_ID}:2:orders`);
   expect(sourceHref(toolboxSource)).toBe(`/toolboxes/${TOOLBOX_ID}`);
-  expect(sourceHref(mcpSource)).toBe(`/registry/${MCP_ID}`);
   expect(sourceName(toolboxSource)).toBe("Orders");
-  expect(sourceName(mcpSource)).toBe("GitHub");
   expect(formatSourceDetail(first)).toBe("v2 · orders");
-  expect(formatSourceDetail(duplicateNameOtherSource)).toBe("gh · search");
 });
 
 it("keeps duplicate permission pattern rows uniquely keyed", () => {
@@ -193,15 +184,10 @@ it("keeps duplicate permission pattern rows uniquely keyed", () => {
   expect(patternRowKey(pattern, 0)).not.toBe(patternRowKey(pattern, 1));
 });
 
-it("formats nullable values, parameters, totals and tool lookup", () => {
+it("formats values, parameters, totals and tool lookup", () => {
   expect(formatVersion(2)).toBe("v2");
   expect(formatVersion(null)).toBe("—");
   expect(formatVersion(undefined)).toBe("—");
-  expect(formatHash(null)).toBe("—");
-  expect(formatHash(HASH)).toBe(HASH);
-  expect(formatDateTime(null, "en")).toBe("—");
-  expect(formatDateTime("not a date", "en")).toBe("not a date");
-  expect(formatDateTime(STAMP, "en")).toContain("2026");
 
   const parameters = { type: "object", properties: { id: { type: "string" } } };
   expect(formatParameters(parameters)).toBe(

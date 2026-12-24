@@ -85,9 +85,7 @@ export function activeCatalogFilterCount(search: CatalogSearch): number {
 }
 
 export function sourceKey(source: Catalog.Source): string {
-  return source.type === "toolbox"
-    ? `toolbox:${source.toolboxID}:${source.toolboxVersion}:${source.sourceID}`
-    : `mcp:${source.mcpID}:${source.remoteName}`;
+  return `toolbox:${source.toolboxID}:${source.toolboxVersion}:${source.sourceID}`;
 }
 
 export function toolRowKey(
@@ -97,38 +95,20 @@ export function toolRowKey(
 }
 
 export function sourceHref(source: Catalog.Source): string {
-  return source.type === "toolbox"
-    ? `/toolboxes/${source.toolboxID}`
-    : `/registry/${source.mcpID}`;
+  return `/toolboxes/${source.toolboxID}`;
 }
 
 export function sourceName(source: Catalog.Source): string {
-  return source.type === "toolbox" ? source.toolboxName : source.mcpName;
+  return source.toolboxName;
 }
 
 export function formatSourceDetail(tool: Pick<Catalog.Tool, "source">): string {
   const source = tool.source;
-  return source.type === "toolbox"
-    ? `v${source.toolboxVersion} · ${source.sourceID}`
-    : `${source.prefix} · ${source.remoteName}`;
+  return `v${source.toolboxVersion} · ${source.sourceID}`;
 }
 
 export function formatVersion(version: number | null | undefined): string {
   return version === null || version === undefined ? "—" : `v${version}`;
-}
-
-export function formatHash(hash: string | null): string {
-  return hash ?? "—";
-}
-
-export function formatDateTime(value: string | null, locale: string): string {
-  if (value === null) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(date);
 }
 
 export function formatParameters(parameters: Record<string, unknown>): string {

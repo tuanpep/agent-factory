@@ -18,16 +18,58 @@ export interface ToolDefinition {
   strict?: boolean
 }
 
+/** A piece of a user message: plain text, or a workspace image or file referenced by artifact ID. */
+export type Part =
+  | { type: "text"; text: string }
+  | { type: "image"; artifactID: string; filename?: string; mediaType?: string }
+  | { type: "file"; artifactID: string; filename?: string; mediaType?: string }
+
 export type SystemMessage = { role: "system"; content: string }
-export type UserMessage = { role: "user"; content: string }
-export type AssistantMessage = { role: "assistant"; content: string | null; toolCalls?: ToolCall[] }
+export type UserMessage = { role: "user"; content: string | Part[] }
+export type AssistantMessage = {
+  role: "assistant"
+  content: string | null
+  toolCalls?: ToolCall[]
+  /** Provider-specific wire fields attached to the reply (for example reasoning items) and echoed back. */
+  extraContent?: Record<string, unknown>
+}
 export type ToolMessage = { role: "tool"; callID: string; content: string }
 export type Message = SystemMessage | UserMessage | AssistantMessage | ToolMessage
+
+/** Metadata of one workspace attachment referenced by a content part. */
+export interface AttachmentInfo {
+  filename: string
+  mediaType: string
+}
+
+/** The bytes of an attachment, plus extracted text for models that cannot read the original file. */
+export interface Attachment extends AttachmentInfo {
+  bytes: Uint8Array
+  /** Extracted document text when available; absent for images or unreadable files. */
+  text?: string
+}
+
+/** Resolves the artifact IDs in user content parts for one model call. */
+export interface AttachmentReader {
+  read(artifactID: string): Promise<Attachment | undefined>
+}
+
+/** Reads workspace attachments of a run: metadata while building the message, bytes when an adapter maps it. */
+export interface AttachmentSource {
+  info(runID: string, artifactID: string): Promise<AttachmentInfo | undefined>
+  read(runID: string, artifactID: string): Promise<Attachment | undefined>
+}
 
 export interface Usage {
   input: number
   output: number
   total: number
+  /** Prompt tokens served from the provider's cache; included in `input`. */
+  cached?: number
+  /** Prompt tokens written to the provider's cache; included in `input`. */
+  cacheWrite?: number
+  /** US-dollar cost when an adapter or wrapper knows it. */
+  cost?: number
 }
 
 /** One retry a retrying adapter is about to make, reported before it waits. */
@@ -36,20 +78,80 @@ export interface Retry {
   delayMs: number
   reason: ErrorReason
   message: string
+  /** The model and provider that failed, when known. */
+  model?: string
+  provider?: string
+}
+
+/** One switch to the next fallback model, reported before it is called. */
+export interface Switch {
+  /** The model that ran out of retries. */
+  from: string
+  /** The fallback model tried next. */
+  to: string
+  reason: ErrorReason
+  fromProvider?: string
+  toProvider?: string
+  /** An approved provider switch, which a run makes once and then keeps to. */
+  approved?: true
+}
+
+/** One model and the provider that serves it. */
+export interface Target {
+  model: string
+  provider?: string
+}
+
+/** A model call of an approved-switch chain that failed for good. */
+export interface Stopped extends Target {
+  reason: ErrorReason
+  /** Why no other provider took over. */
+  kept: string
+  /** Set when no request was sent, so nothing can have been billed. */
+  unsent?: true
+}
+
+/** A run's say over one approved provider switch. Without it an approved-switch chain never switches. */
+export interface Switching {
+  /** The target the run already switched to: it alone may be called. */
+  held(): Promise<Target | undefined>
+  /** Why this target may not take over from a failed call now; undefined approves it. */
+  refuse(target: Target, request: Request): Promise<string | undefined>
+  /** Why the held target may no longer be used. */
+  revoked(target: Target, request: Request): Promise<string | undefined>
 }
 
 export interface Request {
   messages: Message[]
   tools?: ToolDefinition[]
   signal?: AbortSignal
+  /** Resolves artifact IDs in user content parts. Adapters that inline attachments call it. */
+  attachments?: AttachmentReader
   /** Called, and awaited, by a retrying adapter before each retry. Plain adapters ignore it. */
   onRetry?: (retry: Retry) => unknown
+  /** Called, and awaited, by a fallback adapter before it switches models. Plain adapters ignore it. */
+  onSwitch?: (switched: Switch) => unknown
+  /**
+   * Called by an adapter once the provider has begun to reply: text, a tool request, a refusal or reasoning. After
+   * that a fallback adapter never asks another model.
+   */
+  onOutput?: () => void
+  /** True while this call must not move to another model, such as while a write's outcome is unknown. */
+  blockSwitch?: () => Promise<boolean>
+  switching?: Switching
+  onStop?: (stopped: Stopped) => unknown
 }
 
 export interface Response {
   message: AssistantMessage
   finishReason: string | null
   usage: Usage | null
+  /** The model that answered, when a fallback adapter can have switched. Absent means the requested model. */
+  model?: string
+  /** The provider that answered, when known. */
+  provider?: string
+  /** Set when the model declined to answer: what it said about it, empty when it said nothing. */
+  refusal?: string
 }
 
 /**
@@ -62,8 +164,19 @@ export interface Response {
  */
 export interface Info {
   readonly id: string
+  /** The provider this model is called at, when a host knows it. */
+  readonly provider?: string
   generate(request: Request): Promise<Response>
   stream?(request: Request, onDelta: (delta: string) => void): Promise<Response>
+}
+
+/**
+ * The embedding model port: turns a batch of texts into one numeric vector per text, in the same order. Adapters
+ * live in `model/`; `id` names the model and provider so vectors from different models are never compared.
+ */
+export interface Embedder {
+  readonly id: string
+  embed(texts: readonly string[]): Promise<number[][]>
 }
 
 export type ErrorReason = "auth" | "rate_limit" | "bad_request" | "network" | "aborted" | "provider"

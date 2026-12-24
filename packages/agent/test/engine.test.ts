@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test"
 
 import type { Event } from "@xone/contracts/event"
+import type { Run } from "@xone/contracts/run"
 
 import { Agent } from "../src/agent"
 import { Engine } from "../src/engine"
 import { Loop } from "../src/loop"
+import { Prompts } from "../src/prompts"
 import { ScriptedModel } from "../src/model/scripted"
 import { Store } from "../src/store"
 import { equip, type Template, testTools } from "./lib/tools"
@@ -41,6 +43,17 @@ function setup(
 const write = { calls: [{ name: "write_file", arguments: { filename: "r.md", content: "# hi" } }] }
 
 describe("Engine", () => {
+  test("blank prompts use the default before recalled memory", async () => {
+    const ctx = setup([{ text: "ok" }], {
+      agents: [{ ...assistant, prompt: "" }],
+      memory: async () => ["Prefers concise answers"],
+    })
+    await ctx.engine.run({ task: "hello" })
+    expect(ctx.scripted.requests[0]?.messages[0]?.content).toContain(
+      `${Prompts.DEFAULT_SYSTEM}\n\n${Prompts.memory(["Prefers concise answers"])}`,
+    )
+  })
+
   test("loops until the model stops calling tools, then records the run", async () => {
     const ctx = setup([{ text: "Listing.", calls: [{ name: "list_files", arguments: {} }] }, { text: "One file." }])
     const result = await ctx.engine.run({ task: "What files are there?" })
@@ -229,7 +242,7 @@ describe("Engine", () => {
       steps: 0,
       toolCalls: 0,
       toolErrors: 0,
-      usage: { input: 0, output: 0, total: 0 },
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
     }
     const orphan = async (id: string, options: { checkpoint?: boolean; parentRunID?: string } = {}) => {
       await store.create({
@@ -286,6 +299,67 @@ describe("Engine", () => {
     expect(recoverCalls).toBe(1)
   })
 
+  test("records the agent's part pins on the run record", async () => {
+    const parts: Run.PartPin[] = [
+      { kind: "agent", id: "assistant", version: 3, hash: "a".repeat(64) },
+      { kind: "prompt", id: "prm_00000000-0000-7000-8000-000000000001", version: 1, hash: "b".repeat(64) },
+      { kind: "skill", id: "skl_00000000-0000-7000-8000-000000000001", version: 2, hash: "c".repeat(64) },
+      { kind: "policy", id: "pol_00000000-0000-7000-8000-000000000001", version: 4, hash: "d".repeat(64) },
+    ]
+    const ctx = setup([{ text: "Done." }], { agents: [{ ...assistant, parts }] })
+    const result = await ctx.engine.run({ task: "hi" })
+    expect((await ctx.engine.store.get(result.runID))?.parts).toEqual(parts)
+  })
+
+  test("recover hands the run's part pins to the registry for recompilation", async () => {
+    const store = Store.memory()
+    const base = Agent.registry([
+      Agent.define({ name: "assistant", description: "Does tasks.", prompt: "You help.", tools: [] }),
+    ])
+    const seen: { parts?: Run.PartPin[] }[] = []
+    const registry: Agent.Registry = {
+      ...base,
+      recover(input) {
+        seen.push(input)
+        return { errors: [{ path: ["parts", 0, "hash"], message: "incompatible" }] }
+      },
+    }
+    const engine = Engine.create({
+      model: ScriptedModel.create([]).model,
+      agents: registry,
+      store,
+      ruleset: { "*": "allow" },
+      permissionTimeoutMs: 60_000,
+    })
+    const parts: Run.PartPin[] = [{ kind: "agent", id: "assistant", version: 1, hash: "e".repeat(64) }]
+    await store.create({
+      id: "run_parts",
+      task: "t",
+      agentID: "assistant",
+      agent: "assistant",
+      model: "m",
+      owner: "proc_dead",
+      parts,
+    })
+    await store.checkpoint("run_parts", {
+      messages: [{ role: "user", content: "resume" }],
+      steps: 0,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+    })
+    const recovered = await engine.recover({ resume: true })
+    expect(seen[0]?.parts).toEqual(parts)
+    expect(recovered).toMatchObject({
+      refused: [
+        {
+          runID: "run_parts",
+          errors: [{ path: ["parts", 0, "hash"], message: "incompatible" }],
+        },
+      ],
+    })
+  })
+
   test("the agent's budget reaches the loop", async () => {
     const budgeted = { ...assistant, budget: { maxTokens: 500 } }
     const priced = setup(
@@ -295,6 +369,81 @@ describe("Engine", () => {
       },
     )
     expect((await priced.engine.run({ task: "go" })).status).toBe("budget_exceeded")
+  })
+
+  test("the agent's cost budget stops work with a cost budget event", async () => {
+    const budgeted = { ...assistant, budget: { maxCost: 0.5 } }
+    const priced = setup(
+      [
+        {
+          calls: [{ name: "list_files", arguments: {} }],
+          usage: { input: 1000, output: 500, total: 1500, cached: 0, cost: 1 },
+        },
+      ],
+      { agents: [budgeted] },
+    )
+    const result = await priced.engine.run({ task: "go" })
+    expect(result.status).toBe("budget_exceeded")
+    expect(priced.events.find((event) => event.type === "budget.exceeded")).toMatchObject({
+      step: 1,
+      limit: "cost",
+      used: 1,
+      max: 0.5,
+    })
+  })
+
+  test("a user cost quota stops the run at start before any model call", async () => {
+    const store = Store.memory()
+    await store.create({
+      id: "run_old",
+      task: "t",
+      agentID: "assistant",
+      agent: "assistant",
+      model: "m",
+      owner: "proc_old",
+      userID: "usr_alice",
+    })
+    await store.finish("run_old", "proc_old", {
+      status: "completed",
+      answer: "ok",
+      steps: 1,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 1, output: 1, total: 2, cached: 0, cost: 1 },
+      messages: [],
+    })
+    const ctx = setup([], { store, quotas: { user: { daily: 0.5 }, agent: {} } })
+    const result = await ctx.engine.run({ task: "go", userID: "usr_alice" })
+    expect(result.status).toBe("budget_exceeded")
+    expect(ctx.scripted.requests).toHaveLength(0)
+    expect(ctx.events.find((event) => event.type === "budget.exceeded")).toMatchObject({
+      step: 0,
+      limit: "quota",
+      used: 1,
+      max: 0.5,
+    })
+  })
+
+  test("an agent cost quota stops the run between steps before running tools", async () => {
+    const ctx = setup(
+      [
+        {
+          calls: [{ name: "list_files", arguments: {} }],
+          usage: { input: 100, output: 50, total: 150, cached: 0, cost: 1 },
+        },
+      ],
+      { quotas: { user: {}, agent: { daily: 0.5 } } },
+    )
+    const result = await ctx.engine.run({ task: "go" })
+    expect(result.status).toBe("budget_exceeded")
+    expect(result.steps).toBe(1)
+    expect(ctx.events.some((event) => event.type === "tool.called")).toBe(false)
+    expect(ctx.events.find((event) => event.type === "budget.exceeded")).toMatchObject({
+      step: 1,
+      limit: "quota",
+      used: 1,
+      max: 0.5,
+    })
   })
 
   describe("agents", () => {

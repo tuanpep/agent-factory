@@ -2,15 +2,60 @@ export * as Settings from "./settings"
 
 import { z } from "zod"
 
+import { Memory } from "./memory"
+
+import { Auth } from "./auth"
+import { Evaluation } from "./evaluation"
+import { Id } from "./id"
+import { ModelChoice } from "./model-choice"
 import { Permission } from "./permission"
+import { ProviderSwitch } from "./provider-switch"
+import { Secret } from "./secret"
+import { Webhook } from "./webhook"
+
+/** One OIDC provider. `clientSecretRef` names an admin-owned encrypted secret; the value is never stored here. */
+export const SsoProvider = z.object({
+  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "Use a provider id such as okta"),
+  name: z.string().trim().min(1),
+  issuer: z
+    .string()
+    .url()
+    .refine((value) => /^https?:\/\//.test(value), "Use an http(s) issuer URL"),
+  clientID: z.string().min(1),
+  clientSecretRef: Secret.Name,
+  allowedEmailDomains: z.array(z.string().trim().min(1)).default([]),
+  defaultRole: Auth.Role.default("contributor"),
+  autoProvision: z.boolean().default(false),
+})
+export type SsoProvider = z.infer<typeof SsoProvider>
+
+/** Optional US-dollar cost ceilings for one day and/or calendar month. */
+export const Quota = z.object({
+  daily: z.number().nonnegative().optional(),
+  monthly: z.number().nonnegative().optional(),
+})
+export type Quota = z.infer<typeof Quota>
+
+/** Cost quotas per signed-in user and per agent, checked at run start and between steps. */
+export const Quotas = z
+  .object({
+    user: Quota.prefault({}),
+    agent: Quota.prefault({}),
+  })
+  .prefault({})
+export type Quotas = z.infer<typeof Quotas>
 
 /** Persisted platform behavior settings, managed through the admin settings API. Secrets are never stored here. */
 export const Info = z.object({
   /** Step limit for agents that do not set their own. */
   maxSteps: z.number().int().positive().default(10),
+  /** Hard ceiling for any agent's step limit; compile clamps larger values with a warning. */
+  maxStepsCeiling: z.number().int().positive().default(100),
   /** The agent that takes tasks when a request names none. The first primary agent when unset. */
   defaultAgent: z.string().min(1).optional(),
   maxTokens: z.number().int().positive().default(2048),
+  /** Hard ceiling for any agent's run token budget; compile clamps larger values with a warning. */
+  maxTokensCeiling: z.number().int().positive().default(1_000_000),
   /** Summarize older steps once the estimated prompt size passes `triggerTokens`. Keeps `keepRecent` messages. */
   compaction: z
     .object({
@@ -30,20 +75,62 @@ export const Info = z.object({
       maxMs: z.number().int().positive().default(30000),
     })
     .prefault({}),
-  /** The only folder file tools may touch, relative to the server working directory. */
+  /**
+   * Optional operator-mounted read-only source folder, relative to the server working directory. File tools read
+   * local inputs from it; generated files stay per session in the artifact store and never write here.
+   */
   workspace: z.string().default("workspace"),
   /** Save generated files to private object storage. Off still allows reading existing artifacts. */
   artifactWrites: z.boolean().default(false),
-  permission: Permission.Ruleset.default({ "*": "allow", write_file: "ask" }),
+  /** Optional age cap in days for stored artifacts and session files; unset keeps them indefinitely. */
+  artifactRetentionDays: z.number().int().positive().optional(),
+  /**
+   * Platform permission rules layered over every agent. Empty means fail closed by tool effect: `read` tools allow,
+   * `idempotent` and `unsafe` tools ask. Explicit rules override those defaults and cap agent rules.
+   */
+  permission: Permission.Ruleset.default({}),
+  /**
+   * Guardrails applied to every run in this order, before any agent's own guardrails. Agents cannot remove them.
+   */
+  guardrails: z.array(Id.Guardrail).default([]),
+  /** Models agents' routing rules may select, by ID. */
+  modelProfiles: z
+    .array(ModelChoice.Profile)
+    .max(50)
+    .default([])
+    .refine(
+      (profiles) => new Set(profiles.map((profile) => profile.id)).size === profiles.length,
+      "IDs must be unique",
+    ),
+  /** Approved provider pairs, their evidence threshold and the data destinations. Unset: no agent may enable it. */
+  providerSwitch: ProviderSwitch.Platform.optional(),
   /**
    * MCP servers may fill `${env:NAME}` in header values from the server's environment, but only for the names
    * listed here. Empty: none. Never list a name that holds a secret an item's author should not see used.
    */
-  registry: z.object({ allowEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).default([]) }).prefault({}),
+  registry: z
+    .object({
+      allowEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).default([]),
+      /** Publishing a version also moves `production` to it, matching the pre-versioning behavior. */
+      autoPromote: z.boolean().default(true).optional(),
+    })
+    .prefault({}),
   /** Operator-managed outbound destination approvals, separate from any author or agent allowlist. */
   egress: z
     .object({
       approvedInternalHosts: z.array(z.string().trim().min(1)).default([]),
+    })
+    .prefault({}),
+  /**
+   * Admin-configured outbound webhook targets. Targets carry a secret reference, never a secret value; payloads
+   * are signed with the resolved secret and report publish and label-move facts for registry items and agents.
+   * An array is accepted as shorthand for `{ targets: [...] }`.
+   */
+  webhooks: z.preprocess((value) => (Array.isArray(value) ? { targets: value } : value), Webhook.Config),
+  /** Serving stored agents as MCP tools at `/api/mcp`. */
+  mcpServer: z
+    .object({
+      enabled: z.boolean().default(true),
     })
     .prefault({}),
   /** Runs whose process died, found by an expired lease. */
@@ -57,7 +144,142 @@ export const Info = z.object({
       leaseSeconds: z.number().int().positive().default(30),
     })
     .prefault({}),
+  /** Knowledge base search behavior. Embeddings are optional; unset keeps keyword search only. */
+  knowledge: z
+    .object({
+      /** Provider and embedding model used for hybrid search over knowledge chunks. */
+      embedding: z
+        .object({
+          provider: Id.Provider,
+          model: z.string().trim().min(1).max(200),
+        })
+        .optional(),
+    })
+    .prefault({}),
   /** How long a run waits for a person before an `ask` counts as rejected. */
   permissionTimeoutSeconds: z.number().int().positive().default(600),
+  /**
+   * What an unattended run (cron, webhook or agent API key) does when a tool asks for approval or a question.
+   * `reject` answers immediately with feedback for the model; `wait` waits for a reply or the permission timeout.
+   */
+  unattended: z
+    .object({
+      onAsk: z.enum(["reject", "wait"]).default("reject"),
+    })
+    .prefault({}),
+  /** Optional daily/monthly cost quotas per signed-in user and per agent, in US dollars. */
+  quotas: Quotas,
+  /** Live scoring behavior. `budget` limits model-judge scorer cost per UTC day, in US dollars. */
+  scoring: z
+    .object({
+      budget: z.number().nonnegative().default(1),
+      /** Opt-in sampled scoring of delivered runs. None by default. */
+      sampling: z
+        .array(Evaluation.Policy)
+        .max(50)
+        .refine(
+          (policies) => new Set(policies.map((policy) => policy.id)).size === policies.length,
+          "IDs must be unique",
+        )
+        .optional(),
+    })
+    .prefault({}),
+  /** Background memory extraction defaults and per-namespace maintenance limits. */
+  memory: z
+    .object({
+      /** Model name used for extraction instead of the finished agent's model. */
+      extractionModel: z.string().trim().min(1).max(200).optional(),
+      /** Embedding model name reserved for semantic memory retrieval. */
+      embedding: z.string().trim().min(1).max(200).optional(),
+      /** Days after which extracted memories are invalidated; unset keeps them until removed. */
+      retentionDays: z.number().int().positive().optional(),
+      /** Maximum active entries kept in one namespace; older extras are invalidated. */
+      maxEntriesPerNamespace: z.number().int().positive().optional(),
+      /** Allowlisted preference keys with their value type and retention; empty allows any preference. */
+      preferenceKeys: z
+        .array(Memory.PreferenceKey)
+        .max(100)
+        .default([])
+        .refine(
+          (keys) => new Set(keys.map((entry) => entry.key)).size === keys.length,
+          "Preference keys must be unique",
+        ),
+    })
+    .prefault({}),
+  /** OIDC single sign-on providers. Provider ids must be unique for route lookups. */
+  sso: z
+    .object({
+      providers: z.array(SsoProvider).default([]),
+    })
+    .prefault({}),
+  /**
+   * MFA enrollment requirement. Accounts without MFA may sign in during `graceDays` after creation; once the grace
+   * period ends, their next sign-in can only enroll an MFA factor (or sign out) until enrollment is confirmed.
+   */
+  mfa: z
+    .object({
+      requireForAdmins: z.boolean().default(false),
+      requireForEveryone: z.boolean().default(false),
+      graceDays: z.number().int().nonnegative().default(7),
+    })
+    .prefault({}),
+  /** Failed sign-in, password-reset and invite-acceptance attempts, counted per normalized email and per IP. */
+  rateLimit: z
+    .object({
+      email: z
+        .object({
+          maxFailures: z.number().int().positive().default(5),
+          windowSeconds: z
+            .number()
+            .int()
+            .positive()
+            .default(10 * 60),
+          blockSeconds: z
+            .number()
+            .int()
+            .positive()
+            .default(10 * 60),
+        })
+        .prefault({}),
+      ip: z
+        .object({
+          maxFailures: z.number().int().positive().default(20),
+          windowSeconds: z
+            .number()
+            .int()
+            .positive()
+            .default(10 * 60),
+          blockSeconds: z
+            .number()
+            .int()
+            .positive()
+            .default(10 * 60),
+        })
+        .prefault({}),
+    })
+    .prefault({}),
+  /** Browser and bearer session lifetimes. Idle slides forward on use; absolute caps total age. */
+  session: z
+    .object({
+      idleTimeoutSeconds: z
+        .number()
+        .int()
+        .positive()
+        .default(24 * 60 * 60),
+      absoluteTimeoutSeconds: z
+        .number()
+        .int()
+        .positive()
+        .default(7 * 24 * 60 * 60),
+    })
+    .prefault({}),
 })
 export type Info = z.infer<typeof Info>
+
+/** The stored platform settings with the optimistic revision used by updates. */
+export const Detail = Info.extend({ revision: z.number().int().nonnegative() })
+export type Detail = z.infer<typeof Detail>
+
+/** Replace the platform settings only while they are still at the revision the editor read. */
+export const UpdateInput = Info.extend({ revision: z.number().int().nonnegative() })
+export type UpdateInput = z.infer<typeof UpdateInput>

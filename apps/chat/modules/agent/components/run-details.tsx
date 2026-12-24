@@ -40,7 +40,7 @@ export function RunDetails({
           </Text>
         </div>
       )}
-      <RunTrace trace={run.trace} onOpen={onOpen} />
+      <RunTrace run={run} onOpen={onOpen} />
       {run.parentRunID && <RunArtifacts run={run} onRetry={onRetryArtifacts} />}
     </Stack>
   );

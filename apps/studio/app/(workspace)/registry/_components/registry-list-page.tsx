@@ -4,6 +4,7 @@ import {
   Anchor,
   Badge,
   Button,
+  Group,
   Select,
   Stack,
   Tabs,
@@ -11,11 +12,11 @@ import {
 } from "@mantine/core";
 import type { Registry } from "@xone/contracts/registry";
 import { PageHeader } from "@xone/ui/components/page-header";
-import { IconPlus } from "@tabler/icons-react";
+import { IconPlus, IconUpload } from "@tabler/icons-react";
 import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
@@ -26,7 +27,8 @@ import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
 import { isAdmin } from "@/app/_lib/roles";
-import { useResource } from "@/app/_lib/use-request";
+import { invalidate, useResource } from "@/app/_lib/use-request";
+import { RegistryManifestImportModal } from "./manifest-import";
 import {
   activeRegistryFilterCount,
   categoryItemCount,
@@ -73,6 +75,7 @@ export function RegistryListPage() {
     client.registry.list(serverQuery),
   );
   const categories = useResource("registry.categories", loadCategories);
+  const [importOpened, setImportOpened] = useState(false);
 
   const update = useCallback(
     (patch: Partial<RegistryListQuery>) => {
@@ -120,6 +123,10 @@ export function RegistryListPage() {
   const newHref = query.kind
     ? `/registry/new?kind=${query.kind}`
     : "/registry/new";
+  const importKind =
+    query.kind === "skill" || query.kind === "prompt" || query.kind === "policy"
+      ? query.kind
+      : undefined;
 
   const columns: DataTableColumn<Registry.Summary>[] = [
     {
@@ -208,13 +215,23 @@ export function RegistryListPage() {
           title={t("title")}
           actions={
             admin ? (
-              <Button
-                component={Link}
-                href={newHref}
-                leftSection={<IconPlus size={16} aria-hidden />}
-              >
-                {t("new")}
-              </Button>
+              <Group gap="sm">
+                <Button
+                  type="button"
+                  variant="default"
+                  leftSection={<IconUpload size={16} aria-hidden />}
+                  onClick={() => setImportOpened(true)}
+                >
+                  {t("manifest.open")}
+                </Button>
+                <Button
+                  component={Link}
+                  href={newHref}
+                  leftSection={<IconPlus size={16} aria-hidden />}
+                >
+                  {t("new")}
+                </Button>
+              </Group>
             ) : undefined
           }
         />
@@ -294,6 +311,16 @@ export function RegistryListPage() {
           </Tabs.Panel>
         </Tabs>
       </Stack>
+      <RegistryManifestImportModal
+        key={importKind ?? "any"}
+        opened={importOpened}
+        onClose={() => setImportOpened(false)}
+        defaultKind={importKind}
+        onImported={(item) => {
+          invalidate("registry");
+          router.push(`/registry/${item.id}`);
+        }}
+      />
     </PageContainer>
   );
 }

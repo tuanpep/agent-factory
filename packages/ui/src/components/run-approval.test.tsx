@@ -1,0 +1,71 @@
+import { fireEvent, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import { render } from "../testing/render";
+import { RunApproval } from "./run-approval";
+
+const ask = {
+  tool: "write_file",
+  agentName: "assistant",
+  resources: ["report.md"],
+  arguments: '{"filename":"report.md"}',
+};
+
+describe("RunApproval", () => {
+  it("shows what is asked and offers no control without a reply handler", () => {
+    render(<RunApproval {...ask} />);
+    expect(
+      screen.getByRole("group", { name: "Approval needed" }),
+    ).toHaveTextContent("run write_file on report.md");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("allows once with no message, rule or edit", () => {
+    const onReply = vi.fn().mockResolvedValue(undefined);
+    render(<RunApproval {...ask} onReply={onReply} />);
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    expect(onReply).toHaveBeenCalledWith(
+      "once",
+      undefined,
+      undefined,
+      undefined,
+    );
+  });
+
+  it("sends edited arguments, and refuses ones that are not JSON", async () => {
+    const onReply = vi.fn().mockResolvedValue(undefined);
+    render(<RunApproval {...ask} onReply={onReply} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit arguments" }));
+    const field = screen.getByRole("textbox", { name: "Edit arguments" });
+
+    fireEvent.change(field, { target: { value: "{broken" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check edited call" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("valid JSON");
+    expect(onReply).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: '{"filename":"other.md"}' } });
+    fireEvent.click(screen.getByRole("button", { name: "Check edited call" }));
+    expect(onReply).toHaveBeenCalledWith("once", undefined, undefined, {
+      arguments: '{"filename":"other.md"}',
+    });
+  });
+
+  it("does not offer a lasting permission for an edit, which is asked about again", () => {
+    render(<RunApproval {...ask} onReply={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit arguments" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Edit arguments" }), {
+      target: { value: '{"filename":"other.md"}' },
+    });
+    expect(
+      screen.getByRole("button", { name: "Allow for this run", hidden: true }),
+    ).toBeDisabled();
+  });
+
+  it("says that an edited call was not sent, and takes the focus its old prompt lost", () => {
+    render(<RunApproval {...ask} edited onReply={vi.fn()} />);
+    const prompt = screen.getByRole("group", { name: "Approval needed" });
+    expect(prompt).toHaveTextContent("Nothing has been sent yet");
+    expect(prompt).toHaveFocus();
+  });
+});

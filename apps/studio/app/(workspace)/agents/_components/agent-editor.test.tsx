@@ -1,12 +1,11 @@
 import { Agent } from "@xone/contracts/agent";
 import { AgentSpec } from "@xone/contracts/agent-spec";
-import { Client } from "@xone/contracts/client";
 import { Provider } from "@xone/contracts/provider";
 import { Registry } from "@xone/contracts/registry";
 import { Toolbox } from "@xone/contracts/toolbox";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
 import { AgentEditor, type AgentDetail } from "./agent-editor";
@@ -19,10 +18,14 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   remove: vi.fn(),
   get: vi.fn(),
+  toolboxVersion: vi.fn(),
+  search: "",
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mocks.push }),
+  useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
+  usePathname: () => "/agents",
+  useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -32,6 +35,11 @@ vi.mock("@/app/_lib/client", () => ({
       update: (...args: unknown[]) => mocks.update(...args),
       remove: (...args: unknown[]) => mocks.remove(...args),
       get: (...args: unknown[]) => mocks.get(...args),
+      // The test panel reads the saved draft: these tests show revision 3 or none.
+      draft: async () => ({ revision: 3, spec: {} }),
+    },
+    toolbox: {
+      version: (...args: unknown[]) => mocks.toolboxVersion(...args),
     },
   },
 }));
@@ -42,7 +50,6 @@ const NEW_ID = "agt_01900000-0000-7000-8000-000000000021";
 const PROMPT_ID = "prm_01900000-0000-7000-8000-000000000010";
 const POLICY_ID = "pol_01900000-0000-7000-8000-000000000011";
 const SKILL_ID = "skl_01900000-0000-7000-8000-000000000012";
-const MCP_ID = "mcp_01900000-0000-7000-8000-000000000013";
 const TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000014";
 const PROVIDER_ID = "prv_01900000-0000-7000-8000-000000000015";
 
@@ -67,14 +74,6 @@ const items = [
     id: SKILL_ID,
     kind: "skill",
     name: "Search",
-    category: "common",
-    description: "",
-    updatedAt: STAMP,
-  }),
-  Registry.Summary.parse({
-    id: MCP_ID,
-    kind: "mcp",
-    name: "GitHub",
     category: "common",
     description: "",
     updatedAt: STAMP,
@@ -117,7 +116,7 @@ function spec(name = "orders-agent") {
     category: "travel",
     prompts: [PROMPT_ID],
     prompt: "Help with orders.",
-    tools: [{ mcp: MCP_ID, tools: ["read_file"] }],
+    tools: [{ toolbox: TOOLBOX_ID, version: 2, tools: ["get_order"] }],
     skills: [SKILL_ID],
     policies: [POLICY_ID],
     permission: { "*": "ask", write_file: { "*.md": "allow" } },
@@ -143,15 +142,71 @@ const effective = Agent.Effective.parse({
   policies: ["Safety"],
   ownRules: true,
   ceiling: { source: "registry", name: "Ceiling policy" },
+  riskSummary: {
+    read: { allow: 1, ask: 0, deny: 0 },
+    write: { allow: 0, ask: 1, deny: 0 },
+    destructive: { allow: 0, ask: 0, deny: 1 },
+  },
 });
 
 function detail(overrides: Partial<AgentDetail> = {}): AgentDetail {
   return {
     spec: spec(),
     errors: [],
+    revision: 1,
     effective,
     ...overrides,
   };
+}
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function draftFromBody(
+  body: Record<string, unknown>,
+  revision: number,
+  hash = "b".repeat(64),
+): AgentSpec.Draft {
+  return AgentSpec.Draft.parse({
+    agentID: AGENT_ID,
+    revision,
+    hash,
+    spec: AgentSpec.Info.parse({ ...body, id: AGENT_ID }),
+    errors: [],
+    labels: { latest: 1, production: 1 },
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  });
+}
+
+function stubSaveDraft(
+  response: (body: Record<string, unknown>) => AgentSpec.Draft | Response,
+) {
+  const requests: { url: string; body: Record<string, unknown> }[] = [];
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (
+        url.endsWith(`/api/agents/${AGENT_ID}/draft`) &&
+        init?.method === "PUT"
+      ) {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        requests.push({ url, body });
+        const result = response(body);
+        return result instanceof Response ? result : json(result);
+      }
+      if (url.endsWith(`/api/agents/${AGENT_ID}/versions`)) {
+        return json([]);
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  return { fetchMock, requests };
 }
 
 function renderEditor(props: Partial<ComponentProps<typeof AgentEditor>> = {}) {
@@ -169,11 +224,76 @@ function renderEditor(props: Partial<ComponentProps<typeof AgentEditor>> = {}) {
 const nameField = () => screen.getByRole("textbox", { name: /Name/ });
 
 beforeEach(() => {
+  mocks.search = "";
   mocks.push.mockReset();
   mocks.create.mockReset();
   mocks.update.mockReset();
   mocks.remove.mockReset().mockResolvedValue(undefined);
   mocks.get.mockReset();
+  mocks.toolboxVersion.mockReset().mockResolvedValue(
+    Toolbox.VersionDetail.parse({
+      id: TOOLBOX_ID,
+      version: 2,
+      semver: "1.1.0",
+      build: 2,
+      status: "published",
+      hash: "a".repeat(64),
+      note: null,
+      revertedFrom: null,
+      deprecatedAt: null,
+      yankedAt: null,
+      createdAt: STAMP,
+      publishedAt: STAMP,
+      tools: [],
+      tests: [],
+      references: [],
+      spec: {
+        name: "orders",
+        prefix: "orders",
+        auth: [
+          {
+            id: "orders_key",
+            type: "apiKey",
+            in: "header",
+            name: "X-Api-Key",
+            hosts: ["api.orders.example.com"],
+            scheme: "https",
+          },
+        ],
+        sources: [{ type: "api", baseUrl: "https://orders.example/api" }],
+      },
+    }),
+  );
+});
+
+it("saves per-scheme auth modes chosen for a pinned toolbox to the draft", async () => {
+  const base = spec();
+  const withToolbox = AgentSpec.Info.parse({
+    ...base,
+    tools: [{ toolbox: TOOLBOX_ID, version: 2, tools: [] }],
+  });
+  const save = stubSaveDraft((body) => draftFromBody(body, 2));
+  renderEditor({
+    detail: detail({ spec: withToolbox }),
+    onReload: vi.fn(),
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: /^Orders v2/ }));
+  const mode = await screen.findByRole("combobox", { name: "orders_key" });
+  fireEvent.click(mode);
+  fireEvent.click(screen.getByText("Per user"));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(save.requests).toHaveLength(1));
+  expect(save.requests[0]!.body).toMatchObject({
+    tools: [
+      { toolbox: TOOLBOX_ID, version: 2, auth: { orders_key: "per-user" } },
+    ],
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 it("validates first, focuses the first issue and redirects after create", async () => {
@@ -200,8 +320,8 @@ it("validates first, focuses the first issue and redirects after create", async 
   );
 });
 
-it("saves an admin edit, updates the baseline and reports Saved", async () => {
-  mocks.update.mockResolvedValue(spec("renamed-agent"));
+it("saves an admin edit to the draft, updates the baseline and reports Saved", async () => {
+  const save = stubSaveDraft((body) => draftFromBody(body, 2));
   renderEditor({ detail: detail(), onReload: vi.fn() });
 
   const input = nameField();
@@ -210,14 +330,73 @@ it("saves an admin edit, updates the baseline and reports Saved", async () => {
   expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
-  expect(mocks.update.mock.calls[0]![0]).toBe(AGENT_ID);
-  expect(mocks.update.mock.calls[0]![1]).toMatchObject({
+  await waitFor(() => expect(save.requests).toHaveLength(1));
+  expect(save.requests[0]!.url).toBe(`/api/agents/${AGENT_ID}/draft`);
+  expect(save.requests[0]!.body).toMatchObject({
     name: "renamed-agent",
   });
   await screen.findByText("Saved");
   expect(screen.queryByText("Unsaved changes")).toBeNull();
   expect(nameField()).toHaveValue("renamed-agent");
+});
+
+it("saves and clears the generated filename template without changing declared outputs", async () => {
+  const save = stubSaveDraft((body) => draftFromBody(body, 2));
+  const files = [{ name: "report.csv", required: true }];
+  renderEditor({
+    detail: detail({ spec: { ...spec(), io: { output: { files } } } }),
+  });
+  const input = screen.getByRole("textbox", {
+    name: "Generated filename template",
+  });
+  const saveButton = screen.getByRole("button", { name: "Save" });
+
+  fireEvent.change(input, { target: { value: "report-{index}" } });
+  fireEvent.click(saveButton);
+  expect(input).toHaveFocus();
+  expect(save.requests).toHaveLength(0);
+
+  const filenameTemplate = "report-{runId}-{index}";
+  fireEvent.change(input, { target: { value: filenameTemplate } });
+  fireEvent.click(saveButton);
+  await screen.findByText("Saved");
+  expect(input).toHaveValue(filenameTemplate);
+  expect(save.requests[0]?.body.io).toEqual({
+    output: { files, filenameTemplate },
+  });
+
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.click(saveButton);
+  await screen.findByText("Saved");
+  expect(save.requests[1]?.body.io).toEqual({ output: { files } });
+});
+
+it("shows version tabs for saved agents and keeps the changelog out of draft saves", async () => {
+  const save = stubSaveDraft((body) => draftFromBody(body, 2));
+  renderEditor({ detail: detail(), onReload: vi.fn() });
+
+  expect(screen.getByRole("tab", { name: "Editor" })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Test" })).toBeInTheDocument();
+  expect(
+    screen.getByRole("tab", { name: "Versions & labels" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByLabelText("Changelog (optional)")).toBeNull();
+
+  fireEvent.change(nameField(), { target: { value: "renamed-agent" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(save.requests).toHaveLength(1));
+  expect(save.requests[0]!.body).not.toHaveProperty("changelog");
+});
+
+it("keeps the changelog field on a new agent without version tabs", () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  renderEditor();
+
+  expect(screen.queryByRole("tab", { name: "Versions" })).toBeNull();
+  expect(screen.getByLabelText("Changelog (optional)")).toBeInTheDocument();
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it("renders read-only contributor view without save or delete actions", () => {
@@ -230,10 +409,10 @@ it("renders read-only contributor view without save or delete actions", () => {
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   expect(nameField()).toBeDisabled();
-  expect(screen.getByText("Model: gpt-4.1")).toBeInTheDocument();
 });
 
-it("shows compile errors and saved effective configuration in the aside", () => {
+it("shows compile errors above the tabs and saved effective configuration in its tab", () => {
+  mocks.search = "tab=effective";
   renderEditor({
     detail: detail({
       errors: [{ path: ["subagents", 0], message: "Subagent 'x' cannot run" }],
@@ -244,6 +423,10 @@ it("shows compile errors and saved effective configuration in the aside", () => 
   expect(
     screen.getByText(/Subagents → #1: Subagent 'x' cannot run/),
   ).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Effective config" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   expect(
     screen.getByText(
       "Resolved from the saved agent. Unsaved edits are not included.",
@@ -265,18 +448,48 @@ it("shows compile errors and saved effective configuration in the aside", () => 
   expect(
     screen.getByText("Policy ceiling: Ceiling policy"),
   ).toBeInTheDocument();
+  expect(screen.getByText("Effective risk summary")).toBeInTheDocument();
+  expect(
+    screen.getByText("Read tools: 1 (1 allow, 0 ask, 0 deny)"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("Write tools: 1 (0 allow, 1 ask, 0 deny)"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("Destructive tools: 1 (0 allow, 0 ask, 1 deny)"),
+  ).toBeInTheDocument();
 });
 
-it("shows a conflict notice and reloads the current server state after confirmation", async () => {
-  const currentSpec = spec("server-name");
-  mocks.update.mockRejectedValueOnce(
-    new Client.Error(
-      409,
-      "The agent changed in storage; reload and retry.",
-      [{ path: ["revision"], message: "changed" }],
-      currentSpec,
-    ),
+function conflictDraft(name: string): AgentSpec.Draft {
+  return AgentSpec.Draft.parse({
+    agentID: AGENT_ID,
+    revision: 2,
+    hash: "c".repeat(64),
+    spec: spec(name),
+    errors: [],
+    labels: { latest: 1, production: 1 },
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  });
+}
+
+function conflictResponse(current: AgentSpec.Draft): Response {
+  return json(
+    {
+      error: {
+        code: "conflict",
+        message: "The agent changed in storage; reload and retry.",
+        fields: [{ path: ["revision"], message: "changed" }],
+        current,
+      },
+    },
+    409,
   );
+}
+
+it("shows a conflict notice and reloads the current server state after confirmation", async () => {
+  const current = conflictDraft("server-name");
+  const save = stubSaveDraft(() => conflictResponse(current));
   const onReload = vi.fn();
   renderEditor({ detail: detail(), onReload });
 
@@ -289,6 +502,7 @@ it("shows a conflict notice and reloads the current server state after confirmat
     ),
   ).toBeInTheDocument();
   expect(nameField()).toHaveValue("mine");
+  expect(save.requests).toHaveLength(1);
 
   fireEvent.click(screen.getByRole("button", { name: "Reload" }));
   const dialog = await screen.findByRole("dialog", {
@@ -306,16 +520,12 @@ it("shows a conflict notice and reloads the current server state after confirmat
 });
 
 it("blocks Save and Ctrl+S after a 409 until the conflict is reloaded", async () => {
-  mocks.update
-    .mockRejectedValueOnce(
-      new Client.Error(
-        409,
-        "The agent changed in storage; reload and retry.",
-        [{ path: ["revision"], message: "changed" }],
-        spec("server-name"),
-      ),
-    )
-    .mockResolvedValue(spec("mine"));
+  let attempts = 0;
+  const current = conflictDraft("server-name");
+  const save = stubSaveDraft((body) => {
+    attempts += 1;
+    return attempts === 1 ? conflictResponse(current) : draftFromBody(body, 3);
+  });
   const onReload = vi.fn();
   renderEditor({ detail: detail(), onReload });
 
@@ -324,16 +534,16 @@ it("blocks Save and Ctrl+S after a 409 until the conflict is reloaded", async ()
   await screen.findByText(
     "This agent changed on the server. Reload the latest saved version before saving again. Your unsaved edits will be replaced.",
   );
-  expect(mocks.update).toHaveBeenCalledTimes(1);
+  expect(save.requests).toHaveLength(1);
 
-  const save = screen.getByRole("button", { name: "Save" });
-  expect(save).toBeDisabled();
-  fireEvent.click(save);
+  const saveButton = screen.getByRole("button", { name: "Save" });
+  expect(saveButton).toBeDisabled();
+  fireEvent.click(saveButton);
   const form = nameField().closest("form");
   expect(form).not.toBeNull();
   fireEvent.keyDown(form!, { key: "s", ctrlKey: true });
   fireEvent.keyDown(form!, { key: "s", metaKey: true });
-  expect(mocks.update).toHaveBeenCalledTimes(1);
+  expect(save.requests).toHaveLength(1);
 
   fireEvent.click(screen.getByRole("button", { name: "Reload" }));
   const dialog = await screen.findByRole("dialog", {
@@ -344,5 +554,258 @@ it("blocks Save and Ctrl+S after a 409 until the conflict is reloaded", async ()
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Save" })).not.toBeDisabled(),
   );
-  expect(mocks.update).toHaveBeenCalledTimes(1);
+  expect(save.requests).toHaveLength(1);
+});
+
+it("marks unpublished draft changes and sends the draft revision on save", async () => {
+  const draftRecord = AgentSpec.Draft.parse({
+    agentID: AGENT_ID,
+    revision: 4,
+    hash: "d".repeat(64),
+    spec: spec("orders-agent"),
+    errors: [],
+    labels: { latest: 1, production: 1 },
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  });
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(`/api/agents/${AGENT_ID}/versions`)) {
+        return json([
+          AgentSpec.VersionSummary.parse({
+            agentID: AGENT_ID,
+            version: 1,
+            hash: "a".repeat(64),
+            changelog: null,
+            author: "system",
+            createdAt: STAMP,
+          }),
+        ]);
+      }
+      if (
+        url.endsWith(`/api/agents/${AGENT_ID}/draft`) &&
+        init?.method === "PUT"
+      ) {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return json(draftFromBody(body, 5, "e".repeat(64)));
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  renderEditor({ detail: detail(), draftRecord, onReload: vi.fn() });
+
+  expect(await screen.findByText("Unpublished changes")).toBeInTheDocument();
+  fireEvent.change(nameField(), { target: { value: "renamed-agent" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => {
+    const put = fetchMock.mock.calls.find(
+      ([, init]) => (init as RequestInit | undefined)?.method === "PUT",
+    );
+    expect(put).toBeDefined();
+    expect(JSON.parse(String((put![1] as RequestInit).body))).toMatchObject({
+      name: "renamed-agent",
+      expectedRevision: 4,
+    });
+  });
+});
+
+it("exports the draft manifest, including for read-only contributors", async () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(`/api/agents/${AGENT_ID}/export`)) {
+      return new Response("apiVersion: xone.dev/agent/v1\n", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/yaml",
+          "Content-Disposition": 'attachment; filename="orders-agent.yaml"',
+        },
+      });
+    }
+    throw new Error(`Unexpected fetch ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const createObjectURL = vi.fn(() => "blob:manifest");
+  const revokeObjectURL = vi.fn();
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: createObjectURL,
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: revokeObjectURL,
+  });
+  let clicked: { href: string; download: string } | undefined;
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      clicked = { href: this.href, download: this.download };
+    });
+
+  renderEditor({ detail: detail(), readOnly: true });
+  fireEvent.click(screen.getByRole("button", { name: "Export manifest" }));
+
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(`/api/agents/${AGENT_ID}/export`, {
+      method: "GET",
+      headers: { Accept: "*/*" },
+    }),
+  );
+  expect(clicked).toEqual({
+    href: "blob:manifest",
+    download: "orders-agent.yaml",
+  });
+  expect(revokeObjectURL).toHaveBeenCalledWith("blob:manifest");
+  click.mockRestore();
+});
+
+it("shows an agent draft export failure alert", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: { code: "not_found", message: "No agent with that ID" },
+          }),
+          { status: 404, headers: { "Content-Type": "application/json" } },
+        ),
+    ),
+  );
+  renderEditor({ detail: detail() });
+  fireEvent.click(screen.getByRole("button", { name: "Export manifest" }));
+  expect(
+    await screen.findByText("Could not export the manifest"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("No agent with that ID")).toBeInTheDocument();
+});
+
+it("saves a display-name edit of a legacy agent without adding output defaults", async () => {
+  const save = stubSaveDraft((body) => draftFromBody(body, 2));
+  const io = {
+    output: {
+      schema: {
+        type: "object",
+        properties: { lines: { type: "array" }, amount: { type: "number" } },
+      },
+      files: [{ name: "review.md" }],
+    },
+  };
+  const stored = AgentSpec.Info.parse({ ...spec(), io });
+  renderEditor({ detail: detail({ spec: stored }) });
+  expect(screen.getByText("Kept as saved, not editable here: lines")).toBeInTheDocument();
+
+  fireEvent.change(nameField(), { target: { value: "renamed-agent" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(save.requests).toHaveLength(1));
+  const { id: _, ...rest } = stored;
+  expect(save.requests[0]!.body).toEqual({
+    ...rest,
+    name: "renamed-agent",
+    expectedRevision: undefined,
+  });
+});
+
+it("declares an expense result and review file and blocks save and test while they conflict", async () => {
+  // Wide screens show the draft test beside the editor.
+  vi.spyOn(window, "matchMedia").mockImplementation(
+    (query) =>
+      ({
+        matches: query.includes("min-width"),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }) as MediaQueryList,
+  );
+  const save = stubSaveDraft((body) => draftFromBody(body, 2));
+  renderEditor({ detail: detail(), onReload: vi.fn() });
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const fill = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
+  const pickType = (position: number, option: string) => {
+    fireEvent.click(screen.getAllByRole("combobox", { name: "Type" })[position]!);
+    fireEvent.click(screen.getAllByRole("option", { name: option, hidden: true })[position]!);
+  };
+
+  click("Add result field");
+  fill(screen.getByRole("textbox", { name: "Field name" }), "amount");
+  pickType(0, "Number");
+  click("Add result field");
+  fill(screen.getAllByRole("textbox", { name: "Field name" })[1]!, "decision");
+  pickType(1, "Choice");
+  click("Add expected file");
+  fill(screen.getByRole("textbox", { name: "File name" }), "review.md");
+  fireEvent.click(screen.getByRole("switch", { name: "Required file" }));
+
+  fill(screen.getByRole("textbox", { name: "Task" }), "Review this expense");
+  // Unsaved edits are never tested.
+  expect(screen.getByRole("button", { name: "Test" })).toBeDisabled();
+  click("Save");
+  expect(save.requests).toHaveLength(0);
+  const choices = screen.getByRole("textbox", { name: "Choices" });
+  expect(choices).toHaveAccessibleDescription(/Add at least one option/);
+  await waitFor(() => expect(choices).toHaveFocus());
+
+  fill(choices, "approve, reject");
+  click("Save");
+  await waitFor(() => expect(save.requests).toHaveLength(1));
+  expect(save.requests[0]!.body.io).toEqual({
+    output: {
+      schema: {
+        type: "object",
+        properties: {
+          amount: { type: "number" },
+          decision: { type: "string", enum: ["approve", "reject"] },
+        },
+        additionalProperties: false,
+      },
+      files: [{ name: "review.md", required: true }],
+    },
+  });
+});
+
+it("refuses to test a draft whose stored result schema cannot compile", async () => {
+  mocks.search = "tab=test";
+  const stored = AgentSpec.Info.parse({
+    ...spec(),
+    io: { output: { schema: { type: "array" } } },
+  });
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  const draftRecord = AgentSpec.Draft.parse({
+    agentID: AGENT_ID,
+    revision: 3,
+    hash: "d".repeat(64),
+    spec: stored,
+    errors: [],
+    labels: {},
+    createdAt: STAMP,
+    updatedAt: STAMP,
+  });
+  renderEditor({ detail: detail({ spec: stored }), draftRecord });
+
+  fireEvent.change(screen.getByRole("textbox", { name: "Task" }), { target: { value: "Go" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Test" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Test" }));
+
+  expect(screen.getByText(/Fix this before testing.*must describe an object/)).toBeInTheDocument();
+  expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/runs"))).toHaveLength(0);
+});
+
+it("keeps a result schema without an object root until the builder removes it", () => {
+  const stored = AgentSpec.Info.parse({
+    ...spec(),
+    io: { output: { schema: { type: "array" } } },
+  });
+  renderEditor({ detail: detail({ spec: stored }) });
+
+  expect(screen.getByRole("button", { name: "Add result field" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Remove result schema" }));
+  expect(screen.getByRole("button", { name: "Add result field" })).toBeEnabled();
 });

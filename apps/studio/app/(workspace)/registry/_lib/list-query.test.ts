@@ -36,11 +36,11 @@ function summary(
 
 const categories: Registry.CategoryCount[] = [
   { name: "common", counts: { policy: 2, prompt: 1 } },
-  { name: "travel", counts: { skill: 3, mcp: 1 } },
+  { name: "travel", counts: { skill: 3 } },
 ];
 
 it("exposes all contract kinds", () => {
-  expect(KINDS).toEqual(["policy", "skill", "mcp", "prompt"]);
+  expect(KINDS).toEqual(["policy", "guardrail", "skill", "prompt"]);
 });
 
 it("parses known params, strips unknown and invalid values and applies safe defaults", () => {
@@ -63,11 +63,11 @@ it("parses known params, strips unknown and invalid values and applies safe defa
 it("serializes only known non-empty queries", () => {
   expect(
     toRegistryListSearch({
-      kind: "mcp",
+      kind: "prompt",
       category: "travel",
-      q: "github",
+      q: "welcome",
     }),
-  ).toBe("kind=mcp&category=travel&q=github");
+  ).toBe("kind=prompt&category=travel&q=welcome");
   expect(
     toRegistryListSearch({ kind: undefined, category: undefined, q: "  " }),
   ).toBe("");
@@ -127,18 +127,18 @@ it("counts filters, kinds per category and category totals", () => {
 
   expect(kindCounts(categories)).toEqual({
     policy: 2,
+    guardrail: 0,
     skill: 3,
-    mcp: 1,
     prompt: 1,
   });
   expect(kindCounts(categories, "travel")).toEqual({
     policy: 0,
+    guardrail: 0,
     skill: 3,
-    mcp: 1,
     prompt: 0,
   });
-  expect(totalItemCount(categories)).toBe(7);
+  expect(totalItemCount(categories)).toBe(6);
   expect(totalItemCount(categories, "common")).toBe(3);
-  expect(categoryItemCount(categories[1]!)).toBe(4);
-  expect(totalRegistryCount(categories)).toBe(7);
+  expect(categoryItemCount(categories[1]!)).toBe(3);
+  expect(totalRegistryCount(categories)).toBe(6);
 });

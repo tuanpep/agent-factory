@@ -12,12 +12,13 @@ const mocks = vi.hoisted(() => ({
   categories: vi.fn(),
   list: vi.fn(),
   replace: vi.fn(),
+  push: vi.fn(),
   search: "",
 }));
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/registry",
-  useRouter: () => ({ replace: mocks.replace }),
+  useRouter: () => ({ replace: mocks.replace, push: mocks.push }),
   useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 
@@ -35,7 +36,6 @@ const ADMIN_ID = "usr_01900000-0000-7000-8000-000000000001";
 const ALICE_ID = "usr_01900000-0000-7000-8000-000000000002";
 const POLICY_ID = "pol_01900000-0000-7000-8000-000000000010";
 const SKILL_ID = "skl_01900000-0000-7000-8000-000000000011";
-const MCP_ID = "mcp_01900000-0000-7000-8000-000000000012";
 const PROMPT_ID = "prm_01900000-0000-7000-8000-000000000013";
 
 const admin = {
@@ -76,14 +76,6 @@ const items = [
     updatedAt: STAMP,
   }),
   Registry.Summary.parse({
-    id: MCP_ID,
-    kind: "mcp",
-    name: "GitHub",
-    category: "travel",
-    description: "GitHub tools",
-    updatedAt: STAMP,
-  }),
-  Registry.Summary.parse({
     id: PROMPT_ID,
     kind: "prompt",
     name: "voice",
@@ -95,7 +87,7 @@ const items = [
 
 const categories: Registry.CategoryCount[] = [
   { name: "common", counts: { policy: 1, prompt: 1 } },
-  { name: "travel", counts: { skill: 1, mcp: 1 } },
+  { name: "travel", counts: { skill: 1 } },
 ];
 
 function renderList(user: typeof admin | typeof contributor) {
@@ -110,6 +102,7 @@ beforeEach(() => {
   clearClientCache();
   mocks.search = "";
   mocks.replace.mockReset();
+  mocks.push.mockReset();
   mocks.categories.mockReset().mockResolvedValue(categories);
   mocks.list
     .mockReset()
@@ -154,14 +147,11 @@ it("lists registry items with kind tabs/counts, columns and admin create action"
 
   await waitFor(() =>
     expect(screen.getByRole("tab", { name: /All kinds/ })).toHaveTextContent(
-      "4",
+      "3",
     ),
   );
   expect(screen.getByRole("tab", { name: /Policies/ })).toHaveTextContent("1");
   expect(screen.getByRole("tab", { name: /Skills/ })).toHaveTextContent("1");
-  expect(screen.getByRole("tab", { name: /MCP servers/ })).toHaveTextContent(
-    "1",
-  );
   expect(screen.getByRole("tab", { name: /Prompt blocks/ })).toHaveTextContent(
     "1",
   );
@@ -184,18 +174,13 @@ it("restores URL kind, category and search state and calls the server query", as
     "true",
   );
   expect(screen.getByText("2 active")).toBeInTheDocument();
-  await waitFor(() =>
-    expect(screen.getByRole("tab", { name: /MCP servers/ })).toHaveTextContent(
-      "1",
-    ),
-  );
   expect(screen.getByRole("tab", { name: /Policies/ })).toHaveTextContent("0");
 });
 
 it("writes tab changes to the URL and keeps the category", async () => {
   mocks.search = "category=travel";
   renderList(admin);
-  await screen.findByRole("link", { name: "GitHub" });
+  await screen.findByRole("link", { name: "travel-policy" });
   fireEvent.click(screen.getByRole("tab", { name: /Skills/ }));
   await waitFor(() =>
     expect(mocks.replace).toHaveBeenCalledWith(
@@ -250,4 +235,22 @@ it("maps a load error to a retryable state", async () => {
   expect(
     await screen.findByRole("link", { name: "safety" }),
   ).toBeInTheDocument();
+});
+
+it("shows the import manifest action only to admins and opens the dialog", async () => {
+  const view = renderList(admin);
+  expect(
+    await screen.findByRole("button", { name: "Import manifest" }),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Import manifest" }));
+  expect(
+    await screen.findByRole("dialog", { name: "Import registry manifest" }),
+  ).toBeInTheDocument();
+  view.unmount();
+
+  clearClientCache();
+  const contributorView = renderList(contributor);
+  await screen.findByRole("link", { name: "safety" });
+  expect(screen.queryByRole("button", { name: "Import manifest" })).toBeNull();
+  contributorView.unmount();
 });

@@ -1,46 +1,95 @@
 import { Engine } from "@xone/agent/engine"
 import { Store } from "@xone/agent/store"
-import type { Artifacts } from "@xone/builder/artifacts"
+import { Tool } from "@xone/agent/tool"
+import { Access } from "@xone/builder/access"
+import { Artifacts } from "@xone/builder/artifacts"
 import { Api } from "@xone/contracts/api"
+import { Artifact } from "@xone/contracts/artifact"
+import type { Auth } from "@xone/contracts/auth"
 import type { Builder } from "@xone/builder/builder"
+import { Evidence } from "@xone/builder/evidence"
 import { Hono } from "hono"
 
+import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
 
 export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   const engine = app.engine
+  const visibleRuns = async (sessionID: string, actor: Auth.Actor) =>
+    Promise.all(
+      (await engine.sessionRuns(sessionID))
+        .filter((run) => Access.canManage(run.userID ?? null, actor))
+        .map((run) => Evidence.run(run, (citations) => app.knowledge.resolveCitations(citations, actor))),
+    )
   return new Hono()
     .get(Api.routes.session.list.path, async (c) => {
       const query = Http.query(c.req.raw, Api.routes.session.list.query)
       if ("response" in query) return query.response
-      return Http.json(await engine.listSessions(query.data))
+      const actor = Middleware.actorOf(c)
+      return Http.json(await engine.listSessions(query.data, Access.isAdmin(actor) ? undefined : actor.id))
     })
     .post(Api.routes.session.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.session.create.body)
       if ("response" in input) return input.response
       try {
-        return Http.json(await engine.createSession(input.data), 201)
+        return Http.json(await engine.createSession(input.data, Middleware.actorOf(c).id), 201)
       } catch (cause) {
         if (cause instanceof Engine.UnknownError) return Http.error("bad_request", cause.message)
         throw cause
       }
     })
     .get(Api.routes.session.get.path, async (c) => {
+      const actor = Middleware.actorOf(c)
       const session = await engine.getSession(c.req.param("sessionID"))
-      return session
-        ? Http.json({ session, runs: await engine.sessionRuns(session.id) })
-        : Http.error("not_found", "No session with that ID")
+      if (!session || !Access.canManage(session.userID ?? null, actor))
+        return Http.error("not_found", "No session with that ID")
+      return Http.json({ session, runs: await visibleRuns(session.id, actor) })
+    })
+    .post(Api.routes.session.upload.path, async (c) => {
+      const sessionID = c.req.param("sessionID")
+      const actor = Middleware.actorOf(c)
+      const session = await engine.getSession(sessionID)
+      if (!session || !Access.canManage(session.userID ?? null, actor))
+        return Http.error("not_found", "No session with that ID")
+      // Required: a page on another site cannot send a custom header without a preflight, which this server refuses.
+      const header = c.req.header(Api.FILE_NAME_HEADER)
+      const decoded = header === undefined ? undefined : safeDecode(header)
+      const name = decoded?.split(/[\\/]/).at(-1)?.trim()
+      if (!name)
+        return Http.error("bad_request", `Give the file name, URI-encoded, in the ${Api.FILE_NAME_HEADER} header`)
+      const mediaType = c.req.header("content-type") ?? "application/octet-stream"
+      if (mediaType.startsWith("multipart/form-data"))
+        return Http.error("bad_request", "Send the file itself as the body, not a form")
+      const bytes = new Uint8Array(await c.req.arrayBuffer())
+      if (!bytes.byteLength) return Http.error("bad_request", "The file is empty")
+      if (bytes.byteLength > Artifact.MAX_UPLOAD_BYTES)
+        return Http.error("bad_request", `Request body is larger than ${Artifact.MAX_UPLOAD_BYTES} bytes`, 413)
+      try {
+        const saved = await artifacts.upload(sessionID, { filename: name, bytes, mediaType }, c.req.raw.signal)
+        return Http.json(saved, 201)
+      } catch (cause) {
+        if (cause instanceof Artifacts.Unavailable) return Http.error("upstream", cause.message)
+        if (cause instanceof Tool.Error) return Http.error("bad_request", cause.message)
+        throw cause
+      }
     })
     .patch(Api.routes.session.update.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.session.update.body)
       if ("response" in input) return input.response
-      const session = await engine.updateSession(c.req.param("sessionID"), input.data)
+      const sessionID = c.req.param("sessionID")
+      const actor = Middleware.actorOf(c)
+      const current = await engine.getSession(sessionID)
+      if (!current || !Access.canManage(current.userID ?? null, actor))
+        return Http.error("not_found", "No session with that ID")
+      const session = await engine.updateSession(sessionID, input.data)
       return session ? Http.json(session) : Http.error("not_found", "No session with that ID")
     })
     .delete(Api.routes.session.remove.path, async (c) => {
       const sessionID = c.req.param("sessionID")
+      const actor = Middleware.actorOf(c)
       const session = await engine.getSession(sessionID)
-      if (!session) return Http.error("not_found", "No session with that ID")
+      if (!session || !Access.canManage(session.userID ?? null, actor))
+        return Http.error("not_found", "No session with that ID")
       const runs = await engine.sessionRuns(sessionID)
       let deleted: boolean
       try {
@@ -55,11 +104,20 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
               message: `The session has ${cause.activeRunIDs.length} active run(s); cancel or wait for them to finish`,
             },
           ],
-          current ? { session: current, runs: await engine.sessionRuns(sessionID) } : undefined,
+          current ? { session: current, runs: await visibleRuns(sessionID, actor) } : undefined,
         )
       }
       if (!deleted) return Http.error("not_found", "No session with that ID")
       await artifacts.deleteRuns(runs.map((run) => run.id))
+      await artifacts.deleteSessions([sessionID])
       return Http.empty()
     })
+}
+
+function safeDecode(value: string) {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return undefined
+  }
 }

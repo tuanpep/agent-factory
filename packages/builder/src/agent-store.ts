@@ -1,8 +1,70 @@
 export * as AgentStore from "./agent-store"
 
-import type { AgentSpec } from "@xone/contracts/agent-spec"
+import type { AgentRelease } from "@xone/contracts/agent-release"
+import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Change } from "@xone/contracts/change"
+import type { Memory } from "@xone/contracts/memory"
+import type { Release } from "@xone/contracts/release"
 
+import { Hash } from "./hash"
 import { Revision } from "./revision"
+
+/** One immutable published version of an agent. */
+export interface VersionRecord {
+  agentID: string
+  version: number
+  spec: AgentSpec.Info
+  hash: string
+  changelog: string | null
+  author: string
+  createdAt: string
+  /** Absent on versions published before releases existed. */
+  release?: Release.Info
+}
+
+/** Who publishes a version and when it must still match the head revision the caller read. */
+export interface PublishOptions {
+  author: string
+  changelog?: string | null
+  expectedRevision?: number
+  /** Stored with the version, in one write. Its root hash must be the draft's. */
+  release?: Pick<Release.Info, "digest" | "manifest">
+}
+
+/** A proposed instruction change opened by memory extraction; never mutates the agent head or published versions. */
+export type InstructionDraftRecord = Memory.InstructionDraft
+
+/** Evidence for opening or merging an instruction draft proposal. */
+export interface ProposeInstructionInput {
+  text: string
+  evidenceRunIDs: readonly string[]
+  now?: Date
+}
+
+/** The editable draft row of an agent, separate from its immutable versions. */
+export interface DraftRecord {
+  agentID: string
+  revision: number
+  hash: string
+  spec: AgentSpec.Info
+  labels: Record<string, number>
+  createdAt: string
+  updatedAt: string
+}
+
+/** Compare-and-swap the label's current target: a version, or null when it must not exist yet. */
+export interface PromoteOptions {
+  expectedVersion?: number | null
+  reason?: string
+  /** Routing weight for new sessions; omitted keeps the current weight and `0` removes it. */
+  weight?: number
+  /** Compare-and-swap on how often the label has moved. */
+  expectedRevision?: number
+  /** Who moved it, and on what evidence, for the release history. */
+  actor?: string
+  reportID?: string
+  restored?: boolean
+}
 
 /** Where agent definitions live. Names are unique, ignoring case. */
 export interface Store {
@@ -13,22 +75,181 @@ export interface Store {
   create(spec: AgentSpec.Info): Promise<Revision.Entry<AgentSpec.Info>>
   /** Compare-and-swap on `expectedRevision`; throws `Revision.ConflictError` with the latest entry when stale. */
   update(spec: AgentSpec.Info, expectedRevision: number): Promise<Revision.Entry<AgentSpec.Info>>
+  /** Saves the draft spec without publishing a version. Compare-and-swap when `expectedRevision` is given. */
+  saveDraft(agentID: string, spec: AgentSpec.Info, expectedRevision?: number): Promise<Revision.Entry<AgentSpec.Info>>
+  /** The draft row with its labels, or undefined when the agent does not exist. */
+  draft(agentID: string): Promise<DraftRecord | undefined>
   remove(id: string): Promise<void>
+  /** Oldest first. */
+  versions(agentID: string): Promise<VersionRecord[]>
+  version(agentID: string, version: number): Promise<VersionRecord | undefined>
+  /** Appends an immutable snapshot of the agent's current draft spec and moves `latest` to it. */
+  publish(agentID: string, options: PublishOptions): Promise<VersionRecord>
+  /**
+   * Opens or merges a pending draft proposal that would append `text` to the agent's instructions.
+   * Same normalized text on one agent merges evidence runs; the agent head and published versions are never changed.
+   */
+  proposeInstruction(agentID: string, input: ProposeInstructionInput): Promise<InstructionDraftRecord>
+  /** Pending and decided instruction drafts for one agent, oldest first. */
+  instructionDrafts(agentID: string): Promise<InstructionDraftRecord[]>
+  instructionDraft(agentID: string, id: string): Promise<InstructionDraftRecord | undefined>
+  /** Label to version pointers, empty when none. */
+  labels(agentID: string): Promise<Record<string, number>>
+  /** The version a label points to, or undefined when the label is absent. */
+  label(agentID: string, label: string): Promise<number | undefined>
+  /** Positive label routing weights for new sessions, keyed by label; empty when routing is off. */
+  routing(agentID: string): Promise<Record<string, number>>
+  /**
+   * Moves or creates a label pointer to a published version. A movement (another version, or one on evidence) appends
+   * to the release history in the same write.
+   */
+  promote(agentID: string, label: string, version: number, options?: PromoteOptions): Promise<AgentSpec.LabelTarget>
+  /** Every label movement of one agent, oldest first. */
+  releaseHistory(agentID: string): Promise<AgentRelease.Movement[]>
+  /** Undefined when the agent has no release policy, the default. */
+  releasePolicy(agentID: string): Promise<AgentRelease.Policy | undefined>
+  /** Undefined removes it. */
+  saveReleasePolicy(agentID: string, policy: AgentRelease.Policy | undefined): Promise<void>
+  /** Reports are immutable and go only with their agent. */
+  saveReleaseReport(report: AgentRelease.Report): Promise<void>
+  /** Newest first. */
+  releaseReports(agentID: string): Promise<AgentRelease.Report[]>
+  releaseReport(agentID: string, id: string): Promise<AgentRelease.Report | undefined>
+  /** Stored maintainers for one agent, oldest first by list order. */
+  maintainers(agentID: string): Promise<string[]>
+  /** Replaces an agent's maintainers. */
+  saveMaintainers(agentID: string, maintainers: string[]): Promise<void>
+  /** Every agent change request, regardless of agent. */
+  changeRequests(): Promise<ChangeRequestRecord[]>
+  /** Saves a change request; with `expectedRevision`, the stored revision must still match. */
+  saveChangeRequest(record: ChangeRequestRecord, expectedRevision?: number): Promise<void>
+  /** Records the label routing split a new session was assigned to. */
+  recordSessionLabel(sessionID: string, label: string): Promise<void>
+  /** The routing split recorded for a session, when any. */
+  sessionLabel(sessionID: string): Promise<string | undefined>
+  /** Routing splits for several sessions keyed by session ID. */
+  sessionLabels(sessionIDs: readonly string[]): Promise<Record<string, string>>
+  /** Removes a session's recorded routing split. */
+  deleteSessionLabel(sessionID: string): Promise<void>
   close(): Promise<void>
+}
+
+/** One user who maintains an agent, in the order the agent lists them. */
+export interface MaintainerRecord {
+  agentID: string
+  userID: string
+}
+
+/** A private draft proposed against a published agent version; approval publishes it. */
+export interface ChangeRequestRecord {
+  id: string
+  agentID: string
+  baseVersion: number
+  revision: number
+  state: Change.State
+  title: string
+  description: string
+  spec: AgentSpec.Info
+  hash: string
+  authorID: string
+  authorName: string
+  review: Change.Review | null
+  conflicts?: Change.FieldError[]
+  createdAt: string
+  updatedAt: string
+}
+
+/** The release a new version is stored with, bound to the draft revision it is published from. */
+export function releaseOf(
+  revision: number,
+  spec: AgentSpec.Info,
+  options: PublishOptions,
+): Pick<VersionRecord, "release"> {
+  if (!options.release) return {}
+  if (options.release.manifest.agent.hash !== Hash.agent(spec))
+    throw new Revision.ConflictError(`Agent ${spec.id} changed while publishing`, { value: spec, revision })
+  return { release: structuredClone({ ...options.release, revision }) }
+}
+
+/** The history entry a label write appends, or undefined when nothing moved. */
+export function movementOf(
+  agentID: string,
+  label: string,
+  version: number,
+  previousVersion: number | undefined,
+  revision: number,
+  options: PromoteOptions,
+): AgentRelease.Movement | undefined {
+  if (previousVersion === version && options.reportID === undefined) return undefined
+  return {
+    agentID,
+    label,
+    revision: revision + 1,
+    version,
+    previousVersion: previousVersion ?? null,
+    actor: options.actor ?? "system",
+    ...(options.reportID === undefined ? {} : { reportID: options.reportID }),
+    ...(options.reason === undefined ? {} : { reason: options.reason }),
+    ...(options.restored ? { restored: true } : {}),
+    createdAt: new Date().toISOString(),
+  }
+}
+
+/** Thrown by the store when a change request write loses a revision race. */
+export class ConflictError extends Error {
+  override name = "AgentChangeConflict"
+}
+
+/** Stable draft id for one agent + normalized instruction text. */
+export function instructionDraftId(agentID: string, text: string) {
+  return Hash.sha256({ agentID, text: normalizeInstruction(text) }).slice(0, 32)
+}
+
+export function normalizeInstruction(text: string) {
+  return text.replace(/\s+/g, " ").trim()
 }
 
 /** In-memory adapter: tests, when nothing should be kept. */
 export function memory(): Store {
-  const records = new Map<string, Revision.Entry<AgentSpec.Info>>()
-  const clone = (entry: Revision.Entry<AgentSpec.Info>): Revision.Entry<AgentSpec.Info> => ({
+  const records = new Map<string, { value: AgentSpec.Info; revision: number; createdAt: string; updatedAt: string }>()
+  const history = new Map<string, VersionRecord[]>()
+  const labels = new Map<string, Map<string, number>>()
+  const routing = new Map<string, Map<string, number>>()
+  const sessionLabelMap = new Map<string, string>()
+  const drafts = new Map<string, InstructionDraftRecord[]>()
+  const maintainerRecords = new Map<string, string[]>()
+  const changeRecords = new Map<string, ChangeRequestRecord>()
+  const movements = new Map<string, AgentRelease.Movement[]>()
+  const releasePolicies = new Map<string, AgentRelease.Policy>()
+  const reports = new Map<string, AgentRelease.Report[]>()
+  const clone = (entry: { value: AgentSpec.Info; revision: number }): Revision.Entry<AgentSpec.Info> => ({
     value: structuredClone(entry.value),
     revision: entry.revision,
   })
+  const cloneVersion = (record: VersionRecord): VersionRecord => structuredClone(record)
+  const cloneDraft = (record: InstructionDraftRecord): InstructionDraftRecord => structuredClone(record)
+  const cloneLabels = (agentID: string): Record<string, number> =>
+    Object.fromEntries([...(labels.get(agentID)?.entries() ?? [])].toSorted(([a], [b]) => a.localeCompare(b)))
+  const cloneRouting = (agentID: string): Record<string, number> =>
+    Object.fromEntries([...(routing.get(agentID)?.entries() ?? [])].toSorted(([a], [b]) => a.localeCompare(b)))
+  const setLabel = (agentID: string, label: string, version: number) => {
+    const pointers = labels.get(agentID) ?? new Map<string, number>()
+    pointers.set(label, version)
+    labels.set(agentID, pointers)
+  }
+  const setRouting = (agentID: string, label: string, weight: number) => {
+    const weights = routing.get(agentID) ?? new Map<string, number>()
+    if (weight === 0) weights.delete(label)
+    else weights.set(label, weight)
+    if (weights.size) routing.set(agentID, weights)
+    else routing.delete(agentID)
+  }
   return {
     list: async () => [...records.values()].map((entry) => structuredClone(entry.value)),
     entries: async () => [...records.values()].map(clone),
     async create(spec) {
-      const entry = { value: structuredClone(spec), revision: 1 }
+      const now = new Date().toISOString()
+      const entry = { value: structuredClone(spec), revision: 1, createdAt: now, updatedAt: now }
       records.set(spec.id, entry)
       return clone(entry)
     },
@@ -37,11 +258,209 @@ export function memory(): Store {
       if (!current || current.revision !== expectedRevision) {
         throw new Revision.ConflictError(`Agent ${spec.id} changed while saving`, current ? clone(current) : undefined)
       }
-      const next = { value: structuredClone(spec), revision: current.revision + 1 }
+      const next = {
+        value: structuredClone(spec),
+        revision: current.revision + 1,
+        createdAt: current.createdAt,
+        updatedAt: new Date().toISOString(),
+      }
       records.set(spec.id, next)
       return clone(next)
     },
-    remove: async (id) => void records.delete(id),
+    async saveDraft(agentID, spec, expectedRevision) {
+      const current = records.get(agentID)
+      if (!current) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
+      if (expectedRevision !== undefined && current.revision !== expectedRevision) {
+        throw new Revision.ConflictError(`Agent ${agentID} changed while saving`, clone(current))
+      }
+      const next = {
+        value: structuredClone({ ...spec, id: agentID }),
+        revision: current.revision + 1,
+        createdAt: current.createdAt,
+        updatedAt: new Date().toISOString(),
+      }
+      records.set(agentID, next)
+      return clone(next)
+    },
+    async draft(agentID) {
+      const current = records.get(agentID)
+      if (!current) return undefined
+      return {
+        agentID,
+        revision: current.revision,
+        hash: Hash.agent(current.value),
+        spec: structuredClone(current.value),
+        labels: cloneLabels(agentID),
+        createdAt: current.createdAt,
+        updatedAt: current.updatedAt,
+      }
+    },
+    async remove(id) {
+      records.delete(id)
+      history.delete(id)
+      drafts.delete(id)
+      labels.delete(id)
+      maintainerRecords.delete(id)
+      for (const [changeID, change] of changeRecords) if (change.agentID === id) changeRecords.delete(changeID)
+      routing.delete(id)
+      movements.delete(id)
+      releasePolicies.delete(id)
+      reports.delete(id)
+    },
+    versions: async (agentID) =>
+      (history.get(agentID) ?? []).map(cloneVersion).toSorted((a, b) => a.version - b.version),
+    async version(agentID, version) {
+      const found = history.get(agentID)?.find((record) => record.version === version)
+      return found && cloneVersion(found)
+    },
+    async publish(agentID, options) {
+      const current = records.get(agentID)
+      if (!current) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
+      if (options.expectedRevision !== undefined && current.revision !== options.expectedRevision) {
+        throw new Revision.ConflictError(`Agent ${agentID} changed while saving`, clone(current))
+      }
+      const spec = structuredClone(current.value)
+      const list = history.get(agentID) ?? []
+      const record: VersionRecord = {
+        agentID,
+        version: Math.max(0, ...list.map((entry) => entry.version)) + 1,
+        spec,
+        hash: Hash.agent(spec),
+        changelog: options.changelog ?? null,
+        author: options.author,
+        createdAt: new Date().toISOString(),
+        ...releaseOf(current.revision, spec, options),
+      }
+      list.push(record)
+      history.set(agentID, list)
+      setLabel(agentID, "latest", record.version)
+      return cloneVersion(record)
+    },
+    async proposeInstruction(agentID, input) {
+      const text = normalizeInstruction(input.text).slice(0, 500)
+      if (!text) throw new Error("Instruction draft text is empty")
+      const runIDs = [...new Set(input.evidenceRunIDs.map((id) => id.trim()).filter(Boolean))]
+      if (!runIDs.length) throw new Error("Instruction draft needs at least one evidence run")
+      const id = instructionDraftId(agentID, text)
+      const now = (input.now ?? new Date()).toISOString()
+      const list = drafts.get(agentID) ?? []
+      const existing = list.find((entry) => entry.id === id)
+      if (existing) {
+        const evidenceRunIDs = [...existing.evidenceRunIDs]
+        for (const runID of runIDs) {
+          if (!evidenceRunIDs.includes(runID)) evidenceRunIDs.push(runID)
+        }
+        const next: InstructionDraftRecord = {
+          ...existing,
+          text,
+          evidenceRunIDs,
+          updatedAt: now,
+        }
+        drafts.set(
+          agentID,
+          list.map((entry) => (entry.id === id ? next : entry)),
+        )
+        return cloneDraft(next)
+      }
+      const created: InstructionDraftRecord = {
+        id,
+        agentID,
+        text,
+        evidenceRunIDs: runIDs,
+        status: "pending",
+        createdAt: now,
+        updatedAt: now,
+      }
+      list.push(created)
+      drafts.set(agentID, list)
+      return cloneDraft(created)
+    },
+    instructionDrafts: async (agentID) =>
+      (drafts.get(agentID) ?? [])
+        .map(cloneDraft)
+        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)),
+    async instructionDraft(agentID, id) {
+      const found = drafts.get(agentID)?.find((entry) => entry.id === id)
+      return found && cloneDraft(found)
+    },
+    labels: async (agentID) => cloneLabels(agentID),
+    async label(agentID, label) {
+      return labels.get(agentID)?.get(label)
+    },
+    routing: async (agentID) => cloneRouting(agentID),
+    async promote(agentID, label, version, options = {}) {
+      if (!records.has(agentID)) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
+      if (!history.get(agentID)?.some((record) => record.version === version)) {
+        throw new Error(`Agent ${agentID} has no published version ${version}`)
+      }
+      if (options.weight !== undefined && (!Number.isInteger(options.weight) || options.weight < 0)) {
+        throw new Error("Routing weight must be a non-negative integer")
+      }
+      const current = labels.get(agentID)?.get(label)
+      const expected = options.expectedVersion
+      if (expected !== undefined && (expected === null ? current !== undefined : current !== expected)) {
+        throw new Revision.ConflictError(
+          `Label ${label} on agent ${agentID} changed while saving`,
+          current === undefined ? undefined : { value: { label, version: current }, revision: current },
+        )
+      }
+      const moved = movements.get(agentID) ?? []
+      const revision = moved.filter((entry) => entry.label === label).length
+      if (options.expectedRevision !== undefined && options.expectedRevision !== revision) {
+        throw new Revision.ConflictError(
+          `Label ${label} on agent ${agentID} changed while saving`,
+          current === undefined ? undefined : { value: { label, version: current }, revision: current },
+        )
+      }
+      const movement = movementOf(agentID, label, version, current, revision, options)
+      if (movement) movements.set(agentID, [...moved, movement])
+      setLabel(agentID, label, version)
+      if (options.weight !== undefined) setRouting(agentID, label, options.weight)
+      return AgentSpec.LabelTarget.parse({ label, version })
+    },
+    releaseHistory: async (agentID) => structuredClone(movements.get(agentID) ?? []),
+    releasePolicy: async (agentID) => structuredClone(releasePolicies.get(agentID)),
+    async saveReleasePolicy(agentID, policy) {
+      if (policy) releasePolicies.set(agentID, structuredClone(policy))
+      else releasePolicies.delete(agentID)
+    },
+    async saveReleaseReport(report) {
+      reports.set(report.agentID, [structuredClone(report), ...(reports.get(report.agentID) ?? [])])
+    },
+    releaseReports: async (agentID) => structuredClone(reports.get(agentID) ?? []),
+    async releaseReport(agentID, id) {
+      return structuredClone(reports.get(agentID)?.find((report) => report.id === id))
+    },
+    maintainers: async (agentID) => [...(maintainerRecords.get(agentID) ?? [])],
+    async saveMaintainers(agentID, maintainers) {
+      maintainerRecords.set(agentID, [...new Set(maintainers)])
+    },
+    changeRequests: async () => [...changeRecords.values()].map((record) => structuredClone(record)),
+    async saveChangeRequest(record, expectedRevision) {
+      if (expectedRevision !== undefined) {
+        const existing = changeRecords.get(record.id)
+        if (!existing || existing.revision !== expectedRevision)
+          throw new ConflictError(`Change request ${record.id} changed while saving`)
+      }
+      changeRecords.set(record.id, structuredClone(record))
+    },
+    async recordSessionLabel(sessionID, label) {
+      sessionLabelMap.set(sessionID, label)
+    },
+    async sessionLabel(sessionID) {
+      return sessionLabelMap.get(sessionID)
+    },
+    async sessionLabels(sessionIDs) {
+      const found: Record<string, string> = {}
+      for (const id of sessionIDs) {
+        const label = sessionLabelMap.get(id)
+        if (label !== undefined) found[id] = label
+      }
+      return found
+    },
+    async deleteSessionLabel(sessionID) {
+      sessionLabelMap.delete(sessionID)
+    },
     close: async () => {},
   }
 }

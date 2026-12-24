@@ -8,13 +8,17 @@ import { Identifier } from "./identifier"
 export const prefixes = {
   agent: "agt",
   policy: "pol",
+  guardrail: "grd",
   skill: "skl",
   mcp: "mcp",
   prompt: "prm",
   file: "fil",
   run: "run",
+  effect: "eff",
+  wait: "wat",
   session: "session",
   permission: "per",
+  input: "inp",
   rule: "rul",
   artifact: "art",
   process: "proc",
@@ -22,7 +26,26 @@ export const prefixes = {
   toolboxTest: "tbt",
   user: "usr",
   toolboxReview: "tbr",
+  changeRequest: "crq",
+  changeReview: "chr",
   provider: "prv",
+  connection: "con",
+  memory: "mem",
+  knowledgeBase: "knb",
+  knowledgeDocument: "knd",
+  trigger: "trg",
+  score: "scr",
+  evaluation: "evl",
+  agentKey: "aak",
+  binding: "bnd",
+  channel: "chn",
+  channelAction: "cha",
+  channelDelivery: "chd",
+  agentTest: "ats",
+  agentTestRun: "atr",
+  releaseReport: "rrp",
+  pat: "pat",
+  authToken: "atk",
 } as const
 export type Kind = keyof typeof prefixes
 
@@ -35,6 +58,7 @@ function schema(prefix: string) {
 
 export const Agent = schema(prefixes.agent)
 export const Policy = schema(prefixes.policy)
+export const Guardrail = schema(prefixes.guardrail)
 export const Skill = schema(prefixes.skill)
 export const McpServer = schema(prefixes.mcp)
 export const Prompt = schema(prefixes.prompt)
@@ -43,7 +67,25 @@ export const Toolbox = schema(prefixes.toolbox)
 export const ToolboxTest = schema(prefixes.toolboxTest)
 export const User = schema(prefixes.user)
 export const ToolboxReview = schema(prefixes.toolboxReview)
+export const ChangeRequest = schema(prefixes.changeRequest)
+export const ChangeReview = schema(prefixes.changeReview)
 export const Provider = schema(prefixes.provider)
+export const Connection = schema(prefixes.connection)
+export const Memory = schema(prefixes.memory)
+export const KnowledgeBase = schema(prefixes.knowledgeBase)
+export const KnowledgeDocument = schema(prefixes.knowledgeDocument)
+export const Trigger = schema(prefixes.trigger)
+export const Score = schema(prefixes.score)
+export const Evaluation = schema(prefixes.evaluation)
+export const AgentKey = schema(prefixes.agentKey)
+export const Binding = schema(prefixes.binding)
+export const Channel = schema(prefixes.channel)
+export const ChannelAction = schema(prefixes.channelAction)
+export const AgentTest = schema(prefixes.agentTest)
+export const AgentTestRun = schema(prefixes.agentTestRun)
+export const ReleaseReport = schema(prefixes.releaseReport)
+export const Token = schema(prefixes.pat)
+export const AuthToken = schema(prefixes.authToken)
 
 export function create(kind: Kind) {
   return Identifier.ascending(prefixes[kind])

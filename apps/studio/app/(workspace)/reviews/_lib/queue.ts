@@ -108,3 +108,12 @@ export function joinReviewQueue(
     toolbox: reviewToolbox(index, review.toolboxID),
   }));
 }
+
+/** Change request reviews open the Changes tab at that change request; draft reviews open Versions. */
+export function reviewHref(
+  review: Pick<ToolboxReview.Record, "toolboxID" | "changeID">,
+): string {
+  const base = `/toolboxes/${review.toolboxID}`;
+  if (review.changeID === undefined) return `${base}?tab=versions`;
+  return `${base}?tab=changes&change=${encodeURIComponent(review.changeID)}`;
+}

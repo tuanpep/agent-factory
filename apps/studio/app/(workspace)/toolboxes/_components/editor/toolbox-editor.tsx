@@ -12,7 +12,7 @@ import {
 } from "@mantine/core";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
-import { IconAlertTriangle, IconTrash } from "@tabler/icons-react";
+import { IconAlertTriangle, IconGitFork, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -31,8 +31,12 @@ import {
   FieldIssueSummary,
   useFieldLabels,
 } from "@/app/_components/field-issue-summary";
+import { FormSection } from "@/app/_components/form-section";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
-import { SectionTabs } from "@/app/_components/section-tabs";
+import {
+  SectionPanels,
+  type SectionTabItem,
+} from "@/app/_components/section-tabs";
 import { StickyActionBar } from "@/app/_components/sticky-actions";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
@@ -45,11 +49,15 @@ import {
   type PathLabelOptions,
 } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
-import { canManageToolbox } from "@/app/_lib/roles";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { AuthSchemesPanel } from "./auth-schemes-panel";
+import { ChangesPanel } from "../changes/changes-panel";
+import { ForkModal } from "../fork-modal";
+import { SettingsPanel } from "../settings/settings-panel";
 import { GeneralPanel } from "./general-panel";
 import { OperationsPanel } from "./operations-panel";
 import { SourcesPanel } from "./sources-panel";
+import { canMaintainToolbox } from "../../_lib/settings";
 import { parseToolboxTab, validationTabCounts } from "../../_lib/tabs";
 import { TestPanel } from "../test/test-panel";
 import { hashMatchState } from "../../_lib/toolbox-diff";
@@ -58,8 +66,10 @@ import {
   afterPublishedChange,
   conflictFromFailure,
   emptyDraft,
+  mergeSavedOpenApi,
   toDraft,
   toInput,
+  type AuthSchemeDraft,
   type ExpectedVersions,
   type SourceDraft,
   type ToolboxDraft,
@@ -119,6 +129,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
   const tTabs = useTranslations("Toolboxes.tabs");
   const tActions = useTranslations("Toolboxes.actions");
   const tDelete = useTranslations("Toolboxes.delete");
+  const tFork = useTranslations("Toolboxes.fork");
   const { user } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
@@ -148,6 +159,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
   const [reloadOpen, setReloadOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string>();
+  const [forkOpen, setForkOpen] = useState(false);
   const { pending, runDetailed } = useAction();
   const deleteAction = useAction();
   const secrets = useResource("secret.list", loadSecrets);
@@ -157,15 +169,19 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     [secrets.data],
   );
   const canManage =
-    loaded === undefined ? true : canManageToolbox(user, loaded.ownerID);
+    loaded === undefined ? true : canMaintainToolbox(user, loaded);
   const isNew = loaded === undefined;
   const guard = useDirtyGuard(draft, baseline, { disabled: !canManage });
   const labels = useMemo<PathLabelOptions>(() => {
     const items: Record<string, string> = {};
+    draft.auth.forEach((scheme, index) => {
+      items[`auth.${index}`] =
+        scheme.id.trim() || t("authSchemes.untitled", { count: index + 1 });
+    });
     draft.sources.forEach((source, index) => {
       items[`sources.${index}`] =
         source.name.trim() || t("sources.untitled", { count: index + 1 });
-      if (source.type !== "api") return;
+      if (source.type === "native" || source.type === "mcp") return;
       source.credentials.forEach((credential, credentialIndex) => {
         const at = `sources.${index}.credentials.${credentialIndex}`;
         items[at] =
@@ -179,8 +195,11 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
           t("operations.untitled", { count: operationIndex + 1 });
       });
     });
+    (draft.tests ?? []).forEach((test, index) => {
+      items[`tests.${index}`] = test.operation || `#${index + 1}`;
+    });
     return { items };
-  }, [draft.sources, t]);
+  }, [draft.auth, draft.sources, draft.tests, t]);
 
   useEffect(() => {
     if (issueFocusTick === 0 || Object.keys(issues).length === 0) return;
@@ -201,6 +220,10 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
 
   function changeSources(sources: SourceDraft[]) {
     applyDraft({ ...draft, sources });
+  }
+
+  function changeAuth(auth: AuthSchemeDraft[]) {
+    applyDraft({ ...draft, auth });
   }
 
   function changeTab(next: string) {
@@ -281,14 +304,17 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     setConflict(undefined);
     setValidation(undefined);
     setSaved(true);
-    setBaseline(draft);
     invalidate("toolbox.list");
     if (loaded) {
+      const nextDraft = mergeSavedOpenApi(draft, done.value.spec);
+      setDraft(nextDraft);
+      setBaseline(nextDraft);
       setLoaded(done.value);
       setExpected((current) => afterDraftSave(current, done.value));
       invalidate(`toolbox:${done.value.id}`);
       return;
     }
+    setBaseline(draft);
     router.push(`/toolboxes/${done.value.id}`);
   }
 
@@ -321,7 +347,9 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       target = savedResult.value;
       setLoaded(target);
       setExpected((current) => afterDraftSave(current, target));
-      setBaseline(draft);
+      const nextDraft = mergeSavedOpenApi(draft, target.spec);
+      setDraft(nextDraft);
+      setBaseline(nextDraft);
       setSaved(true);
       setConflict(undefined);
       invalidate("toolbox.list");
@@ -474,8 +502,158 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       ? tEditor("meta.unpublished")
       : `v${conflict.current.publishedVersion}`;
 
+  const tabItems: SectionTabItem[] = [
+    {
+      value: "general",
+      label: tTabs("general"),
+      badge: badge(tabCounts.general),
+      content: (
+        <GeneralPanel
+          draft={draft}
+          issues={issues}
+          readOnly={!canManage}
+          prefixEditable={isNew && canManage}
+          onChange={(patch) => applyDraft({ ...draft, ...patch })}
+        />
+      ),
+    },
+    {
+      value: "auth",
+      label: tTabs("auth"),
+      badge: badge(tabCounts.auth),
+      content: (
+        <AuthSchemesPanel
+          schemes={draft.auth}
+          issues={issues}
+          readOnly={!canManage}
+          onChange={changeAuth}
+        />
+      ),
+    },
+    {
+      value: "sources",
+      label: tTabs("sources"),
+      badge: badge(tabCounts.sources),
+      content: (
+        <SourcesPanel
+          sources={draft.sources}
+          issues={issues}
+          readOnly={!canManage}
+          secretNames={secretNames}
+          toolboxID={loaded?.id}
+          expectedDraftVersion={expected.draftVersion}
+          dirty={guard.dirty}
+          onChange={changeSources}
+          onSynced={applyImportedDetail}
+          onConflict={showConflict}
+        />
+      ),
+    },
+    {
+      value: "operations",
+      label: tTabs("operations"),
+      badge: badge(tabCounts.operations),
+      content: (
+        <OperationsPanel
+          sources={draft.sources}
+          issues={issues}
+          validation={validation}
+          labels={labels}
+          readOnly={!canManage}
+          selected={searchParams.get("op") ?? undefined}
+          toolboxID={loaded?.id}
+          expectedDraftVersion={expected.draftVersion}
+          revision={`${
+            loaded
+              ? `${loaded.id}:${loaded.draftVersion}:${loaded.draftHash}`
+              : "new"
+          }:${editorRevision}`}
+          dirty={guard.dirty}
+          onSelect={changeOperationSelection}
+          onChange={changeSources}
+          onImported={applyImportedDetail}
+          onConflict={showConflict}
+        />
+      ),
+    },
+    {
+      value: "test",
+      label: tTabs("test"),
+      badge: badge(tabCounts.test),
+      content: (
+        <TestPanel
+          toolboxID={loaded?.id}
+          draft={draft}
+          lastTest={loaded?.lastTest ?? null}
+          canManage={canManage}
+          dirty={guard.dirty}
+          issues={issues}
+          onTestsChange={(tests) => applyDraft({ ...draft, tests })}
+        />
+      ),
+    },
+    {
+      value: "versions",
+      label: tTabs("versions"),
+      badge: badge(tabCounts.versions),
+      content: (
+        <VersionsPanel
+          detail={loaded}
+          user={user}
+          expected={expected}
+          dirty={guard.dirty}
+          busy={pending || deleteAction.pending}
+          onDetailChange={applyReviewDetail}
+          onReviewChange={applyReviewRecord}
+          onConflict={showConflict}
+          onNavigate={guard.onNavigate}
+        />
+      ),
+    },
+    {
+      value: "changes",
+      label: tTabs("changes"),
+      content: loaded ? (
+        <ChangesPanel
+          detail={loaded}
+          user={user}
+          onDetailChange={applyReviewDetail}
+        />
+      ) : (
+        <FormSection id="changes" title={tTabs("changes")}>
+          <Text size="sm" c="dimmed">
+            {t("changes.saveFirst")}
+          </Text>
+        </FormSection>
+      ),
+    },
+    {
+      value: "settings",
+      label: tTabs("settings"),
+      content: loaded ? (
+        <SettingsPanel
+          detail={loaded}
+          user={user}
+          onDetailChange={applyReviewDetail}
+        />
+      ) : (
+        <FormSection id="settings" title={tTabs("settings")}>
+          <Text size="sm" c="dimmed">
+            {t("settings.saveFirst")}
+          </Text>
+        </FormSection>
+      ),
+    },
+  ];
+
   return (
     <EditorPage
+      tabs={{
+        items: tabItems,
+        value: tab,
+        onChange: changeTab,
+        ariaLabel: tTabs("label"),
+      }}
       width="toolbox"
       title={
         draft.name.trim() ||
@@ -493,19 +671,31 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       }
       meta={meta}
       actions={
-        loaded && canManage ? (
-          <Button
-            variant="subtle"
-            color="red"
-            leftSection={<IconTrash size={16} aria-hidden />}
-            onClick={() => {
-              setDeleteError(undefined);
-              setDeleteOpen(true);
-            }}
-            disabled={pending || deleteAction.pending}
-          >
-            {tActions("delete")}
-          </Button>
+        loaded ? (
+          <Group gap="sm" wrap="wrap">
+            <Button
+              variant="default"
+              leftSection={<IconGitFork size={16} aria-hidden />}
+              onClick={() => setForkOpen(true)}
+              disabled={pending || deleteAction.pending}
+            >
+              {tFork("action")}
+            </Button>
+            {canManage && (
+              <Button
+                variant="subtle"
+                color="red"
+                leftSection={<IconTrash size={16} aria-hidden />}
+                onClick={() => {
+                  setDeleteError(undefined);
+                  setDeleteOpen(true);
+                }}
+                disabled={pending || deleteAction.pending}
+              >
+                {tActions("delete")}
+              </Button>
+            )}
+          </Group>
         ) : undefined
       }
     >
@@ -548,100 +738,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
           {validation && (
             <ValidationAlert validation={validation} labels={labels} />
           )}
-          <SectionTabs
-            ariaLabel={tTabs("label")}
-            value={tab}
-            onChange={changeTab}
-            items={[
-              {
-                value: "general",
-                label: tTabs("general"),
-                badge: badge(tabCounts.general),
-                content: (
-                  <GeneralPanel
-                    draft={draft}
-                    issues={issues}
-                    readOnly={!canManage}
-                    prefixEditable={isNew && canManage}
-                    onChange={(patch) => applyDraft({ ...draft, ...patch })}
-                  />
-                ),
-              },
-              {
-                value: "sources",
-                label: tTabs("sources"),
-                badge: badge(tabCounts.sources),
-                content: (
-                  <SourcesPanel
-                    sources={draft.sources}
-                    issues={issues}
-                    readOnly={!canManage}
-                    secretNames={secretNames}
-                    onChange={changeSources}
-                  />
-                ),
-              },
-              {
-                value: "operations",
-                label: tTabs("operations"),
-                badge: badge(tabCounts.operations),
-                content: (
-                  <OperationsPanel
-                    sources={draft.sources}
-                    issues={issues}
-                    validation={validation}
-                    labels={labels}
-                    readOnly={!canManage}
-                    selected={searchParams.get("op") ?? undefined}
-                    toolboxID={loaded?.id}
-                    expectedDraftVersion={expected.draftVersion}
-                    revision={`${
-                      loaded
-                        ? `${loaded.id}:${loaded.draftVersion}:${loaded.draftHash}`
-                        : "new"
-                    }:${editorRevision}`}
-                    dirty={guard.dirty}
-                    onSelect={changeOperationSelection}
-                    onChange={changeSources}
-                    onImported={applyImportedDetail}
-                    onConflict={showConflict}
-                  />
-                ),
-              },
-              {
-                value: "test",
-                label: tTabs("test"),
-                badge: badge(tabCounts.test),
-                content: (
-                  <TestPanel
-                    toolboxID={loaded?.id}
-                    draft={draft}
-                    lastTest={loaded?.lastTest ?? null}
-                    canManage={canManage}
-                    dirty={guard.dirty}
-                  />
-                ),
-              },
-              {
-                value: "versions",
-                label: tTabs("versions"),
-                badge: badge(tabCounts.versions),
-                content: (
-                  <VersionsPanel
-                    detail={loaded}
-                    user={user}
-                    expected={expected}
-                    dirty={guard.dirty}
-                    busy={pending || deleteAction.pending}
-                    onDetailChange={applyReviewDetail}
-                    onReviewChange={applyReviewRecord}
-                    onConflict={showConflict}
-                    onNavigate={guard.onNavigate}
-                  />
-                ),
-              },
-            ]}
-          />
+          <SectionPanels items={tabItems} />
           <StickyActionBar>
             <SaveStatus state={saveState} error={failure} />
             <Group gap="sm" wrap="wrap">
@@ -691,6 +788,18 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       >
         <Text size="sm">{tEditor("conflict.reloadBody")}</Text>
       </ConfirmModal>
+      {loaded && (
+        <ForkModal
+          opened={forkOpen}
+          detail={loaded}
+          onClose={() => setForkOpen(false)}
+          onForked={(forked) => {
+            setForkOpen(false);
+            invalidate("toolbox.list");
+            router.push(`/toolboxes/${forked.id}`);
+          }}
+        />
+      )}
       <ConfirmModal
         opened={deleteOpen}
         onClose={() => setDeleteOpen(false)}

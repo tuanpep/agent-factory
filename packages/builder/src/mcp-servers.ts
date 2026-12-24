@@ -1,33 +1,41 @@
 export * as McpServers from "./mcp-servers"
 
+import { Redact } from "@xone/agent/redact"
 import { Tool } from "@xone/agent/tool"
 import { McpTools } from "@xone/agent/tool/mcp"
 import { Registry } from "@xone/contracts/registry"
+import type { Toolbox } from "@xone/contracts/toolbox"
+
+/** One HTTP MCP server to connect to: a toolbox source, keyed by `id`. */
+export interface Target {
+  id: string
+  prefix: string
+  transport: Toolbox.McpSource["transport"]
+}
 
 /**
- * Live connections to the registry's MCP servers, by item ID. A server that fails keeps its error, which agents using
- * it report as a compile error until it connects.
+ * Live connections to MCP servers, by target key. A server that fails keeps its error, which agents using it report
+ * as a compile error until it connects.
  */
 export interface Pool {
   /** The server's tools, or why it has none. */
   get(id: string): McpTools.Connection | { error: string }
   /** Connects with the new settings, then closes the old connection. Rejects, changing nothing, when it fails. */
-  replace(item: Registry.Of<"mcp">): Promise<void>
+  replace(item: Target): Promise<void>
   /** Connects without keeping the connection, and lists the tools. */
-  test(item: Registry.Of<"mcp">): Promise<McpTools.Connection["tools"]>
+  test(item: Target): Promise<McpTools.Connection["tools"]>
   /**
    * Connects with current settings and closes the old connection, recording the failure instead of rejecting: used
    * at startup and when settings change, so one bad server does not stop the app.
    */
-  start(item: Registry.Of<"mcp">): Promise<void>
+  start(item: Target): Promise<void>
   close(id: string): Promise<void>
   closeAll(): Promise<void>
 }
 
 /**
  * `env` fills `${env:NAME}` in header values, for the names the settings `registry.allowEnv` currently allows: a name
- * outside it, or in a URL, is refused, so an item's author cannot read a secret the operator did not offer. Servers
- * that start a command are never started here: only HTTP MCP servers are supported.
+ * outside it, or in a URL, is refused, so an author cannot read a secret the operator did not offer.
  */
 export function pool(
   env: Record<string, string | undefined>,
@@ -41,24 +49,22 @@ export function pool(
     [...new Set([...allowedEnv().map((name) => env[name]), ...known(), ...extra])]
       .filter((value): value is string => typeof value === "string" && value.length > 0)
       .toSorted((a, b) => b.length - a.length)
-  const redactWith = (text: string, secrets: readonly string[]) =>
-    secrets.reduce((out, secret) => out.replaceAll(secret, "***"), text)
   const redactCauseWith = (cause: unknown, secrets: readonly string[]) => {
-    const redact = (text: string) => redactWith(text, secrets)
+    const redact = (text: string) => Redact.text(text, secrets)
     if (cause instanceof Tool.Error) return new Tool.Error(redact(cause.message))
     if (cause instanceof Error) return new Error(redact(cause.message))
     return new Error(redact(String(cause)))
   }
 
   // Async, so a missing variable rejects like a failed connection instead of throwing.
-  const connect = async (item: Registry.Of<"mcp">) => {
+  const connect = async (item: Target) => {
     try {
-      const connection = await McpTools.connect(item.spec.prefix, server(item.spec.transport, env, allowedEnv()))
+      const connection = await McpTools.connect(item.prefix, server(item.transport, env, allowedEnv()))
       // Keep the secrets resolved at connect time redacted until this connection closes, while also redacting any
       // newly known secret values from later settings or toolbox updates.
       const resolved = secretsList()
       const activeSecrets = () => secretsList(resolved)
-      const redact = (text: string) => redactWith(text, activeSecrets())
+      const redact = (text: string) => Redact.text(text, activeSecrets())
       return {
         ...connection,
         tools: connection.tools.map((tool) => {
@@ -67,13 +73,13 @@ export function pool(
             name: redact(tool.name),
             ...(tool.remoteName === undefined ? {} : { remoteName: redact(tool.remoteName) }),
             description: redact(tool.description),
-            parameters: redactDeep(tool.parameters, activeSecrets()) as Record<string, unknown>,
+            parameters: Redact.value(tool.parameters, activeSecrets()) as Record<string, unknown>,
             ...(tool.outputSchema === undefined
               ? {}
-              : { outputSchema: redactDeep(tool.outputSchema, activeSecrets()) as Record<string, unknown> }),
+              : { outputSchema: Redact.value(tool.outputSchema, activeSecrets()) as Record<string, unknown> }),
             ...(tool.annotations === undefined
               ? {}
-              : { annotations: redactDeep(tool.annotations, activeSecrets()) as Record<string, unknown> }),
+              : { annotations: Redact.value(tool.annotations, activeSecrets()) as Record<string, unknown> }),
             ...(tool.resources === undefined
               ? {}
               : { resources: (input: unknown) => tool.resources?.(input).map(redact) ?? [] }),
@@ -87,16 +93,19 @@ export function pool(
                       name: redact(rebound.name),
                       ...(rebound.remoteName === undefined ? {} : { remoteName: redact(rebound.remoteName) }),
                       description: redact(rebound.description),
-                      parameters: redactDeep(rebound.parameters, activeSecrets()) as Record<string, unknown>,
+                      parameters: Redact.value(rebound.parameters, activeSecrets()) as Record<string, unknown>,
                       ...(rebound.outputSchema === undefined
                         ? {}
                         : {
-                            outputSchema: redactDeep(rebound.outputSchema, activeSecrets()) as Record<string, unknown>,
+                            outputSchema: Redact.value(rebound.outputSchema, activeSecrets()) as Record<
+                              string,
+                              unknown
+                            >,
                           }),
                       ...(rebound.annotations === undefined
                         ? {}
                         : {
-                            annotations: redactDeep(rebound.annotations, activeSecrets()) as Record<string, unknown>,
+                            annotations: Redact.value(rebound.annotations, activeSecrets()) as Record<string, unknown>,
                           }),
                       async execute(input: unknown, context: Tool.Context) {
                         try {
@@ -160,7 +169,7 @@ export function pool(
     },
     async start(item) {
       const next = await connect(item).catch((cause: unknown) => ({
-        error: redactWith(cause instanceof Error ? cause.message : String(cause), secretsList()),
+        error: Redact.text(cause instanceof Error ? cause.message : String(cause), secretsList()),
       }))
       const previous = live.get(item.id)
       live.set(item.id, next)
@@ -171,19 +180,8 @@ export function pool(
   }
 }
 
-function redactDeep(value: unknown, secrets: readonly string[]): unknown {
-  if (typeof value === "string") return secrets.reduce((out, secret) => out.replaceAll(secret, "***"), value)
-  if (Array.isArray(value)) return value.map((item) => redactDeep(item, secrets))
-  if (value && typeof value === "object")
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, redactDeep(item, secrets)]),
-    )
-  return value
-}
-
-/** Names the item uses that `allowEnv` does not list. */
-export function refused(transport: Registry.McpSpec["transport"], allowEnv: readonly string[]): string[] {
-  if (transport.type !== "http") return []
+/** Names the source uses that `allowEnv` does not list. */
+export function refused(transport: Toolbox.McpSource["transport"], allowEnv: readonly string[]): string[] {
   const names = Object.values(transport.headers).flatMap((value) =>
     [...value.matchAll(Registry.ENV_REFERENCE)].map((match) => match[1]!),
   )
@@ -192,12 +190,10 @@ export function refused(transport: Registry.McpSpec["transport"], allowEnv: read
 
 /** The transport with every `${env:NAME}` in header values filled. Throws, naming the variable, when it cannot be. */
 function server(
-  transport: Registry.McpSpec["transport"],
+  transport: Toolbox.McpSource["transport"],
   env: Record<string, string | undefined>,
   allowEnv: readonly string[],
 ): McpTools.Server {
-  if (transport.type === "stdio")
-    throw new Error("Stdio MCP servers are not started from the registry; use an HTTP MCP server instead")
   const [name] = refused(transport, allowEnv)
   if (name) throw new Error(`Environment variable ${name} is not allowed; enable it in settings registry.allowEnv`)
   const fill = (value: string) =>

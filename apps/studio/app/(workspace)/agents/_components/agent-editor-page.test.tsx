@@ -21,7 +21,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mocks.push }),
+  useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
+  usePathname: () => "/agents",
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -67,7 +69,26 @@ const admin = {
 const detail = {
   spec: AgentSpec.Info.parse({ id: AGENT_ID, name: "orders-agent" }),
   errors: [] as AgentSpec.FieldError[],
+  revision: 1,
 };
+
+const draftRecord = AgentSpec.Draft.parse({
+  agentID: AGENT_ID,
+  revision: 1,
+  hash: "a".repeat(64),
+  spec: detail.spec,
+  errors: [],
+  labels: { latest: 1, production: 1 },
+  createdAt: STAMP,
+  updatedAt: STAMP,
+});
+
+function json(data: unknown): Response {
+  return new Response(JSON.stringify(data), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
 
 function renderPage(page: ReactNode, user: typeof contributor | typeof admin) {
   return render(
@@ -83,9 +104,34 @@ beforeEach(() => {
   mocks.registry.mockReset().mockResolvedValue([]);
   mocks.toolboxes.mockReset().mockResolvedValue([]);
   mocks.providers.mockReset().mockResolvedValue([]);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/api/agents/${AGENT_ID}/draft`)) {
+        return json(draftRecord);
+      }
+      if (url.endsWith(`/api/agents/${AGENT_ID}/versions`)) {
+        return json([
+          AgentSpec.VersionSummary.parse({
+            agentID: AGENT_ID,
+            version: 1,
+            hash: draftRecord.hash,
+            changelog: null,
+            author: "system",
+            createdAt: STAMP,
+          }),
+        ]);
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    }),
+  );
 });
 
-afterEach(() => clearClientCache());
+afterEach(() => {
+  clearClientCache();
+  vi.unstubAllGlobals();
+});
 
 it("keeps the create route admin-only", () => {
   renderPage(<AgentNewPage />, contributor);

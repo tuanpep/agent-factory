@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { z } from "zod"
 
 import type { Event } from "@xone/contracts/event"
+import type { Run } from "@xone/contracts/run"
 
 import { Agent } from "../src/agent"
 import { Engine } from "../src/engine"
@@ -62,10 +63,48 @@ describe("sessions", () => {
 
     const request = ctx.scripted.requests[1]!.messages
     expect(request.map((message) => message.role)).toEqual(["system", "user", "assistant", "user"])
-    expect(request.map((message) => message.content)).toEqual(["You help.", "What is 2+2?", "Four.", "Double it"])
+    expect(request.map((message) => message.content)).toEqual([
+      expect.stringContaining("You help."),
+      "What is 2+2?",
+      "Four.",
+      "Double it",
+    ])
     expect(await ctx.engine.getSession(session.id)).toMatchObject({ lastRunID: second.runID })
     expect((await ctx.engine.sessionRuns(session.id)).map((run) => run.id)).toEqual([first.runID, second.runID])
     expect(await ctx.engine.store.get(second.runID)).toMatchObject({ sessionID: session.id })
+  })
+
+  test("a message sent to a running session is queued and appended before the next step", async () => {
+    const ctx = setup([
+      { calls: [{ name: "ask_user", arguments: { question: "Ready?" } }] },
+      { text: "Queued answer." },
+    ])
+    const session = await ctx.engine.createSession()
+    const finished = new Promise<Event.Info>((resolve) =>
+      ctx.engine.subscribeAll((event) => {
+        if (event.type === "run.finished" && event.runID) resolve(event)
+      }),
+    )
+    let queued: Promise<void> | undefined
+    ctx.engine.subscribeAll((event) => {
+      if (event.type !== "input.requested") return
+      queued ??= (async () => {
+        const info = await ctx.engine.start({ task: "Also explain.", sessionID: session.id })
+        expect(info.task).toBe("Ask me first")
+        expect(ctx.engine.send(event.runID, "And be brief.")).toBe(true)
+        await ctx.engine.permission.answerQuestion(event.request.id, "Yes")
+      })()
+    })
+    const first = await ctx.engine.start({ task: "Ask me first", sessionID: session.id })
+    await finished
+    await queued
+    const request = ctx.scripted.requests[1]!
+    expect(request.messages.slice(-3).map((message) => [message.role, message.content])).toEqual([
+      ["tool", "Yes"],
+      ["user", "Also explain."],
+      ["user", "And be brief."],
+    ])
+    expect((await ctx.engine.sessionRuns(session.id)).map((run) => run.id)).toEqual([first.id])
   })
 
   test("the first task names a session that has the default title, cut to 80 characters", async () => {
@@ -215,13 +254,120 @@ describe("sessions", () => {
     await expect(ctx.engine.start({ task: "t", sessionID: "session_missing" })).rejects.toThrow(Engine.UnknownError)
   })
 
-  test("a session's run starts only after the previous one finished", async () => {
+  test("a session pins its agent version and policies; later runs use them and run start selects label or version", async () => {
+    const policyV1: Run.PartPin = {
+      kind: "policy",
+      id: "pol_00000000-0000-7000-8000-000000000001",
+      version: 1,
+      hash: "a".repeat(64),
+    }
+    const policyV2: Run.PartPin = { ...policyV1, version: 2, hash: "b".repeat(64) }
+    const version = (number: number, prompt: string, policies: Run.PartPin[]) =>
+      Agent.define({
+        name: "assistant",
+        description: "Does tasks.",
+        prompt,
+        tools: testTools().list,
+        maxSteps: 5,
+        parts: [{ kind: "agent", id: "assistant", version: number, hash: String(number).repeat(64) }, ...policies],
+      })
+    const v1 = version(1, "You help v1.", [policyV1])
+    const v2 = version(2, "You help v2.", [policyV2])
+    const draft = Agent.define({
+      name: "assistant",
+      description: "Does tasks.",
+      prompt: "You help draft.",
+      tools: [],
+      maxSteps: 5,
+    })
+    const scripted = ScriptedModel.create([
+      { text: "old one" },
+      { text: "old two" },
+      { text: "by version" },
+      { text: "by label" },
+      { text: "from draft" },
+      { text: "default by label" },
+      { text: "default by version" },
+    ])
+    let current = v1
+    const selectors: (Engine.AgentSelector | undefined)[] = []
+    const registry: Agent.Registry = {
+      get(id: string, selector?: Engine.AgentSelector) {
+        selectors.push(selector)
+        if (id !== "assistant") return undefined
+        if (selector === "draft" || (typeof selector === "object" && selector !== null && selector.draft)) return draft
+        const chosen =
+          typeof selector === "number"
+            ? selector
+            : typeof selector === "object" && selector !== null
+              ? (selector.version ??
+                (selector.label === "staging" ? 1 : selector.label === "production" ? 2 : undefined))
+              : undefined
+        if (typeof selector === "object" && selector !== null && selector.draft) return draft
+        if (chosen !== undefined) return chosen === 1 ? v1 : chosen === 2 ? v2 : undefined
+        if (typeof selector === "object" && selector !== null && selector.label === "staging") return v1
+        if (typeof selector === "object" && selector !== null && selector.label === "production") return v2
+        return current
+      },
+      list: () => [current],
+      default: () => current,
+    }
+    const engine = Engine.create({
+      model: scripted.model,
+      agents: registry,
+      store: Store.memory(),
+      ruleset: { "*": "allow" },
+      permissionTimeoutMs: 60_000,
+    })
+
+    const session = await engine.createSession()
+    expect(session).toMatchObject({ agentID: "assistant", agentVersion: 1, policyPins: [policyV1] })
+
+    const first = await engine.run({ task: "first", sessionID: session.id })
+    expect(first.status).toBe("completed")
+    expect(scripted.requests[0]!.messages[0]!.content).toContain("You help v1.")
+
+    current = v2
+    const second = await engine.run({ task: "second", sessionID: session.id })
+    expect(second.status).toBe("completed")
+    expect(scripted.requests[1]!.messages[0]!.content).toContain("You help v1.")
+    expect(selectors.at(-1)).toEqual({ version: 1, policyPins: [policyV1] })
+
+    const byVersion = await engine.run({ task: "version", agentID: "assistant", version: 2 })
+    expect(byVersion.status).toBe("completed")
+    expect(scripted.requests[2]!.messages[0]!.content).toContain("You help v2.")
+
+    const byLabel = await engine.run({ task: "label", agentID: "assistant", label: "staging" })
+    expect(byLabel.status).toBe("completed")
+    expect(scripted.requests[3]!.messages[0]!.content).toContain("You help v1.")
+
+    const byDraft = await engine.run({ task: "draft", agentID: "assistant", draft: true })
+    expect(byDraft.status).toBe("completed")
+    expect(scripted.requests[4]!.messages[0]!.content).toContain("You help draft.")
+
+    // Selecting by label or version also works when agentID is omitted and there is no session.
+    const defaultByLabel = await engine.run({ task: "default label", label: "staging" })
+    expect(defaultByLabel.status).toBe("completed")
+    expect(scripted.requests[5]!.messages[0]!.content).toContain("You help v1.")
+
+    const defaultByVersion = await engine.run({ task: "default version", version: 2 })
+    expect(defaultByVersion.status).toBe("completed")
+    expect(scripted.requests[6]!.messages[0]!.content).toContain("You help v2.")
+
+    const stagedSession = await engine.createSession({ agentID: "assistant", label: "staging" })
+    expect(stagedSession).toMatchObject({ agentVersion: 1, policyPins: [policyV1] })
+    await expect(engine.start({ task: "missing", agentID: "assistant", version: 9 })).rejects.toThrow(
+      Engine.UnknownError,
+    )
+  })
+
+  test("a session's next run starts after the previous one finished", async () => {
     const ctx = setup([{ text: "one" }, { text: "two" }])
     const session = await ctx.engine.createSession()
-    const first = await ctx.engine.start({ task: "a", sessionID: session.id })
-    await expect(ctx.engine.start({ task: "b", sessionID: session.id })).rejects.toThrow("wait for the previous run")
-    await finished(ctx.engine, first.id)
-    expect((await ctx.engine.start({ task: "b", sessionID: session.id })).sessionID).toBe(session.id)
+    const first = await ctx.engine.run({ task: "a", sessionID: session.id })
+    expect(first.status).toBe("completed")
+    const second = await ctx.engine.run({ task: "b", sessionID: session.id })
+    expect(second.status).toBe("completed")
   })
 
   test("listSessions is newest first", async () => {
@@ -264,7 +410,13 @@ describe("recover", () => {
     { role: "user", content: "Add things" },
     { role: "assistant", content: "Thinking." },
   ]
-  const checkpoint = { messages, steps: 1, toolCalls: 0, toolErrors: 0, usage: { input: 10, output: 5, total: 15 } }
+  const checkpoint = {
+    messages,
+    steps: 1,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 10, output: 5, total: 15, cached: 0, cost: 0 },
+  }
 
   async function orphan(store: Store.Store, withCheckpoint: boolean) {
     await store.create({

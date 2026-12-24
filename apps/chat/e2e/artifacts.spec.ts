@@ -6,14 +6,14 @@ import { Sse } from "@xone/contracts/sse";
 import { sessionPage } from "./api";
 import { en } from "./messages";
 
-test("artifact list retry and download errors preserve the conversation and draft", async ({
+test("artifact previews and downloads preserve the conversation and draft", async ({
   page,
   context,
   baseURL,
 }) => {
   await context.addCookies([{ name: "DX_LOCALE", value: "en", url: baseURL }]);
   const time = "2026-01-01T00:00:00.000Z";
-  const usage = { input: 0, output: 0, total: 0 };
+  const usage = { input: 0, output: 0, total: 0, cached: 0, cost: 0 };
   const agent = {
     id: "agt_artifact",
     name: "Assistant",
@@ -48,12 +48,14 @@ test("artifact list retry and download errors preserve the conversation and draf
     updatedAt: time,
     lastRunID: run.id,
   };
-  const bytes = "# Résumé\r\n";
+  const bytes =
+    "# Résumé\r\n\r\n- **First item**\r\n\r\n<div>Raw HTML</div>\r\n";
   const artifact = {
     id: "art_from_api",
     filename: "résumé.md",
     mediaType: "text/plain; charset=utf-8",
     sizeBytes: Buffer.byteLength(bytes),
+    version: 1,
     createdAt: time,
   };
   const listPath = `/api/runs/${run.id}/artifacts`;
@@ -191,6 +193,37 @@ test("artifact list retry and download errors preserve the conversation and draf
   const task = page.getByRole("textbox", { name: en.Agent.task });
   await task.fill("Unsent text");
   const conversationUrl = page.url();
+  const view = card.getByRole("button", {
+    name: en.Agent.viewArtifactNamed.replace("{filename}", artifact.filename),
+  });
+  await page.setViewportSize({ width: 375, height: 667 });
+  await view.focus();
+  await page.keyboard.press("Enter");
+  const preview = page.getByRole("dialog", { name: artifact.filename });
+  await expect(preview.getByRole("alert")).toHaveText(
+    en.Agent.artifactPreviewFailed,
+  );
+  downloadUnavailable = false;
+  const downloads: string[] = [];
+  page.on("download", (download) =>
+    downloads.push(download.suggestedFilename()),
+  );
+  await preview
+    .getByRole("button", { name: en.Agent.retry, exact: true })
+    .click();
+  await expect(
+    preview.getByRole("heading", { name: "Résumé", level: 1 }),
+  ).toBeVisible();
+  await expect(preview.getByRole("listitem")).toHaveText("First item");
+  await expect(preview.getByText("Raw HTML")).toHaveCount(0);
+  expect(downloads).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+  await expect(view).toBeFocused();
+  await expect(page).toHaveURL(conversationUrl);
+  await expect(task).toHaveValue("Unsent text");
+  await page.setViewportSize({ width: 1280, height: 720 });
+  downloadUnavailable = true;
   await link.click();
   await expect(card.getByRole("alert")).toHaveText(
     en.Agent.artifactDownloadFailed,

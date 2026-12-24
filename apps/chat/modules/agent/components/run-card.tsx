@@ -1,17 +1,20 @@
 "use client";
 
-import {
-  Alert,
-  Group,
-  Paper,
-  Stack,
-  Text,
-  VisuallyHidden,
-} from "@mantine/core";
+import { Group, Paper, Stack, Text, VisuallyHidden } from "@mantine/core";
+import { RunTimeline } from "@xone/contracts/run-timeline";
+import { RunError } from "@xone/ui/components/run-error";
+import { RunQuestionRecord } from "@xone/ui/components/run-question";
+import { RunResult } from "@xone/ui/components/run-result";
+import { RunSources } from "@xone/ui/components/run-sources";
+import { RunToolIssues } from "@xone/ui/components/run-tool-issues";
+import { RunWarnings } from "@xone/ui/components/run-warnings";
+import { RunWrites } from "@xone/ui/components/run-writes";
 import { useTranslations } from "next-intl";
 
-import type { OnReply } from "../lib/reply";
-import { currentPlan, type RunView } from "../lib/run-state";
+import { client } from "@/modules/auth/client";
+import { downloadKnowledgeDocument } from "../lib/download-knowledge";
+import type { OnAnswer, OnReply } from "../lib/reply";
+import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
 import { AgentAnswer } from "./agent-answer";
 import { AgentAvatar } from "./agent-avatar";
@@ -28,6 +31,7 @@ export function RunCard({
   delegated,
   latest,
   onReply,
+  onAnswer,
   stop,
   onOpenActivity,
   onRetryArtifacts,
@@ -37,18 +41,27 @@ export function RunCard({
   delegated: RunView[];
   latest: boolean;
   onReply: OnReply;
+  onAnswer: OnAnswer;
   stop: RunStop;
   onOpenActivity: () => void;
   onRetryArtifacts: () => Promise<void>;
   reconnecting: boolean;
 }) {
   const t = useTranslations("Agent");
-  const text = run.answer ?? run.typing?.text;
+  const text = RunTimeline.answerText(run);
   const streaming = run.status === "running" && run.answer === null;
-  const plan = currentPlan(run);
+  const plan = RunTimeline.currentPlan(run);
+  const questions = RunTimeline.questions(run);
 
   return (
-    <Stack component="article" id={`run-${run.runID}`} gap="md">
+    <Stack
+      component="article"
+      id={`run-${run.runID}`}
+      gap="md"
+      // Where the keyboard goes once the person has answered what the run asked.
+      tabIndex={-1}
+      data-run-focus
+    >
       <Stack gap={4} align="end" className={classes.message}>
         <VisuallyHidden>{t("you")}</VisuallyHidden>
         <Paper
@@ -75,7 +88,28 @@ export function RunCard({
         <RunSteps run={run} />
         {plan && <AgentAnswer answer={plan.text} />}
         {[run, ...delegated].map((item) => (
-          <RunApprovals key={item.runID} run={item} onReply={onReply} />
+          <RunApprovals
+            key={item.runID}
+            run={item}
+            onReply={onReply}
+            onAnswer={onAnswer}
+          />
+        ))}
+        {questions.map((exchange) => (
+          <Stack
+            key={`${exchange.item.step}:${exchange.item.callID}:question`}
+            gap="md"
+          >
+            {plan?.step !== exchange.item.step && exchange.text && (
+              <AgentAnswer answer={exchange.text} />
+            )}
+            <RunQuestionRecord
+              agentName={run.agent}
+              question={exchange.request.question}
+              answer={exchange.answer}
+              timedOut={exchange.timedOut}
+            />
+          </Stack>
         ))}
         {delegated.map((child) => (
           <DelegatedDecisions key={child.runID} run={child} />
@@ -83,11 +117,24 @@ export function RunCard({
         {(streaming || text) && (
           <AgentAnswer answer={text ?? ""} streaming={streaming} />
         )}
-        {run.error && (
-          <Alert color="red" title={t("errorTitle")}>
-            {run.error}
-          </Alert>
-        )}
+        <RunError message={run.error} />
+        <RunResult value={run.output} />
+        <RunWarnings warnings={run.warnings} />
+        <RunToolIssues issues={RunTimeline.problems(run)} />
+        {[run, ...delegated].map((item) => (
+          <RunWrites
+            key={item.runID}
+            revision={RunTimeline.unknownWrites(item)}
+            load={() => client.run.writes(item.runID)}
+            onReview={(writeID, finding) =>
+              client.run.review(item.runID, writeID, finding)
+            }
+          />
+        ))}
+        <RunSources
+          citations={run.citations}
+          onDownload={downloadKnowledgeDocument}
+        />
         <RunArtifacts run={run} onRetry={onRetryArtifacts} />
         <RunProgress
           run={run}

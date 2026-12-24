@@ -25,7 +25,13 @@ export function EmptyState({
   const filtered = tone === "filtered";
 
   return (
-    <Stack gap="sm" py="xl" maw={420}>
+    <Stack
+      gap="sm"
+      py="xl"
+      className="studio-surface"
+      align="center"
+      ta="center"
+    >
       <Title order={2} size="h4">
         {title}
       </Title>

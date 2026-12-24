@@ -1,6 +1,6 @@
 "use client";
 
-import { Anchor, Select, Stack, Text } from "@mantine/core";
+import { Anchor, Group, Select, Stack, Text } from "@mantine/core";
 import type { Catalog } from "@xone/contracts/catalog";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
@@ -158,13 +158,6 @@ export function CatalogPage() {
       render: (tool) => <Text size="sm">{tool.category}</Text>,
     },
     {
-      key: "review",
-      header: t("table.columns.review"),
-      render: (tool) => (
-        <StatusBadge kind="mcpReview" value={tool.review.state} />
-      ),
-    },
-    {
       key: "permission",
       header: t("table.columns.permission"),
       render: (tool) => (
@@ -196,7 +189,10 @@ export function CatalogPage() {
   return (
     <PageContainer variant="full">
       <Stack gap="lg">
-        <PageHeader title={t("title")} />
+        <Stack gap="xs">
+          <PageHeader title={t("title")} />
+          <Text c="dimmed">{t("intro")}</Text>
+        </Stack>
         <ListToolbar
           searchLabel={t("filters.searchLabel")}
           searchPlaceholder={t("filters.searchPlaceholder")}
@@ -205,16 +201,18 @@ export function CatalogPage() {
           activeCount={activeCatalogFilterCount(search)}
           onClear={clearFilters}
           filters={
-            <Select
-              aria-label={t("filters.category")}
-              placeholder={categoryPlaceholder}
-              data={categoryOptions}
-              value={search.category === "" ? null : search.category}
-              onChange={(value) => update({ category: value ?? "" })}
-              clearable
-              w={220}
-              comboboxProps={{ withinPortal: true }}
-            />
+            <Group gap="sm" align="flex-end" wrap="wrap">
+              <Select
+                aria-label={t("filters.category")}
+                placeholder={categoryPlaceholder}
+                data={categoryOptions}
+                value={search.category === "" ? null : search.category}
+                onChange={(value) => update({ category: value ?? "" })}
+                clearable
+                w={220}
+                comboboxProps={{ withinPortal: true }}
+              />
+            </Group>
           }
         />
         <DataTable

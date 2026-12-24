@@ -1,0 +1,611 @@
+"use client";
+
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Group,
+  List,
+  NativeSelect,
+  Stack,
+  Text,
+  TextInput,
+  Textarea,
+} from "@mantine/core";
+import type { AgentTest } from "@xone/contracts/agent-test";
+import { useTranslations } from "next-intl";
+import { useCallback, useState } from "react";
+
+import { FormSection } from "@/app/_components/form-section";
+import { LoadState } from "@/app/_components/load-state";
+import { errorMessage } from "@/app/_lib/errors";
+import { useResource } from "@/app/_lib/use-request";
+import {
+  assertionSummary,
+  createAgentTestCase,
+  deleteAgentTestCase,
+  draftFromCase,
+  emptyCaseDraft,
+  listAgentTestCases,
+  runAgentTestCase,
+  toCandidate,
+  toCaseInput,
+  updateAgentTestCase,
+  type CandidateChoice,
+  type CaseDraft,
+  type CaseDraftIssues,
+} from "../_lib/agent-tests";
+import { fetchAgentVersions } from "../_lib/history";
+
+function statusColor(
+  status: AgentTest.RunStatus,
+): "green" | "red" | "yellow" | "gray" {
+  if (status === "passed") return "green";
+  if (status === "failed" || status === "error") return "red";
+  if (status === "running" || status === "pending") return "yellow";
+  return "gray";
+}
+
+const monospace = {
+  input: { fontFamily: "var(--mantine-font-family-monospace)" },
+};
+
+function CaseEditor({
+  draft,
+  issues,
+  disabled,
+  onChange,
+}: {
+  draft: CaseDraft;
+  issues: CaseDraftIssues;
+  disabled: boolean;
+  onChange: (next: CaseDraft) => void;
+}) {
+  const t = useTranslations("Agents.tests");
+  return (
+    <Stack gap="sm">
+      <TextInput
+        label={t("name")}
+        value={draft.name}
+        onChange={(event) =>
+          onChange({ ...draft, name: event.currentTarget.value })
+        }
+        error={issues.name}
+        disabled={disabled}
+        maxLength={120}
+      />
+      <Textarea
+        label={t("task")}
+        description={t("taskHint")}
+        value={draft.task}
+        onChange={(event) =>
+          onChange({ ...draft, task: event.currentTarget.value })
+        }
+        error={issues.task}
+        disabled={disabled}
+        autosize
+        minRows={2}
+        maxLength={4000}
+      />
+      <Textarea
+        label={t("assertions")}
+        description={t("assertionsHint")}
+        value={draft.assertionsText}
+        onChange={(event) =>
+          onChange({ ...draft, assertionsText: event.currentTarget.value })
+        }
+        error={issues.assertions}
+        disabled={disabled}
+        autosize
+        minRows={4}
+        styles={monospace}
+      />
+      {(["script", "dataset", "approvals"] as const).map((field) => (
+        <Textarea
+          key={field}
+          label={t(field)}
+          description={t(`${field}Hint`)}
+          value={draft[`${field}Text`]}
+          onChange={(event) =>
+            onChange({ ...draft, [`${field}Text`]: event.currentTarget.value })
+          }
+          error={issues[field]}
+          disabled={disabled}
+          autosize
+          minRows={2}
+          maxRows={16}
+          styles={monospace}
+        />
+      ))}
+    </Stack>
+  );
+}
+
+function RunResults({
+  run,
+  assertions,
+}: {
+  run: AgentTest.Run;
+  assertions: AgentTest.Assertion[];
+}) {
+  const t = useTranslations("Agents.tests");
+  return (
+    <Stack gap="xs">
+      <Group gap="xs">
+        <Badge variant="light" color={statusColor(run.status)}>
+          {t(`status.${run.status}`)}
+        </Badge>
+        <Text size="xs" c="dimmed">
+          {t(`model.${run.model}`)}
+        </Text>
+        {run.caseRevision !== undefined && run.fixtureRevision && (
+          <Text size="xs" c="dimmed">
+            {t("revisions", {
+              case: run.caseRevision,
+              dataset: run.fixtureRevision.revision,
+            })}
+          </Text>
+        )}
+      </Group>
+      {run.error && (
+        <Alert color="red" role="alert">
+          {run.error}
+        </Alert>
+      )}
+      {run.unmatched && (
+        <Alert color="yellow">
+          {t("unmatched", { calls: run.unmatched.join(", ") })}
+        </Alert>
+      )}
+      {run.results.length > 0 && (
+        <List size="sm" spacing={4}>
+          {run.results.map((result) => {
+            const assertion = assertions[result.index];
+            const label = assertion
+              ? assertionSummary(assertion)
+              : t("assertionIndex", { count: result.index + 1 });
+            return (
+              <List.Item key={result.index}>
+                <Group gap="xs" wrap="nowrap" align="flex-start">
+                  <Badge
+                    size="sm"
+                    variant="light"
+                    color={result.passed ? "green" : "red"}
+                  >
+                    {result.passed ? t("passed") : t("failed")}
+                  </Badge>
+                  <Stack gap={0}>
+                    <Text size="sm">
+                      {label}
+                      {result.message ? ` — ${result.message}` : ""}
+                    </Text>
+                    {!result.passed && result.expected !== undefined && (
+                      <Text size="xs" c="dimmed">
+                        {t("expected", { value: result.expected })}
+                      </Text>
+                    )}
+                    {!result.passed && result.actual !== undefined && (
+                      <Text size="xs" c="dimmed">
+                        {t("actual", { value: result.actual })}
+                      </Text>
+                    )}
+                  </Stack>
+                </Group>
+              </List.Item>
+            );
+          })}
+        </List>
+      )}
+    </Stack>
+  );
+}
+
+function CaseCard({
+  agentID,
+  entry,
+  versions,
+  readOnly,
+  draftBlocker,
+  onChanged,
+}: {
+  agentID: string;
+  entry: AgentTest.Case;
+  versions: { version: number }[];
+  readOnly: boolean;
+  draftBlocker?: () => string | undefined;
+  onChanged: () => void;
+}) {
+  const t = useTranslations("Agents.tests");
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<CaseDraft>(() => draftFromCase(entry));
+  const [issues, setIssues] = useState<CaseDraftIssues>({});
+  const [error, setError] = useState<string>();
+  const [pending, setPending] = useState(false);
+  const [run, setRun] = useState<AgentTest.Run>();
+  const [candidate, setCandidate] = useState<CandidateChoice>({
+    kind: "draft",
+  });
+  const [model, setModel] = useState<AgentTest.Model>("scripted");
+
+  const messages = {
+    nameRequired: t("issues.nameRequired"),
+    taskRequired: t("issues.taskRequired"),
+    assertionsInvalid: t("issues.assertionsInvalid"),
+    scriptInvalid: t("issues.scriptInvalid"),
+    datasetInvalid: t("issues.datasetInvalid"),
+    approvalsInvalid: t("issues.approvalsInvalid"),
+  };
+
+  async function act(work: () => Promise<void>) {
+    setPending(true);
+    setError(undefined);
+    try {
+      await work();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function save() {
+    const found = toCaseInput(draft, messages);
+    if ("issues" in found) {
+      setIssues(found.issues);
+      return;
+    }
+    setIssues({});
+    await act(async () => {
+      await updateAgentTestCase(agentID, entry.id, found.input);
+      setEditing(false);
+      onChanged();
+    });
+  }
+
+  async function remove() {
+    await act(async () => {
+      await deleteAgentTestCase(agentID, entry.id);
+      onChanged();
+    });
+  }
+
+  async function runCase() {
+    const blocked = candidate.kind === "draft" ? draftBlocker?.() : undefined;
+    if (blocked) {
+      setRun(undefined);
+      setError(blocked);
+      return;
+    }
+    await act(async () => {
+      const result = await runAgentTestCase(agentID, {
+        caseID: entry.id,
+        candidate: toCandidate(candidate),
+        model,
+      });
+      setRun(result);
+    });
+  }
+
+  const versionOptions = [
+    { value: "draft", label: t("candidate.draft") },
+    ...versions.map((version) => ({
+      value: String(version.version),
+      label: t("candidate.version", { version: version.version }),
+    })),
+  ];
+
+  return (
+    <Card withBorder padding="sm" radius="sm">
+      <Stack gap="sm">
+        <Group justify="space-between" align="flex-start" wrap="wrap">
+          <Stack gap={2}>
+            <Text size="sm" fw={600}>
+              {entry.name}
+            </Text>
+            {!editing && (
+              <Text size="xs" c="dimmed" lineClamp={2}>
+                {entry.task}
+              </Text>
+            )}
+          </Stack>
+          {!readOnly && (
+            <Group gap="xs">
+              {editing ? (
+                <>
+                  <Button
+                    type="button"
+                    size="xs"
+                    loading={pending}
+                    disabled={pending}
+                    onClick={() => void save()}
+                  >
+                    {t("save")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="default"
+                    disabled={pending}
+                    onClick={() => {
+                      setDraft(draftFromCase(entry));
+                      setIssues({});
+                      setEditing(false);
+                    }}
+                  >
+                    {t("cancelEdit")}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="default"
+                    disabled={pending}
+                    onClick={() => {
+                      setDraft(draftFromCase(entry));
+                      setEditing(true);
+                    }}
+                  >
+                    {t("edit")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="subtle"
+                    color="red"
+                    disabled={pending}
+                    onClick={() => void remove()}
+                  >
+                    {t("remove")}
+                  </Button>
+                </>
+              )}
+            </Group>
+          )}
+        </Group>
+
+        {editing ? (
+          <CaseEditor
+            draft={draft}
+            issues={issues}
+            disabled={pending || readOnly}
+            onChange={(next) => {
+              setDraft(next);
+              setIssues({});
+            }}
+          />
+        ) : (
+          <Stack gap="xs">
+            <Text size="xs" c="dimmed">
+              {t("assertionsCount", { count: entry.assertions.length })}
+            </Text>
+            <List size="xs" spacing={2}>
+              {entry.assertions.map((assertion, index) => (
+                <List.Item key={index}>{assertionSummary(assertion)}</List.Item>
+              ))}
+            </List>
+          </Stack>
+        )}
+
+        {!editing && (
+          <Stack gap="sm">
+            <Group grow align="flex-end">
+              <NativeSelect
+                label={t("candidate.label")}
+                data={versionOptions}
+                value={
+                  candidate.kind === "draft"
+                    ? "draft"
+                    : String(candidate.version)
+                }
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setCandidate(
+                    value === "draft"
+                      ? { kind: "draft" }
+                      : { kind: "version", version: Number(value) },
+                  );
+                }}
+                disabled={pending}
+              />
+              <NativeSelect
+                label={t("model.label")}
+                data={[
+                  { value: "scripted", label: t("model.scripted") },
+                  { value: "agent", label: t("model.agent") },
+                ]}
+                value={model}
+                onChange={(event) =>
+                  setModel(event.currentTarget.value as AgentTest.Model)
+                }
+                disabled={pending}
+              />
+            </Group>
+            <Button
+              type="button"
+              size="xs"
+              w="fit-content"
+              loading={pending}
+              disabled={pending || readOnly}
+              onClick={() => void runCase()}
+            >
+              {t("run")}
+            </Button>
+            {run && <RunResults run={run} assertions={entry.assertions} />}
+          </Stack>
+        )}
+
+        {error && (
+          <Alert color="red" role="alert">
+            {error}
+          </Alert>
+        )}
+      </Stack>
+    </Card>
+  );
+}
+
+/** Saved agent test cases: edit, run against draft or a version, results per assertion. */
+export function AgentTestsPanel({
+  agentID,
+  readOnly = false,
+  draftBlocker,
+}: {
+  agentID: string;
+  readOnly?: boolean;
+  /** Why the draft cannot be run right now, if it cannot. */
+  draftBlocker?: () => string | undefined;
+}) {
+  const t = useTranslations("Agents.tests");
+  const loadCases = useCallback(() => listAgentTestCases(agentID), [agentID]);
+  const loadVersions = useCallback(
+    () => fetchAgentVersions(agentID),
+    [agentID],
+  );
+  const cases = useResource(`agent.tests:${agentID}`, loadCases);
+  const versions = useResource(`agent:${agentID}:versions`, loadVersions);
+
+  const [creating, setCreating] = useState(false);
+  const [draft, setDraft] = useState<CaseDraft>(emptyCaseDraft);
+  const [issues, setIssues] = useState<CaseDraftIssues>({});
+  const [createError, setCreateError] = useState<string>();
+  const [pending, setPending] = useState(false);
+
+  if (cases.data === undefined || versions.data === undefined) {
+    return (
+      <LoadState
+        error={
+          cases.error !== undefined
+            ? errorMessage(cases.error)
+            : versions.error !== undefined
+              ? errorMessage(versions.error)
+              : undefined
+        }
+        onRetry={() => {
+          cases.reload();
+          versions.reload();
+        }}
+      />
+    );
+  }
+
+  const messages = {
+    nameRequired: t("issues.nameRequired"),
+    taskRequired: t("issues.taskRequired"),
+    assertionsInvalid: t("issues.assertionsInvalid"),
+    scriptInvalid: t("issues.scriptInvalid"),
+    datasetInvalid: t("issues.datasetInvalid"),
+    approvalsInvalid: t("issues.approvalsInvalid"),
+  };
+
+  async function create() {
+    const found = toCaseInput(draft, messages);
+    if ("issues" in found) {
+      setIssues(found.issues);
+      return;
+    }
+    setIssues({});
+    setPending(true);
+    setCreateError(undefined);
+    try {
+      await createAgentTestCase(agentID, found.input);
+      setDraft(emptyCaseDraft());
+      setCreating(false);
+      cases.reload();
+    } catch (cause) {
+      setCreateError(errorMessage(cause));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Stack gap="xl">
+      <FormSection
+        id="agent-tests"
+        title={t("title")}
+        description={t("description")}
+      >
+        <Stack gap="md">
+          {cases.data.length === 0 && !creating && (
+            <Text size="sm" c="dimmed">
+              {t("empty")}
+            </Text>
+          )}
+          {cases.data.map((entry) => (
+            <CaseCard
+              key={entry.id}
+              agentID={agentID}
+              entry={entry}
+              versions={versions.data ?? []}
+              readOnly={readOnly}
+              draftBlocker={draftBlocker}
+              onChanged={() => cases.reload()}
+            />
+          ))}
+          {!readOnly && creating && (
+            <Card withBorder padding="sm" radius="sm">
+              <Stack gap="sm">
+                <Text size="sm" fw={600}>
+                  {t("newTitle")}
+                </Text>
+                <CaseEditor
+                  draft={draft}
+                  issues={issues}
+                  disabled={pending}
+                  onChange={(next) => {
+                    setDraft(next);
+                    setIssues({});
+                  }}
+                />
+                <Group gap="xs">
+                  <Button
+                    type="button"
+                    size="xs"
+                    loading={pending}
+                    disabled={pending}
+                    onClick={() => void create()}
+                  >
+                    {t("create")}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="default"
+                    disabled={pending}
+                    onClick={() => {
+                      setCreating(false);
+                      setDraft(emptyCaseDraft());
+                      setIssues({});
+                      setCreateError(undefined);
+                    }}
+                  >
+                    {t("cancelEdit")}
+                  </Button>
+                </Group>
+                {createError && (
+                  <Alert color="red" role="alert">
+                    {createError}
+                  </Alert>
+                )}
+              </Stack>
+            </Card>
+          )}
+          {!readOnly && !creating && (
+            <Button
+              type="button"
+              size="xs"
+              w="fit-content"
+              variant="default"
+              onClick={() => setCreating(true)}
+            >
+              {t("add")}
+            </Button>
+          )}
+        </Stack>
+      </FormSection>
+    </Stack>
+  );
+}

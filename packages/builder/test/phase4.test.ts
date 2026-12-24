@@ -258,7 +258,7 @@ describe("per-user secrets and env fallback", () => {
       expect(put).toMatchObject({ secret: { name: "ORDERS_TOKEN", updatedAt: expect.any(String) } })
       expect(JSON.stringify(put)).not.toContain("user-orders-secret")
       expect(await ctx.builder.secrets.list(contributorA.id)).toEqual([
-        { name: "ORDERS_TOKEN", updatedAt: expect.any(String) },
+        { name: "ORDERS_TOKEN", updatedAt: expect.any(String), revision: 1 },
       ])
       expect(JSON.stringify(await ctx.builder.secrets.list(contributorA.id))).not.toContain("user-orders-secret")
       expect(JSON.stringify(await secretStore.all())).not.toContain("user-orders-secret")
@@ -556,6 +556,7 @@ describe("toolbox ownership and review workflow", () => {
           name: "reader",
           tools: [{ toolbox: created.id, version: 2, tools: ["get_order"] }],
         }),
+        admin,
       )
       if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
       const run = await ctx.builder.engine.run({ task: "read", agentID: agent.spec.id })
@@ -904,10 +905,12 @@ describe("secret scoping and redaction regressions", () => {
           name: "pinned",
           tools: [{ toolbox: box.id, version: 2, tools: ["get_order"] }],
         }),
+        admin,
       )
       if (!("spec" in pinned)) throw new Error(JSON.stringify(pinned))
       const plain = await ctx.builder.agents.create(
         AgentSpec.Input.parse({ name: "plain", prompt: "Help.", tools: [] }),
+        admin,
       )
       if (!("spec" in plain)) throw new Error(JSON.stringify(plain))
 
@@ -1093,18 +1096,30 @@ identityAdapters.forEach(([name, skip, open]) => {
         }
         await store.updateUser(updated)
         expect(await store.user(account.id)).toEqual(updated)
+        await store.updateUser({ ...updated, region: "eu" })
+        expect(await store.user(account.id)).toEqual({ ...updated, region: "eu" })
+        await store.updateUser(updated)
+        expect(await store.user(account.id)).toEqual(updated)
         expect(await store.listUsers()).toEqual([updated])
         const live = {
           tokenHash: "hash-live",
           userID: account.id,
           expiresAt: "2026-02-01T00:00:00.000Z",
           createdAt,
+          lastSeenAt: createdAt,
+          idleExpiresAt: "2026-02-01T00:00:00.000Z",
+          ip: "203.0.113.5",
+          userAgent: "TestBrowser/1.0",
         }
         const expired = {
           tokenHash: "hash-expired",
           userID: account.id,
           expiresAt: "2025-01-01T00:00:00.000Z",
           createdAt,
+          lastSeenAt: createdAt,
+          idleExpiresAt: "2025-01-01T00:00:00.000Z",
+          ip: null,
+          userAgent: null,
         }
         await store.createSession(live)
         await store.createSession(expired)
@@ -1122,6 +1137,91 @@ identityAdapters.forEach(([name, skip, open]) => {
         await store.updateUserAndRevokeSessions(revoked)
         expect(await store.user(account.id)).toEqual(revoked)
         expect(await store.session("hash-live")).toBeUndefined()
+      } finally {
+        await dispose()
+      }
+    })
+
+    test("keeps session metadata, lists per user, touches and deletes only the owner's session", async () => {
+      const { store, dispose } = await open()
+      try {
+        const createdAt = "2026-01-01T00:00:00.000Z"
+        const userA = {
+          id: Id.create("user"),
+          email: "a@example.com",
+          name: "A",
+          role: "contributor" as const,
+          passwordHash: "hash-a",
+          disabled: false,
+          createdAt,
+          updatedAt: createdAt,
+        }
+        const userB = {
+          id: Id.create("user"),
+          email: "b@example.com",
+          name: "B",
+          role: "contributor" as const,
+          passwordHash: "hash-b",
+          disabled: false,
+          createdAt,
+          updatedAt: createdAt,
+        }
+        await store.createUser(userA)
+        await store.createUser(userB)
+        const longAgent = "U".repeat(300)
+        const first = {
+          tokenHash: "hash-a1",
+          userID: userA.id,
+          expiresAt: "2026-02-01T00:00:00.000Z",
+          createdAt,
+          lastSeenAt: createdAt,
+          idleExpiresAt: "2026-01-02T00:00:00.000Z",
+          ip: "203.0.113.5",
+          userAgent: longAgent,
+        }
+        const second = {
+          ...first,
+          tokenHash: "hash-a2",
+          createdAt: "2026-01-01T00:00:01.000Z",
+          lastSeenAt: "2026-01-01T00:00:01.000Z",
+          idleExpiresAt: "2026-01-02T00:00:01.000Z",
+          ip: null,
+          userAgent: null,
+        }
+        const other = {
+          ...first,
+          tokenHash: "hash-b1",
+          userID: userB.id,
+          idleExpiresAt: "2026-02-01T00:00:00.000Z",
+        }
+        await store.createSession(first)
+        await store.createSession(second)
+        await store.createSession(other)
+        const stored = await store.session("hash-a1")
+        expect(stored).toEqual({ ...first, userAgent: "U".repeat(256) })
+        expect(stored?.lastSeenAt).toBe(createdAt)
+        expect(stored?.ip).toBe("203.0.113.5")
+        expect(await store.listSessionsForUser(userA.id)).toEqual([{ ...first, userAgent: "U".repeat(256) }, second])
+        expect(await store.listSessionsForUser(userB.id)).toEqual([{ ...other, userAgent: "U".repeat(256) }])
+
+        const touchedAt = "2026-01-01T12:00:00.000Z"
+        const touchedIdle = "2026-01-02T12:00:00.000Z"
+        expect(await store.touchSession("hash-a1", touchedAt, touchedIdle)).toBe(true)
+        expect(await store.touchSession("missing", touchedAt, touchedIdle)).toBe(false)
+        const touched = await store.session("hash-a1")
+        expect(touched).toMatchObject({ lastSeenAt: touchedAt, idleExpiresAt: touchedIdle, expiresAt: first.expiresAt })
+        expect((await store.session("hash-a2"))?.lastSeenAt).toBe(second.lastSeenAt)
+
+        expect(await store.deleteSessionForUser(userB.id, "hash-a1")).toBe(false)
+        expect(await store.session("hash-a1")).toBeDefined()
+        expect(await store.deleteSessionForUser(userA.id, "hash-a1")).toBe(true)
+        expect(await store.session("hash-a1")).toBeUndefined()
+        expect(await store.deleteSessionForUser(userA.id, "hash-a1")).toBe(false)
+
+        // A session past its idle expiry is removed even when its absolute expiry is still in the future.
+        await store.deleteExpiredSessions("2026-01-03T00:00:00.000Z")
+        expect(await store.session("hash-a2")).toBeUndefined()
+        expect(await store.session("hash-b1")).toBeDefined()
       } finally {
         await dispose()
       }

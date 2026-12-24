@@ -1,6 +1,5 @@
 export * as ToolboxStore from "./toolbox-store"
 
-import type { McpReview } from "@xone/contracts/mcp-review"
 import type { Toolbox } from "@xone/contracts/toolbox"
 import type { ToolboxReview } from "@xone/contracts/toolbox-review"
 
@@ -13,20 +12,28 @@ export interface HeadRecord {
   publishedVersion: number | null
   ownerID: string | null
   envFallback: boolean
+  /** Visibility of the toolbox; `private` for maintainers only, `org` for everyone who can propose changes. */
+  visibility?: Toolbox.Visibility
   createdAt: string
   updatedAt: string
   deletedAt: string | null
 }
 
-/** Immutable body row of `toolbox_version`. */
+/** Immutable body row of `toolbox_version`. `version` is the integer build number. */
 export interface VersionRecord {
   id: string
   version: number
+  /** Exact published semver; drafts carry no semver. */
+  semver?: Toolbox.SemVer | null
   spec: Toolbox.Spec
   hash: string
   status: Toolbox.VersionStatus
   note: string | null
   revertedFrom: number | null
+  /** Set when the version is deprecated; it still resolves. */
+  deprecatedAt?: string | null
+  /** Set when the version is yanked; range resolution skips it. */
+  yankedAt?: string | null
   ownerID: string | null
   envFallback: boolean
   createdAt: string
@@ -41,23 +48,31 @@ export interface SnapshotRecord {
   hash: string
 }
 
-/** Discovered MCP tool definition plus the approved baseline and review state. */
-export interface McpDefinitionRecord {
-  serverID: string
-  serverName: string
-  toolName: string
-  remoteName: string
-  baseline: Toolbox.Definition
-  current: Toolbox.Definition
-  baselineHash: string
-  currentHash: string
-  state: McpReview.State
-  changedAt: string | null
-  reviewedAt: string | null
-  note: string | null
+export type ReviewRecord = ToolboxReview.Record
+
+/** One user who maintains a toolbox, in the order the toolbox lists them. */
+export interface MaintainerRecord {
+  toolboxID: string
+  userID: string
 }
 
-export type ReviewRecord = ToolboxReview.Record
+/** A private draft proposed against a published version; approval publishes it. */
+export interface ChangeRequestRecord {
+  id: string
+  toolboxID: string
+  baseVersion: number
+  revision: number
+  state: ToolboxReview.ChangeState
+  title: string
+  description: string
+  spec: Toolbox.Spec
+  hash: string
+  authorID: string
+  authorName: string
+  conflicts?: Toolbox.FieldError[]
+  createdAt: string
+  updatedAt: string
+}
 
 /** Head versions a conditional write expects to still find. */
 export interface Expected {
@@ -76,11 +91,15 @@ export interface State {
   versions: VersionRecord[]
   snapshots: SnapshotRecord[]
   tests: Toolbox.TestRecord[]
-  mcpDefinitions: McpDefinitionRecord[]
   reviews: ReviewRecord[]
+  maintainers: MaintainerRecord[]
+  changeRequests: ChangeRequestRecord[]
 }
 
-/** Versioned toolbox storage: heads, immutable versions, definition snapshots, tests, reviews and MCP baselines. */
+/**
+ * Versioned toolbox storage: heads, immutable versions, definition snapshots, tests, reviews, maintainers and change
+ * requests.
+ */
 export interface Store {
   load(): Promise<State>
   head(id: string): Promise<HeadRecord | undefined>
@@ -93,27 +112,58 @@ export interface Store {
     expected?: Expected,
     review?: ReviewRecord,
   ): Promise<void>
+  /** Updates mutable lifecycle fields (semver/deprecated/yanked) on an existing stored version. */
+  updateVersion(version: VersionRecord): Promise<void>
   remove(head: HeadRecord): Promise<void>
+  /** Replaces a toolbox's maintainers and persists its head (including visibility) without adding a version. */
+  saveMaintainers(head: HeadRecord, maintainers: string[]): Promise<void>
+  /**
+   * Saves a change request. With `expectedRevision`, the stored revision must still match or it throws
+   * `ConflictError`; otherwise the record is inserted or replaced by ID.
+   */
+  saveChangeRequest(record: ChangeRequestRecord, expectedRevision?: number): Promise<void>
   addTest(test: Toolbox.TestRecord): Promise<void>
   saveReview(record: ReviewRecord): Promise<void>
-  saveMcpDefinition(record: McpDefinitionRecord): Promise<void>
-  removeMcpDefinition(serverID: string, toolName: string): Promise<void>
-  removeMcpDefinitions(serverID: string): Promise<void>
   close(): Promise<void>
 }
 
 export function memory(): Store {
-  const state: State = { heads: [], versions: [], snapshots: [], tests: [], mcpDefinitions: [], reviews: [] }
+  const state: State = {
+    heads: [],
+    versions: [],
+    snapshots: [],
+    tests: [],
+    reviews: [],
+    maintainers: [],
+    changeRequests: [],
+  }
   const clone = <T>(value: T): T => structuredClone(value)
+  const storeVersion = (version: VersionRecord): VersionRecord => ({
+    ...clone(version),
+    semver: version.status === "draft" ? null : (version.semver ?? null),
+    deprecatedAt: version.deprecatedAt ?? null,
+    yankedAt: version.yankedAt ?? null,
+  })
   const putHead = (head: HeadRecord) => {
     const index = state.heads.findIndex((entry) => entry.id === head.id)
-    if (index >= 0) state.heads[index] = clone(head)
-    else state.heads.push(clone(head))
+    const previous = index >= 0 ? state.heads[index] : undefined
+    const stored = clone(head)
+    stored.visibility = head.visibility ?? previous?.visibility ?? "private"
+    if (index >= 0) state.heads[index] = stored
+    else state.heads.push(stored)
   }
   const putReview = (record: ReviewRecord) => {
     const index = state.reviews.findIndex((entry) => entry.id === record.id)
     if (index >= 0) state.reviews[index] = clone(record)
     else state.reviews.push(clone(record))
+  }
+  const putChangeRequest = (record: ChangeRequestRecord) => {
+    const index = state.changeRequests.findIndex((entry) => entry.id === record.id)
+    const stored = clone(record)
+    if (index >= 0) {
+      stored.createdAt = state.changeRequests[index]!.createdAt
+      state.changeRequests[index] = stored
+    } else state.changeRequests.push(stored)
   }
   const checkExpected = (id: string, expected?: Expected) => {
     if (!expected) return
@@ -126,14 +176,6 @@ export function memory(): Store {
     )
       throw new ConflictError(`Toolbox ${id} changed while saving`)
   }
-  const putMcp = (record: McpDefinitionRecord) => {
-    const index = state.mcpDefinitions.findIndex(
-      (entry) => entry.serverID === record.serverID && entry.toolName === record.toolName,
-    )
-    const stored = JSON.parse(JSON.stringify(record)) as McpDefinitionRecord
-    if (index >= 0) state.mcpDefinitions[index] = stored
-    else state.mcpDefinitions.push(stored)
-  }
   return {
     load: async () => clone(state),
     head: async (id) => {
@@ -142,39 +184,49 @@ export function memory(): Store {
     },
     async create(head, version) {
       putHead(head)
-      state.versions.push(clone(version))
+      state.versions.push(storeVersion(version))
     },
     async save(head, version, expected) {
       checkExpected(head.id, expected)
       putHead(head)
-      state.versions.push(clone(version))
+      state.versions.push(storeVersion(version))
     },
     async publish(head, version, snapshots, expected, review) {
       checkExpected(head.id, expected)
       putHead(head)
-      state.versions.push(clone(version))
+      state.versions.push(storeVersion(version))
       state.snapshots.push(...clone(snapshots))
       if (review) putReview(review)
     },
+    async updateVersion(version) {
+      const index = state.versions.findIndex((entry) => entry.id === version.id && entry.version === version.version)
+      if (index < 0) throw new Error(`Toolbox ${version.id} version ${version.version} does not exist`)
+      state.versions[index] = storeVersion(version)
+    },
     async remove(head) {
       putHead(head)
+    },
+    async saveMaintainers(head, maintainers) {
+      putHead(head)
+      const unique = [...new Set(maintainers)]
+      state.maintainers = [
+        ...state.maintainers.filter((entry) => entry.toolboxID !== head.id),
+        ...unique.map((userID) => ({ toolboxID: head.id, userID })),
+      ]
+    },
+    async saveChangeRequest(record, expectedRevision) {
+      if (expectedRevision !== undefined) {
+        const existing = state.changeRequests.find((entry) => entry.id === record.id)
+        if (!existing || existing.revision !== expectedRevision)
+          throw new ConflictError(`Change request ${record.id} changed while saving`)
+      }
+      putChangeRequest(record)
     },
     async addTest(test) {
       state.tests.push(clone(test))
     },
     async saveReview(record) {
       putReview(record)
-    },
-    async saveMcpDefinition(record) {
-      putMcp(record)
-    },
-    async removeMcpDefinition(serverID, toolName) {
-      state.mcpDefinitions = state.mcpDefinitions.filter(
-        (entry) => !(entry.serverID === serverID && entry.toolName === toolName),
-      )
-    },
-    async removeMcpDefinitions(serverID) {
-      state.mcpDefinitions = state.mcpDefinitions.filter((entry) => entry.serverID !== serverID)
     },
     close: async () => {},
   }

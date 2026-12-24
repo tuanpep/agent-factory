@@ -5,7 +5,6 @@ import {
   Box,
   Button,
   Group,
-  Loader,
   Paper,
   Select,
   Skeleton,
@@ -18,7 +17,7 @@ import {
   VisuallyHidden,
 } from "@mantine/core";
 import {
-  IconDownload,
+  IconEye,
   IconFile,
   IconHistory,
   IconMessageCircle,
@@ -38,10 +37,10 @@ import {
 
 import { client } from "@/modules/auth/client";
 import { conversationHref } from "../lib/chat-location";
-import { downloadArtifact } from "../lib/download-artifact";
 import { errorMessage, formatBytes } from "../lib/format";
 import { useDebouncedValue } from "../lib/use-debounced-value";
 import { AgentAvatar } from "./agent-avatar";
+import { ArtifactDownloadAction, ArtifactPreview } from "./artifact-preview";
 import classes from "./workspace.module.css";
 
 type LibraryTab = "recents" | "artifacts" | "chats";
@@ -608,25 +607,16 @@ function EmptyState({
 function ArtifactRow({ file }: { file: Artifact.Entry }) {
   const t = useTranslations("Agent");
   const format = useFormatter();
-  const [state, setState] = useState<"downloading" | "failed" | null>(null);
-
-  async function download() {
-    setState("downloading");
-    try {
-      await downloadArtifact(file.runID, file);
-      setState(null);
-    } catch {
-      setState("failed");
-    }
-  }
+  const [opened, setOpened] = useState(false);
 
   return (
-    <Stack gap={0}>
+    <Group gap={0} wrap="nowrap" pr="sm">
       <UnstyledButton
         className={classes["library-item"]}
-        aria-label={t("downloadArtifactNamed", { filename: file.filename })}
-        disabled={state === "downloading"}
-        onClick={() => void download()}
+        miw={0}
+        aria-label={t("viewArtifactNamed", { filename: file.filename })}
+        aria-haspopup="dialog"
+        onClick={() => setOpened(true)}
       >
         <ThemeIcon
           variant="light"
@@ -654,18 +644,15 @@ function ArtifactRow({ file }: { file: Artifact.Entry }) {
               .join(" · ")}
           </Text>
         </Stack>
-        {state === "downloading" ? (
-          <Loader size={16} aria-hidden />
-        ) : (
-          <IconDownload size={16} aria-hidden style={{ flex: "none" }} />
-        )}
+        <IconEye size={16} aria-hidden style={{ flex: "none" }} />
       </UnstyledButton>
-      {state === "failed" && (
-        <Text size="xs" c="red" role="alert" px="md" pb="xs">
-          {t("artifactDownloadFailed")}
-        </Text>
-      )}
-    </Stack>
+      <ArtifactDownloadAction runID={file.runID} file={file} />
+      <ArtifactPreview
+        file={opened ? file : null}
+        runID={file.runID}
+        onClose={() => setOpened(false)}
+      />
+    </Group>
   );
 }
 

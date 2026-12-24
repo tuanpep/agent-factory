@@ -7,12 +7,13 @@ import {
   Button,
   Group,
   PasswordInput,
+  Select,
   Stack,
   TagsInput,
   Text,
   TextInput,
 } from "@mantine/core";
-import type { Provider } from "@xone/contracts/provider";
+import { Provider } from "@xone/contracts/provider";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -26,6 +27,7 @@ import {
   focusFirstInvalid,
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
+import { JsonField } from "@/app/_components/json-field";
 import { LoadState } from "@/app/_components/load-state";
 import { PageContainer } from "@/app/_components/page-container";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
@@ -60,15 +62,24 @@ function ProviderForm({
   editing,
   onReload,
 }: {
-  editing?: Provider.Info;
+  editing?: Provider.Detail;
   onReload?: () => void;
 }) {
   const t = useTranslations("Providers");
   const tCommon = useTranslations("Common");
   const router = useRouter();
+  const [revision, setRevision] = useState<number | undefined>(
+    editing?.revision,
+  );
   const [name, setName] = useState(editing?.name ?? "");
+  const [kind, setKind] = useState<Provider.Kind>(
+    editing?.kind ?? "openai-compatible",
+  );
   const [models, setModels] = useState<string[]>(editing?.models ?? []);
   const [baseUrl, setBaseUrl] = useState(editing?.baseUrl ?? "");
+  const [pricing, setPricing] = useState(
+    editing?.pricing ? JSON.stringify(editing.pricing, null, 2) : "",
+  );
   const [apiKey, setApiKey] = useState("");
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState<MappedError>();
@@ -95,9 +106,9 @@ function ProviderForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(undefined);
-    const form = { name, models, baseUrl, apiKey };
+    const form = { name, kind, models, baseUrl, apiKey, pricing };
     if (editing) {
-      const found = updateProviderInput(form);
+      const found = updateProviderInput(form, revision ?? editing.revision);
       if ("issues" in found) {
         reject(found.issues);
         return;
@@ -111,6 +122,7 @@ function ProviderForm({
         fail(result.failure);
         return;
       }
+      setRevision(result.value.revision);
       setApiKey("");
       invalidate("provider.list");
       setSaveState("saved");
@@ -170,6 +182,22 @@ function ProviderForm({
               disabled={pending}
               required
             />
+            <Select
+              id={fieldAnchorId("kind")}
+              label={t("fields.kind")}
+              description={t("kindHint")}
+              data={Provider.Kind.options.map((value) => ({
+                value,
+                label: t(`kinds.${value}`),
+              }))}
+              value={kind}
+              onChange={(value) => {
+                if (value) setKind(Provider.Kind.parse(value));
+              }}
+              allowDeselect={false}
+              error={issues.kind}
+              disabled={pending}
+            />
             <TagsInput
               id={fieldAnchorId("models")}
               label={t("fields.models")}
@@ -191,6 +219,17 @@ function ProviderForm({
               value={baseUrl}
               onChange={(event) => setBaseUrl(event.currentTarget.value)}
               error={issues.baseUrl}
+              disabled={pending}
+            />
+            <JsonField
+              id={fieldAnchorId("pricing")}
+              label={t("fields.pricing")}
+              description={t("pricingHint")}
+              placeholder={t("pricingPlaceholder")}
+              value={pricing}
+              onChange={setPricing}
+              error={issueAt(issues, "pricing")}
+              minRows={4}
               disabled={pending}
             />
             <PasswordInput

@@ -15,7 +15,7 @@ import {
 
 const AGENT_ID = "agt_01900000-0000-7000-8000-000000000004";
 const TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000005";
-const MCP_ID = "mcp_01900000-0000-7000-8000-000000000008";
+const GUARDRAIL_ID = "grd_01900000-0000-7000-8000-000000000008";
 const PROMPT_ID = "prm_01900000-0000-7000-8000-000000000009";
 const STAMP = "2026-01-01T00:00:00.000Z";
 
@@ -32,6 +32,7 @@ function agent(
       category: "travel",
       ...overrides,
     }),
+    revision: 1,
     errors: [],
   };
 }
@@ -132,9 +133,11 @@ it("builds entries from all four list payloads with useful labels and hrefs", ()
     ],
     agents: [agent(AGENT_ID, "trip-planner")],
     toolboxes: [toolbox(TOOLBOX_ID, "payments")],
-    registry: [registryItem(MCP_ID, "github-server", "mcp", "Finds repos")],
+    registry: [
+      registryItem(GUARDRAIL_ID, "pii-filter", "guardrail", "Redacts emails"),
+    ],
     tools: [catalogTool("pay_charge")],
-    registryKinds: { mcp: "MCP server" },
+    registryKinds: { guardrail: "Guardrail" },
   });
 
   expect(items.map((item) => item.group)).toEqual([
@@ -160,13 +163,13 @@ it("builds entries from all four list payloads with useful labels and hrefs", ()
   expect(byGroup.get("toolboxes")?.detail).toContain("pay");
   expect(byGroup.get("toolboxes")?.detail).toContain("finance");
   expect(byGroup.get("registry")).toMatchObject({
-    key: `registry:${MCP_ID}`,
-    label: "github-server",
-    href: `/registry/${MCP_ID}`,
+    key: `registry:${GUARDRAIL_ID}`,
+    label: "pii-filter",
+    href: `/registry/${GUARDRAIL_ID}`,
   });
-  expect(byGroup.get("registry")?.detail).toContain("MCP server");
+  expect(byGroup.get("registry")?.detail).toContain("Guardrail");
   expect(byGroup.get("catalog")).toMatchObject({
-    key: `catalog:toolbox:${TOOLBOX_ID}:2:pay:pay_charge`,
+    key: `catalog:${TOOLBOX_ID}:2:pay:pay_charge`,
     label: "pay_charge",
     href: "/catalog/pay_charge",
   });

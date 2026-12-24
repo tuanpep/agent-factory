@@ -1,7 +1,8 @@
 # Phase 4: authentication, ownership, per-user credentials and audit
 
-Status: implemented in the phase 4 working tree. This records the selected security model and secret backend for
-`docs/proposals/studio-tools.md` phases 1-4. It replaces the phase 1 "trusted local operators only" boundary.
+Status: historical Phase 4 security baseline, replacing the original trusted-local-only boundary. For current
+cookie names, PAT scopes, MFA, route policy and secrets use [Authentication](../../README.md#authentication-roles-and-secrets)
+and [policy](../../apps/server/src/auth/policy.ts). The endpoint and cookie details below describe Phase 4.
 
 ## Accounts, sessions and bootstrap
 

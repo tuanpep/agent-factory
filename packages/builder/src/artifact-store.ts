@@ -5,8 +5,19 @@ import type { Artifact } from "@xone/contracts/artifact"
 export interface Reservation {
   id: string
   runID: string
+  /** Conversation the run belongs to, when any; artifacts in one session share a workspace. */
+  sessionID?: string | null
   step: number
   callID: string
+  filename: string
+  mediaType: string
+  sizeBytes: number
+  digest: string
+}
+
+export interface SessionFileReservation {
+  id: string
+  sessionID: string
   filename: string
   mediaType: string
   sizeBytes: number
@@ -25,6 +36,8 @@ export interface SearchQuery {
   q?: string
   /** Earliest creation time, epoch milliseconds. */
   since?: number
+  /** Only artifacts produced by these runs. Absent searches every run. */
+  runIDs?: string[]
   limit?: number
   offset?: number
 }
@@ -37,6 +50,13 @@ export interface SearchResult {
 export interface Scope {
   runID: string
   id: string
+  /** Conversation the run belonged to when the artifact was written. */
+  sessionID?: string | null
+}
+
+export interface SessionFileScope {
+  sessionID: string
+  id: string
 }
 
 export interface Store {
@@ -44,6 +64,12 @@ export interface Store {
   ready(runID: string, id: string, expiresAt: number, signal?: AbortSignal): Promise<boolean>
   list(runID: string): Promise<Artifact.Info[]>
   get(runID: string, id: string): Promise<Artifact.Info | undefined>
+  /** Finds a ready artifact by its globally unique ID, across runs. */
+  locate(id: string): Promise<{ runID: string; artifact: Artifact.Info } | undefined>
+  /** Resolves the conversation a run belongs to, when this store can see runs. */
+  sessionOf?(runID: string): Promise<string | null | undefined>
+  /** Ready artifacts across every run of one session. */
+  listSessionArtifacts(sessionID: string): Promise<{ runID: string; artifact: Artifact.Info }[]>
   search(query?: SearchQuery): Promise<SearchResult>
   abandon(graceMs: number): Promise<{ runID: string; id: string; ageMs: number }[]>
   /** Claim durable tombstones for deletion, revisiting them even after a successful delete. */
@@ -52,6 +78,17 @@ export interface Store {
   tombstone(runIDs: string[]): Promise<Scope[]>
   /** Removes index rows after their object bytes were removed. */
   remove(scopes: Scope[]): Promise<void>
+  /** Ready artifacts and session files created before `before` (epoch ms), oldest first, up to `BATCH` each. */
+  expired(before: number): Promise<{ artifacts: Scope[]; sessionFiles: SessionFileScope[] }>
+  /** Records an uploaded file in a session's workspace. */
+  saveSessionFile(input: SessionFileReservation): Promise<Artifact.Info>
+  listSessionFiles(sessionID: string): Promise<Artifact.Info[]>
+  getSessionFile(sessionID: string, id: string): Promise<Artifact.Info | undefined>
+  /** Hides uploaded files in the requested sessions and records them for cleanup. */
+  tombstoneSessionFiles(sessionIDs: string[]): Promise<SessionFileScope[]>
+  /** Rotate up to `BATCH` tombstoned uploads to the back of the cleanup queue and return them. */
+  dueSessionFiles(): Promise<SessionFileScope[]>
+  removeSessionFiles(scopes: SessionFileScope[]): Promise<void>
 }
 
 export const BATCH = 100
@@ -61,23 +98,57 @@ export function memory(now = Date.now): Store {
   type Entry = {
     info: Artifact.Info
     runID: string
+    sessionID: string | null
     digest: string
     status: Status
     created: number
     deadline: number
     recheckAt: number
   }
+  type SessionFileEntry = {
+    info: Artifact.Info
+    sessionID: string
+    digest: string
+    created: number
+    cleanupOrder?: number
+  }
+  let cleanupOrder = 0
   const executions = new Map<string, Entry>()
   const ids = new Map<string, Entry>()
+  const sessionFiles = new Map<string, SessionFileEntry>()
+  const nextVersion = (sessionID: string | null, runID: string, filename: string) => {
+    const versions = [
+      ...[...ids.values()]
+        .filter(
+          (row) =>
+            row.info.filename === filename &&
+            (sessionID === null ? row.sessionID === null && row.runID === runID : row.sessionID === sessionID),
+        )
+        .map((row) => row.info.version),
+      ...[...sessionFiles.values()]
+        .filter((entry) => sessionID !== null && entry.sessionID === sessionID && entry.info.filename === filename)
+        .map((entry) => entry.info.version),
+    ]
+    return Math.max(0, ...versions) + 1
+  }
 
   return {
     async reserve(input, expiresAt) {
       const { id, runID, step, callID, filename, mediaType, sizeBytes, digest } = input
       const execution = JSON.stringify([runID, step, callID])
+      const existing = executions.get(execution)
       const created = now()
-      const entry = executions.get(execution) ?? {
-        info: { id, filename, mediaType, sizeBytes, createdAt: new Date(created).toISOString() },
+      const entry = existing ?? {
+        info: {
+          id,
+          filename,
+          mediaType,
+          sizeBytes,
+          version: nextVersion(input.sessionID ?? null, runID, filename),
+          createdAt: new Date(created).toISOString(),
+        },
         runID,
+        sessionID: input.sessionID ?? null,
         digest,
         status: "pending",
         created,
@@ -108,14 +179,25 @@ export function memory(now = Date.now): Store {
       const row = ids.get(id)
       return row?.runID === runID && row.status === "ready" ? row.info : undefined
     },
+    async locate(id) {
+      const row = ids.get(id)
+      return row?.status === "ready" ? { runID: row.runID, artifact: row.info } : undefined
+    },
+    async listSessionArtifacts(sessionID) {
+      return [...ids.values()]
+        .filter((row) => row.sessionID === sessionID && row.status === "ready")
+        .map((row) => ({ runID: row.runID, artifact: row.info }))
+    },
     async search(query = {}) {
       const term = query.q?.trim().toLowerCase() ?? ""
+      const runIDs = query.runIDs === undefined ? undefined : new Set(query.runIDs)
       const matching = [...ids.values()]
         .filter(
           (row) =>
             row.status === "ready" &&
             (!term || row.info.filename.toLowerCase().includes(term)) &&
-            (query.since === undefined || row.created >= query.since),
+            (query.since === undefined || row.created >= query.since) &&
+            (runIDs === undefined || runIDs.has(row.runID)),
         )
         .toSorted((a, b) => b.info.createdAt.localeCompare(a.info.createdAt) || b.info.id.localeCompare(a.info.id))
       const offset = query.offset ?? 0
@@ -152,7 +234,7 @@ export function memory(now = Date.now): Store {
         .filter((row) => wanted.has(row.runID))
         .map((row) => {
           row.status = "abandoned"
-          return { runID: row.runID, id: row.info.id }
+          return { runID: row.runID, id: row.info.id, sessionID: row.sessionID }
         })
     },
     async remove(scopes) {
@@ -163,6 +245,67 @@ export function memory(now = Date.now): Store {
         for (const [execution, entry] of executions) {
           if (entry === row) executions.delete(execution)
         }
+      }
+    },
+    async expired(before) {
+      return {
+        artifacts: [...ids.values()]
+          .filter((row) => row.status === "ready" && row.created < before)
+          .toSorted((a, b) => a.created - b.created || a.info.id.localeCompare(b.info.id))
+          .slice(0, BATCH)
+          .map((row) => ({ runID: row.runID, id: row.info.id, sessionID: row.sessionID })),
+        sessionFiles: [...sessionFiles.values()]
+          .filter((entry) => entry.cleanupOrder === undefined && entry.created < before)
+          .toSorted((a, b) => a.created - b.created || a.info.id.localeCompare(b.info.id))
+          .slice(0, BATCH)
+          .map((entry) => ({ sessionID: entry.sessionID, id: entry.info.id })),
+      }
+    },
+    async saveSessionFile(input) {
+      const created = now()
+      const info: Artifact.Info = {
+        id: input.id,
+        filename: input.filename,
+        mediaType: input.mediaType,
+        sizeBytes: input.sizeBytes,
+        version: nextVersion(input.sessionID, "", input.filename),
+        createdAt: new Date(created).toISOString(),
+      }
+      sessionFiles.set(input.id, { info, sessionID: input.sessionID, digest: input.digest, created })
+      return info
+    },
+    async listSessionFiles(sessionID) {
+      return [...sessionFiles.values()]
+        .filter((entry) => entry.sessionID === sessionID && entry.cleanupOrder === undefined)
+        .map((entry) => entry.info)
+    },
+    async getSessionFile(sessionID, id) {
+      const entry = sessionFiles.get(id)
+      return entry?.sessionID === sessionID && entry.cleanupOrder === undefined ? entry.info : undefined
+    },
+    async tombstoneSessionFiles(sessionIDs) {
+      const wanted = new Set(sessionIDs)
+      return [...sessionFiles.values()]
+        .filter((entry) => wanted.has(entry.sessionID))
+        .map((entry) => {
+          entry.cleanupOrder ??= ++cleanupOrder
+          return { sessionID: entry.sessionID, id: entry.info.id }
+        })
+    },
+    async dueSessionFiles() {
+      return [...sessionFiles.values()]
+        .filter((entry) => entry.cleanupOrder !== undefined)
+        .toSorted((a, b) => a.cleanupOrder! - b.cleanupOrder!)
+        .slice(0, BATCH)
+        .map((entry) => {
+          entry.cleanupOrder = ++cleanupOrder
+          return { sessionID: entry.sessionID, id: entry.info.id }
+        })
+    },
+    async removeSessionFiles(scopes) {
+      for (const scope of scopes) {
+        const entry = sessionFiles.get(scope.id)
+        if (entry?.sessionID === scope.sessionID) sessionFiles.delete(scope.id)
       }
     },
   }

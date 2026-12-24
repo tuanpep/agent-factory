@@ -27,12 +27,55 @@ describe("OpenAIModel", () => {
 
   test("returns the message and usage", async () => {
     const response = await model("m").generate({ messages: [{ role: "user", content: "hello" }] })
-    expect(response).toMatchObject({ finishReason: "stop", usage: { input: 3, output: 1, total: 4 } })
+    expect(response).toMatchObject({ finishReason: "stop", usage: { input: 3, output: 1, total: 4, cached: 0 } })
   })
 
   test("maps provider errors to Model.Error with a reason", async () => {
     const error = await model("bad-key")
       .generate({ messages: [{ role: "user", content: "hello" }] })
+      .catch((cause: unknown) => cause)
+    expect(error).toBeInstanceOf(Model.Error)
+    expect((error as Model.Error).reason).toBe("auth")
+  })
+})
+
+describe("OpenAIModel embeddings", () => {
+  const requests: { url: string; body: { model: string; input: string[] } }[] = []
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const body = (await req.json()) as { model: string; input: string[] }
+      requests.push({ url: new URL(req.url).pathname, body })
+      if (body.model === "bad") return Response.json({ error: { message: "bad key" } }, { status: 401 })
+      // Return in reverse index order so the adapter has to restore the input order.
+      return Response.json({
+        object: "list",
+        model: body.model,
+        data: body.input
+          .map((input, index) => ({ object: "embedding", index, embedding: [input.length, index] }))
+          .toReversed(),
+        usage: { prompt_tokens: 2, total_tokens: 2 },
+      })
+    },
+  })
+  afterAll(() => server.stop(true))
+  const embedder = (model = "text-embedding-test") =>
+    OpenAIModel.createEmbedder({ apiKey: "sk-test", baseURL: `${server.url}v1`, model })
+
+  test("returns one vector per input in order and skips the request for no inputs", async () => {
+    const before = requests.length
+    expect(await embedder().embed([])).toEqual([])
+    expect(requests).toHaveLength(before)
+    expect(await embedder().embed(["a", "bb"])).toEqual([
+      [1, 0],
+      [2, 1],
+    ])
+    expect(requests.at(-1)).toMatchObject({ url: "/v1/embeddings", body: { model: "text-embedding-test" } })
+  })
+
+  test("maps provider errors to Model.Error", async () => {
+    const error = await embedder("bad")
+      .embed(["hello"])
       .catch((cause: unknown) => cause)
     expect(error).toBeInstanceOf(Model.Error)
     expect((error as Model.Error).reason).toBe("auth")
@@ -165,5 +208,98 @@ describe("OpenAIModel conversion", () => {
       ],
     })
     expect(response.usage).toBeNull()
+  })
+})
+
+describe("OpenAIModel user content parts and reasoning", () => {
+  const seen: Record<string, any>[] = []
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const body = (await req.json()) as Record<string, any>
+      seen.push(body)
+      return Response.json({
+        id: "x",
+        object: "chat.completion",
+        created: 0,
+        model: body.model,
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: "done",
+              ...(body.model === "reasoning" ? { reasoning_content: "step one" } : {}),
+            },
+            finish_reason: "stop",
+          },
+        ],
+      })
+    },
+  })
+  afterAll(() => server.stop(true))
+  const model = (id: string, vision?: boolean) =>
+    OpenAIModel.create({
+      apiKey: "k",
+      baseURL: `${server.url}v1`,
+      model: id,
+      maxTokens: 16,
+      ...(vision === undefined ? {} : { vision }),
+    })
+  const attachments = {
+    read: async (id: string) =>
+      id === "art_image"
+        ? { filename: "pixel.png", mediaType: "image/png", bytes: new Uint8Array([1, 2, 3]) }
+        : id === "art_file"
+          ? {
+              filename: "notes.txt",
+              mediaType: "text/plain",
+              bytes: new TextEncoder().encode("hello"),
+              text: "hello",
+            }
+          : undefined,
+  }
+  const parts: Model.Part[] = [
+    { type: "text", text: "look" },
+    { type: "image", artifactID: "art_image" },
+    { type: "file", artifactID: "art_file" },
+  ]
+
+  test("maps text, image and file parts to multimodal content parts", async () => {
+    await model("vision").generate({ messages: [{ role: "user", content: parts }], attachments })
+    expect(seen.at(-1)?.messages[0].content).toEqual([
+      { type: "text", text: "look" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,AQID" } },
+      {
+        type: "file",
+        file: { filename: "notes.txt", file_data: "data:text/plain;base64,aGVsbG8=" },
+      },
+    ])
+  })
+
+  test("gives non-vision models extracted text instead of binary parts", async () => {
+    await model("text-only", false).generate({ messages: [{ role: "user", content: parts }], attachments })
+    expect(seen.at(-1)?.messages[0].content).toEqual([
+      { type: "text", text: "look" },
+      { type: "text", text: expect.stringContaining("[Image: pixel.png (image/png)]") },
+      { type: "text", text: expect.stringContaining("hello") },
+    ])
+  })
+
+  test("keeps assistant reasoning fields across steps through extraContent", async () => {
+    const first = await model("reasoning").generate({ messages: [{ role: "user", content: "think" }] })
+    expect(first.message.extraContent).toEqual({ reasoning_content: "step one" })
+    await model("reasoning").generate({
+      messages: [
+        { role: "user", content: "think" },
+        { role: "assistant", content: first.message.content, extraContent: first.message.extraContent },
+        { role: "user", content: "next" },
+      ],
+    })
+    expect(seen.at(-1)?.messages[1]).toMatchObject({
+      role: "assistant",
+      content: "done",
+      reasoning_content: "step one",
+    })
   })
 })

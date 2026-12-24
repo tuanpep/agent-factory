@@ -7,39 +7,46 @@ parsing and framing.
 
 - Browser-safe only. No `node:*`, no `Bun.*`, no filesystem, no env. It must run in a browser bundle.
 - Depends on `zod` only. Imports no other `@xone/*` package.
-- Adding an event type to `src/event.ts` requires handling it in `apps/chat/modules/agent/lib/run-state.ts`. Name
+- Adding an event type to `src/event.ts` requires handling it in `packages/contracts/src/run-timeline.ts`. Name
   it `<domain>.<fact>`.
 - A new route goes in `src/api.ts` first. The server handler and the client method read it from there.
 - Schemas are the source of types: `export type Info = z.infer<typeof Info>`.
 
 ## Modules
 
-| Module           | Owns                                                                                                           |
-| ---------------- | -------------------------------------------------------------------------------------------------------------- |
-| `event.ts`       | `Event.Info`, the union of everything a run reports. `Event.Input` is it without `runID`, `seq`, `time`.       |
-| `run.ts`         | `Run.Info`, `Run.Status`, `Run.CreateInput`.                                                                   |
-| `artifact.ts`    | `Artifact.Info`: metadata returned for a ready run artifact.                                                   |
-| `session.ts`     | `Session.Info`, `Session.CreateInput`, `UpdateInput`, `ListQuery`, `Page`.                                     |
-| `search.ts`      | `Search.Query`, `Search.Result`: matching conversations, agents and files for the sidebar search.               |
-| `permission.ts`  | `Action`, `Ruleset`, `Request`, `Reply` (`once`, `always`, `reject`), `ReplyInput`, `SavedRule`.               |
-| `preferences.ts` | `Info`, `UpdateInput`: per-install Chat preferences such as pinned agents.                                     |
-| `provider.ts`    | `Info`, `Input`, `CreateInput`, `UpdateInput`, `FieldError`: Studio-managed model providers with write-only API keys. |
-| `settings.ts`    | `Settings.Info`: persisted platform behavior settings, including registry env allowlist and egress approvals.   |
-| `toolbox.ts`     | `Toolbox.Spec`, API and native sources, HTTP operation, `NATIVE_TOOLS`/`NativeTool`, versions, snapshots, tests, `ToolPin`, `FieldError`, `Conflict`. |
-| `mcp-review.ts`  | `McpReview.Record`, `AcceptInput`: MCP tool definition baselines, change state and operator acceptance.        |
-| `agent.ts`       | `Agent.Mode`, `Agent.Summary`: what clients may know about an agent.                                           |
-| `agent-spec.ts`  | `AgentSpec.Info`: an agent as data. `McpRef`, `ToolboxRef`, `ToolRef`, `Limits`, `Input`, `FieldError`, `Detail`. |
-| `registry.ts`    | `Registry.Item`/`Input`: reusable policies, skills, MCP servers and prompts. `Summary`, `Usage`, `Ceiling`.    |
-| `catalog.ts`     | `Catalog.Tool`: compiled model-facing tools with source, risk, pin and permissions.                            |
-| `health.ts`      | `Health.Info`.                                                                                                 |
-| `error.ts`       | `ErrorBody`: the body of every non-2xx response.                                                               |
-| `token-usage.ts` | `TokenUsage.Info`, `empty`, `add`.                                                                             |
-| `api.ts`         | `Api.routes` (method, path, body, response, stream), `Api.path`, `Api.STREAM_EVENT`.                           |
-| `client.ts`      | `Client.create`: typed fetch client. `run.events` replays then follows; aborting only stops listening.         |
-| `sse.ts`         | `Sse.encode`, `Sse.heartbeat`, `Sse.parser`.                                                                   |
-| `id.ts`          | `Id.create(kind)` makes every stored ID; `Id.prefixes` lists the kinds. Schemas accept nothing else.           |
-| `json-schema.ts` | `JsonSchema.Info`: any JSON Schema object.                                                                     |
-| `identifier.ts`  | `Identifier.ascending(prefix)`: prefixed UUIDv7. Only `id.ts` calls it.                                        |
+| Module           | Owns                                                                                                                                                                                            |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `event.ts`       | `Event.Info`, the union of everything a run reports. `Event.Input` is it without `runID`, `seq`, `time`. `applyWaiting` and `phase` fold the lifecycle.                                                                                        |
+| `provider-switch.ts`| Approved provider pairs, evidence, threshold, data destinations and an agent's opt-in.                                                                                                                            |
+| `run.ts`         | `Run.Info`, `Run.Status`, `Run.StopReason`, `Run.CreateInput`.                                                                                                                                                    |
+| `run-audit.ts`   | `RunAudit.Info`: a run explained for audit, without inputs or payloads. |
+| `evaluation.ts`  | `Evaluation.Policy`, `Info`, `Report`, `Consent`: sampled scoring of delivered runs.                                                                                                                              |
+| `artifact.ts`    | `Artifact.Info`: metadata returned for a ready run artifact.                                                                                                                                    |
+| `session.ts`     | `Session.Info`, `Session.CreateInput`, `UpdateInput`, `ListQuery`, `Page`.                                                                                                                      |
+| `search.ts`      | `Search.Query`, `Search.Result`: matching conversations, agents and files for the sidebar search.                                                                                               |
+| `permission.ts`  | `Action`, `Ruleset`, `Request`, `Reply` (`once`, `always`, `reject`), `ReplyInput`, `SavedRule`.                                                                                                |
+| `preferences.ts` | `Info`, `UpdateInput`: per-install Chat preferences such as pinned agents.                                                                                                                      |
+| `provider.ts`    | `Info`, `Input`, `CreateInput`, `UpdateInput`, `FieldError`: Studio-managed model providers with write-only API keys.                                                                           |
+| `settings.ts`    | `Settings.Info`: persisted platform behavior settings, including registry env allowlist and egress approvals.                                                                                   |
+| `toolbox.ts`     | `Toolbox.Spec`, API and native sources, HTTP operation, `NATIVE_TOOLS`/`NativeTool`, versions, snapshots, tests, `ToolPin`, `FieldError`, `Conflict`.                                           |
+| `agent.ts`       | `Agent.Mode`, `Agent.Summary`: what clients may know about an agent.                                                                                                                            |
+| `agent-release.ts` | Release policy, comparison report and label movement history.                                                                                                                                  |
+| `channel.ts`     | Messaging channel bindings, signed events, outbound messages and single-use actions. |
+| `integration.ts` | Integration bindings, the request ID header and the scoped status of a bound run.                                                                                                               |
+| `agent-spec.ts`  | `AgentSpec.Info`: an agent as data. `McpRef`, `ToolboxRef`, `ToolRef`, `Limits`, `Input`, `FieldError`, `Detail`.                                                                               |
+| `release.ts`     | `Release.Manifest`, `Summary`, `Info`: what one published agent version resolved to, and its digest. `COMPILER` is its format version.                                                          |
+| `guardrail.ts`   | `Guardrail.Spec`: deterministic pattern, PII, secrets and JSON Schema specs, plus classifier (Model port + Studio provider/rubric) and HTTP endpoint guardrails, stages and test-bench results. |
+| `registry.ts`    | `Registry.Item`/`Input`: reusable policies, guardrails, skills and prompts. `Summary`, `Usage`, `Ceiling`.                                                                                      |
+| `catalog.ts`     | `Catalog.Tool`: compiled model-facing tools with source, risk, pin and permissions.                                                                                                             |
+| `health.ts`      | `Health.Info`.                                                                                                                                                                                  |
+| `error.ts`       | `ErrorBody`: the body of every non-2xx response.                                                                                                                                                |
+| `token-usage.ts` | `TokenUsage.Info`, `empty`, `add`.                                                                                                                                                              |
+| `api.ts`         | `Api.routes` (method, path, body, response, stream), `Api.path`, `Api.STREAM_EVENT`.                                                                                                            |
+| `client.ts`      | `Client.create`: typed fetch client. `run.events` replays then follows, delivering each `seq` once with no gaps; aborting only stops listening.                                                                                          |
+| `sse.ts`         | `Sse.encode`, `Sse.heartbeat`, `Sse.parser`.                                                                                                                                                    |
+| `id.ts`          | `Id.create(kind)` makes every stored ID; `Id.prefixes` lists the kinds. Schemas accept nothing else.                                                                                            |
+| `json-schema.ts` | `JsonSchema.Info`: any JSON Schema object.                                                                                                                                                      |
+| `identifier.ts`  | `Identifier.ascending(prefix)`: prefixed UUIDv7. Only `id.ts` calls it.                                                                                                                         |
 
 ## Tests
 

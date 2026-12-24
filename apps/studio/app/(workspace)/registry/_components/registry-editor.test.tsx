@@ -1,7 +1,5 @@
 import { Client } from "@xone/contracts/client";
-import type { McpReview } from "@xone/contracts/mcp-review";
 import { Registry } from "@xone/contracts/registry";
-import type { Toolbox } from "@xone/contracts/toolbox";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -21,14 +19,14 @@ const mocks = vi.hoisted(() => ({
   download: vi.fn(),
   fileText: vi.fn(),
   removeFile: vi.fn(),
-  test: vi.fn(),
-  reviews: vi.fn(),
-  acceptReview: vi.fn(),
   settingsGet: vi.fn(),
+  search: "",
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: mocks.push }),
+  useRouter: () => ({ push: mocks.push, replace: vi.fn() }),
+  usePathname: () => "/registry",
+  useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -42,9 +40,6 @@ vi.mock("@/app/_lib/client", () => ({
       download: (...args: unknown[]) => mocks.download(...args),
       fileText: (...args: unknown[]) => mocks.fileText(...args),
       removeFile: (...args: unknown[]) => mocks.removeFile(...args),
-      test: (...args: unknown[]) => mocks.test(...args),
-      reviews: (...args: unknown[]) => mocks.reviews(...args),
-      acceptReview: (...args: unknown[]) => mocks.acceptReview(...args),
     },
     settings: {
       get: (...args: unknown[]) => mocks.settingsGet(...args),
@@ -59,7 +54,6 @@ const NEW_PROMPT_ID = "prm_01900000-0000-7000-8000-000000000098";
 const SKILL_ID = "skl_01900000-0000-7000-8000-000000000011";
 const FILE_ID = "fil_01900000-0000-7000-8000-000000000021";
 const PROMPT_ID = "prm_01900000-0000-7000-8000-000000000013";
-const MCP_ID = "mcp_01900000-0000-7000-8000-000000000012";
 const AGENT_ID = "agt_01900000-0000-7000-8000-000000000020";
 
 function policy(overrides: Record<string, unknown> = {}): Registry.Item {
@@ -120,59 +114,10 @@ function skill(files: Registry.SkillFile[] = []): Registry.Item {
   });
 }
 
-function mcp(transport?: Record<string, unknown>): Registry.Item {
-  return Registry.Item.parse({
-    id: MCP_ID,
-    kind: "mcp",
-    name: "GitHub",
-    description: "GitHub tools",
-    category: "dev",
-    createdAt: STAMP,
-    updatedAt: STAMP,
-    spec: {
-      prefix: "gh",
-      transport: transport ?? {
-        type: "http",
-        url: "https://mcp.example.test/rpc",
-        headers: { authorization: "Bearer ${env:GITHUB_TOKEN}" },
-      },
-    },
-  });
-}
-
-function definition(description: string): Toolbox.Definition {
-  return {
-    name: "gh_search",
-    description,
-    parameters: { type: "object", properties: {} },
-    strict: false,
-  };
-}
-
-function review(
-  state: McpReview.State,
-  overrides: Partial<McpReview.Record> = {},
-): McpReview.Record {
-  return {
-    serverID: MCP_ID,
-    serverName: "GitHub",
-    toolName: "gh_search",
-    remoteName: "search",
-    state,
-    baseline: definition("Baseline tool description"),
-    current: definition("Changed tool description"),
-    baselineHash: "a".repeat(64),
-    currentHash: "b".repeat(64),
-    changedAt: null,
-    reviewedAt: null,
-    note: null,
-    ...overrides,
-  };
-}
-
 const unused = { agents: [], ceiling: false };
 
 beforeEach(() => {
+  mocks.search = "";
   clearClientCache();
   mocks.push.mockReset();
   mocks.create.mockReset();
@@ -183,15 +128,15 @@ beforeEach(() => {
   mocks.download.mockReset();
   mocks.fileText.mockReset();
   mocks.removeFile.mockReset();
-  mocks.test.mockReset();
-  mocks.reviews.mockReset().mockResolvedValue([]);
-  mocks.acceptReview.mockReset();
   mocks.settingsGet.mockReset().mockResolvedValue({
-    registry: { allowEnv: ["GITHUB_TOKEN"] },
+    registry: { allowEnv: [] },
   });
 });
 
-afterEach(() => clearClientCache());
+afterEach(() => {
+  clearClientCache();
+  vi.unstubAllGlobals();
+});
 
 it("edits and saves a policy with ordered rules, noRemember tags and the last-match hint", async () => {
   const detail = policy();
@@ -223,8 +168,33 @@ it("edits and saves a policy with ordered rules, noRemember tags and the last-ma
       rules: { write_file: { "*.md": "allow" } },
       noRemember: ["spend_money"],
     },
+    revision: 1,
   });
   expect(await screen.findByText("Saved")).toBeInTheDocument();
+});
+
+it("shows version tabs for versioned items and sends a trimmed changelog on save", async () => {
+  mocks.update.mockResolvedValue(policy({ name: "safety2" }));
+  render(<RegistryEditor detail={policy()} usage={unused} />);
+
+  expect(screen.getByRole("tab", { name: "Editor" })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Versions" })).toBeInTheDocument();
+  const changelog = screen.getByLabelText("Changelog (optional)");
+  fireEvent.change(changelog, { target: { value: "  Tighter rules  " } });
+  expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText(/^Name/), {
+    target: { value: "safety2" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() =>
+    expect(mocks.update).toHaveBeenCalledWith(
+      POLICY_ID,
+      expect.objectContaining({ changelog: "Tighter rules" }),
+    ),
+  );
+  await waitFor(() => expect(changelog).toHaveValue(""));
 });
 
 it("shows a saved-after hint for a new item instead of checking usage", () => {
@@ -319,10 +289,22 @@ it("creates a prompt block and requires its body", async () => {
 });
 
 it("disables delete while agents use the item or it is the ceiling", async () => {
+  mocks.search = "tab=usage";
   const used = render(
     <RegistryEditor
       detail={policy()}
-      usage={{ agents: [{ id: AGENT_ID, name: "Booker" }], ceiling: false }}
+      usage={{
+        agents: [
+          {
+            id: AGENT_ID,
+            name: "Booker",
+            ref: { label: "production" },
+            resolvedVersion: 1,
+            versionsBehind: 0,
+          },
+        ],
+        ceiling: false,
+      }}
     />,
   );
   const deleteButton = screen.getByRole("button", { name: "Delete" });
@@ -340,6 +322,51 @@ it("disables delete while agents use the item or it is the ceiling", async () =>
   expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
   expect(
     screen.getByText(/This policy is the permission ceiling/),
+  ).toBeInTheDocument();
+});
+
+it("shows each using agent's ref form and lag behind production", () => {
+  mocks.search = "tab=usage";
+  render(
+    <RegistryEditor
+      detail={policy()}
+      usage={{
+        agents: [
+          {
+            id: AGENT_ID,
+            name: "Booker",
+            ref: { label: "production" },
+            resolvedVersion: 3,
+            versionsBehind: 0,
+          },
+          {
+            id: "agt_01900000-0000-7000-8000-000000000021",
+            name: "Legacy agent",
+            ref: { version: 1 },
+            resolvedVersion: 1,
+            versionsBehind: 2,
+          },
+          {
+            id: "agt_01900000-0000-7000-8000-000000000022",
+            name: "Staging agent",
+            ref: { label: "staging" },
+            resolvedVersion: 1,
+            versionsBehind: 1,
+          },
+        ],
+        ceiling: false,
+      }}
+    />,
+  );
+
+  expect(
+    screen.getByText("follows production → v3 · up to date with production"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("pinned v1 · 2 versions behind production"),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText("follows staging → v1 · 1 version behind production"),
   ).toBeInTheDocument();
 });
 
@@ -537,136 +564,78 @@ it("keeps skill files downloadable and viewable for read-only contributors witho
   expect(await screen.findByText("Policy text")).toBeInTheDocument();
 });
 
-it("shows an unsupported legacy stdio server without transport editing or save", async () => {
-  render(
-    <RegistryEditor
-      detail={mcp({
-        type: "stdio",
-        command: "node",
-        args: ["server.js"],
-      })}
-      usage={unused}
-    />,
-  );
-  expect(
-    await screen.findByText("Unsupported stdio server"),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText(/This stored server uses the legacy stdio transport/),
-  ).toBeInTheDocument();
-  expect(screen.queryByLabelText(/^URL/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Test connection" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-  expect(
-    await screen.findByText(
-      "No tool definitions have been discovered for this server yet.",
-    ),
-  ).toBeInTheDocument();
-});
-
-it("shows MCP prefix, allowEnv hint, test connection and review/accept flow", async () => {
-  mocks.reviews
-    .mockResolvedValueOnce([review("changed")])
-    .mockResolvedValueOnce([review("approved")]);
-  mocks.test.mockResolvedValueOnce({
-    tools: [{ name: "gh_search", description: "Search issues" }],
+it("exports the current draft manifest", async () => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith(`/api/registry/${POLICY_ID}/export`)) {
+      return new Response("apiVersion: xone.dev/policy/v1\n", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/yaml",
+          "Content-Disposition": 'attachment; filename="safety.yaml"',
+        },
+      });
+    }
+    throw new Error(`Unexpected fetch ${url}`);
   });
-  mocks.acceptReview.mockResolvedValueOnce(review("approved"));
-  render(<RegistryEditor detail={mcp()} usage={unused} />);
-
-  expect(
-    await screen.findByRole("heading", { name: "GitHub" }),
-  ).toBeInTheDocument();
-  const prefix = screen.getByLabelText(/^Prefix/);
-  expect(prefix).toHaveValue("gh");
-  expect(prefix).toHaveAttribute("readonly");
-  expect(screen.getByLabelText(/^URL/)).toHaveValue(
-    "https://mcp.example.test/rpc",
-  );
-  const headers = screen.getByRole("group", { name: "Headers" });
-  expect(within(headers).getByLabelText("Value 1")).toHaveValue(
-    "Bearer ${env:GITHUB_TOKEN}",
-  );
-  expect(
-    await screen.findByText("Allowed environment names: GITHUB_TOKEN"),
-  ).toBeInTheDocument();
-
-  expect(await screen.findByText("Changed")).toBeInTheDocument();
-  expect(screen.getByText("a".repeat(64))).toBeInTheDocument();
-  expect(screen.getByText("b".repeat(64))).toBeInTheDocument();
-  expect(screen.getByText("Baseline definition")).toBeInTheDocument();
-  expect(screen.getByText("Current definition")).toBeInTheDocument();
-  expect(screen.getByText(/Baseline tool description/)).toBeInTheDocument();
-  expect(screen.getByText(/Changed tool description/)).toBeInTheDocument();
-
-  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-  expect(await screen.findByText(/Search issues/)).toBeInTheDocument();
-  expect(mocks.test).toHaveBeenCalledWith(MCP_ID);
-
-  fireEvent.click(
-    screen.getByRole("button", { name: "Accept current definition" }),
-  );
-  const dialog = await screen.findByRole("dialog");
-  fireEvent.change(within(dialog).getByLabelText(/^Note/), {
-    target: { value: " approved change " },
+  vi.stubGlobal("fetch", fetchMock);
+  const createObjectURL = vi.fn(() => "blob:manifest");
+  const revokeObjectURL = vi.fn();
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: createObjectURL,
   });
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "Accept definition" }),
-  );
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: revokeObjectURL,
+  });
+  let clicked: { href: string; download: string } | undefined;
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      clicked = { href: this.href, download: this.download };
+    });
+
+  const view = render(<RegistryEditor detail={policy()} usage={unused} />);
+  await screen.findByRole("heading", { name: "safety" });
+  fireEvent.click(screen.getByRole("button", { name: "Export manifest" }));
+
   await waitFor(() =>
-    expect(mocks.acceptReview).toHaveBeenCalledWith(MCP_ID, "gh_search", {
-      note: "approved change",
-    }),
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/registry/${POLICY_ID}/export`,
+      { method: "GET", headers: { Accept: "*/*" } },
+    ),
   );
-  expect(
-    await screen.findByText("Accepted the current definition of gh_search."),
-  ).toBeInTheDocument();
-  expect(await screen.findByText("Approved")).toBeInTheDocument();
+  expect(clicked).toEqual({
+    href: "blob:manifest",
+    download: "safety.yaml",
+  });
+  expect(revokeObjectURL).toHaveBeenCalledWith("blob:manifest");
+  click.mockRestore();
+  view.unmount();
 });
 
-it("maps MCP test and accept failures inside their surfaces", async () => {
-  mocks.reviews.mockResolvedValueOnce([review("pending")]);
-  mocks.test.mockRejectedValueOnce(new Client.Error(502, "upstream down"));
-  mocks.acceptReview.mockRejectedValueOnce(
-    new Client.Error(400, "Bad note", [
-      { path: ["note"], message: "Note is too long" },
-    ]),
+it("shows a draft export failure alert", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "not_found",
+              message: "No registry item with that ID",
+            },
+          }),
+          { status: 404, headers: { "Content-Type": "application/json" } },
+        ),
+    ),
   );
-  render(<RegistryEditor detail={mcp()} usage={unused} />);
-  await screen.findByText("Pending review");
-
-  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
-  expect(await screen.findByText("upstream down")).toBeInTheDocument();
-  expect(screen.getByText("Connection failed")).toBeInTheDocument();
-
-  fireEvent.click(
-    screen.getByRole("button", { name: "Accept current definition" }),
-  );
-  const dialog = await screen.findByRole("dialog");
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: "Accept definition" }),
-  );
-  expect(await within(dialog).findByText("Bad note")).toBeInTheDocument();
+  render(<RegistryEditor detail={policy()} usage={unused} />);
+  await screen.findByRole("heading", { name: "safety" });
+  fireEvent.click(screen.getByRole("button", { name: "Export manifest" }));
   expect(
-    within(dialog).getByRole("button", { name: "Accept definition" }),
+    await screen.findByText("Could not export the manifest"),
   ).toBeInTheDocument();
-});
-
-it("shows MCP reviews read-only for contributors and warns on disallowed env refs", async () => {
-  mocks.settingsGet.mockResolvedValueOnce({ registry: { allowEnv: [] } });
-  mocks.reviews.mockResolvedValueOnce([review("changed")]);
-  render(<RegistryEditor detail={mcp()} usage={unused} readOnly />);
-  expect(await screen.findByText("Changed")).toBeInTheDocument();
-  expect(
-    await screen.findByText(/No environment names are allowed yet/),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText(/These environment names are not allowed/),
-  ).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Test connection" })).toBeNull();
-  expect(
-    screen.queryByRole("button", { name: "Accept current definition" }),
-  ).toBeNull();
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-  expect(screen.getByLabelText(/^Name/)).toBeDisabled();
+  expect(screen.getByText("No registry item with that ID")).toBeInTheDocument();
 });
