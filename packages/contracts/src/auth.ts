@@ -208,8 +208,16 @@ export const SsoStartResult = z.object({
 })
 export type SsoStartResult = z.infer<typeof SsoStartResult>
 
-/** Why a sign-in through a provider failed, sent to the login page as `?ssoError=`. */
-export const SsoError = z.enum(["cancelled", "expired", "refused", "link_required", "unavailable", "failed"])
+/** Why signing in through a provider, or connecting one, failed. Sent to the site as `?ssoError=`. */
+export const SsoError = z.enum([
+  "cancelled",
+  "expired",
+  "refused",
+  "link_required",
+  "already_linked",
+  "unavailable",
+  "failed",
+])
 export type SsoError = z.infer<typeof SsoError>
 
 /** One external sign-in linked to the signed-in account. `name` is the configured provider's display name. */

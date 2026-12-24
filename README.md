@@ -1371,6 +1371,7 @@ field is the agent's name at the time, for display.
 | `GET /api/auth/sso/providers`                                        | Public: configured SSO provider names and IDs only.                                                                                                                                                                                      |
 | `POST /api/auth/sso/start`                                           | Public; allowed `Origin` required; starts OIDC authorization code + PKCE and returns the authorization URL.                                                                                                                              |
 | `GET /api/auth/sso/callback`                                         | Public; identity-provider redirect; validates state/nonce, links the account and sets the session or an MFA challenge.                                                                                                                   |
+| `POST /api/auth/identities/start`                                    | Recent browser session and allowed `Origin`; starts connecting a provider to the signed-in account.                                                                                                                                      |
 | `GET /api/auth/identities`                                           | External identities linked to the signed-in account.                                                                                                                                                                                     |
 | `DELETE /api/auth/identities`                                        | Unlink an external identity; refused when it would remove the last sign-in method.                                                                                                                                                       |
 | `GET /api/users`                                               | Admin: list users (`Auth.User`, never password hashes).                                                                                                                                                               |
@@ -1621,6 +1622,14 @@ records nothing. Linked identities are listed at
 `GET /api/auth/identities` and removed at `DELETE /api/auth/identities`, which is refused when it would remove the
 account's last sign-in method.
 
+A signed-in user connects a provider from the settings dialog. `POST /api/auth/identities/start` takes `provider` and
+`next`, needs a browser session that authenticated within 10 minutes (tokens are refused) and an allowed `Origin`, and
+starts the same flow. The callback finishes only for a live session of the account that started it, then adds the
+identity; it never creates a session or an account, and email and domain rules do not apply. An identity that belongs to
+another account is refused, never moved. The user returns to `next` with `ssoLinked=1` or `ssoError=<code>`
+(`already_linked` included), or to `/login` when the session is gone. The auth audit records `auth.identity_linked`
+(success, or `error` with the code) and `auth.identity_unlinked`, with the provider ID as the reason.
+
 ### MFA and passkeys
 
 Accounts can enroll TOTP (`POST /api/auth/mfa/enroll`, then `/confirm`) or passkeys. TOTP is RFC 6238 SHA-1, six
@@ -1674,7 +1683,8 @@ them. `tokens` and `cost` say how complete that record is (`recorded`/`estimated
 
 ### Auth audit
 
-Auth and account-security facts are appended to an append-only audit store: sign-in, failed sign-in, sign-out, session
+Auth and account-security facts are appended to an append-only audit store: sign-in, failed sign-in, sign-out,
+connecting and disconnecting a sign-in provider, session
 revocation, rate limiting, password changes and reset requests, invite creation and acceptance, user role and disable
 changes, and token creation and revocation (`Audit.AuthType`). Each record has a sequence, time, type, actor and
 subject user IDs, IP address, user agent, outcome and reason; passwords, tokens and digests never enter it. MFA and

@@ -30,7 +30,20 @@
       "empty": "No linked sign-in methods.",
       "unlink": "Unlink",
       "unlinkLabel": "Unlink {name}",
-      "retry": "Try again"
+      "retry": "Try again",
+      "connect": "Connect",
+      "connectLabel": "Connect {name}",
+      "linked": "Sign-in method connected.",
+      "reauth": "Confirm your identity, then try again. If your account has no password, sign out and sign in again.",
+      "errors": {
+        "cancelled": "Connecting was cancelled.",
+        "expired": "That attempt expired. Try again.",
+        "refused": "This account can’t be connected.",
+        "link_required": "Sign in another way, then connect this provider here.",
+        "already_linked": "That sign-in is already connected to another account.",
+        "unavailable": "That sign-in method isn’t available right now.",
+        "failed": "Couldn’t connect. Try again."
+      }
     },
     "appearance": {
       "title": "Appearance",

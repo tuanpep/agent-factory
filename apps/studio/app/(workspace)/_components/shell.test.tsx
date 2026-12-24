@@ -34,7 +34,10 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/app/_lib/client", () => ({
   onReauthRequired: () => () => undefined,
   client: {
-    auth: { identities: () => Promise.resolve([]) },
+    auth: {
+      identities: () => Promise.resolve([]),
+      ssoProviders: () => Promise.resolve([]),
+    },
     agent: {
       specs: (...args: unknown[]) => mocks.specs(...args),
       list: () => mocks.agents(),
@@ -344,4 +347,28 @@ it("shows the labelled quick switch button on a desktop screen", async () => {
   } finally {
     matchMedia.mockRestore();
   }
+});
+
+it("opens settings with the result of connecting a sign-in method and clears the address", async () => {
+  window.history.replaceState(null, "", "/agents?tab=runs&ssoLinked=1#top");
+  render(shellTree(contributor));
+
+  expect(
+    await screen.findByText("Sign-in method connected."),
+  ).toBeInTheDocument();
+  await waitFor(() =>
+    expect(
+      `${window.location.pathname}${window.location.search}${window.location.hash}`,
+    ).toBe("/agents?tab=runs#top"),
+  );
+  window.history.replaceState(null, "", "/");
+});
+
+it("drops an unknown result without showing anything", async () => {
+  window.history.replaceState(null, "", "/?ssoError=%3Cb%3Eowned%3C%2Fb%3E");
+  render(shellTree(contributor));
+
+  await waitFor(() => expect(window.location.search).toBe(""));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText(/owned/)).toBeNull();
 });

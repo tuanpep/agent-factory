@@ -63,6 +63,8 @@ export const AuthType = z.enum([
   "token.created",
   "token.revoked",
   "auth.rate_limited",
+  "auth.identity_linked",
+  "auth.identity_unlinked",
 ])
 export type AuthType = z.infer<typeof AuthType>
 

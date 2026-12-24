@@ -26,6 +26,7 @@ import { useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 
 import { accountSettings } from "@/app/_components/account-source";
+import { useLinkResult } from "@/app/_components/use-link-result";
 import { ReauthDialog } from "@/modules/auth/reauth-dialog";
 import { SecurityDialog } from "@/modules/auth/security-dialog";
 
@@ -64,7 +65,10 @@ export function AgentConsole() {
   const sessionID = history || library ? null : search.get("chat");
   const state = useAgentRuns(sessionID, history);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [overlay, setOverlay] = useState<Overlay>(null);
+  const [linkResult, clearLinkResult] = useLinkResult();
+  const [overlay, setOverlay] = useState<Overlay>(
+    linkResult ? "settings" : null,
+  );
   const [sendingKey, setSendingKey] = useState<string | null>(null);
   const [stopAttempts, setStopAttempts] = useState(
     new Map<string, StopAttempt>(),
@@ -451,8 +455,12 @@ export function AgentConsole() {
       />
       <SettingsDialog
         opened={overlay === "settings"}
-        onClose={() => setOverlay(null)}
+        onClose={() => {
+          setOverlay(null);
+          clearLinkResult();
+        }}
         account={accountSettings}
+        linkResult={linkResult}
       />
       <SecurityDialog
         opened={overlay === "security"}

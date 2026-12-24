@@ -256,6 +256,19 @@ type Resolved =
       agentKey: AgentKeyActor
     }
 
+/**
+ * The browser session of a request on a public route, with the same expiry, idle and account checks as protected
+ * routes. Bearer credentials are never considered.
+ */
+export async function browserActor(
+  req: Request,
+  identity: IdentityStore.Store,
+  sessionSettings: () => SessionSettings = () => DEFAULT_SESSION,
+) {
+  const token = Session.fromCookie(req.headers.get("cookie"))
+  return token === undefined ? undefined : (await resolveToken(identity, token, "cookie", sessionSettings))?.account
+}
+
 async function resolve(
   req: Request,
   identity: IdentityStore.Store,

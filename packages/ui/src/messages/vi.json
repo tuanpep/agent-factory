@@ -30,7 +30,20 @@
       "empty": "Chưa liên kết phương thức đăng nhập nào.",
       "unlink": "Ngắt liên kết",
       "unlinkLabel": "Ngắt liên kết {name}",
-      "retry": "Thử lại"
+      "retry": "Thử lại",
+      "connect": "Liên kết",
+      "connectLabel": "Liên kết {name}",
+      "linked": "Đã liên kết phương thức đăng nhập.",
+      "reauth": "Hãy xác nhận danh tính rồi thử lại. Nếu tài khoản không có mật khẩu, hãy đăng xuất rồi đăng nhập lại.",
+      "errors": {
+        "cancelled": "Bạn đã hủy liên kết.",
+        "expired": "Lượt liên kết đã hết hạn. Hãy thử lại.",
+        "refused": "Không thể liên kết tài khoản này.",
+        "link_required": "Hãy đăng nhập bằng cách khác, rồi liên kết nhà cung cấp này tại đây.",
+        "already_linked": "Đăng nhập đó đã được liên kết với một tài khoản khác.",
+        "unavailable": "Phương thức đăng nhập này hiện không dùng được.",
+        "failed": "Không thể liên kết. Hãy thử lại."
+      }
     },
     "appearance": {
       "title": "Giao diện",

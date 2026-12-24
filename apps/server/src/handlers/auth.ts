@@ -11,6 +11,7 @@ import { Hosts } from "@xone/contracts/hosts"
 import { Id } from "@xone/contracts/id"
 import { NextPath } from "@xone/contracts/next-path"
 import { Settings } from "@xone/contracts/settings"
+import { SsoResult } from "@xone/contracts/sso-result"
 import { Hono } from "hono"
 import type { Context } from "hono"
 
@@ -25,7 +26,9 @@ import { Webauthn } from "../auth/webauthn"
 import { Http } from "../http"
 import { baseUrlFor, issueLink, mailLink } from "./user"
 
-interface Pending {
+type Intent = { intent: "signin" } | { intent: "link"; userID: string }
+
+type Pending = Intent & {
   providerID: string
   state: string
   nonce: string
@@ -407,9 +410,21 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     // Its origin is unknown too, so the redirect stays on the site that received the callback.
     if (!transaction) return redirectWithHeaders("/login?ssoError=expired")
     const meta = AuditStore.requestMeta(c.req.raw, c.env)
-    // Error causes can carry provider or account data, so only their kind is logged.
-    const report = (message: string) => (cause: unknown) =>
-      console.error(message, cause instanceof Error ? cause.name : "unknown error")
+    return transaction.intent === "link"
+      ? finishLink(c, transaction, parameters, meta)
+      : finishSignIn(c, transaction, parameters, meta)
+  }
+
+  // Error causes can carry provider or account data, so only their kind is logged.
+  const report = (message: string) => (cause: unknown) =>
+    console.error(message, cause instanceof Error ? cause.name : "unknown error")
+
+  async function finishSignIn(
+    c: Context,
+    transaction: Pending,
+    parameters: URLSearchParams,
+    meta: AuditStore.RequestMeta,
+  ) {
     const result = await completeSso(c, transaction, parameters, meta).catch((cause: unknown) => {
       report("Could not complete SSO sign-in.")(cause)
       return { error: "failed" as const, userID: undefined }
@@ -429,12 +444,73 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     return redirectWithHeaders(`${transaction.origin}/login?ssoError=${result.error}`)
   }
 
-  async function completeSso(
+  /**
+   * Connects a provider to the account that started it. Only that account's own live browser session may finish, and
+   * nothing here creates a session, an account or an MFA challenge.
+   */
+  async function finishLink(
     c: Context,
-    transaction: Pending,
+    transaction: Pending & { intent: "link" },
     parameters: URLSearchParams,
     meta: AuditStore.RequestMeta,
-  ): Promise<Response | { error: Auth.SsoError; userID?: string }> {
+  ) {
+    let actor: IdentityStore.Account | undefined
+    const result = await (async (): Promise<SsoResult.Info | { linked: true; created: true }> => {
+      actor = await Middleware.browserActor(c.req.raw, identity, sessionSettings)
+      return actor?.id === transaction.userID ? connect(transaction, parameters) : { linked: false, error: "expired" }
+    })().catch((cause: unknown): SsoResult.Info => {
+      report("Could not connect an SSO identity.")(cause)
+      return { linked: false, error: "failed" }
+    })
+    if (!result.linked || "created" in result)
+      await audit
+        .append({
+          type: "auth.identity_linked",
+          actor: actor?.id ?? null,
+          subject: transaction.userID,
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+          outcome: result.linked ? "ok" : "error",
+          reason: `sso:${transaction.providerID}${result.linked ? "" : `:${result.error}`}`,
+        })
+        .catch(report("Could not record a connected SSO identity."))
+    // Without a session the app would only bounce to the login page and drop the result.
+    const path = actor ? transaction.next : "/login"
+    const outcome: SsoResult.Info = result.linked ? { linked: true } : result
+    return redirectWithHeaders(`${transaction.origin}${SsoResult.append(path, outcome)}`)
+  }
+
+  /** Exchanges the code and adds the identity. Email and domain do not matter: both accounts are proved. */
+  async function connect(
+    transaction: Pending & { intent: "link" },
+    parameters: URLSearchParams,
+  ): Promise<SsoResult.Info | { linked: true; created: true }> {
+    const exchanged = await exchange(transaction, parameters)
+    if ("error" in exchanged) return { linked: false, error: exchanged.error }
+    const { provider, profile } = exchanged
+    const owned = async () => (await identity.identity(provider.id, profile.subject))?.userID
+    const taken = (owner: string): SsoResult.Info =>
+      owner === transaction.userID ? { linked: true } : { linked: false, error: "already_linked" }
+    const owner = await owned()
+    if (owner) return taken(owner)
+    return identity
+      .createIdentity({ provider: provider.id, subject: profile.subject, userID: transaction.userID })
+      .then(
+        () => ({ linked: true as const, created: true as const }),
+        // Another callback may have taken the identity since it was read.
+        async (cause: unknown) => {
+          const winner = await owned()
+          if (winner) return taken(winner)
+          throw cause
+        },
+      )
+  }
+
+  /** Everything between a matched transaction and a verified profile. */
+  async function exchange(
+    transaction: Pending,
+    parameters: URLSearchParams,
+  ): Promise<{ provider: Settings.SsoProvider; profile: Oidc.Profile } | { error: Auth.SsoError }> {
     if (parameters.get("error") === "access_denied") return { error: "cancelled" }
     const provider = providerByID(transaction.providerID)
     if (!provider || !usable(provider)) return { error: "unavailable" }
@@ -447,7 +523,18 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       parameters,
       transaction,
     ).catch(() => undefined)
-    if (!profile) return { error: "failed" }
+    return profile ? { provider, profile } : { error: "failed" }
+  }
+
+  async function completeSso(
+    c: Context,
+    transaction: Pending,
+    parameters: URLSearchParams,
+    meta: AuditStore.RequestMeta,
+  ): Promise<Response | { error: Auth.SsoError; userID?: string }> {
+    const exchanged = await exchange(transaction, parameters)
+    if ("error" in exchanged) return exchanged
+    const { provider, profile } = exchanged
     const linked = await linkAccount(identity, provider, profile)
     if ("error" in linked) return linked
     const { account } = linked
@@ -462,6 +549,39 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     const cookies = await browserSession(c, account)
     await recordSsoSignIn(account.id, provider.id, meta)
     return redirectWithHeaders(`${transaction.origin}${transaction.next}`, cookies)
+  }
+
+  /** Both ways in share the Origin check, the provider redirect, the transaction and the correlation cookie. */
+  async function startSso(c: Context, intent: Intent) {
+    if (!Middleware.originAllowed(c.req.raw, allowedHosts))
+      return Http.error("forbidden", "Origin is required and must be allowed")
+    const originHeader = c.req.header("origin")
+    const originURL = originHeader ? new URL(originHeader) : undefined
+    const parsedOrigin =
+      originURL && (originURL.protocol === "http:" || originURL.protocol === "https:") ? originURL.origin : undefined
+    if (!parsedOrigin) return Http.error("forbidden", "Origin is required and must be allowed")
+    const input = await Http.body(c.req.raw, Api.routes.auth.ssoStart.body)
+    if ("response" in input) return input.response
+    const provider = providerByID(input.data.provider)
+    if (!provider || !usable(provider)) return Http.error("not_found", "No SSO provider with that ID")
+    const redirectUri = `${parsedOrigin}/api/auth/sso/callback`
+    const started = await Oidc.start(oidcProvider(provider), redirectUri).catch(() => undefined)
+    if (!started) return Http.error("upstream", "The identity provider could not be reached")
+    const correlation = randomToken()
+    rememberPending({
+      ...intent,
+      providerID: provider.id,
+      state: started.state,
+      nonce: started.nonce,
+      codeVerifier: started.codeVerifier,
+      redirectUri,
+      origin: parsedOrigin,
+      next: nextPath(input.data.next),
+      correlation,
+      expiresAt: started.expiresAt,
+    })
+    const result: Auth.SsoStartResult = { authorizationUrl: started.authorizationUrl }
+    return Http.json(result, 200, { "Set-Cookie": ssoCookieHeader(correlation, cookieSecure) })
   }
 
   function createSession(userID: string, request: Request, policy: SessionSettings) {
@@ -562,35 +682,15 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
           })),
       ),
     )
-    .post(Api.routes.auth.ssoStart.path, async (c) => {
-      if (!Middleware.originAllowed(c.req.raw, allowedHosts))
-        return Http.error("forbidden", "Origin is required and must be allowed")
-      const originHeader = c.req.header("origin")
-      const originURL = originHeader ? new URL(originHeader) : undefined
-      const parsedOrigin =
-        originURL && (originURL.protocol === "http:" || originURL.protocol === "https:") ? originURL.origin : undefined
-      if (!parsedOrigin) return Http.error("forbidden", "Origin is required and must be allowed")
-      const input = await Http.body(c.req.raw, Api.routes.auth.ssoStart.body)
-      if ("response" in input) return input.response
-      const provider = providerByID(input.data.provider)
-      if (!provider || !usable(provider)) return Http.error("not_found", "No SSO provider with that ID")
-      const redirectUri = `${parsedOrigin}/api/auth/sso/callback`
-      const started = await Oidc.start(oidcProvider(provider), redirectUri).catch(() => undefined)
-      if (!started) return Http.error("upstream", "The identity provider could not be reached")
-      const correlation = randomToken()
-      rememberPending({
-        providerID: provider.id,
-        state: started.state,
-        nonce: started.nonce,
-        codeVerifier: started.codeVerifier,
-        redirectUri,
-        origin: parsedOrigin,
-        next: nextPath(input.data.next),
-        correlation,
-        expiresAt: started.expiresAt,
-      })
-      const result: Auth.SsoStartResult = { authorizationUrl: started.authorizationUrl }
-      return Http.json(result, 200, { "Set-Cookie": ssoCookieHeader(correlation, cookieSecure) })
+    .post(Api.routes.auth.ssoStart.path, (c) => startSso(c, { intent: "signin" }))
+    .post(Api.routes.auth.linkIdentityStart.path, async (c) => {
+      // A token must not be able to add a way to sign in to its owner's account.
+      if (Middleware.authMethodOf(c) !== "cookie")
+        return Http.error("forbidden", "Connecting a sign-in method needs a browser session")
+      const account = await identity.user(Middleware.actorOf(c).id)
+      if (!account || account.disabled || account.service)
+        return Http.error("forbidden", "This account cannot connect a sign-in method")
+      return startSso(c, { intent: "link", userID: account.id })
     })
     .get(Api.routes.auth.ssoCallback.path, async (c) => {
       const response = await finishSso(c)
@@ -621,6 +721,16 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       if (!account.passwordHash && links.length <= 1)
         return Http.error("conflict", "Cannot unlink the last sign-in method")
       await identity.deleteIdentity(provider, subject, actor.id)
+      const meta = AuditStore.requestMeta(c.req.raw, c.env)
+      await audit.append({
+        type: "auth.identity_unlinked",
+        actor: actor.id,
+        subject: actor.id,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        outcome: "ok",
+        reason: `sso:${provider}`,
+      })
       return Http.empty()
     })
     .post(Api.routes.auth.logout.path, async (c) => {

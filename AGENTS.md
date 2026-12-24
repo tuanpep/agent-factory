@@ -25,7 +25,9 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
   transaction bound to a short-lived `HttpOnly` `SameSite=Lax` correlation cookie set at start. Provider client secrets
   are `Settings.Info` references resolved from an admin-owned encrypted secret
   through the secret keyring; values are never stored in settings. External identities are unique on provider +
-  subject; email linking requires `email_verified` and an allowed domain.
+  subject; email linking requires `email_verified`, an allowed domain and, for Google, a `@gmail.com` or Workspace
+  (`hd`) address. Connecting a provider (`POST /api/auth/identities/start`) needs a `recent` browser session, and the
+  callback finishes only for that same live user; it never creates a session or moves an identity.
 - Mail goes through the `Mailer.Port` (`@xone/builder/mailer`); the console adapter logs only that a mail was sent,
   never addresses, subject, bodies or links. TOTP secrets are sealed with the same keyring as per-user secrets.
 - Agents are data created through the API (`AgentSpec`), stored by `@xone/builder`. Never define one in code or files.

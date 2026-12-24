@@ -47,6 +47,7 @@ import {
 } from "react";
 
 import { accountSettings } from "@/app/_components/account-source";
+import { useLinkResult } from "@/app/_components/use-link-result";
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { ReauthDialog } from "@/app/_components/auth/reauth-dialog";
 import { CommandPalette } from "./palette/palette";
@@ -303,7 +304,10 @@ export function Shell({ children }: { children: ReactNode }) {
     defaultValue: false,
     getInitialValueInEffect: true,
   });
-  const [settingsOpened, settingsDialog] = useDisclosure(false);
+  const [linkResult, clearLinkResult] = useLinkResult();
+  const [settingsOpened, settingsDialog] = useDisclosure(
+    linkResult !== undefined,
+  );
   const [paletteOpened, setPaletteOpened] = useState(false);
   const toggleLabel = collapsed
     ? t("expandNavigation")
@@ -490,8 +494,12 @@ export function Shell({ children }: { children: ReactNode }) {
       </Drawer>
       <SettingsDialog
         opened={settingsOpened}
-        onClose={settingsDialog.close}
+        onClose={() => {
+          settingsDialog.close();
+          clearLinkResult();
+        }}
         account={accountSettings}
+        linkResult={linkResult}
       />
       <ReauthDialog />
       <CommandPalette
