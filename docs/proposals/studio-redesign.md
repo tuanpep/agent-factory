@@ -76,7 +76,10 @@ One frame serves agents, toolboxes and library items.
 | Settings | Name, category, maintainers | Maintainers and existing settings | Maintainers |
 
 **Shared look, separate rules.** Release must state the real effect for each type. An agent rollback moves a label. A
-toolbox rollback publishes a new patch version. A guardrail edit applies to the next run regardless of its label.
+toolbox rollback publishes a new patch version. A library item reaches a published agent only when that agent is published
+again: an agent release keeps its part versions, so a guardrail edit does not apply to it either, and guardrail labels
+change nothing. A newly added platform guardrail and stricter ceiling rules apply at once. Saving a library item
+publishes it, so its primary action is *Save and publish*, not *Save draft*.
 
 **Build shows seven sections, not nine.** Routing moves under Model, and inputs join outputs. Each section link shows its
 error count. Optional sections start collapsed with a one-line summary, such as "Memory · off".

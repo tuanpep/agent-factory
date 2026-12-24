@@ -2945,7 +2945,6 @@
       "guardrail": "Guardrail"
     },
     "tabs": {
-      "label": "Các phần của mục kho thành phần",
       "editor": "Trình biên tập",
       "versions": "Phiên bản",
       "labels": "Nhãn",
@@ -3243,9 +3242,7 @@
       "cancel": "Hủy"
     },
     "release": {
-      "unpublishedChanges": "Thay đổi chưa xuất bản",
       "publish": "Xuất bản",
-      "publishToProduction": "Xuất bản lên production",
       "saveFirst": "Hãy lưu thay đổi trước khi xuất bản."
     },
     "releases": {
@@ -3407,6 +3404,27 @@
         "missingSkillFile": "Tệp zip phải chứa một tệp SKILL.md.",
         "unsupportedZip": "Tệp zip này dùng cách nén không được hỗ trợ; hãy xuất lại từ Studio hoặc CLI.",
         "readFile": "Không thể đọc tệp đã chọn."
+      }
+    },
+    "workbench": {
+      "savePublish": "Lưu và xuất bản",
+      "saveLive": "Lưu và đưa vào sử dụng",
+      "publishLive": "Xuất bản và đưa vào sử dụng",
+      "makeLive": "Đưa v{version} vào sử dụng",
+      "publishSaved": "Xuất bản mục đã lưu",
+      "status": {
+        "new": "Chưa lưu",
+        "unpublished": "Chưa xuất bản",
+        "latest": "v{version} là phiên bản mới nhất",
+        "live": "v{published} đang được dùng",
+        "pending": "v{published} đang được dùng · v{version} chưa được dùng",
+        "notLive": "v{version} đã xuất bản · chưa có phiên bản nào được dùng",
+        "unsaved": "có thay đổi chưa lưu"
+      },
+      "effect": {
+        "default": "Xuất bản hoặc chuyển nhãn sẽ cập nhật bản nháp của agent. Agent đã xuất bản vẫn giữ phiên bản cũ cho đến khi bạn xuất bản lại agent đó.",
+        "guardrail": "Agent đã xuất bản giữ nguyên phiên bản guardrail tại thời điểm xuất bản, kể cả guardrail của nền tảng, cho đến khi bạn xuất bản lại. Guardrail mới được thêm vào nền tảng có hiệu lực ngay. Nhãn không quyết định agent dùng phiên bản nào.",
+        "ceiling": "Policy này là trần quyền hạn. Quy tắc chặt hơn áp dụng cho lượt chạy tiếp theo ngay khi xuất bản. Quy tắc lỏng hơn chỉ đến với agent khi bạn xuất bản lại agent đó."
       }
     }
   },
@@ -3818,6 +3836,17 @@
     "noMatchesHint": "Thử tên, tiền tố hoặc danh mục khác.",
     "footer": {
       "hint": "↑↓ để di chuyển · Enter để mở · Esc để đóng"
+    }
+  },
+  "Workbench": {
+    "more": "Thao tác khác",
+    "sections": "Các phần của trang",
+    "tabs": {
+      "build": "Xây dựng",
+      "test": "Kiểm thử",
+      "release": "Phát hành",
+      "operate": "Vận hành",
+      "settings": "Thiết lập"
     }
   }
 }

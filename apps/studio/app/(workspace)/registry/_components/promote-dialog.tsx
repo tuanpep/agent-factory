@@ -38,6 +38,8 @@ export type PromoteDialogProps = {
   versions: Registry.VersionSummary[];
   usageAgents: { id: string; name: string }[];
   readOnly?: boolean;
+  /** What moving this label changes for agents. */
+  note?: string;
   onPromoted: (labels: ItemLabels) => void;
 };
 
@@ -57,6 +59,7 @@ export function PromoteDialog({
   versions,
   usageAgents,
   readOnly = false,
+  note,
   onPromoted,
 }: PromoteDialogProps) {
   const t = useTranslations("Registry.promote");
@@ -165,6 +168,7 @@ export function PromoteDialog({
         <Text size="sm" c="dimmed">
           {t("description", { name: label })}
         </Text>
+        {note && <Text size="sm">{note}</Text>}
 
         <NativeSelect
           label={t("version")}

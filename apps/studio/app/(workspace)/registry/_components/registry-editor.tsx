@@ -6,14 +6,12 @@ import {
   Badge,
   Breadcrumbs,
   Button,
-  Group,
   Stack,
   Text,
   Textarea,
 } from "@mantine/core";
 import type { Provider } from "@xone/contracts/provider";
 import { Registry } from "@xone/contracts/registry";
-import { IconDownload, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -25,26 +23,29 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 
 import { useOptionalAuth } from "@/app/_components/auth/auth-context";
-import { ChangeRequestsPanel, type ChangeRequestsApi } from "@/app/_components/change-requests-panel";
+import {
+  ChangeRequestsPanel,
+  type ChangeRequestsApi,
+} from "@/app/_components/change-requests-panel";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { MaintainersPanel } from "@/app/_components/maintainers-panel";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
-import { EditorPage } from "@/app/_components/editor-page";
 import {
   FieldIssueSummary,
   fieldAnchorId,
   focusFirstInvalid,
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
-import { SaveStatus, type SaveState } from "@/app/_components/save-status";
+import type { SaveState } from "@/app/_components/save-status";
 import {
-  SectionPanels,
-  type SectionTabItem,
-} from "@/app/_components/section-tabs";
-import { StickyActionBar } from "@/app/_components/sticky-actions";
+  WorkbenchFrame,
+  type WorkbenchAction,
+  type WorkbenchTabs,
+} from "@/app/_components/workbench-frame";
 import { client } from "@/app/_lib/client";
 import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
 import type { Issues } from "@/app/_lib/issues";
@@ -52,10 +53,11 @@ import { withQuery, writeParam } from "@/app/_lib/list-search";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import {
   parseRegistryEditorTab,
-  promoteRegistryLabel,
   publishRegistryItem,
+  fetchRegistryVersions,
 } from "../_lib/history";
-import { autoPromoteOff, hasUnpublishedChanges } from "../_lib/labels";
+import { releaseEffect, releaseState } from "../_lib/workbench";
+import { autoPromoteOff } from "../_lib/labels";
 import {
   emptyDraft,
   patchCommonFields,
@@ -78,6 +80,7 @@ import {
 } from "./registry-sections";
 import { SkillFilesSection } from "./skill-files-section";
 import { RegistryVersionsPanel } from "./versions-panel";
+import { PromoteDialog, type PromoteDialogProps } from "./promote-dialog";
 
 export type RegistryEditorProps = {
   kind?: Registry.Kind;
@@ -88,6 +91,23 @@ export type RegistryEditorProps = {
   readOnly?: boolean;
   onReload?: () => void;
 };
+/** The promote dialog for `production`, with the versions it needs. */
+function MakeLiveDialog({
+  itemID,
+  ...props
+}: Omit<PromoteDialogProps, "opened" | "label" | "versions">) {
+  const load = useCallback(() => fetchRegistryVersions(itemID), [itemID]);
+  const versions = useResource(`registry:${itemID}:versions`, load);
+  return (
+    <PromoteDialog
+      opened
+      itemID={itemID}
+      label={Registry.DEFAULT_LABEL}
+      versions={versions.data ?? []}
+      {...props}
+    />
+  );
+}
 
 /** Controlled registry item editor for policies, guardrails, skills and prompt blocks. */
 export function RegistryEditor({
@@ -118,11 +138,16 @@ export function RegistryEditor({
     () => ({
       list: () => client.registry.changes(id ?? ""),
       open: (input) => client.registry.openChange(id ?? "", input),
-      update: (changeID, input) => client.registry.updateChange(id ?? "", changeID, input as never),
-      submit: (changeID, input) => client.registry.submitChange(id ?? "", changeID, input),
-      approve: (changeID, input) => client.registry.approveChange(id ?? "", changeID, input),
-      reject: (changeID, input) => client.registry.rejectChange(id ?? "", changeID, input),
-      rebase: (changeID, input) => client.registry.rebaseChange(id ?? "", changeID, input),
+      update: (changeID, input) =>
+        client.registry.updateChange(id ?? "", changeID, input as never),
+      submit: (changeID, input) =>
+        client.registry.submitChange(id ?? "", changeID, input),
+      approve: (changeID, input) =>
+        client.registry.approveChange(id ?? "", changeID, input),
+      reject: (changeID, input) =>
+        client.registry.rejectChange(id ?? "", changeID, input),
+      rebase: (changeID, input) =>
+        client.registry.rebaseChange(id ?? "", changeID, input),
     }),
     [id],
   );
@@ -156,6 +181,7 @@ export function RegistryEditor({
   const [reloadOpen, setReloadOpen] = useState(false);
   const [saved, setSaved] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [makeLiveOpen, setMakeLiveOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string>();
   const [exportError, setExportError] = useState<string>();
   const focusRequest = useRef(false);
@@ -163,13 +189,10 @@ export function RegistryEditor({
   const deleteAction = useAction();
   const releaseAction = useAction();
   const loadSettings = useCallback(
-    () => (versioned ? client.settings.get() : Promise.resolve(undefined)),
-    [versioned],
+    () => client.settings?.get() ?? Promise.resolve(undefined),
+    [],
   );
-  const settings = useResource(
-    versioned ? "settings.info" : "registry.settings.none",
-    loadSettings,
-  );
+  const settings = useResource("settings.info", loadSettings);
   const exportAction = useAction();
   const guard = useDirtyGuard(
     { draft, changelog },
@@ -201,7 +224,8 @@ export function RegistryEditor({
     setSaveError(undefined);
   }
 
-  async function release(mode: "publish" | "production") {
+  /** Publishes the saved item, which differs from the latest version after a manifest import. */
+  async function release() {
     if (
       !id ||
       locked ||
@@ -213,23 +237,9 @@ export function RegistryEditor({
       return;
     }
     setSaveError(undefined);
-    const note = changelog.trim();
-    const result = await releaseAction.runDetailed(async () => {
-      const published = await publishRegistryItem(
-        id,
-        note ? { changelog: note } : {},
-      );
-      if (mode === "production" && autoPromoteOff(settings.data)) {
-        const labels =
-          detail && "labels" in detail ? (detail.labels ?? {}) : {};
-        const expected = labels[Registry.DEFAULT_LABEL];
-        return promoteRegistryLabel(id, Registry.DEFAULT_LABEL, {
-          version: published.version,
-          ...(expected === undefined ? {} : { expectedVersion: expected }),
-        });
-      }
-      return published;
-    });
+    const result = await releaseAction.runDetailed(() =>
+      publishRegistryItem(id, {}),
+    );
     if ("failure" in result) {
       const foundConflict = conflictOf(result.failure);
       if (foundConflict) {
@@ -425,6 +435,53 @@ export function RegistryEditor({
           ? "saved"
           : "clean";
   const title = draft.name.trim() || detail?.name || t("newTitle");
+  const state = releaseState(detail);
+  const autoPromote =
+    settings.data !== undefined && !autoPromoteOff(settings.data);
+  const releaseBlocked =
+    pending || releaseAction.pending || Boolean(conflict) || guard.dirty;
+  const status = [
+    t(`workbench.status.${state.status}`, {
+      published: "live" in state ? state.live : 0,
+      version: "latest" in state ? state.latest : 0,
+    }),
+    ...(guard.dirty && id ? [t("workbench.status.unsaved")] : []),
+  ].join(" · ");
+
+  /** The next step this item is waiting on: saving first, then whatever is not live yet. */
+  function primaryAction(): WorkbenchAction | undefined {
+    if (locked) return undefined;
+    if (!id || guard.dirty || pending || conflict) {
+      return {
+        label: t(
+          autoPromote && !guardrail
+            ? "workbench.saveLive"
+            : "workbench.savePublish",
+        ),
+        submit: true,
+        loading: pending,
+        disabled: pending || releaseAction.pending || Boolean(conflict),
+      };
+    }
+    if (!("action" in state)) return undefined;
+    if (state.action === "publish") {
+      return {
+        label: t(
+          autoPromote && !guardrail
+            ? "workbench.publishLive"
+            : "release.publish",
+        ),
+        onClick: () => void release(),
+        loading: releaseAction.pending,
+        disabled: releaseBlocked,
+      };
+    }
+    return {
+      label: t("workbench.makeLive", { version: state.latest }),
+      onClick: () => setMakeLiveOpen(true),
+      disabled: releaseBlocked,
+    };
+  }
 
   const editorFields = (
     <>
@@ -454,7 +511,11 @@ export function RegistryEditor({
           <SkillFilesSection
             itemID={id}
             files={files}
-            onFilesChange={setFiles}
+            onFilesChange={(next) => {
+              setFiles(next);
+              // Each file change publishes, so the header's version is stale.
+              if (id) invalidate(`registry.item:${id}`);
+            }}
             readOnly={locked}
             disabled={pending}
           />
@@ -507,101 +568,128 @@ export function RegistryEditor({
       notSaved={!id}
     />
   );
-  const tabItems: SectionTabItem[] | undefined = versioned
-    ? [
-        {
-          value: "editor",
-          label: t("tabs.editor"),
-          content: <Stack gap="xl">{editorFields}</Stack>,
-        },
-        {
-          value: "versions",
-          label: t("tabs.versions"),
-          content: id ? (
-            <RegistryVersionsPanel
-              itemID={id}
-              usageAgents={usage?.agents ?? []}
-              name={detail?.name}
-              kind={detail?.kind}
-              readOnly={readOnly ?? locked}
-              onChanged={onReload}
-            />
-          ) : null,
-        },
-        {
-          value: "labels",
-          label: t("tabs.labels"),
-          content:
-            id && detail ? (
-              <RegistryLabelsPanel
-                item={detail}
-                usage={usage}
-                readOnly={readOnly}
-                onChanged={onReload}
-              />
-            ) : null,
-        },
-        {
-          value: "changes",
-          label: t("tabs.changes"),
-          content:
-            id && detail ? (
-              <ChangeRequestsPanel
-                cacheKey={`registry:${id}:changes`}
-                api={changeApi}
-                user={user}
-                maintainers={detail.maintainers ?? []}
-                defaultBaseVersion={detail.labels?.latest ?? detail.labels?.production ?? 1}
-              />
-            ) : null,
-        },
-        {
-          value: "maintainers",
-          label: t("tabs.maintainers"),
-          content:
-            id && detail ? (
-              <MaintainersPanel
-                maintainers={detail.maintainers ?? []}
-                user={user}
-                onSave={async (maintainers) => {
-                  const saved = await client.registry.maintainers(id, { maintainers });
-                  onReload?.();
-                  return saved.maintainers ?? [];
-                }}
-              />
-            ) : null,
-        },
-        ...(guardrail
-          ? [
-              {
-                value: "test",
-                label: t("tabs.test"),
-                content: id ? (
-                  <GuardrailTestBench itemID={id} />
-                ) : (
-                  <Text size="sm" c="dimmed">
-                    {t("guardrail.test.saveFirst")}
-                  </Text>
-                ),
-              },
-            ]
-          : []),
-        { value: "usage", label: t("tabs.usage"), content: usageSection },
-      ]
-    : undefined;
+  const effect = t(
+    `workbench.effect.${releaseEffect(draft.kind, usage?.ceiling)}`,
+  );
+  /** Every Release panel says what publishing changes, and offers to publish the saved item. */
+  const released = (content: ReactNode) => (
+    <Stack gap="lg">
+      <Stack gap="xs" align="flex-start">
+        <Text size="sm">{effect}</Text>
+        {!locked && state.status !== "unpublished" && (
+          <Button
+            type="button"
+            variant="default"
+            size="xs"
+            loading={releaseAction.pending}
+            disabled={releaseBlocked}
+            title={guard.dirty ? t("release.saveFirst") : undefined}
+            onClick={() => void release()}
+          >
+            {t("workbench.publishSaved")}
+          </Button>
+        )}
+      </Stack>
+      {content}
+    </Stack>
+  );
+  const groups: WorkbenchTabs["groups"] | undefined =
+    id && detail
+      ? {
+          build: [
+            {
+              value: "editor",
+              label: t("tabs.editor"),
+              content: <Stack gap="xl">{editorFields}</Stack>,
+            },
+          ],
+          test: guardrail
+            ? [
+                {
+                  value: "test",
+                  label: t("tabs.test"),
+                  content: <GuardrailTestBench itemID={id} />,
+                },
+              ]
+            : [],
+          release: [
+            {
+              value: "versions",
+              label: t("tabs.versions"),
+              content: released(
+                <RegistryVersionsPanel
+                  itemID={id}
+                  usageAgents={usage?.agents ?? []}
+                  name={detail.name}
+                  kind={detail.kind}
+                  readOnly={readOnly}
+                  onChanged={onReload}
+                  effect={effect}
+                />,
+              ),
+            },
+            {
+              value: "labels",
+              label: t("tabs.labels"),
+              content: released(
+                <RegistryLabelsPanel
+                  item={detail}
+                  usage={usage}
+                  readOnly={readOnly}
+                  onChanged={onReload}
+                  effect={effect}
+                />,
+              ),
+            },
+            {
+              value: "changes",
+              label: t("tabs.changes"),
+              content: released(
+                <ChangeRequestsPanel
+                  cacheKey={`registry:${id}:changes`}
+                  api={changeApi}
+                  user={user}
+                  maintainers={detail.maintainers ?? []}
+                  defaultBaseVersion={
+                    detail.labels?.latest ?? detail.labels?.production ?? 1
+                  }
+                />,
+              ),
+            },
+          ],
+          operate: [
+            { value: "usage", label: t("tabs.usage"), content: usageSection },
+          ],
+          settings: [
+            {
+              value: "maintainers",
+              label: t("tabs.maintainers"),
+              content: (
+                <MaintainersPanel
+                  maintainers={detail.maintainers ?? []}
+                  user={user}
+                  onSave={async (maintainers) => {
+                    const saved = await client.registry.maintainers(id, {
+                      maintainers,
+                    });
+                    onReload?.();
+                    return saved.maintainers ?? [];
+                  }}
+                />
+              ),
+            },
+          ],
+        }
+      : undefined;
+  const exportable =
+    detail?.kind === "skill" ||
+    detail?.kind === "prompt" ||
+    detail?.kind === "policy";
 
   return (
     <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
-      <EditorPage
+      <WorkbenchFrame
         width="registry"
-        tabs={
-          tabItems && {
-            items: tabItems,
-            value: tab,
-            onChange: changeTab,
-            ariaLabel: t("tabs.label"),
-          }
-        }
         title={title}
         breadcrumbs={
           <Breadcrumbs>
@@ -615,149 +703,103 @@ export function RegistryEditor({
             </Anchor>
           </Breadcrumbs>
         }
-        meta={
-          <Group gap="xs" wrap="wrap">
-            <Badge variant="light" color="gray" size="sm">
-              {t(`kindSingular.${draft.kind}`)}
-            </Badge>
-            {versioned &&
-              detail &&
-              autoPromoteOff(settings.data) &&
-              hasUnpublishedChanges(detail) && (
-                <Badge variant="light" color="yellow" size="sm">
-                  {t("release.unpublishedChanges")}
-                </Badge>
-              )}
-          </Group>
+        health={
+          <Badge variant="light" color="gray" size="sm">
+            {t(`kindSingular.${draft.kind}`)}
+          </Badge>
         }
-        actions={
-          id &&
-          detail &&
-          (detail.kind === "skill" ||
-            detail.kind === "prompt" ||
-            detail.kind === "policy") ? (
-            <Group gap="sm">
-              <Button
-                type="button"
-                variant="default"
-                leftSection={<IconDownload size={16} aria-hidden />}
-                loading={exportAction.pending}
-                disabled={pending || deleteAction.pending}
-                onClick={() => void exportManifest()}
+        status={status}
+        saveStatus={
+          locked
+            ? undefined
+            : {
+                state: saveState,
+                error: conflict ? t("conflictTitle") : saveError,
+              }
+        }
+        primary={primaryAction()}
+        menu={
+          exportable
+            ? {
+                export: {
+                  label: t("manifest.export"),
+                  onClick: () => void exportManifest(),
+                  disabled:
+                    exportAction.pending || pending || deleteAction.pending,
+                },
+                ...(locked
+                  ? {}
+                  : {
+                      delete: {
+                        label: tCommon("delete"),
+                        onClick: () => {
+                          setDeleteError(undefined);
+                          setDeleteOpen(true);
+                        },
+                        disabled: !canDelete || pending || deleteAction.pending,
+                        disabledReason: deleteDisabledReason,
+                      },
+                    }),
+              }
+            : undefined
+        }
+        tabs={groups && { groups, value: tab, onChange: changeTab }}
+        notices={
+          <>
+            {readOnly && (
+              <Alert color="blue" title={t("readOnlyTitle")}>
+                {t("readOnlyHint")}
+              </Alert>
+            )}
+            {exportError && (
+              <Alert
+                color="red"
+                title={t("manifest.exportFailed")}
+                role="alert"
               >
-                {t("manifest.export")}
-              </Button>
-              {!locked && (
-                <Button
-                  type="button"
-                  variant="subtle"
-                  color="red"
-                  leftSection={<IconTrash size={16} aria-hidden />}
-                  onClick={() => {
-                    setDeleteError(undefined);
-                    setDeleteOpen(true);
-                  }}
-                  disabled={!canDelete || pending || deleteAction.pending}
-                  title={deleteDisabledReason}
-                >
-                  {tCommon("delete")}
-                </Button>
-              )}
-            </Group>
-          ) : undefined
+                <Text size="sm">{exportError}</Text>
+              </Alert>
+            )}
+            {conflict && (
+              <Alert color="red" title={t("conflictTitle")} role="alert">
+                <Stack gap="sm">
+                  <Text size="sm">{t("conflictHint")}</Text>
+                  {id && (
+                    <Button
+                      type="button"
+                      variant="default"
+                      size="xs"
+                      w="fit-content"
+                      onClick={() => setReloadOpen(true)}
+                    >
+                      {t("reload")}
+                    </Button>
+                  )}
+                </Stack>
+              </Alert>
+            )}
+            <FieldIssueSummary issues={issues} />
+          </>
         }
       >
         <Stack gap="xl">
-          {readOnly && (
-            <Alert color="blue" title={t("readOnlyTitle")}>
-              {t("readOnlyHint")}
-            </Alert>
-          )}
-          {exportError && (
-            <Alert color="red" title={t("manifest.exportFailed")} role="alert">
-              <Text size="sm">{exportError}</Text>
-            </Alert>
-          )}
-          {conflict && (
-            <Alert color="red" title={t("conflictTitle")} role="alert">
-              <Stack gap="sm">
-                <Text size="sm">{t("conflictHint")}</Text>
-                {id && (
-                  <Button
-                    type="button"
-                    variant="default"
-                    size="xs"
-                    w="fit-content"
-                    onClick={() => setReloadOpen(true)}
-                  >
-                    {t("reload")}
-                  </Button>
-                )}
-              </Stack>
-            </Alert>
-          )}
-          <FieldIssueSummary issues={issues} />
-          {tabItems ? (
-            <SectionPanels items={tabItems} />
-          ) : (
-            <>
-              {editorFields}
-              {usageSection}
-            </>
-          )}
+          {editorFields}
+          {usageSection}
         </Stack>
-        {!locked && (
-          <StickyActionBar>
-            <SaveStatus
-              state={saveState}
-              error={conflict ? t("conflictTitle") : saveError}
-            />
-            <Group gap="sm" wrap="wrap">
-              <Button
-                type="submit"
-                loading={pending}
-                disabled={pending || releaseAction.pending || Boolean(conflict)}
-              >
-                {tCommon("save")}
-              </Button>
-              {id && versioned && (
-                <>
-                  <Button
-                    type="button"
-                    variant="default"
-                    loading={releaseAction.pending}
-                    disabled={
-                      pending ||
-                      releaseAction.pending ||
-                      Boolean(conflict) ||
-                      guard.dirty
-                    }
-                    title={guard.dirty ? t("release.saveFirst") : undefined}
-                    onClick={() => void release("publish")}
-                  >
-                    {t("release.publish")}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="default"
-                    loading={releaseAction.pending}
-                    disabled={
-                      pending ||
-                      releaseAction.pending ||
-                      Boolean(conflict) ||
-                      guard.dirty
-                    }
-                    title={guard.dirty ? t("release.saveFirst") : undefined}
-                    onClick={() => void release("production")}
-                  >
-                    {t("release.publishToProduction")}
-                  </Button>
-                </>
-              )}
-            </Group>
-          </StickyActionBar>
-        )}
-      </EditorPage>
+      </WorkbenchFrame>
+      {id && makeLiveOpen && (
+        <MakeLiveDialog
+          itemID={id}
+          currentVersion={detail?.labels?.[Registry.DEFAULT_LABEL]}
+          usageAgents={usage?.agents ?? []}
+          note={effect}
+          onClose={() => setMakeLiveOpen(false)}
+          onPromoted={() => {
+            invalidate(`registry:${id}`);
+            onReload?.();
+          }}
+        />
+      )}
       <ConfirmModal
         opened={reloadOpen}
         onClose={() => setReloadOpen(false)}

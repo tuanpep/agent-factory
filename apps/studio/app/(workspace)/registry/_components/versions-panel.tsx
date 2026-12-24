@@ -211,11 +211,13 @@ function LabelsSection({
   versions,
   usageAgents,
   readOnly,
+  effect,
 }: {
   itemID: string;
   versions: Registry.VersionSummary[];
   usageAgents: { id: string; name: string }[];
   readOnly: boolean;
+  effect?: string;
 }) {
   const t = useTranslations("Registry.labels");
   const tVersions = useTranslations("Registry.versions");
@@ -304,6 +306,7 @@ function LabelsSection({
           versions={versions}
           usageAgents={usageAgents}
           readOnly={readOnly}
+          note={effect}
           onPromoted={(next: ItemLabels) => {
             labels.reload();
             void next;
@@ -322,6 +325,7 @@ export function RegistryVersionsPanel({
   usageAgents = [],
   readOnly = false,
   onChanged,
+  effect,
 }: {
   itemID: string;
   name?: string;
@@ -329,6 +333,7 @@ export function RegistryVersionsPanel({
   usageAgents?: { id: string; name: string }[];
   readOnly?: boolean;
   onChanged?: () => void;
+  effect?: string;
 }) {
   const t = useTranslations("Registry.versions");
   const tReleases = useTranslations("Registry.releases");
@@ -548,8 +553,7 @@ export function RegistryVersionsPanel({
             aria-label={t("exportVersion", { version: row.version })}
             loading={exportingVersion === row.version}
             disabled={
-              exportingVersion !== undefined &&
-              exportingVersion !== row.version
+              exportingVersion !== undefined && exportingVersion !== row.version
             }
             onClick={() => void handleExport(row.version)}
           >
@@ -604,6 +608,7 @@ export function RegistryVersionsPanel({
             versions={rows}
             usageAgents={usageAgents}
             readOnly={readOnly}
+            effect={effect}
           />
         )}
         <FormSection
