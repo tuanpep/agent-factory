@@ -682,7 +682,7 @@ it("chooses the primary action from the saved state", () => {
 
 it.each([
   ["versions", "Release", "Versions"],
-  ["labels", "Release", "Labels"],
+  ["labels", "Release", "Versions"],
   ["changes", "Release", "Changes"],
   ["maintainers", "Settings", undefined],
   ["usage", "Operate", undefined],

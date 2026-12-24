@@ -1237,56 +1237,25 @@
       "hint": "Optional note stored with the published version. Up to 500 characters."
     },
     "versions": {
-      "title": "Version history",
-      "description": "Published versions of this agent, oldest first.",
-      "caption": "Agent versions",
       "empty": "No published versions yet.",
-      "versionLabel": "v{version}",
-      "noChangelog": "No changelog",
-      "columns": {
-        "version": "Version",
-        "hash": "Hash",
-        "changelog": "Changelog",
-        "author": "Author",
-        "createdAt": "Created",
-        "actions": "Actions"
-      },
-      "diff": {
-        "title": "Compare versions",
-        "description": "Choose any two versions to see their differences side by side.",
-        "from": "From version",
-        "to": "To version",
-        "caption": "Version diff",
-        "path": "Field",
-        "before": "Version {version}",
-        "after": "Version {version}",
-        "missing": "Not set",
-        "noChanges": "No differences between the selected versions."
-      },
-      "publish": {
-        "title": "Publish draft",
-        "description": "Publish the saved draft as a new immutable version.",
-        "button": "Publish",
-        "success": "Published v{version}.",
-        "dirty": "Save the draft before publishing."
-      },
       "labels": {
-        "title": "Labels",
         "description": "Each label points to a published version. Promote moves a label to the chosen version; roll back moves it to the previous version.",
-        "empty": "No labels yet.",
-        "promoteTitle": "Promote a version",
         "label": "Label",
         "labelPlaceholder": "production",
-        "version": "Version",
         "reason": "Reason (optional)",
         "promote": "Promote",
-        "rollback": "Roll back",
         "rollbackLabel": "Roll back {name} to v{version}",
         "rollbackReason": "Roll back to v{version}",
-        "moved": "{name} now points to v{version}."
+        "moved": "{name} now points to v{version}.",
+        "pointAt": "Point a label at v{version}"
       },
-      "export": "Export",
-      "exportVersion": "Export version {version}"
+      "exportVersion": "Export version {version}",
+      "draft": {
+        "same": "The saved draft matches the latest version.",
+        "ahead": "The saved draft has changes that are not published.",
+        "unsaved": "Save the draft before publishing.",
+        "publishAgain": "Publish again with current parts"
+      }
     },
     "sections": {
       "basics": "Basics",
@@ -3053,7 +3022,6 @@
       "caption": "Registry item versions",
       "empty": "No published versions yet.",
       "versionLabel": "v{version}",
-      "noChangelog": "No changelog",
       "columns": {
         "version": "Version",
         "hash": "Hash",
@@ -3252,26 +3220,18 @@
       },
       "versionLabel": "v{version}",
       "deprecated": "Deprecated",
-      "protected": "Protected",
       "server": "Managed",
-      "managed": "Moved by the server",
       "add": "Add label",
-      "rollBack": "Roll back",
-      "promoteActionLabel": "Promote {name}",
-      "rollBackActionLabel": "Roll back {name}",
       "addTitle": "Add label",
       "promoteTitle": "Promote {name}",
       "rollBackTitle": "Roll back {name}",
       "labelField": "Label name",
       "labelHint": "Lowercase letters, digits and -; latest is reserved.",
       "currentVersion": "Current version: v{version}",
-      "noCurrentVersion": "This label does not point at a version yet.",
       "versionField": "Target version",
       "versionOption": "v{version}",
       "versionOptionDeprecated": "v{version} (deprecated)",
       "diffTitle": "Changes",
-      "diffUnavailable": "No version to compare against.",
-      "diffLoading": "Loading comparison...",
       "retry": "Retry",
       "impactTitle": "Impact",
       "impactLoading": "Loading impact...",
@@ -3294,7 +3254,10 @@
         "invalid": "Use lowercase letters, digits and - (at most 40 characters).",
         "reserved": "The latest label is reserved.",
         "reason": "The reason must be at most 500 characters."
-      }
+      },
+      "rollBackTo": "Roll back {name} to v{version}",
+      "promoteTo": "Promote {name} to v{version}",
+      "addHere": "Add a label at v{version}"
     },
     "promote": {
       "title": "Promote {name}",
@@ -3936,6 +3899,99 @@
       "release": "Release",
       "operate": "Operate",
       "settings": "Settings"
+    }
+  },
+  "Release": {
+    "caption": "Versions",
+    "draft": "Draft",
+    "live": "Live",
+    "details": "Details",
+    "hideDetails": "Hide details",
+    "detailsOf": "Details of {name}",
+    "hideDetailsOf": "Hide details of {name}",
+    "actionsFor": "Actions for {name}",
+    "versionLabel": "v{version}",
+    "hash": "Hash",
+    "empty": "No published versions yet.",
+    "diff": {
+      "title": "Compare versions",
+      "description": "Choose any two versions to see their differences.",
+      "from": "From version",
+      "to": "To version",
+      "caption": "Version diff",
+      "path": "Field",
+      "version": "Version {version}",
+      "missing": "Not set",
+      "noChanges": "No differences between the selected versions.",
+      "filesTitle": "File changes",
+      "filesCaption": "File changes between versions",
+      "fileName": "File"
+    },
+    "changes": {
+      "listTitle": "Change requests",
+      "caption": "Change requests",
+      "open": "Open change request",
+      "columns": {
+        "change": "Change",
+        "base": "Base",
+        "state": "State",
+        "updated": "Updated"
+      },
+      "selectLabel": "View change request {name}",
+      "untitled": "Untitled change request",
+      "emptyTitle": "No change requests yet",
+      "emptyDescription": "Open a change request to propose edits to a published version.",
+      "detailTitle": "Change request",
+      "noDescription": "No description.",
+      "detailMeta": "By {name} · based on v{version} · revision {value}",
+      "states": {
+        "open": "Open",
+        "submitted": "Submitted",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "superseded": "Superseded"
+      },
+      "reviewStates": {
+        "pending": "Pending review",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "superseded": "Superseded"
+      },
+      "reviewRevision": "Reviewed revision {value}",
+      "submittedBy": "Submitted by {name}",
+      "reviewNote": "Note: {value}",
+      "reviewedBy": "Reviewed by {name}",
+      "decisionNote": "Decision note: {value}",
+      "changedSinceReview": "This change request changed after its review. Submit the current revision again.",
+      "conflictsTitle": "Rebase conflicts",
+      "rebase": "Rebase onto latest published",
+      "edit": {
+        "action": "Edit change request",
+        "title": "Title",
+        "titleField": "Title",
+        "description": "Description",
+        "spec": "Definition (JSON)",
+        "specHint": "The definition this change request proposes.",
+        "invalidSpec": "Enter valid JSON.",
+        "cancel": "Cancel",
+        "submit": "Save change request"
+      },
+      "submitTitle": "Submit for review",
+      "note": "Note (optional)",
+      "submit": "Submit for review",
+      "decisionTitle": "Decision",
+      "approve": "Approve",
+      "reject": "Reject",
+      "openForm": {
+        "title": "Title",
+        "baseVersion": "Base published version",
+        "description": "Description",
+        "cancel": "Cancel",
+        "submit": "Open",
+        "heading": "Open change request",
+        "invalidBase": "Enter a published version number."
+      },
+      "description": "Proposed edits against published versions, reviewed before they apply."
     }
   }
 }

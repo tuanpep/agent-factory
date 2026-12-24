@@ -13,34 +13,48 @@ import {
   TextInput,
   Textarea,
 } from "@mantine/core";
-import type { Registry } from "@xone/contracts/registry";
+import { Registry } from "@xone/contracts/registry";
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-import { errorMessage } from "@/app/_lib/errors";
+import { LoadedDiff } from "@/app/_components/release/diff";
+import { conflictOf, errorMessage } from "@/app/_lib/errors";
 import {
   gateFailureMessages,
   getLabelGate,
   isGateFailure,
-  promoteLabel,
   runRegistryChecks,
   setLabelGate,
-  type ItemLabels,
 } from "../_lib/promote";
+import { fetchRegistryDiff, promoteRegistryLabel } from "../_lib/history";
+import {
+  buildPromoteInput,
+  comparisonPair,
+  defaultTargetVersion,
+  parseLabelName,
+  rollbackTargets,
+  type MoveMode,
+} from "../_lib/labels";
+import { ImpactList } from "./impact-list";
 
 export type PromoteDialogProps = {
   opened: boolean;
   onClose: () => void;
   itemID: string;
-  label: string;
+  /** A label that points at a version, one that moves back, or a new one that is named in the dialog. */
+  mode?: MoveMode;
+  label?: string;
+  /** The version to preselect. */
+  target?: number;
   /** Current version this label points at, if any. */
   currentVersion?: number;
   versions: Registry.VersionSummary[];
-  usageAgents: { id: string; name: string }[];
+  usage?: Registry.Usage;
   readOnly?: boolean;
   /** What moving this label changes for agents. */
   note?: string;
-  onPromoted: (labels: ItemLabels) => void;
+  /** The item as the server now holds it, also after a conflicting move. */
+  onPromoted: (item: Registry.Item) => void;
 };
 
 type GateLoad = {
@@ -54,17 +68,21 @@ export function PromoteDialog({
   opened,
   onClose,
   itemID,
+  mode = "promote",
   label,
+  target,
   currentVersion,
   versions,
-  usageAgents,
+  usage,
   readOnly = false,
   note,
   onPromoted,
 }: PromoteDialogProps) {
   const t = useTranslations("Registry.promote");
-  const latest = versions.at(-1)?.version;
-  const [version, setVersion] = useState<number | undefined>(latest);
+  const tLabels = useTranslations("Registry.labels");
+  const [version, setVersion] = useState<number | undefined>(target);
+  const [labelName, setLabelName] = useState("");
+  const [nameError, setNameError] = useState<string>();
   const [requireTests, setRequireTests] = useState(false);
   const [gateLoad, setGateLoad] = useState<GateLoad>();
   const [pending, setPending] = useState(false);
@@ -76,7 +94,8 @@ export function PromoteDialog({
   const [gateError, setGateError] = useState<string>();
 
   useEffect(() => {
-    if (!opened) return;
+    // A label that does not exist yet has no gate.
+    if (!opened || label === undefined) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -98,9 +117,32 @@ export function PromoteDialog({
     };
   }, [opened, itemID, label]);
 
-  const selected = version ?? latest;
+  const adding = mode === "add";
+  const available =
+    mode === "rollback" ? rollbackTargets(versions, currentVersion) : versions;
+  const selected =
+    version ?? defaultTargetVersion(mode, versions, currentVersion);
+  const effectiveLabel = adding ? labelName.trim() : (label ?? "");
+  const pair =
+    selected === undefined
+      ? undefined
+      : comparisonPair(adding ? undefined : currentVersion, selected, versions);
+  const from = pair?.from;
+  const to = pair?.to;
+  const loadDiff = useCallback(async () => {
+    if (from === undefined || to === undefined) return { rows: [] };
+    const diff = await fetchRegistryDiff(itemID, from, to);
+    return {
+      rows: diff.fields,
+      files: (diff.files ?? []).map((file) => ({
+        path: file.name,
+        before: file.before ?? undefined,
+        after: file.after ?? undefined,
+      })),
+    };
+  }, [itemID, from, to]);
   const checks = gateLoad?.checks;
-  const loading = gateLoad === undefined;
+  const loading = !adding && gateLoad === undefined;
   const hasErrors = (checks ?? []).some((check) => check.level === "error");
   const blocked = pending || loading || readOnly || selected === undefined;
 
@@ -108,7 +150,7 @@ export function PromoteDialog({
     setRequireTests(next);
     setGateError(undefined);
     try {
-      const saved = await setLabelGate(itemID, label, { requireTests: next });
+      const saved = await setLabelGate(itemID, label!, { requireTests: next });
       setRequireTests(saved.requireTests);
     } catch (cause) {
       setRequireTests(!next);
@@ -118,25 +160,46 @@ export function PromoteDialog({
 
   async function submit(withOverride: boolean) {
     if (selected === undefined || blocked) return;
+    let finalLabel = label;
+    if (adding) {
+      const parsed = parseLabelName(labelName);
+      if ("error" in parsed) {
+        setNameError(tLabels(`errors.${parsed.error}`));
+        return;
+      }
+      finalLabel = parsed.label;
+    }
+    if (finalLabel === undefined) return;
     if (withOverride && !overrideReason.trim()) {
       setError(t("overrideRequired"));
+      return;
+    }
+    const built = buildPromoteInput({
+      version: selected,
+      ...(adding || currentVersion === undefined
+        ? {}
+        : { expectedVersion: currentVersion }),
+      reason,
+    });
+    if ("issues" in built) {
+      setError(
+        built.issues.reason
+          ? tLabels("errors.reason")
+          : tLabels("errors.invalid"),
+      );
       return;
     }
     setPending(true);
     setError(undefined);
     try {
-      const input: Registry.PromoteInput = {
-        version: selected,
-        ...(currentVersion === undefined
-          ? {}
-          : { expectedVersion: currentVersion }),
-        ...(reason.trim() ? { reason: reason.trim() } : {}),
-        ...(withOverride
-          ? { override: { reason: overrideReason.trim() } }
-          : {}),
-      };
-      const result = await promoteLabel(itemID, label, input);
-      onPromoted(result.labels);
+      onPromoted(
+        await promoteRegistryLabel(itemID, finalLabel, {
+          ...built.input,
+          ...(withOverride
+            ? { override: { reason: overrideReason.trim() } }
+            : {}),
+        }),
+      );
       onClose();
     } catch (cause) {
       if (isGateFailure(cause) && !withOverride) {
@@ -145,6 +208,9 @@ export function PromoteDialog({
         setError(errorMessage(cause));
       } else {
         setError(errorMessage(cause));
+        // Someone else moved the label first: show where it points now.
+        const moved = Registry.Item.safeParse(conflictOf(cause)?.current);
+        if (moved.success) onPromoted(moved.data);
       }
     } finally {
       setPending(false);
@@ -157,7 +223,13 @@ export function PromoteDialog({
       onClose={() => {
         if (!pending) onClose();
       }}
-      title={t("title", { name: label })}
+      title={
+        adding
+          ? tLabels("addTitle")
+          : tLabels(mode === "rollback" ? "rollBackTitle" : "promoteTitle", {
+              name: label ?? "",
+            })
+      }
       centered
       size="lg"
       closeOnClickOutside={!pending}
@@ -165,16 +237,37 @@ export function PromoteDialog({
       withCloseButton={!pending}
     >
       <Stack gap="md">
-        <Text size="sm" c="dimmed">
-          {t("description", { name: label })}
-        </Text>
+        {adding ? (
+          <TextInput
+            label={tLabels("labelField")}
+            description={tLabels("labelHint")}
+            value={labelName}
+            onChange={(event) => {
+              setLabelName(event.currentTarget.value);
+              setNameError(undefined);
+            }}
+            error={nameError}
+            maxLength={40}
+            disabled={pending}
+            required
+          />
+        ) : (
+          <Text size="sm" c="dimmed">
+            {t("description", { name: label ?? "" })}
+          </Text>
+        )}
         {note && <Text size="sm">{note}</Text>}
 
         <NativeSelect
-          label={t("version")}
-          data={versions.map((entry) => ({
+          label={tLabels("versionField")}
+          data={available.map((entry) => ({
             value: String(entry.version),
-            label: t("versionLabel", { version: entry.version }),
+            label:
+              entry.deprecated === true
+                ? tLabels("versionOptionDeprecated", {
+                    version: entry.version,
+                  })
+                : tLabels("versionOption", { version: entry.version }),
           }))}
           value={selected === undefined ? "" : String(selected)}
           onChange={(event) => setVersion(Number(event.currentTarget.value))}
@@ -183,8 +276,23 @@ export function PromoteDialog({
 
         {currentVersion !== undefined && (
           <Text size="xs" c="dimmed">
-            {t("current", { version: currentVersion })}
+            {tLabels("currentVersion", { version: currentVersion })}
           </Text>
+        )}
+
+        {pair && (
+          <Stack gap={4}>
+            <Text size="sm" fw={600}>
+              {tLabels("diffTitle")}
+            </Text>
+            <LoadedDiff
+              key={`${pair.from}:${pair.to}`}
+              cacheKey={`registry:${itemID}:diff:${pair.from}:${pair.to}`}
+              load={loadDiff}
+              before={`v${pair.from}`}
+              after={`v${pair.to}`}
+            />
+          </Stack>
         )}
 
         <TextInput
@@ -196,84 +304,73 @@ export function PromoteDialog({
           maxLength={500}
         />
 
-        <Switch
-          label={t("requireTests")}
-          description={t("requireTestsHint")}
-          checked={requireTests}
-          onChange={(event) => void toggleGate(event.currentTarget.checked)}
-          disabled={blocked}
-        />
+        {!adding && (
+          <Switch
+            label={t("requireTests")}
+            description={t("requireTestsHint")}
+            checked={requireTests}
+            onChange={(event) => void toggleGate(event.currentTarget.checked)}
+            disabled={blocked}
+          />
+        )}
         {gateError && (
           <Alert color="red" role="alert">
             {gateError}
           </Alert>
         )}
 
-        <Stack gap="xs">
-          <Text size="sm" fw={600}>
-            {t("checks.title")}
-          </Text>
-          {loading && (
-            <Text size="sm" c="dimmed">
-              {t("checks.loading")}
+        {!adding && (
+          <Stack gap="xs">
+            <Text size="sm" fw={600}>
+              {t("checks.title")}
             </Text>
-          )}
-          {gateLoad?.error && !loading && (
-            <Alert color="red" role="alert">
-              {gateLoad.error}
-            </Alert>
-          )}
-          {!loading && checks && checks.length === 0 && !gateLoad?.error && (
-            <Text size="sm" c="dimmed">
-              {t("checks.none")}
-            </Text>
-          )}
-          {!loading && checks && checks.length > 0 && (
-            <List size="sm" spacing={4}>
-              {checks.map((check, index) => (
-                <List.Item key={`${check.path}-${index}`}>
-                  <Group gap="xs" wrap="nowrap" align="flex-start">
-                    <Text
-                      size="xs"
-                      fw={600}
-                      c={check.level === "error" ? "red" : "yellow.8"}
-                    >
-                      {t(`checks.level.${check.level}`)}
-                    </Text>
-                    <Text size="sm">
-                      <Text span ff="monospace" size="xs">
-                        {check.path}
+            {loading && (
+              <Text size="sm" c="dimmed">
+                {t("checks.loading")}
+              </Text>
+            )}
+            {gateLoad?.error && !loading && (
+              <Alert color="red" role="alert">
+                {gateLoad.error}
+              </Alert>
+            )}
+            {!loading && checks && checks.length === 0 && !gateLoad?.error && (
+              <Text size="sm" c="dimmed">
+                {t("checks.none")}
+              </Text>
+            )}
+            {!loading && checks && checks.length > 0 && (
+              <List size="sm" spacing={4}>
+                {checks.map((check, index) => (
+                  <List.Item key={`${check.path}-${index}`}>
+                    <Group gap="xs" wrap="nowrap" align="flex-start">
+                      <Text
+                        size="xs"
+                        fw={600}
+                        c={check.level === "error" ? "red" : "yellow.8"}
+                      >
+                        {t(`checks.level.${check.level}`)}
                       </Text>
-                      {`: ${check.message}`}
-                    </Text>
-                  </Group>
-                </List.Item>
-              ))}
-            </List>
-          )}
-          {hasErrors && (
-            <Alert color="yellow" role="status">
-              {t("checks.hasErrors")}
-            </Alert>
-          )}
-        </Stack>
+                      <Text size="sm">
+                        <Text span ff="monospace" size="xs">
+                          {check.path}
+                        </Text>
+                        {`: ${check.message}`}
+                      </Text>
+                    </Group>
+                  </List.Item>
+                ))}
+              </List>
+            )}
+            {hasErrors && (
+              <Alert color="yellow" role="status">
+                {t("checks.hasErrors")}
+              </Alert>
+            )}
+          </Stack>
+        )}
 
-        <Stack gap="xs">
-          <Text size="sm" fw={600}>
-            {t("impact.title")}
-          </Text>
-          {usageAgents.length === 0 ? (
-            <Text size="sm" c="dimmed">
-              {t("impact.none")}
-            </Text>
-          ) : (
-            <List size="sm" spacing={2}>
-              {usageAgents.map((agent) => (
-                <List.Item key={agent.id}>{agent.name}</List.Item>
-              ))}
-            </List>
-          )}
-        </Stack>
+        <ImpactList label={effectiveLabel} usage={usage} />
 
         {gateFailures.length > 0 && (
           <Stack gap="xs">
@@ -331,11 +428,18 @@ export function PromoteDialog({
           ) : (
             <Button
               type="button"
+              color={mode === "rollback" ? "orange" : undefined}
               loading={pending}
-              disabled={blocked || versions.length === 0}
+              disabled={blocked || available.length === 0}
               onClick={() => void submit(false)}
             >
-              {t("confirm")}
+              {tLabels(
+                adding
+                  ? "confirmAdd"
+                  : mode === "rollback"
+                    ? "confirmRollBack"
+                    : "confirmPromote",
+              )}
             </Button>
           )}
         </Group>

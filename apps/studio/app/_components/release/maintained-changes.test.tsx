@@ -3,11 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { clearClientCache } from "@/app/_lib/use-request";
 import { render } from "@/test/render";
+import { ChangeRequests, type ChangeView } from "./changes";
 import {
-  ChangeRequestsPanel,
-  type ChangeRequestsApi,
-  type ChangeView,
-} from "./change-requests-panel";
+  maintainedChanges,
+  type MaintainedChangesApi,
+} from "./maintained-changes";
 
 const STAMP = "2026-01-01T00:00:00.000Z";
 const AUTHOR_ID = "usr_01900000-0000-7000-8000-000000000002";
@@ -33,7 +33,6 @@ function change(overrides: Partial<ChangeView> = {}): ChangeView {
     authorID: AUTHOR_ID,
     authorName: "Alice",
     review: {
-      id: "chg_01900000-0000-7000-8000-000000000004",
       state: "pending",
       revision: 1,
       note: null,
@@ -48,7 +47,7 @@ function change(overrides: Partial<ChangeView> = {}): ChangeView {
 }
 
 function makeApi(list: () => Promise<ChangeView[]>) {
-  const api: ChangeRequestsApi = {
+  const api: MaintainedChangesApi = {
     list,
     open: vi.fn(),
     update: vi.fn(),
@@ -60,7 +59,7 @@ function makeApi(list: () => Promise<ChangeView[]>) {
   return api;
 }
 
-describe("ChangeRequestsPanel", () => {
+describe("change requests on maintained resources", () => {
   beforeEach(() => {
     clearClientCache();
     vi.clearAllMocks();
@@ -96,12 +95,14 @@ describe("ChangeRequestsPanel", () => {
     });
 
     render(
-      <ChangeRequestsPanel
-        cacheKey="test:changes:stale"
-        api={api}
-        user={user}
-        maintainers={[]}
-        defaultBaseVersion={1}
+      <ChangeRequests
+        adapter={maintainedChanges({
+          cacheKey: "test:changes:stale",
+          api,
+          user,
+          maintainers: [],
+          baseVersion: 1,
+        })}
       />,
     );
 
@@ -112,7 +113,7 @@ describe("ChangeRequestsPanel", () => {
       screen.getByRole("button", { name: "Edit change request" }),
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Save change request" }),
+      await screen.findByRole("button", { name: "Save change request" }),
     );
 
     await waitFor(() =>
@@ -135,12 +136,14 @@ describe("ChangeRequestsPanel", () => {
     const api = makeApi(list);
 
     render(
-      <ChangeRequestsPanel
-        cacheKey="test:changes:current"
-        api={api}
-        user={user}
-        maintainers={[]}
-        defaultBaseVersion={1}
+      <ChangeRequests
+        adapter={maintainedChanges({
+          cacheKey: "test:changes:current",
+          api,
+          user,
+          maintainers: [],
+          baseVersion: 1,
+        })}
       />,
     );
 

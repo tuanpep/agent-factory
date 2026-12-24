@@ -2,18 +2,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { Client } from "@xone/contracts/client";
 
 import {
-  fetchItemLabels,
   gateFailureMessages,
   getLabelGate,
   isGateFailure,
-  labelNames,
-  promoteLabel,
   runRegistryChecks,
   setLabelGate,
 } from "./promote";
 
 const ITEM_ID = "skl_01900000-0000-7000-8000-000000000011";
-const STAMP = "2026-01-15T10:30:00.000Z";
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -24,15 +20,6 @@ function json(data: unknown, status = 200): Response {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-});
-
-it("orders default labels then extras already set on the item", () => {
-  expect(labelNames({})).toEqual(["production", "staging"]);
-  expect(labelNames({ canary: 2, production: 1 })).toEqual([
-    "production",
-    "staging",
-    "canary",
-  ]);
 });
 
 it("extracts gate failure messages from promote errors", () => {
@@ -52,27 +39,10 @@ it("extracts gate failure messages from promote errors", () => {
   expect(isGateFailure(new Error("other"))).toBe(false);
 });
 
-it("fetches labels, checks, gate and promote through registry routes", async () => {
-  const item = {
-    id: ITEM_ID,
-    kind: "skill",
-    name: "refunds",
-    description: "How to refund",
-    category: "common",
-    createdAt: STAMP,
-    updatedAt: STAMP,
-    spec: { body: "Confirm the order.", files: [] },
-    labels: { production: 1 },
-  };
+it("fetches checks and the gate through registry routes", async () => {
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (
-        url.endsWith(`/api/registry/${ITEM_ID}`) &&
-        (!init || !init.method || init.method === "GET")
-      ) {
-        return json(item);
-      }
       if (
         url.endsWith(`/api/registry/${ITEM_ID}/checks`) &&
         init?.method === "POST"
@@ -97,18 +67,11 @@ it("fetches labels, checks, gate and promote through registry routes", async () 
       ) {
         return json(JSON.parse(String(init.body)));
       }
-      if (
-        url.endsWith(`/api/registry/${ITEM_ID}/labels/production`) &&
-        init?.method === "PUT"
-      ) {
-        return json({ ...item, labels: { production: 2 } });
-      }
       return json({ error: { code: "not_found", message: "missing" } }, 404);
     },
   );
   vi.stubGlobal("fetch", fetchMock);
 
-  await expect(fetchItemLabels(ITEM_ID)).resolves.toEqual({ production: 1 });
   await expect(runRegistryChecks(ITEM_ID)).resolves.toEqual([
     { level: "warning", path: "description", message: "Add a description" },
   ]);
@@ -118,10 +81,4 @@ it("fetches labels, checks, gate and promote through registry routes", async () 
   await expect(
     setLabelGate(ITEM_ID, "production", { requireTests: true }),
   ).resolves.toEqual({ requireTests: true });
-  await expect(
-    promoteLabel(ITEM_ID, "production", { version: 2, reason: "Ship" }),
-  ).resolves.toMatchObject({
-    item: { id: ITEM_ID },
-    labels: { production: 2 },
-  });
 });
