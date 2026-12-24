@@ -1616,7 +1616,8 @@ on provider + subject, and a linked identity signs in whatever its email says no
 on. Disabled and service accounts are refused. Accounts with MFA enrolled receive a pending MFA challenge instead of a
 session. A failure redirects to `/login?ssoError=<code>` with `cancelled`, `expired`, `refused`, `link_required`,
 `unavailable` or `failed`. The auth audit records `auth.signed_in` with reason `sso:<provider id>` (after the second
-factor when there is one) and `auth.sign_in_failed` with the code. Linked identities are listed at
+factor when there is one) and `auth.sign_in_failed` with the code; a callback that matches no pending transaction
+records nothing. Linked identities are listed at
 `GET /api/auth/identities` and removed at `DELETE /api/auth/identities`, which is refused when it would remove the
 account's last sign-in method.
 

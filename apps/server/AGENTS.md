@@ -41,7 +41,8 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
   `auth/totp.ts` uses `node:crypto`. SSO provider client secrets resolve from an admin-owned encrypted secret through the
   keyring; external identities are unique on provider + subject. `handlers/auth.ts` (`linkAccount`) is the only place
   that decides linking by email: verified, allowed domain, and authoritative for the address (Google: `@gmail.com` or
-  `hd`). Every SSO callback failure redirects to `/login?ssoError=<code>`; `ssoIssuers` is a test-only option.
+  `hd`). Every SSO callback failure redirects to `/login?ssoError=<code>`; `ssoIssuers` is a test-only option. A callback
+  with no matching transaction writes no audit record: it is unauthenticated and unthrottled.
 - `main.ts` creates the first admin from `XONE_BOOTSTRAP_ADMIN_EMAIL`/`XONE_BOOTSTRAP_ADMIN_PASSWORD` (optional
   `XONE_BOOTSTRAP_ADMIN_NAME`) only when no accounts exist, failing startup when missing or invalid. Per-user secrets,
   Studio model provider API keys, TOTP secrets and SSO provider client secrets need `XONE_SECRET_KEYS`

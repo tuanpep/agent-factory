@@ -688,18 +688,47 @@ test("sso audit: success and refusal are recorded without addresses, codes, toke
   await signIn(ctx, { subject: "sub-audit", email: "audit@example.test", emailVerified: true })
   const disabled = await seedUser(ctx.identity, { email: "off@example.test", disabled: true })
   await signIn(ctx, { subject: "sub-off", email: "off@example.test", emailVerified: true })
-  await fetch(`${ctx.url}/api/auth/sso/callback?state=unknown&code=secret-code`, { redirect: "manual" })
+  const started = await begin(ctx)
+  const failing = ctx.idp.authorize(started.authorizationUrl, { subject: "sub-bad", nonce: "wrong-nonce" })
+  await callback(ctx, failing.callbackUrl, started.cookie)
 
   const account = (await ctx.identity.userByEmail("audit@example.test"))!
   const records = (await ctx.auditRecords()).filter((record) => record.reason !== "password")
   expect(records.map(({ type, actor, subject, reason }) => ({ type, actor, subject, reason }))).toEqual([
     { type: "auth.signed_in", actor: account.id, subject: account.id, reason: "sso:acme" },
     { type: "auth.sign_in_failed", actor: null, subject: disabled.account.id, reason: "refused" },
-    { type: "auth.sign_in_failed", actor: null, subject: null, reason: "expired" },
+    { type: "auth.sign_in_failed", actor: null, subject: null, reason: "failed" },
   ])
   const text = JSON.stringify(records)
-  for (const secret of ["example.test", "sub-audit", "sub-off", "secret-code", "access-token", CLIENT_SECRET])
+  for (const secret of ["example.test", "sub-audit", "sub-off", failing.code, "access-token", CLIENT_SECRET])
     expect(text).not.toContain(secret)
+})
+
+test("sso audit: a callback without a matching transaction redirects and records nothing", async () => {
+  const ctx = await setup()
+  await ctx.configure()
+  const started = await begin(ctx)
+  const authorized = ctx.idp.authorize(started.authorizationUrl, {
+    subject: "sub-quiet",
+    email: "quiet@example.test",
+    emailVerified: true,
+  })
+  const before = (await ctx.auditRecords()).length
+  const unmatched = [
+    [`${ctx.url}/api/auth/sso/callback?state=unknown&code=x`, started.cookie],
+    [`${ctx.url}/api/auth/sso/callback?code=x`, started.cookie],
+    [authorized.callbackUrl, undefined],
+    [authorized.callbackUrl, "xone_sso=someone-else"],
+  ] as const
+  for (const [url, cookie] of unmatched)
+    expect((await callback(ctx, url, cookie)).location).toBe("/login?ssoError=expired")
+  expect(await ctx.auditRecords()).toHaveLength(before)
+
+  await callback(ctx, authorized.callbackUrl, started.cookie)
+  const signedIn = (await ctx.auditRecords()).length
+  expect(signedIn).toBe(before + 1)
+  expect((await callback(ctx, authorized.callbackUrl, started.cookie)).location).toBe("/login?ssoError=expired")
+  expect(await ctx.auditRecords()).toHaveLength(signedIn)
 })
 
 test("sso audit: with TOTP, success is recorded once, after the second factor, and next survives", async () => {

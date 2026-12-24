@@ -399,17 +399,18 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
   /** The callback is a page navigation, so every outcome is a redirect to a page a person can read. */
   async function finishSso(c: Context): Promise<Response> {
     const parameters = new URL(c.req.url).searchParams
-    const meta = AuditStore.requestMeta(c.req.raw, c.env)
     const transaction = consumePending(parameters.get("state"), c.req.header("cookie"))
+    // Anyone can call this without a transaction, unthrottled, so nothing is recorded: the audit is append-only.
+    // Its origin is unknown too, so the redirect stays on the site that received the callback.
+    if (!transaction) return redirectWithHeaders("/login?ssoError=expired")
+    const meta = AuditStore.requestMeta(c.req.raw, c.env)
     // Error causes can carry provider or account data, so only their kind is logged.
     const report = (message: string) => (cause: unknown) =>
       console.error(message, cause instanceof Error ? cause.name : "unknown error")
-    const result = transaction
-      ? await completeSso(c, transaction, parameters, meta).catch((cause: unknown) => {
-          report("Could not complete SSO sign-in.")(cause)
-          return { error: "failed" as const, userID: undefined }
-        })
-      : { error: "expired" as const, userID: undefined }
+    const result = await completeSso(c, transaction, parameters, meta).catch((cause: unknown) => {
+      report("Could not complete SSO sign-in.")(cause)
+      return { error: "failed" as const, userID: undefined }
+    })
     if (result instanceof Response) return result
     await audit
       .append({
@@ -422,8 +423,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
         reason: result.error,
       })
       .catch(report("Could not record a failed SSO sign-in."))
-    // An unknown transaction has no known origin, so the redirect stays on the site that received the callback.
-    return redirectWithHeaders(`${transaction?.origin ?? ""}/login?ssoError=${result.error}`)
+    return redirectWithHeaders(`${transaction.origin}/login?ssoError=${result.error}`)
   }
 
   async function completeSso(
