@@ -29,6 +29,25 @@ describe("PairsEditor", () => {
     expect(screen.queryByLabelText("Key 1")).not.toBeInTheDocument();
   });
 
+  it("uses localized key/value placeholders", () => {
+    render(
+      <PairsEditor
+        label="Fixed query"
+        value={[{ key: "", value: "" }]}
+        onChange={() => {}}
+      />,
+      { locale: "vi" },
+    );
+    expect(screen.getByLabelText("Khóa 1")).toHaveAttribute(
+      "placeholder",
+      "Khóa",
+    );
+    expect(screen.getByLabelText("Giá trị 1")).toHaveAttribute(
+      "placeholder",
+      "Giá trị",
+    );
+  });
+
   it("shows an error alert when supplied", () => {
     render(
       <PairsEditor

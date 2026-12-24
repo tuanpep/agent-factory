@@ -86,8 +86,6 @@
     },
     "accountMenu": "Account menu",
     "accountSettings": "Account settings",
-    "jump": "Jump to a page…",
-    "noDestinations": "No matching pages.",
     "logout": "Log out",
     "roles": {
       "admin": "Admin",
@@ -164,14 +162,14 @@
       "title": "Broken agents",
       "description": "Agents with errors that stop them from running.",
       "empty": "No broken agents.",
-      "shortcut": "All agents",
+      "shortcut": "View broken agents",
       "issues": "{count, plural, one {# issue} other {# issues}}"
     },
     "drafts": {
       "title": "Unpublished toolbox drafts",
       "description": "Toolboxes without a published version yet.",
       "empty": "No unpublished drafts.",
-      "shortcut": "All toolboxes"
+      "shortcut": "View unpublished drafts"
     },
     "reviews": {
       "title": "Pending reviews",
@@ -179,7 +177,7 @@
       "emptyAdmin": "No pending reviews.",
       "emptyContributor": "No pending reviews for your toolboxes.",
       "shortcutAdmin": "Review queue",
-      "shortcutContributor": "All toolboxes",
+      "shortcutContributor": "View pending reviews",
       "version": "Version {version}"
     },
     "mcp": {
@@ -243,7 +241,9 @@
       "add": "Add row",
       "key": "Key {count}",
       "value": "Value {count}",
-      "remove": "Remove row {count}"
+      "remove": "Remove row {count}",
+      "keyPlaceholder": "Key",
+      "valuePlaceholder": "Value"
     },
     "schema": {
       "add": "Add parameter",
@@ -280,6 +280,84 @@
     },
     "nav": {
       "sections": "Sections"
+    },
+    "fields": {
+      "action": "Action",
+      "allowHosts": "Allowed hosts",
+      "apiKey": "API key",
+      "baseUrl": "Base URL",
+      "body": "Body",
+      "budget": "Token budget",
+      "category": "Category",
+      "credentials": "Credentials",
+      "currentPassword": "Current password",
+      "description": "Description",
+      "disabled": "Disabled",
+      "discover": "Discover tools",
+      "draftVersion": "Draft version",
+      "email": "Email",
+      "enabled": "Enabled",
+      "expectedDraftVersion": "Draft version",
+      "expectedPublishedVersion": "Published version",
+      "from": "From",
+      "header": "Header",
+      "headers": "Headers",
+      "host": "Host",
+      "id": "ID",
+      "instructions": "Instructions",
+      "kind": "Kind",
+      "limit": "Limit",
+      "limits": "Limits",
+      "maxRedirects": "Max redirects",
+      "maxRequestBytes": "Max request bytes",
+      "maxResponseBytes": "Max response bytes",
+      "maxSteps": "Max steps",
+      "maxTokens": "Max tokens",
+      "method": "Method",
+      "mcp": "MCP server",
+      "mode": "Mode",
+      "model": "Model",
+      "models": "Models",
+      "name": "Name",
+      "newPassword": "New password",
+      "noRemember": "Never remembered",
+      "note": "Note",
+      "operations": "Operations",
+      "parameters": "Parameters",
+      "password": "Password",
+      "path": "Path",
+      "pattern": "Pattern",
+      "permission": "Permissions",
+      "policies": "Policies",
+      "policyID": "Policy",
+      "prefix": "Prefix",
+      "prompt": "Agent prompt",
+      "prompts": "Prompt blocks",
+      "provider": "Provider",
+      "publishedVersion": "Published version",
+      "rateLimitPerMinute": "Rate limit per minute",
+      "response": "Response",
+      "retries": "Retries",
+      "risk": "Risk",
+      "role": "Role",
+      "rules": "Rules",
+      "runID": "Run",
+      "scheme": "Scheme",
+      "secret": "Secret name",
+      "select": "Selected response fields",
+      "skills": "Skills",
+      "sources": "Sources",
+      "spec": "Spec",
+      "subagents": "Subagents",
+      "timeoutMs": "Timeout",
+      "to": "To",
+      "toolbox": "Toolbox",
+      "toolboxID": "Toolbox",
+      "tools": "Tools",
+      "type": "Type",
+      "url": "URL",
+      "value": "Value",
+      "version": "Version"
     }
   },
   "Users": {
@@ -1743,7 +1821,8 @@
       "change": "v{from} to v{to}",
       "restored": "Restored",
       "promote": "Promote v{version} to {label}"
-    }
+    },
+    "viewToolboxVersions": "View {name} versions"
   },
   "Toolboxes": {
     "title": "Toolboxes",
@@ -3627,5 +3706,39 @@
     "pending": "Needs reindex",
     "off": "Off",
     "empty": "No documents."
+  },
+  "Palette": {
+    "open": "Search or jump to",
+    "openHint": "Search or jump to (Ctrl/⌘ K)",
+    "title": "Quick switch",
+    "close": "Close quick switch",
+    "inputLabel": "Search agents, toolboxes, registry items and tools",
+    "placeholder": "Type a name, prefix or category…",
+    "results": "Quick switch results",
+    "groups": {
+      "pages": "Pages",
+      "agents": "Agents",
+      "toolboxes": "Toolboxes",
+      "registry": "Registry",
+      "catalog": "Catalog tools"
+    },
+    "sources": {
+      "agents": "Agents",
+      "toolboxes": "Toolboxes",
+      "registry": "Registry",
+      "catalog": "Catalog tools"
+    },
+    "loading": "Loading…",
+    "resultCount": "{count, plural, one {# result} other {# results}}",
+    "loadFailedTitle": "Some results could not load",
+    "loadFailed": "Could not load {names}. Showing available results.",
+    "retry": "Try again",
+    "emptyTitle": "Nothing to search yet",
+    "emptyDescription": "Agents, toolboxes, registry items and compiled tools will appear here once they exist.",
+    "noMatches": "No results for “{name}”",
+    "noMatchesHint": "Try a different name, prefix or category.",
+    "footer": {
+      "hint": "↑↓ to move · Enter to open · Esc to close"
+    }
   }
 }

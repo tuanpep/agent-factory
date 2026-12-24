@@ -19,7 +19,10 @@ import { IconPlus, IconUpload } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
 
-import { fieldAnchorId } from "@/app/_components/field-issue-summary";
+import {
+  fieldAnchorId,
+  useFieldLabels,
+} from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { StatusBadge } from "@/app/_components/status-badge";
 import {
@@ -86,6 +89,7 @@ export function OperationsPanel({
   onConflict: (conflict: Toolbox.Conflict) => void;
 }) {
   const t = useTranslations("Toolboxes");
+  const localizedLabels = useFieldLabels(labels);
   const propSelection = parseOperationSelection(selected);
   const [localSelection, setLocalSelection] = useState<{
     selected: string | undefined;
@@ -143,8 +147,8 @@ export function OperationsPanel({
     [combinedIssues],
   );
   const summaryRows = useMemo(
-    () => issueRows(operationIssueSummary, labels),
-    [operationIssueSummary, labels],
+    () => issueRows(operationIssueSummary, localizedLabels),
+    [operationIssueSummary, localizedLabels],
   );
   const selectedIssues: Issues =
     activeSourceIndex !== undefined && selectedOperationIndex !== undefined

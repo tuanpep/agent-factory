@@ -108,6 +108,9 @@ const FIELD_LABELS: Record<string, string> = {
   version: "Version",
 };
 
+/** Known field segments that have a localized label in the message catalogs. */
+export const FIELD_LABEL_KEYS = Object.keys(FIELD_LABELS);
+
 export type PathLabelOptions = {
   /** Extra or overridden labels keyed by one path segment. */
   labels?: Record<string, string>;

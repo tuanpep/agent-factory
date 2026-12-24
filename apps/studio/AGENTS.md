@@ -3,7 +3,7 @@
 - Read `../chat/AGENTS.md`: the Next.js notes and Clean UI principles apply here too.
 - Features are colocated with their routes: `app/(workspace)/<feature>/` holds `page.tsx` routes plus `_components/`
   (screens, panels, React hooks) and `_lib/` (pure logic, form drafts, URL parsers). Pages stay thin. Shared code lives in
-  `app/_components/` and `app/_lib/`; workspace chrome (shell, nav) in `app/(workspace)/_components/`. A feature never
+  `app/_components/` and `app/_lib/`; workspace chrome (shell, nav, command palette) in `app/(workspace)/_components/`. A feature never
   imports another feature's `_components` or `_lib` (ESLint enforces it); move code to `app/_*` when a second feature
   needs it.
 - Validate forms with the contracts schemas in the feature's `_lib/`, not in components.

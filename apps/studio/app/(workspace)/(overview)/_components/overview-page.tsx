@@ -251,7 +251,12 @@ export function OverviewPage() {
           value={format.number(summary.counts.agents)}
           resource={agents}
           note={
-            <Anchor component={Link} href="/agents" c="red" size="xs">
+            <Anchor
+              component={Link}
+              href="/agents?status=broken"
+              c="red"
+              size="xs"
+            >
               {t("triage.brokenCount", { count: summary.brokenAgents.length })}
             </Anchor>
           }
@@ -286,7 +291,7 @@ export function OverviewPage() {
             <Anchor
               component={Link}
               size="xs"
-              href={admin ? "/reviews" : "/toolboxes"}
+              href={admin ? "/reviews" : "/toolboxes?review=pending"}
             >
               {t(
                 admin ? "reviews.shortcutAdmin" : "reviews.shortcutContributor",
@@ -357,7 +362,10 @@ export function OverviewPage() {
                 {t("triage.activity")}
               </Anchor>
             )}
-            <Anchor component={Link} href="/toolboxes">
+            <Anchor component={Link} href="/agents?status=broken">
+              {t("agents.shortcut")}
+            </Anchor>
+            <Anchor component={Link} href="/toolboxes?published=unpublished">
               {t("drafts.shortcut")}
             </Anchor>
           </Group>

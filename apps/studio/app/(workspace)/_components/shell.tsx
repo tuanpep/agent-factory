@@ -16,7 +16,6 @@ import {
   ScrollArea,
   Stack,
   Text,
-  TextInput,
   ThemeIcon,
   Tooltip,
   useMantineTheme,
@@ -26,9 +25,9 @@ import {
   IconLayoutSidebarLeftCollapse,
   IconLayoutSidebarLeftExpand,
   IconLogout,
+  IconSearch,
   IconSelector,
   IconSettings,
-  IconSearch,
   IconTopologyStar3,
 } from "@tabler/icons-react";
 import { AppHeader } from "@xone/ui/components/app-header";
@@ -49,6 +48,7 @@ import {
 import { accountSettings } from "@/app/_components/account-source";
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { ReauthDialog } from "@/app/_components/auth/reauth-dialog";
+import { CommandPalette } from "./palette/palette";
 import { navigationGroups, type NavigationGroup } from "./shell-nav";
 
 const NAV_WIDTH = 220;
@@ -276,97 +276,9 @@ function Account({
   );
 }
 
-function JumpTo({ groups }: { groups: NavigationGroup[] }) {
-  const t = useTranslations("Shell");
-  const nav = useTranslations("Shell.nav");
-  const [opened, setOpened] = useState(false);
-  const [query, setQuery] = useState("");
-  const target = useRef<HTMLButtonElement>(null);
-  function setOpen(next: boolean) {
-    setOpened(next);
-    if (!next) setQuery("");
-  }
-
-  useEffect(() => {
-    function shortcut(event: globalThis.KeyboardEvent) {
-      if (
-        (event.ctrlKey || event.metaKey) &&
-        event.key.toLowerCase() === "k" &&
-        target.current?.offsetWidth
-      ) {
-        event.preventDefault();
-        target.current.focus();
-        setOpened(true);
-      }
-    }
-    window.addEventListener("keydown", shortcut);
-    return () => window.removeEventListener("keydown", shortcut);
-  }, []);
-
-  const searchable = (value: string) =>
-    value
-      .toLocaleLowerCase()
-      .normalize("NFD")
-      .replace(/\p{Mark}/gu, "")
-      .replace(/đ/g, "d");
-  const term = searchable(query.trim());
-  const items = groups
-    .flatMap((group) => group.items)
-    .filter(({ label }) => searchable(nav(label)).includes(term));
-
-  return (
-    <Popover
-      opened={opened}
-      onChange={setOpen}
-      trapFocus
-      returnFocus
-      position="bottom-start"
-      width="target"
-    >
-      <Popover.Target>
-        <Button
-          ref={target}
-          type="button"
-          variant="default"
-          className="studio-jump"
-          leftSection={<IconSearch size={16} aria-hidden />}
-          rightSection={<kbd>Ctrl K</kbd>}
-          onClick={() => setOpen(!opened)}
-        >
-          {t("jump")}
-        </Button>
-      </Popover.Target>
-      <Popover.Dropdown p="sm">
-        <TextInput
-          aria-label={t("jump")}
-          value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-          data-autofocus
-        />
-        <ScrollArea.Autosize mah={320} mt="sm">
-          {items.length ? (
-            items.map(({ href, label }) => (
-              <NavLink
-                key={href}
-                component={Link}
-                href={href}
-                label={nav(label)}
-                onClick={() => setOpen(false)}
-              />
-            ))
-          ) : (
-            <Text c="dimmed" px="sm">
-              {t("noDestinations")}
-            </Text>
-          )}
-        </ScrollArea.Autosize>
-      </Popover.Dropdown>
-    </Popover>
-  );
-}
-
 export function Shell({ children }: { children: ReactNode }) {
   const t = useTranslations("Shell");
+  const tPalette = useTranslations("Palette");
   const { user, logout } = useAuth();
   const [loggingOut, setLoggingOut] = useState(false);
   const theme = useMantineTheme();
@@ -378,6 +290,7 @@ export function Shell({ children }: { children: ReactNode }) {
     getInitialValueInEffect: true,
   });
   const [settingsOpened, settingsDialog] = useDisclosure(false);
+  const [paletteOpened, setPaletteOpened] = useState(false);
   const toggleLabel = collapsed
     ? t("expandNavigation")
     : t("collapseNavigation");
@@ -387,6 +300,25 @@ export function Shell({ children }: { children: ReactNode }) {
     .flatMap((group) => group.items)
     .find(({ href }) => isActive(pathname, href));
   const tNav = useTranslations("Shell.nav");
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey)
+        return;
+      if (event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      setPaletteOpened((opened) => !opened);
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  const paletteTrigger = {
+    onClick: () => setPaletteOpened((opened) => !opened),
+    "aria-keyshortcuts": "Control+K Meta+K",
+    "aria-haspopup": "dialog",
+    "aria-expanded": paletteOpened,
+  } as const;
 
   function signOut() {
     setLoggingOut(true);
@@ -436,7 +368,34 @@ export function Shell({ children }: { children: ReactNode }) {
               </ThemeIcon>
             </>
           }
-          context={<JumpTo groups={groups} />}
+          context={
+            desktop !== false && (
+              <Button
+                type="button"
+                variant="default"
+                className="studio-jump"
+                leftSection={<IconSearch size={16} aria-hidden />}
+                rightSection={<kbd aria-hidden>Ctrl K</kbd>}
+                {...paletteTrigger}
+              >
+                {tPalette("open")}
+              </Button>
+            )
+          }
+          trailing={
+            desktop === false && (
+              <ActionIcon
+                variant="subtle"
+                color="gray"
+                size="lg"
+                className="studio-touch"
+                aria-label={tPalette("open")}
+                {...paletteTrigger}
+              >
+                <IconSearch size={18} aria-hidden />
+              </ActionIcon>
+            )
+          }
         />
       </AppShell.Header>
       <AppShell.Navbar
@@ -519,6 +478,10 @@ export function Shell({ children }: { children: ReactNode }) {
         account={accountSettings}
       />
       <ReauthDialog />
+      <CommandPalette
+        opened={paletteOpened}
+        onClose={() => setPaletteOpened(false)}
+      />
     </AppShell>
   );
 }

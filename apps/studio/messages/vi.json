@@ -86,8 +86,6 @@
     },
     "accountMenu": "Menu tài khoản",
     "accountSettings": "Cài đặt tài khoản",
-    "jump": "Tìm trang…",
-    "noDestinations": "Không có trang phù hợp.",
     "logout": "Đăng xuất",
     "roles": {
       "admin": "Quản trị",
@@ -164,14 +162,14 @@
       "title": "Trợ lý bị lỗi",
       "description": "Các trợ lý có lỗi khiến chúng không chạy được.",
       "empty": "Không có trợ lý nào bị lỗi.",
-      "shortcut": "Tất cả trợ lý",
+      "shortcut": "Xem trợ lý bị lỗi",
       "issues": "{count} lỗi"
     },
     "drafts": {
       "title": "Bản nháp bộ công cụ chưa xuất bản",
       "description": "Các bộ công cụ chưa có phiên bản xuất bản.",
       "empty": "Không có bản nháp chưa xuất bản.",
-      "shortcut": "Tất cả bộ công cụ"
+      "shortcut": "Xem bản nháp chưa xuất bản"
     },
     "reviews": {
       "title": "Yêu cầu duyệt đang chờ",
@@ -179,7 +177,7 @@
       "emptyAdmin": "Không có yêu cầu duyệt nào đang chờ.",
       "emptyContributor": "Không có yêu cầu duyệt nào cho bộ công cụ của bạn.",
       "shortcutAdmin": "Hàng chờ duyệt",
-      "shortcutContributor": "Tất cả bộ công cụ",
+      "shortcutContributor": "Xem yêu cầu duyệt đang chờ",
       "version": "Phiên bản {version}"
     },
     "mcp": {
@@ -243,7 +241,9 @@
       "add": "Thêm dòng",
       "key": "Khóa {count}",
       "value": "Giá trị {count}",
-      "remove": "Xóa dòng {count}"
+      "remove": "Xóa dòng {count}",
+      "keyPlaceholder": "Khóa",
+      "valuePlaceholder": "Giá trị"
     },
     "schema": {
       "add": "Thêm tham số",
@@ -280,6 +280,84 @@
     },
     "nav": {
       "sections": "Các mục"
+    },
+    "fields": {
+      "action": "Hành động",
+      "allowHosts": "Máy chủ cho phép",
+      "apiKey": "Khóa API",
+      "baseUrl": "URL cơ sở",
+      "body": "Nội dung",
+      "budget": "Ngân sách token",
+      "category": "Danh mục",
+      "credentials": "Thông tin xác thực",
+      "currentPassword": "Mật khẩu hiện tại",
+      "description": "Mô tả",
+      "disabled": "Vô hiệu hóa",
+      "discover": "Khám phá công cụ",
+      "draftVersion": "Phiên bản bản nháp",
+      "email": "Email",
+      "enabled": "Bật",
+      "expectedDraftVersion": "Phiên bản bản nháp",
+      "expectedPublishedVersion": "Phiên bản xuất bản",
+      "from": "Từ",
+      "header": "Header",
+      "headers": "Header",
+      "host": "Máy chủ",
+      "id": "ID",
+      "instructions": "Hướng dẫn",
+      "kind": "Loại",
+      "limit": "Giới hạn",
+      "limits": "Giới hạn",
+      "maxRedirects": "Chuyển hướng tối đa",
+      "maxRequestBytes": "Byte yêu cầu tối đa",
+      "maxResponseBytes": "Byte phản hồi tối đa",
+      "maxSteps": "Giới hạn bước",
+      "maxTokens": "Ngân sách token",
+      "method": "Phương thức",
+      "mcp": "Máy chủ MCP",
+      "mode": "Chế độ",
+      "model": "Mô hình",
+      "models": "Mô hình",
+      "name": "Tên",
+      "newPassword": "Mật khẩu mới",
+      "noRemember": "Không bao giờ ghi nhớ",
+      "note": "Ghi chú",
+      "operations": "Thao tác",
+      "parameters": "Tham số",
+      "password": "Mật khẩu",
+      "path": "Đường dẫn",
+      "pattern": "Mẫu",
+      "permission": "Phân quyền",
+      "policies": "Chính sách",
+      "policyID": "Chính sách",
+      "prefix": "Tiền tố",
+      "prompt": "Lời nhắc của trợ lý",
+      "prompts": "Khối lời nhắc",
+      "provider": "Nhà cung cấp",
+      "publishedVersion": "Phiên bản xuất bản",
+      "rateLimitPerMinute": "Giới hạn mỗi phút",
+      "response": "Phản hồi",
+      "retries": "Số lần thử lại",
+      "risk": "Rủi ro",
+      "role": "Vai trò",
+      "rules": "Quy tắc",
+      "runID": "Lượt chạy",
+      "scheme": "Giao thức",
+      "secret": "Tên bí mật",
+      "select": "Các trường phản hồi đã chọn",
+      "skills": "Kỹ năng",
+      "sources": "Nguồn",
+      "spec": "Đặc tả",
+      "subagents": "Trợ lý phụ",
+      "timeoutMs": "Thời gian chờ",
+      "to": "Đến",
+      "toolbox": "Bộ công cụ",
+      "toolboxID": "Bộ công cụ",
+      "tools": "Công cụ",
+      "type": "Kiểu",
+      "url": "URL",
+      "value": "Giá trị",
+      "version": "Phiên bản"
     }
   },
   "Users": {
@@ -649,12 +727,12 @@
       }
     },
     "title": "Xuất kiểm toán",
-    "hint": "Các lần gọi công cụ hộp công cụ từ nhật ký kiểm toán, không gồm đối số hay đầu ra.",
+    "hint": "Các lần gọi công cụ của bộ công cụ từ nhật ký kiểm toán, không gồm đối số hay đầu ra.",
     "filters": {
       "title": "Bộ lọc",
       "from": "Từ (thời gian ISO)",
       "to": "Đến (thời gian ISO)",
-      "toolboxID": "ID hộp công cụ",
+      "toolboxID": "ID bộ công cụ",
       "runID": "ID lượt chạy",
       "limit": "Giới hạn (1–10000)",
       "fromPlaceholder": "2026-01-01T00:00:00Z",
@@ -676,15 +754,15 @@
     },
     "truncated": "Bản xuất đã đạt giới hạn; các lần gọi cũ hơn bị bỏ qua.",
     "empty": {
-      "title": "Chưa ghi nhận lần gọi hộp công cụ nào",
-      "description": "Không có lần gọi hộp công cụ nào khớp bộ lọc, hoặc chưa có công cụ hộp công cụ nào chạy."
+      "title": "Chưa ghi nhận lần gọi bộ công cụ nào",
+      "description": "Không có lần gọi bộ công cụ nào khớp bộ lọc, hoặc chưa có công cụ nào của bộ công cụ chạy."
     },
     "table": {
-      "caption": "Các lần gọi hộp công cụ đã che dữ liệu nhạy cảm"
+      "caption": "Các lần gọi bộ công cụ đã che dữ liệu nhạy cảm"
     },
     "columns": {
       "tool": "Công cụ / lượt chạy",
-      "toolbox": "Hộp công cụ / phiên bản",
+      "toolbox": "Bộ công cụ / phiên bản",
       "definitionHash": "Hash định nghĩa",
       "targets": "Đích",
       "approval": "Phê duyệt",
@@ -728,7 +806,7 @@
     },
     "tabs": {
       "runs": "Lượt chạy",
-      "toolbox": "Lần gọi hộp công cụ",
+      "toolbox": "Lần gọi bộ công cụ",
       "auth": "Sự kiện xác thực",
       "config": "Cấu hình"
     },
@@ -1506,7 +1584,7 @@
     "subagentLabelFor": "Nhãn cho {name}",
     "subagentVersionFor": "Phiên bản cho {name}",
     "guardrails": "Guardrail",
-    "guardrailsHint": "Guardrail trong kho đăng ký được kiểm tra sau bộ nền tảng. Trợ lý không thể bỏ guardrail nền tảng.",
+    "guardrailsHint": "Guardrail trong kho thành phần được kiểm tra sau bộ nền tảng. Trợ lý không thể bỏ guardrail nền tảng.",
     "partRef": {
       "follows": "theo dõi {name} → v{version}",
       "followsUnresolved": "theo dõi {name} → chưa có phiên bản xuất bản",
@@ -1743,7 +1821,8 @@
       "change": "v{from} sang v{to}",
       "restored": "Khôi phục",
       "promote": "Đưa v{version} lên {label}"
-    }
+    },
+    "viewToolboxVersions": "Xem phiên bản của {name}"
   },
   "Toolboxes": {
     "title": "Bộ công cụ",
@@ -1819,7 +1898,7 @@
       "untitled": "Bộ công cụ chưa đặt tên",
       "breadcrumb": "Bộ công cụ",
       "readOnlyTitle": "Chỉ xem",
-      "ownerHint": "Chỉ người duy trì hộp công cụ hoặc quản trị viên mới có thể sửa hộp công cụ này. Nội dung được hiển thị chỉ đọc.",
+      "ownerHint": "Chỉ người duy trì bộ công cụ hoặc quản trị viên mới có thể sửa bộ công cụ này. Nội dung được hiển thị chỉ đọc.",
       "prefixHint": "Công cụ được đặt tên tiền tố_thao_tác. Dùng chữ thường, chữ số và -.",
       "prefixImmutable": "Tiền tố không thể thay đổi sau khi tạo; quy tắc phân quyền dựa vào tên công cụ.",
       "validateNeedsSave": "Lưu bản nháp trước khi kiểm tra.",
@@ -2415,8 +2494,8 @@
     },
     "fork": {
       "action": "Tạo nhánh",
-      "title": "Tạo nhánh hộp công cụ",
-      "description": "Tạo một hộp công cụ riêng tư mới từ một phiên bản có thể xem.",
+      "title": "Tạo nhánh bộ công cụ",
+      "description": "Tạo một bộ công cụ riêng tư mới từ một phiên bản có thể xem.",
       "name": "Tên",
       "prefix": "Tiền tố",
       "prefixHint": "Công cụ có tên tiền_tố_thao_tác. Dùng chữ thường, số và -.",
@@ -2431,11 +2510,11 @@
     "changes": {
       "title": "Thay đổi",
       "description": "Các yêu cầu thay đổi đang mở được đề xuất dựa trên phiên bản đã xuất bản.",
-      "saveFirst": "Hãy lưu hộp công cụ trước. Yêu cầu thay đổi xuất hiện sau lần xuất bản đầu tiên.",
+      "saveFirst": "Hãy lưu bộ công cụ trước. Yêu cầu thay đổi xuất hiện sau lần xuất bản đầu tiên.",
       "listTitle": "Yêu cầu thay đổi",
-      "caption": "Yêu cầu thay đổi hộp công cụ",
+      "caption": "Yêu cầu thay đổi bộ công cụ",
       "open": "Mở yêu cầu thay đổi",
-      "needsPublished": "Xuất bản hộp công cụ trước khi mở yêu cầu thay đổi.",
+      "needsPublished": "Xuất bản bộ công cụ trước khi mở yêu cầu thay đổi.",
       "columns": {
         "change": "Thay đổi",
         "base": "Nền tảng",
@@ -2517,7 +2596,7 @@
         "titleField": "Tiêu đề",
         "description": "Mô tả",
         "spec": "Định nghĩa (JSON)",
-        "specHint": "Chỉnh sửa đặc tả hộp công cụ mà yêu cầu thay đổi này đề xuất.",
+        "specHint": "Chỉnh sửa đặc tả bộ công cụ mà yêu cầu thay đổi này đề xuất.",
         "invalidSpec": "Hãy nhập JSON hợp lệ.",
         "cancel": "Hủy",
         "submit": "Lưu yêu cầu thay đổi"
@@ -2538,17 +2617,17 @@
     },
     "settings": {
       "title": "Cài đặt",
-      "saveFirst": "Hãy lưu hộp công cụ trước. Người duy trì và phạm vi hiển thị xuất hiện sau lần lưu đầu tiên.",
+      "saveFirst": "Hãy lưu bộ công cụ trước. Người duy trì và phạm vi hiển thị xuất hiện sau lần lưu đầu tiên.",
       "readOnlyTitle": "Chỉ đọc",
-      "readOnly": "Chỉ người duy trì hộp công cụ hoặc quản trị viên mới có thể thay đổi các cài đặt này.",
+      "readOnly": "Chỉ người duy trì bộ công cụ hoặc quản trị viên mới có thể thay đổi các cài đặt này.",
       "maintainers": "Người duy trì",
-      "maintainersHint": "Người duy trì có thể sửa hộp công cụ và quyết định yêu cầu thay đổi.",
+      "maintainersHint": "Người duy trì có thể sửa bộ công cụ và quyết định yêu cầu thay đổi.",
       "removeMaintainer": "Gỡ {name}",
       "addMaintainer": "Thêm người duy trì",
       "addMaintainerPlaceholder": "Mã người dùng",
       "add": "Thêm",
       "visibility": "Phạm vi hiển thị",
-      "visibilityHint": "Hộp công cụ riêng tư chỉ người duy trì xem được; hộp công cụ tổ chức cho mọi người đề xuất thay đổi.",
+      "visibilityHint": "Bộ công cụ riêng tư chỉ người duy trì xem được; bộ công cụ tổ chức cho mọi người đề xuất thay đổi.",
       "visibilities": {
         "private": "Riêng tư",
         "org": "Tổ chức"
@@ -2762,15 +2841,15 @@
     "reload": "Tải lại giới hạn"
   },
   "Registry": {
-    "title": "Kho đăng ký",
-    "newTitle": "Mục kho đăng ký mới",
-    "editTitle": "Mục kho đăng ký",
+    "title": "Kho thành phần",
+    "newTitle": "Mục kho thành phần mới",
+    "editTitle": "Mục kho thành phần",
     "new": "Mục mới",
-    "backToList": "Quay lại kho đăng ký",
-    "notFoundTitle": "Không tìm thấy mục kho đăng ký",
+    "backToList": "Quay lại kho thành phần",
+    "notFoundTitle": "Không tìm thấy mục kho thành phần",
     "notFoundDescription": "Mục này có thể đã bị xóa.",
     "listHint": "Không thể xóa mục đang được trợ lý dùng hoặc đang là giới hạn chính sách.",
-    "kindTabsLabel": "Các loại trong kho đăng ký",
+    "kindTabsLabel": "Các loại trong kho thành phần",
     "kinds": {
       "all": "Tất cả loại",
       "policy": "Chính sách",
@@ -2787,7 +2866,7 @@
       "guardrail": "Guardrail"
     },
     "tabs": {
-      "label": "Các phần của mục kho đăng ký",
+      "label": "Các phần của mục kho thành phần",
       "editor": "Trình biên tập",
       "versions": "Phiên bản",
       "labels": "Nhãn",
@@ -2804,7 +2883,7 @@
     "versions": {
       "title": "Lịch sử phiên bản",
       "description": "Các phiên bản đã xuất bản của mục này, cũ nhất trước.",
-      "caption": "Các phiên bản mục kho đăng ký",
+      "caption": "Các phiên bản mục kho thành phần",
       "empty": "Chưa có phiên bản xuất bản nào.",
       "versionLabel": "v{version}",
       "noChangelog": "Không có nhật ký thay đổi",
@@ -2843,7 +2922,7 @@
       "export": "Xuất",
       "exportVersion": "Xuất phiên bản {version}"
     },
-    "searchLabel": "Tìm trong kho đăng ký",
+    "searchLabel": "Tìm trong kho thành phần",
     "searchPlaceholder": "Tìm theo tên hoặc mô tả",
     "category": "Danh mục",
     "allCategories": "Tất cả danh mục",
@@ -2856,12 +2935,12 @@
       "category": "Danh mục",
       "updatedAt": "Cập nhật"
     },
-    "emptyTitle": "Chưa có mục nào trong kho đăng ký",
+    "emptyTitle": "Chưa có mục nào trong kho thành phần",
     "emptyDescription": "Tạo chính sách, kỹ năng, máy chủ MCP hoặc khối gợi ý để dùng lại cho nhiều trợ lý.",
     "filteredEmptyTitle": "Không có mục khớp bộ lọc",
     "filteredEmptyDescription": "Thử từ khóa hoặc bộ lọc khác.",
     "readOnlyTitle": "Chỉ xem",
-    "readOnlyHint": "Chỉ quản trị viên mới có thể tạo, sửa hoặc xóa mục trong kho đăng ký.",
+    "readOnlyHint": "Chỉ quản trị viên mới có thể tạo, sửa hoặc xóa mục trong kho thành phần.",
     "conflictTitle": "Xung đột",
     "conflictHint": "Mục này đã thay đổi trên máy chủ. Hãy tải lại phiên bản đã lưu mới nhất trước khi lưu lại. Các thay đổi chưa lưu của bạn sẽ bị thay thế.",
     "reload": "Tải lại",
@@ -2898,7 +2977,7 @@
       "mcp": "Máy chủ MCP",
       "guardrail": "Guardrail"
     },
-    "basicsHint": "Thông tin nhận dạng và cách mục này xuất hiện trong kho đăng ký.",
+    "basicsHint": "Thông tin nhận dạng và cách mục này xuất hiện trong kho thành phần.",
     "name": "Tên",
     "nameHint": "Chữ cái, chữ số, - và _.",
     "description": "Mô tả",
@@ -2989,13 +3068,13 @@
       "legacyTitle": "Máy chủ stdio không được hỗ trợ",
       "legacyHint": "Máy chủ đã lưu này dùng giao thức stdio cũ. Máy chủ không bao giờ được khởi chạy và không thể sửa giao thức; hãy thay bằng máy chủ MCP HTTP.",
       "migrationTitle": "Máy chủ MCP đã chuyển sang bộ công cụ",
-      "migrationHint": "Máy chủ MCP trong kho đăng ký chỉ được xem. Hãy định nghĩa máy chủ thành nguồn MCP trong bộ công cụ để sửa và đồng bộ công cụ.",
+      "migrationHint": "Máy chủ MCP trong kho thành phần chỉ được xem. Hãy định nghĩa máy chủ thành nguồn MCP trong bộ công cụ để sửa và đồng bộ công cụ.",
       "migrationLink": "Tạo nguồn MCP trong bộ công cụ"
     },
     "labels": {
       "title": "Nhãn",
       "description": "Mỗi nhãn trỏ tới một phiên bản đã xuất bản. Thăng cấp sẽ đưa nhãn tiến lên; quay lui sẽ đưa nhãn về phiên bản trước đó.",
-      "caption": "Các nhãn của mục kho đăng ký",
+      "caption": "Các nhãn của mục kho thành phần",
       "empty": "Chưa có nhãn nào.",
       "unset": "Chưa đặt",
       "promote": "Thăng cấp",
@@ -3093,7 +3172,7 @@
     "releases": {
       "title": "Lịch sử phát hành",
       "description": "Các lần xuất bản, di chuyển nhãn và ngừng dùng, cũ nhất trước.",
-      "caption": "Lịch sử phát hành mục kho đăng ký",
+      "caption": "Lịch sử phát hành mục kho thành phần",
       "empty": "Chưa có bản ghi phát hành nào.",
       "columns": {
         "time": "Thời điểm",
@@ -3627,5 +3706,39 @@
     "pending": "Cần lập lại chỉ mục",
     "off": "Tắt",
     "empty": "Chưa có tài liệu."
+  },
+  "Palette": {
+    "open": "Tìm kiếm hoặc chuyển nhanh",
+    "openHint": "Tìm kiếm hoặc chuyển nhanh (Ctrl/⌘ K)",
+    "title": "Chuyển nhanh",
+    "close": "Đóng chuyển nhanh",
+    "inputLabel": "Tìm trợ lý, bộ công cụ, mục kho thành phần và công cụ",
+    "placeholder": "Nhập tên, tiền tố hoặc danh mục…",
+    "results": "Kết quả chuyển nhanh",
+    "groups": {
+      "pages": "Trang",
+      "agents": "Trợ lý",
+      "toolboxes": "Bộ công cụ",
+      "registry": "Kho thành phần",
+      "catalog": "Công cụ danh mục"
+    },
+    "sources": {
+      "agents": "Trợ lý",
+      "toolboxes": "Bộ công cụ",
+      "registry": "Kho thành phần",
+      "catalog": "Công cụ danh mục"
+    },
+    "loading": "Đang tải…",
+    "resultCount": "{count} kết quả",
+    "loadFailedTitle": "Không tải được một số kết quả",
+    "loadFailed": "Không tải được {names}. Đang hiển thị các kết quả hiện có.",
+    "retry": "Thử lại",
+    "emptyTitle": "Chưa có gì để tìm",
+    "emptyDescription": "Trợ lý, bộ công cụ, mục kho thành phần và công cụ đã biên dịch sẽ xuất hiện tại đây khi được tạo.",
+    "noMatches": "Không có kết quả cho “{name}”",
+    "noMatchesHint": "Thử tên, tiền tố hoặc danh mục khác.",
+    "footer": {
+      "hint": "↑↓ để di chuyển · Enter để mở · Esc để đóng"
+    }
   }
 }

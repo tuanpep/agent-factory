@@ -1,25 +1,59 @@
 # @xone/studio
 
-Xone Studio: the site where people build agents. Next.js 16 + Mantine UI; depends only on `@xone/contracts` and
-`@xone/ui`.
+Xone Studio: the configuration and administration console for building agents and the parts they share. Next.js 16 +
+Mantine UI; depends only on `@xone/contracts` and `@xone/ui`.
 
 `bun run dev` from the repo root starts it on http://127.0.0.1:3002 together with Chat and the agent server.
 
-| Path                                             | What it is                                                                           |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| `/login`                                         | Email/password sign-in; sets the HttpOnly session cookie used by `/api/*`            |
-| `/`                                              | Overview workbench: catalog shortcuts, broken agents, drafts, reviews, MCP attention |
-| `/agents`, `/toolboxes`, `/registry`, `/catalog` | Browse lists. Catalog detail is `/catalog/[tool]`                                    |
-| `/users`, `/providers`, `/secrets`               | Lists. Create and edit live on `/new` and `/[id]` (secrets: `/secrets/new`)          |
-| `/reviews`                                       | Admin work queue. A pending row opens the toolbox Versions tab to decide             |
-| `/ceiling`, `/audit`                             | Permission ceiling and toolbox-call audit                                            |
+| Path                                              | What it is                                                                                                                       |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `/login`                                          | Email/password sign-in; sets the HttpOnly session cookie used by `/api/*`                                                        |
+| `/`                                               | Overview workbench: counts, runs, spend, broken agents, toolbox drafts, pending reviews, role-aware shortcuts                    |
+| `/agents`, `/agents/new`, `/agents/[id]`          | Agents list (search/filter/sort in URL) and sectioned editor with saved effective config; writes are admin                       |
+| `/toolboxes`, `/toolboxes/new`, `/toolboxes/[id]` | Toolboxes list and tabbed editor (`?tab=general\|auth\|sources\|operations\|test\|versions\|changes\|settings`, `?op=`)          |
+| `/registry`, `/registry/new`, `/registry/[id]`    | Registry list with kind tabs (`?kind=policy\|guardrail\|skill\|prompt`) and per-kind editors; admin writes and files             |
+| `/catalog`, `/catalog/[tool]`                     | Compiled tool catalog with `?q=`/`?category=` server filters and read-only detail route                                          |
+| `/providers`, `/providers/new`, `/providers/[id]` | Admin multi-model provider list and editor with write-only API keys                                                              |
+| `/users`, `/users/new`, `/users/[id]`             | Admin user list and editor with inline password reset                                                                            |
+| `/secrets`, `/secrets/new`                        | Own write-only secret metadata list and upsert route                                                                             |
+| `/reviews`                                        | Admin toolbox review queue (`?state=pending\|approved\|rejected\|superseded\|all`); a pending row opens the toolbox Versions tab |
+| `/ceiling`                                        | Policy ceiling form; both roles view, admins save                                                                                |
+| `/audit`                                          | Admin toolbox-call audit export with URL filters (`from`, `to`, `toolboxID`, `runID`, `limit`)                                   |
 
 Design language: `docs/proposals/studio-design-language.md`.
+
+The header quick switch (Ctrl/⌘ K) opens an accessible command palette (`app/(workspace)/_components/palette/`) over
+role-filtered pages, agents, toolboxes, registry items and compiled catalog tools, loading the existing list endpoints
+lazily. Detail screens link related records: agent tool cards to toolbox versions, catalog tools to their source
+toolbox, registry usage and toolbox rollback impact to agents, and Overview attention shortcuts
+to filtered lists.
+
+## Roles and writes
+
+Roles are enforced by the server; hiding or disabling UI is UX only. Signed-in users of both roles can view Overview,
+Agents, Toolboxes, Registry, Catalog, Ceiling and their own Secrets. Contributors have read-only Agents and Registry
+screens and no admin navigation; they manage and validate their own toolbox drafts and submit them for review. Admins
+create, edit and delete agents and registry items; publish and roll back admin-owned or legacy toolboxes and
+approve/reject contributor submissions; and manage Providers, Reviews, Users and Audit. Writes use the browser
+`client.*` from the single `app/_lib/client.ts` door, never a feature `actions.ts`.
 
 The server requires a signed-in session; the first admin is created at startup from `XONE_BOOTSTRAP_ADMIN_EMAIL` and
 `XONE_BOOTSTRAP_ADMIN_PASSWORD` when no accounts exist. The site still binds to localhost by default. `/api/*` is
 forwarded to `XONE_SERVER_URL`, else `http://localhost:${XONE_PORT}`, and the server enforces route policy, ownership,
-cookie Origin checks and the `Host` allowlist.
+cookie Origin checks and the `Host` allowlist. Secret values and provider keys are write-only and never rendered.
+
+## Commands and tests
+
+Run from this package unless noted:
+
+- `bun run dev` (or root `bun run dev:studio`) — Next dev server on http://127.0.0.1:3002.
+- `bun run build`, `bun run start` — production build and start (uses the repo-root `.env`).
+- `bun run test` — Vitest unit and component tests. Component tests use jsdom through `test/setup.ts` and
+  the `test/render.tsx` wrapper (merged `@xone/ui` + Studio messages, `BaseProviders`, optional `locale: "en" | "vi"`);
+  pure tests may opt into `@vitest-environment node`. `node` must be on PATH because jsdom does not start under Bun.
+  `messages/messages.test.ts` keeps `en.json` and `vi.json` key parity. Never run `bun test` from the repo root.
+- `bun run typecheck`, `bun run lint`, `bun run format:check`, `bun run stylelint` — static checks.
+- `bun run check` — runs format check, lint, stylelint, typecheck and tests in order.
 
 ## Shared UI conventions (`app/_components/`)
 

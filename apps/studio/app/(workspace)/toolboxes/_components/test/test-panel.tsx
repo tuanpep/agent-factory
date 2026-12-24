@@ -18,7 +18,10 @@ import type { Toolbox } from "@xone/contracts/toolbox";
 import { useLocale, useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
 
-import { fieldAnchorId } from "@/app/_components/field-issue-summary";
+import {
+  fieldAnchorId,
+  useFieldLabels,
+} from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { JsonField } from "@/app/_components/json-field";
 import { StatusBadge } from "@/app/_components/status-badge";
@@ -133,6 +136,7 @@ function TestOperationBody({
   disabledReason?: string;
 }) {
   const t = useTranslations("Toolboxes");
+  const labels = useFieldLabels();
   const action = useAction();
   const parametersText = selectedEntry.operation.parameters;
   const parametersParsed = useMemo(
@@ -371,7 +375,7 @@ function TestOperationBody({
             <Text size="sm">{failure.message}</Text>
             {Object.keys(failure.issues).length > 0 && (
               <List size="sm">
-                {issueRows(failure.issues).map((row) => (
+                {issueRows(failure.issues, labels).map((row) => (
                   <List.Item key={row.path}>
                     {row.label}: {row.message}
                   </List.Item>

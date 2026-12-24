@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Anchor,
   Badge,
   Box,
   Button,
@@ -16,6 +17,7 @@ import {
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { IconPlus } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
+import Link from "next/link";
 import { useCallback } from "react";
 
 import { CollectionCard } from "@/app/_components/collection-card";
@@ -455,6 +457,13 @@ function ToolboxVersionFields({
             {t("useLatestPublished", { version: latestLabel })}
           </Button>
         )}
+        <Anchor
+          component={Link}
+          href={`/toolboxes/${tool.ref}?tab=versions`}
+          size="xs"
+        >
+          {t("viewToolboxVersions", { name: toolbox?.name ?? tool.ref })}
+        </Anchor>
         <Text size="xs" c="dimmed">
           {t("toolboxPinNote")}
         </Text>

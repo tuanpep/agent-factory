@@ -41,6 +41,7 @@ import {
   FieldIssueSummary,
   fieldAnchorId,
   focusFirstInvalid,
+  useFieldLabels,
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { SaveStatus, type SaveState } from "@/app/_components/save-status";
@@ -444,14 +445,16 @@ export function AgentEditor({
 
   const ofKind = (kind: Registry.Kind) =>
     items.filter((item) => item.kind === kind);
-  const labels = agentPathLabels(draft, {
-    prompts: ofKind("prompt"),
-    policies: ofKind("policy"),
-    guardrails: ofKind("guardrail"),
-    skills: ofKind("skill"),
-    subagents: agents.map(({ spec }) => ({ id: spec.id, name: spec.name })),
-    toolboxes,
-  });
+  const labels = useFieldLabels(
+    agentPathLabels(draft, {
+      prompts: ofKind("prompt"),
+      policies: ofKind("policy"),
+      guardrails: ofKind("guardrail"),
+      skills: ofKind("skill"),
+      subagents: agents.map(({ spec }) => ({ id: spec.id, name: spec.name })),
+      toolboxes,
+    }),
+  );
   labels.items = {
     ...labels.items,
     "io.output.schema": t("outputs.resultSchema"),

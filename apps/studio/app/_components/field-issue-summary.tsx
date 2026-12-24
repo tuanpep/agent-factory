@@ -4,7 +4,12 @@ import { Alert, Anchor, Stack, Text } from "@mantine/core";
 import { IconAlertCircle } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 
-import { issueRows, type Issues, type PathLabelOptions } from "../_lib/issues";
+import {
+  FIELD_LABEL_KEYS,
+  issueRows,
+  type Issues,
+  type PathLabelOptions,
+} from "../_lib/issues";
 
 /** Stable element id for the wrapper around a field path. */
 export function fieldAnchorId(path: string): string {
@@ -60,6 +65,15 @@ export function focusFirstInvalid(
   return undefined;
 }
 
+/** Localized labels for known dotted-path segments, merged with caller overrides. */
+export function useFieldLabels(labels?: PathLabelOptions): PathLabelOptions {
+  const t = useTranslations("Components.fields");
+  const translated = Object.fromEntries(
+    FIELD_LABEL_KEYS.map((key) => [key, t(key)]),
+  );
+  return { ...labels, labels: { ...translated, ...labels?.labels } };
+}
+
 /** Top-of-form issue list with readable field labels and field anchors. */
 export function FieldIssueSummary({
   issues,
@@ -73,8 +87,9 @@ export function FieldIssueSummary({
   onSelect?: (path: string) => void;
 }) {
   const t = useTranslations("Components");
+  const localizedLabels = useFieldLabels(labels);
   if (Object.keys(issues).length === 0) return null;
-  const rows = issueRows(issues, labels);
+  const rows = issueRows(issues, localizedLabels);
 
   return (
     <Alert

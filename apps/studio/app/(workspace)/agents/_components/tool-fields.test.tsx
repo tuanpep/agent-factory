@@ -172,6 +172,9 @@ it("expands a toolbox card, updates its pin, toggles discover and removes it", a
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute("aria-expanded", "true");
   expect(await screen.findByText("Resolves to 1.0.0")).toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "View Orders versions" }),
+  ).toHaveAttribute("href", `/toolboxes/${TOOLBOX_ID}?tab=versions`);
   fireEvent.click(screen.getByRole("button", { name: "Use latest 1.1.0" }));
   expect(onChange).toHaveBeenLastCalledWith([
     expect.objectContaining({ version: "1.1.0", tools: ["get_order"] }),
@@ -190,6 +193,21 @@ it("expands a toolbox card, updates its pin, toggles discover and removes it", a
   expect(
     screen.getByText("No tools yet — add a published toolbox."),
   ).toBeInTheDocument();
+});
+
+it("keeps the toolbox versions link available when fields are read-only", () => {
+  render(
+    <ToolFields
+      value={[{ source: "toolbox", ref: TOOLBOX_ID, version: 2, tools: [] }]}
+      onChange={vi.fn()}
+      toolboxes={toolboxes}
+      disabled
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: /^Orders v2/ }));
+  const link = screen.getByRole("link", { name: "View Orders versions" });
+  expect(link).toHaveAttribute("href", `/toolboxes/${TOOLBOX_ID}?tab=versions`);
 });
 
 it("shows a per-scheme auth mode picker for a pinned toolbox version", async () => {

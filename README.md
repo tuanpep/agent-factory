@@ -255,7 +255,7 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
 | Path                 | What it is                                                                                                    |
 | -------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `apps/chat`          | Xone Chat: give agents tasks and approve what they do. Forwards only the calls it makes.                      |
-| `apps/studio`        | Xone Studio: foundation shell (auth, nav, API client); feature screens not present yet.                       |
+| `apps/studio`        | Xone Studio: configuration and admin console for building agents and shared parts.                            |
 | `apps/server`        | Bun + Hono HTTP + SSE server. Agent API; recovers orphaned runs at startup.                                   |
 | `apps/cli`           | `xone toolbox` and `xone skill\|prompt\|policy\|agent validate \| diff \| push \| pull \| promote`: manifest CLI over the contracts `Client`. |
 | `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.                        |

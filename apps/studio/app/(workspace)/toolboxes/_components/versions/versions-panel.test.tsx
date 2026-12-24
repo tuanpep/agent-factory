@@ -452,7 +452,10 @@ it("shows published status, versions and a version detail with changes, snapshot
   expect(screen.getByText("Test results for this content")).toBeInTheDocument();
   expect(screen.getByText(/get_order: Passed/)).toBeInTheDocument();
   expect(screen.getByText("Referenced agents")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "agent-one" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "agent-one" })).toHaveAttribute(
+    "href",
+    "/agents/agt_01900000-0000-7000-8000-000000000011",
+  );
 });
 
 it("confirms rollback with deduplicated impact and refreshes hashes and caches", async () => {
@@ -506,9 +509,14 @@ it("confirms rollback with deduplicated impact and refreshes hashes and caches",
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText("Roll back to v1?")).toBeInTheDocument();
   expect(within(dialog).getByText("Rollback impact")).toBeInTheDocument();
-  expect(
-    within(dialog).getAllByRole("link", { name: "agent-one" }),
-  ).toHaveLength(1);
+  const impactAgents = within(dialog).getAllByRole("link", {
+    name: "agent-one",
+  });
+  expect(impactAgents).toHaveLength(1);
+  expect(impactAgents[0]).toHaveAttribute(
+    "href",
+    "/agents/agt_01900000-0000-7000-8000-000000000011",
+  );
   expect(dialog).toHaveTextContent(
     "Pinned to the current published v2 (keeps running it)",
   );
