@@ -1621,10 +1621,10 @@
       "pinned": "pinned v{version}",
       "pinnedAvailable": "pinned v{version} · v{target} available",
       "pinTo": "Pin to v{version}",
-      "pinToAria": "Pin {name} to version {version}",
+      "pinToAria": "Pin to v{version}: {name}",
       "pinUnavailable": "No version to pin",
       "followProduction": "Follow production",
-      "followProductionAria": "Make {name} follow production",
+      "followProductionAria": "Follow production: {name}",
       "updatePin": "Update pin",
       "updatePinAria": "Update pin for {name}",
       "update": {

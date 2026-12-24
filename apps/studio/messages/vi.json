@@ -1621,10 +1621,10 @@
       "pinned": "ghim v{version}",
       "pinnedAvailable": "ghim v{version} · có v{target}",
       "pinTo": "Ghim v{version}",
-      "pinToAria": "Ghim {name} vào phiên bản {version}",
+      "pinToAria": "Ghim v{version}: {name}",
       "pinUnavailable": "Không có phiên bản để ghim",
       "followProduction": "Theo production",
-      "followProductionAria": "Cho {name} theo production",
+      "followProductionAria": "Theo production: {name}",
       "updatePin": "Cập nhật ghim",
       "updatePinAria": "Cập nhật ghim cho {name}",
       "update": {
