@@ -1,7 +1,8 @@
 # Sign in with Google and GitHub
 
-Status: approved to build. Written 2026-12-24 against `dev` at `02497c9` by reading source and provider
-documentation. Nothing here was run against a live Google or GitHub app.
+Status: built in four phases; testing against real Google and GitHub applications is still pending. Written 2026-12-24
+against `dev` at `02497c9` by reading source and provider documentation. "What exists" and "Gaps" describe that
+revision. To set it up, see the [operator guide](../security/social-login-setup.md).
 
 ## Summary
 
@@ -48,7 +49,8 @@ documentation. Nothing here was run against a live Google or GitHub app.
 - An app in Testing is limited to 100 test users, but Google exempts apps that request only name, email and profile.
   Publish it to production anyway. Choose Internal if every user is in one Workspace.
 - A custom button must use the standard color "G" on white with text such as "Sign in with Google", and be at least as
-  prominent as other third-party options.
+  prominent as other third-party options. The buttons use the four-color G that Google's sign-in script ships; the
+  branding page now shows a gradient G, so settle that before release.
 
 **GitHub**
 
@@ -148,10 +150,11 @@ with it, and a matching email alone returns `link_required`.
 
 ### Phase 4: buttons, admin form and documentation
 
-- Move the two copies of `sso-providers.tsx` into one component in `@xone/ui`, with the client passed in.
+- Move the two copies of `sso-providers.tsx` into one component in `@xone/ui`, with each site's calls passed in.
 - Google and GitHub icons as inline SVG, which the current CSP allows. Follow the Google button rules above.
-- Studio form: choose Google, GitHub or custom OIDC. Known types hide the issuer, show the exact callback URLs to copy
-  and warn about open registration.
+- Studio form: choose Google, GitHub or custom OIDC. Known types hide the issuer, show Studio's callback URL to copy
+  (Chat's address is not known to Studio) and warn about open registration.
+- Log one line per provider failure: provider ID, stage and a safe reason. Give OpenID Connect calls a timeout.
 - Update README, `AGENTS.md`, `apps/server/AGENTS.md`, `docs/security/asvs-auth.md` and add a setup guide.
 
 ## Tests
@@ -185,7 +188,8 @@ http://localhost:3002/api/auth/sso/callback   (development client only)
 1. **Google:** in Google Cloud, configure the consent screen (Internal, or External and published), then create a "Web
    application" OAuth client with the callbacks above.
 2. **GitHub:** register an OAuth app, add the callbacks, turn wildcard matching off and generate a client secret. If
-   the form will not take both callbacks, register one app per site or use a GitHub App, which accepts up to 10.
+   the form will not take both callbacks, use a GitHub App, which accepts up to 10. One app per site does not work: both
+   sites read the same provider list.
 3. **Server:** set `XONE_SECRET_KEYS`, `XONE_SECRET_KEY_ACTIVE`, `XONE_COOKIE_SECURE=1` and both hosts in
    `XONE_ALLOWED_HOSTS`. Allow outbound HTTPS to `accounts.google.com`, `oauth2.googleapis.com`, `github.com` and
    `api.github.com`.

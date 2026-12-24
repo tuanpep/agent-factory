@@ -1596,6 +1596,9 @@ routes still return the copyable link. `XONE_PUBLIC_URL` sets the link origin; o
 
 ### Single sign-on
 
+To set up Google or GitHub, follow the [operator guide](docs/security/social-login-setup.md). Each provider failure is
+logged as one line with the provider ID, the stage and a reason free of URLs, addresses, codes and tokens.
+
 Providers are configured in platform settings under `sso.providers`; each has an `id`, `name`, `type`, `issuer`,
 `clientID`, `clientSecretRef`, `allowedEmailDomains`, `defaultRole` and `autoProvision` (default off). `type` is `oidc`
 (default), `google` or `github`. Google's issuer is `https://accounts.google.com` and may be omitted; an `oidc`
@@ -1625,7 +1628,7 @@ and the owner connects GitHub from settings. Otherwise a new account takes the v
 is allowed, else the first verified allowed one alphabetically. `@users.noreply.github.com` addresses are ignored.
 Disabled and service accounts are refused. Accounts with MFA enrolled receive a pending MFA challenge instead of a
 session. A failure redirects to `/login?ssoError=<code>` with `cancelled`, `expired`, `refused`, `link_required`,
-`unavailable` or `failed`. The auth audit records `auth.signed_in` with reason `sso:<provider id>` (after the second
+`unavailable` or `failed`, keeping `next`. The auth audit records `auth.signed_in` with reason `sso:<provider id>` (after the second
 factor when there is one) and `auth.sign_in_failed` with the code; a callback that matches no pending transaction
 records nothing. Linked identities are listed at
 `GET /api/auth/identities` and removed at `DELETE /api/auth/identities`, which is refused when it would remove the
