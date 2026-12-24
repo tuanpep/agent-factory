@@ -21,6 +21,7 @@ import { Id } from "@xone/contracts/id"
 import type { Settings } from "@xone/contracts/settings"
 
 import { Github } from "../src/auth/github"
+import { Oidc } from "../src/auth/oidc"
 import { Session } from "../src/auth/session"
 import { Server } from "../src/server"
 import { Totp } from "../src/auth/totp"
@@ -1257,23 +1258,116 @@ test("sso github: refuses a code from another transaction and a foreign issuer",
   expect(await ctx.identity.identity("acme", "8")).toBeUndefined()
 })
 
+/** Everything the server writes to the console while `run` does its work. */
+async function logged(run: () => Promise<unknown>) {
+  const lines: string[] = []
+  const original = { log: console.log, warn: console.warn, error: console.error, info: console.info }
+  const capture = (...values: unknown[]) =>
+    void lines.push(values.map((value) => (typeof value === "string" ? value : Bun.inspect(value))).join(" "))
+  Object.assign(console, { log: capture, warn: capture, error: capture, info: capture })
+  try {
+    await run()
+  } finally {
+    Object.assign(console, original)
+  }
+  return lines
+}
+
+test("sso log: a wrong secret, a refused provider and a missing secret are told apart", async () => {
+  const wrong = await setup({ secret: "not-the-client-secret" })
+  await wrong.configure()
+  const claims = { subject: "sub-log", email: "log@example.test", emailVerified: true }
+  expect(await logged(() => signIn(wrong, claims))).toEqual([
+    "SSO callback failed for provider acme: ResponseBodyError code=OAUTH_RESPONSE_BODY_ERROR status=401 " +
+      "oauth=invalid_client",
+  ])
+
+  await wrong.github()
+  expect(await logged(() => githubSignIn(wrong, octocat))).toEqual([
+    "SSO callback failed for provider acme: OperationProcessingError code=OAUTH_INVALID_RESPONSE " +
+      "oauth=incorrect_client_credentials",
+  ])
+
+  const missing = await setup({ secret: null })
+  await missing.configure()
+  expect(await logged(() => signIn(missing, claims))).toEqual([
+    "SSO callback failed for provider acme: the client secret is missing or cannot be decrypted",
+  ])
+})
+
+test("sso log: an unreachable provider and a failing or silent API name their stage", async () => {
+  const ctx = await setup()
+  // A port that was just free and has nobody listening.
+  const closed = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() })
+  const issuer = `http://127.0.0.1:${closed.port}`
+  await closed.stop(true)
+  await ctx.configure({ issuer })
+  const [start, ...rest] = await logged(() => startSso(ctx))
+  expect(rest).toEqual([])
+  expect(start).toMatch(/^SSO start failed for provider acme: \w+( code=\w+)?$/)
+  expect(start).toContain("code=")
+
+  await ctx.github()
+  expect(await logged(() => githubSignIn(ctx, { ...octocat, emailsStatus: 403 }))).toEqual([
+    "SSO callback failed for provider acme: GitHubApiError status=403",
+  ])
+  const [silent] = await logged(() => githubSignIn(ctx, { ...octocat, hang: "user" }))
+  expect(silent).toStartWith("SSO callback failed for provider acme: GitHubApiError/TimeoutError")
+})
+
+test("sso: a silent OIDC provider is given up on", async () => {
+  const silent = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Promise<Response>(() => {}) })
+  cleanup.push(() => silent.stop(true))
+  const provider = { type: "oidc", issuer: `http://127.0.0.1:${silent.port}`, clientID: "c", timeoutMs: 200 } as const
+  const began = Date.now()
+  await expect(Oidc.start(provider, "http://localhost/api/auth/sso/callback")).rejects.toThrow()
+  expect(Date.now() - began).toBeLessThan(2000)
+})
+
+test("sso log: nothing the provider or the browser wrote is repeated", async () => {
+  const ctx = await setup()
+  await ctx.github()
+  const lines = await logged(async () => {
+    await githubSignIn(ctx, { ...octocat, tokenError: "mallory@example.test" })
+    const started = await begin(ctx)
+    const state = new URL(started.authorizationUrl).searchParams.get("state")
+    const injected = new URLSearchParams({
+      state: state!,
+      error: "leaked_by_mallory",
+      error_description: "mallory@example.test https://evil.example.test",
+    })
+    await callback(ctx, `${ctx.url}/api/auth/sso/callback?${injected}`, started.cookie)
+    // A cancelled consent is the person's choice, not a failure.
+    const denied = await begin(ctx)
+    const deniedState = new URL(denied.authorizationUrl).searchParams.get("state")
+    await callback(ctx, `${ctx.url}/api/auth/sso/callback?error=access_denied&state=${deniedState}`, denied.cookie)
+  })
+  expect(lines).toEqual([
+    "SSO callback failed for provider acme: OperationProcessingError code=OAUTH_INVALID_RESPONSE",
+    "SSO callback failed for provider acme: AuthorizationResponseError code=OAUTH_AUTHORIZATION_RESPONSE_ERROR",
+  ])
+})
+
 test("sso github: no token reaches a response, a log or an audit record", async () => {
   const ctx = await setup()
   await ctx.github()
   const seen: unknown[] = []
-  const original = { log: console.log, warn: console.warn, error: console.error, info: console.info }
-  const capture = (...values: unknown[]) => void seen.push(values.map((value) => Bun.inspect(value)))
-  Object.assign(console, { log: capture, warn: capture, error: capture, info: capture })
-  try {
+  const codes: string[] = []
+  const lines = await logged(async () => {
     for (const user of [octocat, { ...octocat, id: 2, emailsStatus: 500 }, { ...octocat, id: 0 }]) {
-      const result = await githubSignIn(ctx, user)
+      const started = await begin(ctx)
+      const authorized = ctx.gh.authorize(started.authorizationUrl, user)
+      codes.push(authorized.code, authorized.params.get("state")!)
+      const result = await callback(ctx, authorized.callbackUrl, started.cookie)
       seen.push([...result.response.headers], await result.response.text())
       if (result.token) seen.push(await me(ctx, result.token))
     }
-  } finally {
-    Object.assign(console, original)
-  }
-  seen.push(await ctx.audit.list(), await ctx.identity.listUsers())
+  })
+  // The two failures, and nothing in them about who signed in, what was exchanged or where.
+  expect(lines).toHaveLength(2)
+  for (const value of [...codes, "583231", "octocat", "@", "http", "127.0.0.1"])
+    expect(lines.join("\n")).not.toContain(value)
+  seen.push(lines, await ctx.audit.list(), await ctx.identity.listUsers())
   const account = (await ctx.identity.userByEmail("octo@example.test"))!
   seen.push(await ctx.identity.identitiesForUser(account.id), await ctx.identity.listSessionsForUser(account.id))
   expect(ctx.gh.tokens()).toHaveLength(6)

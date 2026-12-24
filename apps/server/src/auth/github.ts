@@ -76,6 +76,9 @@ export async function complete(
     userAgent: USER_AGENT,
     timeoutMs: endpoints.timeoutMs,
   })
+  // Named, so a log tells a failing API from a failing token exchange.
+  const apiError = (details: { status?: number; cause?: unknown }) =>
+    Object.assign(new Error("A GitHub API call failed", details), { name: "GitHubApiError", status: details.status })
   const get = async (pathname: string) => {
     const response = await fetch(`${endpoints.apiUrl}${pathname}`, {
       headers: {
@@ -86,9 +89,13 @@ export async function complete(
       },
       redirect: "manual",
       signal: AbortSignal.timeout(endpoints.timeoutMs),
+    }).catch((cause: unknown) => {
+      throw apiError({ cause })
     })
-    if (response.status !== 200) throw new Error(`GitHub answered ${response.status}`)
-    return response.json()
+    if (response.status !== 200) throw apiError({ status: response.status })
+    return response.json().catch((cause: unknown) => {
+      throw apiError({ cause })
+    })
   }
   const user = User.parse(await get("/user"))
   const emails = Emails.parse(await get("/user/emails?per_page=100"))
