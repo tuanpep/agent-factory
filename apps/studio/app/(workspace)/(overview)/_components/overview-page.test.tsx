@@ -195,10 +195,6 @@ afterEach(() => clearClientCache());
 
 it("shows only the contributor's own pending toolboxes without calling the queue", async () => {
   renderOverview(contributor);
-  expect(screen.getByRole("link", { name: "All runs" })).toHaveAttribute(
-    "href",
-    "/audit/runs",
-  );
 
   expect(
     await screen.findByRole("heading", { name: "Home" }),

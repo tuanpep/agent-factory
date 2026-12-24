@@ -169,7 +169,7 @@
     "cards": {
       "agents": "Trợ lý",
       "toolboxes": "Bộ công cụ",
-      "registry": "Thư viện",
+      "registry": "Kho thành phần",
       "catalog": "Danh mục",
       "open": "Mở {name}"
     },
