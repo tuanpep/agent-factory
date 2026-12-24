@@ -217,7 +217,7 @@ it("does not load data while closed and loads lazily with grouped results on ope
     within(dialog).getByRole("group", { name: "Toolboxes" }),
   ).toHaveTextContent("pay");
   expect(
-    within(dialog).getByRole("group", { name: "Registry" }),
+    within(dialog).getByRole("group", { name: "Library" }),
   ).toHaveTextContent("pii-filter");
   expect(
     within(dialog).getByRole("group", { name: "Catalog tools" }),
@@ -315,7 +315,7 @@ it("keeps other results when one source fails and retries failed sources", async
   renderPalette();
   const dialog = await screen.findByRole("dialog", { name: "Quick switch" });
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-    "Could not load Registry. Showing available results.",
+    "Could not load Library. Showing available results.",
   );
   expect(
     within(dialog).getByRole("option", { name: /trip-planner/ }),
@@ -365,9 +365,15 @@ it("omits admin-only pages for contributors", async () => {
     .getAllByRole("option")
     .map((option) => option.textContent ?? "")
     .join("\n");
-  for (const adminPage of ["Providers", "Reviews", "People", "Runs & audit"]) {
+  for (const adminPage of [
+    "Providers",
+    "Reviews",
+    "People",
+    "Single sign-on",
+  ]) {
     expect(pageText).not.toContain(adminPage);
   }
+  expect(pageText).toContain("Runs");
   expect(pageText).toContain("Secrets");
 
   const input = within(dialog).getByRole("combobox");
@@ -390,7 +396,12 @@ it("shows admin-only pages for admins", async () => {
     .getAllByRole("option")
     .map((option) => option.textContent ?? "")
     .join("\n");
-  for (const adminPage of ["Providers", "Reviews", "People", "Runs & audit"]) {
+  for (const adminPage of [
+    "Providers",
+    "Reviews",
+    "People",
+    "Single sign-on",
+  ]) {
     expect(pageText).toContain(adminPage);
   }
 

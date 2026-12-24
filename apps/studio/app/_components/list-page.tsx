@@ -13,6 +13,7 @@ export function ListPage({
   title,
   description,
   actions,
+  tabs,
   toolbar,
   loading,
   error,
@@ -23,6 +24,8 @@ export function ListPage({
   title: string;
   description?: string;
   actions?: ReactNode;
+  /** The area's tabs, when the list shares one. */
+  tabs?: ReactNode;
   toolbar?: ReactNode;
   loading: boolean;
   error?: string;
@@ -41,6 +44,7 @@ export function ListPage({
       <Stack gap="lg">
         <Stack gap="xs">
           <PageHeader title={title} actions={actions} />
+          {tabs}
           {description && <Text c="dimmed">{description}</Text>}
         </Stack>
         {toolbar}

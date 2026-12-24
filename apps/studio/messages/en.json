@@ -60,29 +60,22 @@
     "nav": {
       "overview": "Home",
       "agents": "Agents",
-      "toolboxes": "Toolboxes",
-      "registry": "Registry",
-      "catalog": "Catalog",
-      "ceiling": "Limits",
-      "providers": "Providers",
+      "tools": "Tools",
+      "library": "Library",
+      "knowledge": "Knowledge",
+      "runs": "Runs",
       "reviews": "Reviews",
-      "users": "People",
-      "audit": "Runs & audit",
       "usage": "Usage",
-      "settings": "Platform settings",
-      "secrets": "Secrets",
-      "sessions": "Sessions",
-      "tokens": "Access tokens",
-      "security": "Security",
-      "connections": "Connections",
-      "knowledge": "Knowledge"
+      "users": "People",
+      "models": "Models",
+      "limits": "Limits",
+      "settings": "Settings"
     },
     "groups": {
       "overview": "Overview",
       "build": "Build",
       "operate": "Operate",
-      "govern": "Admin",
-      "account": "Account"
+      "govern": "Admin"
     },
     "accountMenu": "Account menu",
     "accountSettings": "Account settings",
@@ -90,7 +83,31 @@
     "roles": {
       "admin": "Admin",
       "contributor": "Contributor"
-    }
+    },
+    "areas": {
+      "tools": "Tools",
+      "models": "Models",
+      "limits": "Limits",
+      "settings": "Settings"
+    },
+    "tabs": {
+      "toolboxes": "Toolboxes",
+      "catalog": "Catalog",
+      "providers": "Providers",
+      "modelProfiles": "Model profiles",
+      "ceiling": "Permission ceiling",
+      "guardrails": "Platform guardrails",
+      "sso": "Single sign-on",
+      "toolCalls": "Tool calls",
+      "signIns": "Sign-ins",
+      "configuration": "Configuration",
+      "security": "Security",
+      "secrets": "Secrets",
+      "connections": "Connections",
+      "sessions": "Sessions",
+      "tokens": "Access tokens"
+    },
+    "settings": "Preferences"
   },
   "Common": {
     "save": "Save",
@@ -562,7 +579,7 @@
   "Audit": {
     "title": "Audit export",
     "runs": {
-      "title": "Runs & audit",
+      "title": "Runs",
       "status": "Status",
       "any": "Any status",
       "empty": "No matching runs",
@@ -805,12 +822,6 @@
         "prompt": "Prompt",
         "policy": "Policy"
       }
-    },
-    "tabs": {
-      "runs": "Runs",
-      "toolbox": "Toolbox calls",
-      "auth": "Auth events",
-      "config": "Configuration"
     },
     "auth": {
       "title": "Auth audit",
@@ -2843,11 +2854,11 @@
     "reload": "Reload ceiling"
   },
   "Registry": {
-    "title": "Registry",
+    "title": "Library",
     "newTitle": "New registry item",
     "editTitle": "Registry item",
     "new": "New item",
-    "backToList": "Back to registry",
+    "backToList": "Back to library",
     "notFoundTitle": "Registry item not found",
     "notFoundDescription": "This item may have been deleted.",
     "listHint": "Items used by agents or chosen as the ceiling cannot be deleted.",
@@ -3335,7 +3346,7 @@
   },
   "Settings": {
     "title": "Settings",
-    "intro": "Configure single sign-on and shared guardrails for Studio and Chat.",
+    "intro": "Configure single sign-on for Studio and Chat.",
     "sso": {
       "title": "OIDC providers",
       "empty": "No SSO providers configured.",
@@ -3721,13 +3732,13 @@
       "pages": "Pages",
       "agents": "Agents",
       "toolboxes": "Toolboxes",
-      "registry": "Registry",
+      "registry": "Library",
       "catalog": "Catalog tools"
     },
     "sources": {
       "agents": "Agents",
       "toolboxes": "Toolboxes",
-      "registry": "Registry",
+      "registry": "Library",
       "catalog": "Catalog tools"
     },
     "loading": "Loading…",

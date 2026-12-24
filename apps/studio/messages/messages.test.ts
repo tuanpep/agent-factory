@@ -41,8 +41,7 @@ it.each([
   ["en", en],
   ["vi", vi],
 ])("names every agent tab differently in %s", (_, messages) => {
-  const { label: _label, ...tabs } = messages.Agents.tabs;
-  const names = Object.values(tabs);
+  const names = Object.values(messages.Agents.tabs);
   expect(new Set(names).size).toBe(names.length);
 });
 

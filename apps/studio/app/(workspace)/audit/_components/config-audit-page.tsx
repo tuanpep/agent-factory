@@ -18,6 +18,7 @@ import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
+import { AreaTabs } from "@/app/_components/area-tabs";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
 import {
@@ -44,7 +45,6 @@ import {
   type ConfigFilterDraft,
   type ConfigFilterKey,
 } from "../_lib/config-filters";
-import { AuditTabs } from "./audit-tabs";
 
 /** Write the configuration audit export as a JSON attachment and release its object URL. */
 export function downloadConfigExport(data: Audit.ConfigExport): void {
@@ -66,6 +66,7 @@ export function downloadConfigExport(data: Audit.ConfigExport): void {
 
 export function ConfigAuditPage() {
   const t = useTranslations("Audit.config");
+  const tShell = useTranslations("Shell");
   const tCommon = useTranslations("Common");
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -209,8 +210,8 @@ export function ConfigAuditPage() {
   return (
     <PageContainer variant="full">
       <Stack gap="lg">
-        <PageHeader title={t("title")} />
-        <AuditTabs active="config" />
+        <PageHeader title={tShell("areas.settings")} />
+        <AreaTabs area="settings" active="/audit/config" />
         <form noValidate onSubmit={(event) => void generate(event)}>
           <FormSection title={t("filters.title")} description={t("hint")}>
             <FieldIssueSummary issues={issues} id="config-audit-issues" />

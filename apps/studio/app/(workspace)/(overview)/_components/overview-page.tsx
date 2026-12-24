@@ -381,11 +381,9 @@ export function OverviewPage() {
               <Title order={2} size="h4" id="recent-runs-title">
                 {t("triage.recent")}
               </Title>
-              {admin && (
-                <Anchor component={Link} href="/audit/runs">
-                  {t("triage.allRuns")}
-                </Anchor>
-              )}
+              <Anchor component={Link} href="/audit/runs">
+                {t("triage.allRuns")}
+              </Anchor>
             </Group>
             <Result resource={runs}>
               {topLevelRuns.length === 0 ? (
@@ -403,19 +401,13 @@ export function OverviewPage() {
                           aria-hidden
                         />
                         <Stack gap={0} miw={0}>
-                          {admin ? (
-                            <Anchor
-                              component={Link}
-                              href={`/audit/runs?run=${encodeURIComponent(run.id)}`}
-                              style={{ overflowWrap: "anywhere" }}
-                            >
-                              {run.agent}
-                            </Anchor>
-                          ) : (
-                            <Text style={{ overflowWrap: "anywhere" }}>
-                              {run.agent}
-                            </Text>
-                          )}
+                          <Anchor
+                            component={Link}
+                            href={`/audit/runs?run=${encodeURIComponent(run.id)}`}
+                            style={{ overflowWrap: "anywhere" }}
+                          >
+                            {run.agent}
+                          </Anchor>
                           <Text c="dimmed" size="xs">
                             {t(`triage.status.${run.status}`)} ·{" "}
                             {t("triage.calls", { count: run.toolCalls })}

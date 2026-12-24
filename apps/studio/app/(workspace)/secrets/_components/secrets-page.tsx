@@ -8,6 +8,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { useState } from "react";
 
+import { AreaTabs } from "@/app/_components/area-tabs";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
@@ -66,6 +67,7 @@ function DeleteSecretModal({
 /** P1 secret metadata list. Values are write-only on `/secrets/new`. */
 export function SecretsPage() {
   const t = useTranslations("Secrets");
+  const tShell = useTranslations("Shell");
   const tCommon = useTranslations("Common");
   const format = useFormatter();
   const resource = useResource<Secret.Metadata[]>("secret.list", loadSecrets);
@@ -141,7 +143,7 @@ export function SecretsPage() {
     <PageContainer variant="full">
       <Stack gap="lg">
         <PageHeader
-          title={t("title")}
+          title={tShell("accountSettings")}
           actions={
             <Button
               component={Link}
@@ -152,6 +154,7 @@ export function SecretsPage() {
             </Button>
           }
         />
+        <AreaTabs area="account" active="/secrets" />
         {notice && (
           <Alert color="green" role="status">
             {notice}

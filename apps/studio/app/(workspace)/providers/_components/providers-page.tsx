@@ -16,6 +16,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { useState } from "react";
 
+import { AreaTabs } from "@/app/_components/area-tabs";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
@@ -74,6 +75,7 @@ function DeleteProviderModal({
 /** P1 provider catalog. Create and edit live on their own routes. */
 export function ProvidersPage() {
   const t = useTranslations("Providers");
+  const tShell = useTranslations("Shell");
   const tCommon = useTranslations("Common");
   const format = useFormatter();
   const resource = useResource<Provider.Info[]>("provider.list", loadProviders);
@@ -203,7 +205,7 @@ export function ProvidersPage() {
     <PageContainer variant="full">
       <Stack gap="lg">
         <PageHeader
-          title={t("title")}
+          title={tShell("areas.models")}
           actions={
             <Button
               component={Link}
@@ -214,6 +216,7 @@ export function ProvidersPage() {
             </Button>
           }
         />
+        <AreaTabs area="models" active="/providers" />
         <Text c="dimmed">{t("intro")}</Text>
         {notice && (
           <Alert color="green" role="status">

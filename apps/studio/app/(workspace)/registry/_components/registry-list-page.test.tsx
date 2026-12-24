@@ -123,14 +123,14 @@ it("lists registry items with kind tabs/counts, columns and admin create action"
   renderList(admin);
 
   expect(
-    await screen.findByRole("heading", { name: "Registry" }),
+    await screen.findByRole("heading", { name: "Library" }),
   ).toBeInTheDocument();
   expect(screen.queryByText(/Items used by agents/)).toBeNull();
   expect(screen.getByRole("link", { name: "New item" })).toHaveAttribute(
     "href",
     "/registry/new",
   );
-  const table = await screen.findByRole("table", { name: "Registry" });
+  const table = await screen.findByRole("table", { name: "Library" });
   expect(table).toBeInTheDocument();
   const policyLink = await screen.findByRole("link", { name: "safety" });
   expect(policyLink).toHaveAttribute("href", `/registry/${POLICY_ID}`);
