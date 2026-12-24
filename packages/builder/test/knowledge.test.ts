@@ -7,6 +7,8 @@ import { Config } from "@xone/agent/config"
 import type { Model } from "@xone/agent/model"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
+import { Database } from "@xone/agent/store/database"
+import { Migrations } from "@xone/agent/store/migrations"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
@@ -779,4 +781,118 @@ test("a failing embedding model refuses the upload without leaving a document be
   ).toEqual({ errors: [{ path: ["file"], message: "Could not embed the document: embeddings unavailable" }] })
   expect(await ctx.builder.knowledge.documents(base.id, adminActor)).toEqual([])
   expect((await ctx.builder.knowledge.get(base.id, adminActor))?.documentCount).toBe(0)
+})
+
+describe.skipIf(!process.env.XONE_TEST_DATABASE_URL)("knowledge search in PostgreSQL", () => {
+  test("ranks exactly as the memory adapter does", async () => {
+    await using database = await tmpDatabase()
+    const postgres = await PostgresKnowledgeStore.open(database.url)
+    const memory = KnowledgeStore.memory()
+    try {
+      const travel = base("Travel")
+      const other = base("Other")
+      const corpus: [string, string[], number[][] | undefined][] = [
+        [
+          "a.txt",
+          ["Travel travel travel.", "Hotel and travel rules."],
+          [
+            [1, 0, 0],
+            [0.6, 0.8, 0],
+          ],
+        ],
+        // The same passage and vector twice over: ties break by document and chunk.
+        [
+          "b.txt",
+          ["Hotel and travel rules.", "Hotel and travel rules."],
+          [
+            [0.6, 0.8, 0],
+            [0.6, 0.8, 0],
+          ],
+        ],
+        ["vi.txt", ["CHÍNH SÁCH công tác ĐÀ NẴNG: per-diem 3.5, cost_center a@b.com"], [[0, 1, 0]]],
+        // A zero vector and one of another size are never compared.
+        [
+          "odd.txt",
+          ["Unrelated text.", "More unrelated text."],
+          [
+            [0, 0, 0],
+            [0, 0, 0],
+          ],
+        ],
+        ["short.txt", ["Another unrelated passage."], [[1, 0]]],
+        // One word as long as a chunk, in three bytes a letter: more than the index takes whole.
+        ["cjk.txt", [Array.from({ length: 1200 }, (_, i) => String.fromCodePoint(0x4e00 + i)).join("")], undefined],
+      ]
+      for (const store of [memory, postgres]) {
+        await store.createBase(travel)
+        await store.createBase(other)
+      }
+      for (const [name, chunks, vectors] of corpus) {
+        const document = documentInfo(travel.id, name, chunks)
+        for (const store of [memory, postgres])
+          await store.addDocument(document, chunks, vectors && { model: "embed-a", vectors })
+      }
+      const elsewhere = documentInfo(other.id, "elsewhere.txt", ["Travel hotel."])
+      for (const store of [memory, postgres]) await store.addDocument(elsewhere, ["Travel hotel."])
+
+      const queries = [
+        "travel",
+        "hotel travel travel",
+        "chính sách đà nẵng",
+        "per diem 3 5 cost center",
+        "nothing",
+        "!?",
+      ]
+      const vectors = [undefined, [1, 0, 0], [0, 1, 0], [0, 0, 0], [1, 0]]
+      for (const query of queries)
+        for (const queryVector of vectors)
+          for (const limit of [0, 2, 20]) {
+            const input = {
+              baseIDs: [travel.id],
+              query,
+              limit,
+              ...(queryVector ? { queryVector, embeddingModel: "embed-a" } : {}),
+            }
+            expect({ input, hits: await postgres.search(input) }).toEqual({ input, hits: await memory.search(input) })
+          }
+      expect(await postgres.search({ baseIDs: [travel.id], query: "đà", limit: 5 })).toHaveLength(1)
+    } finally {
+      await postgres.close()
+    }
+  })
+
+  test("upgrades passages and embeddings stored before search moved into the database", async () => {
+    await using database = await tmpDatabase()
+    const sql = Database.open(database.url)
+    try {
+      const { scope, steps } = PostgresKnowledgeStore.migration
+      await Migrations.applyAll(sql, [{ scope, steps: steps.slice(0, 3) }])
+      const travel = base("Travel")
+      const document = documentInfo(travel.id, "old.txt", ["Old travel rule.", "Đà Nẵng hotels.", "Empty vector."])
+      await sql`INSERT INTO knowledge_base (id, name, visibility, owner_id)
+        VALUES (${travel.id}, ${travel.name}, ${travel.visibility}, ${travel.ownerID})`
+      await sql`INSERT INTO knowledge_document (id, knowledge_base_id, name, content_type, size_bytes, chars, chunk_count)
+        VALUES (${document.id}, ${travel.id}, ${document.name}, ${document.contentType}, 1, 1, 3)`
+      for (const [index, text, embedding] of [
+        [0, "Old travel rule.", "[1, 0]"],
+        [1, "Đà Nẵng hotels.", null],
+        [2, "Empty vector.", "[]"],
+      ] as const)
+        await sql`INSERT INTO knowledge_chunk
+          (document_id, knowledge_base_id, chunk_index, text, embedding_model, embedding)
+          VALUES (${document.id}, ${travel.id}, ${index}, ${text}, 'embed-a', ${embedding}::text::jsonb)`
+
+      await Migrations.applyAll(sql, [PostgresKnowledgeStore.migration])
+
+      const store = PostgresKnowledgeStore.connect(sql)
+      const indexes = async (query: string, queryVector?: number[]) =>
+        (await store.search({ baseIDs: [travel.id], query, limit: 5, queryVector, embeddingModel: "embed-a" })).map(
+          (hit) => hit.chunkIndex,
+        )
+      expect(await indexes("đà nẵng")).toEqual([1])
+      expect(await indexes("unmatched", [1, 0])).toEqual([0])
+    } finally {
+      await sql.close()
+    }
+  })
 })

@@ -72,7 +72,11 @@ live registry, and wires the engine to it. Any save or settings update recompile
 
 ## Tests
 
-`bun test` uses the memory store. Set `XONE_TEST_DATABASE_URL` to also run the store tests against PostgreSQL.
+`bun test` uses the memory store. Set `XONE_TEST_DATABASE_URL` (a server with pgvector) to also run the store tests
+against PostgreSQL.
+
+`knowledge-store/postgres.ts` ranks in SQL what `KnowledgeIndex.rank` ranks in memory: change both together; the parity
+test in `test/knowledge.test.ts` compares them.
 
 - Long-term memory is written only through `memory-policy.ts` (guardrails, preference allowlist, retention); consent,
   deletions and expected revisions are checked inside each `memory-store` adapter's write. Background writers take

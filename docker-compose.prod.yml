@@ -24,7 +24,8 @@ x-site: &site
 
 services:
   postgres:
-    image: postgres:17-alpine
+    # postgres:17-alpine with pgvector (deploy/postgres/Dockerfile), published by the Deploy workflow.
+    image: ghcr.io/tuanpep/agent-factory-postgres:17-pgvector0.8.7
     restart: unless-stopped
     command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=50"]
     environment:

@@ -46,7 +46,7 @@ export interface Store {
   removeDocument(knowledgeBaseID: string, documentID: string): Promise<boolean>
   /** The ordered text chunks of one document. */
   documentChunks(documentID: string): Promise<string[]>
-  /** Hybrid or keyword search over the listed bases, ranked by `KnowledgeIndex.rank`. */
+  /** Hybrid or keyword search over the listed bases. Every adapter ranks as `KnowledgeIndex.rank` does. */
   search(input: SearchInput): Promise<Knowledge.Hit[]>
   close(): Promise<void>
 }

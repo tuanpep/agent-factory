@@ -172,6 +172,15 @@ that backup before restarting the old version. Save any data written since the u
 
 The server does not import SQLite run history. Keep any old SQLite files if you still need that history.
 
+### Knowledge search needs pgvector
+
+PostgreSQL must offer the [pgvector](https://github.com/pgvector/pgvector) extension and ICU collations, or the server
+refuses to start and changes nothing. On first start it runs `CREATE EXTENSION vector`, converts stored embeddings and
+indexes existing passages. `docker compose` uses `pgvector/pgvector:pg17-trixie` in development and
+[`deploy/postgres`](deploy/postgres/Dockerfile) in production; recreate the database container to pick the new image up
+(`docker compose up -d postgres`). Elsewhere, install pgvector and, if the server's role may not create extensions, run
+`CREATE EXTENSION vector` in the database yourself first.
+
 ### Migrate toolbox versions to semantic versions
 
 On PostgreSQL startup, existing published toolbox versions receive semantic versions in build order: `1.0.0`, `1.1.0`,
@@ -2092,5 +2101,5 @@ their default decisions.
 
 Tests live in each package's `test/` folder. They avoid mocks: a scripted model adapter, the memory
 store, and a real server on port 0 driven by the real `Client`. The store contract suites run against both
-adapters; PostgreSQL joins when `XONE_TEST_DATABASE_URL` names a server where the tests may create databases.
+adapters; PostgreSQL joins when `XONE_TEST_DATABASE_URL` names a server with pgvector where the tests may create databases.
 Run `bun run test` from the root, or `bun test` inside one package.

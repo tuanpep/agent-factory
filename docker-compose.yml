@@ -4,7 +4,8 @@ name: xone
 
 services:
   postgres:
-    image: postgres:17
+    # Official PostgreSQL with pgvector, on the same Debian release as `postgres:17`, so existing volumes carry over.
+    image: pgvector/pgvector:pg17-trixie
     environment:
       POSTGRES_USER: xone
       POSTGRES_PASSWORD: ${XONE_DB_PASSWORD:-xone}

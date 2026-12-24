@@ -45,6 +45,20 @@ const STEPS = [
       ADD COLUMN embedding_model TEXT,
       ADD COLUMN embedding JSONB;`,
   `ALTER TABLE knowledge_document ADD COLUMN revision TEXT;`,
+  // Search moves into PostgreSQL. The tokenizer matches \`KnowledgeIndex.tokenize\`, with an ICU collation so letters
+  // outside ASCII are words whatever locale the database was created with.
+  `CREATE EXTENSION IF NOT EXISTS vector;
+    ALTER TABLE knowledge_chunk ALTER COLUMN embedding TYPE vector USING
+      CASE WHEN jsonb_array_length(embedding) BETWEEN 1 AND 16000 AND NOT embedding @> '[null]'
+        THEN embedding::text::vector END;
+    CREATE FUNCTION knowledge_tokens(input TEXT) RETURNS TEXT[]
+      LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $$
+        SELECT coalesce(array_agg(left(word[1], 512)), '{}')
+        FROM regexp_matches(lower(input COLLATE "und-x-icu"), '[[:alnum:]]+', 'g') AS word
+      $$;
+    ALTER TABLE knowledge_chunk
+      ADD COLUMN tokens TEXT[] NOT NULL GENERATED ALWAYS AS (knowledge_tokens(text)) STORED;
+    CREATE INDEX knowledge_chunk_tokens ON knowledge_chunk USING gin (tokens);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "knowledge", steps: STEPS }
@@ -88,12 +102,15 @@ interface ChunkRow {
   document_name: string
   chunk_index: number
   text: string
-  embedding_model: string | null
-  embedding: string | null
+  score: number
   revision: string | null
 }
 
 const iso = (value: Date | string) => new Date(value).toISOString()
+
+/** pgvector's text form, or null for a vector that can never be compared: empty or not finite. */
+const vectorText = (vector: readonly number[] | undefined) =>
+  vector?.length && vector.every(Number.isFinite) ? JSON.stringify(vector) : null
 
 function readBase(row: BaseRow): Knowledge.Info {
   return {
@@ -118,6 +135,19 @@ function readDocument(row: DocumentRow): Knowledge.Document {
     chars: row.chars,
     chunks: row.chunk_count,
     uploadedAt: iso(row.uploaded_at),
+    ...(row.revision === null ? {} : { revision: row.revision }),
+  }
+}
+
+function readHit(row: ChunkRow): Knowledge.Hit {
+  return {
+    knowledgeBaseID: row.knowledge_base_id as Knowledge.Hit["knowledgeBaseID"],
+    knowledgeBaseName: row.knowledge_base_name,
+    documentID: row.document_id as Knowledge.Hit["documentID"],
+    documentName: row.document_name,
+    chunkIndex: row.chunk_index,
+    score: row.score,
+    text: row.text,
     ...(row.revision === null ? {} : { revision: row.revision }),
   }
 }
@@ -178,11 +208,11 @@ export function connect(sql: SQL): Store {
             ${document.sizeBytes}, ${document.chars}, ${document.chunks}, ${document.uploadedAt}::timestamptz,
             ${document.revision ?? null})`
         for (const [index, text] of textChunks.entries()) {
-          const vector = embedding ? JSON.stringify(embedding.vectors[index]!) : null
+          const vector = vectorText(embedding?.vectors[index])
           await tx`INSERT INTO knowledge_chunk
             (document_id, knowledge_base_id, chunk_index, text, embedding_model, embedding)
             VALUES (${document.id}, ${document.knowledgeBaseID}, ${index}, ${text}, ${embedding?.model ?? null},
-              ${vector}::text::jsonb)`
+              ${vector}::text::vector)`
         }
       })
       return document
@@ -202,7 +232,7 @@ export function connect(sql: SQL): Store {
         }
         for (const [index, vector] of embedding.vectors.entries()) {
           await tx`UPDATE knowledge_chunk SET embedding_model = ${embedding.model},
-              embedding = ${JSON.stringify(vector)}::text::jsonb
+              embedding = ${vectorText(vector)}::text::vector
             WHERE document_id = ${documentID} AND chunk_index = ${index}`
         }
         return true
@@ -236,39 +266,57 @@ export function connect(sql: SQL): Store {
         WHERE document_id = ${documentID} ORDER BY chunk_index`
       return rows.map((row) => row.text)
     },
+    // The same ranking as `KnowledgeIndex.rank`, computed where the chunks are so only the hits are sent back.
     async search({ baseIDs, query, limit, queryVector, embeddingModel }) {
-      if (!baseIDs.length) return []
-      const rows: ChunkRow[] = await sql`SELECT c.knowledge_base_id, b.name AS knowledge_base_name,
-          c.document_id, d.name AS document_name, c.chunk_index, c.text,
-          c.embedding_model, c.embedding::text AS embedding, d.revision
-        FROM knowledge_chunk c
+      if (!baseIDs.length || limit <= 0) return []
+      const vector = embeddingModel === undefined ? null : vectorText(queryVector)
+      const inScope = sql`c.knowledge_base_id IN (
+        SELECT jsonb_array_elements_text(${JSON.stringify(baseIDs)}::text::jsonb))`
+      const rows: ChunkRow[] = await sql`WITH
+        wanted AS MATERIALIZED (SELECT knowledge_tokens(${query}) AS words),
+        keyword AS (
+          SELECT c.document_id, c.chunk_index, match.score,
+            row_number() OVER (ORDER BY match.score DESC, c.document_id, c.chunk_index) AS position
+          FROM knowledge_chunk c
+          CROSS JOIN LATERAL (
+            SELECT (count(DISTINCT word) * 1000 + count(*))::float8 AS score
+            FROM unnest(c.tokens) AS word
+            WHERE word = ANY((SELECT words FROM wanted)::text[])
+          ) match
+          WHERE ${inScope} AND c.tokens && (SELECT words FROM wanted)
+        ),
+        semantic AS (
+          SELECT document_id, chunk_index,
+            row_number() OVER (ORDER BY similarity DESC, document_id, chunk_index) AS position
+          FROM (
+            -- CASE, not AND: comparing vectors of different dimensions is an error, so it must not be evaluated.
+            SELECT c.document_id, c.chunk_index,
+              CASE WHEN c.embedding_model = ${embeddingModel ?? null}
+                  AND vector_dims(c.embedding) = vector_dims(${vector}::text::vector)
+                THEN 1 - (c.embedding <=> ${vector}::text::vector) END AS similarity
+            FROM knowledge_chunk c
+            WHERE ${inScope} AND ${vector}::text IS NOT NULL
+          ) compared
+          -- A zero vector compares as NaN, which PostgreSQL sorts above every number.
+          WHERE similarity >= ${KnowledgeIndex.MIN_SIMILARITY} AND similarity <> 'NaN'
+        ),
+        fused AS (
+          SELECT document_id, chunk_index,
+            CASE WHEN EXISTS (SELECT 1 FROM semantic)
+              THEN coalesce(${KnowledgeIndex.KEYWORD_WEIGHT}::float8 / (${KnowledgeIndex.RRF_K}::int + keyword.position), 0)
+                + coalesce(${KnowledgeIndex.VECTOR_WEIGHT}::float8 / (${KnowledgeIndex.RRF_K}::int + semantic.position), 0)
+              ELSE keyword.score END AS score
+          FROM keyword FULL JOIN semantic USING (document_id, chunk_index)
+        )
+        SELECT c.knowledge_base_id, b.name AS knowledge_base_name, c.document_id, d.name AS document_name,
+          c.chunk_index, c.text, f.score, d.revision
+        FROM fused f
+        JOIN knowledge_chunk c ON c.document_id = f.document_id AND c.chunk_index = f.chunk_index
         JOIN knowledge_base b ON b.id = c.knowledge_base_id
         JOIN knowledge_document d ON d.id = c.document_id
-        WHERE c.knowledge_base_id IN (
-          SELECT jsonb_array_elements_text(${JSON.stringify(baseIDs)}::text::jsonb)
-        )
-        ORDER BY c.document_id, c.chunk_index`
-      return KnowledgeIndex.rank(
-        rows.map((row) => {
-          const embedding =
-            queryVector && embeddingModel && row.embedding_model === embeddingModel && row.embedding
-              ? (JSON.parse(row.embedding) as number[])
-              : undefined
-          return {
-            knowledgeBaseID: row.knowledge_base_id,
-            knowledgeBaseName: row.knowledge_base_name,
-            documentID: row.document_id,
-            documentName: row.document_name,
-            chunkIndex: row.chunk_index,
-            text: row.text,
-            ...(row.revision === null ? {} : { revision: row.revision }),
-            ...(embedding ? { embedding } : {}),
-          }
-        }),
-        query,
-        limit,
-        queryVector ? { vector: queryVector } : undefined,
-      )
+        ORDER BY f.score DESC, c.document_id, c.chunk_index
+        LIMIT ${limit}`
+      return rows.map(readHit)
     },
     close: async () => {},
   }

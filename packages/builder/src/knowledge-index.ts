@@ -87,7 +87,7 @@ export function cosine(left: readonly number[], right: readonly number[]): numbe
 }
 
 /**
- * Ranking shared by the memory and PostgreSQL adapters. Keyword matches score by how many distinct query words they
+ * The ranking of knowledge search. The memory adapter runs it and the PostgreSQL adapter does the same in SQL. Keyword matches score by how many distinct query words they
  * contain, then by total occurrences. With a query vector, hybrid search fuses the keyword and cosine-similarity
  * rankings with reciprocal rank fusion; passages with no keyword match need at least `minSimilarity` cosine
  * similarity. Deterministic tie-break by document ID and chunk index.
