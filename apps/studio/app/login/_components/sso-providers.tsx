@@ -11,9 +11,12 @@ import { client } from "@/app/_lib/client";
 export function SsoProviders({
   navigate = (url: string) => window.location.assign(url),
   divider = true,
+  next = "/",
 }: {
   navigate?: (url: string) => void;
   divider?: boolean;
+  /** Where to land after sign-in; the server checks it again. */
+  next?: string;
 }) {
   const t = useTranslations("Auth.sso");
   const [providers, setProviders] = useState<Auth.SsoProvider[]>([]);
@@ -39,7 +42,10 @@ export function SsoProviders({
     setPending(provider);
     setFailed(false);
     try {
-      const { authorizationUrl } = await client.auth.ssoStart({ provider });
+      const { authorizationUrl } = await client.auth.ssoStart({
+        provider,
+        ...(next === "/" ? {} : { next }),
+      });
       navigate(authorizationUrl);
     } catch {
       setFailed(true);

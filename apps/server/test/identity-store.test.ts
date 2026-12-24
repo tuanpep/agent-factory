@@ -76,6 +76,42 @@ adapters.forEach(([name, skip, open]) => {
       }
     })
 
+    test("creates an account with its identity, or neither", async () => {
+      const { store, dispose } = await open()
+      try {
+        const now = "2026-01-01T00:00:00.000Z"
+        const account = (email: string) => ({
+          id: Id.create("user"),
+          email,
+          name: "Provisioned",
+          role: "contributor" as const,
+          passwordHash: "",
+          disabled: false,
+          createdAt: now,
+          updatedAt: now,
+        })
+        const first = account("first@example.test")
+        await store.createUserWithIdentity(first, { provider: "okta", subject: "sub-1" })
+        expect(await store.user(first.id)).toMatchObject({ email: "first@example.test" })
+        expect(await store.identity("okta", "sub-1")).toEqual({ provider: "okta", subject: "sub-1", userID: first.id })
+
+        // A taken identity leaves no orphan account.
+        const second = account("second@example.test")
+        await expect(store.createUserWithIdentity(second, { provider: "okta", subject: "sub-1" })).rejects.toThrow()
+        expect(await store.user(second.id)).toBeUndefined()
+        expect(await store.userByEmail("second@example.test")).toBeUndefined()
+        expect((await store.identity("okta", "sub-1"))?.userID).toBe(first.id)
+
+        // A taken email leaves no identity.
+        const third = account("FIRST@example.test")
+        await expect(store.createUserWithIdentity(third, { provider: "okta", subject: "sub-3" })).rejects.toThrow()
+        expect(await store.identity("okta", "sub-3")).toBeUndefined()
+        expect(await store.listUsers()).toHaveLength(1)
+      } finally {
+        await dispose()
+      }
+    })
+
     test("stores sealed MFA fields and identity audit events", async () => {
       const { store, dispose } = await open()
       try {

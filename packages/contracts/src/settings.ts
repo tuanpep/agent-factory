@@ -13,20 +13,47 @@ import { ProviderSwitch } from "./provider-switch"
 import { Secret } from "./secret"
 import { Webhook } from "./webhook"
 
-/** One OIDC provider. `clientSecretRef` names an admin-owned encrypted secret; the value is never stored here. */
-export const SsoProvider = z.object({
-  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "Use a provider id such as okta"),
-  name: z.string().trim().min(1),
-  issuer: z
-    .string()
-    .url()
-    .refine((value) => /^https?:\/\//.test(value), "Use an http(s) issuer URL"),
-  clientID: z.string().min(1),
-  clientSecretRef: Secret.Name,
-  allowedEmailDomains: z.array(z.string().trim().min(1)).default([]),
-  defaultRole: Auth.Role.default("contributor"),
-  autoProvision: z.boolean().default(false),
-})
+export const SsoProviderType = z.enum(["oidc", "google", "github"])
+export type SsoProviderType = z.infer<typeof SsoProviderType>
+
+/** Known social providers have one issuer each. It stays in the stored record so older servers can parse it. */
+export const SSO_ISSUERS = {
+  google: "https://accounts.google.com",
+  github: "https://github.com/login/oauth",
+} as const
+
+/** One sign-in provider. `clientSecretRef` names an admin-owned encrypted secret; the value is never stored here. */
+export const SsoProvider = z
+  .object({
+    id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "Use a provider id such as okta"),
+    name: z.string().trim().min(1),
+    type: SsoProviderType.default("oidc"),
+    issuer: z
+      .string()
+      .url()
+      .refine((value) => /^https?:\/\//.test(value), "Use an http(s) issuer URL")
+      .optional(),
+    clientID: z.string().min(1),
+    clientSecretRef: Secret.Name,
+    allowedEmailDomains: z.array(z.string().trim().min(1)).default([]),
+    defaultRole: Auth.Role.default("contributor"),
+    autoProvision: z.boolean().default(false),
+  })
+  .superRefine((provider, context) => {
+    if (provider.type === "oidc") {
+      if (provider.issuer === undefined)
+        context.addIssue({ code: "custom", path: ["issuer"], message: "Use an http(s) issuer URL" })
+      return
+    }
+    if (provider.issuer !== undefined && provider.issuer !== SSO_ISSUERS[provider.type])
+      context.addIssue({ code: "custom", path: ["issuer"], message: `Use ${SSO_ISSUERS[provider.type]}` })
+    if (provider.defaultRole === "admin")
+      context.addIssue({ code: "custom", path: ["defaultRole"], message: "Social accounts cannot be created as admin" })
+  })
+  .transform((provider) => ({
+    ...provider,
+    issuer: provider.issuer ?? (provider.type === "oidc" ? "" : SSO_ISSUERS[provider.type]),
+  }))
 export type SsoProvider = z.infer<typeof SsoProvider>
 
 /** Optional US-dollar cost ceilings for one day and/or calendar month. */
@@ -206,7 +233,7 @@ export const Info = z.object({
         ),
     })
     .prefault({}),
-  /** OIDC single sign-on providers. Provider ids must be unique for route lookups. */
+  /** Single sign-on providers. Provider ids must be unique for route lookups. */
   sso: z
     .object({
       providers: z.array(SsoProvider).default([]),

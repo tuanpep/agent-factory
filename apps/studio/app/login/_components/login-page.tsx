@@ -15,6 +15,7 @@ import {
   Title,
 } from "@mantine/core";
 import { IconKey, IconTopologyStar3 } from "@tabler/icons-react";
+import { Auth } from "@xone/contracts/auth";
 import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -47,7 +48,10 @@ export function LoginPage() {
   const [password, setPassword] = useState("");
   const [issues, setIssues] = useState<Issues>({});
   const [pending, setPending] = useState<Pending>(null);
-  const [failure, setFailure] = useState<string>();
+  const ssoError = Auth.SsoError.safeParse(searchParams.get("ssoError"));
+  const [failure, setFailure] = useState<string | undefined>(() =>
+    ssoError.success ? t(`sso.errors.${ssoError.data}`) : undefined,
+  );
   const [challenge, setChallenge] = useState<string | null>(
     () => challengeParam ?? null,
   );
@@ -254,7 +258,7 @@ export function LoginPage() {
                 >
                   {t("passkey.signIn")}
                 </Button>
-                <SsoProviders divider={false} />
+                <SsoProviders divider={false} next={next} />
               </Stack>
               <Divider label={t("emailDivider")} labelPosition="center" />
               <form onSubmit={submit} noValidate>

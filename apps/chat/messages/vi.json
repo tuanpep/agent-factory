@@ -14,7 +14,15 @@
     "sso": {
       "divider": "hoặc",
       "button": "Đăng nhập với {name}",
-      "failed": "Không thể bắt đầu đăng nhập SSO. Hãy thử lại."
+      "failed": "Không thể bắt đầu đăng nhập SSO. Hãy thử lại.",
+      "errors": {
+        "cancelled": "Bạn đã hủy đăng nhập.",
+        "expired": "Lượt đăng nhập đã hết hạn. Hãy thử lại.",
+        "refused": "Tài khoản này không được phép đăng nhập. Hãy liên hệ quản trị viên.",
+        "link_required": "Đã có tài khoản dùng email này. Hãy đăng nhập bằng cách khác.",
+        "unavailable": "Phương thức đăng nhập này hiện không dùng được.",
+        "failed": "Không thể hoàn tất đăng nhập. Hãy thử lại."
+      }
     },
     "mfa": {
       "title": "Xác minh hai bước",

@@ -22,7 +22,15 @@
     "sso": {
       "divider": "or",
       "button": "Sign in with {name}",
-      "failed": "Couldn’t start single sign-on. Try again."
+      "failed": "Couldn’t start single sign-on. Try again.",
+      "errors": {
+        "cancelled": "Sign-in was cancelled.",
+        "expired": "That sign-in attempt expired. Try again.",
+        "refused": "Sign-in isn’t allowed for this account. Ask your workspace admin.",
+        "link_required": "An account with this email already exists. Sign in another way.",
+        "unavailable": "That sign-in method isn’t available right now.",
+        "failed": "Couldn’t complete sign-in. Try again."
+      }
     },
     "sessionFailed": "Could not check your session.",
     "retry": "Try again",

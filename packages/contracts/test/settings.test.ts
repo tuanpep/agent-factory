@@ -1,8 +1,26 @@
 import { describe, expect, test } from "bun:test"
+import { z } from "zod"
 
 import { Api } from "../src/api"
+import { Auth } from "../src/auth"
 import { Id } from "../src/id"
+import { Secret } from "../src/secret"
 import { Settings } from "../src/settings"
+
+/** The provider schema of the release before `type`, so a rollback can still read what this one stores. */
+const PreviousSsoProvider = z.object({
+  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/),
+  name: z.string().trim().min(1),
+  issuer: z
+    .string()
+    .url()
+    .refine((value) => /^https?:\/\//.test(value)),
+  clientID: z.string().min(1),
+  clientSecretRef: Secret.Name,
+  allowedEmailDomains: z.array(z.string().trim().min(1)).default([]),
+  defaultRole: Auth.Role.default("contributor"),
+  autoProvision: z.boolean().default(false),
+})
 
 describe("Settings contracts", () => {
   test("fills behavior defaults including registry and egress", () => {
@@ -83,5 +101,41 @@ describe("Settings contracts", () => {
     })
     expect(Api.routes.settings).not.toHaveProperty("egress")
     expect(Api.routes.settings).not.toHaveProperty("updateEgress")
+  })
+})
+
+describe("SSO provider settings", () => {
+  const base = { id: "acme", name: "Acme", clientID: "client-1", clientSecretRef: "OIDC_CLIENT_SECRET" }
+  const issuer = "https://id.example.test"
+
+  test("a stored provider without a type is generic OIDC", () => {
+    expect(Settings.SsoProvider.parse({ ...base, issuer, defaultRole: "admin" })).toMatchObject({
+      type: "oidc",
+      issuer,
+      defaultRole: "admin",
+    })
+    expect(Settings.SsoProvider.safeParse(base).success).toBe(false)
+  })
+
+  test("social providers have a fixed issuer and never create admins", () => {
+    for (const type of ["google", "github"] as const) {
+      const fixed = Settings.SSO_ISSUERS[type]
+      expect(Settings.SsoProvider.parse({ ...base, type }).issuer).toBe(fixed)
+      expect(Settings.SsoProvider.parse({ ...base, type, issuer: fixed }).issuer).toBe(fixed)
+      expect(Settings.SsoProvider.safeParse({ ...base, type, issuer }).success).toBe(false)
+      expect(Settings.SsoProvider.safeParse({ ...base, type, defaultRole: "admin" }).success).toBe(false)
+    }
+  })
+
+  test("stored records of every type still parse under the previous schema", () => {
+    for (const input of [
+      { ...base, issuer },
+      { ...base, type: "google" },
+      { ...base, type: "github" },
+    ]) {
+      const stored = JSON.parse(JSON.stringify(Settings.SsoProvider.parse(input)))
+      expect(PreviousSsoProvider.safeParse(stored).success).toBe(true)
+      expect(Settings.SsoProvider.parse(stored)).toEqual(stored)
+    }
   })
 })

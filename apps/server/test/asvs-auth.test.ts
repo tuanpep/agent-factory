@@ -339,8 +339,10 @@ test("public recovery, MFA and SSO routes fail closed and cannot link or overwri
   const sessionsBefore = await ctx.identity.listSessionsForUser(existing.id)
   const bogusCallback = await fetch(`${ctx.url}/api/auth/sso/callback?state=unknown&code=attacker`, {
     headers: { cookie: "xone_sso=attacker" },
+    redirect: "manual",
   })
-  expect(bogusCallback.status).toBe(401)
+  expect(bogusCallback.status).toBe(302)
+  expect(bogusCallback.headers.get("location")).toBe("/login?ssoError=expired")
   expect(bogusCallback.headers.get("set-cookie") ?? "").not.toContain("xone_session=")
   expect(await ctx.identity.listSessionsForUser(existing.id)).toEqual(sessionsBefore)
 

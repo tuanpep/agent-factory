@@ -292,6 +292,19 @@ function passkeyValues(account: Account) {
   return account.passkeys && account.passkeys.length > 0 ? JSON.stringify(account.passkeys) : null
 }
 
+async function insertAccount(sql: SQL, account: Account) {
+  const mfa = mfaValues(account)
+  const passkeys = passkeyValues(account)
+  await sql`INSERT INTO account
+    (id, email, name, role, password_hash, disabled, service, created_at, updated_at,
+      mfa_secret, mfa_pending_secret, mfa_recovery_codes, mfa_last_used_step, passkeys, region)
+    VALUES (${account.id}, ${account.email}, ${account.name}, ${account.role}, ${account.passwordHash},
+      ${account.disabled}, ${account.service === true}, ${account.createdAt}::timestamptz,
+      ${account.updatedAt}::timestamptz,
+      ${mfa.secret}, ${mfa.pending}, ${mfa.recovery}::text::jsonb, ${mfa.lastStep},
+      ${passkeys}::text::jsonb, ${account.region ?? null})`
+}
+
 function readSession(row: SessionRow): Session {
   return normalizeSession({
     tokenHash: row.token_hash,
@@ -348,16 +361,7 @@ export function connect(sql: SQL): Store {
       return rows[0] ? readAccount(rows[0]) : undefined
     },
     async createUser(account) {
-      const mfa = mfaValues(account)
-      const passkeys = passkeyValues(account)
-      await sql`INSERT INTO account
-        (id, email, name, role, password_hash, disabled, service, created_at, updated_at,
-          mfa_secret, mfa_pending_secret, mfa_recovery_codes, mfa_last_used_step, passkeys, region)
-        VALUES (${account.id}, ${account.email}, ${account.name}, ${account.role}, ${account.passwordHash},
-          ${account.disabled}, ${account.service === true}, ${account.createdAt}::timestamptz,
-          ${account.updatedAt}::timestamptz,
-          ${mfa.secret}, ${mfa.pending}, ${mfa.recovery}::text::jsonb, ${mfa.lastStep},
-          ${passkeys}::text::jsonb, ${account.region ?? null})`
+      await insertAccount(sql, account)
     },
     async updateUser(account) {
       const mfa = mfaValues(account)
@@ -509,6 +513,13 @@ export function connect(sql: SQL): Store {
     async createIdentity(identity) {
       await sql`INSERT INTO auth_identity (provider, subject, user_id)
         VALUES (${identity.provider}, ${identity.subject}, ${identity.userID})`
+    },
+    async createUserWithIdentity(account, identity) {
+      await Database.transaction(sql, async (tx) => {
+        await insertAccount(tx, account)
+        await tx`INSERT INTO auth_identity (provider, subject, user_id)
+          VALUES (${identity.provider}, ${identity.subject}, ${account.id})`
+      })
     },
     async deleteIdentity(provider, subject, userID) {
       const rows: unknown[] = await sql`DELETE FROM auth_identity

@@ -30,6 +30,7 @@ describe("validateSsoSettings", () => {
         {
           id: "acme",
           name: "Acme",
+          type: "oidc",
           issuer: "https://id.example.test",
           clientID: "client-1",
           clientSecretRef: "OIDC_CLIENT_SECRET",
@@ -47,6 +48,13 @@ describe("validateSsoSettings", () => {
   it("omits blank secret values so an existing secret is kept", () => {
     const parsed = validateSsoSettings([base]);
     expect("secrets" in parsed && parsed.secrets).toEqual([]);
+  });
+
+  it("keeps a social provider's type through an edit", () => {
+    const parsed = validateSsoSettings([
+      { ...base, type: "google", issuer: "https://accounts.google.com" },
+    ]);
+    expect(parsed).toMatchObject({ providers: [{ type: "google" }] });
   });
 
   it("reports field issues and duplicate provider ids", () => {
@@ -68,6 +76,7 @@ describe("validateSsoSettings", () => {
     const draft = draftOf({
       id: "acme",
       name: "Acme",
+      type: "oidc",
       issuer: "https://id.example.test",
       clientID: "client-1",
       clientSecretRef: "OIDC_CLIENT_SECRET",
