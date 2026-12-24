@@ -1896,7 +1896,7 @@
       "sections": {
         "instructions": "Chỉ dẫn",
         "io": "Đầu vào và đầu ra",
-        "setup": "Thiết lập",
+        "setup": "Cấu hình",
         "cases": "Ca kiểm thử đã lưu",
         "comparison": "So sánh bản phát hành",
         "memories": "Ghi nhớ đã lưu",
