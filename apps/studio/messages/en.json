@@ -1992,14 +1992,20 @@
         "reloadConfirm": "Reload"
       },
       "meta": {
-        "publishedVersion": "v{version}",
-        "published": "Published",
         "unpublished": "Unpublished",
-        "noReview": "No review",
-        "enabled": "Enabled",
-        "disabled": "Disabled",
-        "matches": "Matches published",
-        "different": "Differs from published"
+        "disabled": "Disabled"
+      },
+      "status": {
+        "new": "Not saved yet",
+        "unpublished": "Nothing is published yet",
+        "matches": "v{version} is published and the draft matches it",
+        "different": "v{version} is published and the draft has changes",
+        "pending": "waiting for an admin to review",
+        "rejected": "the last review was rejected",
+        "needsApproval": "publishing needs an admin's approval",
+        "ownerOnly": "only its owner can publish it or submit it for review",
+        "adminOnly": "only an admin can publish it",
+        "disabled": "turned off"
       }
     },
     "tabs": {
@@ -2009,9 +2015,10 @@
       "operations": "Operations",
       "test": "Tests",
       "versions": "Versions & review",
-      "changes": "Changes",
+      "changes": "Change requests",
       "settings": "Settings",
-      "auth": "Auth schemes"
+      "auth": "Auth schemes",
+      "agents": "Agents"
     },
     "general": {
       "title": "General",
@@ -2121,7 +2128,13 @@
     "actions": {
       "saveDraft": "Save draft",
       "validate": "Validate",
-      "delete": "Delete"
+      "delete": "Delete",
+      "review": "Review request",
+      "publish": "Review and publish",
+      "submit": "Submit for review",
+      "export": "Export",
+      "exportVersion": "Export v{version}",
+      "exportUnpublished": "Nothing is published yet."
     },
     "delete": {
       "title": "Delete toolbox",
@@ -2447,7 +2460,7 @@
       },
       "rollback": {
         "title": "Roll back to v{version}?",
-        "note": "Rollback publishes a new version from v{target}. Existing agents and runs keep their pinned versions until the agent is updated.",
+        "note": "Rollback publishes v{target} again as a new patch version. Existing agents and runs keep their pinned versions until the agent is updated.",
         "impactTitle": "Rollback impact",
         "currentPublished": "Pinned to the current published v{version} (keeps running it)",
         "alreadyTarget": "Already on v{version}",
@@ -2591,7 +2604,6 @@
     "changes": {
       "title": "Changes",
       "description": "Open change requests proposed against published versions.",
-      "saveFirst": "Save the toolbox first. Change requests appear after the first publish.",
       "listTitle": "Change requests",
       "caption": "Toolbox change requests",
       "open": "Open change request",
@@ -2698,7 +2710,6 @@
     },
     "settings": {
       "title": "Settings",
-      "saveFirst": "Save the toolbox first. Maintainers and visibility appear after the first save.",
       "readOnlyTitle": "Read-only",
       "readOnly": "Only the toolbox maintainers or an admin can change these settings.",
       "maintainers": "Maintainers",
@@ -2758,6 +2769,18 @@
       "scopes": "Scopes",
       "scopesHint": "The complete requested scope list; no dynamic scopes.",
       "scopesPlaceholder": "orders.read"
+    },
+    "agents": {
+      "title": "Agents using this toolbox",
+      "description": "The published version each agent resolves to now.",
+      "columns": {
+        "agent": "Agent",
+        "version": "Version",
+        "tools": "Tools"
+      },
+      "allTools": "All tools",
+      "empty": "No agents use this toolbox yet.",
+      "unpublished": "Agents can use this toolbox once it is published."
     }
   },
   "Catalog": {
