@@ -31,22 +31,49 @@ export type LinkedIdentity = {
   subject: string;
 };
 
+export type ConnectableProvider = { id: string; name: string };
+
+/** How connecting a provider ended, as the site read it from the address it returned to. */
+export type LinkResult =
+  | { linked: true }
+  | {
+      linked: false;
+      error:
+        | "cancelled"
+        | "expired"
+        | "refused"
+        | "link_required"
+        | "already_linked"
+        | "unavailable"
+        | "failed";
+    };
+
 /** Callbacks the site supplies so this shared panel never calls the API itself. */
 export type AccountSettingsSource = {
   load: () => Promise<LinkedIdentity[]>;
   unlink: (provider: string, subject: string) => Promise<void>;
+  providers: () => Promise<ConnectableProvider[]>;
+  /** Leaves the page for the provider's sign-in. */
+  connect: (provider: string) => Promise<void>;
 };
 
 const identityKey = (identity: LinkedIdentity) =>
   `${identity.provider}\u0000${identity.subject}`;
 
-function AccountSection({ account }: { account: AccountSettingsSource }) {
+function AccountSection({
+  account,
+  result,
+}: {
+  account: AccountSettingsSource;
+  result?: LinkResult;
+}) {
   const t = useTranslations("PersonalSettings.account");
   const [identities, setIdentities] = useState<LinkedIdentity[]>();
+  const [providers, setProviders] = useState<ConnectableProvider[]>([]);
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState<string>();
   const [attempt, setAttempt] = useState(0);
-  const { load, unlink } = account;
+  const { load, unlink, connect, providers: listProviders } = account;
 
   useEffect(() => {
     let live = true;
@@ -63,6 +90,37 @@ function AccountSection({ account }: { account: AccountSettingsSource }) {
       live = false;
     };
   }, [load, attempt]);
+
+  useEffect(() => {
+    let live = true;
+    // Without the list there is nothing to connect; the linked methods above still work.
+    listProviders().then(
+      (list) => {
+        if (live) setProviders(list);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [listProviders, attempt]);
+
+  /** Changing sign-in methods needs a recent sign-in, which an account without a password gets by signing in again. */
+  const actionError = (cause: unknown) =>
+    (cause as { status?: number } | undefined)?.status === 401
+      ? t("reauth")
+      : cause instanceof Error
+        ? cause.message
+        : String(cause);
+
+  function connectOne(provider: ConnectableProvider) {
+    setPending(provider.id);
+    setError(undefined);
+    connect(provider.id).catch((cause: unknown) => {
+      setError(actionError(cause));
+      setPending(undefined);
+    });
+  }
 
   function retry() {
     setError(undefined);
@@ -82,7 +140,7 @@ function AccountSection({ account }: { account: AccountSettingsSource }) {
         setPending(undefined);
       },
       (cause: unknown) => {
-        setError(cause instanceof Error ? cause.message : String(cause));
+        setError(actionError(cause));
         setPending(undefined);
       },
     );
@@ -95,8 +153,25 @@ function AccountSection({ account }: { account: AccountSettingsSource }) {
       </Center>
     );
 
+  const unconnected = identities
+    ? providers.filter(
+        (provider) =>
+          !identities.some((identity) => identity.provider === provider.id),
+      )
+    : [];
+
   return (
     <Stack gap="sm">
+      {result?.linked && (
+        <Alert color="green" role="status">
+          {t("linked")}
+        </Alert>
+      )}
+      {result && !result.linked && (
+        <Alert color="red" role="alert">
+          {t(`errors.${result.error}`)}
+        </Alert>
+      )}
       {error && (
         <Alert color="red" role="alert">
           <Stack gap="xs">
@@ -127,6 +202,21 @@ function AccountSection({ account }: { account: AccountSettingsSource }) {
           </Button>
         </Group>
       ))}
+      {unconnected.map((provider) => (
+        <Group key={provider.id} justify="space-between" gap="md">
+          <Text size="sm">{provider.name}</Text>
+          <Button
+            variant="default"
+            size="xs"
+            loading={pending === provider.id}
+            disabled={pending !== undefined}
+            aria-label={t("connectLabel", { name: provider.name })}
+            onClick={() => connectOne(provider)}
+          >
+            {t("connect")}
+          </Button>
+        </Group>
+      ))}
     </Stack>
   );
 }
@@ -153,8 +243,11 @@ function SettingRow({
 /** The settings dialog body: sections as header tabs, one shown at a time. */
 export function SettingsPanel({
   account,
+  linkResult,
 }: {
   account?: AccountSettingsSource;
+  /** Set on return from connecting a provider: opens on Account and says how it went. */
+  linkResult?: LinkResult;
 } = {}) {
   const t = useTranslations("PersonalSettings");
   const tApp = useTranslations("App");
@@ -163,7 +256,10 @@ export function SettingsPanel({
   const language = useSetLocale();
 
   return (
-    <Tabs defaultValue="general" mih={384}>
+    <Tabs
+      defaultValue={account && linkResult ? "account" : "general"}
+      mih={384}
+    >
       <Tabs.List aria-label={t("title")}>
         <Tabs.Tab
           value="general"
@@ -233,7 +329,7 @@ export function SettingsPanel({
         <Tabs.Panel value="account" miw={0} pt="md">
           <Title order={3}>{t("account.title")}</Title>
           <Stack mt="sm">
-            <AccountSection account={account} />
+            <AccountSection account={account} result={linkResult} />
           </Stack>
         </Tabs.Panel>
       )}

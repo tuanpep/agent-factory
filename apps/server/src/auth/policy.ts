@@ -36,6 +36,7 @@ export const MATRIX: Record<string, Policy> = {
   "auth.ssoStart": "public",
   "auth.ssoCallback": "public",
   "auth.identities": "authenticated",
+  "auth.linkIdentityStart": "recent",
   "auth.unlinkIdentity": "recent",
   "auth.forgotPassword": "public",
   "auth.acceptInvite": "public",

@@ -19,9 +19,10 @@
         "cancelled": "Bạn đã hủy đăng nhập.",
         "expired": "Lượt đăng nhập đã hết hạn. Hãy thử lại.",
         "refused": "Tài khoản này không được phép đăng nhập. Hãy liên hệ quản trị viên.",
-        "link_required": "Đã có tài khoản dùng email này. Hãy đăng nhập bằng cách khác.",
+        "link_required": "Đã có tài khoản dùng email này. Hãy đăng nhập bằng cách khác, rồi liên kết nhà cung cấp này trong phần cài đặt.",
         "unavailable": "Phương thức đăng nhập này hiện không dùng được.",
-        "failed": "Không thể hoàn tất đăng nhập. Hãy thử lại."
+        "failed": "Không thể hoàn tất đăng nhập. Hãy thử lại.",
+        "already_linked": "Đăng nhập đó đã được liên kết với một tài khoản khác."
       }
     },
     "mfa": {

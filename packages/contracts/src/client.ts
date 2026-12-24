@@ -150,6 +150,11 @@ export function create(options: Options = {}) {
       ssoStart: async (input: z.input<typeof Api.routes.auth.ssoStart.body>) =>
         read(await send(Api.routes.auth.ssoStart, { body: input }), Api.routes.auth.ssoStart.response),
       identities: async () => read(await send(Api.routes.auth.identities), Api.routes.auth.identities.response),
+      linkIdentityStart: async (input: z.input<typeof Api.routes.auth.linkIdentityStart.body>) =>
+        read(
+          await send(Api.routes.auth.linkIdentityStart, { body: input }),
+          Api.routes.auth.linkIdentityStart.response,
+        ),
       unlinkIdentity: async (provider: string, subject: string) =>
         void (await send(Api.routes.auth.unlinkIdentity, { body: { provider, subject } })),
       forgotPassword: async (input: z.input<typeof Api.routes.auth.forgotPassword.body>) =>

@@ -23,7 +23,7 @@ import type { Settings } from "@xone/contracts/settings"
 import { Session } from "../src/auth/session"
 import { Server } from "../src/server"
 import { Totp } from "../src/auth/totp"
-import { ADMIN, adminSession, cookieJar, seedUser, userSession } from "./lib/client"
+import { ADMIN, adminSession, cookieJar, seedUser, tokenFor, userSession } from "./lib/client"
 import { startIdp, type Idp, type IdpClaims } from "./lib/oidc-idp"
 import { createAuthenticator } from "./lib/webauthn-authenticator"
 
@@ -38,12 +38,15 @@ const CLIENT_SECRET = "client-secret-value-123"
 
 type ProviderOverrides = Partial<Settings.SsoProvider>
 
-async function setup(options: { secret?: string | null } = {}) {
+async function setup(
+  options: { secret?: string | null; wrap?: (store: IdentityStore.Store) => IdentityStore.Store } = {},
+) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-sso-server-"))
   const config = await Config.load({ directory })
   const files = FileStore.memory()
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
-  const identity = IdentityStore.memory()
+  const memory = IdentityStore.memory()
+  const identity = options.wrap?.(memory) ?? memory
   const secretStore = SecretStore.memory()
   const audit = AuditStore.memory()
   const application = await Server.compose(config, {
@@ -99,7 +102,7 @@ async function setup(options: { secret?: string | null } = {}) {
     configure({ type: "google", issuer: undefined, allowedEmailDomains: ["gmail.com", "example.test"], ...overrides })
   const auditRecords = async () =>
     (await audit.list()).filter((record) => ["auth.signed_in", "auth.sign_in_failed"].includes(record.type))
-  return { app, config, identity, admin, url, idp, configure, google, auditRecords }
+  return { app, config, identity, audit, admin, url, idp, configure, google, auditRecords }
 }
 
 function startSso(ctx: { url: string }, provider = "acme", origin: string | null = ctx.url, next?: string) {
@@ -791,4 +794,224 @@ test("sso audit: a passkey second factor records the SSO success", async () => {
   })
   expect(verified.status).toBe(200)
   expect((await signedIn()).map((record) => record.reason)).toEqual(["sso:acme", "sso:acme"])
+})
+
+/** A password account signed in with a browser cookie, as the settings dialog would be. */
+async function browser(ctx: { url: string; identity: IdentityStore.Store }, email: string) {
+  const seeded = await seedUser(ctx.identity, { email })
+  const jar = cookieJar(ctx.url)
+  const response = await jar.request("/api/auth/login", {
+    body: { email: seeded.account.email, password: seeded.password },
+    origin: ctx.url,
+  })
+  expect(response.status).toBe(200)
+  return { ...seeded, jar, cookie: jar.header() }
+}
+
+function startLink(
+  ctx: { url: string },
+  headers: Record<string, string>,
+  next?: string,
+  origin: string | null = ctx.url,
+) {
+  return fetch(`${ctx.url}/api/auth/identities/start`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(origin === null ? {} : { origin }), ...headers },
+    body: JSON.stringify({ provider: "acme", next }),
+  })
+}
+
+/** Starts a connect from one browser session and authorizes it at the provider. */
+async function beginLink(ctx: { url: string; idp: Idp }, session: string, claims: IdpClaims, next?: string) {
+  const response = await startLink(ctx, { cookie: session }, next)
+  expect(response.status).toBe(200)
+  const correlation = response.headers.getSetCookie().find((value) => value.startsWith("xone_sso="))!
+  const body = (await response.json()) as Auth.SsoStartResult
+  return {
+    ...ctx.idp.authorize(body.authorizationUrl, claims),
+    correlation: correlation.split(";")[0]!,
+    setCookie: correlation,
+  }
+}
+
+const linkRecords = async (ctx: Awaited<ReturnType<typeof setup>>) =>
+  (await ctx.audit.list()).filter((record) => record.type.startsWith("auth.identity_"))
+
+test("sso link: connects whatever the email says, without a session, account or challenge", async () => {
+  const ctx = await setup()
+  await ctx.configure({ autoProvision: false })
+  const alice = await browser(ctx, "alice@example.test")
+  // A second factor is not asked for again: the session that started the connect already passed it.
+  await ctx.identity.updateUser({ ...(await ctx.identity.user(alice.account.id))!, mfa: { secret: "sealed" } })
+  const claims = { subject: "sub-link", email: "someone@elsewhere.test", emailVerified: false }
+  const users = (await ctx.identity.listUsers()).length
+  const sessions = await ctx.identity.listSessionsForUser(alice.account.id)
+
+  const link = await beginLink(ctx, alice.cookie, claims, "/agents?tab=runs#top")
+  expect(link.setCookie).toContain("Path=/api/auth/sso")
+  expect(link.setCookie).toContain("HttpOnly")
+  const done = await callback(ctx, link.callbackUrl, `${alice.cookie}; ${link.correlation}`)
+  expect(done.location).toBe(`${ctx.url}/agents?tab=runs&ssoLinked=1#top`)
+  expect(done.cookie).toBeUndefined()
+  expect(done.cleared).toBe(true)
+  expect((await ctx.identity.identity("acme", "sub-link"))?.userID).toBe(alice.account.id)
+  expect(await ctx.identity.listUsers()).toHaveLength(users)
+  expect(await ctx.identity.listSessionsForUser(alice.account.id)).toHaveLength(sessions.length)
+
+  // Replay is refused, and connecting the same identity again succeeds without a second one.
+  const replay = await callback(ctx, link.callbackUrl, `${alice.cookie}; ${link.correlation}`)
+  expect(replay.location).toBe("/login?ssoError=expired")
+  const again = await beginLink(ctx, alice.cookie, claims)
+  const repeated = await callback(ctx, again.callbackUrl, `${alice.cookie}; ${again.correlation}`)
+  expect(repeated.location).toBe(`${ctx.url}/?ssoLinked=1`)
+  expect(await ctx.identity.identitiesForUser(alice.account.id)).toHaveLength(1)
+
+  expect(
+    (
+      await alice.jar.request("/api/auth/identities", {
+        method: "DELETE",
+        origin: ctx.url,
+        body: { provider: "acme", subject: "sub-link" },
+      })
+    ).status,
+  ).toBe(204)
+  const records = await linkRecords(ctx)
+  expect(
+    records.map(({ type, actor, subject, outcome, reason }) => ({ type, actor, subject, outcome, reason })),
+  ).toEqual(
+    (["auth.identity_linked", "auth.identity_unlinked"] as const).map((type) => ({
+      type,
+      actor: alice.account.id,
+      subject: alice.account.id,
+      outcome: "ok",
+      reason: "sso:acme",
+    })),
+  )
+  expect(JSON.stringify(records)).not.toMatch(/sub-link|elsewhere|example\.test/)
+})
+
+test("sso link: start needs a recently authenticated browser session and an allowed Origin", async () => {
+  const ctx = await setup()
+  await ctx.configure()
+  const alice = await browser(ctx, "alice@example.test")
+  expect((await startLink(ctx, {})).status).toBe(401)
+  expect((await startLink(ctx, { cookie: alice.cookie }, undefined, null)).status).toBe(403)
+  expect((await startLink(ctx, { cookie: alice.cookie }, undefined, "http://evil.test")).status).toBe(403)
+
+  const token = await tokenFor(ctx.url, alice.account.email, alice.password)
+  expect((await startLink(ctx, { authorization: `Bearer ${token}` })).status).toBe(403)
+  const bearer = await Session.create(ctx.identity, alice.account.id)
+  expect((await startLink(ctx, { authorization: `Bearer ${bearer.token}` })).status).toBe(403)
+
+  const old = await Session.create(ctx.identity, alice.account.id, new Date(Date.now() - 11 * 60_000))
+  const stale = await startLink(ctx, { cookie: `xone_session=${old.token}` })
+  expect(stale.status).toBe(401)
+  expect(await stale.json()).toMatchObject({ error: { code: "reauth_required" } })
+
+  for (const [email, patch] of [
+    ["off@example.test", { disabled: true }],
+    ["robot@example.test", { service: true }],
+  ] as const) {
+    const { account } = await seedUser(ctx.identity, { email })
+    await ctx.identity.updateUser({ ...account, ...patch })
+    const session = await Session.create(ctx.identity, account.id)
+    expect((await startLink(ctx, { cookie: `xone_session=${session.token}` })).status).toBe(401)
+  }
+})
+
+test("sso link: only the account that started can finish, and only while signed in", async () => {
+  const ctx = await setup()
+  await ctx.configure()
+  const alice = await browser(ctx, "alice@example.test")
+  const bob = await browser(ctx, "bob@example.test")
+  const claims = { subject: "sub-held", email: "held@example.test", emailVerified: true }
+  const attempt = async (session: (correlation: string) => string, before?: () => Promise<unknown>) => {
+    const link = await beginLink(ctx, alice.cookie, claims, "/agents")
+    await before?.()
+    const result = await callback(ctx, link.callbackUrl, session(link.correlation))
+    expect(result.cookie).toBeUndefined()
+    expect(result.cleared).toBe(true)
+    return result.location
+  }
+
+  expect(await attempt((correlation) => `${bob.cookie}; ${correlation}`)).toBe(`${ctx.url}/agents?ssoError=expired`)
+  expect(await attempt((correlation) => correlation)).toBe(`${ctx.url}/login?ssoError=expired`)
+  expect(
+    await attempt(
+      (correlation) => `${alice.cookie}; ${correlation}`,
+      async () => ctx.identity.updateUser({ ...(await ctx.identity.user(alice.account.id))!, disabled: true }),
+    ),
+  ).toBe(`${ctx.url}/login?ssoError=expired`)
+  await ctx.identity.updateUser({ ...(await ctx.identity.user(alice.account.id))!, disabled: false })
+  const back = await browser(ctx, "carol@example.test")
+  const link = await beginLink(ctx, back.cookie, claims)
+  expect((await back.jar.request("/api/auth/logout", { method: "POST", origin: ctx.url })).status).toBe(204)
+  const signedOut = await callback(ctx, link.callbackUrl, `${back.cookie}; ${link.correlation}`)
+  expect(signedOut.location).toBe(`${ctx.url}/login?ssoError=expired`)
+
+  expect(ctx.idp.tokenRequests()).toHaveLength(0)
+  expect(await ctx.identity.identity("acme", "sub-held")).toBeUndefined()
+  expect(await ctx.identity.userByEmail("held@example.test")).toBeUndefined()
+  expect((await linkRecords(ctx)).map((record) => record.reason)).toEqual(Array(4).fill("sso:acme:expired"))
+  expect((await ctx.auditRecords()).filter((record) => record.type === "auth.sign_in_failed")).toEqual([])
+})
+
+test("sso link: never moves an identity, and reports a cancelled consent", async () => {
+  const ctx = await setup()
+  await ctx.configure()
+  const alice = await browser(ctx, "alice@example.test")
+  const bob = await browser(ctx, "bob@example.test")
+  await ctx.identity.createIdentity({ provider: "acme", subject: "sub-bob", userID: bob.account.id })
+  const link = await beginLink(ctx, alice.cookie, { subject: "sub-bob" })
+  const taken = await callback(ctx, link.callbackUrl, `${alice.cookie}; ${link.correlation}`)
+  expect(taken.location).toBe(`${ctx.url}/?ssoError=already_linked`)
+  expect(taken.cookie).toBeUndefined()
+  expect((await ctx.identity.identity("acme", "sub-bob"))?.userID).toBe(bob.account.id)
+
+  const denied = await beginLink(ctx, alice.cookie, { subject: "sub-none" }, "/agents")
+  const state = new URL(denied.callbackUrl).searchParams.get("state")
+  const cancelled = await callback(
+    ctx,
+    `${ctx.url}/api/auth/sso/callback?error=access_denied&state=${state}`,
+    `${alice.cookie}; ${denied.correlation}`,
+  )
+  expect(cancelled.location).toBe(`${ctx.url}/agents?ssoError=cancelled`)
+  expect((await linkRecords(ctx)).map(({ outcome, reason }) => ({ outcome, reason }))).toEqual([
+    { outcome: "error", reason: "sso:acme:already_linked" },
+    { outcome: "error", reason: "sso:acme:cancelled" },
+  ])
+})
+
+test("sso link: losing the race for an identity is answered like finding it taken", async () => {
+  let rival = ""
+  // The rival takes the identity between the lookup and the insert, so the real store refuses the second insert.
+  const ctx = await setup({
+    wrap: (store) => ({
+      ...store,
+      createIdentity: async (link) => {
+        if (rival) await store.createIdentity({ ...link, userID: rival })
+        await store.createIdentity(link)
+      },
+    }),
+  })
+  await ctx.configure()
+  const alice = await browser(ctx, "alice@example.test")
+  rival = (await seedUser(ctx.identity, { email: "rival@example.test" })).account.id
+  const link = await beginLink(ctx, alice.cookie, { subject: "sub-race" })
+  const lost = await callback(ctx, link.callbackUrl, `${alice.cookie}; ${link.correlation}`)
+  expect(lost.location).toBe(`${ctx.url}/?ssoError=already_linked`)
+  expect((await ctx.identity.identity("acme", "sub-race"))?.userID).toBe(rival)
+})
+
+test("sso: a sign-in transaction never connects to the session that is already there", async () => {
+  const ctx = await setup()
+  await ctx.configure({ autoProvision: false })
+  const alice = await browser(ctx, "alice@example.test")
+  const claims = { subject: "sub-other", email: "other@example.test", emailVerified: true }
+  const started = await begin(ctx)
+  const authorized = ctx.idp.authorize(started.authorizationUrl, claims)
+  const result = await callback(ctx, authorized.callbackUrl, `${alice.cookie}; ${started.cookie}`)
+  expect(result.location).toBe(failedAt(ctx, "refused"))
+  expect(await ctx.identity.identitiesForUser(alice.account.id)).toEqual([])
+  expect(await linkRecords(ctx)).toEqual([])
 })

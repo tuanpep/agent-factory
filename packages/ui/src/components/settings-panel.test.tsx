@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import en from "../messages/en.json";
 import { render } from "../testing/render";
 
-import { SettingsPanel } from "./settings-panel";
+import { SettingsPanel, type AccountSettingsSource } from "./settings-panel";
 
 const setLocale = vi.fn();
 
@@ -76,19 +76,87 @@ it("reports when the language could not be saved", async () => {
   );
 });
 
-it("lists linked identities in Account and unlinks one", async () => {
-  const load = vi
-    .fn()
-    .mockResolvedValue([{ provider: "acme", name: "Acme", subject: "sub-1" }]);
-  const unlink = vi.fn().mockResolvedValue(undefined);
-  render(<SettingsPanel account={{ load, unlink }} />);
+const account = en.PersonalSettings.account;
 
-  fireEvent.click(
-    screen.getByRole("tab", { name: en.PersonalSettings.account.title }),
-  );
+function source(overrides: Partial<AccountSettingsSource> = {}) {
+  return {
+    load: vi
+      .fn()
+      .mockResolvedValue([
+        { provider: "acme", name: "Acme", subject: "sub-1" },
+      ]),
+    unlink: vi.fn().mockResolvedValue(undefined),
+    providers: vi.fn().mockResolvedValue([
+      { id: "acme", name: "Acme" },
+      { id: "google", name: "Google" },
+    ]),
+    connect: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
+  };
+}
+
+const openAccount = () =>
+  fireEvent.click(screen.getByRole("tab", { name: account.title }));
+
+it("lists linked identities in Account and unlinks one", async () => {
+  const value = source();
+  render(<SettingsPanel account={value} />);
+
+  openAccount();
   expect(await screen.findByText("Acme")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Unlink Acme" }));
 
-  await waitFor(() => expect(unlink).toHaveBeenCalledWith("acme", "sub-1"));
-  await waitFor(() => expect(screen.queryByText("Acme")).toBeNull());
+  await waitFor(() =>
+    expect(value.unlink).toHaveBeenCalledWith("acme", "sub-1"),
+  );
+  // Once unlinked, the provider is offered again.
+  expect(
+    await screen.findByRole("button", { name: "Connect Acme" }),
+  ).toBeInTheDocument();
+});
+
+it("offers to connect only providers that are not linked", async () => {
+  const value = source();
+  render(<SettingsPanel account={value} />);
+
+  openAccount();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect Google" }),
+  );
+  expect(screen.queryByRole("button", { name: "Connect Acme" })).toBeNull();
+  await waitFor(() => expect(value.connect).toHaveBeenCalledWith("google"));
+});
+
+it("explains how to confirm identity when a change needs a recent sign-in", async () => {
+  const refused = () =>
+    Promise.reject(Object.assign(new Error("Confirm"), { status: 401 }));
+  render(
+    <SettingsPanel
+      account={source({ connect: vi.fn(refused), unlink: vi.fn(refused) })}
+    />,
+  );
+
+  openAccount();
+  for (const name of ["Connect Google", "Unlink Acme"]) {
+    fireEvent.click(await screen.findByRole("button", { name }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(account.reauth);
+  }
+});
+
+it("opens on Account and says how connecting went", async () => {
+  const { unmount } = render(
+    <SettingsPanel account={source()} linkResult={{ linked: true }} />,
+  );
+  expect(await screen.findByRole("status")).toHaveTextContent(account.linked);
+  unmount();
+
+  render(
+    <SettingsPanel
+      account={source()}
+      linkResult={{ linked: false, error: "already_linked" }}
+    />,
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    account.errors.already_linked,
+  );
 });

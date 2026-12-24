@@ -42,6 +42,7 @@ const allowed = [
   auth.ssoStart,
   auth.ssoCallback,
   auth.identities,
+  auth.linkIdentityStart,
   auth.unlinkIdentity,
   auth.forgotPassword,
   auth.acceptInvite,

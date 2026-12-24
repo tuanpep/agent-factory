@@ -43,6 +43,9 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
   that decides linking by email: verified, allowed domain, and authoritative for the address (Google: `@gmail.com` or
   `hd`). Every SSO callback failure redirects to `/login?ssoError=<code>`; `ssoIssuers` is a test-only option. A callback
   with no matching transaction writes no audit record: it is unauthenticated and unthrottled.
+- A pending SSO transaction is `signin` or `link`. `POST /api/auth/identities/start` accepts only a `recent` cookie
+  session; the public callback re-checks that session with `Middleware.browserActor` and must find the same user before
+  any secret lookup or token exchange. A link never creates a session or account and never moves an identity.
 - `main.ts` creates the first admin from `XONE_BOOTSTRAP_ADMIN_EMAIL`/`XONE_BOOTSTRAP_ADMIN_PASSWORD` (optional
   `XONE_BOOTSTRAP_ADMIN_NAME`) only when no accounts exist, failing startup when missing or invalid. Per-user secrets,
   Studio model provider API keys, TOTP secrets and SSO provider client secrets need `XONE_SECRET_KEYS`
@@ -84,7 +87,7 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 | `event-feed.ts`          | `EventFeed.response`: SSE response, heartbeat, disconnect signal.                                                                                                                                                                                                         |
 | `handlers/agent.ts`      | Agent create, read, update, delete and specs.                                                                                                                                                                                                                             |
 | `handlers/provider.ts`   | Model provider create, read, update and delete; API keys stay write-only.                                                                                                                                                                                                 |
-| `handlers/auth.ts`       | Login (cookie or MFA challenge), logout, me, password, reauth, session list/revoke, forgot-password, invite/reset accept, TOTP MFA enroll/confirm/disable/verify, passkey register/sign-in/MFA, SSO providers/start/callback and linked identities; throttling and audit. |
+| `handlers/auth.ts`       | Login (cookie or MFA challenge), logout, me, password, reauth, session list/revoke, forgot-password, invite/reset accept, TOTP MFA enroll/confirm/disable/verify, passkey register/sign-in/MFA, SSO providers/start/callback, connecting and unlinking identities; throttling and audit. |
 | `handlers/token.ts`      | Personal access tokens: metadata list, create (raw `xone_pat_…` returned once), revoke; scope and expiry rules, audit.                                                                                                                                                    |
 | `handlers/user.ts`       | Admin user list, invite and reset-link issuance, update/disable, self/last-admin protection, link mail and audit.                                                                                                                                                         |
 | `handlers/secret.ts`     | Per-user write-only secrets: metadata list, put, remove (values never returned or logged).                                                                                                                                                                                |

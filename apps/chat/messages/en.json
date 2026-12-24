@@ -19,9 +19,10 @@
         "cancelled": "Sign-in was cancelled.",
         "expired": "That sign-in attempt expired. Try again.",
         "refused": "Sign-in isn’t allowed for this account. Ask your workspace admin.",
-        "link_required": "An account with this email already exists. Sign in another way.",
+        "link_required": "An account with this email already exists. Sign in another way, then connect this provider in settings.",
         "unavailable": "That sign-in method isn’t available right now.",
-        "failed": "Couldn’t complete sign-in. Try again."
+        "failed": "Couldn’t complete sign-in. Try again.",
+        "already_linked": "That sign-in is already connected to another account."
       }
     },
     "mfa": {
