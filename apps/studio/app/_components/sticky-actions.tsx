@@ -15,8 +15,3 @@ export function StickyActionBar({ children }: { children: ReactNode }) {
     </Box>
   );
 }
-
-/** Compatibility alias for the earlier sticky footer name. */
-export function StickyActions({ children }: { children: ReactNode }) {
-  return <StickyActionBar>{children}</StickyActionBar>;
-}

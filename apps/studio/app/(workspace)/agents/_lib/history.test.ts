@@ -2,7 +2,6 @@ import { AgentSpec } from "@xone/contracts/agent-spec";
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
-  defaultVersionPair,
   diffValueText,
   fetchAgentDiff,
   fetchAgentDraft,
@@ -45,14 +44,6 @@ it("parses editor tabs and falls back for missing, unknown or new agents", () =>
   expect(parseAgentEditorTab("tests", false)).toBe("editor");
   expect(parseAgentEditorTab(null, true)).toBe("editor");
   expect(parseAgentEditorTab(undefined, true)).toBe("editor");
-});
-
-it("picks the latest two versions as the default comparison", () => {
-  expect(defaultVersionPair([])).toBeUndefined();
-  expect(defaultVersionPair([{ version: 1 }])).toEqual({ from: 1, to: 1 });
-  expect(
-    defaultVersionPair([{ version: 1 }, { version: 2 }, { version: 3 }]),
-  ).toEqual({ from: 2, to: 3 });
 });
 
 it("formats diff values and history dates", () => {

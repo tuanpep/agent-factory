@@ -1017,6 +1017,12 @@ it("shows semver with build, lifecycle badges and deprecate/yank actions", async
   );
 
   await choose(1, "Yank version 1");
+  // Removing cannot be undone, so nothing is sent until it is confirmed.
+  const confirm = await screen.findByRole("dialog");
+  expect(mocks.yank).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(confirm).getByRole("button", { name: "Yank version" }),
+  );
   await waitFor(() => expect(mocks.yank).toHaveBeenCalledWith(TOOLBOX_ID, 1));
 });
 

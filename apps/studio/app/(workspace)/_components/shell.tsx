@@ -194,7 +194,8 @@ function Account({
           ? undefined
           : `${t(`roles.${user.role}`)} · ${t("accountSettings")}`
       }
-      aria-label={t("accountMenu")}
+      // Expanded, the name is the visible text, so speech input can say what it sees.
+      aria-label={collapsed ? t("accountMenu") : undefined}
       aria-haspopup="dialog"
       aria-expanded={opened}
       title={collapsed ? t("accountMenu") : undefined}

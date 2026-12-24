@@ -133,16 +133,6 @@ export const replaceRefAt = <T extends AgentSpec.PartRef>(
   next: T,
 ): T[] => refs.map((ref, at) => (at === index ? next : ref));
 
-export const pinAllRefs = (
-  refs: readonly AgentSpec.PartRef[],
-  itemID: string,
-  version: number,
-  kind: PartKind,
-): AgentSpec.PartRef[] =>
-  refs.map((ref) =>
-    partID(ref) === itemID ? versionRef(kind, itemID, version) : ref,
-  );
-
 export function diffValueText(value: unknown): string {
   if (value === null) return "null";
   if (typeof value === "string") return value;

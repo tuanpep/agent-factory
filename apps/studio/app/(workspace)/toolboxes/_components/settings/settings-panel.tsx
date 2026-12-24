@@ -138,7 +138,7 @@ export function SettingsPanel({
             style={{ margin: 0, padding: 0, listStyle: "none" }}
           >
             {maintainers.map((id) => (
-              <Group key={id} gap="xs" wrap="wrap">
+              <Group key={id} component="li" gap="xs" wrap="wrap">
                 <Badge variant="light" radius="sm">
                   {names.get(id) ?? id}
                 </Badge>

@@ -46,6 +46,7 @@ export function StatusBadge({ kind, value }: StatusBadgeProps) {
       variant="light"
       color={color}
       size="sm"
+      miw="max-content"
       data-status-kind={kind}
       data-status-value={value}
       data-status-color={color}

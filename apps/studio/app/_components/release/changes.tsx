@@ -112,6 +112,7 @@ export function ChangeRequests<T extends ChangeView>({
   selectedID?: string;
   onSelect?: (id: string) => void;
 }) {
+  const tComponents = useTranslations("Components");
   const t = useTranslations("Release.changes");
   const locale = useLocale();
   const changes = useResource(adapter.cacheKey, adapter.list);
@@ -419,6 +420,7 @@ export function ChangeRequests<T extends ChangeView>({
       )}
 
       <Modal
+        closeButtonProps={{ "aria-label": tComponents("close") }}
         opened={opening}
         onClose={() => setOpening(false)}
         title={t("openForm.heading")}
@@ -438,6 +440,7 @@ export function ChangeRequests<T extends ChangeView>({
         )}
       </Modal>
       <Modal
+        closeButtonProps={{ "aria-label": tComponents("close") }}
         opened={editing !== undefined}
         onClose={() => setEditing(undefined)}
         title={t("edit.action")}

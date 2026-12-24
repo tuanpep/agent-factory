@@ -240,6 +240,7 @@ function SavedRelease(props: ToolboxReleaseProps & { detail: Toolbox.Detail }) {
   const [rollbackError, setRollbackError] = useState<string>();
   const [exportingVersion, setExportingVersion] = useState<number>();
   const [lifecycleError, setLifecycleError] = useState<string>();
+  const [yankTarget, setYankTarget] = useState<number>();
   const loadDiff = useCallback(
     (from: number, to: number) => loadToolboxDiff(id, from, to),
     [id],
@@ -418,7 +419,11 @@ function SavedRelease(props: ToolboxReleaseProps & { detail: Toolbox.Detail }) {
       label: t(`history.${action}Version`, { version }),
       color,
       disabled: blocked,
-      onClick: () => void handleLifecycle(version, action),
+      // Removing cannot be undone, so it asks first.
+      onClick: () =>
+        action === "yank"
+          ? setYankTarget(version)
+          : void handleLifecycle(version, action),
     });
     return [
       {
@@ -689,6 +694,16 @@ function SavedRelease(props: ToolboxReleaseProps & { detail: Toolbox.Detail }) {
           )}
         </Stack>
       </FormSection>
+
+      <ConfirmModal
+        opened={yankTarget !== undefined}
+        onClose={() => setYankTarget(undefined)}
+        onConfirm={() => handleLifecycle(yankTarget!, "yank")}
+        title={t("history.yankConfirm.title", { version: yankTarget ?? 0 })}
+        confirmLabel={t("history.yankConfirm.confirm")}
+      >
+        {t("history.yankConfirm.body")}
+      </ConfirmModal>
 
       <ConfirmModal
         opened={rollbackTarget !== undefined}

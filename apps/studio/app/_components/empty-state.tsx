@@ -32,7 +32,8 @@ export function EmptyState({
       align="center"
       ta="center"
     >
-      <Title order={2} size="h4">
+      {/* A missing or refused item is the whole page, so its words are the page heading. */}
+      <Title order={tone === "notFound" ? 1 : 2} size="h4">
         {title}
       </Title>
       {description && (

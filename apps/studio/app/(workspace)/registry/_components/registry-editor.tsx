@@ -596,6 +596,7 @@ export function RegistryEditor({
               content: (
                 <RegistryRelease
                   item={detail}
+                  admin={user.role === "admin"}
                   usage={usage}
                   readOnly={readOnly}
                   summary={status}
@@ -645,6 +646,7 @@ export function RegistryEditor({
               label: t("tabs.maintainers"),
               content: (
                 <MaintainersPanel
+                  type="item"
                   maintainers={detail.maintainers ?? []}
                   user={user}
                   onSave={async (maintainers) => {

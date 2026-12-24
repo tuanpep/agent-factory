@@ -403,11 +403,9 @@
       "email": "Email",
       "name": "Tên",
       "role": "Vai trò",
-      "password": "Mật khẩu",
       "disabled": "Vô hiệu hóa",
       "region": "Khu vực"
     },
-    "passwordHint": "Ít nhất 12 ký tự.",
     "roles": {
       "admin": "Quản trị",
       "contributor": "Cộng tác viên"
@@ -419,7 +417,6 @@
     "table": {
       "label": "Người dùng",
       "name": "Tên",
-      "email": "Email",
       "role": "Vai trò",
       "status": "Trạng thái",
       "actions": "Thao tác"
@@ -429,33 +426,18 @@
       "editUser": "Sửa {name}",
       "resetPassword": "Đặt lại mật khẩu",
       "resetPasswordFor": "Đặt lại mật khẩu cho {name}",
-      "saveUser": "Lưu {name}",
-      "cancelEdit": "Hủy sửa {name}",
       "copyResetLink": "Sao chép liên kết đặt lại"
     },
     "edit": {
-      "name": "Tên cho {name}",
-      "role": "Vai trò cho {name}",
-      "disabled": "Vô hiệu hóa cho {name}",
       "disableHint": "Vô hiệu hóa sẽ đăng xuất người dùng khỏi mọi nơi và thu hồi các phiên đang hoạt động.",
       "failed": "Không cập nhật được người dùng",
       "regionHint": "Chữ thường, chữ số và -. Quy tắc định tuyến của tác tử đọc giá trị này; người dùng không thể tự đổi."
     },
-    "reset": {
-      "title": "Đặt lại mật khẩu cho {name}",
-      "message": "Đặt mật khẩu mới cho {name}. Các phiên đang hoạt động của họ sẽ bị đăng xuất.",
-      "confirm": "Đặt lại mật khẩu",
-      "failed": "Không đặt lại được mật khẩu"
-    },
     "notices": {
-      "created": "Đã tạo người dùng {name}.",
-      "updated": "Đã cập nhật người dùng {name}.",
-      "passwordReset": "Đã đặt lại mật khẩu cho {name}.",
       "resetLink": "Liên kết đặt lại mật khẩu cho {name}. Hãy chia sẻ; liên kết hết hạn sau 48 giờ."
     },
     "empty": {
-      "title": "Không có người dùng",
-      "description": "Không có tài khoản người dùng nào để hiển thị."
+      "title": "Không có người dùng"
     }
   },
   "Secrets": {
@@ -473,8 +455,6 @@
     "namePlaceholder": "ORDERS_TOKEN",
     "valueHint": "Được mã hóa khi lưu và không bao giờ hiển thị lại.",
     "list": {
-      "title": "Bí mật đã lưu",
-      "description": "Thông tin xác thực của bộ công cụ tham chiếu đến các tên này.",
       "label": "Bí mật",
       "name": "Tên",
       "updated": "Cập nhật",
@@ -491,7 +471,6 @@
       "failed": "Không xóa được bí mật"
     },
     "notices": {
-      "saved": "Đã lưu bí mật {name}.",
       "deleted": "Đã xóa bí mật {name}."
     }
   },
@@ -1078,7 +1057,7 @@
     "preview": {
       "title": "Xem trước khi chạy",
       "description": "Những gì một lần chạy bản nháp đã lưu sẽ dùng cho bạn. Không có gì được khởi chạy.",
-      "notAllowed": "Chỉ người duy trì agent này và quản trị viên mới xem trước được bản nháp.",
+      "notAllowed": "Chỉ người duy trì trợ lý này và quản trị viên mới xem trước được bản nháp.",
       "checkAgain": "Kiểm tra lại",
       "freshness": {
         "current": "Mới nhất",
@@ -1099,8 +1078,8 @@
       "openConnections": "Mở Connections",
       "hiddenTitle": "Có nội dung bị ẩn",
       "hidden": {
-        "tools": "Agent này dùng công cụ mà bạn không được xem.",
-        "knowledge": "Agent này dùng kho tri thức mà bạn không được xem."
+        "tools": "Trợ lý này dùng công cụ mà bạn không được xem.",
+        "knowledge": "Trợ lý này dùng kho tri thức mà bạn không được xem."
       },
       "status": {
         "available": "Sẵn sàng",
@@ -1235,7 +1214,7 @@
       "label": "Các phần của trợ lý",
       "editor": "Trình biên tập",
       "versions": "Phiên bản & nhãn",
-      "changes": "Thay đổi",
+      "changes": "Yêu cầu thay đổi",
       "maintainers": "Người duy trì",
       "triggers": "Kích hoạt",
       "scores": "Điểm số",
@@ -1288,7 +1267,7 @@
     "prompts": "Khối lời nhắc",
     "addPrompt": "Thêm khối lời nhắc",
     "selectPrompt": "Chọn một khối lời nhắc",
-    "noPromptBlocks": "Chưa có khối lời nhắc. Thêm một khối từ kho thành phần.",
+    "noPromptBlocks": "Chưa có khối lời nhắc. Thêm một khối từ Thư viện.",
     "removePrompt": "Xóa khối lời nhắc {name}",
     "prompt": "Lời nhắc của trợ lý",
     "toolsHint": "Máy chủ MCP và bộ công cụ đã xuất bản mà trợ lý này có thể dùng.",
@@ -1311,7 +1290,7 @@
     "toolboxPinNote": "Dải phiên bản được phân giải theo các bản đã xuất bản khi biên dịch trợ lý. Các lượt chạy hiện có giữ phiên bản đã phân giải; hoàn tác sẽ xuất bản phiên bản mới và không đổi ghim này.",
     "referencesHint": "Kỹ năng, trợ lý phụ và chính sách mà trợ lý này có thể dùng.",
     "skills": "Kỹ năng",
-    "skillsHint": "Các kỹ năng từ kho thành phần mà mô hình có thể tải khi cần.",
+    "skillsHint": "Các kỹ năng từ Thư viện mà mô hình có thể tải khi cần.",
     "subagents": "Trợ lý phụ",
     "subagentsHint": "Các trợ lý mà trợ lý này có thể giao việc.",
     "policies": "Chính sách",
@@ -1326,7 +1305,7 @@
     "maxTokens": "Ngân sách token",
     "maxCost": "Ngân sách chi phí (USD)",
     "serverDefault": "Mặc định máy chủ",
-    "maxDelegations": "Số lần gọi agent mỗi lượt chạy",
+    "maxDelegations": "Số lần gọi trợ lý mỗi lượt chạy",
     "noLimit": "Không giới hạn",
     "modelDescription": "Nhà cung cấp mô hình Studio tùy chọn. Bỏ trống sẽ dùng mô hình mặc định của nền tảng.",
     "provider": "Nhà cung cấp mô hình",
@@ -1647,7 +1626,7 @@
     "subagentLabelFor": "Nhãn cho {name}",
     "subagentVersionFor": "Phiên bản cho {name}",
     "guardrails": "Guardrail",
-    "guardrailsHint": "Guardrail trong kho thành phần được kiểm tra sau bộ nền tảng. Trợ lý không thể bỏ guardrail nền tảng.",
+    "guardrailsHint": "Guardrail trong Thư viện được kiểm tra sau bộ nền tảng. Trợ lý không thể bỏ guardrail nền tảng.",
     "partRef": {
       "follows": "theo dõi {name} → v{version}",
       "followsUnresolved": "theo dõi {name} → chưa có phiên bản xuất bản",
@@ -1655,10 +1634,10 @@
       "pinned": "ghim v{version}",
       "pinnedAvailable": "ghim v{version} · có v{target}",
       "pinTo": "Ghim v{version}",
-      "pinToAria": "Ghim {name} vào phiên bản {version}",
+      "pinToAria": "Ghim v{version}: {name}",
       "pinUnavailable": "Không có phiên bản để ghim",
       "followProduction": "Theo production",
-      "followProductionAria": "Cho {name} theo production",
+      "followProductionAria": "Theo production: {name}",
       "updatePin": "Cập nhật ghim",
       "updatePinAria": "Cập nhật ghim cho {name}",
       "update": {
@@ -1831,7 +1810,7 @@
       "model": "Mô hình",
       "models": {
         "scripted": "Theo kịch bản",
-        "agent": "Mô hình của agent"
+        "agent": "Mô hình của trợ lý"
       },
       "compare": "So sánh",
       "restore": "Khôi phục bản phát hành trước v{version}",
@@ -2303,7 +2282,7 @@
         "idempotent": "Idempotent",
         "idempotentHint": "Gọi lại với cùng đối số không gây thêm tác dụng. Cho phép thử lại với phương thức không phải GET.",
         "deprecated": "Không dùng nữa",
-        "deprecatedHint": "Vẫn gọi được nhưng bị ẩn khỏi bộ chọn agent mới."
+        "deprecatedHint": "Vẫn gọi được nhưng bị ẩn khỏi bộ chọn trợ lý mới."
       },
       "bindings": {
         "hint": "Ánh xạ từng đối số tới nơi gửi. Không có ràng buộc thì áp dụng quy tắc ngầm định path, query và body.",
@@ -2469,7 +2448,12 @@
         "undeprecate": "Bỏ ngừng dùng",
         "undeprecateVersion": "Bỏ ngừng dùng phiên bản {version}",
         "yank": "Gỡ",
-        "yankVersion": "Gỡ phiên bản {version}"
+        "yankVersion": "Gỡ phiên bản {version}",
+        "yankConfirm": {
+          "title": "Gỡ phiên bản {version}?",
+          "body": "Khoảng phiên bản sẽ không chọn nó nữa. Trợ lý ghim đúng phiên bản này vẫn dùng được và hiện cảnh báo. Không thể hoàn tác.",
+          "confirm": "Gỡ phiên bản"
+        }
       },
       "detail": {
         "title": "Phiên bản {value} · v{version}",
@@ -2768,7 +2752,6 @@
   },
   "Catalog": {
     "intro": "Xem các thao tác trong bộ công cụ mà trợ lý có thể dùng.",
-    "addMcp": "Thêm máy chủ MCP",
     "title": "Danh mục",
     "filters": {
       "searchLabel": "Tìm công cụ",
@@ -2776,9 +2759,7 @@
       "category": "Danh mục",
       "allCategories": "Tất cả danh mục",
       "allCategoriesCount": "Tất cả danh mục ({count})",
-      "categoryOption": "{name} ({count})",
-      "source": "Nguồn",
-      "allSources": "Tất cả nguồn"
+      "categoryOption": "{name} ({count})"
     },
     "table": {
       "caption": "Công cụ đã biên dịch",
@@ -2788,7 +2769,6 @@
         "source": "Nguồn",
         "risk": "Rủi ro",
         "category": "Danh mục",
-        "review": "Duyệt",
         "permission": "Quyền"
       },
       "openTool": "Xem chi tiết {name}",
@@ -2806,7 +2786,6 @@
         "overview": "Tổng quan",
         "source": "Nguồn gốc",
         "pin": "Ghim & định nghĩa",
-        "review": "Trạng thái duyệt",
         "permissions": "Mẫu quyền"
       },
       "description": "Mô tả",
@@ -2818,26 +2797,17 @@
       "no": "Không",
       "sourceType": "Loại nguồn",
       "sourceTypes": {
-        "toolbox": "Bộ công cụ",
-        "mcp": "Máy chủ MCP"
+        "toolbox": "Bộ công cụ"
       },
       "toolboxName": "Bộ công cụ",
-      "mcpServer": "Máy chủ MCP",
       "version": "Phiên bản",
       "sourceID": "ID nguồn",
       "toolboxID": "ID bộ công cụ",
-      "prefix": "Tiền tố",
-      "remoteName": "Tên từ xa",
-      "mcpID": "ID mục MCP",
       "pinSourceID": "ID nguồn trong ghim",
       "pinToolName": "Tên công cụ đã ghim",
       "pinToolboxID": "ID bộ công cụ đã ghim",
       "pinToolboxVersion": "Phiên bản bộ công cụ đã ghim",
       "definitionHash": "Mã băm định nghĩa",
-      "reviewState": "Trạng thái",
-      "reviewedAt": "Thời điểm duyệt",
-      "baselineHash": "Mã băm gốc",
-      "currentHash": "Mã băm hiện tại",
       "permissionDefault": "Hành động mặc định",
       "patterns": {
         "caption": "Các mẫu quyền khớp",
@@ -2929,14 +2899,14 @@
   },
   "Registry": {
     "title": "Thư viện",
-    "newTitle": "Mục kho thành phần mới",
-    "editTitle": "Mục kho thành phần",
+    "newTitle": "Mục Thư viện mới",
+    "editTitle": "Mục Thư viện",
     "new": "Mục mới",
     "backToList": "Quay lại thư viện",
-    "notFoundTitle": "Không tìm thấy mục kho thành phần",
+    "notFoundTitle": "Không tìm thấy mục Thư viện",
     "notFoundDescription": "Mục này có thể đã bị xóa.",
     "listHint": "Không thể xóa mục đang được trợ lý dùng hoặc đang là giới hạn chính sách.",
-    "kindTabsLabel": "Các loại trong kho thành phần",
+    "kindTabsLabel": "Các loại trong Thư viện",
     "kinds": {
       "all": "Tất cả loại",
       "policy": "Chính sách",
@@ -2956,7 +2926,7 @@
       "editor": "Trình biên tập",
       "versions": "Phiên bản",
       "labels": "Nhãn",
-      "changes": "Thay đổi",
+      "changes": "Yêu cầu thay đổi",
       "maintainers": "Người duy trì",
       "test": "Bàn thử nghiệm",
       "usage": "Mức sử dụng"
@@ -2969,7 +2939,7 @@
     "versions": {
       "title": "Lịch sử phiên bản",
       "description": "Các phiên bản đã xuất bản của mục này, cũ nhất trước.",
-      "caption": "Các phiên bản mục kho thành phần",
+      "caption": "Các phiên bản mục Thư viện",
       "empty": "Chưa có phiên bản xuất bản nào.",
       "versionLabel": "v{version}",
       "columns": {
@@ -2985,7 +2955,7 @@
       "export": "Xuất",
       "exportVersion": "Xuất phiên bản {version}"
     },
-    "searchLabel": "Tìm trong kho thành phần",
+    "searchLabel": "Tìm trong Thư viện",
     "searchPlaceholder": "Tìm theo tên hoặc mô tả",
     "category": "Danh mục",
     "allCategories": "Tất cả danh mục",
@@ -2998,12 +2968,12 @@
       "category": "Danh mục",
       "updatedAt": "Cập nhật"
     },
-    "emptyTitle": "Chưa có mục nào trong kho thành phần",
+    "emptyTitle": "Chưa có mục nào trong Thư viện",
     "emptyDescription": "Tạo chính sách, kỹ năng, máy chủ MCP hoặc khối gợi ý để dùng lại cho nhiều trợ lý.",
     "filteredEmptyTitle": "Không có mục khớp bộ lọc",
     "filteredEmptyDescription": "Thử từ khóa hoặc bộ lọc khác.",
     "readOnlyTitle": "Chỉ xem",
-    "readOnlyHint": "Chỉ quản trị viên mới có thể tạo, sửa hoặc xóa mục trong kho thành phần.",
+    "readOnlyHint": "Chỉ quản trị viên mới có thể tạo, sửa hoặc xóa mục trong Thư viện.",
     "conflictTitle": "Xung đột",
     "conflictHint": "Mục này đã thay đổi trên máy chủ. Hãy tải lại phiên bản đã lưu mới nhất trước khi lưu lại. Các thay đổi chưa lưu của bạn sẽ bị thay thế.",
     "reload": "Tải lại",
@@ -3040,7 +3010,7 @@
       "mcp": "Máy chủ MCP",
       "guardrail": "Guardrail"
     },
-    "basicsHint": "Thông tin nhận dạng và cách mục này xuất hiện trong kho thành phần.",
+    "basicsHint": "Thông tin nhận dạng và cách mục này xuất hiện trong Thư viện.",
     "name": "Tên",
     "nameHint": "Chữ cái, chữ số, - và _.",
     "description": "Mô tả",
@@ -3131,13 +3101,13 @@
       "legacyTitle": "Máy chủ stdio không được hỗ trợ",
       "legacyHint": "Máy chủ đã lưu này dùng giao thức stdio cũ. Máy chủ không bao giờ được khởi chạy và không thể sửa giao thức; hãy thay bằng máy chủ MCP HTTP.",
       "migrationTitle": "Máy chủ MCP đã chuyển sang bộ công cụ",
-      "migrationHint": "Máy chủ MCP trong kho thành phần chỉ được xem. Hãy định nghĩa máy chủ thành nguồn MCP trong bộ công cụ để sửa và đồng bộ công cụ.",
+      "migrationHint": "Máy chủ MCP trong Thư viện chỉ được xem. Hãy định nghĩa máy chủ thành nguồn MCP trong bộ công cụ để sửa và đồng bộ công cụ.",
       "migrationLink": "Tạo nguồn MCP trong bộ công cụ"
     },
     "labels": {
       "title": "Nhãn",
       "description": "Mỗi nhãn trỏ tới một phiên bản đã xuất bản. Thăng cấp sẽ đưa nhãn tiến lên; quay lui sẽ đưa nhãn về phiên bản trước đó.",
-      "caption": "Các nhãn của mục kho thành phần",
+      "caption": "Các nhãn của mục Thư viện",
       "empty": "Chưa có nhãn nào.",
       "promote": "Thăng cấp",
       "columns": {
@@ -3215,7 +3185,7 @@
     "releases": {
       "title": "Lịch sử phát hành",
       "description": "Các lần xuất bản, di chuyển nhãn và ngừng dùng, cũ nhất trước.",
-      "caption": "Lịch sử phát hành mục kho thành phần",
+      "caption": "Lịch sử phát hành mục Thư viện",
       "empty": "Chưa có bản ghi phát hành nào.",
       "columns": {
         "time": "Thời điểm",
@@ -3389,9 +3359,9 @@
         "unsaved": "có thay đổi chưa lưu"
       },
       "effect": {
-        "default": "Xuất bản hoặc chuyển nhãn sẽ cập nhật bản nháp của agent. Agent đã xuất bản vẫn giữ phiên bản cũ cho đến khi bạn xuất bản lại agent đó.",
-        "guardrail": "Agent đã xuất bản giữ nguyên phiên bản guardrail tại thời điểm xuất bản, kể cả guardrail của nền tảng, cho đến khi bạn xuất bản lại. Guardrail mới được thêm vào nền tảng có hiệu lực ngay. Nhãn không quyết định agent dùng phiên bản nào.",
-        "ceiling": "Policy này là trần quyền hạn. Quy tắc chặt hơn áp dụng cho lượt chạy tiếp theo ngay khi xuất bản. Quy tắc lỏng hơn chỉ đến với agent khi bạn xuất bản lại agent đó."
+        "default": "Xuất bản hoặc chuyển nhãn sẽ cập nhật bản nháp của trợ lý. Trợ lý đã xuất bản vẫn giữ phiên bản cũ cho đến khi bạn xuất bản lại trợ lý đó.",
+        "guardrail": "Trợ lý đã xuất bản giữ nguyên phiên bản guardrail tại thời điểm xuất bản, kể cả guardrail của nền tảng, cho đến khi bạn xuất bản lại. Guardrail mới được thêm vào nền tảng có hiệu lực ngay. Nhãn không quyết định trợ lý dùng phiên bản nào.",
+        "ceiling": "Policy này là trần quyền hạn. Quy tắc chặt hơn áp dụng cho lượt chạy tiếp theo ngay khi xuất bản. Quy tắc lỏng hơn chỉ đến với trợ lý khi bạn xuất bản lại trợ lý đó."
       }
     }
   },
@@ -3573,7 +3543,7 @@
       "api": "API",
       "cron": "Cron",
       "webhook": "Webhook",
-      "agent_key": "Khóa agent",
+      "agent_key": "Khóa trợ lý",
       "mcp": "MCP"
     }
   },
@@ -3608,8 +3578,7 @@
       "removeLabel": "Xóa {name}",
       "created": "Đã thêm {date}",
       "lastUsed": "Dùng lần cuối {date}",
-      "added": "Đã thêm khóa truy cập.",
-      "failed": "Không thể cập nhật khóa truy cập."
+      "added": "Đã thêm khóa truy cập."
     }
   },
   "Connections": {
@@ -3776,7 +3745,7 @@
     "openHint": "Tìm kiếm hoặc chuyển nhanh (Ctrl/⌘ K)",
     "title": "Chuyển nhanh",
     "close": "Đóng chuyển nhanh",
-    "inputLabel": "Tìm trợ lý, bộ công cụ, mục kho thành phần và công cụ",
+    "inputLabel": "Tìm trợ lý, bộ công cụ, mục Thư viện và công cụ",
     "placeholder": "Nhập tên, tiền tố hoặc danh mục…",
     "results": "Kết quả chuyển nhanh",
     "groups": {
@@ -3798,7 +3767,7 @@
     "loadFailed": "Không tải được {names}. Đang hiển thị các kết quả hiện có.",
     "retry": "Thử lại",
     "emptyTitle": "Chưa có gì để tìm",
-    "emptyDescription": "Trợ lý, bộ công cụ, mục kho thành phần và công cụ đã biên dịch sẽ xuất hiện tại đây khi được tạo.",
+    "emptyDescription": "Trợ lý, bộ công cụ, mục Thư viện và công cụ đã biên dịch sẽ xuất hiện tại đây khi được tạo.",
     "noMatches": "Không có kết quả cho “{name}”",
     "noMatchesHint": "Thử tên, tiền tố hoặc danh mục khác.",
     "footer": {
@@ -3907,5 +3876,24 @@
       },
       "description": "Các chỉnh sửa đề xuất trên phiên bản đã xuất bản, được duyệt trước khi áp dụng."
     }
+  },
+  "Maintainers": {
+    "readOnlyTitle": "Chỉ đọc",
+    "readOnly": {
+      "agent": "Chỉ người duy trì trợ lý này hoặc quản trị viên mới có thể thay đổi.",
+      "item": "Chỉ người duy trì mục này hoặc quản trị viên mới có thể thay đổi."
+    },
+    "title": "Người duy trì",
+    "hint": {
+      "agent": "Người duy trì có thể sửa trợ lý và quyết định yêu cầu thay đổi.",
+      "item": "Người duy trì có thể sửa mục và quyết định yêu cầu thay đổi."
+    },
+    "remove": "Gỡ {name}",
+    "addMaintainer": "Thêm người duy trì",
+    "placeholder": "Mã người dùng",
+    "add": "Thêm",
+    "save": "Lưu người duy trì",
+    "saved": "Đã lưu người duy trì.",
+    "required": "Cần ít nhất một người duy trì."
   }
 }

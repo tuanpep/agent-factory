@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Code, Stack, Text } from "@mantine/core";
+import { Button, Code, Loader, Stack, Text } from "@mantine/core";
 import type { Run } from "@xone/contracts/run";
 import { useTranslations } from "next-intl";
 import { useId, useState } from "react";
@@ -32,10 +32,17 @@ export function RunErrorMessage({
         variant="default"
         size="xs"
         className="studio-touch"
-        loading={pending}
+        // Not `loading`: that disables the button, which drops the keyboard to the top of the page.
+        leftSection={pending && <Loader size={12} aria-hidden />}
+        aria-busy={pending}
+        aria-disabled={pending}
         aria-expanded={shown}
-        aria-controls={shown ? id : undefined}
-        onClick={() => (shown ? setText(undefined) : void show())}
+        aria-controls={id}
+        onClick={() => {
+          if (pending) return;
+          if (shown) setText(undefined);
+          else void show();
+        }}
       >
         {t(shown ? "hide" : "show")}
       </Button>
@@ -44,19 +51,22 @@ export function RunErrorMessage({
           {error}
         </Text>
       )}
-      {shown && (
-        <Stack gap={4} id={id} role="status" w="100%">
-          <Text size="xs" c="dimmed">
-            {t("hint")}
-          </Text>
-          <Code
-            block
-            style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-          >
-            {text || t("empty")}
-          </Code>
-        </Stack>
-      )}
+      {/* Always there, so that the text arriving in it is announced. */}
+      <Stack gap={4} id={id} role="status" w="100%">
+        {shown && (
+          <>
+            <Text size="xs" c="dimmed">
+              {t("hint")}
+            </Text>
+            <Code
+              block
+              style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+            >
+              {text || t("empty")}
+            </Code>
+          </>
+        )}
+      </Stack>
     </Stack>
   );
 }

@@ -64,6 +64,7 @@ function UpdatePinModal({
   onClose: () => void;
   onConfirm: () => void;
 }) {
+  const tComponents = useTranslations("Components");
   const t = useTranslations("Agents.partRef.update");
   const tCommon = useTranslations("Common");
   const loadVersions = useCallback(() => fetchPartVersions(itemID), [itemID]);
@@ -145,6 +146,7 @@ function UpdatePinModal({
   if (error) {
     return (
       <Modal
+        closeButtonProps={{ "aria-label": tComponents("close") }}
         opened
         onClose={onClose}
         title={t("title", { name: itemName })}

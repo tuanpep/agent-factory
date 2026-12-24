@@ -121,6 +121,7 @@ function ExistingAgent({
       return (
         <PageContainer variant="agent">
           <EmptyState
+            tone="notFound"
             title={t("notMaintainerTitle")}
             description={t("notMaintainerDescription")}
             action={{ label: t("backToList"), href: "/agents" }}

@@ -765,7 +765,15 @@ export function AgentEditor({
     if (state.action === "checkRelease" && tab !== "comparison") {
       return {
         label: t("workbench.checkRelease"),
-        onClick: () => changeTab("comparison"),
+        onClick: () => {
+          changeTab("comparison");
+          // This button goes away on that tab, so the keyboard moves to the tab it opened.
+          setTimeout(() =>
+            document
+              .querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+              ?.focus(),
+          );
+        },
       };
     }
     return undefined;
@@ -951,6 +959,7 @@ export function AgentEditor({
                 labels={release.labels ?? {}}
                 readOnly={readOnly}
                 canCompare={admin}
+                maintainers={detail.maintainers}
                 onMoved={refreshRelease}
               />
             ) : (
@@ -976,6 +985,8 @@ export function AgentEditor({
             <AgentRelease
               agentID={id}
               name={detail.spec.name}
+              admin={admin}
+              maintainers={detail.maintainers}
               labels={release.labels ?? {}}
               draftAhead={state.draftAhead}
               dirty={guard.dirty}
@@ -1027,6 +1038,7 @@ export function AgentEditor({
               <Stack gap="xl">
                 <BasicsSection {...fieldsProps} />
                 <MaintainersPanel
+                  type="agent"
                   maintainers={
                     detail.maintainers ?? draftRecord?.maintainers ?? []
                   }

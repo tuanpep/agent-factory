@@ -105,6 +105,7 @@ export function OperationEditor({
   onRemove: () => void;
 }) {
   const t = useTranslations("Toolboxes.operations");
+  const tComponents = useTranslations("Components");
   const anchor = (field: string) => fieldAnchorId(`${prefix}.${field}`);
   const [showParametersJson, setShowParametersJson] = useState(false);
   const [showFixedJson, setShowFixedJson] = useState(false);
@@ -356,7 +357,15 @@ export function OperationEditor({
             {t("bindings.empty")}
           </Text>
         ) : (
-          <Table.ScrollContainer minWidth={760}>
+          <Table.ScrollContainer
+            type="native"
+            minWidth={760}
+            role="region"
+            tabIndex={0}
+            aria-label={tComponents("table.scrollRegion", {
+              name: t("sections.bindings"),
+            })}
+          >
             <Table
               aria-label={t("sections.bindings")}
               verticalSpacing="xs"

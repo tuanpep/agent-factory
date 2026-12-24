@@ -27,14 +27,18 @@ type Props = {
   node: RunAudit.Node;
   /** What a person can do about one run, such as recording what happened to an unconfirmed write. */
   review?: (node: RunAudit.Node) => ReactNode;
+  /** Names a delegated run, so its tables are not called the same as its parent's. */
+  delegated?: string;
 };
 
 /**
  * One run as its audit explains it, with the runs it delegated under it. It shows only what the audit carries: no
  * task, input value, model text, argument or output.
  */
-export function RunAuditView({ node, review }: Props) {
+export function RunAuditView({ node, review, delegated }: Props) {
   const t = useTranslations("Audit.runs");
+  const caption = (name: string) =>
+    delegated ? `${name} · ${delegated}` : name;
   const format = useFormatter();
   const time = (value: string) =>
     format.dateTime(new Date(value), {
@@ -149,7 +153,7 @@ export function RunAuditView({ node, review }: Props) {
       <Part title={t("happened")}>
         {node.actions.length > 0 && (
           <DataTable
-            caption={t("actions")}
+            caption={caption(t("actions"))}
             rows={node.actions}
             getRowKey={(row) => `${row.step}:${row.callID}`}
             columns={[
@@ -193,7 +197,7 @@ export function RunAuditView({ node, review }: Props) {
         )}
         {node.approvals.length > 0 && (
           <DataTable
-            caption={t("approvals")}
+            caption={caption(t("approvals"))}
             rows={node.approvals}
             getRowKey={(row) => row.requestID}
             columns={[
@@ -230,7 +234,7 @@ export function RunAuditView({ node, review }: Props) {
         )}
         {node.effects.length > 0 && (
           <DataTable
-            caption={t("effects")}
+            caption={caption(t("effects"))}
             rows={node.effects}
             getRowKey={(row) => row.id}
             columns={[
@@ -267,7 +271,7 @@ export function RunAuditView({ node, review }: Props) {
         )}
         {node.attempts && (
           <DataTable
-            caption={t("attempts")}
+            caption={caption(t("attempts"))}
             rows={node.attempts}
             getRowKey={(row, index) => `${row.step}:${index}`}
             columns={[
@@ -322,7 +326,7 @@ export function RunAuditView({ node, review }: Props) {
             </li>
           ))}
         </ol>
-        {node.children.map((child) => (
+        {node.children.map((child, index) => (
           <FormSection
             key={child.runID}
             title={t("delegated", { agent: child.agent })}
@@ -336,7 +340,11 @@ export function RunAuditView({ node, review }: Props) {
               </Anchor>
             }
           >
-            <RunAuditView node={child} review={review} />
+            <RunAuditView
+              node={child}
+              review={review}
+              delegated={`${child.agent} ${index + 1}`}
+            />
           </FormSection>
         ))}
       </Part>
@@ -357,7 +365,7 @@ export function RunAuditView({ node, review }: Props) {
         )}
         {node.steps.length > 0 && (
           <DataTable
-            caption={t("modelSteps")}
+            caption={caption(t("modelSteps"))}
             rows={node.steps}
             getRowKey={(row, index) => `${row.step}:${index}`}
             columns={[
@@ -429,7 +437,7 @@ export function RunAuditView({ node, review }: Props) {
               <RunFacts facts={technical} />
               {node.dependencies.length > 0 && (
                 <DataTable
-                  caption={t("dependencies")}
+                  caption={caption(t("dependencies"))}
                   rows={node.dependencies}
                   getRowKey={(row, index) => `${row.kind}:${row.id}:${index}`}
                   columns={[

@@ -213,14 +213,14 @@ it("shows resolution status for every part and switches between label and pin", 
 
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Pin Base prompt to version 2",
+      name: "Pin to v2: Base prompt",
     }),
   );
   expect(screen.getByText("pinned v2")).toBeInTheDocument();
 
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Make Safety follow production",
+      name: "Follow production: Safety",
     }),
   );
   expect(screen.getAllByText("follows production → v2").length).toBeGreaterThan(

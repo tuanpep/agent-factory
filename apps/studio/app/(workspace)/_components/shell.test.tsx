@@ -204,7 +204,7 @@ it("collapses the rail, persists the choice and shows tooltips", async () => {
 it("shows the account, account settings, preferences and logout in the popover", async () => {
   render(shellTree(contributor));
 
-  const trigger = screen.getByRole("button", { name: "Account menu" });
+  const trigger = screen.getByRole("button", { name: /Account settings$/ });
   fireEvent.click(trigger);
   expect(trigger).toHaveAttribute("aria-expanded", "true");
   const popover = await screen.findByRole("dialog");
@@ -228,7 +228,7 @@ it("shows the account, account settings, preferences and logout in the popover",
   );
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  fireEvent.click(screen.getByRole("button", { name: /Account settings$/ }));
   const reopened = await screen.findByRole("dialog");
   fireEvent.click(within(reopened).getByRole("button", { name: "Log out" }));
   expect(mocks.logout).toHaveBeenCalledTimes(1);

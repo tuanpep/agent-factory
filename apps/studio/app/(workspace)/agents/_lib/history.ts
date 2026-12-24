@@ -33,16 +33,6 @@ export function parseAgentEditorTab(
     : "editor";
 }
 
-/** The latest two versions, or the only version twice when there is just one. */
-export function defaultVersionPair(
-  versions: readonly { version: number }[],
-): { from: number; to: number } | undefined {
-  const last = versions.at(-1);
-  if (!last) return undefined;
-  const previous = versions.at(-2) ?? last;
-  return { from: previous.version, to: last.version };
-}
-
 /** Text shown in one side of the diff for a stored field value. */
 export function diffValueText(value: unknown): string {
   if (value === null) return "null";
