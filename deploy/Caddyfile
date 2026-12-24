@@ -1,0 +1,30 @@
+# Production HTTPS via sslip.io host names (automatic Let's Encrypt / ZeroSSL certificates).
+
+(site) {
+	encode zstd gzip
+
+	# The sites do not forward /api/health, so send it straight to the agent server.
+	@health path /api/health
+	handle @health {
+		reverse_proxy server:3001
+	}
+
+	handle {
+		# flush_interval -1 streams responses immediately (server-sent events for live runs).
+		reverse_proxy {args[0]} {
+			flush_interval -1
+		}
+	}
+
+	header {
+		-Server
+	}
+}
+
+{$CHAT_HOST:chat.72.18.214.233.sslip.io} {
+	import site chat:3000
+}
+
+{$STUDIO_HOST:studio.72.18.214.233.sslip.io} {
+	import site studio:3000
+}
