@@ -77,7 +77,7 @@ export function DiffTable({
       columns={columns}
       rows={rows}
       getRowKey={(row) => row.path}
-      minWidth={520}
+      minWidth={300}
       empty={
         <Text size="sm" c="dimmed">
           {t("noChanges")}
