@@ -295,7 +295,13 @@ describe("run audit panel", () => {
       name: "Show error message",
     });
     expect(reads).toBe(0);
+    // The region is there before the text, so its arrival is announced.
+    const region = document.getElementById(show.getAttribute("aria-controls")!);
+    expect(region).toHaveAttribute("role", "status");
+    expect(region).toBeEmptyDOMElement();
     fireEvent.click(show);
+    // Disabling the button while it loads would drop the keyboard focus.
+    expect(show).not.toBeDisabled();
     expect(await screen.findByText("The run failed: quoted")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Hide error message" }));
     expect(screen.queryByText("The run failed: quoted")).toBeNull();
