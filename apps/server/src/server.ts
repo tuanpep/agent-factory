@@ -34,7 +34,7 @@ import { Bootstrap } from "./bootstrap"
 import { agentHandlers } from "./handlers/agent"
 import { artifactHandlers } from "./handlers/artifact"
 import { auditHandlers } from "./handlers/audit"
-import { authHandlers } from "./handlers/auth"
+import { authHandlers, type SsoIssuers } from "./handlers/auth"
 import { channelHandlers } from "./handlers/channel"
 import { healthHandlers } from "./handlers/health"
 import { knowledgeHandlers } from "./handlers/knowledge"
@@ -296,7 +296,7 @@ export function create(
     allowedHosts?: readonly string[]
     cookieSecure?: boolean
     /** Tests only: local issuers in place of social providers' fixed ones. */
-    ssoIssuers?: { google?: string }
+    ssoIssuers?: SsoIssuers
   } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
@@ -421,7 +421,7 @@ export function listen(
     log?: boolean
     allowedHosts?: readonly string[]
     cookieSecure?: boolean
-    ssoIssuers?: { google?: string }
+    ssoIssuers?: SsoIssuers
     sessionCleanupMs?: number
   },
 ) {

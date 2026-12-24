@@ -20,10 +20,12 @@ import { Client } from "@xone/contracts/client"
 import { Id } from "@xone/contracts/id"
 import type { Settings } from "@xone/contracts/settings"
 
+import { Github } from "../src/auth/github"
 import { Session } from "../src/auth/session"
 import { Server } from "../src/server"
 import { Totp } from "../src/auth/totp"
 import { ADMIN, adminSession, cookieJar, seedUser, tokenFor, userSession } from "./lib/client"
+import { startGithub, type GithubServer, type GithubUser } from "./lib/github"
 import { startIdp, type Idp, type IdpClaims } from "./lib/oidc-idp"
 import { createAuthenticator } from "./lib/webauthn-authenticator"
 
@@ -65,13 +67,15 @@ async function setup(
   })
   const app = application.builder
   const idp = startIdp({ clientID: "client-1", clientSecret: CLIENT_SECRET })
-  // Google's issuer is fixed in settings, so the local provider stands in for it through a test-only option.
-  const server = Server.listen(application, { port: 0, ssoIssuers: { google: idp.issuer } })
+  const gh = startGithub({ clientID: "client-1", clientSecret: CLIENT_SECRET })
+  // Social providers' addresses are fixed, so local ones stand in for them through a test-only option.
+  const server = Server.listen(application, { port: 0, ssoIssuers: { google: idp.issuer, github: gh.endpoints } })
   cleanup.push(
     () => server.stop(true),
     () => app.close(),
     () => rm(directory, { recursive: true, force: true }),
     () => idp.close(),
+    () => gh.close(),
   )
   const url = server.url.origin
   const admin = await adminSession(url, identity)
@@ -100,9 +104,10 @@ async function setup(
   }
   const google = (overrides: ProviderOverrides = {}) =>
     configure({ type: "google", issuer: undefined, allowedEmailDomains: ["gmail.com", "example.test"], ...overrides })
+  const github = (overrides: ProviderOverrides = {}) => configure({ type: "github", issuer: undefined, ...overrides })
   const auditRecords = async () =>
     (await audit.list()).filter((record) => ["auth.signed_in", "auth.sign_in_failed"].includes(record.type))
-  return { app, config, identity, audit, admin, url, idp, configure, google, auditRecords }
+  return { app, config, identity, audit, admin, url, idp, gh, configure, google, github, auditRecords }
 }
 
 function startSso(ctx: { url: string }, provider = "acme", origin: string | null = ctx.url, next?: string) {
@@ -613,29 +618,18 @@ test("sso google: a stored oidc provider with Google's issuer keeps parsing and 
   expect(await me(ctx, created.token!)).toMatchObject({ role: "contributor" })
 })
 
-test("sso: a github provider is neither listed nor started until it has an adapter", async () => {
+test("sso: a provider that disappears or changes protocol mid-flow is refused before any token exchange", async () => {
   const ctx = await setup()
-  await ctx.configure({ type: "github", issuer: undefined })
-  expect(await (await fetch(`${ctx.url}/api/auth/sso/providers`)).json()).toEqual([])
-  const response = await startSso(ctx)
-  expect(response.status).toBe(404)
-  expect(response.headers.getSetCookie()).toEqual([])
-  expect(ctx.idp.discoveryRequests()).toBe(0)
-})
-
-test("sso: a provider that changes to github or disappears mid-flow is unavailable", async () => {
-  const ctx = await setup()
-  await ctx.configure()
-  for (const change of [
-    () => ctx.configure({ type: "github", issuer: undefined }),
-    () => ctx.configure({ id: "other" }),
-  ]) {
+  for (const [change, code] of [
+    [() => ctx.configure({ id: "other" }), "unavailable"],
+    [() => ctx.github(), "failed"],
+  ] as const) {
     await ctx.configure()
     const started = await begin(ctx)
     const authorized = ctx.idp.authorize(started.authorizationUrl, { subject: "gone" })
     await change()
     const result = await callback(ctx, authorized.callbackUrl, started.cookie)
-    expect(result.location).toBe(failedAt(ctx, "unavailable"))
+    expect(result.location).toBe(failedAt(ctx, code))
     expect(result.cleared).toBe(true)
   }
   expect(ctx.idp.tokenRequests()).toHaveLength(0)
@@ -1014,4 +1008,276 @@ test("sso: a sign-in transaction never connects to the session that is already t
   expect(result.location).toBe(failedAt(ctx, "refused"))
   expect(await ctx.identity.identitiesForUser(alice.account.id)).toEqual([])
   expect(await linkRecords(ctx)).toEqual([])
+})
+
+const octocat: GithubUser = {
+  id: 583231,
+  login: "octocat",
+  emails: [{ email: "octo@example.test", verified: true, primary: true }],
+}
+
+async function githubSignIn(ctx: { url: string; gh: GithubServer }, user: GithubUser) {
+  const started = await begin(ctx)
+  return callback(ctx, ctx.gh.authorize(started.authorizationUrl, user).callbackUrl, started.cookie)
+}
+
+async function githubConnect(ctx: { url: string; gh: GithubServer }, session: string, user: GithubUser) {
+  const response = await startLink(ctx, { cookie: session })
+  expect(response.status).toBe(200)
+  const correlation = response.headers.getSetCookie().find((value) => value.startsWith("xone_sso="))!
+  const body = (await response.json()) as Auth.SsoStartResult
+  const authorized = ctx.gh.authorize(body.authorizationUrl, user)
+  return callback(ctx, authorized.callbackUrl, `${session}; ${correlation.split(";")[0]}`)
+}
+
+const emails = (ctx: { identity: IdentityStore.Store }) =>
+  ctx.identity.listUsers().then((accounts) => accounts.map((account) => account.email).toSorted())
+
+test("sso github: without test endpoints the authorization goes to GitHub, asking for email only", async () => {
+  const started = await Github.start({ clientID: "client-1" }, "https://app.example.test/api/auth/sso/callback")
+  const url = new URL(started.authorizationUrl)
+  expect(`${url.origin}${url.pathname}`).toBe("https://github.com/login/oauth/authorize")
+  expect([...url.searchParams.keys()].toSorted()).toEqual([
+    "client_id",
+    "code_challenge",
+    "code_challenge_method",
+    "prompt",
+    "redirect_uri",
+    "scope",
+    "state",
+  ])
+  expect(url.searchParams.get("scope")).toBe("user:email")
+  expect(url.searchParams.get("prompt")).toBe("select_account")
+  expect(url.searchParams.get("code_challenge_method")).toBe("S256")
+  expect(started.nonce).toBeUndefined()
+  expect(Github.ENDPOINTS).toMatchObject({
+    tokenEndpoint: "https://github.com/login/oauth/access_token",
+    apiUrl: "https://api.github.com",
+  })
+})
+
+test("sso github: listed and started, and provisions a contributor keyed by the numeric ID", async () => {
+  const ctx = await setup()
+  await ctx.github()
+  expect(await (await fetch(`${ctx.url}/api/auth/sso/providers`)).json()).toEqual([
+    { id: "acme", name: "Acme", type: "github" },
+  ])
+  // A private profile address: `/user` says nothing useful, and what it does say is ignored.
+  const result = await githubSignIn(ctx, { ...octocat, email: "public@example.test" })
+  expect(result.location).toBe(`${ctx.url}/`)
+  const account = (await ctx.identity.userByEmail("octo@example.test"))!
+  expect(account).toMatchObject({ name: "octocat", role: "contributor" })
+  expect(await ctx.identity.userByEmail("public@example.test")).toBeUndefined()
+  expect((await ctx.identity.identity("acme", "583231"))?.userID).toBe(account.id)
+  expect(ctx.gh.requests()).toEqual(["/login/oauth/access_token", "/user", "/user/emails"])
+  expect((await ctx.auditRecords()).filter((record) => record.subject === account.id)).toHaveLength(1)
+
+  // A rename keeps the account; whoever takes the old login is someone else.
+  const renamed = await githubSignIn(ctx, { ...octocat, login: "renamed" })
+  expect(await me(ctx, renamed.token!)).toMatchObject({ id: account.id })
+  const successor = await githubSignIn(ctx, {
+    id: 99,
+    login: "octocat",
+    name: "Someone Else",
+    emails: [{ email: "else@example.test", verified: true, primary: true }],
+  })
+  expect(await me(ctx, successor.token!)).toMatchObject({ email: "else@example.test", name: "Someone Else" })
+})
+
+test("sso github: a new account takes the allowed verified primary, otherwise the first alphabetically", async () => {
+  const ctx = await setup()
+  await ctx.github()
+  const address = (email: string, verified = true, primary = false) => ({ email, verified, primary })
+  const signedIn = async (id: number, list: GithubUser["emails"]) => {
+    const result = await githubSignIn(ctx, { id, login: `user-${id}`, emails: list })
+    return (await me(ctx, result.token!)).email
+  }
+
+  expect(await signedIn(1, [address("a@example.test"), address("m@example.test", true, true)])).toBe("m@example.test")
+  expect(
+    await signedIn(2, [
+      address("z@example.test"),
+      address("b@example.test", false, true),
+      address("c@example.test"),
+      address("a@elsewhere.test"),
+    ]),
+  ).toBe("c@example.test")
+  expect(
+    await signedIn(3, [address("p@elsewhere.test", true, true), address("y@example.test"), address("d@example.test")]),
+  ).toBe("d@example.test")
+
+  for (const list of [[], [address("u@example.test", false, true)], [address("o@elsewhere.test", true, true)]]) {
+    const refused = await githubSignIn(ctx, { id: 4, login: "nobody", emails: list })
+    expect(refused.location).toBe(failedAt(ctx, "refused"))
+  }
+  expect(await ctx.identity.identity("acme", "4")).toBeUndefined()
+})
+
+test("sso github: any verified address of an existing account asks to connect, and creates nothing", async () => {
+  const ctx = await setup()
+  await ctx.github()
+  await seedUser(ctx.identity, { email: "owner@example.test" })
+  const before = await emails(ctx)
+  const result = await githubSignIn(ctx, {
+    ...octocat,
+    emails: [
+      { email: "fresh@example.test", verified: true, primary: true },
+      { email: "Owner@Example.test", verified: true, primary: false },
+    ],
+  })
+  expect(result.location).toBe(failedAt(ctx, "link_required"))
+  expect(result.token).toBeUndefined()
+  expect(await ctx.identity.identity("acme", "583231")).toBeUndefined()
+  expect(await emails(ctx)).toEqual(before)
+})
+
+test("sso github: private relay addresses never provision or match, even on an allowed domain", async () => {
+  const ctx = await setup()
+  await ctx.github({ allowedEmailDomains: ["users.noreply.github.com", "example.test"] })
+  const relay = "583231+octocat@users.noreply.github.com"
+  await seedUser(ctx.identity, { email: relay })
+  const before = await emails(ctx)
+  const only = [{ email: relay.toUpperCase(), verified: true, primary: true }]
+  expect((await githubSignIn(ctx, { ...octocat, emails: only })).location).toBe(failedAt(ctx, "refused"))
+  expect(await emails(ctx)).toEqual(before)
+
+  const result = await githubSignIn(ctx, {
+    ...octocat,
+    emails: [...only, { email: "real@example.test", verified: true, primary: false }],
+  })
+  expect(await me(ctx, result.token!)).toMatchObject({ email: "real@example.test" })
+})
+
+test("sso github: an existing user connects with no verified email, then signs in", async () => {
+  const ctx = await setup()
+  await ctx.github({ autoProvision: false })
+  const alice = await browser(ctx, "alice@example.test")
+  const matching = { ...octocat, emails: [{ email: "alice@example.test", verified: true, primary: true }] }
+  expect((await githubSignIn(ctx, matching)).location).toBe(failedAt(ctx, "link_required"))
+
+  const unverified = { ...octocat, emails: [{ email: "other@elsewhere.test", verified: false, primary: true }] }
+  const connected = await githubConnect(ctx, alice.cookie, unverified)
+  expect(connected.location).toBe(`${ctx.url}/?ssoLinked=1`)
+  expect((await ctx.identity.identity("acme", "583231"))?.userID).toBe(alice.account.id)
+
+  const result = await githubSignIn(ctx, unverified)
+  expect(await me(ctx, result.token!)).toMatchObject({ id: alice.account.id })
+
+  // The connect needs the addresses call to work, like any sign-in.
+  const failed = await githubConnect(ctx, alice.cookie, { ...unverified, id: 7, emailsStatus: 403 })
+  expect(failed.location).toBe(`${ctx.url}/?ssoError=failed`)
+  expect(await ctx.identity.identity("acme", "7")).toBeUndefined()
+})
+
+test("sso github: an MFA-enrolled account still needs its second factor", async () => {
+  const ctx = await setup()
+  await ctx.github()
+  const first = await githubSignIn(ctx, octocat)
+  const headers = { cookie: `xone_session=${first.token}` }
+  const enrollment = (await (await post(ctx, "/api/auth/mfa/enroll", {}, headers)).json()) as Auth.MfaEnrollResult
+  const step = Totp.stepAt()
+  const code = Totp.code(enrollment.secret, step)
+  expect((await post(ctx, "/api/auth/mfa/confirm", { code }, headers)).status).toBe(200)
+
+  const pending = await githubSignIn(ctx, octocat)
+  expect(pending.token).toBeUndefined()
+  const challenge = new URL(pending.location!).searchParams.get("mfaChallenge")
+  const verified = await post(ctx, "/api/auth/mfa/verify", {
+    challenge,
+    code: Totp.code(enrollment.secret, step + 1),
+  })
+  expect(verified.status).toBe(200)
+  const account = (await ctx.identity.userByEmail("octo@example.test"))!
+  const signedIn = (await ctx.auditRecords()).filter(
+    (record) => record.type === "auth.signed_in" && record.subject === account.id,
+  )
+  expect(signedIn.map((record) => record.reason)).toEqual(["sso:acme", "sso:acme"])
+})
+
+test("sso github: a denied consent, an error on HTTP 200 and a failing API all sign nobody in", async () => {
+  const ctx = await setup()
+  await ctx.github()
+  const started = await begin(ctx)
+  const state = new URL(started.authorizationUrl).searchParams.get("state")
+  const denied = `${ctx.url}/api/auth/sso/callback?error=access_denied&state=${state}`
+  expect((await callback(ctx, denied, started.cookie)).location).toBe(failedAt(ctx, "cancelled"))
+  expect(ctx.gh.requests()).toEqual([])
+
+  expect((await githubSignIn(ctx, { ...octocat, tokenError: "bad_verification_code" })).location).toBe(
+    failedAt(ctx, "failed"),
+  )
+  expect(ctx.gh.requests()).toEqual(["/login/oauth/access_token"])
+
+  for (const broken of [
+    { emailsStatus: 403 },
+    { emailsRedirect: `${ctx.gh.endpoints.apiUrl}/user` },
+    { id: 0 },
+    { id: 2 ** 60 },
+  ]) {
+    const result = await githubSignIn(ctx, { ...octocat, ...broken })
+    expect(result.location).toBe(failedAt(ctx, "failed"))
+    expect(result.token).toBeUndefined()
+  }
+  expect(await emails(ctx)).toEqual([ADMIN.email])
+})
+
+test("sso github: a call that hangs is given up on", async () => {
+  const ctx = await setup()
+  await ctx.github()
+  const began = Date.now()
+  const results = await Promise.all(
+    (["token", "user", "emails"] as const).map((hang) => githubSignIn(ctx, { ...octocat, hang })),
+  )
+  expect(results.map((result) => result.location)).toEqual(Array(3).fill(failedAt(ctx, "failed")))
+  expect(Date.now() - began).toBeLessThan(4000)
+  expect(await emails(ctx)).toEqual([ADMIN.email])
+})
+
+test("sso github: refuses a code from another transaction and a foreign issuer", async () => {
+  const ctx = await setup()
+  await ctx.github()
+  // A code issued for one PKCE challenge, delivered into a transaction that holds another verifier.
+  const mine = await begin(ctx)
+  const theirs = await begin(ctx)
+  const callbackUrl = new URL(ctx.gh.authorize(mine.authorizationUrl, octocat).callbackUrl)
+  const stolen = ctx.gh.authorize(theirs.authorizationUrl, { ...octocat, id: 8 }).code
+  callbackUrl.searchParams.set("code", stolen)
+  expect((await callback(ctx, callbackUrl.href, mine.cookie)).location).toBe(failedAt(ctx, "failed"))
+  expect(ctx.gh.requests()).toEqual(["/login/oauth/access_token"])
+
+  for (const [issuer, location] of [
+    ["https://evil.example.test", failedAt(ctx, "failed")],
+    [ctx.gh.endpoints.issuer, `${ctx.url}/`],
+  ] as const) {
+    const started = await begin(ctx)
+    const url = new URL(ctx.gh.authorize(started.authorizationUrl, octocat).callbackUrl)
+    url.searchParams.set("iss", issuer)
+    expect((await callback(ctx, url.href, started.cookie)).location).toBe(location)
+  }
+  expect(await ctx.identity.identity("acme", "8")).toBeUndefined()
+})
+
+test("sso github: no token reaches a response, a log or an audit record", async () => {
+  const ctx = await setup()
+  await ctx.github()
+  const seen: unknown[] = []
+  const original = { log: console.log, warn: console.warn, error: console.error, info: console.info }
+  const capture = (...values: unknown[]) => void seen.push(values.map((value) => Bun.inspect(value)))
+  Object.assign(console, { log: capture, warn: capture, error: capture, info: capture })
+  try {
+    for (const user of [octocat, { ...octocat, id: 2, emailsStatus: 500 }, { ...octocat, id: 0 }]) {
+      const result = await githubSignIn(ctx, user)
+      seen.push([...result.response.headers], await result.response.text())
+      if (result.token) seen.push(await me(ctx, result.token))
+    }
+  } finally {
+    Object.assign(console, original)
+  }
+  seen.push(await ctx.audit.list(), await ctx.identity.listUsers())
+  const account = (await ctx.identity.userByEmail("octo@example.test"))!
+  seen.push(await ctx.identity.identitiesForUser(account.id), await ctx.identity.listSessionsForUser(account.id))
+  expect(ctx.gh.tokens()).toHaveLength(6)
+  const everything = JSON.stringify(seen)
+  for (const token of [...ctx.gh.tokens(), CLIENT_SECRET]) expect(everything).not.toContain(token)
+  expect(everything).not.toMatch(/gh[ur]_/)
 })

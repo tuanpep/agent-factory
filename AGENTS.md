@@ -14,20 +14,21 @@ Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-pac
 - Each provider SDK is imported by exactly one adapter file: `openai` by `packages/agent/src/model/openai.ts`,
   `@anthropic-ai/sdk` by `packages/agent/src/model/anthropic.ts`, `@modelcontextprotocol/sdk` by
   `packages/agent/src/tool/mcp.ts` (client) and `apps/server/src/mcp/server.ts` (streamable HTTP server),
-  `oauth4webapi` by `apps/server/src/auth/oidc.ts`, and `@simplewebauthn/server` by
-  `apps/server/src/auth/webauthn.ts`. Everything else uses the `Model` and `Tool` ports.
+  `oauth4webapi` by `apps/server/src/auth/oidc.ts` (which also serves the GitHub adapter, `auth/github.ts`), and
+  `@simplewebauthn/server` by `apps/server/src/auth/webauthn.ts`. Everything else uses the `Model` and `Tool` ports.
 - Passkeys are WebAuthn credentials with single-use server-side challenges (5 minutes). RP ID and expected origins
   come from `XONE_ALLOWED_HOSTS` through app config, never from the request; passkeys count as a phishing-resistant
   factor for second-factor and passwordless sign-in.
 - SSO routes are public: `GET /api/auth/sso/providers` lists provider names only, `POST /api/auth/sso/start` requires
   an allowed `Origin` like login and builds the callback URI from it, and `GET /api/auth/sso/callback` is a top-level
-  redirect from the identity provider so it needs no `Origin` and relies on a single-use server-side state/nonce
-  transaction bound to a short-lived `HttpOnly` `SameSite=Lax` correlation cookie set at start. Provider client secrets
-  are `Settings.Info` references resolved from an admin-owned encrypted secret
-  through the secret keyring; values are never stored in settings. External identities are unique on provider +
-  subject; email linking requires `email_verified`, an allowed domain and, for Google, a `@gmail.com` or Workspace
-  (`hd`) address. Connecting a provider (`POST /api/auth/identities/start`) needs a `recent` browser session, and the
-  callback finishes only for that same live user; it never creates a session or moves an identity.
+  redirect from the identity provider so it needs no `Origin` and relies on a single-use server-side state (with a
+  nonce for OpenID Connect) transaction bound to a short-lived `HttpOnly` `SameSite=Lax` correlation cookie set at
+  start. Provider client secrets are `Settings.Info` references resolved from an admin-owned encrypted secret through
+  the secret keyring; values are never stored in settings. External identities are unique on provider + subject; email
+  linking requires `email_verified`, an allowed domain and, for Google, a `@gmail.com` or Workspace (`hd`) address.
+  GitHub addresses never link by email, and provider tokens are never stored or logged. Connecting a provider (`POST
+  /api/auth/identities/start`) needs a `recent` browser session, and the callback finishes only for that same live
+  user; it never creates a session or moves an identity.
 - Mail goes through the `Mailer.Port` (`@xone/builder/mailer`); the console adapter logs only that a mail was sent,
   never addresses, subject, bodies or links. TOTP secrets are sealed with the same keyring as per-user secrets.
 - Agents are data created through the API (`AgentSpec`), stored by `@xone/builder`. Never define one in code or files.

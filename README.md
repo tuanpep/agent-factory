@@ -1369,7 +1369,7 @@ field is the agent's name at the time, for display.
 | `POST /api/auth/passkeys/mfa/options`                                | Public: start a passkey assertion for a pending MFA challenge.                                                                                                                                                                           |
 | `POST /api/auth/passkeys/mfa/verify`                                 | Public: satisfy a pending MFA challenge with a passkey assertion.                                                                                                                                                                        |
 | `GET /api/auth/sso/providers`                                        | Public: configured SSO provider names and IDs only.                                                                                                                                                                                      |
-| `POST /api/auth/sso/start`                                           | Public; allowed `Origin` required; starts OIDC authorization code + PKCE and returns the authorization URL.                                                                                                                              |
+| `POST /api/auth/sso/start`                                           | Public; allowed `Origin` required; starts authorization code + PKCE and returns the authorization URL.                                                                                                                                   |
 | `GET /api/auth/sso/callback`                                         | Public; identity-provider redirect; validates state/nonce, links the account and sets the session or an MFA challenge.                                                                                                                   |
 | `POST /api/auth/identities/start`                                    | Recent browser session and allowed `Origin`; starts connecting a provider to the signed-in account.                                                                                                                                      |
 | `GET /api/auth/identities`                                           | External identities linked to the signed-in account.                                                                                                                                                                                     |
@@ -1594,13 +1594,13 @@ addresses, subject, body or links), and `XONE_MAILER=smtp` uses `XONE_SMTP_HOST`
 `XONE_SMTP_SECURE` and `XONE_MAIL_FROM`. With `XONE_MAILER` unset the server sends no mail and admin invite/reset-link
 routes still return the copyable link. `XONE_PUBLIC_URL` sets the link origin; otherwise the request origin is used.
 
-### Single sign-on (OIDC)
+### Single sign-on
 
 Providers are configured in platform settings under `sso.providers`; each has an `id`, `name`, `type`, `issuer`,
 `clientID`, `clientSecretRef`, `allowedEmailDomains`, `defaultRole` and `autoProvision` (default off). `type` is `oidc`
 (default), `google` or `github`. Google's issuer is `https://accounts.google.com` and may be omitted; an `oidc`
-provider with that issuer is treated as `google`, and neither can create an admin. `github` settings are accepted but
-GitHub sign-in is not available yet, so it is not listed or started. The client secret is not stored in settings:
+provider with that issuer is treated as `google`. `github` needs no `issuer`; its addresses are fixed. Neither Google
+nor GitHub can create an admin. The client secret is not stored in settings:
 `clientSecretRef` names an admin-owned encrypted secret resolved through the
 `XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. `GET /api/auth/sso/providers` returns provider IDs, names and types
 only. `POST /api/auth/sso/start` requires an allowed `Origin`, derives the callback URI from it
@@ -1609,12 +1609,21 @@ nonce. It takes an optional `next`, a same-site path to open after sign-in; anyt
 transaction expires after 10 minutes and is single-use, bound to a short-lived `HttpOnly`, `SameSite=Lax` `xone_sso`
 cookie scoped to `/api/auth/sso`.
 
+GitHub is OAuth 2.0 rather than OpenID Connect. Create a GitHub OAuth app (a GitHub App works too, with the "Email
+addresses" account permission) and set its callback URL to `<site origin>/api/auth/sso/callback`. The flow asks for
+`user:email` with state and PKCE, without discovery or a nonce. The server then reads `GET /user` and `GET
+/user/emails`, keys the identity on the numeric user ID, and discards the access token; nothing from GitHub is stored
+or logged. If the email call fails, so does the sign-in.
+
 `GET /api/auth/sso/callback` is a top-level redirect from the identity provider, so it needs no `Origin`; it verifies
 the state, correlation cookie, code, issuer, audience and nonce, then links the account. External identities are unique
 on provider + subject, and a linked identity signs in whatever its email says now. Otherwise the email must be
 `email_verified: true` and on an allowed domain, and for Google also a `@gmail.com` address or a Google Workspace one
 (`hd` claim). Such an email links to an existing account, or provisions one with `defaultRole` when `autoProvision` is
-on. Disabled and service accounts are refused. Accounts with MFA enrolled receive a pending MFA challenge instead of a
+on. No GitHub address links to an existing account: if any verified allowed one matches, the result is `link_required`
+and the owner connects GitHub from settings. Otherwise a new account takes the verified primary address when its domain
+is allowed, else the first verified allowed one alphabetically. `@users.noreply.github.com` addresses are ignored.
+Disabled and service accounts are refused. Accounts with MFA enrolled receive a pending MFA challenge instead of a
 session. A failure redirects to `/login?ssoError=<code>` with `cancelled`, `expired`, `refused`, `link_required`,
 `unavailable` or `failed`. The auth audit records `auth.signed_in` with reason `sso:<provider id>` (after the second
 factor when there is one) and `auth.sign_in_failed` with the code; a callback that matches no pending transaction
