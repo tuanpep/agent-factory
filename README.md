@@ -787,6 +787,10 @@ carries `notRun` when a call never ran. `criteria_unmet` and
 `criteria_unverified` end a `completed` run whose answer did not pass the agent's [completion rules](#completion-rules). `Client.run.events` delivers each stored event once and in order, and fetches
 any it missed. `context` means the mandatory content did not fit the model's context window, so nothing was sent.
 
+A run that an error ended also records `failure` on `run.finished`: its `kind` (`model`, `result`, `resume` or
+`internal`), the `step` it failed in, and for a model call its `reason`. These are fixed words; the message is only in
+the run's `answer` and its `run.failed` event, because a provider may quote the request in it.
+
 ### Model fallbacks and the approved provider switch
 
 A failed call is first retried on the same model (`retry` in the platform settings). An agent's `fallbacks` are then
@@ -1650,7 +1654,8 @@ and only for the run's user or an admin, so an export after access was taken awa
 An agent key has no audit.
 
 It never carries the task, input values, model text, messages, tool arguments or output, decision data, or the text of
-a score's or evaluation's explanation. Inputs are described by the task's length and the input names the agent
+a score's or evaluation's explanation. A failed run shows `failure`, never the error message; Studio reads that from
+the run itself when someone asks for it. `answered` is true only for a run that completed with an answer. Inputs are described by the task's length and the input names the agent
 declares. `attempts` lists failed model calls; one that may have been billed reported no usage, so the figures are
 `partial` and `unreportedAttempts` counts them. Totals are the run's recorded usage, which already holds what delegated runs used; `own` is the run without
 them. `tokens` and `cost` say how complete that record is (`recorded`/`estimated`, `partial`, `missing`, `unpriced`,

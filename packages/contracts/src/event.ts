@@ -319,6 +319,8 @@ export const Info = z.discriminatedUnion("type", [
     status: Run.Status,
     /** Absent on events stored before it was recorded. */
     stopReason: Run.StopReason.optional().catch(undefined),
+    /** What an error that ended the run came from. Absent on events stored before it was recorded. */
+    failure: Run.Failure.optional().catch(undefined),
     answer: z.string(),
     /** The validated structured result, when the run produced one. */
     output: z.unknown().optional(),

@@ -1,5 +1,6 @@
 /** AGE-16: what an operator can learn about a run afterwards, and what they cannot. */
 import { afterEach, describe, expect, test } from "bun:test"
+import { Model } from "@xone/agent/model"
 import type { ScriptedModel } from "@xone/agent/model/scripted"
 import { Client } from "@xone/contracts/client"
 import type { RunAudit } from "@xone/contracts/run-audit"
@@ -206,6 +207,29 @@ describe("who may read it", () => {
     await ctx.admin.client.user.update(auditor.account.id, { disabled: true })
     await expect(token.run.auditExport(run.id)).rejects.toMatchObject({ status: 401 })
     await expect(auditor.client.run.auditExport(run.id)).rejects.toMatchObject({ status: 401 })
+  })
+})
+
+describe("a failed run", () => {
+  test("names what failed, and leaves the message to the run itself", async () => {
+    const ctx = await setup([{ error: new Model.Error("bad_request", "Rejected: PRIVATE-REQUEST") }])
+    const run = await ctx.launch()
+    await ctx.follow(run.id)
+
+    for (const read of [ctx.requester.client.run.audit, ctx.requester.client.run.auditExport]) {
+      const audit = await read(run.id)
+      expect(audit.run).toMatchObject({
+        status: "failed",
+        stopReason: "error",
+        failure: { kind: "model", step: 1, reason: "bad_request" },
+        outcome: { answered: false },
+      })
+      expect(JSON.stringify(audit)).not.toContain("PRIVATE-REQUEST")
+    }
+
+    expect((await ctx.requester.client.run.get(run.id)).answer).toContain("PRIVATE-REQUEST")
+    const other = await userSession(ctx.url, ctx.identity, { email: "other@example.test" })
+    await expect(other.client.run.get(run.id)).rejects.toMatchObject({ status: 404 })
   })
 })
 

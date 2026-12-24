@@ -76,6 +76,8 @@ export interface Outcome {
   status: Run.Status
   /** Why it ended, recorded on the run and on `run.finished`. */
   stopReason?: Run.StopReason
+  /** What an error that ended the run came from, recorded on `run.finished`. */
+  failure?: Run.Failure
   answer: string
   /** Validated structured result when the agent declared an output schema. */
   output?: unknown
@@ -688,6 +690,7 @@ export function finishedEvent(outcome: Outcome): Event.Input {
     type: "run.finished",
     status: outcome.status,
     ...(outcome.stopReason ? { stopReason: outcome.stopReason } : {}),
+    ...(outcome.status === "failed" && outcome.failure ? { failure: outcome.failure } : {}),
     answer: outcome.answer,
     ...(outcome.output !== undefined ? { output: outcome.output } : {}),
     ...(outcome.citations?.length ? { citations: outcome.citations } : {}),

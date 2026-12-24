@@ -8,6 +8,7 @@ import { useTranslations } from "next-intl";
 
 import classes from "./runs-page.module.css";
 
+/** Reasons the messages name. An attempt's reason is stored as free text. */
 const MODEL_FAILURES = [
   "auth",
   "rate_limit",
@@ -46,7 +47,11 @@ export function RunOutcomeSummary({ node }: { node: RunAudit.Node }) {
       ))}
       <Text size="sm" className={classes.fact}>
         {why}
-        {failed && failures.length === 0 && ` ${t("outcome.noCause")}`}
+        {failed &&
+          node.stopReason === "error" &&
+          !node.failure &&
+          failures.length === 0 &&
+          ` ${t("outcome.noCause")}`}
       </Text>
       <Text size="sm" c="dimmed">
         {t("result")}:{" "}
@@ -59,8 +64,8 @@ export function RunOutcomeSummary({ node }: { node: RunAudit.Node }) {
 }
 
 /**
- * The failures the audit records. It names none of them as the cause: a run can get past a failed call and stop for
- * something it does not carry.
+ * The recorded cause first, then the failures the run met on its way. Without a recorded cause none is named as one: a
+ * run can get past a failed call and stop for something else.
  */
 function failuresOf(
   node: RunAudit.Node,
@@ -68,7 +73,21 @@ function failuresOf(
 ): string[] {
   const attempt = node.attempts?.at(-1);
   const known = MODEL_FAILURES.find((reason) => reason === attempt?.reason);
+  const { failure } = node;
+  // The attempt says the same and also names the model.
+  const repeated = failure?.kind === "model" && failure.step === attempt?.step;
   return [
+    ...(failure && !repeated
+      ? [
+          failure.kind === "model" && failure.reason
+            ? t("outcome.causes.model", {
+                reason: t(`failureReasons.${failure.reason}`),
+              })
+            : t(
+                `outcome.causes.${failure.kind === "model" ? "modelUnknown" : failure.kind}`,
+              ),
+        ]
+      : []),
     ...(attempt
       ? [
           t("outcome.failedModel", {

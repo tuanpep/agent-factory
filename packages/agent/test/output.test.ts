@@ -100,6 +100,7 @@ describe("structured output", () => {
     expect(ctx.events.find((event) => event.type === "run.failed")).toMatchObject({
       message: expect.stringContaining("did not submit a valid structured result"),
     })
+    expect(ctx.events.at(-1)).toMatchObject({ type: "run.finished", failure: { kind: "result", step: 2 } })
   })
 
   test("a model that answers without submit_result is nudged once, then fails", async () => {
@@ -107,6 +108,7 @@ describe("structured output", () => {
     const result = await ctx.engine.run({ task: "sum" })
     expect(result.status).toBe("failed")
     expect(ctx.scripted.requests).toHaveLength(2)
+    expect(ctx.events.at(-1)).toMatchObject({ type: "run.finished", failure: { kind: "result", step: 2 } })
     expect(ctx.scripted.requests[1]!.messages.at(-1)).toMatchObject({
       role: "user",
       content: expect.stringContaining("submit_result"),
