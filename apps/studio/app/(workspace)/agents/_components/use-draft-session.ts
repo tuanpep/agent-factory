@@ -358,6 +358,8 @@ export function useDraftSession({
 
   return {
     revision: sessionRevision,
+    /** The saved revision the editor shows, which a session bound earlier may trail. */
+    editorRevision: revision,
     newest,
     editorBehind,
     sessionBehind,
