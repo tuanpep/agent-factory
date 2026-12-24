@@ -2412,12 +2412,8 @@
     },
     "versions": {
       "title": "Phiên bản & duyệt",
-      "placeholder": "Chưa có lịch sử phiên bản và thao tác duyệt ở bước này.",
-      "description": "Trạng thái xuất bản, lịch sử phiên bản và quy trình duyệt của bộ công cụ này.",
       "saveFirst": "Hãy lưu bộ công cụ trước. Phiên bản và lịch sử duyệt sẽ xuất hiện sau lần lưu đầu tiên.",
       "status": {
-        "title": "Trạng thái xuất bản",
-        "description": "So sánh bản nháp đã lưu với phiên bản xuất bản hiện tại.",
         "version": "Phiên bản xuất bản v{version}",
         "notPublished": "Chưa xuất bản",
         "draftVersion": "Bản nháp v{version}",
@@ -2503,9 +2499,7 @@
       },
       "review": {
         "title": "Duyệt",
-        "description": "Trạng thái duyệt, lịch sử gửi duyệt và quyết định.",
         "none": "Chưa duyệt",
-        "noReview": "Chưa có yêu cầu duyệt nào.",
         "version": "Bản nháp v{version}",
         "submittedBy": "Gửi bởi {name}",
         "submittedAt": "Đã gửi {value}",
@@ -2534,7 +2528,6 @@
         "adminNoReviewHint": "Bộ công cụ này thuộc về cộng tác viên. Hãy đề nghị chủ sở hữu gửi bản nháp để duyệt.",
         "ownerOnlyHint": "Chỉ chủ sở hữu bộ công cụ mới gửi được bản nháp này để duyệt.",
         "reason": {
-          "dirtyPublish": "Lưu bản nháp trước khi xuất bản.",
           "dirtySubmit": "Lưu bản nháp trước khi gửi duyệt.",
           "reviewPending": "Đã có một yêu cầu duyệt đang chờ."
         },
@@ -2546,7 +2539,10 @@
         "bumpOption": "{name} ({value})",
         "raisedBump": "Phiên bản phát hành đã nâng: {value}",
         "bumpLoading": "Đang tính mức tăng phát hành…",
-        "bumpFailed": "Không tính được mức tăng phát hành."
+        "bumpFailed": "Không tính được mức tăng phát hành.",
+        "cancel": "Hủy",
+        "publishAgain": "Xuất bản lại với thành phần hiện tại",
+        "publishNow": "Xuất bản không chờ duyệt"
       },
       "bump": {
         "patch": "Vá",
@@ -2635,27 +2631,8 @@
       "submit": "Tạo nhánh"
     },
     "changes": {
-      "title": "Thay đổi",
-      "description": "Các yêu cầu thay đổi đang mở được đề xuất dựa trên phiên bản đã xuất bản.",
-      "listTitle": "Yêu cầu thay đổi",
-      "caption": "Yêu cầu thay đổi bộ công cụ",
       "open": "Mở yêu cầu thay đổi",
       "needsPublished": "Xuất bản bộ công cụ trước khi mở yêu cầu thay đổi.",
-      "columns": {
-        "change": "Thay đổi",
-        "base": "Nền tảng",
-        "state": "Trạng thái",
-        "updated": "Cập nhật"
-      },
-      "selectLabel": "Xem yêu cầu thay đổi {name}",
-      "untitled": "Yêu cầu thay đổi chưa đặt tên",
-      "author": "Bởi {name}",
-      "versionAndRevision": "v{version} · bản sửa {value}",
-      "emptyTitle": "Chưa có yêu cầu thay đổi",
-      "emptyDescription": "Mở yêu cầu thay đổi để đề xuất chỉnh sửa cho một phiên bản đã xuất bản.",
-      "detailTitle": "Yêu cầu thay đổi",
-      "noDescription": "Không có mô tả.",
-      "detailMeta": "Bởi {name} · dựa trên v{version} · bản sửa {value}",
       "states": {
         "open": "Đang mở",
         "submitted": "Đã gửi duyệt",
@@ -2670,27 +2647,11 @@
         "patch": "vá",
         "none": "không đổi"
       },
-      "reviewStates": {
-        "pending": "Chờ duyệt",
-        "approved": "Đã duyệt",
-        "rejected": "Đã từ chối",
-        "superseded": "Đã thay thế"
-      },
-      "reviewRevision": "Đã duyệt bản sửa {value}",
-      "submittedBy": "Gửi bởi {name}",
-      "reviewNote": "Ghi chú: {value}",
-      "reviewedBy": "Duyệt bởi {name}",
-      "decisionNote": "Ghi chú quyết định: {value}",
-      "changedSinceReview": "Yêu cầu thay đổi này đã thay đổi sau khi được duyệt. Hãy gửi lại bản sửa hiện tại.",
       "outdated": "Dựa trên v{draft}; phiên bản đã xuất bản hiện tại là v{published}. Hãy rebase trước khi xuất bản.",
-      "conflictsTitle": "Xung đột rebase",
-      "rebase": "Rebase lên bản xuất bản mới nhất",
       "diffTitle": "Khác biệt định nghĩa",
       "diffCaption": "Thay đổi so với phiên bản nền v{draft}",
       "diff": {
-        "empty": "Không có thay đổi so với phiên bản nền.",
         "columns": {
-          "field": "Trường",
           "before": "Trước",
           "after": "Sau"
         }
@@ -2715,30 +2676,6 @@
         "confirmationRequired": "Các ca kiểm thử ghi cần người duy trì xác nhận các yêu cầu đã xem trước.",
         "confirm": "Xác nhận và chạy",
         "confirmMaintainerOnly": "Chỉ người duy trì hoặc quản trị viên mới có thể xác nhận kiểm thử ghi."
-      },
-      "edit": {
-        "action": "Sửa yêu cầu thay đổi",
-        "title": "Tiêu đề",
-        "titleField": "Tiêu đề",
-        "description": "Mô tả",
-        "spec": "Định nghĩa (JSON)",
-        "specHint": "Chỉnh sửa đặc tả bộ công cụ mà yêu cầu thay đổi này đề xuất.",
-        "invalidSpec": "Hãy nhập JSON hợp lệ.",
-        "cancel": "Hủy",
-        "submit": "Lưu yêu cầu thay đổi"
-      },
-      "submitTitle": "Gửi duyệt",
-      "note": "Ghi chú (tùy chọn)",
-      "submit": "Gửi duyệt",
-      "decisionTitle": "Quyết định",
-      "approve": "Duyệt",
-      "reject": "Từ chối",
-      "openForm": {
-        "title": "Tiêu đề",
-        "baseVersion": "Phiên bản đã xuất bản nền",
-        "description": "Mô tả",
-        "cancel": "Hủy",
-        "submit": "Mở"
       }
     },
     "settings": {
@@ -3023,31 +2960,9 @@
       "empty": "Chưa có phiên bản xuất bản nào.",
       "versionLabel": "v{version}",
       "columns": {
-        "version": "Phiên bản",
-        "hash": "Mã băm",
-        "changelog": "Nhật ký thay đổi",
-        "author": "Tác giả",
-        "createdAt": "Tạo lúc",
-        "status": "Trạng thái",
-        "actions": "Thao tác"
-      },
-      "diff": {
-        "title": "So sánh phiên bản",
-        "description": "Chọn hai phiên bản bất kỳ để xem khác biệt cạnh nhau.",
-        "from": "Từ phiên bản",
-        "to": "Đến phiên bản",
-        "caption": "Khác biệt phiên bản",
-        "path": "Trường",
-        "before": "Phiên bản {version}",
-        "after": "Phiên bản {version}",
-        "missing": "Chưa đặt",
-        "noChanges": "Không có khác biệt giữa các phiên bản đã chọn.",
-        "filesTitle": "Thay đổi tệp kỹ năng",
-        "filesCaption": "Thay đổi tệp kỹ năng giữa các phiên bản",
-        "fileName": "Tệp"
+        "version": "Phiên bản"
       },
       "deprecated": "Ngừng dùng",
-      "active": "Đang dùng",
       "deprecate": "Ngừng dùng",
       "deprecateVersion": "Ngừng dùng phiên bản {version}",
       "deprecateTitle": "Ngừng dùng phiên bản {version}",
@@ -3211,16 +3126,13 @@
       "description": "Mỗi nhãn trỏ tới một phiên bản đã xuất bản. Thăng cấp sẽ đưa nhãn tiến lên; quay lui sẽ đưa nhãn về phiên bản trước đó.",
       "caption": "Các nhãn của mục kho thành phần",
       "empty": "Chưa có nhãn nào.",
-      "unset": "Chưa đặt",
       "promote": "Thăng cấp",
       "columns": {
         "label": "Nhãn",
-        "version": "Phiên bản",
-        "actions": "Thao tác"
+        "version": "Phiên bản"
       },
       "versionLabel": "v{version}",
       "deprecated": "Ngừng dùng",
-      "server": "Do máy chủ quản lý",
       "add": "Thêm nhãn",
       "addTitle": "Thêm nhãn",
       "promoteTitle": "Thăng cấp {name}",
@@ -3232,7 +3144,6 @@
       "versionOption": "v{version}",
       "versionOptionDeprecated": "v{version} (ngừng dùng)",
       "diffTitle": "Thay đổi",
-      "retry": "Thử lại",
       "impactTitle": "Ảnh hưởng",
       "impactLoading": "Đang tải ảnh hưởng...",
       "followingLabel": "Các trợ lý theo nhãn {name}",
@@ -3260,11 +3171,7 @@
       "addHere": "Thêm nhãn tại v{version}"
     },
     "promote": {
-      "title": "Thăng cấp {name}",
       "description": "Trỏ nhãn {name} tới một phiên bản đã xuất bản. Kiểm tra tĩnh và cổng kiểm thử chạy trước khi di chuyển.",
-      "version": "Phiên bản đích",
-      "versionLabel": "v{version}",
-      "current": "Hiện đang trỏ tới v{version}.",
       "reason": "Lý do (tùy chọn)",
       "reasonHint": "Được lưu trong nhật ký phát hành của lần di chuyển này.",
       "requireTests": "Yêu cầu kiểm thử trợ lý",
@@ -3279,10 +3186,6 @@
           "warning": "Cảnh báo"
         }
       },
-      "impact": {
-        "title": "Trợ lý dùng mục này",
-        "none": "Không có trợ lý nào tham chiếu mục này."
-      },
       "tests": {
         "title": "Kết quả cổng kiểm thử"
       },
@@ -3290,7 +3193,6 @@
       "overrideHint": "Chỉ quản trị viên. Bắt buộc để di chuyển nhãn khi kiểm thử bắt buộc thất bại. Được ghi trong nhật ký.",
       "overrideRequired": "Nhập lý do để ghi đè cổng kiểm thử.",
       "overrideConfirm": "Thăng cấp kèm ghi đè",
-      "confirm": "Thăng cấp",
       "cancel": "Hủy"
     },
     "release": {
@@ -3933,7 +3835,6 @@
       "open": "Mở yêu cầu thay đổi",
       "columns": {
         "change": "Thay đổi",
-        "base": "Nền tảng",
         "state": "Trạng thái",
         "updated": "Cập nhật"
       },

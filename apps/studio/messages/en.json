@@ -2412,12 +2412,8 @@
     },
     "versions": {
       "title": "Versions & review",
-      "placeholder": "Version history and review actions are not available yet.",
-      "description": "Published status, version history and the review workflow for this toolbox.",
       "saveFirst": "Save the toolbox first. Versions and reviews appear after the first save.",
       "status": {
-        "title": "Published status",
-        "description": "Compare the saved draft with the current published version.",
         "version": "Published version v{version}",
         "notPublished": "Not published",
         "draftVersion": "Draft v{version}",
@@ -2503,9 +2499,7 @@
       },
       "review": {
         "title": "Review",
-        "description": "Review state, submission and decision history.",
         "none": "No review",
-        "noReview": "No review requests yet.",
         "version": "Draft v{version}",
         "submittedBy": "Submitted by {name}",
         "submittedAt": "Submitted {value}",
@@ -2534,7 +2528,6 @@
         "adminNoReviewHint": "This toolbox belongs to a contributor. Ask the owner to submit the draft for review.",
         "ownerOnlyHint": "Only the toolbox owner can submit this draft for review.",
         "reason": {
-          "dirtyPublish": "Save the draft before publishing.",
           "dirtySubmit": "Save the draft before submitting for review.",
           "reviewPending": "A review is already pending."
         },
@@ -2546,7 +2539,10 @@
         "bumpOption": "{name} ({value})",
         "raisedBump": "Raised release version: {value}",
         "bumpLoading": "Calculating release bump…",
-        "bumpFailed": "Could not calculate the release bump."
+        "bumpFailed": "Could not calculate the release bump.",
+        "cancel": "Cancel",
+        "publishAgain": "Publish again with current parts",
+        "publishNow": "Publish without waiting for review"
       },
       "bump": {
         "patch": "Patch",
@@ -2635,27 +2631,8 @@
       "submit": "Create fork"
     },
     "changes": {
-      "title": "Changes",
-      "description": "Open change requests proposed against published versions.",
-      "listTitle": "Change requests",
-      "caption": "Toolbox change requests",
       "open": "Open change request",
       "needsPublished": "Publish the toolbox before opening a change request.",
-      "columns": {
-        "change": "Change",
-        "base": "Base",
-        "state": "State",
-        "updated": "Updated"
-      },
-      "selectLabel": "View change request {name}",
-      "untitled": "Untitled change request",
-      "author": "By {name}",
-      "versionAndRevision": "v{version} · revision {value}",
-      "emptyTitle": "No change requests yet",
-      "emptyDescription": "Open a change request to propose edits to a published version.",
-      "detailTitle": "Change request",
-      "noDescription": "No description.",
-      "detailMeta": "By {name} · based on v{version} · revision {value}",
       "states": {
         "open": "Open",
         "submitted": "Submitted",
@@ -2670,27 +2647,11 @@
         "patch": "patch",
         "none": "none"
       },
-      "reviewStates": {
-        "pending": "Pending review",
-        "approved": "Approved",
-        "rejected": "Rejected",
-        "superseded": "Superseded"
-      },
-      "reviewRevision": "Reviewed revision {value}",
-      "submittedBy": "Submitted by {name}",
-      "reviewNote": "Note: {value}",
-      "reviewedBy": "Reviewed by {name}",
-      "decisionNote": "Decision note: {value}",
-      "changedSinceReview": "This change request changed after its review. Submit the current revision again.",
       "outdated": "Based on v{draft}; the current published version is v{published}. Rebase before publishing.",
-      "conflictsTitle": "Rebase conflicts",
-      "rebase": "Rebase onto latest published",
       "diffTitle": "Definition diff",
       "diffCaption": "Changes from base version v{draft}",
       "diff": {
-        "empty": "No changes from the base version.",
         "columns": {
-          "field": "Field",
           "before": "Before",
           "after": "After"
         }
@@ -2715,30 +2676,6 @@
         "confirmationRequired": "Write test cases need a maintainer to confirm the previewed requests.",
         "confirm": "Confirm and run",
         "confirmMaintainerOnly": "Only a maintainer or admin can confirm write tests."
-      },
-      "edit": {
-        "action": "Edit change request",
-        "title": "Title",
-        "titleField": "Title",
-        "description": "Description",
-        "spec": "Definition (JSON)",
-        "specHint": "Edit the toolbox spec proposed by this change request.",
-        "invalidSpec": "Enter valid JSON.",
-        "cancel": "Cancel",
-        "submit": "Save change request"
-      },
-      "submitTitle": "Submit for review",
-      "note": "Note (optional)",
-      "submit": "Submit for review",
-      "decisionTitle": "Decision",
-      "approve": "Approve",
-      "reject": "Reject",
-      "openForm": {
-        "title": "Title",
-        "baseVersion": "Base published version",
-        "description": "Description",
-        "cancel": "Cancel",
-        "submit": "Open"
       }
     },
     "settings": {
@@ -3023,31 +2960,9 @@
       "empty": "No published versions yet.",
       "versionLabel": "v{version}",
       "columns": {
-        "version": "Version",
-        "hash": "Hash",
-        "changelog": "Changelog",
-        "author": "Author",
-        "createdAt": "Created",
-        "status": "Status",
-        "actions": "Actions"
-      },
-      "diff": {
-        "title": "Compare versions",
-        "description": "Choose any two versions to see their differences side by side.",
-        "from": "From version",
-        "to": "To version",
-        "caption": "Version diff",
-        "path": "Field",
-        "before": "Version {version}",
-        "after": "Version {version}",
-        "missing": "Not set",
-        "noChanges": "No differences between the selected versions.",
-        "filesTitle": "Skill file changes",
-        "filesCaption": "Skill file changes between versions",
-        "fileName": "File"
+        "version": "Version"
       },
       "deprecated": "Deprecated",
-      "active": "Active",
       "deprecate": "Deprecate",
       "deprecateVersion": "Deprecate version {version}",
       "deprecateTitle": "Deprecate version {version}",
@@ -3211,16 +3126,13 @@
       "description": "Each label points at one published version. Promote moves a label forward; roll back returns it to an earlier version.",
       "caption": "Registry item labels",
       "empty": "No labels yet.",
-      "unset": "Not set",
       "promote": "Promote",
       "columns": {
         "label": "Label",
-        "version": "Version",
-        "actions": "Actions"
+        "version": "Version"
       },
       "versionLabel": "v{version}",
       "deprecated": "Deprecated",
-      "server": "Managed",
       "add": "Add label",
       "addTitle": "Add label",
       "promoteTitle": "Promote {name}",
@@ -3232,7 +3144,6 @@
       "versionOption": "v{version}",
       "versionOptionDeprecated": "v{version} (deprecated)",
       "diffTitle": "Changes",
-      "retry": "Retry",
       "impactTitle": "Impact",
       "impactLoading": "Loading impact...",
       "followingLabel": "Agents following {name}",
@@ -3260,11 +3171,7 @@
       "addHere": "Add a label at v{version}"
     },
     "promote": {
-      "title": "Promote {name}",
       "description": "Point the {name} label at a published version. Static checks and the test gate run before the move.",
-      "version": "Target version",
-      "versionLabel": "v{version}",
-      "current": "Currently points at v{version}.",
       "reason": "Reason (optional)",
       "reasonHint": "Stored on the release audit for this move.",
       "requireTests": "Require agent tests",
@@ -3279,10 +3186,6 @@
           "warning": "Warning"
         }
       },
-      "impact": {
-        "title": "Agents that use this item",
-        "none": "No agents reference this item."
-      },
       "tests": {
         "title": "Test gate results"
       },
@@ -3290,7 +3193,6 @@
       "overrideHint": "Admin-only. Required to move the label when required tests failed. Recorded on the audit.",
       "overrideRequired": "Enter a reason to override the test gate.",
       "overrideConfirm": "Promote with override",
-      "confirm": "Promote",
       "cancel": "Cancel"
     },
     "release": {
@@ -3933,7 +3835,6 @@
       "open": "Open change request",
       "columns": {
         "change": "Change",
-        "base": "Base",
         "state": "State",
         "updated": "Updated"
       },

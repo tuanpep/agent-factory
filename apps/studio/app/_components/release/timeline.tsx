@@ -49,6 +49,7 @@ export type TimelineDraft = {
   summary: ReactNode;
   actions?: RowAction[];
   children?: ReactNode;
+  details?: ReactNode;
 };
 
 function Actions({ name, actions }: { name: string; actions: RowAction[] }) {
@@ -79,6 +80,37 @@ function Actions({ name, actions }: { name: string; actions: RowAction[] }) {
         ))}
       </Menu.Dropdown>
     </Menu>
+  );
+}
+
+/** Hashes and the like, behind a button. */
+function Details({
+  name,
+  open,
+  onToggle,
+  children,
+}: {
+  name: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  const t = useTranslations("Release");
+  return (
+    <Box>
+      <Button
+        type="button"
+        variant="subtle"
+        size="compact-xs"
+        px={0}
+        aria-expanded={open}
+        aria-label={t(open ? "hideDetailsOf" : "detailsOf", { name })}
+        onClick={onToggle}
+      >
+        {t(open ? "hideDetails" : "details")}
+      </Button>
+      {open && <Box mt="xs">{children}</Box>}
+    </Box>
   );
 }
 
@@ -122,6 +154,15 @@ export function ReleaseTimeline({
             <Text size="sm" c="dimmed" component="div">
               {draft.summary}
             </Text>
+            {draft.details && (
+              <Details
+                name={t("draft")}
+                open={open === "draft"}
+                onToggle={() => setOpen(open === "draft" ? undefined : "draft")}
+              >
+                {draft.details}
+              </Details>
+            )}
             {draft.children}
           </Stack>
         </li>
@@ -171,25 +212,18 @@ export function ReleaseTimeline({
                   {entry.meta}
                 </Text>
               )}
-              {entry.details && (
-                <Button
-                  type="button"
-                  variant="subtle"
-                  size="compact-xs"
-                  aria-expanded={open === entry.key}
-                  aria-label={t(
-                    open === entry.key ? "hideDetailsOf" : "detailsOf",
-                    { name: entry.title },
-                  )}
-                  onClick={() =>
-                    setOpen(open === entry.key ? undefined : entry.key)
-                  }
-                >
-                  {t(open === entry.key ? "hideDetails" : "details")}
-                </Button>
-              )}
             </Group>
-            {open === entry.key && <Box mt="sm">{entry.details}</Box>}
+            {entry.details && (
+              <Details
+                name={entry.title}
+                open={open === entry.key}
+                onToggle={() =>
+                  setOpen(open === entry.key ? undefined : entry.key)
+                }
+              >
+                {entry.details}
+              </Details>
+            )}
           </li>
         ))
       )}

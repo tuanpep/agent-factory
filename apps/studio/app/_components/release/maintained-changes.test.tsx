@@ -29,7 +29,6 @@ function change(overrides: Partial<ChangeView> = {}): ChangeView {
       description: "",
       spec: { body: "Two." },
     },
-    hash: "hash",
     authorID: AUTHOR_ID,
     authorName: "Alice",
     review: {
@@ -40,7 +39,6 @@ function change(overrides: Partial<ChangeView> = {}): ChangeView {
       reviewerName: null,
       submitterName: "Alice",
     },
-    createdAt: STAMP,
     updatedAt: STAMP,
     ...overrides,
   };

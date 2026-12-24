@@ -75,6 +75,8 @@ export type ChangeAdapter<T extends ChangeView> = {
   };
   /** The published versions a change may start from. Without options the number is typed. */
   base: { initial: number; options?: number[]; unavailable?: string };
+  /** False when the description is part of the definition rather than a field of its own. */
+  editsDescription?: boolean;
   /** Said above the actions, such as that the base is behind. */
   notice?: (change: T) => ReactNode;
   /** Shown with the chosen change, such as its diff and checks. */
@@ -445,6 +447,7 @@ export function ChangeRequests<T extends ChangeView>({
         {editing && (
           <EditForm
             change={editing}
+            editsDescription={adapter.editsDescription ?? true}
             update={(input) => adapter.update(editing, input)}
             onCancel={() => setEditing(undefined)}
             onSaved={() => {
@@ -554,12 +557,14 @@ function OpenForm<T extends ChangeView>({
 
 function EditForm({
   change,
+  editsDescription,
   update,
   onSaved,
   onCancel,
   onFailed,
 }: {
   change: ChangeView;
+  editsDescription: boolean;
   update: (input: ChangeEdit) => Promise<unknown>;
   onSaved: () => void;
   onCancel: () => void;
@@ -586,7 +591,9 @@ function EditForm({
         spec,
         expectedRevision: change.revision,
         ...(title.trim() ? { title: title.trim() } : {}),
-        ...(description.trim() ? { description: description.trim() } : {}),
+        ...(editsDescription && description.trim()
+          ? { description: description.trim() }
+          : {}),
       }),
     );
     if ("failure" in done) {
@@ -606,11 +613,13 @@ function EditForm({
           onChange={(event) => setTitle(event.currentTarget.value)}
           autoComplete="off"
         />
-        <Textarea
-          label={t("description")}
-          value={description}
-          onChange={(event) => setDescription(event.currentTarget.value)}
-        />
+        {editsDescription && (
+          <Textarea
+            label={t("description")}
+            value={description}
+            onChange={(event) => setDescription(event.currentTarget.value)}
+          />
+        )}
         <Textarea
           label={t("spec")}
           description={t("specHint")}

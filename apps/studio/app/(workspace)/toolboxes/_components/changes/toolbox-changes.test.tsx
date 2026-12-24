@@ -6,7 +6,7 @@ import type { FormEvent } from "react";
 
 import { render } from "@/test/render";
 import { clearClientCache } from "@/app/_lib/use-request";
-import { ChangesPanel } from "./changes-panel";
+import { ToolboxChanges } from "./toolbox-changes";
 
 const mocks = vi.hoisted(() => ({
   changes: vi.fn(),
@@ -220,11 +220,11 @@ it("lists change requests and shows the diff, computed bump, outdated base and r
   });
   mocks.changes.mockResolvedValue([outdated]);
   const view = render(
-    <ChangesPanel detail={detail()} user={alice} onDetailChange={vi.fn()} />,
+    <ToolboxChanges detail={detail()} user={alice} onDetailChange={vi.fn()} />,
   );
 
   expect(await screen.findByText("Better orders")).toBeInTheDocument();
-  expect(screen.getByText("By Alice")).toBeInTheDocument();
+  expect(screen.getByText(/^By Alice · based on v1/)).toBeInTheDocument();
   fireEvent.click(
     screen.getByRole("button", { name: "View change request Better orders" }),
   );
@@ -350,7 +350,7 @@ it("runs checks, shows test confirmation for maintainers and confirms with the t
     ),
   );
   render(
-    <ChangesPanel detail={detail()} user={admin} onDetailChange={vi.fn()} />,
+    <ToolboxChanges detail={detail()} user={admin} onDetailChange={vi.fn()} />,
   );
 
   fireEvent.click(
@@ -416,7 +416,7 @@ it("hides write confirmation from a contributor who does not maintain the toolbo
     },
   ]);
   render(
-    <ChangesPanel detail={detail()} user={alice} onDetailChange={vi.fn()} />,
+    <ToolboxChanges detail={detail()} user={alice} onDetailChange={vi.fn()} />,
   );
   fireEvent.click(
     await screen.findByRole("button", {
@@ -441,7 +441,7 @@ it("opens a change request from the published base version", async () => {
   mocks.changes.mockResolvedValue([]);
   mocks.openChange.mockResolvedValue(created);
   render(
-    <ChangesPanel detail={detail()} user={alice} onDetailChange={vi.fn()} />,
+    <ToolboxChanges detail={detail()} user={alice} onDetailChange={vi.fn()} />,
   );
 
   fireEvent.click(
@@ -489,7 +489,7 @@ it("submits the selected change request for review", async () => {
   mocks.changes.mockResolvedValue([change()]);
   mocks.submitChange.mockResolvedValue(submitted);
   render(
-    <ChangesPanel detail={detail()} user={alice} onDetailChange={vi.fn()} />,
+    <ToolboxChanges detail={detail()} user={alice} onDetailChange={vi.fn()} />,
   );
   fireEvent.click(
     await screen.findByRole("button", {
@@ -518,7 +518,7 @@ it("lets the author edit a change request and an admin approve a submitted one",
     }),
   );
   const view = render(
-    <ChangesPanel detail={detail()} user={actor} onDetailChange={vi.fn()} />,
+    <ToolboxChanges detail={detail()} user={actor} onDetailChange={vi.fn()} />,
   );
   fireEvent.click(
     await screen.findByRole("button", {
@@ -598,7 +598,7 @@ it("lets the author edit a change request and an admin approve a submitted one",
   );
   const onDetailChange = vi.fn();
   render(
-    <ChangesPanel
+    <ToolboxChanges
       detail={detail()}
       user={admin}
       onDetailChange={onDetailChange}
@@ -650,7 +650,7 @@ it("lets the author resubmit an edited submitted change request", async () => {
   mocks.changes.mockResolvedValue([edited]);
   mocks.submitChange.mockResolvedValue(edited);
   render(
-    <ChangesPanel detail={detail()} user={alice} onDetailChange={vi.fn()} />,
+    <ToolboxChanges detail={detail()} user={alice} onDetailChange={vi.fn()} />,
   );
   fireEvent.click(
     await screen.findByRole("button", {
@@ -679,7 +679,7 @@ it("keeps modal change form submits from bubbling into an enclosing editor form"
   mocks.openChange.mockResolvedValue(created);
   render(
     <form onSubmit={outerSubmit}>
-      <ChangesPanel detail={detail()} user={alice} onDetailChange={vi.fn()} />
+      <ToolboxChanges detail={detail()} user={alice} onDetailChange={vi.fn()} />
     </form>,
   );
   fireEvent.click(
@@ -709,7 +709,7 @@ it("keeps edit modal submits from bubbling and preserves the change description"
   );
   render(
     <form onSubmit={outerSubmit}>
-      <ChangesPanel detail={detail()} user={alice} onDetailChange={vi.fn()} />
+      <ToolboxChanges detail={detail()} user={alice} onDetailChange={vi.fn()} />
     </form>,
   );
   fireEvent.click(
