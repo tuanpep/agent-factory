@@ -117,10 +117,18 @@ services:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - /opt/agent-factory/data/caddy_data:/data
       - /opt/agent-factory/data/caddy_config:/config
+      # Extra sites (e.g. Doop) live on the host, outside the files CI syncs.
+      - /opt/caddy-sites:/etc/caddy/sites:ro
     depends_on:
       chat:
         condition: service_healthy
       studio:
         condition: service_healthy
+    networks: [default, edge]
     mem_limit: 128m
     logging: *logging
+
+networks:
+  edge:
+    external: true
+    name: edge
