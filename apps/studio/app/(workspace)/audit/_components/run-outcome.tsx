@@ -1,0 +1,89 @@
+"use client";
+
+import { Stack, Text } from "@mantine/core";
+import type { RunAudit } from "@xone/contracts/run-audit";
+import { RunStatus } from "@xone/ui/components/run-status";
+import { RunWarnings } from "@xone/ui/components/run-warnings";
+import { useTranslations } from "next-intl";
+
+import classes from "./runs-page.module.css";
+
+const MODEL_FAILURES = [
+  "auth",
+  "rate_limit",
+  "bad_request",
+  "network",
+  "aborted",
+  "provider",
+] as const;
+
+/** How a run ended or what it waits for, and why, as far as the audit records it. */
+export function RunOutcomeSummary({ node }: { node: RunAudit.Node }) {
+  const t = useTranslations("Audit.runs");
+  const waiting = node.approvals.find((item) => item.status === "pending");
+  const why =
+    node.status === "running"
+      ? waiting
+        ? t(`outcome.waiting.${waiting.kind}`, { tool: waiting.tool })
+        : t("outcome.running")
+      : node.stopReason
+        ? t(`outcome.reasons.${node.stopReason}`)
+        : t(`outcome.statuses.${node.status}`);
+  const failed = node.status === "failed";
+  const failures = failed ? [...new Set(failuresOf(node, t))] : [];
+
+  return (
+    <Stack gap={4} role="group" aria-label={t("outcome.label")}>
+      <RunStatus
+        status={node.status}
+        stopReason={node.stopReason}
+        waiting={waiting?.kind}
+      />
+      {failures.map((failure) => (
+        <Text key={failure} fw={600} c="red" className={classes.fact}>
+          {failure}
+        </Text>
+      ))}
+      <Text size="sm" className={classes.fact}>
+        {why}
+        {failed && failures.length === 0 && ` ${t("outcome.noCause")}`}
+      </Text>
+      <Text size="sm" c="dimmed">
+        {t("result")}: {node.outcome.answered ? t("answered") : t("notAnswered")}
+        {node.outcome.structuredResult && ` · ${t("structured")}`}
+      </Text>
+      <RunWarnings warnings={node.outcome.warnings} />
+    </Stack>
+  );
+}
+
+/**
+ * The failures the audit records. It names none of them as the cause: a run can get past a failed call and stop for
+ * something it does not carry.
+ */
+function failuresOf(
+  node: RunAudit.Node,
+  t: ReturnType<typeof useTranslations<"Audit.runs">>,
+): string[] {
+  const attempt = node.attempts?.at(-1);
+  const known = MODEL_FAILURES.find((reason) => reason === attempt?.reason);
+  return [
+    ...(attempt
+      ? [
+          t("outcome.failedModel", {
+            step: attempt.step,
+            model: attempt.model ?? t("notRecorded"),
+            reason: known ? t(`failureReasons.${known}`) : attempt.reason,
+          }),
+        ]
+      : []),
+    ...node.actions
+      .filter((action) => action.state === "failed")
+      .map((action) =>
+        t("outcome.failedTool", { tool: action.tool, step: action.step }),
+      ),
+    ...node.children
+      .filter((child) => child.status === "failed")
+      .map((child) => t("outcome.failedChild", { agent: child.agent })),
+  ];
+}
