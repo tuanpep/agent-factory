@@ -55,6 +55,7 @@ export function AgentRelease({
 }) {
   const t = useTranslations("Agents.versions");
   const tRelease = useTranslations("Release");
+  const tComponents = useTranslations("Components");
   const tManifest = useTranslations("Agents.manifest");
   const locale = useLocale();
   const load = useCallback(() => fetchAgentVersions(agentID), [agentID]);
@@ -230,6 +231,7 @@ export function AgentRelease({
         load={loadDiff}
       />
       <Modal
+        closeButtonProps={{ "aria-label": tComponents("close") }}
         opened={pointing !== undefined}
         onClose={() => setPointing(undefined)}
         title={t("labels.pointAt", { version: pointing ?? 0 })}

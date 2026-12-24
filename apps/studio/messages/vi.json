@@ -2456,7 +2456,12 @@
         "undeprecate": "Bỏ ngừng dùng",
         "undeprecateVersion": "Bỏ ngừng dùng phiên bản {version}",
         "yank": "Gỡ",
-        "yankVersion": "Gỡ phiên bản {version}"
+        "yankVersion": "Gỡ phiên bản {version}",
+        "yankConfirm": {
+          "title": "Gỡ phiên bản {version}?",
+          "body": "Khoảng phiên bản sẽ không chọn nó nữa. Trợ lý ghim đúng phiên bản này vẫn dùng được và hiện cảnh báo. Không thể hoàn tác.",
+          "confirm": "Gỡ phiên bản"
+        }
       },
       "detail": {
         "title": "Phiên bản {value} · v{version}",

@@ -765,7 +765,15 @@ export function AgentEditor({
     if (state.action === "checkRelease" && tab !== "comparison") {
       return {
         label: t("workbench.checkRelease"),
-        onClick: () => changeTab("comparison"),
+        onClick: () => {
+          changeTab("comparison");
+          // This button goes away on that tab, so the keyboard moves to the tab it opened.
+          setTimeout(() =>
+            document
+              .querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+              ?.focus(),
+          );
+        },
       };
     }
     return undefined;

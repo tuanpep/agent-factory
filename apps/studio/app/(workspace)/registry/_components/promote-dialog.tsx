@@ -15,6 +15,7 @@ import {
 } from "@mantine/core";
 import { Registry } from "@xone/contracts/registry";
 import { useTranslations } from "next-intl";
+import { useReturnFocus } from "@/app/_lib/use-return-focus";
 import { useCallback, useEffect, useState } from "react";
 
 import { LoadedDiff } from "@/app/_components/release/diff";
@@ -78,6 +79,8 @@ export function PromoteDialog({
   note,
   onPromoted,
 }: PromoteDialogProps) {
+  useReturnFocus(opened);
+  const tComponents = useTranslations("Components");
   const t = useTranslations("Registry.promote");
   const tLabels = useTranslations("Registry.labels");
   const [version, setVersion] = useState<number | undefined>(target);
@@ -219,6 +222,7 @@ export function PromoteDialog({
 
   return (
     <Modal
+      closeButtonProps={{ "aria-label": tComponents("close") }}
       opened={opened}
       onClose={() => {
         if (!pending) onClose();

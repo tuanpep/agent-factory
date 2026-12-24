@@ -54,6 +54,7 @@ export function AgentMemoryPanel({
   agentID: string;
   readOnly?: boolean;
 }) {
+  const tComponents = useTranslations("Components");
   const t = useTranslations("Agents.memory");
   const loadShared = useCallback(
     () => (readOnly ? Promise.resolve([]) : client.agentMemory.list(agentID)),
@@ -356,6 +357,7 @@ export function AgentMemoryPanel({
         </Stack>
       )}
       <Modal
+        closeButtonProps={{ "aria-label": tComponents("close") }}
         opened={editing !== null}
         onClose={() => setEditing(null)}
         title={t("shared.edit")}

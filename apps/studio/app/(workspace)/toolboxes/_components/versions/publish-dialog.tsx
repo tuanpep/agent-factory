@@ -13,6 +13,7 @@ import {
 import { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
 import { useTranslations } from "next-intl";
+import { useReturnFocus } from "@/app/_lib/use-return-focus";
 import { useCallback, useState } from "react";
 
 import { LoadedDiff } from "@/app/_components/release/diff";
@@ -51,8 +52,10 @@ export function PublishDialog({
   onReviewChange: (record: ToolboxReview.Record) => void;
   onConflict: (conflict: Toolbox.Conflict) => void;
 }) {
+  useReturnFocus(true);
   const t = useTranslations("Toolboxes.versions.review");
   const tBump = useTranslations("Toolboxes.versions.bump");
+  const tComponents = useTranslations("Components");
   const tRelease = useTranslations("Release");
   const id = detail.id;
   const { publishedVersion, draftVersion } = detail;
@@ -133,6 +136,7 @@ export function PublishDialog({
 
   return (
     <Modal
+      closeButtonProps={{ "aria-label": tComponents("close") }}
       opened
       onClose={() => {
         if (!action.pending) onClose();
