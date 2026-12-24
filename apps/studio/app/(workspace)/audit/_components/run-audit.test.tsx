@@ -92,14 +92,114 @@ describe("run audit view", () => {
     expect(screen.getByText("Outcome unknown")).toBeVisible();
     expect(screen.getAllByText("Unknown: no price applied")).toHaveLength(1);
     // The delegated run reported nothing, which is not zero.
-    expect(screen.getAllByText("Not recorded").length).toBeGreaterThan(1);
+    expect(screen.getAllByText("Not recorded").length).toBeGreaterThan(0);
+    expect(screen.getByText("Unknown: nothing was recorded")).toBeVisible();
     expect(screen.getAllByText(/An unscored run has not passed/)).toHaveLength(
       2,
     );
     expect(screen.queryByText("passed")).toBeNull();
-    expect(screen.getAllByText(/1 field name hidden/).length).toBeGreaterThan(
-      0,
+    // Parent and child each keep theirs behind their own collapsed details.
+    expect(screen.getAllByText(/1 field name hidden/)).toHaveLength(2);
+  });
+});
+
+const failedRun = node({
+  status: "failed",
+  stopReason: "error",
+  sessionID: "ses_one",
+  outcome: { answered: false, structuredResult: false, warnings: [] },
+  dependencies: [{ kind: "prompt", id: "prm_one", hash: "a".repeat(64) }],
+  attempts: [
+    {
+      step: 2,
+      time: STAMP,
+      model: "model-main",
+      reason: "provider",
+      billing: "unknown",
+    },
+  ],
+});
+
+function follows(earlier: HTMLElement, later: HTMLElement) {
+  return Boolean(
+    earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+}
+
+describe("run audit order", () => {
+  it("shows outcome, review, timeline, cost and then technical details", () => {
+    render(
+      <RunAuditView
+        node={RunAudit.Node.parse(failedRun)}
+        review={() => <p>Unconfirmed write</p>}
+      />,
     );
+
+    const order = [
+      screen.getByRole("group", { name: "Outcome" }),
+      screen.getByText("Unconfirmed write"),
+      screen.getByRole("heading", { name: "What happened" }),
+      screen.getByRole("heading", { name: "Cost, tokens and duration" }),
+      screen.getByRole("button", { name: "Technical details" }),
+    ];
+    order.slice(1).forEach((item, index) => {
+      expect(follows(order[index]!, item)).toBe(true);
+    });
+    expect(screen.getByText("Unconfirmed write")).toBeVisible();
+  });
+
+  it("finishes a run's own trace before the runs it delegated", () => {
+    render(<RunAuditView node={RunAudit.Node.parse(parent)} />);
+
+    expect(
+      follows(
+        screen.getAllByText("No events recorded.")[0]!,
+        screen.getByText("Delegated run: limit-reader"),
+      ),
+    ).toBe(true);
+  });
+
+  it("leads a failed run with what failed and states the status once", () => {
+    render(<RunAuditView node={RunAudit.Node.parse(failedRun)} />);
+
+    const outcome = screen.getByRole("group", { name: "Outcome" });
+    const what = within(outcome).getByText(
+      "Model call failed at step 2 (model-main): the provider returned an error.",
+    );
+    expect(
+      follows(what, within(outcome).getByText("An error stopped the run.")),
+    ).toBe(true);
+    expect(screen.getAllByText("Failed")).toHaveLength(1);
+  });
+
+  it("says when the audit does not record what failed", () => {
+    render(
+      <RunAuditView
+        node={RunAudit.Node.parse(node({ ...failedRun, attempts: undefined }))}
+      />,
+    );
+
+    expect(
+      screen.getByText(/The audit does not record which part failed/),
+    ).toBeVisible();
+  });
+
+  it("keeps identifiers and hashes collapsed until asked for", async () => {
+    render(<RunAuditView node={RunAudit.Node.parse(failedRun)} />);
+
+    for (const value of ["run_parent", "ses_one", "usr_one", "a".repeat(64)])
+      expect(screen.getByText(value)).not.toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Technical details" }));
+
+    await waitFor(() => expect(screen.getByText("run_parent")).toBeVisible());
+    expect(screen.getByText("a".repeat(64))).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Copy run ID" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Copy hash of prm_one" }),
+    ).toBeVisible();
   });
 });
 
