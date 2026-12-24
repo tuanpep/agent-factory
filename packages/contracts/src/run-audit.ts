@@ -194,7 +194,10 @@ const fields = {
   status: z.union([z.literal("running"), Run.Status]),
   phase: z.enum(["accepted", "running", "waiting", "terminal"]),
   stopReason: Run.StopReason.optional(),
+  /** What an error that ended the run came from, never its message. Absent when it was not recorded. */
+  failure: Run.Failure.optional(),
   outcome: z.object({
+    /** Whether it completed with an answer. A run that ended otherwise stores why as its answer. */
     answered: z.boolean(),
     structuredResult: z.boolean(),
     warnings: z.array(z.string()),

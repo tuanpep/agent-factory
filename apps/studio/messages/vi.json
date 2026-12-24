@@ -622,7 +622,14 @@
         "failedModel": "Lệnh gọi mô hình thất bại ở bước {step, number} ({model}): {reason}.",
         "failedTool": "Lệnh gọi công cụ thất bại ở bước {step, number}: {tool}.",
         "failedChild": "Lượt chạy được ủy quyền thất bại: {agent}.",
-        "noCause": "Bản kiểm toán không ghi lại phần nào đã thất bại."
+        "noCause": "Bản kiểm toán không ghi lại phần nào đã thất bại.",
+        "causes": {
+          "model": "Lệnh gọi mô hình thất bại: {reason}.",
+          "modelUnknown": "Lệnh gọi mô hình thất bại.",
+          "result": "Mô hình không trả về kết quả có cấu trúc hợp lệ.",
+          "resume": "Không thể tiếp tục lượt chạy sau khi máy chủ khởi động lại.",
+          "internal": "Lỗi xảy ra bên trong máy chủ, không phải ở lệnh gọi mô hình."
+        }
       },
       "failureReasons": {
         "auth": "khóa API bị từ chối",
@@ -788,6 +795,12 @@
         "pending": "Đang chờ",
         "scored": "Đã chấm",
         "unavailable": "Không khả dụng"
+      },
+      "message": {
+        "show": "Xem thông báo lỗi",
+        "hide": "Ẩn thông báo lỗi",
+        "hint": "Nội dung này có thể trích lại yêu cầu. Nó không nằm trong bản xuất kiểm toán.",
+        "empty": "Không có thông báo lỗi nào được lưu."
       }
     },
     "title": "Xuất kiểm toán",

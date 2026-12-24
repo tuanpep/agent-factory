@@ -623,7 +623,14 @@
         "failedModel": "Model call failed at step {step, number} ({model}): {reason}.",
         "failedTool": "Tool call failed at step {step, number}: {tool}.",
         "failedChild": "Delegated run failed: {agent}.",
-        "noCause": "The audit does not record which part failed."
+        "noCause": "The audit does not record which part failed.",
+        "causes": {
+          "model": "The model call failed: {reason}.",
+          "modelUnknown": "The model call failed.",
+          "result": "The model did not give a valid structured result.",
+          "resume": "The run could not be continued after the server restarted.",
+          "internal": "Something failed inside the server, not in a model call."
+        }
       },
       "failureReasons": {
         "auth": "the API key was rejected",
@@ -789,6 +796,12 @@
         "pending": "Pending",
         "scored": "Scored",
         "unavailable": "Unavailable"
+      },
+      "message": {
+        "show": "Show error message",
+        "hide": "Hide error message",
+        "hint": "This text may quote the request. It is not part of the audit export.",
+        "empty": "No error message was stored."
       }
     },
     "hint": "Toolbox tool calls from the audit trail, without arguments or outputs.",

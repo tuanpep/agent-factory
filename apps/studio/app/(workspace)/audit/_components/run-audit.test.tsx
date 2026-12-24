@@ -1,3 +1,4 @@
+import type { Run } from "@xone/contracts/run";
 import { RunAudit } from "@xone/contracts/run-audit";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
@@ -184,6 +185,37 @@ describe("run audit order", () => {
     ).toBeVisible();
   });
 
+  it("names the recorded cause once, first", () => {
+    const { rerender } = render(
+      <RunAuditView
+        node={RunAudit.Node.parse(
+          node({
+            ...failedRun,
+            attempts: undefined,
+            failure: { kind: "result", step: 2 },
+          }),
+        )}
+      />,
+    );
+    const cause = "The model did not give a valid structured result.";
+    expect(screen.getByText(cause)).toBeVisible();
+    expect(screen.queryByText(/does not record which part failed/)).toBeNull();
+
+    rerender(
+      <RunAuditView
+        node={RunAudit.Node.parse(
+          node({
+            ...failedRun,
+            failure: { kind: "model", step: 2, reason: "provider" },
+          }),
+        )}
+      />,
+    );
+    expect(screen.getAllByText(/the provider returned an error/)).toHaveLength(
+      1,
+    );
+  });
+
   it("keeps identifiers and hashes collapsed until asked for", async () => {
     render(<RunAuditView node={RunAudit.Node.parse(failedRun)} />);
 
@@ -237,6 +269,38 @@ describe("run audit attempts", () => {
 });
 
 describe("run audit panel", () => {
+  it("reads a failed run's message only when asked for, and hides it again", async () => {
+    let reads = 0;
+    const audit = async () => ({ generatedAt: STAMP, run: failedRun });
+    const get = async () => {
+      reads += 1;
+      return { answer: "The run failed: quoted" } as Run.Info;
+    };
+    render(
+      <RunAuditPanel
+        runID="run_parent"
+        agentID="agent_reviewer"
+        agent="expense-reviewer"
+        source={{
+          audit,
+          auditExport: audit,
+          get,
+          writes: async () => [],
+          review: () => Promise.reject(new Error("unused")),
+        }}
+      />,
+    );
+
+    const show = await screen.findByRole("button", {
+      name: "Show error message",
+    });
+    expect(reads).toBe(0);
+    fireEvent.click(show);
+    expect(await screen.findByText("The run failed: quoted")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Hide error message" }));
+    expect(screen.queryByText("The run failed: quoted")).toBeNull();
+  });
+
   it("drops what it showed once an export is refused", async () => {
     let allowed = true;
     const refuse = () => Promise.reject(new Error("No run with that ID"));
@@ -245,6 +309,7 @@ describe("run audit panel", () => {
     const source = {
       audit: read,
       auditExport: read,
+      get: refuse,
       writes: async () => [],
       review: refuse,
     };

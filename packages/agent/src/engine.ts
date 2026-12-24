@@ -262,7 +262,12 @@ type Taken =
   | { kind: "skipped" }
 
 /** How a run that is not continued ends. */
-type Closing = { status: "failed" | "interrupted" | "aborted"; stopReason: Run.StopReason; answer: string }
+type Closing = {
+  status: "failed" | "interrupted" | "aborted"
+  stopReason: Run.StopReason
+  failure?: Run.Failure
+  answer: string
+}
 
 const PROCESS_ENDED: Closing = {
   status: "interrupted",
@@ -1379,6 +1384,7 @@ export function create(options: Options) {
       .catch((cause: unknown): Store.Outcome => ({
         status: "failed",
         stopReason: "error",
+        failure: { kind: "internal" },
         answer: `The run failed: ${cause instanceof Error ? cause.message : String(cause)}`,
         ...(resume?.citations?.length ? { citations: resume.citations } : {}),
         steps: info.steps,
@@ -1551,6 +1557,7 @@ export function create(options: Options) {
         {
           status: "failed",
           stopReason: "error",
+          failure: { kind: "resume" },
           answer: `The run cannot resume: ${errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; ")}`,
         },
         recovery,
