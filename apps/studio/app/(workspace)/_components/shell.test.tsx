@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   replace: vi.fn(),
   specs: vi.fn(),
+  agents: vi.fn(),
   toolboxes: vi.fn(),
   registry: vi.fn(),
   catalog: vi.fn(),
@@ -34,7 +35,10 @@ vi.mock("@/app/_lib/client", () => ({
   onReauthRequired: () => () => undefined,
   client: {
     auth: { identities: () => Promise.resolve([]) },
-    agent: { specs: (...args: unknown[]) => mocks.specs(...args) },
+    agent: {
+      specs: (...args: unknown[]) => mocks.specs(...args),
+      list: () => mocks.agents(),
+    },
     toolbox: { list: (...args: unknown[]) => mocks.toolboxes(...args) },
     registry: { list: (...args: unknown[]) => mocks.registry(...args) },
     catalog: { tools: (...args: unknown[]) => mocks.catalog(...args) },
@@ -87,6 +91,7 @@ beforeEach(() => {
   mocks.push.mockReset();
   mocks.replace.mockReset();
   mocks.specs.mockReset().mockResolvedValue([]);
+  mocks.agents.mockReset().mockResolvedValue([]);
   mocks.toolboxes.mockReset().mockResolvedValue([]);
   mocks.registry.mockReset().mockResolvedValue([]);
   mocks.catalog.mockReset().mockResolvedValue([]);
@@ -265,7 +270,7 @@ it("focuses main content and announces the page title after a route change", asy
 
 it("opens the quick switch from the header trigger, loads on demand and restores focus", async () => {
   render(shellTree(contributor));
-  expect(mocks.specs).not.toHaveBeenCalled();
+  expect(mocks.agents).not.toHaveBeenCalled();
   expect(mocks.toolboxes).not.toHaveBeenCalled();
   expect(mocks.registry).not.toHaveBeenCalled();
   expect(mocks.catalog).not.toHaveBeenCalled();
@@ -281,7 +286,8 @@ it("opens the quick switch from the header trigger, loads on demand and restores
   const dialog = await screen.findByRole("dialog", { name: "Quick switch" });
   const input = within(dialog).getByRole("combobox");
   await waitFor(() => expect(input).toHaveFocus());
-  await waitFor(() => expect(mocks.specs).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mocks.agents).toHaveBeenCalledTimes(1));
+  expect(mocks.specs).not.toHaveBeenCalled();
   expect(mocks.toolboxes).toHaveBeenCalledTimes(1);
   expect(mocks.registry).toHaveBeenCalledTimes(1);
   expect(mocks.catalog).toHaveBeenCalledTimes(1);
@@ -296,13 +302,14 @@ it("opens the quick switch from the header trigger, loads on demand and restores
 
 it("opens and toggles the quick switch with Ctrl/Cmd+K and prevents default", async () => {
   render(shellTree(contributor));
-  expect(mocks.specs).not.toHaveBeenCalled();
+  expect(mocks.agents).not.toHaveBeenCalled();
 
   const openEvent = createEvent.keyDown(window, { key: "k", ctrlKey: true });
   fireEvent(window, openEvent);
   expect(openEvent.defaultPrevented).toBe(true);
   await screen.findByRole("dialog", { name: "Quick switch" });
-  await waitFor(() => expect(mocks.specs).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mocks.agents).toHaveBeenCalledTimes(1));
+  expect(mocks.specs).not.toHaveBeenCalled();
 
   fireEvent.keyDown(window, { key: "K", ctrlKey: true });
   await waitFor(() =>
