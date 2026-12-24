@@ -2056,14 +2056,20 @@
         "reloadConfirm": "Tải lại"
       },
       "meta": {
-        "publishedVersion": "v{version}",
-        "published": "Đã xuất bản",
         "unpublished": "Chưa xuất bản",
-        "noReview": "Chưa duyệt",
-        "enabled": "Đang bật",
-        "disabled": "Đang tắt",
-        "matches": "Khớp bản xuất bản",
-        "different": "Khác bản xuất bản"
+        "disabled": "Đang tắt"
+      },
+      "status": {
+        "new": "Chưa lưu",
+        "unpublished": "Chưa xuất bản phiên bản nào",
+        "matches": "v{version} đang được xuất bản và bản nháp trùng khớp",
+        "different": "v{version} đang được xuất bản và bản nháp có thay đổi",
+        "pending": "đang chờ quản trị viên duyệt",
+        "rejected": "lần duyệt gần nhất bị từ chối",
+        "needsApproval": "cần quản trị viên phê duyệt để xuất bản",
+        "ownerOnly": "chỉ chủ sở hữu mới xuất bản hoặc gửi duyệt được",
+        "adminOnly": "chỉ quản trị viên mới xuất bản được",
+        "disabled": "đang tắt"
       }
     },
     "tabs": {
@@ -2073,9 +2079,10 @@
       "operations": "Thao tác",
       "test": "Kiểm thử",
       "versions": "Phiên bản & duyệt",
-      "changes": "Thay đổi",
+      "changes": "Yêu cầu thay đổi",
       "settings": "Cài đặt",
-      "auth": "Lược đồ xác thực"
+      "auth": "Lược đồ xác thực",
+      "agents": "Trợ lý"
     },
     "general": {
       "title": "Tổng quát",
@@ -2185,7 +2192,13 @@
     "actions": {
       "saveDraft": "Lưu bản nháp",
       "validate": "Kiểm tra",
-      "delete": "Xóa"
+      "delete": "Xóa",
+      "review": "Duyệt yêu cầu",
+      "publish": "Xem lại và xuất bản",
+      "submit": "Gửi duyệt",
+      "export": "Xuất",
+      "exportVersion": "Xuất v{version}",
+      "exportUnpublished": "Chưa xuất bản phiên bản nào."
     },
     "delete": {
       "title": "Xóa bộ công cụ",
@@ -2511,7 +2524,7 @@
       },
       "rollback": {
         "title": "Khôi phục về v{version}?",
-        "note": "Khôi phục sẽ xuất bản một phiên bản mới từ v{target}. Các trợ lý và lượt chạy hiện có giữ nguyên phiên bản đã ghim cho đến khi cập nhật trợ lý.",
+        "note": "Khôi phục sẽ xuất bản lại v{target} thành một phiên bản vá mới. Trợ lý và lượt chạy hiện có giữ nguyên phiên bản đã ghim cho đến khi trợ lý được cập nhật.",
         "impactTitle": "Tác động khi khôi phục",
         "currentPublished": "Đang ghim vào phiên bản xuất bản hiện tại v{version} (tiếp tục chạy phiên bản đó)",
         "alreadyTarget": "Đã ở v{version}",
@@ -2655,7 +2668,6 @@
     "changes": {
       "title": "Thay đổi",
       "description": "Các yêu cầu thay đổi đang mở được đề xuất dựa trên phiên bản đã xuất bản.",
-      "saveFirst": "Hãy lưu bộ công cụ trước. Yêu cầu thay đổi xuất hiện sau lần xuất bản đầu tiên.",
       "listTitle": "Yêu cầu thay đổi",
       "caption": "Yêu cầu thay đổi bộ công cụ",
       "open": "Mở yêu cầu thay đổi",
@@ -2762,7 +2774,6 @@
     },
     "settings": {
       "title": "Cài đặt",
-      "saveFirst": "Hãy lưu bộ công cụ trước. Người duy trì và phạm vi hiển thị xuất hiện sau lần lưu đầu tiên.",
       "readOnlyTitle": "Chỉ đọc",
       "readOnly": "Chỉ người duy trì bộ công cụ hoặc quản trị viên mới có thể thay đổi các cài đặt này.",
       "maintainers": "Người duy trì",
@@ -2822,6 +2833,18 @@
       "scopes": "Phạm vi quyền",
       "scopesHint": "Danh sách phạm vi yêu cầu đầy đủ; không có phạm vi động.",
       "scopesPlaceholder": "orders.read"
+    },
+    "agents": {
+      "title": "Trợ lý đang dùng bộ công cụ này",
+      "description": "Phiên bản đã xuất bản mà mỗi trợ lý đang dùng.",
+      "columns": {
+        "agent": "Trợ lý",
+        "version": "Phiên bản",
+        "tools": "Công cụ"
+      },
+      "allTools": "Tất cả công cụ",
+      "empty": "Chưa có trợ lý nào dùng bộ công cụ này.",
+      "unpublished": "Trợ lý dùng được bộ công cụ này sau khi xuất bản."
     }
   },
   "Catalog": {
