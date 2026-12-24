@@ -206,9 +206,9 @@ export function PromoteDialog({
       onClose();
     } catch (cause) {
       if (isGateFailure(cause) && !withOverride) {
+        // The list of failures says it all; the raw message would repeat it with field paths.
         setGateFailures(gateFailureMessages(cause));
         setShowOverride(true);
-        setError(errorMessage(cause));
       } else {
         setError(errorMessage(cause));
         // Someone else moved the label first: show where it points now.
