@@ -16,21 +16,28 @@ import { useCallback, useMemo, useState } from "react";
 
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
-import { canMaintainItem, maintainerIDs, type Maintainer } from "@/app/_lib/maintainers";
+import {
+  canMaintainItem,
+  maintainerIDs,
+  type Maintainer,
+} from "@/app/_lib/maintainers";
 import { isAdmin, type RoleUser } from "@/app/_lib/roles";
 import { useResource } from "@/app/_lib/use-request";
 import { FormSection } from "@/app/_components/form-section";
 
 export function MaintainersPanel({
+  type,
   maintainers,
   user,
   onSave,
 }: {
+  /** What is maintained, for the words about it. */
+  type: "agent" | "item";
   maintainers: readonly Maintainer[];
   user: RoleUser;
   onSave: (maintainers: string[]) => Promise<readonly Maintainer[]>;
 }) {
-  const t = useTranslations("Toolboxes.settings");
+  const t = useTranslations("Maintainers");
   const readable = canMaintainItem(user, maintainers);
   const admin = isAdmin(user);
   const [ids, setIDs] = useState<string[]>(() => maintainerIDs(maintainers));
@@ -43,7 +50,10 @@ export function MaintainersPanel({
     () => (admin ? client.user.list() : Promise.resolve([])),
     [admin],
   );
-  const users = useResource(admin ? "user.list" : "maintainers.noUsers", loadUsers);
+  const users = useResource(
+    admin ? "user.list" : "maintainers.noUsers",
+    loadUsers,
+  );
   const names = useMemo(() => {
     const map = new Map<string, string>();
     for (const entry of maintainers) map.set(entry.id, entry.name);
@@ -64,7 +74,9 @@ export function MaintainersPanel({
   function add(id: string) {
     const value = id.trim();
     if (!value) return;
-    setIDs((current) => (current.includes(value) ? current : [...current, value]));
+    setIDs((current) =>
+      current.includes(value) ? current : [...current, value],
+    );
     setSelected(null);
     setTyped("");
     setSaved(false);
@@ -73,7 +85,7 @@ export function MaintainersPanel({
   async function save() {
     if (!readable || pending) return;
     if (ids.length === 0) {
-      setFailure("At least one maintainer is required.");
+      setFailure(t("required"));
       return;
     }
     setPending(true);
@@ -93,13 +105,13 @@ export function MaintainersPanel({
     <Stack gap="lg">
       {!readable && (
         <Alert color="yellow" title={t("readOnlyTitle")}>
-          <Text size="sm">{t("readOnly")}</Text>
+          <Text size="sm">{t(`readOnly.${type}`)}</Text>
         </Alert>
       )}
-      <FormSection id="maintainers" title={t("maintainers")}>
+      <FormSection id="maintainers" title={t("title")}>
         <Stack gap="sm">
           <Text size="sm" c="dimmed">
-            {t("maintainersHint")}
+            {t(`hint.${type}`)}
           </Text>
           <Stack
             gap="xs"
@@ -117,9 +129,11 @@ export function MaintainersPanel({
                     variant="subtle"
                     color="gray"
                     size="xs"
-                    aria-label={t("removeMaintainer", { name: names.get(id) ?? id })}
+                    aria-label={t("remove", { name: names.get(id) ?? id })}
                     onClick={() => {
-                      setIDs((current) => current.filter((entry) => entry !== id));
+                      setIDs((current) =>
+                        current.filter((entry) => entry !== id),
+                      );
                       setSaved(false);
                     }}
                   >
@@ -157,7 +171,7 @@ export function MaintainersPanel({
               <Group align="flex-end" gap="sm" wrap="wrap">
                 <TextInput
                   label={t("addMaintainer")}
-                  placeholder={t("addMaintainerPlaceholder")}
+                  placeholder={t("placeholder")}
                   value={typed}
                   onChange={(event) => setTyped(event.currentTarget.value)}
                   autoComplete="off"

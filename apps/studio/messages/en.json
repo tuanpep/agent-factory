@@ -3894,5 +3894,24 @@
       },
       "description": "Proposed edits against published versions, reviewed before they apply."
     }
+  },
+  "Maintainers": {
+    "readOnlyTitle": "Read-only",
+    "readOnly": {
+      "agent": "Only the maintainers of this agent or an admin can change them.",
+      "item": "Only the maintainers of this item or an admin can change them."
+    },
+    "title": "Maintainers",
+    "hint": {
+      "agent": "Maintainers can edit the agent and decide change requests.",
+      "item": "Maintainers can edit the item and decide change requests."
+    },
+    "remove": "Remove {name}",
+    "addMaintainer": "Add maintainer",
+    "placeholder": "User ID",
+    "add": "Add",
+    "save": "Save maintainers",
+    "saved": "Maintainers saved.",
+    "required": "At least one maintainer is required."
   }
 }

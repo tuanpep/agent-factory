@@ -1027,6 +1027,7 @@ export function AgentEditor({
               <Stack gap="xl">
                 <BasicsSection {...fieldsProps} />
                 <MaintainersPanel
+                  type="agent"
                   maintainers={
                     detail.maintainers ?? draftRecord?.maintainers ?? []
                   }

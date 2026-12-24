@@ -207,13 +207,13 @@ it("shows only the contributor's own pending toolboxes without calling the queue
     await screen.findByRole("heading", { name: "Home" }),
   ).toBeInTheDocument();
   expect(
-    await screen.findByRole("link", { name: "alice-pending" }),
+    await screen.findByRole("link", { name: /alice-pending/ }),
   ).toHaveAttribute("href", `/toolboxes/${TOOLBOX_ID}?tab=versions`);
-  expect(screen.getByRole("link", { name: "draft-toolbox" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: /draft-toolbox/ })).toHaveAttribute(
     "href",
     `/toolboxes/${DRAFT_ID}`,
   );
-  expect(screen.queryByRole("link", { name: "bob-pending" })).toBeNull();
+  expect(screen.queryByRole("link", { name: /bob-pending/ })).toBeNull();
   expect(screen.queryByText("admin-own-pending")).toBeNull();
   // Agent definitions are admin-only: no request, no broken category, no error.
   expect(mocks.specs).not.toHaveBeenCalled();
@@ -241,10 +241,10 @@ it("calls the review queue for admins and shows the New agent action", async () 
     await screen.findByRole("link", { name: "New agent" }),
   ).toHaveAttribute("href", "/agents/new");
   expect(
-    await screen.findByRole("link", { name: "alice-pending" }),
+    await screen.findByRole("link", { name: /alice-pending/ }),
   ).toBeInTheDocument();
   expect(mocks.queue).toHaveBeenCalledWith({ state: "pending" });
-  expect(screen.getByRole("link", { name: "broken-agent" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: /broken-agent/ })).toHaveAttribute(
     "href",
     `/agents/${AGENT_ID}`,
   );
@@ -265,13 +265,13 @@ it("calls the review queue for admins and shows the New agent action", async () 
 
 it("filters the attention queue without removing launch actions or unrelated panels", async () => {
   renderOverview(contributor);
-  await screen.findByRole("link", { name: "draft-toolbox" });
+  await screen.findByRole("link", { name: /draft-toolbox/ });
   fireEvent.click(await screen.findByRole("button", { name: "Review 1" }));
   expect(
-    screen.queryByRole("link", { name: "draft-toolbox" }),
+    screen.queryByRole("link", { name: /draft-toolbox/ }),
   ).not.toBeInTheDocument();
   expect(
-    screen.getByRole("link", { name: "alice-pending" }),
+    screen.getByRole("link", { name: /alice-pending/ }),
   ).toBeInTheDocument();
   expect(
     screen.getByRole("heading", { name: "Recent runs" }),
@@ -279,7 +279,7 @@ it("filters the attention queue without removing launch actions or unrelated pan
   expect(screen.getByRole("link", { name: "New toolbox" })).toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: "All 2" }));
   expect(
-    screen.getByRole("link", { name: "draft-toolbox" }),
+    screen.getByRole("link", { name: /draft-toolbox/ }),
   ).toBeInTheDocument();
 });
 
@@ -334,7 +334,7 @@ it.each([
   mocks.runs.mockResolvedValue([failedRun("run_1")]);
   renderOverview(user);
 
-  const link = await screen.findByRole("link", { name: /ok-agent, Failed/ });
+  const link = await screen.findByRole("link", { name: /Failed.*ok-agent/ });
   expect(link).toHaveAttribute("href", "/audit/runs?run=run_1");
   const lists = screen.getAllByRole("list");
   expect(lists[0]).toContainElement(link);
@@ -369,7 +369,8 @@ it("shows five failed runs until the failed filter is chosen", async () => {
     [1, 2, 3, 4, 5, 6, 7].map((n) => failedRun(`run_${n}`)),
   );
   renderOverview(contributor);
-  const links = () => screen.queryAllByRole("link", { name: /ok-agent, / });
+  const links = () =>
+    screen.queryAllByRole("link", { name: /Failed.*ok-agent/ });
 
   fireEvent.click(await screen.findByRole("button", { name: "and 2 more" }));
   expect(links()).toHaveLength(7);
@@ -426,10 +427,10 @@ it("keeps other modules working when one resource fails and retries it", async (
 
   expect(await screen.findByText("Registry offline")).toBeInTheDocument();
   expect(
-    await screen.findByRole("link", { name: "draft-toolbox" }),
+    await screen.findByRole("link", { name: /draft-toolbox/ }),
   ).toBeInTheDocument();
   expect(
-    screen.getByRole("link", { name: "alice-pending" }),
+    screen.getByRole("link", { name: /alice-pending/ }),
   ).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));

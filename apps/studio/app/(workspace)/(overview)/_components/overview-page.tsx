@@ -44,8 +44,6 @@ type AttentionRow = {
   name: string;
   href: string;
   detail?: ReactNode;
-  /** Set where rows can share a name, so each link stays distinct. */
-  linkLabel?: string;
 };
 
 /** Failed runs listed beside the other categories; the filter shows the rest. */
@@ -182,7 +180,6 @@ export function OverviewPage() {
           name: run.agent,
           href: `/audit/runs?run=${encodeURIComponent(run.id)}`,
           detail,
-          linkLabel: `${run.agent}, ${detail}`,
         };
       }),
     },
@@ -557,7 +554,7 @@ function AttentionRows({
       )}
       {rows.length > 0 && (
         <ul className={classes.rows} aria-label={label}>
-          {rows.map(({ id, name, href, detail, linkLabel }) => (
+          {rows.map(({ id, name, href, detail }) => (
             <li key={id}>
               <Anchor
                 component={Link}
@@ -565,7 +562,6 @@ function AttentionRows({
                 className={classes.row}
                 underline="never"
                 c="inherit"
-                aria-label={linkLabel ?? name}
               >
                 <Badge variant="light" color={color}>
                   {label}

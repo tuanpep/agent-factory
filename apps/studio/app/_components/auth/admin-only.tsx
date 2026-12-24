@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Anchor, Stack, Text } from "@mantine/core";
+import { Alert, Anchor, Stack, Text, Title } from "@mantine/core";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -14,7 +14,14 @@ export function AdminOnly({ children }: { children: ReactNode }) {
   if (user.role === "admin") return <>{children}</>;
   return (
     <Stack gap="md" maw={520} mx="auto">
-      <Alert color="red" title={t("adminOnly")}>
+      <Alert
+        color="red"
+        title={
+          <Title order={1} fz="inherit" lh="inherit">
+            {t("adminOnly")}
+          </Title>
+        }
+      >
         <Stack gap="xs">
           <Text size="sm">{t("adminOnlyHint")}</Text>
           <Anchor component={Link} href="/" size="sm">

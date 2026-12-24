@@ -3894,5 +3894,24 @@
       },
       "description": "Các chỉnh sửa đề xuất trên phiên bản đã xuất bản, được duyệt trước khi áp dụng."
     }
+  },
+  "Maintainers": {
+    "readOnlyTitle": "Chỉ đọc",
+    "readOnly": {
+      "agent": "Chỉ người duy trì trợ lý này hoặc quản trị viên mới có thể thay đổi.",
+      "item": "Chỉ người duy trì mục này hoặc quản trị viên mới có thể thay đổi."
+    },
+    "title": "Người duy trì",
+    "hint": {
+      "agent": "Người duy trì có thể sửa trợ lý và quyết định yêu cầu thay đổi.",
+      "item": "Người duy trì có thể sửa mục và quyết định yêu cầu thay đổi."
+    },
+    "remove": "Gỡ {name}",
+    "addMaintainer": "Thêm người duy trì",
+    "placeholder": "Mã người dùng",
+    "add": "Thêm",
+    "save": "Lưu người duy trì",
+    "saved": "Đã lưu người duy trì.",
+    "required": "Cần ít nhất một người duy trì."
   }
 }
