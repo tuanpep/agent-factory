@@ -5,6 +5,7 @@ import sharedVi from "@xone/ui/messages/vi.json";
 import { createTranslator } from "next-intl";
 import { expect, it } from "vitest";
 
+import { FIELD_LABEL_KEYS } from "../app/_lib/issues";
 import en from "./en.json";
 import vi from "./vi.json";
 
@@ -26,6 +27,23 @@ it.each([
       `${locale} Toolboxes.nativeTools.${tool}`,
     ).toBeTruthy();
   }
+});
+
+it.each([
+  ["en", en],
+  ["vi", vi],
+])("labels every field an issue summary looks up in %s", (_, messages) => {
+  const fields: Record<string, string> = messages.Components.fields;
+  expect(FIELD_LABEL_KEYS.filter((key) => !fields[key])).toEqual([]);
+});
+
+it.each([
+  ["en", en],
+  ["vi", vi],
+])("names every agent tab differently in %s", (_, messages) => {
+  const { label: _label, ...tabs } = messages.Agents.tabs;
+  const names = Object.values(tabs);
+  expect(new Set(names).size).toBe(names.length);
 });
 
 it.each([
