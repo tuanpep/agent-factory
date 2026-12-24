@@ -16,6 +16,7 @@ import {
 } from "@mantine/core";
 import { IconKey, IconTopologyStar3 } from "@tabler/icons-react";
 import { Auth } from "@xone/contracts/auth";
+import { SsoProviders } from "@xone/ui/components/sso-providers";
 import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -29,8 +30,8 @@ import {
   validateMfaVerify,
 } from "@/app/_lib/auth";
 import { errorMessage } from "@/app/_lib/errors";
+import { ssoSource } from "@/app/_lib/sso-source";
 import * as WebAuthn from "@/app/_lib/webauthn";
-import { SsoProviders } from "./sso-providers";
 import classes from "./login-page.module.css";
 
 type Pending = "credentials" | "mfa" | "passkey" | null;
@@ -258,7 +259,13 @@ export function LoginPage() {
                 >
                   {t("passkey.signIn")}
                 </Button>
-                <SsoProviders divider={false} next={next} />
+                <SsoProviders
+                  source={ssoSource}
+                  next={next}
+                  divider={false}
+                  size="md"
+                  gap="sm"
+                />
               </Stack>
               <Divider label={t("emailDivider")} labelPosition="center" />
               <form onSubmit={submit} noValidate>

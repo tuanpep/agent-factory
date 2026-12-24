@@ -12,9 +12,6 @@
     "required": "Required",
     "invalid": "Couldn’t sign in. Check your email and password.",
     "sso": {
-      "divider": "or",
-      "button": "Sign in with {name}",
-      "failed": "Couldn’t start single sign-on. Try again.",
       "errors": {
         "cancelled": "Sign-in was cancelled.",
         "expired": "That sign-in attempt expired. Try again.",

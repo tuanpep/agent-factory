@@ -20,9 +20,6 @@
     "studioPrinciples": "Agents are data. Tools are reviewed. Runs leave a trace.",
     "invalid": "Invalid email or password.",
     "sso": {
-      "divider": "or",
-      "button": "Sign in with {name}",
-      "failed": "Couldn’t start single sign-on. Try again.",
       "errors": {
         "cancelled": "Sign-in was cancelled.",
         "expired": "That sign-in attempt expired. Try again.",

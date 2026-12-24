@@ -12,9 +12,6 @@
     "required": "Bắt buộc",
     "invalid": "Không thể đăng nhập. Kiểm tra email và mật khẩu.",
     "sso": {
-      "divider": "hoặc",
-      "button": "Đăng nhập với {name}",
-      "failed": "Không thể bắt đầu đăng nhập SSO. Hãy thử lại.",
       "errors": {
         "cancelled": "Bạn đã hủy đăng nhập.",
         "expired": "Lượt đăng nhập đã hết hạn. Hãy thử lại.",

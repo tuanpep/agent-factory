@@ -1,6 +1,6 @@
 # Third-party notices
 
-The theme in `src/theme/` uses or adapts the following open-source work.
+The theme in `src/theme/` and the sign-in components use or adapt the following work.
 
 ## Ant Design colors and token names
 
@@ -35,3 +35,13 @@ SOFTWARE.
 
 Used as dependencies under the MIT License; see their packages in
 `node_modules/@mantine/core/LICENSE` and `node_modules/@tabler/icons-react/LICENSE`.
+
+## Provider logos
+
+- The Google "G" in `src/components/provider-icon.tsx` is Google's, copied
+  unmodified from the sign-in script Google serves at
+  `https://accounts.google.com/gsi/client`. It is a Google trademark, not open
+  source, and is used under Google's Sign in with Google branding guidelines
+  (https://developers.google.com/identity/branding-guidelines).
+- The GitHub mark is the `IconBrandGithubFilled` Tabler icon. GitHub and its
+  mark are trademarks of GitHub, Inc.

@@ -127,6 +127,33 @@ it("offers to connect only providers that are not linked", async () => {
   await waitFor(() => expect(value.connect).toHaveBeenCalledWith("google"));
 });
 
+it("offers Google and GitHub under their own names, with their marks", async () => {
+  const value = source({
+    load: vi.fn().mockResolvedValue([]),
+    providers: vi.fn().mockResolvedValue([
+      { id: "a", name: "Workforce", type: "google" },
+      { id: "b", name: "Engineering", type: "github" },
+      { id: "c", name: "Okta", type: "oidc" },
+    ]),
+  });
+  render(<SettingsPanel account={value} />);
+  openAccount();
+
+  expect(
+    await screen.findByRole("button", { name: "Connect Google" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Connect GitHub" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Connect Okta" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Workforce")).toBeNull();
+  const panel = screen.getByRole("tabpanel");
+  expect(panel.querySelector('[data-provider="google"]')).not.toBeNull();
+  expect(panel.querySelector('[data-provider="github"]')).not.toBeNull();
+});
+
 it("explains how to confirm identity when a change needs a recent sign-in", async () => {
   const refused = () =>
     Promise.reject(Object.assign(new Error("Confirm"), { status: 401 }));

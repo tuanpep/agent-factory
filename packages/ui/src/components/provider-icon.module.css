@@ -1,0 +1,7 @@
+/* Google's logo sits on white in every theme. */
+.google {
+  display: inline-flex;
+  padding: 1px;
+  border-radius: 2px;
+  background: #fff;
+}
