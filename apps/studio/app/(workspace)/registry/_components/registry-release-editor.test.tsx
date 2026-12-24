@@ -226,7 +226,7 @@ it("shows skill file changes between versions", async () => {
   expect(within(files).getByText("Not set")).toBeInTheDocument();
 });
 
-it("shows no differences for the only version", async () => {
+it("offers no comparison for the only version", async () => {
   const versions = [
     Registry.VersionSummary.parse({
       itemID: POLICY_ID,
@@ -248,18 +248,14 @@ it("shows no differences for the only version", async () => {
     if (url.endsWith(`/api/registry/${POLICY_ID}/versions`)) {
       return json(versions);
     }
-    if (url.endsWith(`/api/registry/${POLICY_ID}/versions/1/diff/1`)) {
-      return json({ fields: [], files: [] });
-    }
     throw new Error(`Unexpected fetch ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
 
   render(<RegistryEditor detail={policy()} usage={unused} />);
 
-  expect(
-    await screen.findByText("No differences between the selected versions."),
-  ).toBeInTheDocument();
+  expect(await screen.findByText("v1")).toBeInTheDocument();
+  expect(screen.queryByText("Compare versions")).not.toBeInTheDocument();
 });
 
 it("shows release history for publishes, label moves and deprecations", async () => {

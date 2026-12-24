@@ -596,6 +596,7 @@ export function RegistryEditor({
               content: (
                 <RegistryRelease
                   item={detail}
+                  admin={user.role === "admin"}
                   usage={usage}
                   readOnly={readOnly}
                   summary={status}

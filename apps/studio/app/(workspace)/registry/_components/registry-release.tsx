@@ -17,6 +17,7 @@ import {
 } from "@/app/_components/release/timeline";
 import { errorMessage, mapError } from "@/app/_lib/errors";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { useUserNames } from "@/app/_lib/use-user-names";
 import { manifestApi } from "../_lib/manifest-api";
 import { downloadManifest, manifestFileName } from "../_lib/manifest";
 import {
@@ -55,6 +56,7 @@ export function RegistryRelease({
   draftActions = [],
   onChanged,
   effect,
+  admin = false,
 }: {
   item: Registry.Item;
   usage?: Registry.Usage;
@@ -64,6 +66,7 @@ export function RegistryRelease({
   draftActions?: RowAction[];
   onChanged?: () => void;
   effect?: string;
+  admin?: boolean;
 }) {
   const t = useTranslations("Registry.versions");
   const tLabels = useTranslations("Registry.labels");
@@ -71,6 +74,7 @@ export function RegistryRelease({
   const tRelease = useTranslations("Release");
   const tManifest = useTranslations("Registry.manifest");
   const locale = useLocale();
+  const nameOf = useUserNames(admin, item.maintainers);
   const itemID = item.id;
   const { name, kind } = item;
   const loadVersions = useCallback(
@@ -210,7 +214,7 @@ export function RegistryRelease({
     {
       key: "actor",
       header: tReleases("columns.actor"),
-      render: (row) => <Text size="sm">{row.actor}</Text>,
+      render: (row) => <Text size="sm">{nameOf(row.actor)}</Text>,
     },
     {
       key: "reason",
@@ -298,7 +302,7 @@ export function RegistryRelease({
     note: entry.changelog ?? undefined,
     meta: (
       <>
-        {entry.author} ·{" "}
+        {nameOf(entry.author)} ·{" "}
         <time dateTime={entry.createdAt}>
           {formatHistoryDate(entry.createdAt, locale)}
         </time>

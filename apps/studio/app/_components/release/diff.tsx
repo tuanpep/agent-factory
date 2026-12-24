@@ -156,7 +156,9 @@ export function ReleaseDiff({
   const [from, setFrom] = useState<number>();
   const [to, setTo] = useState<number>();
   const selectedTo = to ?? versions.at(-1);
-  const selectedFrom = from ?? versions.at(-2) ?? selectedTo;
+  // Never the same version on both sides unless the reader picks it.
+  const at = versions.indexOf(selectedTo!);
+  const selectedFrom = from ?? versions[at - 1] ?? versions[at + 1];
   const bound = useCallback(
     () =>
       selectedFrom === undefined || selectedTo === undefined
@@ -168,7 +170,7 @@ export function ReleaseDiff({
     value: String(version),
     label: t("versionLabel", { version }),
   }));
-  if (versions.length === 0) return null;
+  if (versions.length < 2) return null;
   return (
     <FormSection
       id="versions-diff"

@@ -18,7 +18,9 @@ import {
   type TimelineEntry,
 } from "@/app/_components/release/timeline";
 import { errorMessage, isConflict } from "@/app/_lib/errors";
+import type { Maintainer } from "@/app/_lib/maintainers";
 import { useAction, useResource } from "@/app/_lib/use-request";
+import { useUserNames } from "@/app/_lib/use-user-names";
 import {
   fetchAgentDiff,
   fetchAgentVersions,
@@ -42,6 +44,8 @@ export function AgentRelease({
   readOnly = false,
   onMoved,
   onPublishAgain,
+  admin = false,
+  maintainers,
 }: {
   agentID: string;
   name?: string;
@@ -52,12 +56,15 @@ export function AgentRelease({
   readOnly?: boolean;
   onMoved: () => Promise<void>;
   onPublishAgain: () => void;
+  admin?: boolean;
+  maintainers?: readonly Maintainer[];
 }) {
   const t = useTranslations("Agents.versions");
   const tRelease = useTranslations("Release");
   const tComponents = useTranslations("Components");
   const tManifest = useTranslations("Agents.manifest");
   const locale = useLocale();
+  const nameOf = useUserNames(admin, maintainers);
   const load = useCallback(() => fetchAgentVersions(agentID), [agentID]);
   const versions = useResource(`agent:${agentID}:versions`, load);
   const rows = versions.data ?? [];
@@ -138,7 +145,7 @@ export function AgentRelease({
       note: entry.changelog ?? undefined,
       meta: (
         <>
-          {entry.author} ·{" "}
+          {nameOf(entry.author)} ·{" "}
           <time dateTime={entry.createdAt}>
             {formatHistoryDate(entry.createdAt, locale)}
           </time>

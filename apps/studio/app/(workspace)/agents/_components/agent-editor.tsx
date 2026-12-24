@@ -959,6 +959,7 @@ export function AgentEditor({
                 labels={release.labels ?? {}}
                 readOnly={readOnly}
                 canCompare={admin}
+                maintainers={detail.maintainers}
                 onMoved={refreshRelease}
               />
             ) : (
@@ -984,6 +985,8 @@ export function AgentEditor({
             <AgentRelease
               agentID={id}
               name={detail.spec.name}
+              admin={admin}
+              maintainers={detail.maintainers}
               labels={release.labels ?? {}}
               draftAhead={state.draftAhead}
               dirty={guard.dirty}
