@@ -13,7 +13,6 @@ import { LoadState } from "@/app/_components/load-state";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { useResource } from "@/app/_lib/use-request";
-import { AuditTabs } from "./audit-tabs";
 import { RunAuditPanel } from "./run-audit-panel";
 import classes from "./runs-page.module.css";
 
@@ -35,7 +34,6 @@ export function RunsPage() {
   return (
     <Stack gap="lg">
       <PageHeader title={t("title")} />
-      <AuditTabs active="runs" />
       <Select
         label={t("status")}
         placeholder={t("any")}

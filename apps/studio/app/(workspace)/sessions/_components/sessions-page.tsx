@@ -7,6 +7,7 @@ import { PageHeader } from "@xone/ui/components/page-header";
 import { useFormatter, useTranslations } from "next-intl";
 import { useMemo, useState } from "react";
 
+import { AreaTabs } from "@/app/_components/area-tabs";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
@@ -118,6 +119,7 @@ function RevokeOthersModal({
 /** Active session list with per-session revoke and sign out everywhere else. */
 export function SessionsPage() {
   const t = useTranslations("Sessions");
+  const tShell = useTranslations("Shell");
   const format = useFormatter();
   const resource = useResource<Auth.Session[]>("auth.sessions", loadSessions);
   const [notice, setNotice] = useState<string>();
@@ -230,7 +232,7 @@ export function SessionsPage() {
     <PageContainer variant="full">
       <Stack gap="lg">
         <PageHeader
-          title={t("title")}
+          title={tShell("accountSettings")}
           actions={
             <Button
               type="button"
@@ -246,6 +248,7 @@ export function SessionsPage() {
             </Button>
           }
         />
+        <AreaTabs area="account" active="/sessions" />
         {notice && (
           <Alert color="green" role="status">
             {notice}

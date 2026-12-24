@@ -14,13 +14,24 @@ Mantine UI; depends only on `@xone/contracts` and `@xone/ui`.
 | `/registry`, `/registry/new`, `/registry/[id]`    | Registry list with kind tabs (`?kind=policy\|guardrail\|skill\|prompt`) and per-kind editors; admin writes and files             |
 | `/catalog`, `/catalog/[tool]`                     | Compiled tool catalog with `?q=`/`?category=` server filters and read-only detail route                                          |
 | `/providers`, `/providers/new`, `/providers/[id]` | Admin multi-model provider list and editor with write-only API keys                                                              |
+| `/providers/profiles`                             | Admin model profiles that routing rules may select                                                                               |
 | `/users`, `/users/new`, `/users/[id]`             | Admin user list and editor with inline password reset                                                                            |
 | `/secrets`, `/secrets/new`                        | Own write-only secret metadata list and upsert route                                                                             |
 | `/reviews`                                        | Admin toolbox review queue (`?state=pending\|approved\|rejected\|superseded\|all`); a pending row opens the toolbox Versions tab |
 | `/ceiling`                                        | Policy ceiling form; both roles view, admins save                                                                                |
+| `/ceiling/guardrails`                             | Admin platform guardrails                                                                                                        |
 | `/audit`                                          | Admin toolbox-call audit export with URL filters (`from`, `to`, `toolboxID`, `runID`, `limit`)                                   |
+| `/audit/auth`, `/audit/config`                    | Admin sign-in and configuration audit                                                                                            |
+| `/audit/runs`                                     | Run investigation; contributors see their own runs                                                                               |
+| `/settings`                                       | Admin single sign-on                                                                                                             |
 
-Design language: `docs/proposals/studio-design-language.md`.
+Design language: `docs/proposals/studio-design-language.md`. Navigation: `docs/proposals/studio-redesign.md`.
+
+The sidebar has 12 destinations. Some hold several routes as tabs, defined once in `app/_lib/areas.ts`: Tools
+(Toolboxes, Catalog), Models (Providers, Model profiles), Limits (Permission ceiling, Platform guardrails) and Settings
+(Single sign-on and the three audit logs). Security, Secrets, Connections, Sessions and Access tokens are the tabs of
+Account settings, opened from the account menu. A new route in an area goes in that list, so the tabs, the active
+sidebar item and the command palette agree.
 
 The header quick switch (Ctrl/⌘ K) opens an accessible command palette (`app/(workspace)/_components/palette/`) over
 role-filtered pages, agents, toolboxes, registry items and compiled catalog tools, loading the existing list endpoints
@@ -31,8 +42,8 @@ to filtered lists.
 ## Roles and writes
 
 Roles are enforced by the server; hiding or disabling UI is UX only. Signed-in users of both roles can view Overview,
-Agents, Toolboxes, Registry, Catalog, Ceiling and their own Secrets. Contributors have read-only Agents and Registry
-screens and no admin navigation; they manage and validate their own toolbox drafts and submit them for review. Admins
+Agents, Toolboxes, Library (registry), Catalog, the permission ceiling, their own Runs and their own account pages.
+Contributors have read-only Agents and Library screens and no admin navigation; they manage and validate their own toolbox drafts and submit them for review. Admins
 create, edit and delete agents and registry items; publish and roll back admin-owned or legacy toolboxes and
 approve/reject contributor submissions; and manage Providers, Reviews, Users and Audit. Writes use the browser
 `client.*` from the single `app/_lib/client.ts` door, never a feature `actions.ts`.

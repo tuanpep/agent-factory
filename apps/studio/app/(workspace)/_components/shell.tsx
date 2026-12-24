@@ -29,6 +29,7 @@ import {
   IconSelector,
   IconSettings,
   IconTopologyStar3,
+  IconUserCog,
 } from "@tabler/icons-react";
 import { AppHeader } from "@xone/ui/components/app-header";
 import { SettingsDialog } from "@xone/ui/components/settings-dialog";
@@ -49,7 +50,11 @@ import { accountSettings } from "@/app/_components/account-source";
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { ReauthDialog } from "@/app/_components/auth/reauth-dialog";
 import { CommandPalette } from "./palette/palette";
-import { navigationGroups, type NavigationGroup } from "./shell-nav";
+import {
+  activeItem,
+  navigationGroups,
+  type NavigationGroup,
+} from "./shell-nav";
 
 const NAV_WIDTH = 220;
 const RAIL_WIDTH = 52;
@@ -65,14 +70,6 @@ const VISUALLY_HIDDEN: CSSProperties = {
   whiteSpace: "nowrap",
   border: 0,
 };
-
-function isActive(pathname: string, href: string) {
-  return href === "/audit/runs"
-    ? pathname === "/audit" || pathname.startsWith("/audit/")
-    : href === "/"
-      ? pathname === "/"
-      : pathname === href || pathname.startsWith(`${href}/`);
-}
 
 /** Moves focus to the content on client-side route changes and announces the new page title. */
 function RouteAnnouncer() {
@@ -113,6 +110,10 @@ function Navigation({
   const pathname = usePathname();
   const t = useTranslations("Shell.nav");
   const tGroup = useTranslations("Shell.groups");
+  const current = activeItem(
+    pathname,
+    groups.flatMap((group) => group.items),
+  );
 
   return (
     <Stack gap="lg">
@@ -129,7 +130,7 @@ function Navigation({
             ) : null}
             <Stack gap={4}>
               {group.items.map(({ href, label: itemLabel, icon: ItemIcon }) => {
-                const active = isActive(pathname, href);
+                const active = href === current?.href;
                 const link = (
                   <NavLink
                     key={href}
@@ -169,6 +170,7 @@ function Account({
   loggingOut,
   onSettings,
   onLogout,
+  onNavigate,
 }: {
   collapsed?: boolean;
   withinPortal?: boolean;
@@ -176,6 +178,7 @@ function Account({
   loggingOut: boolean;
   onSettings: () => void;
   onLogout: () => void;
+  onNavigate?: () => void;
 }) {
   const t = useTranslations("Shell");
   const [opened, setOpened] = useState(false);
@@ -247,10 +250,20 @@ function Account({
           <NavLink
             py={0}
             className="studio-touch"
+            component={Link}
+            href="/security"
+            label={t("accountSettings")}
+            data-autofocus
+            leftSection={<IconUserCog size={16} aria-hidden />}
+            onClick={() => setOpened(false)}
+            onNavigate={onNavigate}
+          />
+          <NavLink
+            py={0}
+            className="studio-touch"
             component="button"
             type="button"
             label={t("settings")}
-            data-autofocus
             leftSection={<IconSettings size={16} aria-hidden />}
             onClick={() => {
               setOpened(false);
@@ -296,9 +309,10 @@ export function Shell({ children }: { children: ReactNode }) {
     : t("collapseNavigation");
   const groups = navigationGroups(user.role);
   const pathname = usePathname();
-  const active = groups
-    .flatMap((group) => group.items)
-    .find(({ href }) => isActive(pathname, href));
+  const active = activeItem(
+    pathname,
+    groups.flatMap((group) => group.items),
+  );
   const tNav = useTranslations("Shell.nav");
 
   useEffect(() => {
@@ -459,6 +473,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <Box mt="lg">
           <Account
             withinPortal={false}
+            onNavigate={close}
             user={user}
             loggingOut={loggingOut}
             onSettings={() => {

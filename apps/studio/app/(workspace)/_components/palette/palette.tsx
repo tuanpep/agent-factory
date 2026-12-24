@@ -17,6 +17,7 @@ import { useRouter } from "next/navigation";
 import { useId, useState, type KeyboardEvent } from "react";
 
 import { useAuth } from "@/app/_components/auth/auth-context";
+import { areaTabs, type AreaKey } from "@/app/_lib/areas";
 import { client } from "@/app/_lib/client";
 import { useResource } from "@/app/_lib/use-request";
 import { navigationGroups } from "../shell-nav";
@@ -47,13 +48,29 @@ function PaletteContent({ onClose }: { onClose: () => void }) {
   const registry = useResource("registry.list", loadRegistry);
   const tools = useResource("catalog.tools", loadCatalog);
 
-  const pages = navigationGroups(user.role).flatMap((group) =>
-    group.items.map((item) => ({
-      href: item.href,
-      label: tShell(`nav.${item.label}`),
-      detail: tShell(`groups.${group.labelKey}`),
-    })),
-  );
+  const tabPages = (area: AreaKey, detail: string) =>
+    areaTabs(area, user.role).map((tab) => ({
+      href: tab.href,
+      label: tShell(`tabs.${tab.label}`),
+      detail,
+    }));
+  // A destination with tabs is listed tab by tab, so each page is found by its own name.
+  const pages = [
+    ...navigationGroups(user.role).flatMap((group) =>
+      group.items.flatMap((item) =>
+        item.area
+          ? tabPages(item.area, tShell(`nav.${item.label}`))
+          : [
+              {
+                href: item.href,
+                label: tShell(`nav.${item.label}`),
+                detail: tShell(`groups.${group.labelKey}`),
+              },
+            ],
+      ),
+    ),
+    ...tabPages("account", tShell("accountSettings")),
+  ];
   const items = buildPaletteItems({
     pages,
     agents: agents.data ?? [],

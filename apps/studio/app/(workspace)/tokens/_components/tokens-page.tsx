@@ -8,6 +8,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { useState } from "react";
 
+import { AreaTabs } from "@/app/_components/area-tabs";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
@@ -67,6 +68,7 @@ function RevokeTokenModal({
 /** Personal access token metadata list. Raw tokens appear only when created. */
 export function TokensPage() {
   const t = useTranslations("Tokens");
+  const tShell = useTranslations("Shell");
   const format = useFormatter();
   const resource = useResource<Auth.Token[]>("token.list", loadTokens);
   const [notice, setNotice] = useState<string>();
@@ -162,7 +164,7 @@ export function TokensPage() {
     <PageContainer variant="full">
       <Stack gap="lg">
         <PageHeader
-          title={t("title")}
+          title={tShell("accountSettings")}
           actions={
             <Button
               component={Link}
@@ -173,6 +175,7 @@ export function TokensPage() {
             </Button>
           }
         />
+        <AreaTabs area="account" active="/tokens" />
         {notice && (
           <Alert color="green" role="status">
             {notice}

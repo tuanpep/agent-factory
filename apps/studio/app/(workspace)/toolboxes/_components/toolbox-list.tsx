@@ -8,6 +8,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
+import { AreaTabs } from "@/app/_components/area-tabs";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { ListPage } from "@/app/_components/list-page";
 import { ListToolbar } from "@/app/_components/list-toolbar";
@@ -40,6 +41,7 @@ function formatDate(value: string, locale: string): string {
 
 export function ToolboxList() {
   const t = useTranslations("Toolboxes");
+  const tShell = useTranslations("Shell");
   const locale = useLocale();
   const router = useRouter();
   const pathname = usePathname();
@@ -216,7 +218,8 @@ export function ToolboxList() {
   return (
     <>
       <ListPage
-        title={t("title")}
+        title={tShell("areas.tools")}
+        tabs={<AreaTabs area="tools" active="/toolboxes" />}
         actions={
           <Group gap="sm">
             <Button

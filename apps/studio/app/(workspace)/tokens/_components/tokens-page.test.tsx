@@ -82,7 +82,7 @@ it("renders Vietnamese copy in the vi locale", async () => {
   mocks.list.mockResolvedValue([token]);
   render(<TokensPage />, { locale: "vi" });
   expect(
-    screen.getByRole("heading", { name: "Token truy cập" }),
+    screen.getByRole("heading", { name: "Cài đặt tài khoản" }),
   ).toBeInTheDocument();
   await screen.findByText("CI pipeline");
 });

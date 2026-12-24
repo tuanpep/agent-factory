@@ -120,9 +120,10 @@ it("maps a missing item to a not-found state with a return link", async () => {
   expect(
     await screen.findByText("Registry item not found"),
   ).toBeInTheDocument();
-  expect(
-    screen.getByRole("link", { name: "Back to registry" }),
-  ).toHaveAttribute("href", "/registry");
+  expect(screen.getByRole("link", { name: "Back to library" })).toHaveAttribute(
+    "href",
+    "/registry",
+  );
 });
 
 it("renders read-only for contributors and editable for admins", async () => {

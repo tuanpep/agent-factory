@@ -60,29 +60,22 @@
     "nav": {
       "overview": "Trang chủ",
       "agents": "Trợ lý",
-      "toolboxes": "Bộ công cụ",
-      "registry": "Kho thành phần",
-      "catalog": "Danh mục",
-      "ceiling": "Giới hạn quyền",
-      "providers": "Nhà cung cấp",
+      "tools": "Công cụ",
+      "library": "Thư viện",
+      "knowledge": "Kho tri thức",
+      "runs": "Lượt chạy",
       "reviews": "Duyệt",
-      "users": "Người dùng",
-      "audit": "Lượt chạy và kiểm toán",
       "usage": "Sử dụng",
-      "settings": "Cài đặt",
-      "secrets": "Bí mật",
-      "sessions": "Phiên đăng nhập",
-      "tokens": "Token truy cập",
-      "security": "Bảo mật",
-      "connections": "Kết nối",
-      "knowledge": "Kho tri thức"
+      "users": "Người dùng",
+      "models": "Mô hình",
+      "limits": "Giới hạn",
+      "settings": "Cài đặt"
     },
     "groups": {
       "overview": "Tổng quan",
       "build": "Xây dựng",
       "operate": "Vận hành",
-      "govern": "Quản trị",
-      "account": "Tài khoản"
+      "govern": "Quản trị"
     },
     "accountMenu": "Menu tài khoản",
     "accountSettings": "Cài đặt tài khoản",
@@ -90,7 +83,31 @@
     "roles": {
       "admin": "Quản trị",
       "contributor": "Cộng tác viên"
-    }
+    },
+    "areas": {
+      "tools": "Công cụ",
+      "models": "Mô hình",
+      "limits": "Giới hạn",
+      "settings": "Cài đặt"
+    },
+    "tabs": {
+      "toolboxes": "Bộ công cụ",
+      "catalog": "Danh mục",
+      "providers": "Nhà cung cấp",
+      "modelProfiles": "Hồ sơ mô hình",
+      "ceiling": "Trần quyền",
+      "guardrails": "Guardrail nền tảng",
+      "sso": "Đăng nhập một lần",
+      "toolCalls": "Lần gọi công cụ",
+      "signIns": "Đăng nhập",
+      "configuration": "Cấu hình",
+      "security": "Bảo mật",
+      "secrets": "Bí mật",
+      "connections": "Kết nối",
+      "sessions": "Phiên đăng nhập",
+      "tokens": "Token truy cập"
+    },
+    "settings": "Tùy chọn"
   },
   "Common": {
     "save": "Lưu",
@@ -299,6 +316,7 @@
       "enabled": "Bật",
       "expectedDraftVersion": "Phiên bản bản nháp",
       "expectedPublishedVersion": "Phiên bản xuất bản",
+      "fallbacks": "Mô hình dự phòng",
       "from": "Từ",
       "header": "Header",
       "headers": "Header",
@@ -311,6 +329,7 @@
       "maxRedirects": "Chuyển hướng tối đa",
       "maxRequestBytes": "Byte yêu cầu tối đa",
       "maxResponseBytes": "Byte phản hồi tối đa",
+      "maxCost": "Chi phí tối đa",
       "maxSteps": "Giới hạn bước",
       "maxTokens": "Ngân sách token",
       "method": "Phương thức",
@@ -559,7 +578,7 @@
   },
   "Audit": {
     "runs": {
-      "title": "Lượt chạy và kiểm toán",
+      "title": "Lượt chạy",
       "status": "Trạng thái",
       "any": "Mọi trạng thái",
       "empty": "Không có lượt chạy phù hợp",
@@ -803,12 +822,6 @@
         "prompt": "Khối gợi ý",
         "policy": "Chính sách"
       }
-    },
-    "tabs": {
-      "runs": "Lượt chạy",
-      "toolbox": "Lần gọi bộ công cụ",
-      "auth": "Sự kiện xác thực",
-      "config": "Cấu hình"
     },
     "auth": {
       "title": "Kiểm toán xác thực",
@@ -1145,8 +1158,8 @@
       "maintainers": "Người duy trì",
       "triggers": "Kích hoạt",
       "scores": "Điểm số",
-      "tests": "Kiểm thử",
-      "test": "Kiểm thử",
+      "tests": "Ca kiểm thử",
+      "test": "Chạy thử",
       "memory": "Bộ nhớ",
       "effective": "Cấu hình hiệu lực"
     },
@@ -2841,11 +2854,11 @@
     "reload": "Tải lại giới hạn"
   },
   "Registry": {
-    "title": "Kho thành phần",
+    "title": "Thư viện",
     "newTitle": "Mục kho thành phần mới",
     "editTitle": "Mục kho thành phần",
     "new": "Mục mới",
-    "backToList": "Quay lại kho thành phần",
+    "backToList": "Quay lại thư viện",
     "notFoundTitle": "Không tìm thấy mục kho thành phần",
     "notFoundDescription": "Mục này có thể đã bị xóa.",
     "listHint": "Không thể xóa mục đang được trợ lý dùng hoặc đang là giới hạn chính sách.",
@@ -3332,7 +3345,7 @@
     }
   },
   "Settings": {
-    "intro": "Cấu hình đăng nhập một lần và các rào chắn dùng chung cho Studio và Chat.",
+    "intro": "Cấu hình đăng nhập một lần cho Studio và Chat.",
     "title": "Cài đặt",
     "sso": {
       "title": "Nhà cung cấp OIDC",
@@ -3719,13 +3732,13 @@
       "pages": "Trang",
       "agents": "Trợ lý",
       "toolboxes": "Bộ công cụ",
-      "registry": "Kho thành phần",
+      "registry": "Thư viện",
       "catalog": "Công cụ danh mục"
     },
     "sources": {
       "agents": "Trợ lý",
       "toolboxes": "Bộ công cụ",
-      "registry": "Kho thành phần",
+      "registry": "Thư viện",
       "catalog": "Công cụ danh mục"
     },
     "loading": "Đang tải…",

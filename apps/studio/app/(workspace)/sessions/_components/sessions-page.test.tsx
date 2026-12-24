@@ -144,7 +144,7 @@ it("renders Vietnamese copy in the vi locale", async () => {
   mocks.sessions.mockResolvedValue([current, other]);
   render(<SessionsPage />, { locale: "vi" });
   expect(
-    screen.getByRole("heading", { name: "Phiên đăng nhập" }),
+    screen.getByRole("heading", { name: "Cài đặt tài khoản" }),
   ).toBeInTheDocument();
   expect(
     screen.getByRole("button", { name: "Đăng xuất khỏi mọi nơi khác" }),
