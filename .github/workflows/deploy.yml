@@ -1,0 +1,183 @@
+name: Deploy
+
+# Build images on GitHub Actions, push them to GHCR, then have the VPS pull and restart.
+# Nothing compiles on the VPS.
+#
+# Runs after CI succeeds on main, or manually. Note: workflow_run only fires for a
+# workflow file that exists on the default branch, so keep this file on dev too.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# Never cancel a deploy that is already running; queue the next one instead.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/tuanpep/agent-factory
+  DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  images:
+    name: Build image (${{ matrix.name }})
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: server
+            target: server
+            app: ""
+          - name: chat
+            target: site
+            app: chat
+          - name: studio
+            target: site
+            app: studio
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          build-args: |
+            APP=${{ matrix.app }}
+            XONE_SERVER_URL=http://server:3001
+          tags: |
+            ${{ env.IMAGE_PREFIX }}-${{ matrix.name }}:latest
+            ${{ env.IMAGE_PREFIX }}-${{ matrix.name }}:${{ env.DEPLOY_SHA }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.DEPLOY_SHA }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  deploy:
+    name: Deploy to VPS
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    environment:
+      name: production
+      url: https://chat.72.18.214.233.sslip.io
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      DEPLOY_DIR: /opt/agent-factory
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+          persist-credentials: false
+          sparse-checkout: |
+            deploy
+            docker-compose.prod.yml
+
+      - name: Configure SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host vps
+            HostName $VPS_HOST
+            User $VPS_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          EOF
+
+      # Only these files are sent. .env, data/ and backups/ stay on the server untouched.
+      - name: Copy Compose file and Caddyfile
+        run: |
+          ssh vps "mkdir -p '$DEPLOY_DIR/deploy'"
+          rsync -az docker-compose.prod.yml vps:"$DEPLOY_DIR/"
+          rsync -az deploy/Caddyfile vps:"$DEPLOY_DIR/deploy/"
+
+      - name: Pull images, restart, health check, roll back on failure
+        run: |
+          ssh vps "DEPLOY_DIR='$DEPLOY_DIR' NEW_TAG='$DEPLOY_SHA' bash -se" <<'REMOTE'
+          set -euo pipefail
+          cd "$DEPLOY_DIR"
+          test -f .env || { echo "::error::$DEPLOY_DIR/.env is missing"; exit 1; }
+          compose() { IMAGE_TAG="$1" docker compose -f docker-compose.prod.yml "${@:2}"; }
+          PREV_TAG="$(cat .deployed_sha 2>/dev/null || true)"
+
+          healthy() {
+            for url in https://chat.72.18.214.233.sslip.io/ https://chat.72.18.214.233.sslip.io/api/health \
+                       https://studio.72.18.214.233.sslip.io/ https://studio.72.18.214.233.sslip.io/api/health; do
+              ok=0
+              for i in $(seq 1 30); do
+                if curl -fsS --max-time 10 -o /dev/null "$url"; then ok=1; break; fi
+                sleep 5
+              done
+              [ "$ok" = 1 ] || { echo "unhealthy: $url"; return 1; }
+              echo "OK   $url"
+            done
+          }
+
+          compose "$NEW_TAG" config -q
+          compose "$NEW_TAG" pull --quiet
+          if compose "$NEW_TAG" up -d --remove-orphans --wait --wait-timeout 240 && healthy; then
+            [ "$PREV_TAG" = "$NEW_TAG" ] || printf '%s\n' "$PREV_TAG" > .previous_sha
+            printf '%s\n' "$NEW_TAG" > .deployed_sha
+            echo "$NEW_TAG $(date -u +%FT%TZ)" >> .deploy_history
+            docker image prune -f
+            compose "$NEW_TAG" ps
+            exit 0
+          fi
+
+          echo "::error::deploy of $NEW_TAG failed"
+          compose "$NEW_TAG" ps || true
+          compose "$NEW_TAG" logs --tail=80 || true
+          if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$NEW_TAG" ]; then
+            echo "rolling back to $PREV_TAG"
+            compose "$PREV_TAG" up -d --remove-orphans --wait --wait-timeout 240 || true
+            healthy || echo "rollback target is unhealthy too"
+          fi
+          exit 1
+          REMOTE
+
+      - name: Remove SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
