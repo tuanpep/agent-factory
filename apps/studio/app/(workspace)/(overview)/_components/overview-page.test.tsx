@@ -14,6 +14,7 @@ import { OverviewPage } from "./overview-page";
 
 const mocks = vi.hoisted(() => ({
   specs: vi.fn(),
+  agents: vi.fn(),
   toolboxes: vi.fn(),
   registry: vi.fn(),
   catalog: vi.fn(),
@@ -23,7 +24,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/app/_lib/client", () => ({
   client: {
-    agent: { specs: (...args: unknown[]) => mocks.specs(...args) },
+    agent: {
+      specs: (...args: unknown[]) => mocks.specs(...args),
+      list: () => mocks.agents(),
+    },
     toolbox: { list: (...args: unknown[]) => mocks.toolboxes(...args) },
     registry: { list: (...args: unknown[]) => mocks.registry(...args) },
     catalog: { tools: (...args: unknown[]) => mocks.catalog(...args) },
@@ -165,6 +169,9 @@ beforeEach(() => {
       ]),
       agent(HEALTHY_AGENT_ID, "ok-agent"),
     ]);
+  mocks.agents
+    .mockReset()
+    .mockResolvedValue([agent(HEALTHY_AGENT_ID, "ok-agent").spec]);
   mocks.toolboxes.mockReset().mockResolvedValue([
     toolbox(TOOLBOX_ID, "alice-pending", { reviewState: "pending" }),
     toolbox(DRAFT_ID, "draft-toolbox", { publishedVersion: null }),
@@ -200,21 +207,19 @@ it("shows only the contributor's own pending toolboxes without calling the queue
     await screen.findByRole("heading", { name: "Home" }),
   ).toBeInTheDocument();
   expect(
-    await screen.findByRole("link", { name: "broken-agent" }),
-  ).toHaveAttribute("href", `/agents/${AGENT_ID}`);
-  expect(screen.getByRole("link", { name: "alice-pending" })).toHaveAttribute(
-    "href",
-    `/toolboxes/${TOOLBOX_ID}?tab=versions`,
-  );
+    await screen.findByRole("link", { name: "alice-pending" }),
+  ).toHaveAttribute("href", `/toolboxes/${TOOLBOX_ID}?tab=versions`);
   expect(screen.getByRole("link", { name: "draft-toolbox" })).toHaveAttribute(
     "href",
     `/toolboxes/${DRAFT_ID}`,
   );
   expect(screen.queryByRole("link", { name: "bob-pending" })).toBeNull();
   expect(screen.queryByText("admin-own-pending")).toBeNull();
-  expect(
-    screen.getByRole("link", { name: "View broken agents" }),
-  ).toHaveAttribute("href", "/agents?status=broken");
+  // Agent definitions are admin-only: no request, no broken category, no error.
+  expect(mocks.specs).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: /Broken/ })).toBeNull();
+  expect(screen.queryByRole("link", { name: "View broken agents" })).toBeNull();
+  expect(screen.getByRole("region", { name: "Agents" })).toHaveTextContent("1");
   expect(
     screen.getByRole("link", { name: "View unpublished drafts" }),
   ).toHaveAttribute("href", "/toolboxes?published=unpublished");
@@ -239,6 +244,10 @@ it("calls the review queue for admins and shows the New agent action", async () 
     await screen.findByRole("link", { name: "alice-pending" }),
   ).toBeInTheDocument();
   expect(mocks.queue).toHaveBeenCalledWith({ state: "pending" });
+  expect(screen.getByRole("link", { name: "broken-agent" })).toHaveAttribute(
+    "href",
+    `/agents/${AGENT_ID}`,
+  );
   expect(screen.getByText("Alice")).toBeInTheDocument();
   expect(screen.getByText("Version 3")).toBeInTheDocument();
   expect(screen.queryByText("admin-own-pending")).toBeNull();
@@ -256,10 +265,10 @@ it("calls the review queue for admins and shows the New agent action", async () 
 
 it("filters the attention queue without removing launch actions or unrelated panels", async () => {
   renderOverview(contributor);
-  await screen.findByRole("link", { name: "broken-agent" });
+  await screen.findByRole("link", { name: "draft-toolbox" });
   fireEvent.click(await screen.findByRole("button", { name: "Review 1" }));
   expect(
-    screen.queryByRole("link", { name: "broken-agent" }),
+    screen.queryByRole("link", { name: "draft-toolbox" }),
   ).not.toBeInTheDocument();
   expect(
     screen.getByRole("link", { name: "alice-pending" }),
@@ -268,9 +277,9 @@ it("filters the attention queue without removing launch actions or unrelated pan
     screen.getByRole("heading", { name: "Recent runs" }),
   ).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "New toolbox" })).toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("button", { name: "All 3" }));
+  fireEvent.click(await screen.findByRole("button", { name: "All 2" }));
   expect(
-    screen.getByRole("link", { name: "broken-agent" }),
+    screen.getByRole("link", { name: "draft-toolbox" }),
   ).toBeInTheDocument();
 });
 
@@ -360,6 +369,14 @@ it("says all clear only when nothing failed to load or run", async () => {
   ).toHaveTextContent("—");
 });
 
+it("says all clear to a contributor without asking for definitions", async () => {
+  emptySources();
+  renderOverview(contributor);
+  expect(
+    await screen.findByText("Nothing needs attention here."),
+  ).toBeInTheDocument();
+});
+
 it("does not say all clear when the run list failed to load", async () => {
   emptySources();
   mocks.runs.mockRejectedValue(new Error("Runs offline"));
@@ -388,7 +405,7 @@ it("keeps other modules working when one resource fails and retries it", async (
 
   expect(await screen.findByText("Registry offline")).toBeInTheDocument();
   expect(
-    await screen.findByRole("link", { name: "broken-agent" }),
+    await screen.findByRole("link", { name: "draft-toolbox" }),
   ).toBeInTheDocument();
   expect(
     screen.getByRole("link", { name: "alice-pending" }),

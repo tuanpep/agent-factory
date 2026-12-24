@@ -110,7 +110,16 @@ export function OverviewPage() {
   const format = useFormatter();
   const { user } = useAuth();
   const admin = isAdmin(user);
-  const agents = useResource("agent.specs", loadAgents);
+  // Definitions and their errors are admin-only, so contributors count the agents they can run.
+  const specs = useResource(
+    admin ? "agent.specs" : "overview:no-agent-specs",
+    () => (admin ? loadAgents() : Promise.resolve(undefined)),
+  );
+  const listed = useResource(
+    admin ? "overview:no-agent-list" : "agent.list",
+    () => (admin ? Promise.resolve(undefined) : client.agent.list()),
+  );
+  const agents = admin ? specs : listed;
   const toolboxes = useResource("toolbox.list", loadToolboxes);
   const registry = useResource("registry.list", loadRegistry);
   const tools = useResource("catalog.tools", loadCatalog);
@@ -122,7 +131,7 @@ export function OverviewPage() {
   const [filter, setFilter] = useState("all");
   const summary = summarizeOverview({
     user,
-    agents: agents.data ?? [],
+    agents: specs.data ?? [],
     toolboxes: toolboxes.data ?? [],
     registry: registry.data ?? [],
     tools: tools.data ?? [],
@@ -155,7 +164,7 @@ export function OverviewPage() {
     });
   }
 
-  const categories = [
+  const everyCategory = [
     {
       key: "failed",
       label: t("triage.failed"),
@@ -222,6 +231,9 @@ export function OverviewPage() {
       })),
     },
   ];
+  const categories = everyCategory.filter(
+    ({ key }) => admin || key !== "broken",
+  );
   const visible =
     filter === "all"
       ? categories
@@ -277,17 +289,23 @@ export function OverviewPage() {
       <SimpleGrid cols={{ base: 2, lg: 4 }} spacing="md">
         <Metric
           label={t("cards.agents")}
-          value={format.number(summary.counts.agents)}
+          value={format.number(
+            admin ? summary.counts.agents : (listed.data?.length ?? 0),
+          )}
           resource={agents}
           note={
-            <Anchor
-              component={Link}
-              href="/agents?status=broken"
-              c={summary.brokenAgents.length ? "red" : "dimmed"}
-              size="xs"
-            >
-              {t("triage.brokenCount", { count: summary.brokenAgents.length })}
-            </Anchor>
+            admin && (
+              <Anchor
+                component={Link}
+                href="/agents?status=broken"
+                c={summary.brokenAgents.length ? "red" : "dimmed"}
+                size="xs"
+              >
+                {t("triage.brokenCount", {
+                  count: summary.brokenAgents.length,
+                })}
+              </Anchor>
+            )
           }
         />
         <Metric
@@ -417,9 +435,11 @@ export function OverviewPage() {
                 {t("triage.activity")}
               </Anchor>
             )}
-            <Anchor component={Link} href="/agents?status=broken">
-              {t("agents.shortcut")}
-            </Anchor>
+            {admin && (
+              <Anchor component={Link} href="/agents?status=broken">
+                {t("agents.shortcut")}
+              </Anchor>
+            )}
             <Anchor component={Link} href="/toolboxes?published=unpublished">
               {t("drafts.shortcut")}
             </Anchor>
