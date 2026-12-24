@@ -28,6 +28,3 @@
 {$STUDIO_HOST:studio.72.18.214.233.sslip.io} {
 	import site studio:3000
 }
-
-# Other apps on this VPS (e.g. Doop) add site blocks in /opt/caddy-sites/*.caddy.
-import /etc/caddy/sites/*.caddy
