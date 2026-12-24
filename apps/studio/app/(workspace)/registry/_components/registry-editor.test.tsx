@@ -683,7 +683,7 @@ it("chooses the primary action from the saved state", () => {
 it.each([
   ["versions", "Release", "Versions"],
   ["labels", "Release", "Versions"],
-  ["changes", "Release", "Changes"],
+  ["changes", "Release", "Change requests"],
   ["maintainers", "Settings", undefined],
   ["usage", "Operate", undefined],
 ])("keeps the old ?tab=%s link working", (value, tab, section) => {
