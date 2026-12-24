@@ -15,7 +15,7 @@ import { IconPlus } from "@tabler/icons-react";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { LoadState } from "@/app/_components/load-state";
@@ -23,7 +23,12 @@ import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { isAdmin } from "@/app/_lib/roles";
 import { useResource } from "@/app/_lib/use-request";
-import { summarizeOverview } from "../_lib/summary";
+import {
+  attentionNotice,
+  FAILED_RUN_DAYS,
+  summarizeOverview,
+  summarizeRuns,
+} from "../_lib/summary";
 import classes from "./overview-page.module.css";
 
 const loadAgents = () => client.agent.specs();
@@ -39,7 +44,12 @@ type AttentionRow = {
   name: string;
   href: string;
   detail?: ReactNode;
+  /** Set where rows can share a name, so each link stays distinct. */
+  linkLabel?: string;
 };
+
+/** Failed runs listed beside the other categories; the filter shows the rest. */
+const FAILED_PREVIEW = 5;
 
 function Result({
   resource,
@@ -96,6 +106,7 @@ function Metric({
 
 export function OverviewPage() {
   const t = useTranslations("Overview");
+  const stop = useTranslations("RunOutcome.stop");
   const format = useFormatter();
   const { user } = useAuth();
   const admin = isAdmin(user);
@@ -119,21 +130,12 @@ export function OverviewPage() {
   });
   const reviewResource = admin ? pending : toolboxes;
   const now = new Date();
-  const startOfDay = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-  ).getTime();
+  const runSummary = summarizeRuns(runs.data ?? [], now);
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
   // Child usage is already folded into its parent. Count only top-level runs here.
   const topLevelRuns = (runs.data ?? []).filter(
     (run) => run.parentRunID === null,
   );
-  const today = topLevelRuns.filter(
-    (run) => Date.parse(run.createdAt) >= startOfDay,
-  );
-  const ended = today.filter((run) => run.status !== "running");
-  const completed = ended.filter((run) => run.status === "completed").length;
   const spend = new Map<string, { id: string; name: string; cost: number }>();
   for (const run of topLevelRuns) {
     if (Date.parse(run.createdAt) < startOfMonth) continue;
@@ -154,6 +156,27 @@ export function OverviewPage() {
   }
 
   const categories = [
+    {
+      key: "failed",
+      label: t("triage.failed"),
+      color: "red",
+      resource: runs,
+      rows: runSummary.failed.map((run) => {
+        const reason =
+          run.stopReason === "criteria_unmet" ||
+          run.stopReason === "criteria_unverified"
+            ? stop(run.stopReason)
+            : t(`triage.status.${run.status}`);
+        const detail = `${reason} · ${format.dateTime(new Date(run.at), { dateStyle: "short", timeStyle: "short" })}`;
+        return {
+          id: run.id,
+          name: run.agent,
+          href: `/audit/runs?run=${encodeURIComponent(run.id)}`,
+          detail,
+          linkLabel: `${run.agent}, ${detail}`,
+        };
+      }),
+    },
     {
       key: "broken",
       label: t("triage.broken"),
@@ -207,6 +230,12 @@ export function OverviewPage() {
     ({ resource }) => resource.data !== undefined,
   );
   const allCount = categories.reduce((sum, { rows }) => sum + rows.length, 0);
+  const source = ({ resource, rows }: (typeof categories)[number]) => ({
+    data: resource.data,
+    error: resource.error,
+    rows,
+  });
+  const notice = attentionNotice(categories.map(source), visible.map(source));
 
   return (
     <Stack gap="xl">
@@ -254,7 +283,7 @@ export function OverviewPage() {
             <Anchor
               component={Link}
               href="/agents?status=broken"
-              c="red"
+              c={summary.brokenAgents.length ? "red" : "dimmed"}
               size="xs"
             >
               {t("triage.brokenCount", { count: summary.brokenAgents.length })}
@@ -263,14 +292,14 @@ export function OverviewPage() {
         />
         <Metric
           label={t("triage.runsToday")}
-          value={format.number(today.length)}
+          value={format.number(runSummary.today)}
           resource={runs}
         />
         <Metric
           label={t("triage.successRate")}
           value={
-            ended.length
-              ? format.number(completed / ended.length, {
+            runSummary.finished
+              ? format.number(runSummary.succeeded / runSummary.finished, {
                   style: "percent",
                   maximumFractionDigits: 1,
                 })
@@ -278,9 +307,14 @@ export function OverviewPage() {
           }
           resource={runs}
           note={
-            <Text size="xs" c="dimmed">
-              {t("triage.unsuccessful", { count: ended.length - completed })}
-            </Text>
+            runSummary.finished > 0 && (
+              <Text size="xs" c="dimmed">
+                {t("triage.sample", {
+                  used: runSummary.succeeded,
+                  total: runSummary.finished,
+                })}
+              </Text>
+            )
           }
         />
         <Metric
@@ -306,9 +340,14 @@ export function OverviewPage() {
           aria-labelledby="attention-title"
         >
           <Group justify="space-between" px="lg" py="lg">
-            <Title order={2} size="h4" id="attention-title">
-              {t("triage.title")}
-            </Title>
+            <div>
+              <Title order={2} size="h4" id="attention-title">
+                {t("triage.title")}
+              </Title>
+              <Text c="dimmed" size="xs">
+                {t("triage.failedWindow", { number: FAILED_RUN_DAYS })}
+              </Text>
+            </div>
             <div
               role="group"
               aria-label={t("triage.filters")}
@@ -339,21 +378,37 @@ export function OverviewPage() {
               ))}
             </div>
           </Group>
-          {visible.map(({ key, label, color, rows, resource }) => (
-            <AttentionRows
-              key={key}
-              label={label}
-              color={color}
-              rows={rows}
-              resource={resource}
-            />
-          ))}
-          {visible.every(
-            ({ rows, resource }) =>
-              resource.data !== undefined && rows.length === 0,
-          ) && (
+          {visible.map(({ key, label, color, rows, resource }) => {
+            const shown =
+              key === "failed" && filter === "all"
+                ? rows.slice(0, FAILED_PREVIEW)
+                : rows;
+            return (
+              <Fragment key={key}>
+                <AttentionRows
+                  label={label}
+                  color={color}
+                  rows={shown}
+                  resource={resource}
+                />
+                {shown.length < rows.length && (
+                  <div className={classes.footer}>
+                    <Button
+                      variant="subtle"
+                      size="xs"
+                      className="studio-touch"
+                      onClick={() => setFilter(key)}
+                    >
+                      {t("more", { count: rows.length - shown.length })}
+                    </Button>
+                  </div>
+                )}
+              </Fragment>
+            );
+          })}
+          {notice && (
             <Text c="dimmed" px="lg" py="xl">
-              {t("triage.clear")}
+              {t(notice === "clear" ? "triage.clear" : "triage.emptyFilter")}
             </Text>
           )}
           <Group px="lg" py="md" className={classes.footer}>
@@ -479,42 +534,46 @@ function AttentionRows({
   rows: AttentionRow[];
   resource: Resource;
 }) {
-  if (resource.data === undefined)
-    return (
-      <div className={classes.footer}>
-        <Result resource={resource}>{null}</Result>
-      </div>
-    );
-  if (!rows.length) return null;
+  const failure = resource.data === undefined || resource.error !== undefined;
+  if (!failure && !rows.length) return null;
   return (
-    <ul className={classes.rows} aria-label={label}>
-      {rows.map(({ id, name, href, detail }) => (
-        <li key={id}>
-          <Anchor
-            component={Link}
-            href={href}
-            className={classes.row}
-            underline="never"
-            c="inherit"
-            aria-label={name}
-          >
-            <Badge variant="light" color={color}>
-              {label}
-            </Badge>
-            <div>
-              <Text fw={600}>{name}</Text>
-              {detail && (
-                <Text c="dimmed" size="xs">
-                  {detail}
-                </Text>
-              )}
-            </div>
-            <span aria-hidden className={classes.arrow}>
-              ›
-            </span>
-          </Anchor>
-        </li>
-      ))}
-    </ul>
+    <>
+      {failure && (
+        <div className={classes.footer}>
+          <Result resource={{ ...resource, data: undefined }}>{null}</Result>
+        </div>
+      )}
+      {rows.length > 0 && (
+        <ul className={classes.rows} aria-label={label}>
+          {rows.map(({ id, name, href, detail, linkLabel }) => (
+            <li key={id}>
+              <Anchor
+                component={Link}
+                href={href}
+                className={classes.row}
+                underline="never"
+                c="inherit"
+                aria-label={linkLabel ?? name}
+              >
+                <Badge variant="light" color={color}>
+                  {label}
+                </Badge>
+                <div>
+                  <Text fw={600}>{name}</Text>
+                  {detail && (
+                    <Text c="dimmed" size="xs">
+                      {detail}
+                    </Text>
+                  )}
+                </div>
+                <span aria-hidden className={classes.arrow}>
+                  ›
+                </span>
+              </Anchor>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }

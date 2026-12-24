@@ -292,12 +292,92 @@ it("computes today's metrics and estimated spend from top-level run records", as
   ]);
   renderOverview(contributor);
   expect(await screen.findByText("50%")).toBeInTheDocument();
+  expect(screen.getByText("1 of 2 runs")).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Runs today" })).toHaveTextContent(
     "2",
   );
   expect(
     screen.getByRole("region", { name: "Spend this month" }),
   ).toHaveTextContent("$0.75");
+});
+
+const failedRun = (id: string) => ({
+  id,
+  createdAt: new Date().toISOString(),
+  agent: "ok-agent",
+  agentID: HEALTHY_AGENT_ID,
+  parentRunID: null,
+  status: "failed",
+  toolCalls: 0,
+  usage: { cost: 0 },
+});
+
+function emptySources() {
+  mocks.specs.mockResolvedValue([]);
+  mocks.toolboxes.mockResolvedValue([]);
+  mocks.queue.mockResolvedValue([]);
+}
+
+it.each([
+  ["contributor", contributor],
+  ["admin", admin],
+])("puts failed runs first and links them for the %s", async (_role, user) => {
+  mocks.runs.mockResolvedValue([failedRun("run_1")]);
+  renderOverview(user);
+
+  const link = await screen.findByRole("link", { name: /ok-agent, Failed/ });
+  expect(link).toHaveAttribute("href", "/audit/runs?run=run_1");
+  const lists = screen.getAllByRole("list");
+  expect(lists[0]).toContainElement(link);
+  expect(
+    screen.getByText("Failed runs from the last 7 days"),
+  ).toBeInTheDocument();
+});
+
+it("shows five failed runs until the failed filter is chosen", async () => {
+  mocks.runs.mockResolvedValue(
+    [1, 2, 3, 4, 5, 6, 7].map((n) => failedRun(`run_${n}`)),
+  );
+  renderOverview(contributor);
+  const links = () => screen.queryAllByRole("link", { name: /ok-agent, / });
+
+  fireEvent.click(await screen.findByRole("button", { name: "and 2 more" }));
+  expect(links()).toHaveLength(7);
+  expect(screen.getByRole("button", { name: "Failed 7" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+});
+
+it("says all clear only when nothing failed to load or run", async () => {
+  emptySources();
+  renderOverview(admin);
+  expect(
+    await screen.findByText("Nothing needs attention here."),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("region", { name: "Success rate" }),
+  ).toHaveTextContent("—");
+});
+
+it("does not say all clear when the run list failed to load", async () => {
+  emptySources();
+  mocks.runs.mockRejectedValue(new Error("Runs offline"));
+  renderOverview(admin);
+  expect((await screen.findAllByText("Runs offline")).length).toBeGreaterThan(
+    0,
+  );
+  await screen.findByRole("button", { name: "Draft 0" });
+  expect(screen.queryByText("Nothing needs attention here.")).toBeNull();
+});
+
+it("does not say all clear under an empty filter while runs have failed", async () => {
+  emptySources();
+  mocks.runs.mockResolvedValue([failedRun("run_1")]);
+  renderOverview(admin);
+  fireEvent.click(await screen.findByRole("button", { name: "Broken 0" }));
+  expect(screen.getByText("No items in this filter.")).toBeInTheDocument();
+  expect(screen.queryByText("Nothing needs attention here.")).toBeNull();
 });
 
 it("keeps other modules working when one resource fails and retries it", async () => {

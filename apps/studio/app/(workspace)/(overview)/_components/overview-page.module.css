@@ -36,8 +36,8 @@
 }
 
 .filters button[aria-pressed="true"] {
-  background: var(--mantine-primary-color-filled);
-  color: var(--mantine-primary-color-contrast, white);
+  background: var(--antd-color-bg-elevated);
+  box-shadow: 0 0 0 1px var(--antd-color-border);
   font-weight: 600;
 }
 
