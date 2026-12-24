@@ -12,7 +12,7 @@ import {
 } from "@mantine/core";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
-import { IconAlertTriangle, IconGitFork, IconTrash } from "@tabler/icons-react";
+import { IconAlertTriangle } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -26,22 +26,20 @@ import {
 
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
-import { EditorPage } from "@/app/_components/editor-page";
 import {
   FieldIssueSummary,
   useFieldLabels,
 } from "@/app/_components/field-issue-summary";
-import { FormSection } from "@/app/_components/form-section";
-import { SaveStatus, type SaveState } from "@/app/_components/save-status";
-import {
-  SectionPanels,
-  type SectionTabItem,
-} from "@/app/_components/section-tabs";
-import { StickyActionBar } from "@/app/_components/sticky-actions";
+import type { SaveState } from "@/app/_components/save-status";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
+import {
+  WorkbenchFrame,
+  type WorkbenchSection,
+} from "@/app/_components/workbench-frame";
 import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
+import { canDirectPublish, canSubmit, isAdmin } from "@/app/_lib/roles";
 import {
   issueRows,
   toIssues,
@@ -50,17 +48,18 @@ import {
 } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { ToolboxAgentsPanel } from "../agents/agents-panel";
 import { AuthSchemesPanel } from "./auth-schemes-panel";
-import { ChangesPanel } from "../changes/changes-panel";
+import { ToolboxChanges } from "../changes/toolbox-changes";
 import { ForkModal } from "../fork-modal";
 import { SettingsPanel } from "../settings/settings-panel";
 import { GeneralPanel } from "./general-panel";
+import { useKeptSections } from "./kept-sections";
 import { OperationsPanel } from "./operations-panel";
 import { SourcesPanel } from "./sources-panel";
 import { canMaintainToolbox } from "../../_lib/settings";
 import { parseToolboxTab, validationTabCounts } from "../../_lib/tabs";
 import { TestPanel } from "../test/test-panel";
-import { hashMatchState } from "../../_lib/toolbox-diff";
 import {
   afterDraftSave,
   afterPublishedChange,
@@ -74,11 +73,24 @@ import {
   type SourceDraft,
   type ToolboxDraft,
 } from "../../_lib/toolbox-form";
-import { VersionsPanel } from "../versions/versions-panel";
+import { manifestApi } from "../../_lib/manifest-api";
+import { hashMatchState } from "../../_lib/toolbox-diff";
+import { primaryAction, statusParts } from "../../_lib/workbench";
+import { PublishDialog } from "../versions/publish-dialog";
+import { ToolboxRelease } from "../versions/toolbox-release";
 
 const ISSUE_SUMMARY_ID = "field-issues";
 
 const loadSecrets = () => client.secret.list();
+
+function downloadFile(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 function ValidationAlert({
   validation,
@@ -125,6 +137,7 @@ function ValidationAlert({
 
 export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
   const t = useTranslations("Toolboxes");
+  const tReview = useTranslations("Toolboxes.versions.review");
   const tEditor = useTranslations("Toolboxes.editor");
   const tTabs = useTranslations("Toolboxes.tabs");
   const tActions = useTranslations("Toolboxes.actions");
@@ -149,6 +162,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     publishedVersion: detail?.publishedVersion ?? null,
   }));
   const [issues, setIssues] = useState<Issues>({});
+  const [releasing, setReleasing] = useState<"publish" | "submit">();
   const [conflict, setConflict] = useState<Toolbox.Conflict>();
   const [validation, setValidation] = useState<Toolbox.Validation>();
   const [saved, setSaved] = useState(false);
@@ -160,6 +174,10 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string>();
   const [forkOpen, setForkOpen] = useState(false);
+  const [exportError, setExportError] = useState<string>();
+  const [exporting, setExporting] = useState(false);
+  const [reloads, setReloads] = useState(0);
+  const kept = useKeptSections(reloads);
   const { pending, runDetailed } = useAction();
   const deleteAction = useAction();
   const secrets = useResource("secret.list", loadSecrets);
@@ -415,6 +433,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     setSaved(false);
     setFailure(undefined);
     setEditorRevision((value) => value + 1);
+    setReloads((value) => value + 1);
     invalidate("toolbox.list");
     invalidate(`toolbox:${current.id}`);
   }
@@ -436,6 +455,16 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     return true;
   }
 
+  async function handleExport(id: string, version: number, name: string) {
+    setExportError(undefined);
+    setExporting(true);
+    await manifestApi
+      .export(id, version, `${name}.json`)
+      .then(({ blob, filename }) => downloadFile(blob, filename))
+      .catch((cause: unknown) => setExportError(mapError(cause).message));
+    setExporting(false);
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void handleSave();
@@ -449,12 +478,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
   }
 
   const tabCounts = validation ? validationTabCounts(validation.errors) : {};
-  const badge = (count: number | undefined) =>
-    count ? (
-      <Badge size="sm" variant="light" color="red">
-        {count}
-      </Badge>
-    ) : undefined;
+  const busy = pending || deleteAction.pending;
 
   const saveState: SaveState =
     pending && busyKind === "save"
@@ -467,34 +491,122 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
             ? "saved"
             : "clean";
 
-  const matchState = loaded ? hashMatchState(loaded) : undefined;
-  const meta = loaded ? (
-    <Group gap="xs" wrap="wrap">
-      {loaded.publishedVersion === null ? (
-        <StatusBadge kind="projection" value="unpublished" />
-      ) : (
-        <Group gap={4} wrap="nowrap">
-          <StatusBadge kind="projection" value="published" />
-          <Text size="sm" fw={500}>
-            {tEditor("meta.publishedVersion", {
-              version: loaded.publishedVersion,
-            })}
-          </Text>
-        </Group>
-      )}
-      {matchState && <StatusBadge kind="projection" value={matchState} />}
-      {loaded.reviewState ? (
+  const status = statusParts(user, loaded)
+    .map((part) =>
+      tEditor(`status.${part}`, { version: loaded?.publishedVersion ?? 0 }),
+    )
+    .concat(loaded && !draft.enabled ? [tEditor("status.disabled")] : [])
+    .join(" · ");
+
+  const health = loaded ? (
+    <>
+      {(loaded.reviewState === "pending" ||
+        loaded.reviewState === "rejected") && (
         <StatusBadge kind="toolboxReview" value={loaded.reviewState} />
-      ) : (
-        <Text size="sm" c="dimmed">
-          {tEditor("meta.noReview")}
-        </Text>
       )}
-      <Badge variant="light" color={draft.enabled ? "green" : "gray"}>
-        {tEditor(draft.enabled ? "meta.enabled" : "meta.disabled")}
-      </Badge>
-    </Group>
+      {!draft.enabled && (
+        <Badge variant="light" color="gray">
+          {tEditor("meta.disabled")}
+        </Badge>
+      )}
+    </>
   ) : undefined;
+
+  const next = primaryAction({
+    user,
+    detail: loaded,
+    dirty: guard.dirty,
+    canManage,
+  });
+  // Publishing and submitting start here; deciding a review happens beside the draft in the Release tab.
+  const primary =
+    next === "save"
+      ? {
+          label: tActions("saveDraft"),
+          submit: true,
+          loading: pending && busyKind === "save",
+          disabled: busy,
+        }
+      : next === "publish" || next === "submit"
+        ? {
+            label: tActions(next),
+            onClick: () => setReleasing(next),
+            disabled: busy,
+          }
+        : next && tab !== "versions"
+          ? {
+              label: tActions(next),
+              onClick: () => changeTab("versions"),
+              disabled: busy,
+            }
+          : undefined;
+  // What the header is not offering is still on the draft: publishing it again, or past a waiting review.
+  const draftActions =
+    !loaded || guard.dirty || busy
+      ? []
+      : [
+          ...(next !== "publish" && canDirectPublish(user, loaded)
+            ? [
+                {
+                  key: "publish",
+                  label: tReview(
+                    hashMatchState(loaded) === "matches"
+                      ? "publishAgain"
+                      : "publishNow",
+                  ),
+                  onClick: () => setReleasing("publish"),
+                },
+              ]
+            : []),
+          ...(next !== "submit" && !isAdmin(user) && canSubmit(user, loaded)
+            ? [
+                {
+                  key: "submit",
+                  label: tReview("submit"),
+                  onClick: () => setReleasing("submit"),
+                },
+              ]
+            : []),
+        ];
+
+  const menu = loaded
+    ? {
+        export: {
+          label:
+            loaded.publishedVersion === null
+              ? tActions("export")
+              : tActions("exportVersion", { version: loaded.publishedVersion }),
+          disabled: loaded.publishedVersion === null || exporting,
+          disabledReason:
+            loaded.publishedVersion === null
+              ? tActions("exportUnpublished")
+              : undefined,
+          onClick: () => {
+            if (loaded.publishedVersion !== null)
+              void handleExport(
+                loaded.id,
+                loaded.publishedVersion,
+                loaded.spec.name,
+              );
+          },
+        },
+        copy: {
+          label: tFork("action"),
+          disabled: busy,
+          onClick: () => setForkOpen(true),
+        },
+        delete: canManage
+          ? {
+              label: tActions("delete"),
+              disabled: busy,
+              onClick: () => {
+                setDeleteError(undefined);
+                setDeleteOpen(true);
+              },
+            }
+          : undefined,
+      }
+    : undefined;
 
   const publishedLabel =
     conflict?.current.publishedVersion === null ||
@@ -502,279 +614,242 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       ? tEditor("meta.unpublished")
       : `v${conflict.current.publishedVersion}`;
 
-  const tabItems: SectionTabItem[] = [
-    {
-      value: "general",
-      label: tTabs("general"),
-      badge: badge(tabCounts.general),
+  const contents = {
+    general: (
+      <GeneralPanel
+        draft={draft}
+        issues={issues}
+        readOnly={!canManage}
+        prefixEditable={isNew && canManage}
+        onChange={(patch) => applyDraft({ ...draft, ...patch })}
+      />
+    ),
+    sources: (
+      <SourcesPanel
+        sources={draft.sources}
+        issues={issues}
+        readOnly={!canManage}
+        secretNames={secretNames}
+        toolboxID={loaded?.id}
+        expectedDraftVersion={expected.draftVersion}
+        dirty={guard.dirty}
+        onChange={changeSources}
+        onSynced={applyImportedDetail}
+        onConflict={showConflict}
+      />
+    ),
+    auth: (
+      <AuthSchemesPanel
+        schemes={draft.auth}
+        issues={issues}
+        readOnly={!canManage}
+        onChange={changeAuth}
+      />
+    ),
+    operations: (
+      <OperationsPanel
+        sources={draft.sources}
+        issues={issues}
+        validation={validation}
+        labels={labels}
+        readOnly={!canManage}
+        selected={searchParams.get("op") ?? undefined}
+        toolboxID={loaded?.id}
+        expectedDraftVersion={expected.draftVersion}
+        revision={`${
+          loaded
+            ? `${loaded.id}:${loaded.draftVersion}:${loaded.draftHash}`
+            : "new"
+        }:${editorRevision}`}
+        dirty={guard.dirty}
+        onSelect={changeOperationSelection}
+        onChange={changeSources}
+        onImported={applyImportedDetail}
+        onConflict={showConflict}
+      />
+    ),
+    test: (
+      <TestPanel
+        toolboxID={loaded?.id}
+        draft={draft}
+        lastTest={loaded?.lastTest ?? null}
+        canManage={canManage}
+        dirty={guard.dirty}
+        issues={issues}
+        onTestsChange={(tests) => applyDraft({ ...draft, tests })}
+      />
+    ),
+    versions: (
+      <ToolboxRelease
+        detail={loaded}
+        user={user}
+        expected={expected}
+        dirty={guard.dirty}
+        busy={pending || deleteAction.pending}
+        onDetailChange={applyReviewDetail}
+        onReviewChange={applyReviewRecord}
+        onConflict={showConflict}
+        onNavigate={guard.onNavigate}
+        draftActions={draftActions}
+      />
+    ),
+    changes: loaded && (
+      <ToolboxChanges
+        detail={loaded}
+        user={user}
+        onDetailChange={applyReviewDetail}
+      />
+    ),
+    agents: loaded && (
+      <ToolboxAgentsPanel detail={loaded} onNavigate={guard.onNavigate} />
+    ),
+    settings: loaded && (
+      <SettingsPanel
+        detail={loaded}
+        user={user}
+        onDetailChange={applyReviewDetail}
+      />
+    ),
+  };
+
+  const validateButton = (
+    <Group justify="flex-end">
+      <Button
+        type="button"
+        variant="default"
+        onClick={() => void handleValidate()}
+        disabled={!loaded || !canManage || busy}
+        loading={pending && busyKind === "validate"}
+        title={
+          !loaded
+            ? tEditor("validateNeedsSave")
+            : !canManage
+              ? tEditor("ownerHint")
+              : undefined
+        }
+      >
+        {tActions("validate")}
+      </Button>
+    </Group>
+  );
+  const section = (
+    value: keyof typeof contents,
+    count?: number,
+  ): WorkbenchSection => ({
+    value,
+    label: tTabs(value),
+    count,
+    content: kept.slot(value),
+  });
+  const build = (value: "general" | "sources" | "auth" | "operations") => {
+    const entry = section(value, tabCounts[value]);
+    return {
+      ...entry,
       content: (
-        <GeneralPanel
-          draft={draft}
-          issues={issues}
-          readOnly={!canManage}
-          prefixEditable={isNew && canManage}
-          onChange={(patch) => applyDraft({ ...draft, ...patch })}
-        />
+        <Stack gap="md">
+          {validateButton}
+          {entry.content}
+        </Stack>
       ),
-    },
-    {
-      value: "auth",
-      label: tTabs("auth"),
-      badge: badge(tabCounts.auth),
-      content: (
-        <AuthSchemesPanel
-          schemes={draft.auth}
-          issues={issues}
-          readOnly={!canManage}
-          onChange={changeAuth}
-        />
-      ),
-    },
-    {
-      value: "sources",
-      label: tTabs("sources"),
-      badge: badge(tabCounts.sources),
-      content: (
-        <SourcesPanel
-          sources={draft.sources}
-          issues={issues}
-          readOnly={!canManage}
-          secretNames={secretNames}
-          toolboxID={loaded?.id}
-          expectedDraftVersion={expected.draftVersion}
-          dirty={guard.dirty}
-          onChange={changeSources}
-          onSynced={applyImportedDetail}
-          onConflict={showConflict}
-        />
-      ),
-    },
-    {
-      value: "operations",
-      label: tTabs("operations"),
-      badge: badge(tabCounts.operations),
-      content: (
-        <OperationsPanel
-          sources={draft.sources}
-          issues={issues}
-          validation={validation}
-          labels={labels}
-          readOnly={!canManage}
-          selected={searchParams.get("op") ?? undefined}
-          toolboxID={loaded?.id}
-          expectedDraftVersion={expected.draftVersion}
-          revision={`${
-            loaded
-              ? `${loaded.id}:${loaded.draftVersion}:${loaded.draftHash}`
-              : "new"
-          }:${editorRevision}`}
-          dirty={guard.dirty}
-          onSelect={changeOperationSelection}
-          onChange={changeSources}
-          onImported={applyImportedDetail}
-          onConflict={showConflict}
-        />
-      ),
-    },
-    {
-      value: "test",
-      label: tTabs("test"),
-      badge: badge(tabCounts.test),
-      content: (
-        <TestPanel
-          toolboxID={loaded?.id}
-          draft={draft}
-          lastTest={loaded?.lastTest ?? null}
-          canManage={canManage}
-          dirty={guard.dirty}
-          issues={issues}
-          onTestsChange={(tests) => applyDraft({ ...draft, tests })}
-        />
-      ),
-    },
-    {
-      value: "versions",
-      label: tTabs("versions"),
-      badge: badge(tabCounts.versions),
-      content: (
-        <VersionsPanel
-          detail={loaded}
-          user={user}
-          expected={expected}
-          dirty={guard.dirty}
-          busy={pending || deleteAction.pending}
-          onDetailChange={applyReviewDetail}
-          onReviewChange={applyReviewRecord}
-          onConflict={showConflict}
-          onNavigate={guard.onNavigate}
-        />
-      ),
-    },
-    {
-      value: "changes",
-      label: tTabs("changes"),
-      content: loaded ? (
-        <ChangesPanel
-          detail={loaded}
-          user={user}
-          onDetailChange={applyReviewDetail}
-        />
-      ) : (
-        <FormSection id="changes" title={tTabs("changes")}>
-          <Text size="sm" c="dimmed">
-            {t("changes.saveFirst")}
-          </Text>
-        </FormSection>
-      ),
-    },
-    {
-      value: "settings",
-      label: tTabs("settings"),
-      content: loaded ? (
-        <SettingsPanel
-          detail={loaded}
-          user={user}
-          onDetailChange={applyReviewDetail}
-        />
-      ) : (
-        <FormSection id="settings" title={tTabs("settings")}>
-          <Text size="sm" c="dimmed">
-            {t("settings.saveFirst")}
-          </Text>
-        </FormSection>
-      ),
-    },
-  ];
+    };
+  };
 
   return (
-    <EditorPage
-      tabs={{
-        items: tabItems,
-        value: tab,
-        onChange: changeTab,
-        ariaLabel: tTabs("label"),
-      }}
-      width="toolbox"
-      title={
-        draft.name.trim() ||
-        (loaded ? tEditor("untitled") : tEditor("newTitle"))
-      }
-      breadcrumbs={
-        <Anchor
-          component={Link}
-          href="/toolboxes"
-          size="sm"
-          onNavigate={guard.onNavigate}
-        >
-          {tEditor("breadcrumb")}
-        </Anchor>
-      }
-      meta={meta}
-      actions={
-        loaded ? (
-          <Group gap="sm" wrap="wrap">
-            <Button
-              variant="default"
-              leftSection={<IconGitFork size={16} aria-hidden />}
-              onClick={() => setForkOpen(true)}
-              disabled={pending || deleteAction.pending}
-            >
-              {tFork("action")}
-            </Button>
-            {canManage && (
-              <Button
-                variant="subtle"
-                color="red"
-                leftSection={<IconTrash size={16} aria-hidden />}
-                onClick={() => {
-                  setDeleteError(undefined);
-                  setDeleteOpen(true);
-                }}
-                disabled={pending || deleteAction.pending}
-              >
-                {tActions("delete")}
-              </Button>
-            )}
-          </Group>
-        ) : undefined
-      }
-    >
+    <>
       <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
-        <Stack gap="xl">
-          {conflict && (
-            <Alert
-              color="red"
-              title={tEditor("conflict.title")}
-              icon={<IconAlertTriangle size={18} aria-hidden />}
+        <WorkbenchFrame
+          width="toolbox"
+          title={
+            draft.name.trim() ||
+            (loaded ? tEditor("untitled") : tEditor("newTitle"))
+          }
+          breadcrumbs={
+            <Anchor
+              component={Link}
+              href="/toolboxes"
+              size="sm"
+              onNavigate={guard.onNavigate}
             >
-              <Stack gap="sm">
-                <Text size="sm">
-                  {tEditor("conflict.hint", {
-                    draft: conflict.current.draftVersion,
-                    published: publishedLabel,
-                  })}
-                </Text>
-                <Button
-                  size="xs"
-                  variant="default"
-                  w="fit-content"
-                  onClick={() => setReloadOpen(true)}
-                >
-                  {tEditor("conflict.reload")}
-                </Button>
+              {tEditor("breadcrumb")}
+            </Anchor>
+          }
+          health={health}
+          status={status}
+          saveStatus={{ state: saveState, error: failure }}
+          primary={primary}
+          menu={menu}
+          tabs={{
+            value: tab,
+            onChange: changeTab,
+            groups: {
+              build: [
+                build("general"),
+                build("sources"),
+                build("auth"),
+                build("operations"),
+              ],
+              test: [section("test", tabCounts.test)],
+              release: loaded
+                ? [section("versions"), section("changes")]
+                : undefined,
+              operate: loaded ? [section("agents")] : undefined,
+              settings: loaded ? [section("settings")] : undefined,
+            },
+          }}
+          notices={
+            (conflict ||
+              (loaded && !canManage) ||
+              exportError ||
+              validation ||
+              Object.keys(issues).length > 0) && (
+              <Stack gap="md">
+                {conflict && (
+                  <Alert
+                    color="red"
+                    title={tEditor("conflict.title")}
+                    icon={<IconAlertTriangle size={18} aria-hidden />}
+                  >
+                    <Stack gap="sm">
+                      <Text size="sm">
+                        {tEditor("conflict.hint", {
+                          draft: conflict.current.draftVersion,
+                          published: publishedLabel,
+                        })}
+                      </Text>
+                      <Button
+                        size="xs"
+                        variant="default"
+                        w="fit-content"
+                        onClick={() => setReloadOpen(true)}
+                      >
+                        {tEditor("conflict.reload")}
+                      </Button>
+                    </Stack>
+                  </Alert>
+                )}
+                {loaded && !canManage && (
+                  <Alert color="yellow" title={tEditor("readOnlyTitle")}>
+                    <Text size="sm">{tEditor("ownerHint")}</Text>
+                  </Alert>
+                )}
+                {exportError && (
+                  <Alert color="red" role="alert">
+                    <Text size="sm">{exportError}</Text>
+                  </Alert>
+                )}
+                <FieldIssueSummary
+                  issues={issues}
+                  labels={labels}
+                  id={ISSUE_SUMMARY_ID}
+                />
+                {validation && (
+                  <ValidationAlert validation={validation} labels={labels} />
+                )}
               </Stack>
-            </Alert>
-          )}
-          {loaded && !canManage && (
-            <Alert color="yellow" title={tEditor("readOnlyTitle")}>
-              <Text size="sm">{tEditor("ownerHint")}</Text>
-            </Alert>
-          )}
-          <FieldIssueSummary
-            issues={issues}
-            labels={labels}
-            id={ISSUE_SUMMARY_ID}
-          />
-          {validation && (
-            <ValidationAlert validation={validation} labels={labels} />
-          )}
-          <SectionPanels items={tabItems} />
-          <StickyActionBar>
-            <SaveStatus state={saveState} error={failure} />
-            <Group gap="sm" wrap="wrap">
-              <Button
-                type="button"
-                variant="default"
-                onClick={() => void handleValidate()}
-                disabled={
-                  !loaded || !canManage || pending || deleteAction.pending
-                }
-                loading={pending && busyKind === "validate"}
-                title={
-                  !loaded
-                    ? tEditor("validateNeedsSave")
-                    : !canManage
-                      ? tEditor("ownerHint")
-                      : undefined
-                }
-              >
-                {tActions("validate")}
-              </Button>
-              <Button
-                type="submit"
-                disabled={
-                  !canManage ||
-                  pending ||
-                  deleteAction.pending ||
-                  (!isNew && !guard.dirty)
-                }
-                loading={pending && busyKind === "save"}
-              >
-                {tActions("saveDraft")}
-              </Button>
-            </Group>
-          </StickyActionBar>
-        </Stack>
+            )
+          }
+        />
+        {kept.portals(contents)}
       </form>
       <ConfirmModal
         opened={reloadOpen}
@@ -788,6 +863,17 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       >
         <Text size="sm">{tEditor("conflict.reloadBody")}</Text>
       </ConfirmModal>
+      {loaded && releasing && (
+        <PublishDialog
+          mode={releasing}
+          detail={loaded}
+          expected={expected}
+          onClose={() => setReleasing(undefined)}
+          onDetailChange={applyReviewDetail}
+          onReviewChange={applyReviewRecord}
+          onConflict={showConflict}
+        />
+      )}
       {loaded && (
         <ForkModal
           opened={forkOpen}
@@ -819,6 +905,6 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
           )}
         </Stack>
       </ConfirmModal>
-    </EditorPage>
+    </>
   );
 }

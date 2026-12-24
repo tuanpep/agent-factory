@@ -282,10 +282,19 @@ describe("AuthAuditPage", () => {
     expect(screen.getByRole("button", { name: "Download JSON" })).toBeEnabled();
   });
 
-  it("switches to the toolbox calls audit tab", () => {
+  it("links to the other audit tabs under Settings", () => {
     renderPage(admin);
-    fireEvent.click(screen.getByRole("tab", { name: "Toolbox calls" }));
-    expect(navigation.push).toHaveBeenCalledWith("/audit");
+    for (const [name, href] of [
+      ["Single sign-on", "/settings"],
+      ["Tool calls", "/audit"],
+      ["Configuration", "/audit/config"],
+    ]) {
+      expect(screen.getByRole("tab", { name })).toHaveAttribute("href", href);
+    }
+    expect(screen.getByRole("tab", { name: "Sign-ins" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 
   it("refuses contributors with the AdminOnly message and no request", () => {
@@ -307,7 +316,7 @@ describe("AuthAuditPage", () => {
   it("renders Vietnamese copy in the vi locale", () => {
     render(<AuthAuditPage />, { locale: "vi" });
     expect(
-      screen.getByRole("heading", { name: "Kiểm toán xác thực" }),
+      screen.getByRole("heading", { name: "Cài đặt" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Tạo bản xuất" }),

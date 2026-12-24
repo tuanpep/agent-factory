@@ -54,6 +54,13 @@ function skill(): Registry.Item {
 
 const unused = { agents: [], ceiling: false };
 
+async function choose(version: string, action: string) {
+  fireEvent.click(
+    screen.getByRole("button", { name: `Actions for ${version}` }),
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+}
+
 beforeEach(() => {
   clearClientCache();
   nav.search = "tab=versions";
@@ -119,15 +126,15 @@ it("shows history with changelog and author and diffs any two versions side by s
 
   render(<RegistryEditor detail={policy()} usage={unused} />);
 
-  const history = await screen.findByRole("table", {
-    name: "Registry item versions",
-  });
+  const history = await screen.findByRole("list", { name: "Versions" });
+  await within(history).findByText("v2");
   expect(within(history).getByText("v1")).toBeInTheDocument();
   expect(within(history).getByText("v2")).toBeInTheDocument();
   expect(within(history).getByText("Initial release")).toBeInTheDocument();
-  expect(within(history).getByText("No changelog")).toBeInTheDocument();
-  expect(within(history).getByText("alice")).toBeInTheDocument();
-  expect(within(history).getByText("system")).toBeInTheDocument();
+  expect(within(history).getByText(/alice/)).toBeInTheDocument();
+  expect(within(history).getByText(/system/)).toBeInTheDocument();
+  // Hashes wait behind the version's details.
+  expect(screen.queryByText(/a{64}/)).toBeNull();
 
   const diffTable = await screen.findByRole("table", {
     name: "Version diff",
@@ -210,16 +217,16 @@ it("shows skill file changes between versions", async () => {
 
   render(<RegistryEditor detail={skill()} usage={unused} />);
 
-  expect(await screen.findByText("Skill file changes")).toBeInTheDocument();
+  expect(await screen.findByText("File changes")).toBeInTheDocument();
   const files = await screen.findByRole("table", {
-    name: "Skill file changes between versions",
+    name: "File changes between versions",
   });
   expect(within(files).getByText("policy.pdf")).toBeInTheDocument();
   expect(within(files).getByText(fileHash)).toBeInTheDocument();
   expect(within(files).getByText("Not set")).toBeInTheDocument();
 });
 
-it("shows no differences for the only version", async () => {
+it("offers no comparison for the only version", async () => {
   const versions = [
     Registry.VersionSummary.parse({
       itemID: POLICY_ID,
@@ -241,18 +248,14 @@ it("shows no differences for the only version", async () => {
     if (url.endsWith(`/api/registry/${POLICY_ID}/versions`)) {
       return json(versions);
     }
-    if (url.endsWith(`/api/registry/${POLICY_ID}/versions/1/diff/1`)) {
-      return json({ fields: [], files: [] });
-    }
     throw new Error(`Unexpected fetch ${url}`);
   });
   vi.stubGlobal("fetch", fetchMock);
 
   render(<RegistryEditor detail={policy()} usage={unused} />);
 
-  expect(
-    await screen.findByText("No differences between the selected versions."),
-  ).toBeInTheDocument();
+  expect(await screen.findByText("v1")).toBeInTheDocument();
+  expect(screen.queryByText("Compare versions")).not.toBeInTheDocument();
 });
 
 it("shows release history for publishes, label moves and deprecations", async () => {
@@ -400,9 +403,8 @@ it("deprecates a version with an optional reason", async () => {
 
   render(<RegistryEditor detail={policy()} usage={unused} />);
 
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Deprecate version 2" }),
-  );
+  await screen.findByRole("button", { name: "Details of v2" });
+  await choose("v2", "Deprecate version 2");
   const dialog = await screen.findByRole("dialog");
   fireEvent.change(within(dialog).getByLabelText("Reason (optional)"), {
     target: { value: "Replaced" },
@@ -420,8 +422,8 @@ it("deprecates a version with an optional reason", async () => {
   );
 });
 
-it("shows unpublished changes only with autoPromote off and publishes with or without production", async () => {
-  nav.search = "editor";
+it("says what is not live, publishes the saved item and makes the latest version live", async () => {
+  nav.search = "tab=versions";
   const detail = policy({ labels: { latest: 2, production: 1 } });
   const version = Registry.Version.parse({
     itemID: POLICY_ID,
@@ -465,7 +467,14 @@ it("shows unpublished changes only with autoPromote off and publishes with or wi
         });
         return json(promoted);
       }
-      throw new Error(`Unexpected fetch ${url}`);
+      if (url.endsWith(`/api/registry/${POLICY_ID}/versions`)) {
+        return json([version]);
+      }
+      if (url.endsWith(`/labels/production/gate`)) {
+        return json({ requireTests: false });
+      }
+      if (url.endsWith(`/api/registry/${POLICY_ID}/checks`)) return json([]);
+      return json([]);
     },
   );
   vi.stubGlobal("fetch", fetchMock);
@@ -473,8 +482,14 @@ it("shows unpublished changes only with autoPromote off and publishes with or wi
 
   render(<RegistryEditor detail={detail} usage={unused} onReload={onReload} />);
 
-  expect(await screen.findByText("Unpublished changes")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+  expect(
+    await screen.findByText("v1 is live · v2 is not live yet"),
+  ).toBeInTheDocument();
+  // Publishing again is the draft's own action; the Release tab has no button for it.
+  expect(
+    screen.queryByRole("button", { name: "Publish saved item" }),
+  ).toBeNull();
+  await choose("Draft", "Publish saved item");
   await waitFor(() =>
     expect(writes).toEqual([
       {
@@ -485,16 +500,16 @@ it("shows unpublished changes only with autoPromote off and publishes with or wi
     ]),
   );
 
-  fireEvent.click(
-    screen.getByRole("button", { name: "Publish to production" }),
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Make v2 live" })).toBeEnabled(),
   );
+  fireEvent.click(screen.getByRole("button", { name: "Make v2 live" }));
+  const dialog = await screen.findByRole("dialog");
+  const confirm = within(dialog).getByRole("button", { name: "Promote" });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
   await waitFor(() =>
     expect(writes).toEqual([
-      {
-        url: `/api/registry/${POLICY_ID}/versions`,
-        method: "POST",
-        body: "{}",
-      },
       {
         url: `/api/registry/${POLICY_ID}/versions`,
         method: "POST",
@@ -539,7 +554,7 @@ function stubDownload() {
   };
 }
 
-it("exports a published version from the version table and downloads the attachment", async () => {
+it("exports a published version from its row menu and downloads the attachment", async () => {
   const versions = [
     Registry.VersionSummary.parse({
       itemID: POLICY_ID,
@@ -590,8 +605,8 @@ it("exports a published version from the version table and downloads the attachm
   const download = stubDownload();
 
   render(<RegistryEditor detail={policy()} usage={unused} />);
-  await screen.findByRole("table", { name: "Registry item versions" });
-  fireEvent.click(screen.getByRole("button", { name: "Export version 2" }));
+  await screen.findByRole("button", { name: "Details of v2" });
+  await choose("v2", "Export version 2");
 
   await waitFor(() =>
     expect(fetchMock).toHaveBeenCalledWith(
@@ -608,7 +623,7 @@ it("exports a published version from the version table and downloads the attachm
   download.restore();
 });
 
-it("shows an export failure in the versions panel", async () => {
+it("shows an export failure above the versions", async () => {
   const versions = [
     Registry.VersionSummary.parse({
       itemID: POLICY_ID,
@@ -649,8 +664,8 @@ it("shows an export failure in the versions panel", async () => {
   vi.stubGlobal("fetch", fetchMock);
 
   render(<RegistryEditor detail={policy()} usage={unused} />);
-  await screen.findByRole("table", { name: "Registry item versions" });
-  fireEvent.click(screen.getByRole("button", { name: "Export version 1" }));
+  await screen.findByRole("button", { name: "Details of v1" });
+  await choose("v1", "Export version 1");
   expect(
     await screen.findByText("No exported version with that number"),
   ).toBeInTheDocument();

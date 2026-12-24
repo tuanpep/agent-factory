@@ -40,14 +40,19 @@ import {
   type AgentListQuery,
 } from "../_lib/list-query";
 import { AgentManifestImportModal } from "./manifest-import";
+import { RunnableAgentsList } from "./runnable-agents-list";
 
 const loadAgentSpecs = () => client.agent.specs();
 
-/** P1 agents catalog with URL-backed search, filters and sorting. */
+/** Administrators manage every definition; contributors see the agents they can run. */
 export function AgentsListPage() {
-  const t = useTranslations("Agents");
   const { user } = useAuth();
-  const admin = isAdmin(user);
+  return isAdmin(user) ? <AllAgentsList /> : <RunnableAgentsList />;
+}
+
+/** P1 agents catalog with URL-backed search, filters and sorting. */
+function AllAgentsList() {
+  const t = useTranslations("Agents");
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -161,26 +166,19 @@ export function AgentsListPage() {
       header: t("columns.category"),
       render: ({ spec }) => spec.category,
     },
-    ...(admin
-      ? [
-          {
-            key: "actions",
-            header: t("columns.actions"),
-            align: "right" as const,
-            render: ({ spec }: AgentSpec.Detail) => (
-              <Group gap="xs" wrap="nowrap" justify="flex-end">
-                <Anchor component={Link} href={`/agents/${spec.id}`} size="sm">
-                  {t("edit")}
-                </Anchor>
-                <DeleteButton
-                  name={spec.name}
-                  onConfirm={() => remove(spec.id)}
-                />
-              </Group>
-            ),
-          },
-        ]
-      : []),
+    {
+      key: "actions",
+      header: t("columns.actions"),
+      align: "right" as const,
+      render: ({ spec }: AgentSpec.Detail) => (
+        <Group gap="xs" wrap="nowrap" justify="flex-end">
+          <Anchor component={Link} href={`/agents/${spec.id}`} size="sm">
+            {t("edit")}
+          </Anchor>
+          <DeleteButton name={spec.name} onConfirm={() => remove(spec.id)} />
+        </Group>
+      ),
+    },
   ];
 
   const firstLoad = resource.data === undefined;
@@ -197,15 +195,13 @@ export function AgentsListPage() {
           tone: filtered ? ("filtered" as const) : ("global" as const),
           ...(filtered
             ? { onClearFilters: clearFilters }
-            : admin
-              ? {
-                  action: {
-                    label: t("new"),
-                    href: "/agents/new",
-                    icon: <IconPlus size={16} aria-hidden />,
-                  },
-                }
-              : {}),
+            : {
+                action: {
+                  label: t("new"),
+                  href: "/agents/new",
+                  icon: <IconPlus size={16} aria-hidden />,
+                },
+              }),
         }
       : undefined;
 
@@ -300,25 +296,23 @@ export function AgentsListPage() {
         title={t("title")}
         description={t("intro")}
         actions={
-          admin ? (
-            <Group gap="sm">
-              <Button
-                type="button"
-                variant="default"
-                leftSection={<IconUpload size={16} aria-hidden />}
-                onClick={() => setImportOpened(true)}
-              >
-                {t("manifest.open")}
-              </Button>
-              <Button
-                component={Link}
-                href="/agents/new"
-                leftSection={<IconPlus size={16} aria-hidden />}
-              >
-                {t("new")}
-              </Button>
-            </Group>
-          ) : undefined
+          <Group gap="sm">
+            <Button
+              type="button"
+              variant="default"
+              leftSection={<IconUpload size={16} aria-hidden />}
+              onClick={() => setImportOpened(true)}
+            >
+              {t("manifest.open")}
+            </Button>
+            <Button
+              component={Link}
+              href="/agents/new"
+              leftSection={<IconPlus size={16} aria-hidden />}
+            >
+              {t("new")}
+            </Button>
+          </Group>
         }
         toolbar={toolbar}
         loading={firstLoad}

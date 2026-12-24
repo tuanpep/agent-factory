@@ -4,7 +4,6 @@ import {
   Alert,
   Button,
   Group,
-  MultiSelect,
   Paper,
   PasswordInput,
   Select,
@@ -14,27 +13,25 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import type { Provider } from "@xone/contracts/provider";
-import type { Registry } from "@xone/contracts/registry";
 import type { Settings } from "@xone/contracts/settings";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
-import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
-import { useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent, type RefObject } from "react";
 
 import {
   FieldIssueSummary,
   fieldAnchorId,
-  focusFirstInvalid,
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
-import { LoadState } from "@/app/_components/load-state";
-import { PageContainer } from "@/app/_components/page-container";
-import { SaveStatus, type SaveState } from "@/app/_components/save-status";
+import {
+  PlatformSettingsPage,
+  SettingsFailure,
+  SettingsSubmit,
+  type SettingsSave,
+} from "@/app/_components/platform-settings";
 import { client } from "@/app/_lib/client";
-import { mapError, type MappedError } from "@/app/_lib/errors";
-import { issueAt, type Issues } from "@/app/_lib/issues";
-import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { issueAt } from "@/app/_lib/issues";
+import { invalidate } from "@/app/_lib/use-request";
 import { hasPermissiveWildcard } from "../_lib/permission-rules";
 import {
   blankProvider,
@@ -42,37 +39,26 @@ import {
   validateSsoSettings,
   type SsoProviderDraft,
 } from "../_lib/sso-settings";
-import { ModelProfilesSection } from "./model-profiles-section";
-
-const loadSettings = () => client.settings.get();
 
 function SsoSettingsForm({
   settings,
-  guardrails,
-  providers,
+  form,
+  formRef,
   onReload,
 }: {
   settings: Settings.Detail;
-  guardrails: readonly Registry.Summary[];
-  providers: readonly Provider.Info[];
+  form: SettingsSave;
+  formRef: RefObject<HTMLFormElement | null>;
   onReload: () => void;
 }) {
   const t = useTranslations("Settings");
   const [drafts, setDrafts] = useState<SsoProviderDraft[]>(() =>
     settings.sso.providers.map(draftOf),
   );
-  const [platformGuardrails, setPlatformGuardrails] = useState<string[]>(() => [
-    ...settings.guardrails,
-  ]);
-  const [profiles, setProfiles] = useState(() => settings.modelProfiles ?? []);
-  const [issues, setIssues] = useState<Issues>({});
-  const [error, setError] = useState<MappedError>();
-  const [saveState, setSaveState] = useState<SaveState>("clean");
-  const formRef = useRef<HTMLFormElement>(null);
-  const { pending, runDetailed } = useAction();
+  const { issues, pending } = form;
 
   function update(index: number, patch: Partial<SsoProviderDraft>) {
-    setSaveState("dirty");
+    form.touched();
     setDrafts((list) =>
       list.map((item, current) =>
         current === index ? { ...item, ...patch } : item,
@@ -81,27 +67,23 @@ function SsoSettingsForm({
   }
 
   function add() {
-    setSaveState("dirty");
+    form.touched();
     setDrafts((list) => [...list, blankProvider()]);
   }
 
   function remove(index: number) {
-    setSaveState("dirty");
+    form.touched();
     setDrafts((list) => list.filter((_, current) => current !== index));
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    setError(undefined);
     const parsed = validateSsoSettings(drafts);
     if ("issues" in parsed) {
-      setIssues(parsed.issues);
-      if (formRef.current) focusFirstInvalid(parsed.issues, formRef.current);
+      form.invalid(parsed.issues);
       return;
     }
-    setIssues({});
-    setSaveState("saving");
-    const result = await runDetailed(async () => {
+    const saved = await form.save(async () => {
       const secrets = await client.secret.list();
       const revisions = new Map(
         secrets.map((secret) => [secret.name, secret.revision]),
@@ -115,25 +97,12 @@ function SsoSettingsForm({
       }
       return client.settings.update({
         ...settings,
-        guardrails: platformGuardrails,
-        modelProfiles: profiles,
         sso: { providers: parsed.providers },
       });
     });
-    if ("failure" in result) {
-      const mapped = mapError(result.failure);
-      setIssues(mapped.issues);
-      setError(mapped);
-      setSaveState("error");
-      if (formRef.current && Object.keys(mapped.issues).length > 0) {
-        focusFirstInvalid(mapped.issues, formRef.current);
-      }
-      return;
-    }
+    if (!saved) return;
     setDrafts(parsed.providers.map(draftOf));
-    invalidate("settings.info");
     invalidate("secret.list");
-    setSaveState("saved");
   }
 
   return (
@@ -164,22 +133,7 @@ function SsoSettingsForm({
           }
         >
           <FieldIssueSummary issues={issues} id="settings-issues" />
-          {error && (
-            <Alert color="red" title={t("failed")} role="alert">
-              <Stack gap="sm">
-                <Text size="sm">{error.message}</Text>
-                <Button
-                  type="button"
-                  variant="default"
-                  size="xs"
-                  w="fit-content"
-                  onClick={onReload}
-                >
-                  {t("reload")}
-                </Button>
-              </Stack>
-            </Alert>
-          )}
+          <SettingsFailure error={form.error} onReload={onReload} />
           {drafts.length === 0 && (
             <Text size="sm" c="dimmed">
               {t("sso.empty")}
@@ -342,44 +296,7 @@ function SsoSettingsForm({
             );
           })}
         </FormSection>
-        <FormSection
-          id="platform-guardrails"
-          title={t("guardrails.title")}
-          description={t("guardrails.description")}
-        >
-          <MultiSelect
-            id={fieldAnchorId("guardrails")}
-            label={t("guardrails.label")}
-            data={guardrails.map((item) => ({
-              value: item.id,
-              label: item.name,
-            }))}
-            value={platformGuardrails}
-            onChange={(value) => {
-              setSaveState("dirty");
-              setPlatformGuardrails(value);
-            }}
-            placeholder={t("guardrails.placeholder")}
-            searchable
-            disabled={pending}
-          />
-        </FormSection>
-        <ModelProfilesSection
-          profiles={profiles}
-          providers={providers}
-          issues={issues}
-          disabled={pending}
-          onChange={(next) => {
-            setSaveState("dirty");
-            setProfiles(next);
-          }}
-        />
-        <Group gap="sm">
-          <Button type="submit" loading={pending}>
-            {t("save")}
-          </Button>
-          <SaveStatus state={saveState} error={error?.message} />
-        </Group>
+        <SettingsSubmit form={form} />
       </Stack>
     </form>
   );
@@ -388,35 +305,16 @@ function SsoSettingsForm({
 /** Admin platform settings: OIDC single sign-on providers with write-only client secrets. */
 export function SettingsPage() {
   const t = useTranslations("Settings");
-  const resource = useResource<Settings.Detail>("settings.info", loadSettings);
-  const guardrails = useResource("registry.list:guardrail", () =>
-    client.registry.list({ kind: "guardrail" }),
-  );
-  const providers = useResource("provider.list", () => client.provider.list());
-
   return (
-    <PageContainer variant="form">
-      <Stack gap="lg">
-        <PageHeader title={t("title")} />
-        <Text c="dimmed">{t("intro")}</Text>
-        {resource.data === undefined ? (
-          <LoadState
-            error={
-              resource.error === undefined
-                ? undefined
-                : mapError(resource.error).message
-            }
-            onRetry={resource.reload}
-          />
-        ) : (
-          <SsoSettingsForm
-            settings={resource.data}
-            guardrails={guardrails.data ?? []}
-            providers={providers.data ?? []}
-            onReload={resource.reload}
-          />
-        )}
-      </Stack>
-    </PageContainer>
+    <PlatformSettingsPage area="settings" active="/settings" intro={t("intro")}>
+      {({ settings, reload, form, formRef }) => (
+        <SsoSettingsForm
+          settings={settings}
+          form={form}
+          formRef={formRef}
+          onReload={reload}
+        />
+      )}
+    </PlatformSettingsPage>
   );
 }

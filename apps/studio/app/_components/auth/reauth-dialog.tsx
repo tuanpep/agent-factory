@@ -69,6 +69,16 @@ export function ReauthDialog() {
       opened={opened}
       onClose={close}
       title={t("title")}
+      // The control that hit the refusal is usually disabled by then, which leaves the keyboard nowhere to return to.
+      onExitTransitionEnd={() =>
+        setTimeout(() => {
+          if (document.activeElement === document.body) {
+            document
+              .getElementById("main-content")
+              ?.focus({ preventScroll: true });
+          }
+        })
+      }
       centered
       closeButtonProps={{ "aria-label": t("close") }}
     >

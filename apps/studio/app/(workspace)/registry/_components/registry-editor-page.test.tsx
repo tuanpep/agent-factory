@@ -1,6 +1,6 @@
 import { Client } from "@xone/contracts/client";
 import { Registry } from "@xone/contracts/registry";
-import { screen } from "@testing-library/react";
+import { screen, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
@@ -90,7 +90,7 @@ it("renders /registry/new for admins without a usage loading state", async () =>
     screen.getByText("Usage is checked after the item is saved."),
   ).toBeInTheDocument();
   expect(screen.queryByText("Checking usage...")).toBeNull();
-  expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Save and/ })).toBeInTheDocument();
 });
 
 it("refuses /registry/new for contributors", async () => {
@@ -106,7 +106,7 @@ it("refuses /registry/new for contributors", async () => {
   expect(
     screen.queryByRole("heading", { name: "New registry item" }),
   ).toBeNull();
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Save and/ })).toBeNull();
 });
 
 it("maps a missing item to a not-found state with a return link", async () => {
@@ -120,9 +120,10 @@ it("maps a missing item to a not-found state with a return link", async () => {
   expect(
     await screen.findByText("Registry item not found"),
   ).toBeInTheDocument();
-  expect(
-    screen.getByRole("link", { name: "Back to registry" }),
-  ).toHaveAttribute("href", "/registry");
+  expect(screen.getByRole("link", { name: "Back to library" })).toHaveAttribute(
+    "href",
+    "/registry",
+  );
 });
 
 it("renders read-only for contributors and editable for admins", async () => {
@@ -139,8 +140,12 @@ it("renders read-only for contributors and editable for admins", async () => {
       "Only administrators can create, edit or delete registry items.",
     ),
   ).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Save and/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+  expect(
+    await screen.findByRole("menuitem", { name: "Export manifest" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: /^Delete/ })).toBeNull();
   contributorView.unmount();
   clearClientCache();
 
@@ -152,6 +157,10 @@ it("renders read-only for contributors and editable for admins", async () => {
   expect(
     await screen.findByRole("heading", { name: "safety" }),
   ).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
+  // An unchanged item that is already saved offers no save button.
+  expect(screen.queryByRole("button", { name: /^Save and/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+  expect(
+    await screen.findByRole("menuitem", { name: /^Delete/ }),
+  ).toBeInTheDocument();
 });

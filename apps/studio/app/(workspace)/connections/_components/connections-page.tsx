@@ -9,6 +9,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { useState } from "react";
 
+import { AreaTabs } from "@/app/_components/area-tabs";
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
@@ -74,6 +75,7 @@ function DeleteConnectionModal({
 /** Personal connections for everyone and shared org connections for administrators. */
 export function ConnectionsPage() {
   const t = useTranslations("Connections");
+  const tShell = useTranslations("Shell");
   const tCommon = useTranslations("Common");
   const format = useFormatter();
   const { user } = useAuth();
@@ -315,7 +317,7 @@ export function ConnectionsPage() {
     <PageContainer variant="full">
       <Stack gap="xl">
         <PageHeader
-          title={t("title")}
+          title={tShell("accountSettings")}
           actions={
             <Button
               component={Link}
@@ -326,6 +328,7 @@ export function ConnectionsPage() {
             </Button>
           }
         />
+        <AreaTabs area="account" active="/connections" />
         {notice && (
           <Alert color="green" role="status">
             {notice}

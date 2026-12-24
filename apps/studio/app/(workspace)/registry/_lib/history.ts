@@ -8,7 +8,6 @@ import type { z } from "zod";
 export const REGISTRY_EDITOR_TABS = [
   "editor",
   "versions",
-  "labels",
   "changes",
   "maintainers",
   "test",
@@ -25,34 +24,15 @@ export function parseRegistryEditorTab(
   if (
     versioned &&
     (value === "versions" ||
-      value === "labels" ||
       value === "changes" ||
       value === "maintainers" ||
       value === "usage")
   )
     return value;
+  // Labels are shown on their versions, so old links to them open the versions.
+  if (versioned && value === "labels") return "versions";
   if (guardrail && value === "test") return "test";
   return "editor";
-}
-
-/** The latest two versions, or the only version twice when there is just one. */
-export function defaultVersionPair(
-  versions: readonly { version: number }[],
-): { from: number; to: number } | undefined {
-  const last = versions.at(-1);
-  if (!last) return undefined;
-  const previous = versions.at(-2) ?? last;
-  return { from: previous.version, to: last.version };
-}
-
-/** Text shown in one side of the diff for a stored field value. */
-export function diffValueText(value: unknown): string {
-  if (value === null) return "null";
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") {
-    return String(value);
-  }
-  return JSON.stringify(value, null, 2) ?? String(value);
 }
 
 export function formatHistoryDate(value: string, locale: string): string {

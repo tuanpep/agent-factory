@@ -506,7 +506,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     status: Run.Status,
     stopReason: Run.StopReason | undefined,
     answer: string,
-    extra?: { presentation?: Presentation.Info; output?: unknown; warnings?: string[] },
+    extra?: { presentation?: Presentation.Info; output?: unknown; warnings?: string[]; failure?: Run.Failure },
   ): Store.Outcome => {
     const {
       visual,
@@ -533,6 +533,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     return {
       status,
       ...(stopReason ? { stopReason } : {}),
+      ...(extra?.failure ? { failure: extra.failure } : {}),
       answer,
       ...record,
       ...(extra?.presentation && { presentation: extra.presentation }),
@@ -561,7 +562,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     const result = "error" in checker ? undefined : checker.parse(parse(checked.answer))
     return result?.ok
       ? end(status, stopReason, checked.answer, { output: result.value, warnings })
-      : stop("failed", BROKEN)
+      : stop("failed", BROKEN, { failure: { kind: "result" } })
   }
   if (resumed?.handoff !== undefined) return handoff(resumed.handoff)
   /** A published answer that does not meet the rules, or could not be checked, never reads as plain success. */
@@ -688,7 +689,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     const draft = uncorrected(outcome.message)
     if (draft) return draft
     await Promise.resolve(options.publish({ type: "run.failed", message: outcome.message })).catch(() => undefined)
-    return stop("failed", `The run failed: ${outcome.message}`)
+    return stop("failed", `The run failed: ${outcome.message}`, { failure: outcome.failure })
   }
   const draft = uncorrected("the run reached its step limit.")
   if (draft) return draft
@@ -1354,7 +1355,7 @@ type StepOutcome =
   | { kind: "continue" }
   | { kind: "looped" }
   | { kind: "refused"; answer: string }
-  | { kind: "failed"; message: string }
+  | { kind: "failed"; message: string; failure: Run.Failure }
   | { kind: "overflow"; message: string }
 
 /** The mandatory content of a request does not fit the context window. Thrown before the provider call. */
@@ -1369,7 +1370,14 @@ async function step(options: Options, state: State, memory: Memory): Promise<Ste
     if (cause instanceof Superseded) throw cause
     if (cause instanceof Overflow) return { kind: "overflow", message: cause.message }
     if (cause instanceof Refused) return { kind: "blocked", answer: cause.message }
-    return { kind: "failed", message: await scrub(options, cause instanceof Error ? cause.message : String(cause)) }
+    return {
+      kind: "failed",
+      message: await scrub(options, cause instanceof Error ? cause.message : String(cause)),
+      failure:
+        cause instanceof Model.Error
+          ? { kind: "model", step: state.steps, reason: cause.reason }
+          : { kind: "internal", step: state.steps },
+    }
   })
 }
 
@@ -1396,6 +1404,7 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
       return {
         kind: "failed",
         message: `The model finished without calling '${Output.SUBMIT_RESULT}' with a valid result.`,
+        failure: { kind: "result", step: state.steps },
       }
     }
     return candidate(state, presentation)
@@ -1411,6 +1420,7 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
   if (options.output?.schema && (state.invalidSubmissions ?? 0) >= MAX_INVALID)
     return {
       kind: "failed",
+      failure: { kind: "result", step: state.steps },
       message:
         state.lastSubmissionError === BROKEN
           ? BROKEN

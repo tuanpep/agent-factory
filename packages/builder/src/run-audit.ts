@@ -67,6 +67,7 @@ async function node(sources: Sources, run: Run.Info, actor: Auth.Actor): Promise
       : [],
   )
   const attempts = events.flatMap(attemptOf)
+  const finished = events.findLast((event) => event.type === "run.finished")
   const effects = writes.map((write) => ({
     id: write.id,
     step: write.step,
@@ -135,8 +136,9 @@ async function node(sources: Sources, run: Run.Info, actor: Auth.Actor): Promise
     status: run.status,
     phase: Event.phase(run.status, events),
     ...(run.stopReason ? { stopReason: run.stopReason } : {}),
+    ...(finished?.failure ? { failure: finished.failure } : {}),
     outcome: {
-      answered: Boolean(run.answer),
+      answered: run.status === "completed" && Boolean(run.answer),
       structuredResult: run.output !== undefined,
       warnings: run.warnings ?? [],
     },

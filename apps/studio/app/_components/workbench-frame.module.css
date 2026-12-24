@@ -1,0 +1,36 @@
+/* The name and the primary action stay reachable in a long form. A phone has no height to spare for that. */
+@media (width >= 48em) {
+  .header {
+    position: sticky;
+    top: var(--app-shell-header-offset, 0rem);
+    z-index: 3;
+    padding-block: var(--mantine-spacing-xs);
+    margin-block: calc(-1 * var(--mantine-spacing-xs));
+    background: var(--mantine-color-body);
+  }
+}
+
+.split {
+  display: grid;
+  gap: var(--mantine-spacing-lg);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.aside {
+  min-width: 0;
+}
+
+@media (width >= 75em) {
+  .split {
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
+    align-items: start;
+  }
+
+  .aside {
+    position: sticky;
+    top: calc(var(--app-shell-header-offset, 0rem) + 96px);
+    max-height: calc(100dvh - var(--app-shell-header-offset, 0rem) - 112px);
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+}

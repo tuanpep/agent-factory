@@ -7,21 +7,6 @@ export type SecretForm = {
   value: string;
 };
 
-/** Validates a secret name, trimming surrounding whitespace. */
-export function validateSecretName(
-  value: string,
-): { name: Secret.Name } | { issues: Issues } {
-  const parsed = Secret.Name.safeParse(value.trim());
-  if (parsed.success) return { name: parsed.data };
-  return {
-    issues: {
-      name:
-        parsed.error.issues[0]?.message ??
-        "Use a secret name such as ORDERS_TOKEN",
-    },
-  };
-}
-
 /** Validates the upsert form against both secret contracts schemas. */
 export function validateSecretPut(
   form: SecretForm,

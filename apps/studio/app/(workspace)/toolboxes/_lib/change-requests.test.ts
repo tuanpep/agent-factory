@@ -1,4 +1,3 @@
-import { Client } from "@xone/contracts/client";
 import { Toolbox } from "@xone/contracts/toolbox";
 import { expect, it } from "vitest";
 
@@ -6,7 +5,6 @@ import {
   canDecideChange,
   canEditChange,
   canRebaseChange,
-  changeConflictFromFailure,
   classifyBump,
   decideChangeInput,
   openChangeInput,
@@ -336,34 +334,4 @@ it("checks review staleness and permissions", () => {
       [author.id],
     ),
   ).toBe(false);
-});
-
-it("reads the latest change request from a 409 conflict", () => {
-  const current = Toolbox.ChangeRequest.parse({
-    id: "crq_01900000-0000-7000-8000-000000000001",
-    toolboxID: "tbx_01900000-0000-7000-8000-000000000001",
-    baseVersion: 2,
-    revision: 4,
-    state: "open",
-    title: "",
-    description: "",
-    spec: spec(),
-    hash: "a".repeat(64),
-    authorID: "usr_01900000-0000-7000-8000-000000000002",
-    authorName: "Alice",
-    review: null,
-    createdAt: STAMP,
-    updatedAt: STAMP,
-  });
-  const failure = new Client.Error(
-    409,
-    "Conflict",
-    [{ path: ["expectedRevision"], message: "At revision 4" }],
-    current,
-  );
-  expect(changeConflictFromFailure(failure)).toMatchObject({
-    issues: { expectedRevision: "At revision 4" },
-    current: { revision: 4 },
-  });
-  expect(changeConflictFromFailure(new Error("nope"))).toBeUndefined();
 });

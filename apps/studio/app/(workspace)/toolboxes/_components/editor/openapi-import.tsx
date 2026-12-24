@@ -15,6 +15,7 @@ import {
 import type { OpenApi } from "@xone/contracts/openapi";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { useTranslations } from "next-intl";
+import { useReturnFocus } from "@/app/_lib/use-return-focus";
 import { useState } from "react";
 
 import { useFieldLabels } from "@/app/_components/field-issue-summary";
@@ -54,6 +55,7 @@ export function OpenApiImportModal({
   onImported: (detail: Toolbox.Detail) => void;
   onConflict: (conflict: Toolbox.Conflict) => void;
 }) {
+  useReturnFocus(opened);
   const t = useTranslations("Toolboxes.operations.import");
   const tComponents = useTranslations("Components");
   const labels = useFieldLabels();

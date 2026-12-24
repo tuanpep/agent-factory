@@ -278,11 +278,12 @@ it("saves per-scheme auth modes chosen for a pinned toolbox to the draft", async
     onReload: vi.fn(),
   });
 
+  fireEvent.click(screen.getByRole("button", { name: /^Tools/ }));
   fireEvent.click(screen.getByRole("button", { name: /^Orders v2/ }));
   const mode = await screen.findByRole("combobox", { name: "orders_key" });
   fireEvent.click(mode);
   fireEvent.click(screen.getByText("Per user"));
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
 
   await waitFor(() => expect(save.requests).toHaveLength(1));
   expect(save.requests[0]!.body).toMatchObject({
@@ -302,14 +303,14 @@ it("validates first, focuses the first issue and redirects after create", async 
   );
   renderEditor();
 
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
   expect(mocks.create).not.toHaveBeenCalled();
   expect(screen.getByRole("alert")).toHaveTextContent("Fix these issues");
   await waitFor(() => expect(nameField()).toHaveFocus());
 
   fireEvent.change(nameField(), { target: { value: "created-agent" } });
   expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
   await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
   expect(mocks.create.mock.calls[0]![0]).toMatchObject({
     name: "created-agent",
@@ -321,6 +322,7 @@ it("validates first, focuses the first issue and redirects after create", async 
 });
 
 it("saves an admin edit to the draft, updates the baseline and reports Saved", async () => {
+  mocks.search = "tab=maintainers";
   const save = stubSaveDraft((body) => draftFromBody(body, 2));
   renderEditor({ detail: detail(), onReload: vi.fn() });
 
@@ -329,7 +331,7 @@ it("saves an admin edit to the draft, updates the baseline and reports Saved", a
   fireEvent.change(input, { target: { value: "renamed-agent" } });
   expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(save.requests).toHaveLength(1));
   expect(save.requests[0]!.url).toBe(`/api/agents/${AGENT_ID}/draft`);
   expect(save.requests[0]!.body).toMatchObject({
@@ -346,19 +348,21 @@ it("saves and clears the generated filename template without changing declared o
   renderEditor({
     detail: detail({ spec: { ...spec(), io: { output: { files } } } }),
   });
+  fireEvent.click(screen.getByRole("button", { name: /^Inputs and outputs/ }));
   const input = screen.getByRole("textbox", {
     name: "Generated filename template",
   });
-  const saveButton = screen.getByRole("button", { name: "Save" });
+  const clickSave = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
 
   fireEvent.change(input, { target: { value: "report-{index}" } });
-  fireEvent.click(saveButton);
+  clickSave();
   expect(input).toHaveFocus();
   expect(save.requests).toHaveLength(0);
 
   const filenameTemplate = "report-{runId}-{index}";
   fireEvent.change(input, { target: { value: filenameTemplate } });
-  fireEvent.click(saveButton);
+  clickSave();
   await screen.findByText("Saved");
   expect(input).toHaveValue(filenameTemplate);
   expect(save.requests[0]?.body.io).toEqual({
@@ -366,7 +370,7 @@ it("saves and clears the generated filename template without changing declared o
   });
 
   fireEvent.change(input, { target: { value: "" } });
-  fireEvent.click(saveButton);
+  clickSave();
   await screen.findByText("Saved");
   expect(save.requests[1]?.body.io).toEqual({ output: { files } });
 });
@@ -375,39 +379,51 @@ it("shows version tabs for saved agents and keeps the changelog out of draft sav
   const save = stubSaveDraft((body) => draftFromBody(body, 2));
   renderEditor({ detail: detail(), onReload: vi.fn() });
 
-  expect(screen.getByRole("tab", { name: "Editor" })).toBeInTheDocument();
-  expect(screen.getByRole("tab", { name: "Test" })).toBeInTheDocument();
-  expect(
-    screen.getByRole("tab", { name: "Versions & labels" }),
-  ).toBeInTheDocument();
+  for (const name of ["Build", "Test", "Release", "Operate", "Settings"]) {
+    expect(screen.getByRole("tab", { name })).toBeInTheDocument();
+  }
+  expect(screen.getAllByRole("tab")).toHaveLength(5);
   expect(screen.queryByLabelText("Changelog (optional)")).toBeNull();
 
-  fireEvent.change(nameField(), { target: { value: "renamed-agent" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Agent prompt" }), {
+    target: { value: "Be brief" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
 
   await waitFor(() => expect(save.requests).toHaveLength(1));
   expect(save.requests[0]!.body).not.toHaveProperty("changelog");
 });
 
-it("keeps the changelog field on a new agent without version tabs", () => {
+it("asks a new agent for its name, instructions and model only", () => {
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
   renderEditor();
 
-  expect(screen.queryByRole("tab", { name: "Versions" })).toBeNull();
-  expect(screen.getByLabelText("Changelog (optional)")).toBeInTheDocument();
+  expect(screen.queryByRole("tab")).toBeNull();
+  expect(nameField()).toBeInTheDocument();
+  expect(
+    screen.getByRole("textbox", { name: "Agent prompt" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("combobox", { name: "Model provider" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add fallback" })).toBeNull();
+  expect(screen.queryByLabelText("Changelog (optional)")).toBeNull();
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it("renders read-only contributor view without save or delete actions", () => {
+  mocks.search = "tab=maintainers";
   renderEditor({ detail: detail(), readOnly: true });
 
-  expect(screen.getByText("Read-only")).toBeInTheDocument();
+  expect(screen.getAllByText("Read-only")[0]).toBeInTheDocument();
   expect(
     screen.getByText("Only administrators can create, edit or delete agents."),
   ).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
+  expect(
+    screen.queryByRole("menuitem", { name: "Delete", hidden: true }),
+  ).toBeNull();
   expect(nameField()).toBeDisabled();
 });
 
@@ -423,10 +439,12 @@ it("shows compile errors above the tabs and saved effective configuration in its
   expect(
     screen.getByText(/Subagents → #1: Subagent 'x' cannot run/),
   ).toBeInTheDocument();
-  expect(screen.getByRole("tab", { name: "Effective config" })).toHaveAttribute(
+  // The old ?tab=effective link lands on Build, with "What will run" selected.
+  expect(screen.getByRole("tab", { name: /^Build/ })).toHaveAttribute(
     "aria-selected",
     "true",
   );
+  expect(screen.getByRole("radio", { name: "What will run" })).toBeChecked();
   expect(
     screen.getByText(
       "Resolved from the saved agent. Unsaved edits are not included.",
@@ -488,13 +506,14 @@ function conflictResponse(current: AgentSpec.Draft): Response {
 }
 
 it("shows a conflict notice and reloads the current server state after confirmation", async () => {
+  mocks.search = "tab=maintainers";
   const current = conflictDraft("server-name");
   const save = stubSaveDraft(() => conflictResponse(current));
   const onReload = vi.fn();
   renderEditor({ detail: detail(), onReload });
 
   fireEvent.change(nameField(), { target: { value: "mine" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
 
   expect(
     await screen.findByText(
@@ -520,6 +539,7 @@ it("shows a conflict notice and reloads the current server state after confirmat
 });
 
 it("blocks Save and Ctrl+S after a 409 until the conflict is reloaded", async () => {
+  mocks.search = "tab=maintainers";
   let attempts = 0;
   const current = conflictDraft("server-name");
   const save = stubSaveDraft((body) => {
@@ -530,13 +550,13 @@ it("blocks Save and Ctrl+S after a 409 until the conflict is reloaded", async ()
   renderEditor({ detail: detail(), onReload });
 
   fireEvent.change(nameField(), { target: { value: "mine" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await screen.findByText(
     "This agent changed on the server. Reload the latest saved version before saving again. Your unsaved edits will be replaced.",
   );
   expect(save.requests).toHaveLength(1);
 
-  const saveButton = screen.getByRole("button", { name: "Save" });
+  const saveButton = screen.getByRole("button", { name: "Save draft" });
   expect(saveButton).toBeDisabled();
   fireEvent.click(saveButton);
   const form = nameField().closest("form");
@@ -551,13 +571,14 @@ it("blocks Save and Ctrl+S after a 409 until the conflict is reloaded", async ()
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Reload" }));
   await waitFor(() => expect(nameField()).toHaveValue("server-name"));
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Save" })).not.toBeDisabled(),
-  );
+  // The next edit can be saved again.
+  fireEvent.change(nameField(), { target: { value: "again" } });
+  expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
   expect(save.requests).toHaveLength(1);
 });
 
 it("marks unpublished draft changes and sends the draft revision on save", async () => {
+  mocks.search = "tab=maintainers";
   const draftRecord = AgentSpec.Draft.parse({
     agentID: AGENT_ID,
     revision: 4,
@@ -596,9 +617,12 @@ it("marks unpublished draft changes and sends the draft revision on save", async
   vi.stubGlobal("fetch", fetchMock);
   renderEditor({ detail: detail(), draftRecord, onReload: vi.fn() });
 
-  expect(await screen.findByText("Unpublished changes")).toBeInTheDocument();
+  expect(
+    await screen.findByRole("button", { name: /^Publish/ }),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/draft has changes/)).toBeInTheDocument();
   fireEvent.change(nameField(), { target: { value: "renamed-agent" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
 
   await waitFor(() => {
     const put = fetchMock.mock.calls.find(
@@ -645,7 +669,10 @@ it("exports the draft manifest, including for read-only contributors", async () 
     });
 
   renderEditor({ detail: detail(), readOnly: true });
-  fireEvent.click(screen.getByRole("button", { name: "Export manifest" }));
+  fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Export manifest" }),
+  );
 
   await waitFor(() =>
     expect(fetchMock).toHaveBeenCalledWith(`/api/agents/${AGENT_ID}/export`, {
@@ -675,7 +702,10 @@ it("shows an agent draft export failure alert", async () => {
     ),
   );
   renderEditor({ detail: detail() });
-  fireEvent.click(screen.getByRole("button", { name: "Export manifest" }));
+  fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Export manifest" }),
+  );
   expect(
     await screen.findByText("Could not export the manifest"),
   ).toBeInTheDocument();
@@ -683,6 +713,7 @@ it("shows an agent draft export failure alert", async () => {
 });
 
 it("saves a display-name edit of a legacy agent without adding output defaults", async () => {
+  mocks.search = "tab=maintainers";
   const save = stubSaveDraft((body) => draftFromBody(body, 2));
   const io = {
     output: {
@@ -695,10 +726,10 @@ it("saves a display-name edit of a legacy agent without adding output defaults",
   };
   const stored = AgentSpec.Info.parse({ ...spec(), io });
   renderEditor({ detail: detail({ spec: stored }) });
-  expect(screen.getByText("Kept as saved, not editable here: lines")).toBeInTheDocument();
+  // Settings holds the name; the output declarations stay in Build.
 
   fireEvent.change(nameField(), { target: { value: "renamed-agent" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
 
   await waitFor(() => expect(save.requests).toHaveLength(1));
   const { id: _, ...rest } = stored;
@@ -726,13 +757,20 @@ it("declares an expense result and review file and blocks save and test while th
   );
   const save = stubSaveDraft((body) => draftFromBody(body, 2));
   renderEditor({ detail: detail(), onReload: vi.fn() });
-  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
-  const fill = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
+  const click = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+  const fill = (element: HTMLElement, value: string) =>
+    fireEvent.change(element, { target: { value } });
   const pickType = (position: number, option: string) => {
-    fireEvent.click(screen.getAllByRole("combobox", { name: "Type" })[position]!);
-    fireEvent.click(screen.getAllByRole("option", { name: option, hidden: true })[position]!);
+    fireEvent.click(
+      screen.getAllByRole("combobox", { name: "Type" })[position]!,
+    );
+    fireEvent.click(
+      screen.getAllByRole("option", { name: option, hidden: true })[position]!,
+    );
   };
 
+  fireEvent.click(screen.getByRole("button", { name: /^Inputs and outputs/ }));
   click("Add result field");
   fill(screen.getByRole("textbox", { name: "Field name" }), "amount");
   pickType(0, "Number");
@@ -746,14 +784,14 @@ it("declares an expense result and review file and blocks save and test while th
   fill(screen.getByRole("textbox", { name: "Task" }), "Review this expense");
   // Unsaved edits are never tested.
   expect(screen.getByRole("button", { name: "Test" })).toBeDisabled();
-  click("Save");
+  click("Save draft");
   expect(save.requests).toHaveLength(0);
   const choices = screen.getByRole("textbox", { name: "Choices" });
   expect(choices).toHaveAccessibleDescription(/Add at least one option/);
   await waitFor(() => expect(choices).toHaveFocus());
 
   fill(choices, "approve, reject");
-  click("Save");
+  click("Save draft");
   await waitFor(() => expect(save.requests).toHaveLength(1));
   expect(save.requests[0]!.body.io).toEqual({
     output: {
@@ -790,12 +828,20 @@ it("refuses to test a draft whose stored result schema cannot compile", async ()
   });
   renderEditor({ detail: detail({ spec: stored }), draftRecord });
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Task" }), { target: { value: "Go" } });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Test" })).toBeEnabled());
+  fireEvent.change(screen.getByRole("textbox", { name: "Task" }), {
+    target: { value: "Go" },
+  });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Test" })).toBeEnabled(),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Test" }));
 
-  expect(screen.getByText(/Fix this before testing.*must describe an object/)).toBeInTheDocument();
-  expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/runs"))).toHaveLength(0);
+  expect(
+    screen.getByText(/Fix this before testing.*must describe an object/),
+  ).toBeInTheDocument();
+  expect(
+    fetchMock.mock.calls.filter(([url]) => String(url).includes("/runs")),
+  ).toHaveLength(0);
 });
 
 it("keeps a result schema without an object root until the builder removes it", () => {
@@ -805,7 +851,12 @@ it("keeps a result schema without an object root until the builder removes it", 
   });
   renderEditor({ detail: detail({ spec: stored }) });
 
-  expect(screen.getByRole("button", { name: "Add result field" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: /^Inputs and outputs/ }));
+  expect(
+    screen.getByRole("button", { name: "Add result field" }),
+  ).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Remove result schema" }));
-  expect(screen.getByRole("button", { name: "Add result field" })).toBeEnabled();
+  expect(
+    screen.getByRole("button", { name: "Add result field" }),
+  ).toBeEnabled();
 });

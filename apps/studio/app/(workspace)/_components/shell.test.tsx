@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   replace: vi.fn(),
   specs: vi.fn(),
+  agents: vi.fn(),
   toolboxes: vi.fn(),
   registry: vi.fn(),
   catalog: vi.fn(),
@@ -34,7 +35,10 @@ vi.mock("@/app/_lib/client", () => ({
   onReauthRequired: () => () => undefined,
   client: {
     auth: { identities: () => Promise.resolve([]) },
-    agent: { specs: (...args: unknown[]) => mocks.specs(...args) },
+    agent: {
+      specs: (...args: unknown[]) => mocks.specs(...args),
+      list: () => mocks.agents(),
+    },
     toolbox: { list: (...args: unknown[]) => mocks.toolboxes(...args) },
     registry: { list: (...args: unknown[]) => mocks.registry(...args) },
     catalog: { tools: (...args: unknown[]) => mocks.catalog(...args) },
@@ -87,6 +91,7 @@ beforeEach(() => {
   mocks.push.mockReset();
   mocks.replace.mockReset();
   mocks.specs.mockReset().mockResolvedValue([]);
+  mocks.agents.mockReset().mockResolvedValue([]);
   mocks.toolboxes.mockReset().mockResolvedValue([]);
   mocks.registry.mockReset().mockResolvedValue([]);
   mocks.catalog.mockReset().mockResolvedValue([]);
@@ -97,7 +102,7 @@ beforeEach(() => {
 it("renders grouped role-aware navigation for contributors", () => {
   render(shellTree(contributor));
 
-  for (const group of ["Overview", "Build", "Operate", "Admin", "Account"]) {
+  for (const group of ["Overview", "Build", "Operate", "Admin"]) {
     expect(screen.getByRole("group", { name: group })).toBeInTheDocument();
   }
   expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute(
@@ -107,32 +112,30 @@ it("renders grouped role-aware navigation for contributors", () => {
   const build = screen.getByRole("group", { name: "Build" });
   for (const [name, href] of [
     ["Agents", "/agents"],
-    ["Toolboxes", "/toolboxes"],
-    ["Registry", "/registry"],
-    ["Catalog", "/catalog"],
+    ["Tools", "/toolboxes"],
+    ["Library", "/registry"],
+    ["Knowledge", "/knowledge"],
   ] as const) {
     expect(within(build).getByRole("link", { name })).toHaveAttribute(
       "href",
       href,
     );
   }
-  const account = screen.getByRole("group", { name: "Account" });
-  expect(
-    within(account).getByRole("link", { name: "Security" }),
-  ).toHaveAttribute("href", "/security");
-  expect(
-    within(account).getByRole("link", { name: "Secrets" }),
-  ).toHaveAttribute("href", "/secrets");
+  expect(screen.getByRole("link", { name: "Runs" })).toHaveAttribute(
+    "href",
+    "/audit/runs",
+  );
   expect(screen.getByRole("link", { name: "Limits" })).toHaveAttribute(
     "href",
     "/ceiling",
   );
   for (const hidden of [
-    "Providers",
+    "Models",
     "Reviews",
     "People",
-    "Runs & audit",
-    "Platform settings",
+    "Settings",
+    "Security",
+    "Secrets",
   ]) {
     expect(screen.queryByRole("link", { name: hidden })).toBeNull();
   }
@@ -145,9 +148,9 @@ it("shows admin-only govern links to admins", () => {
   const operate = screen.getByRole("group", { name: "Operate" });
   for (const [name, href] of [
     ["Limits", "/ceiling"],
-    ["Providers", "/providers"],
+    ["Models", "/providers"],
     ["People", "/users"],
-    ["Platform settings", "/settings"],
+    ["Settings", "/settings"],
   ] as const) {
     expect(within(govern).getByRole("link", { name })).toHaveAttribute(
       "href",
@@ -155,12 +158,8 @@ it("shows admin-only govern links to admins", () => {
     );
   }
   expect(
-    within(operate).getByRole("link", { name: "Runs & audit" }),
-  ).toHaveAttribute("href", "/audit/runs");
-  expect(
     within(operate).getByRole("link", { name: "Reviews" }),
   ).toHaveAttribute("href", "/reviews");
-  expect(screen.getByRole("link", { name: "Secrets" })).toBeInTheDocument();
 });
 
 it("marks the active route with aria-current", () => {
@@ -202,10 +201,10 @@ it("collapses the rail, persists the choice and shows tooltips", async () => {
   expect(localStorage.getItem("console-nav-collapsed")).toBe("true");
 });
 
-it("shows account details, settings and logout in the account popover", async () => {
+it("shows the account, account settings, preferences and logout in the popover", async () => {
   render(shellTree(contributor));
 
-  const trigger = screen.getByRole("button", { name: "Account menu" });
+  const trigger = screen.getByRole("button", { name: /Account settings$/ });
   fireEvent.click(trigger);
   expect(trigger).toHaveAttribute("aria-expanded", "true");
   const popover = await screen.findByRole("dialog");
@@ -213,17 +212,23 @@ it("shows account details, settings and logout in the account popover", async ()
   expect(popover).toBeVisible();
   expect(within(popover).getByText("Contributor")).toBeInTheDocument();
   expect(within(popover).getByText("alice@example.test")).toBeInTheDocument();
-  const settings = within(popover).getByRole("button", { name: "Settings" });
-  await waitFor(() => expect(settings).toHaveFocus());
+  const account = within(popover).getByRole("link", {
+    name: "Account settings",
+  });
+  expect(account).toHaveAttribute("href", "/security");
+  await waitFor(() => expect(account).toHaveFocus());
+  const settings = within(popover).getByRole("button", {
+    name: "Preferences",
+  });
   fireEvent.click(settings);
-  const dialog = await screen.findByRole("dialog", { name: "Settings" });
+  const dialog = await screen.findByRole("dialog", { name: "Preferences" });
   expect(dialog).toBeInTheDocument();
   fireEvent.click(
     within(dialog).getByRole("button", { name: "Close settings" }),
   );
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  fireEvent.click(screen.getByRole("button", { name: /Account settings$/ }));
   const reopened = await screen.findByRole("dialog");
   fireEvent.click(within(reopened).getByRole("button", { name: "Log out" }));
   expect(mocks.logout).toHaveBeenCalledTimes(1);
@@ -265,7 +270,7 @@ it("focuses main content and announces the page title after a route change", asy
 
 it("opens the quick switch from the header trigger, loads on demand and restores focus", async () => {
   render(shellTree(contributor));
-  expect(mocks.specs).not.toHaveBeenCalled();
+  expect(mocks.agents).not.toHaveBeenCalled();
   expect(mocks.toolboxes).not.toHaveBeenCalled();
   expect(mocks.registry).not.toHaveBeenCalled();
   expect(mocks.catalog).not.toHaveBeenCalled();
@@ -281,7 +286,8 @@ it("opens the quick switch from the header trigger, loads on demand and restores
   const dialog = await screen.findByRole("dialog", { name: "Quick switch" });
   const input = within(dialog).getByRole("combobox");
   await waitFor(() => expect(input).toHaveFocus());
-  await waitFor(() => expect(mocks.specs).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mocks.agents).toHaveBeenCalledTimes(1));
+  expect(mocks.specs).not.toHaveBeenCalled();
   expect(mocks.toolboxes).toHaveBeenCalledTimes(1);
   expect(mocks.registry).toHaveBeenCalledTimes(1);
   expect(mocks.catalog).toHaveBeenCalledTimes(1);
@@ -296,13 +302,14 @@ it("opens the quick switch from the header trigger, loads on demand and restores
 
 it("opens and toggles the quick switch with Ctrl/Cmd+K and prevents default", async () => {
   render(shellTree(contributor));
-  expect(mocks.specs).not.toHaveBeenCalled();
+  expect(mocks.agents).not.toHaveBeenCalled();
 
   const openEvent = createEvent.keyDown(window, { key: "k", ctrlKey: true });
   fireEvent(window, openEvent);
   expect(openEvent.defaultPrevented).toBe(true);
   await screen.findByRole("dialog", { name: "Quick switch" });
-  await waitFor(() => expect(mocks.specs).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mocks.agents).toHaveBeenCalledTimes(1));
+  expect(mocks.specs).not.toHaveBeenCalled();
 
   fireEvent.keyDown(window, { key: "K", ctrlKey: true });
   await waitFor(() =>

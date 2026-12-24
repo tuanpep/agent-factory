@@ -182,6 +182,24 @@ describe("Api", () => {
   })
 })
 
+test("a stored run.finished with no failure, or one this version does not know, still parses", () => {
+  const event = {
+    runID: "run_1",
+    seq: 1,
+    time: "2026-12-14T00:00:00.000Z",
+    type: "run.finished",
+    status: "failed",
+    answer: "x",
+    steps: 0,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+  }
+  expect(Event.Info.parse(event)).not.toHaveProperty("failure")
+  expect(Event.Info.parse({ ...event, failure: { kind: "later" } })).toMatchObject({ status: "failed" })
+  expect(Event.Info.parse({ ...event, failure: { kind: "model" } })).toMatchObject({ failure: { kind: "model" } })
+})
+
 test("Sse.parser joins events split across chunks and skips comments", () => {
   const push = Sse.parser()
   expect(push(Sse.heartbeat + 'id: 1\nevent: e\ndata: {"a"')).toEqual([])

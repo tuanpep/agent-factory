@@ -292,14 +292,15 @@ describe("ConfigAuditPage", () => {
     expect(screen.getByRole("button", { name: "Download JSON" })).toBeEnabled();
   });
 
-  it("switches between the other audit tabs", () => {
+  it("links to the other audit tabs, and not to Runs", () => {
     renderPage(admin);
-    fireEvent.click(screen.getByRole("tab", { name: /^Runs$/ }));
-    expect(navigation.push).toHaveBeenCalledWith("/audit/runs");
-    fireEvent.click(screen.getByRole("tab", { name: "Auth events" }));
-    expect(navigation.push).toHaveBeenCalledWith("/audit/auth");
-    fireEvent.click(screen.getByRole("tab", { name: "Toolbox calls" }));
-    expect(navigation.push).toHaveBeenCalledWith("/audit");
+    for (const [name, href] of [
+      ["Sign-ins", "/audit/auth"],
+      ["Tool calls", "/audit"],
+    ]) {
+      expect(screen.getByRole("tab", { name })).toHaveAttribute("href", href);
+    }
+    expect(screen.queryByRole("tab", { name: /^Runs$/ })).toBeNull();
   });
 
   it("refuses contributors with the AdminOnly message and no request", () => {
@@ -323,7 +324,7 @@ describe("ConfigAuditPage", () => {
   it("renders Vietnamese copy in the vi locale", () => {
     render(<ConfigAuditPage />, { locale: "vi" });
     expect(
-      screen.getByRole("heading", { name: "Kiểm toán cấu hình" }),
+      screen.getByRole("heading", { name: "Cài đặt" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Tạo bản xuất" }),

@@ -311,6 +311,7 @@ for (const [name, make] of Object.entries(adapters)) {
         status: "failed",
         answer: "The run cannot resume: access: The user of this run is no longer active.",
       })
+      expect((await store.events(run.id)).at(-1)).toMatchObject({ type: "run.finished", failure: { kind: "resume" } })
       expect((await store.children(run.id)).map((child) => child.status)).toEqual(["interrupted"])
       expect(second.requests).toEqual([])
       expect(world.sent).toEqual([])

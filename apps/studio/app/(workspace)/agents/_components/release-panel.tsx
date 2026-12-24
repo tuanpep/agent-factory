@@ -19,7 +19,9 @@ import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { FormSection } from "@/app/_components/form-section";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
+import type { Maintainer } from "@/app/_lib/maintainers";
 import { useAction, useResource } from "@/app/_lib/use-request";
+import { useUserNames } from "@/app/_lib/use-user-names";
 import { formatHistoryDate } from "../_lib/history";
 
 const signed = (value: number, digits: number) =>
@@ -31,16 +33,23 @@ export function AgentReleasePanel({
   versions,
   labels,
   readOnly = false,
+  canCompare = true,
   onMoved,
+  maintainers,
 }: {
   agentID: string;
   versions: readonly AgentSpec.VersionSummary[];
   labels: Record<string, number>;
   readOnly?: boolean;
+  /** Running a comparison is admin-only on the server. */
+  canCompare?: boolean;
   onMoved: () => Promise<void>;
+  maintainers?: readonly Maintainer[];
 }) {
   const t = useTranslations("Agents.release");
   const locale = useLocale();
+  // Comparing is admin-only, so the same flag says whether accounts may be listed.
+  const nameOf = useUserNames(canCompare, maintainers);
   // A label moved elsewhere on the page changes what is stored here too.
   const moved = JSON.stringify(labels);
   const loadPolicy = useCallback(
@@ -186,7 +195,7 @@ export function AgentReleasePanel({
     {
       key: "actor",
       header: t("columns.actor"),
-      render: (row) => <Text size="sm">{row.actor}</Text>,
+      render: (row) => <Text size="sm">{nameOf(row.actor)}</Text>,
     },
     {
       key: "report",
@@ -259,22 +268,24 @@ export function AgentReleasePanel({
               />
             </Group>
             <Group gap="sm">
-              <Button
-                type="button"
-                loading={action.pending}
-                disabled={selected === "" || label.trim() === ""}
-                onClick={() =>
-                  void perform(() =>
-                    client.agent.compareReleases(agentID, {
-                      version: Number(selected),
-                      label: label.trim(),
-                      model,
-                    }),
-                  )
-                }
-              >
-                {t("compare")}
-              </Button>
+              {canCompare && (
+                <Button
+                  type="button"
+                  loading={action.pending}
+                  disabled={selected === "" || label.trim() === ""}
+                  onClick={() =>
+                    void perform(() =>
+                      client.agent.compareReleases(agentID, {
+                        version: Number(selected),
+                        label: label.trim(),
+                        model,
+                      }),
+                    )
+                  }
+                >
+                  {t("compare")}
+                </Button>
+              )}
               {restorable && (
                 <Button
                   type="button"

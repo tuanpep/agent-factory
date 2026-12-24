@@ -9,18 +9,29 @@ Mantine UI; depends only on `@xone/contracts` and `@xone/ui`.
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `/login`                                          | Email/password sign-in; sets the HttpOnly session cookie used by `/api/*`                                                        |
 | `/`                                               | Overview workbench: counts, runs, spend, broken agents, toolbox drafts, pending reviews, role-aware shortcuts                    |
-| `/agents`, `/agents/new`, `/agents/[id]`          | Agents list (search/filter/sort in URL) and sectioned editor with saved effective config; writes are admin                       |
+| `/agents`, `/agents/new`, `/agents/[id]`          | Agents list (search/filter/sort in URL) and workbench (`?tab=`, see below); creating is admin                                    |
 | `/toolboxes`, `/toolboxes/new`, `/toolboxes/[id]` | Toolboxes list and tabbed editor (`?tab=general\|auth\|sources\|operations\|test\|versions\|changes\|settings`, `?op=`)          |
 | `/registry`, `/registry/new`, `/registry/[id]`    | Registry list with kind tabs (`?kind=policy\|guardrail\|skill\|prompt`) and per-kind editors; admin writes and files             |
 | `/catalog`, `/catalog/[tool]`                     | Compiled tool catalog with `?q=`/`?category=` server filters and read-only detail route                                          |
 | `/providers`, `/providers/new`, `/providers/[id]` | Admin multi-model provider list and editor with write-only API keys                                                              |
+| `/providers/profiles`                             | Admin model profiles that routing rules may select                                                                               |
 | `/users`, `/users/new`, `/users/[id]`             | Admin user list and editor with inline password reset                                                                            |
 | `/secrets`, `/secrets/new`                        | Own write-only secret metadata list and upsert route                                                                             |
 | `/reviews`                                        | Admin toolbox review queue (`?state=pending\|approved\|rejected\|superseded\|all`); a pending row opens the toolbox Versions tab |
 | `/ceiling`                                        | Policy ceiling form; both roles view, admins save                                                                                |
+| `/ceiling/guardrails`                             | Admin platform guardrails                                                                                                        |
 | `/audit`                                          | Admin toolbox-call audit export with URL filters (`from`, `to`, `toolboxID`, `runID`, `limit`)                                   |
+| `/audit/auth`, `/audit/config`                    | Admin sign-in and configuration audit                                                                                            |
+| `/audit/runs`                                     | Run investigation; contributors see their own runs                                                                               |
+| `/settings`                                       | Admin single sign-on                                                                                                             |
 
-Design language: `docs/proposals/studio-design-language.md`.
+Design language: `docs/proposals/studio-design-language.md`. Navigation: `docs/proposals/studio-redesign.md`.
+
+The sidebar has 12 destinations. Some hold several routes as tabs, defined once in `app/_lib/areas.ts`: Tools
+(Toolboxes, Catalog), Models (Providers, Model profiles), Limits (Permission ceiling, Platform guardrails) and Settings
+(Single sign-on and the three audit logs). Security, Secrets, Connections, Sessions and Access tokens are the tabs of
+Account settings, opened from the account menu. A new route in an area goes in that list, so the tabs, the active
+sidebar item and the command palette agree.
 
 The header quick switch (Ctrl/⌘ K) opens an accessible command palette (`app/(workspace)/_components/palette/`) over
 role-filtered pages, agents, toolboxes, registry items and compiled catalog tools, loading the existing list endpoints
@@ -31,8 +42,8 @@ to filtered lists.
 ## Roles and writes
 
 Roles are enforced by the server; hiding or disabling UI is UX only. Signed-in users of both roles can view Overview,
-Agents, Toolboxes, Registry, Catalog, Ceiling and their own Secrets. Contributors have read-only Agents and Registry
-screens and no admin navigation; they manage and validate their own toolbox drafts and submit them for review. Admins
+Agents, Toolboxes, Library (registry), Catalog, the permission ceiling, their own Runs and their own account pages.
+Contributors have read-only Agents and Library screens and no admin navigation; they manage and validate their own toolbox drafts and submit them for review. Admins
 create, edit and delete agents and registry items; publish and roll back admin-owned or legacy toolboxes and
 approve/reject contributor submissions; and manage Providers, Reviews, Users and Audit. Writes use the browser
 `client.*` from the single `app/_lib/client.ts` door, never a feature `actions.ts`.
@@ -62,6 +73,48 @@ validation in feature libs. Use `@xone/ui` `PageHeader` for page titles and `Bas
 Lists are full width and sit on the page (no wrapping Card). Primary entities open on routes, not drawers or list-side
 forms.
 
+### Workbench frame
+
+`workbench-frame.tsx` is the page shared by agents, library items and toolboxes: header, status line, one
+primary action, an overflow menu and at most five tabs (Build, Test, Release, Operate, Settings). It holds no rules of
+any type, so a feature passes them in and keeps its own form, dirty guard, dialogs and conflict handling:
+
+```tsx
+<form onSubmit={save} onKeyDown={saveShortcut}>
+  <WorkbenchFrame
+    title={name}
+    health={<Badge />}
+    status="v2 is live · v3 is not live yet"
+    saveStatus={{ state: saveState, error }}
+    primary={{ label: "Save draft", submit: true }} // chosen by state; omit when nothing is waiting
+    menu={{ export: {...}, copy: {...}, delete: {...} }}
+    tabs={{ value: tab, onChange: setTab, groups: { build: [{ value: "editor", label, count, content }] } }}
+    notices={alerts}
+    aside={{ label: "Try it", content }} // optional side panel, beside the content from 75em
+  />
+</form>
+```
+
+Each tab holds sections. A section's `value` is what the feature keeps in `?tab=`, so existing links keep working; a tab
+with several sections shows a segmented control, a type shows only the tabs it gives sections to, and `count` adds a red
+badge. Leave `tabs` out for a new item and pass `children`. On desktop the header row stays visible while scrolling.
+
+The agent workbench keeps the old `?tab=` values as section names: `editor` and `effective` (Build), `tests`, `test`,
+`comparison` and `scores` (Test), `versions` and `changes` (Release), `runs`, `triggers` and `memory` (Operate) and
+`maintainers` (Settings). Triggers and stored memories are admin-only on the server, so others do not get them. From
+75em, "Try it" and "What will run" sit beside Build.
+
+### Release
+
+`app/_components/release` is the one release view: `ReleaseTimeline` (the draft, then every version, with what is live
+marked and labels on their versions; actions in a row menu, hashes behind "Details"), `ReleaseDiff`, and
+`ChangeRequests`. None of them holds a type's rules. Each feature passes the data, the actions this person may take and
+the words for their effect; agents and library items share `maintainedChanges` for their change requests.
+
+The header is where something is published: an agent's dialog takes the changelog, a toolbox's shows the diff, the
+version bump and the note, or sends the draft for approval. Publishing an unchanged item again is an action on the
+draft. Library labels are moved from a version's menu, and `?tab=labels` opens the versions.
+
 ### Widths
 
 `PageContainer` (`PAGE_WIDTHS`) sets the content frame; all values are max widths in px and lists stay full width:
@@ -69,8 +122,8 @@ forms.
 | Variant    | Max width | Use                                                     |
 | ---------- | --------- | ------------------------------------------------------- |
 | `full`     | none      | Lists, overview, catalog, full-width pages (`ListPage`) |
-| `agent`    | 880       | Agent editor (`EditorPage` default)                     |
-| `registry` | 880       | Registry item editor                                    |
+| `agent`    | 880       | `EditorPage` default                                    |
+| `registry` | 880       | Library item workbench                                  |
 | `toolbox`  | 1040      | Toolbox editor (main + aside master-detail)             |
 | `form`     | 760       | Small forms such as users and secrets                   |
 | `ceiling`  | 640       | Ceiling policy form and small single-column cards       |

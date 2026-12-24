@@ -415,7 +415,7 @@ describe("AuditPage", () => {
   it("renders Vietnamese copy in the vi locale", () => {
     render(<AuditPage />, { locale: "vi" });
     expect(
-      screen.getByRole("heading", { name: "Xuất kiểm toán" }),
+      screen.getByRole("heading", { name: "Cài đặt" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Tạo bản xuất" }),

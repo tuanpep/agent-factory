@@ -1,6 +1,6 @@
 "use client";
 
-import { Anchor, Group, Select, Stack, Text } from "@mantine/core";
+import { Anchor, Box, Group, Select, Stack, Text } from "@mantine/core";
 import type { Catalog } from "@xone/contracts/catalog";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
@@ -8,6 +8,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo } from "react";
 
+import { AreaTabs } from "@/app/_components/area-tabs";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
 import { ListToolbar } from "@/app/_components/list-toolbar";
@@ -37,6 +38,7 @@ const loadCategories = () => client.catalog.categories();
 /** Compiled tool catalog: server-filtered list. Detail lives on `/catalog/[tool]`. */
 export function CatalogPage() {
   const t = useTranslations("Catalog");
+  const tShell = useTranslations("Shell");
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -149,8 +151,12 @@ export function CatalogPage() {
     },
     {
       key: "risk",
-      header: t("table.columns.risk"),
-      render: (tool) => <StatusBadge kind="risk" value={tool.risk} />,
+      header: <Box w="max-content">{t("table.columns.risk")}</Box>,
+      render: (tool) => (
+        <Box w="max-content">
+          <StatusBadge kind="risk" value={tool.risk} />
+        </Box>
+      ),
     },
     {
       key: "category",
@@ -159,9 +165,9 @@ export function CatalogPage() {
     },
     {
       key: "permission",
-      header: t("table.columns.permission"),
+      header: <Box w="max-content">{t("table.columns.permission")}</Box>,
       render: (tool) => (
-        <Stack gap={4} align="flex-start">
+        <Stack gap={4} align="flex-start" w="max-content">
           <StatusBadge kind="permission" value={tool.permission.default} />
           <Text size="xs" c="dimmed">
             {tool.permission.patterns.length === 0
@@ -190,7 +196,8 @@ export function CatalogPage() {
     <PageContainer variant="full">
       <Stack gap="lg">
         <Stack gap="xs">
-          <PageHeader title={t("title")} />
+          <PageHeader title={tShell("areas.tools")} />
+          <AreaTabs area="tools" active="/catalog" />
           <Text c="dimmed">{t("intro")}</Text>
         </Stack>
         <ListToolbar
@@ -224,7 +231,7 @@ export function CatalogPage() {
           error={error}
           onRetry={tools.reload}
           empty={empty}
-          minWidth={1040}
+          minWidth={760}
         />
       </Stack>
     </PageContainer>

@@ -23,18 +23,14 @@ function agent(
   id: string,
   name: string,
   overrides: Partial<AgentSpec.Info> = {},
-): AgentSpec.Detail {
-  return {
-    spec: AgentSpec.Info.parse({
-      id,
-      name,
-      description: "Plans trips.",
-      category: "travel",
-      ...overrides,
-    }),
-    revision: 1,
-    errors: [],
-  };
+): AgentSpec.Info {
+  return AgentSpec.Info.parse({
+    id,
+    name,
+    description: "Plans trips.",
+    category: "travel",
+    ...overrides,
+  });
 }
 
 function toolbox(

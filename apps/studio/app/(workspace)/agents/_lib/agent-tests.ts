@@ -266,11 +266,3 @@ export function runAgentTestCase(
     jsonInit(route.method, input),
   );
 }
-
-export function listAgentTestRuns(
-  agentID: string,
-  testID: string,
-): Promise<AgentTest.Run[]> {
-  const route = Api.routes.agentTest.runs;
-  return requestJson(Api.path(route.path, { agentID, testID }), route.response);
-}

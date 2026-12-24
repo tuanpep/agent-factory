@@ -116,6 +116,12 @@ function skill(files: Registry.SkillFile[] = []): Registry.Item {
 
 const unused = { agents: [], ceiling: false };
 
+/** Export and delete live in the header's overflow menu. */
+async function menuItem(name: string | RegExp) {
+  fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+  return screen.findByRole("menuitem", { name });
+}
+
 beforeEach(() => {
   mocks.search = "";
   clearClientCache();
@@ -156,7 +162,7 @@ it("edits and saves a policy with ordered rules, noRemember tags and the last-ma
   fireEvent.change(screen.getByLabelText(/^Name/), {
     target: { value: "safety2" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Save and/ }));
 
   await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
   expect(mocks.update).toHaveBeenCalledWith(POLICY_ID, {
@@ -177,8 +183,8 @@ it("shows version tabs for versioned items and sends a trimmed changelog on save
   mocks.update.mockResolvedValue(policy({ name: "safety2" }));
   render(<RegistryEditor detail={policy()} usage={unused} />);
 
-  expect(screen.getByRole("tab", { name: "Editor" })).toBeInTheDocument();
-  expect(screen.getByRole("tab", { name: "Versions" })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Build" })).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Release" })).toBeInTheDocument();
   const changelog = screen.getByLabelText("Changelog (optional)");
   fireEvent.change(changelog, { target: { value: "  Tighter rules  " } });
   expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
@@ -186,7 +192,7 @@ it("shows version tabs for versioned items and sends a trimmed changelog on save
   fireEvent.change(screen.getByLabelText(/^Name/), {
     target: { value: "safety2" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Save and/ }));
 
   await waitFor(() =>
     expect(mocks.update).toHaveBeenCalledWith(
@@ -207,7 +213,7 @@ it("shows a saved-after hint for a new item instead of checking usage", () => {
     screen.getByText("Usage is checked after the item is saved."),
   ).toBeInTheDocument();
   expect(screen.queryByText("Checking usage...")).toBeNull();
-  expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Save and/ })).toBeInTheDocument();
 });
 
 it("validates a new policy and creates it with defaults", async () => {
@@ -219,7 +225,7 @@ it("validates a new policy and creates it with defaults", async () => {
   mocks.create.mockResolvedValue(created);
   render(<RegistryEditor kind="policy" />);
 
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Save and/ }));
   expect(await screen.findByText("Fix these issues")).toBeInTheDocument();
   expect(mocks.create).not.toHaveBeenCalled();
 
@@ -229,7 +235,7 @@ it("validates a new policy and creates it with defaults", async () => {
   fireEvent.change(screen.getByLabelText(/^Category/), {
     target: { value: "travel" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Save and/ }));
 
   await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
   expect(mocks.create).toHaveBeenCalledWith({
@@ -251,7 +257,10 @@ it("maps server field errors onto the form", async () => {
     ]),
   );
   render(<RegistryEditor detail={policy()} usage={unused} />);
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.change(screen.getByLabelText(/^Category/), {
+    target: { value: "travel" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /^Save and/ }));
   const matches = await screen.findAllByText(
     /A policy named 'safety' already exists/,
   );
@@ -269,7 +278,7 @@ it("creates a prompt block and requires its body", async () => {
   );
   render(<RegistryEditor kind="prompt" />);
 
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Save and/ }));
   expect(await screen.findByText("Fix these issues")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText(/^Name/), {
     target: { value: "greeting" },
@@ -277,7 +286,7 @@ it("creates a prompt block and requires its body", async () => {
   fireEvent.change(screen.getByRole("textbox", { name: "Prompt text" }), {
     target: { value: "Say hello." },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Save and/ }));
   await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
   expect(mocks.create).toHaveBeenCalledWith({
     kind: "prompt",
@@ -307,9 +316,11 @@ it("disables delete while agents use the item or it is the ceiling", async () =>
       }}
     />,
   );
-  const deleteButton = screen.getByRole("button", { name: "Delete" });
-  expect(deleteButton).toBeDisabled();
-  expect(screen.getByText(/1 agent uses this item/)).toBeInTheDocument();
+  const deleteItem = await menuItem(/^Delete/);
+  expect(deleteItem).toBeDisabled();
+  expect(
+    within(deleteItem).getByText(/1 agent uses this item/),
+  ).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Booker" })).toHaveAttribute(
     "href",
     `/agents/${AGENT_ID}`,
@@ -319,9 +330,10 @@ it("disables delete while agents use the item or it is the ceiling", async () =>
   render(
     <RegistryEditor detail={policy()} usage={{ agents: [], ceiling: true }} />,
   );
-  expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+  const ceilingDelete = await menuItem(/^Delete/);
+  expect(ceilingDelete).toBeDisabled();
   expect(
-    screen.getByText(/This policy is the permission ceiling/),
+    within(ceilingDelete).getByText(/This policy is the permission ceiling/),
   ).toBeInTheDocument();
 });
 
@@ -376,7 +388,7 @@ it("deletes an unused item after confirmation and keeps the modal open on refusa
     .mockResolvedValueOnce(undefined);
   render(<RegistryEditor detail={policy()} usage={unused} />);
 
-  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  fireEvent.click(await menuItem("Delete"));
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   expect(
@@ -404,7 +416,7 @@ it("shows a 409 conflict and reloads only after confirmation", async () => {
   fireEvent.change(screen.getByLabelText(/^Name/), {
     target: { value: "renamed" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Save and/ }));
   expect((await screen.findAllByText("Conflict")).length).toBeGreaterThan(0);
   expect(screen.getByLabelText(/^Name/)).toHaveValue("renamed");
 
@@ -553,7 +565,7 @@ it("keeps skill files downloadable and viewable for read-only contributors witho
   expect(
     screen.queryByRole("button", { name: "Remove file policy.pdf" }),
   ).toBeNull();
-  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Save and/ })).toBeNull();
   expect(screen.getByLabelText(/^Name/)).toBeDisabled();
 
   const view = screen.getByRole("button", {
@@ -598,7 +610,7 @@ it("exports the current draft manifest", async () => {
 
   const view = render(<RegistryEditor detail={policy()} usage={unused} />);
   await screen.findByRole("heading", { name: "safety" });
-  fireEvent.click(screen.getByRole("button", { name: "Export manifest" }));
+  fireEvent.click(await menuItem("Export manifest"));
 
   await waitFor(() =>
     expect(fetchMock).toHaveBeenCalledWith(
@@ -633,9 +645,55 @@ it("shows a draft export failure alert", async () => {
   );
   render(<RegistryEditor detail={policy()} usage={unused} />);
   await screen.findByRole("heading", { name: "safety" });
-  fireEvent.click(screen.getByRole("button", { name: "Export manifest" }));
+  fireEvent.click(await menuItem("Export manifest"));
   expect(
     await screen.findByText("Could not export the manifest"),
   ).toBeInTheDocument();
   expect(screen.getByText("No registry item with that ID")).toBeInTheDocument();
+});
+
+it("chooses the primary action from the saved state", () => {
+  const { unmount } = render(
+    <RegistryEditor detail={policy()} usage={unused} />,
+  );
+  expect(screen.getByText("Not published yet")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
+  fireEvent.change(screen.getByLabelText(/^Name/), {
+    target: { value: "safety2" },
+  });
+  expect(
+    screen.getByText("Not published yet · unsaved changes"),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
+  expect(screen.getByRole("button", { name: /^Save and/ })).toBeInTheDocument();
+  unmount();
+
+  render(
+    <RegistryEditor
+      detail={policy({ labels: { latest: 3, production: 3 } })}
+      usage={unused}
+    />,
+  );
+  expect(screen.getByText("v3 is live")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: /^(Save|Publish|Make)/ }),
+  ).toBeNull();
+});
+
+it.each([
+  ["versions", "Release", "Versions"],
+  ["labels", "Release", "Versions"],
+  ["changes", "Release", "Change requests"],
+  ["maintainers", "Settings", undefined],
+  ["usage", "Operate", undefined],
+])("keeps the old ?tab=%s link working", (value, tab, section) => {
+  mocks.search = `tab=${value}`;
+  render(<RegistryEditor detail={policy()} usage={unused} />);
+
+  expect(screen.getByRole("tab", { name: tab })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  if (section)
+    expect(screen.getByRole("radio", { name: section })).toBeChecked();
 });

@@ -37,19 +37,6 @@ export function labelEntries(labels: Registry.Labels): LabelEntry[] {
 export const autoPromoteOff = (settings: Settings.Info | undefined): boolean =>
   settings?.registry.autoPromote === false;
 
-/**
- * True when the item has content outside production: never published, or a newer published
- * version that production does not point at yet.
- */
-export function hasUnpublishedChanges(item: Registry.Item): boolean {
-  const labels = item.labels ?? {};
-  const latest = labels[Registry.LATEST];
-  const production = labels[Registry.DEFAULT_LABEL];
-  return (
-    latest === undefined || production === undefined || latest !== production
-  );
-}
-
 /** Splits agents using the item into label followers, exact pins and followers of other labels. */
 export function labelImpact(
   usage: Registry.Usage | undefined,
