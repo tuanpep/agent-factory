@@ -1,4 +1,3 @@
-import { Registry } from "@xone/contracts/registry";
 import { Toolbox } from "@xone/contracts/toolbox";
 
 import { conflictOf } from "@/app/_lib/errors";
