@@ -293,5 +293,10 @@
         "cancelled": "Cancelled."
       }
     }
+  },
+  "SsoProviders": {
+    "divider": "or",
+    "button": "Sign in with {name}",
+    "failed": "Couldn’t start single sign-on. Try again."
   }
 }

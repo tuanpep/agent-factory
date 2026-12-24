@@ -14,13 +14,13 @@ import {
   Title,
 } from "@mantine/core";
 import { Auth } from "@xone/contracts/auth";
+import { SsoProviders } from "@xone/ui/components/sso-providers";
 import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
-import { SsoProviders } from "@/app/login/_components/sso-providers";
-
 import { client } from "./client";
+import { ssoSource } from "./sso-source";
 import {
   errorMessage,
   mfaChallengeOf,
@@ -265,7 +265,7 @@ export function LoginPage() {
               >
                 {t("passkey.signIn")}
               </Button>
-              <SsoProviders next={next} />
+              <SsoProviders source={ssoSource} next={next} />
             </Stack>
           </form>
         )}

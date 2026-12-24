@@ -20,9 +20,6 @@
     "studioPrinciples": "Agents are data. Tools are reviewed. Runs leave a trace.",
     "invalid": "Invalid email or password.",
     "sso": {
-      "divider": "or",
-      "button": "Sign in with {name}",
-      "failed": "Couldn’t start single sign-on. Try again.",
       "errors": {
         "cancelled": "Sign-in was cancelled.",
         "expired": "That sign-in attempt expired. Try again.",
@@ -3380,12 +3377,28 @@
     "title": "Settings",
     "intro": "Configure single sign-on for Studio and Chat.",
     "sso": {
-      "title": "OIDC providers",
+      "title": "Sign-in providers",
       "empty": "No SSO providers configured.",
       "provider": "Provider",
       "add": "Add provider",
       "remove": "Remove",
-      "removeLabel": "Remove {name}"
+      "removeLabel": "Remove {name}",
+      "types": {
+        "google": "Google",
+        "github": "GitHub",
+        "oidc": "Custom OIDC"
+      },
+      "callback": {
+        "label": "Callback URL",
+        "copy": "Copy callback URL",
+        "copied": "Copied",
+        "hint": "Register it with each provider. Chat has its own address: register that address with the same path too."
+      },
+      "warnings": {
+        "title": "People you don’t expect may be able to register",
+        "publicDomain": "A public mail domain is allowed ({domains}), so anyone with such an address can create an account.",
+        "github": "A former colleague may still hold a verified work address on their own GitHub account."
+      }
     },
     "fields": {
       "id": "Provider ID",
@@ -3398,7 +3411,10 @@
       "clientSecretHint": "Stored encrypted and never shown again. Leave blank to keep the stored secret.",
       "allowedEmailDomains": "Allowed email domains",
       "defaultRole": "Default role",
-      "autoProvision": "Create accounts on first sign-in"
+      "autoProvision": "Create accounts on first sign-in",
+      "type": "Type",
+      "idLockedHint": "Fixed once saved: linked sign-ins depend on it.",
+      "allowedEmailDomainsHint": "With no domains, nobody can register or link by email."
     },
     "roles": {
       "admin": "Admin",

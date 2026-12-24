@@ -21,6 +21,7 @@ import { Github } from "../auth/github"
 import { Oidc } from "../auth/oidc"
 import { Password } from "../auth/password"
 import { Session } from "../auth/session"
+import { SsoFailure } from "../auth/sso-failure"
 import { Throttle } from "../auth/throttle"
 import { Totp } from "../auth/totp"
 import { Webauthn } from "../auth/webauthn"
@@ -460,7 +461,9 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
         reason: result.error,
       })
       .catch(report("Could not record a failed SSO sign-in."))
-    return redirectWithHeaders(`${transaction.origin}/login?ssoError=${result.error}`)
+    // Keeps where the person was going, so trying again still gets them there.
+    const next = transaction.next === "/" ? "" : `&next=${encodeURIComponent(transaction.next)}`
+    return redirectWithHeaders(`${transaction.origin}/login?ssoError=${result.error}${next}`)
   }
 
   /**
@@ -532,13 +535,19 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
   ): Promise<{ provider: Settings.SsoProvider; profile: Oidc.Profile } | { error: Auth.SsoError }> {
     if (parameters.get("error") === "access_denied") return { error: "cancelled" }
     const provider = providerByID(transaction.providerID)
-    if (!provider) return { error: "unavailable" }
+    const failed = (error: Auth.SsoError, why: string) => {
+      SsoFailure.log("callback", transaction.providerID, why)
+      return { error }
+    }
+    if (!provider) return failed("unavailable", "the provider is no longer configured")
     const clientSecret = await resolveSecret(provider.clientSecretRef).catch(() => undefined)
-    if (!clientSecret) return { error: "unavailable" }
-    const profile = await adapter(provider)
+    if (!clientSecret) return failed("unavailable", "the client secret is missing or cannot be decrypted")
+    return adapter(provider)
       .complete(clientSecret, transaction.redirectUri, parameters, transaction)
-      .catch(() => undefined)
-    return profile ? { provider, profile } : { error: "failed" }
+      .then(
+        (profile) => ({ provider, profile }),
+        (cause: unknown) => failed("failed", SsoFailure.reason(cause)),
+      )
   }
 
   async function completeSso(
@@ -582,7 +591,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     const redirectUri = `${parsedOrigin}/api/auth/sso/callback`
     const started = await adapter(provider)
       .start(redirectUri)
-      .catch(() => undefined)
+      .catch((cause: unknown) => SsoFailure.log("start", provider.id, SsoFailure.reason(cause)))
     if (!started) return Http.error("upstream", "The identity provider could not be reached")
     const correlation = randomToken()
     rememberPending({

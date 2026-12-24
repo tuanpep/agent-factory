@@ -68,6 +68,7 @@ it.each([
       value: 1,
       source: "server",
       names: "x, y",
+      domains: "x",
       label: "x",
       labels: "x",
       version: 1,

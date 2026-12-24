@@ -26,7 +26,12 @@ export interface Provider {
   type: "oidc" | "google"
   issuer: string
   clientID: string
+  /** For each call to the provider. */
+  timeoutMs?: number
 }
+
+/** A blocked or silent provider must end as a failure the person sees and the operator can read. */
+const TIMEOUT_MS = 10_000
 
 export interface Authorization {
   authorizationUrl: string
@@ -77,12 +82,12 @@ function requestOptions(insecure: boolean) {
   return insecure ? { [allowInsecureRequests]: true } : {}
 }
 
-async function discover(issuer: URL): Promise<Metadata> {
+async function discover(issuer: URL, timeoutMs: number): Promise<Metadata> {
   const key = issuer.href
   const cached = discovered.get(key)
   if (cached) return cached
   const insecure = insecureIssuer(issuer)
-  const pending = discoveryRequest(issuer, requestOptions(insecure))
+  const pending = discoveryRequest(issuer, { ...requestOptions(insecure), signal: AbortSignal.timeout(timeoutMs) })
     .then((response) => processDiscoveryResponse(issuer, response))
     .then((authorizationServer) => ({ authorizationServer, issuer, insecure }))
     .catch((cause: unknown) => {
@@ -143,7 +148,7 @@ export async function accessToken(input: {
 /** Builds the authorization-code + PKCE (S256) redirect. State and nonce are returned for server-side storage. */
 export async function start(provider: Provider, redirectUri: string, now = Date.now()): Promise<Authorization> {
   const issuer = new URL(provider.issuer)
-  const { authorizationServer } = await discover(issuer)
+  const { authorizationServer } = await discover(issuer, provider.timeoutMs ?? TIMEOUT_MS)
   if (!authorizationServer.authorization_endpoint)
     throw new Error("The identity provider metadata has no authorization_endpoint")
   const { state, codeVerifier, codeChallenge } = await pkce()
@@ -174,7 +179,8 @@ export async function complete(
 ): Promise<Profile> {
   if (!transaction.nonce) throw new Error("The sign-in transaction has no nonce")
   const issuer = new URL(provider.issuer)
-  const { authorizationServer, insecure } = await discover(issuer)
+  const timeoutMs = provider.timeoutMs ?? TIMEOUT_MS
+  const { authorizationServer, insecure } = await discover(issuer, timeoutMs)
   const client: Client = { client_id: provider.clientID }
   const options = requestOptions(insecure)
   const validated = validateAuthResponse(authorizationServer, client, callbackParameters, transaction.state)
@@ -185,7 +191,7 @@ export async function complete(
     validated,
     redirectUri,
     transaction.codeVerifier,
-    options,
+    { ...options, signal: AbortSignal.timeout(timeoutMs) },
   )
   const tokens = await processAuthorizationCodeResponse(authorizationServer, client, response, {
     expectedNonce: transaction.nonce,

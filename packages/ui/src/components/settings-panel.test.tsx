@@ -127,6 +127,56 @@ it("offers to connect only providers that are not linked", async () => {
   await waitFor(() => expect(value.connect).toHaveBeenCalledWith("google"));
 });
 
+it("offers Google and GitHub under their own names, with their marks", async () => {
+  const value = source({
+    load: vi.fn().mockResolvedValue([]),
+    providers: vi.fn().mockResolvedValue([
+      { id: "a", name: "Workforce", type: "google" },
+      { id: "b", name: "Engineering", type: "github" },
+      { id: "c", name: "Okta", type: "oidc" },
+    ]),
+  });
+  render(<SettingsPanel account={value} />);
+  openAccount();
+
+  expect(
+    await screen.findByRole("button", { name: "Connect Google" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Connect GitHub" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Connect Okta" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Workforce")).toBeNull();
+  const panel = screen.getByRole("tabpanel");
+  expect(panel.querySelector('[data-provider="google"]')).not.toBeNull();
+  expect(panel.querySelector('[data-provider="github"]')).not.toBeNull();
+});
+
+it("names a connected Google or GitHub as it did before connecting", async () => {
+  const value = source({
+    load: vi.fn().mockResolvedValue([
+      { provider: "b", name: "Engineering", subject: "1" },
+      { provider: "gone", name: "Old SSO", subject: "2" },
+    ]),
+    providers: vi
+      .fn()
+      .mockResolvedValue([{ id: "b", name: "Engineering", type: "github" }]),
+  });
+  render(<SettingsPanel account={value} />);
+  openAccount();
+
+  expect(
+    await screen.findByRole("button", { name: "Unlink GitHub" }),
+  ).toBeInTheDocument();
+  // A provider that is no longer configured keeps the name stored with the identity.
+  expect(
+    screen.getByRole("button", { name: "Unlink Old SSO" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Engineering")).toBeNull();
+});
+
 it("explains how to confirm identity when a change needs a recent sign-in", async () => {
   const refused = () =>
     Promise.reject(Object.assign(new Error("Confirm"), { status: 401 }));

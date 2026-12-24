@@ -22,6 +22,11 @@ import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { localeLabels, locales } from "../i18n/config";
 import { useSetLocale } from "../i18n/use-set-locale";
+import {
+  ProviderIcon,
+  providerLabel,
+  type ProviderType,
+} from "./provider-icon";
 
 const colorSchemes = ["light", "dark", "auto"] as const;
 
@@ -31,7 +36,11 @@ export type LinkedIdentity = {
   subject: string;
 };
 
-export type ConnectableProvider = { id: string; name: string };
+export type ConnectableProvider = {
+  id: string;
+  name: string;
+  type?: ProviderType;
+};
 
 /** How connecting a provider ended, as the site read it from the address it returned to. */
 export type LinkResult =
@@ -187,30 +196,43 @@ function AccountSection({
           {t("empty")}
         </Text>
       )}
-      {identities?.map((identity) => (
-        <Group key={identityKey(identity)} justify="space-between" gap="md">
-          <Text size="sm">{identity.name}</Text>
-          <Button
-            variant="default"
-            size="xs"
-            loading={pending === identityKey(identity)}
-            disabled={pending !== undefined}
-            aria-label={t("unlinkLabel", { name: identity.name })}
-            onClick={() => unlinkOne(identity)}
-          >
-            {t("unlink")}
-          </Button>
-        </Group>
-      ))}
+      {identities?.map((identity) => {
+        // The same name and mark as before it was connected; a removed provider keeps the stored name.
+        const provider = providers.find(
+          (item) => item.id === identity.provider,
+        );
+        const name = provider ? providerLabel(provider) : identity.name;
+        return (
+          <Group key={identityKey(identity)} justify="space-between" gap="md">
+            <Group gap="xs">
+              <ProviderIcon type={provider?.type} />
+              <Text size="sm">{name}</Text>
+            </Group>
+            <Button
+              variant="default"
+              size="xs"
+              loading={pending === identityKey(identity)}
+              disabled={pending !== undefined}
+              aria-label={t("unlinkLabel", { name })}
+              onClick={() => unlinkOne(identity)}
+            >
+              {t("unlink")}
+            </Button>
+          </Group>
+        );
+      })}
       {unconnected.map((provider) => (
         <Group key={provider.id} justify="space-between" gap="md">
-          <Text size="sm">{provider.name}</Text>
+          <Group gap="xs">
+            <ProviderIcon type={provider.type} />
+            <Text size="sm">{providerLabel(provider)}</Text>
+          </Group>
           <Button
             variant="default"
             size="xs"
             loading={pending === provider.id}
             disabled={pending !== undefined}
-            aria-label={t("connectLabel", { name: provider.name })}
+            aria-label={t("connectLabel", { name: providerLabel(provider) })}
             onClick={() => connectOne(provider)}
           >
             {t("connect")}

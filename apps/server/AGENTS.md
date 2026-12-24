@@ -46,6 +46,9 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
   that decides linking by email: verified, allowed domain, and authoritative for the address (Google: `@gmail.com` or
   `hd`). Every SSO callback failure redirects to `/login?ssoError=<code>`; `ssoIssuers` is a test-only option. A callback
   with no matching transaction writes no audit record: it is unauthenticated and unthrottled.
+- Provider failures are logged only through `auth/sso-failure.ts`: provider ID, stage, error class and code, HTTP
+  status and an OAuth error from a fixed list. Never a message, description, body, URL or anything about the person.
+  Every outbound provider call has a timeout.
 - A pending SSO transaction is `signin` or `link`. `POST /api/auth/identities/start` accepts only a `recent` cookie
   session; the public callback re-checks that session with `Middleware.browserActor` and must find the same user before
   any secret lookup or token exchange. A link never creates a session or account and never moves an identity.
@@ -86,6 +89,7 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 | `auth/middleware.ts`     | Bearer personal-access-token/cookie actor resolution, token scope enforcement, policy and recent-auth enforcement, MFA enrollment grace gate, unsafe-method and login `Origin` checks, actor helper.                                                                      |
 | `auth/github.ts`         | GitHub sign-in: authorize URL with PKCE, code exchange through `auth/oidc.ts`, then the user and email REST calls.                                                                                                                                                        |
 | `auth/oidc.ts`           | OIDC discovery, authorization code + PKCE (S256) start and callback validation (state, nonce, issuer, audience) via `oauth4webapi`.                                                                                                                                       |
+| `auth/sso-failure.ts`    | The safe, one-line reason an operator sees when a provider call fails.                                                                                                                                                                                                    |
 | `auth/totp.ts`           | RFC 6238 TOTP generation/verification with replay protection and single-use hashed recovery codes (`node:crypto`).                                                                                                                                                        |
 | `auth/webauthn.ts`       | Passkey registration/authentication via `@simplewebauthn/server`; relying party and origins derived from `XONE_ALLOWED_HOSTS`, single-use 5-minute challenges.                                                                                                            |
 | `event-feed.ts`          | `EventFeed.response`: SSE response, heartbeat, disconnect signal.                                                                                                                                                                                                         |

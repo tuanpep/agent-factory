@@ -293,5 +293,10 @@
         "cancelled": "Đã huỷ."
       }
     }
+  },
+  "SsoProviders": {
+    "divider": "hoặc",
+    "button": "Đăng nhập với {name}",
+    "failed": "Không thể bắt đầu đăng nhập SSO. Hãy thử lại."
   }
 }
