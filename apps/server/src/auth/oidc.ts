@@ -1,7 +1,9 @@
 export * as Oidc from "./oidc"
 
+/** The one importer of `oauth4webapi`: OpenID Connect providers here, and the OAuth steps `github.ts` needs. */
 import {
   ClientSecretBasic,
+  ClientSecretPost,
   allowInsecureRequests,
   authorizationCodeGrantRequest,
   calculatePKCECodeChallenge,
@@ -29,14 +31,15 @@ export interface Provider {
 export interface Authorization {
   authorizationUrl: string
   state: string
-  nonce: string
+  /** OpenID Connect only. */
+  nonce?: string
   codeVerifier: string
   expiresAt: number
 }
 
 export interface Transaction {
   state: string
-  nonce: string
+  nonce?: string
   codeVerifier: string
 }
 
@@ -90,16 +93,61 @@ async function discover(issuer: URL): Promise<Metadata> {
   return pending
 }
 
+/** A fresh single-use state and PKCE (S256) pair. */
+export async function pkce(): Promise<{ state: string; codeVerifier: string; codeChallenge: string }> {
+  const codeVerifier = generateRandomCodeVerifier()
+  return {
+    state: generateRandomState(),
+    codeVerifier,
+    codeChallenge: await calculatePKCECodeChallenge(codeVerifier),
+  }
+}
+
+/**
+ * The code exchange for a provider without OpenID Connect. The secret goes in the form body, redirects are not
+ * followed, and only the access token comes back: anything else the provider issued is dropped here.
+ */
+export async function accessToken(input: {
+  issuer: string
+  tokenEndpoint: string
+  clientID: string
+  clientSecret: string
+  redirectUri: string
+  callbackParameters: URLSearchParams
+  transaction: { state: string; codeVerifier: string }
+  userAgent: string
+  timeoutMs: number
+}): Promise<string> {
+  const authorizationServer: AuthorizationServer = { issuer: input.issuer, token_endpoint: input.tokenEndpoint }
+  const client: Client = { client_id: input.clientID }
+  const validated = validateAuthResponse(authorizationServer, client, input.callbackParameters, input.transaction.state)
+  const response = await authorizationCodeGrantRequest(
+    authorizationServer,
+    client,
+    ClientSecretPost(input.clientSecret),
+    validated,
+    input.redirectUri,
+    input.transaction.codeVerifier,
+    {
+      ...requestOptions(insecureIssuer(new URL(input.tokenEndpoint))),
+      headers: { "user-agent": input.userAgent },
+      signal: AbortSignal.timeout(input.timeoutMs),
+    },
+  )
+  const tokens = await processAuthorizationCodeResponse(authorizationServer, client, response)
+  // Some providers report a failure with HTTP 200.
+  if ("error" in tokens) throw new Error("The token endpoint returned an error")
+  return tokens.access_token
+}
+
 /** Builds the authorization-code + PKCE (S256) redirect. State and nonce are returned for server-side storage. */
 export async function start(provider: Provider, redirectUri: string, now = Date.now()): Promise<Authorization> {
   const issuer = new URL(provider.issuer)
   const { authorizationServer } = await discover(issuer)
   if (!authorizationServer.authorization_endpoint)
     throw new Error("The identity provider metadata has no authorization_endpoint")
-  const state = generateRandomState()
+  const { state, codeVerifier, codeChallenge } = await pkce()
   const nonce = generateRandomNonce()
-  const codeVerifier = generateRandomCodeVerifier()
-  const codeChallenge = await calculatePKCECodeChallenge(codeVerifier)
   const url = new URL(authorizationServer.authorization_endpoint)
   url.searchParams.set("client_id", provider.clientID)
   url.searchParams.set("redirect_uri", redirectUri)
@@ -124,6 +172,7 @@ export async function complete(
   callbackParameters: URLSearchParams,
   transaction: Transaction,
 ): Promise<Profile> {
+  if (!transaction.nonce) throw new Error("The sign-in transaction has no nonce")
   const issuer = new URL(provider.issuer)
   const { authorizationServer, insecure } = await discover(issuer)
   const client: Client = { client_id: provider.clientID }

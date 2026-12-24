@@ -17,6 +17,7 @@ import type { Context } from "hono"
 
 import { Account } from "../auth/account"
 import { Middleware } from "../auth/middleware"
+import { Github } from "../auth/github"
 import { Oidc } from "../auth/oidc"
 import { Password } from "../auth/password"
 import { Session } from "../auth/session"
@@ -31,7 +32,7 @@ type Intent = { intent: "signin" } | { intent: "link"; userID: string }
 type Pending = Intent & {
   providerID: string
   state: string
-  nonce: string
+  nonce?: string
   codeVerifier: string
   redirectUri: string
   origin: string
@@ -118,8 +119,13 @@ export interface Options {
   limits?: () => Throttle.Limits
   mailer?: Mailer.Port
   publicUrl?: string
-  /** Tests only: a local issuer in place of a social provider's fixed one. Never read from settings. */
-  ssoIssuers?: { google?: string }
+  /** Tests only: local stand-ins for a social provider's fixed addresses. Never read from settings. */
+  ssoIssuers?: SsoIssuers
+}
+
+export interface SsoIssuers {
+  google?: string
+  github?: Github.Endpoints
 }
 
 export function authHandlers(identity: IdentityStore.Store, options: Options = {}) {
@@ -161,12 +167,25 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
   const providerByID = (id: string) => providers().find((provider) => provider.id === id)
   const nextPath = (value: string | undefined) =>
     NextPath.safe(value && value.length <= MAX_NEXT_LENGTH ? value : undefined)
-  /** GitHub is not OpenID Connect and has no adapter yet, so it is neither listed nor started. */
-  const usable = (provider: Settings.SsoProvider) => providerType(provider) !== "github"
-  function oidcProvider(provider: Settings.SsoProvider): Oidc.Provider {
-    const type = providerType(provider) === "google" ? "google" : "oidc"
+  /** The one place a provider's type chooses the protocol; everything after it is shared. */
+  function adapter(provider: Settings.SsoProvider) {
+    const type = providerType(provider)
+    const { clientID } = provider
+    if (type === "github") {
+      const github: Github.Provider = { clientID, endpoints: options.ssoIssuers?.github }
+      return {
+        start: (redirectUri: string) => Github.start(github, redirectUri),
+        complete: (secret: string, redirectUri: string, parameters: URLSearchParams, transaction: Oidc.Transaction) =>
+          Github.complete(github, secret, redirectUri, parameters, transaction),
+      }
+    }
     const issuer = (type === "google" ? options.ssoIssuers?.google : undefined) ?? provider.issuer
-    return { type, issuer, clientID: provider.clientID }
+    const oidc: Oidc.Provider = { type, issuer, clientID }
+    return {
+      start: (redirectUri: string) => Oidc.start(oidc, redirectUri),
+      complete: (secret: string, redirectUri: string, parameters: URLSearchParams, transaction: Oidc.Transaction) =>
+        Oidc.complete(oidc, secret, redirectUri, parameters, transaction),
+    }
   }
 
   function prune(now = Date.now()) {
@@ -513,16 +532,12 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
   ): Promise<{ provider: Settings.SsoProvider; profile: Oidc.Profile } | { error: Auth.SsoError }> {
     if (parameters.get("error") === "access_denied") return { error: "cancelled" }
     const provider = providerByID(transaction.providerID)
-    if (!provider || !usable(provider)) return { error: "unavailable" }
+    if (!provider) return { error: "unavailable" }
     const clientSecret = await resolveSecret(provider.clientSecretRef).catch(() => undefined)
     if (!clientSecret) return { error: "unavailable" }
-    const profile = await Oidc.complete(
-      oidcProvider(provider),
-      clientSecret,
-      transaction.redirectUri,
-      parameters,
-      transaction,
-    ).catch(() => undefined)
+    const profile = await adapter(provider)
+      .complete(clientSecret, transaction.redirectUri, parameters, transaction)
+      .catch(() => undefined)
     return profile ? { provider, profile } : { error: "failed" }
   }
 
@@ -563,9 +578,11 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     const input = await Http.body(c.req.raw, Api.routes.auth.ssoStart.body)
     if ("response" in input) return input.response
     const provider = providerByID(input.data.provider)
-    if (!provider || !usable(provider)) return Http.error("not_found", "No SSO provider with that ID")
+    if (!provider) return Http.error("not_found", "No SSO provider with that ID")
     const redirectUri = `${parsedOrigin}/api/auth/sso/callback`
-    const started = await Oidc.start(oidcProvider(provider), redirectUri).catch(() => undefined)
+    const started = await adapter(provider)
+      .start(redirectUri)
+      .catch(() => undefined)
     if (!started) return Http.error("upstream", "The identity provider could not be reached")
     const correlation = randomToken()
     rememberPending({
@@ -673,13 +690,11 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     })
     .get(Api.routes.auth.ssoProviders.path, () =>
       Http.json(
-        providers()
-          .filter(usable)
-          .map((provider): Auth.SsoProvider => ({
-            id: provider.id,
-            name: provider.name,
-            type: providerType(provider),
-          })),
+        providers().map((provider): Auth.SsoProvider => ({
+          id: provider.id,
+          name: provider.name,
+          type: providerType(provider),
+        })),
       ),
     )
     .post(Api.routes.auth.ssoStart.path, (c) => startSso(c, { intent: "signin" }))
