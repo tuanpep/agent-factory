@@ -93,7 +93,7 @@ jobs:
       contents: read
     environment:
       name: production
-      url: https://chat.72.18.214.233.sslip.io
+      url: https://chat.windifi.com
     env:
       VPS_HOST: ${{ secrets.VPS_HOST }}
       VPS_USER: ${{ secrets.VPS_USER }}
@@ -144,8 +144,8 @@ jobs:
           PREV_TAG="$(cat .deployed_sha 2>/dev/null || true)"
 
           healthy() {
-            for url in https://chat.72.18.214.233.sslip.io/ https://chat.72.18.214.233.sslip.io/api/health \
-                       https://studio.72.18.214.233.sslip.io/ https://studio.72.18.214.233.sslip.io/api/health; do
+            for url in https://chat.windifi.com/ https://chat.windifi.com/api/health \
+                       https://studio.windifi.com/ https://studio.windifi.com/api/health; do
               ok=0
               for i in $(seq 1 30); do
                 if curl -fsS --max-time 10 -o /dev/null "$url"; then ok=1; break; fi
