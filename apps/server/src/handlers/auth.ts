@@ -461,7 +461,9 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
         reason: result.error,
       })
       .catch(report("Could not record a failed SSO sign-in."))
-    return redirectWithHeaders(`${transaction.origin}/login?ssoError=${result.error}`)
+    // Keeps where the person was going, so trying again still gets them there.
+    const next = transaction.next === "/" ? "" : `&next=${encodeURIComponent(transaction.next)}`
+    return redirectWithHeaders(`${transaction.origin}/login?ssoError=${result.error}${next}`)
   }
 
   /**

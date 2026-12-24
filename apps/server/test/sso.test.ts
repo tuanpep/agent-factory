@@ -680,6 +680,20 @@ test("sso: returns to a same-site next path and ignores anything else", async ()
     expect((await signIn(ctx, claims, next)).location, JSON.stringify(next)).toBe(`${ctx.url}/`)
 })
 
+test("sso: a failed sign-in keeps the same-site next path for the next try", async () => {
+  const ctx = await setup()
+  await ctx.configure({ autoProvision: false })
+  const claims = { subject: "sub-retry", email: "retry@example.test", emailVerified: true }
+  const refused = await signIn(ctx, claims, "/agents?tab=runs#top")
+  expect(refused.location).toBe(`${failedAt(ctx, "refused")}&next=%2Fagents%3Ftab%3Druns%23top`)
+  expect((await signIn(ctx, claims, "//evil.example")).location).toBe(failedAt(ctx, "refused"))
+
+  const started = await begin(ctx, "acme", "/secrets")
+  const state = new URL(started.authorizationUrl).searchParams.get("state")
+  const denied = `${ctx.url}/api/auth/sso/callback?error=access_denied&state=${state}`
+  expect((await callback(ctx, denied, started.cookie)).location).toBe(`${failedAt(ctx, "cancelled")}&next=%2Fsecrets`)
+})
+
 test("sso audit: success and refusal are recorded without addresses, codes, tokens or subjects", async () => {
   const ctx = await setup()
   await ctx.configure()
