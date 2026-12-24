@@ -169,7 +169,7 @@
     "cards": {
       "agents": "Agents",
       "toolboxes": "Toolboxes",
-      "registry": "Registry",
+      "registry": "Library",
       "catalog": "Catalog",
       "open": "Open {name}"
     },
