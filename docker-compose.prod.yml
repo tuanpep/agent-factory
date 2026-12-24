@@ -109,10 +109,9 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp"
+    # No host ports: the standalone edge proxy (separate project) terminates
+    # HTTPS on 80/443 and forwards here over the external "edge" network.
+    expose: ["80"]
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - /opt/agent-factory/data/caddy_data:/data
@@ -122,5 +121,14 @@ services:
         condition: service_healthy
       studio:
         condition: service_healthy
+    networks:
+      default:
+      edge:
+        aliases: [agent-factory-caddy]
     mem_limit: 128m
     logging: *logging
+
+networks:
+  edge:
+    external: true
+    name: edge

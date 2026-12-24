@@ -1,4 +1,8 @@
-# Production HTTPS via sslip.io host names (automatic Let's Encrypt / ZeroSSL certificates).
+# Internal HTTP listener behind the standalone edge proxy, which terminates
+# HTTPS for chat.windifi.com / studio.windifi.com and forwards by host name.
+{
+	auto_https off
+}
 
 (site) {
 	encode zstd gzip
@@ -21,10 +25,10 @@
 	}
 }
 
-{$CHAT_HOST:chat.72.18.214.233.sslip.io} {
+http://{$CHAT_HOST:chat.windifi.com} {
 	import site chat:3000
 }
 
-{$STUDIO_HOST:studio.72.18.214.233.sslip.io} {
+http://{$STUDIO_HOST:studio.windifi.com} {
 	import site studio:3000
 }
