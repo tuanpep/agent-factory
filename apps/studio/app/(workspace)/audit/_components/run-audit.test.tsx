@@ -194,9 +194,7 @@ describe("run audit order", () => {
 
     await waitFor(() => expect(screen.getByText("run_parent")).toBeVisible());
     expect(screen.getByText("a".repeat(64))).toBeVisible();
-    expect(
-      screen.getByRole("button", { name: "Copy run ID" }),
-    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Copy run ID" })).toBeVisible();
     expect(
       screen.getByRole("button", { name: "Copy hash of prm_one" }),
     ).toBeVisible();

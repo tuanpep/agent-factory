@@ -15,11 +15,7 @@ export function CopyValue({ value, label }: { value: string; label: string }) {
     : clipboard.copied
       ? IconCheck
       : IconCopy;
-  const result = failed
-    ? t("copyFailed")
-    : clipboard.copied
-      ? t("copied")
-      : "";
+  const result = failed ? t("copyFailed") : clipboard.copied ? t("copied") : "";
 
   return (
     <Group component="span" gap={4} wrap="nowrap" align="flex-start">

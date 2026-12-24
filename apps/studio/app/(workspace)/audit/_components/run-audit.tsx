@@ -147,198 +147,198 @@ export function RunAuditView({ node, review }: Props) {
       {review?.(node)}
 
       <Part title={t("happened")}>
-      {node.actions.length > 0 && (
-        <DataTable
-          caption={t("actions")}
-          rows={node.actions}
-          getRowKey={(row) => `${row.step}:${row.callID}`}
-          columns={[
-            {
-              key: "tool",
-              header: t("columns.tool"),
-              render: (row) => <Code>{row.tool}</Code>,
-            },
-            {
-              key: "state",
-              header: t("columns.state"),
-              render: (row) => t(`actionStates.${row.state}`),
-            },
-            {
-              key: "approval",
-              header: t("columns.approval"),
-              render: (row) =>
-                row.approval ? t(`permissions.${row.approval}`) : "—",
-            },
-            {
-              key: "effect",
-              header: t("columns.effect"),
-              render: (row) =>
-                row.effect ? t(`effectKinds.${row.effect}`) : "—",
-            },
-            {
-              key: "resources",
-              header: t("columns.resources"),
-              render: (row) => row.resources.join(", ") || "—",
-            },
-            {
-              key: "duration",
-              header: t("columns.duration"),
-              render: (row) =>
-                row.durationMs === undefined
-                  ? "—"
-                  : milliseconds(row.durationMs),
-            },
-          ]}
-        />
-      )}
-      {node.approvals.length > 0 && (
-        <DataTable
-          caption={t("approvals")}
-          rows={node.approvals}
-          getRowKey={(row) => row.requestID}
-          columns={[
-            {
-              key: "kind",
-              header: t("columns.kind"),
-              render: (row) => t(`waitKinds.${row.kind}`),
-            },
-            {
-              key: "tool",
-              header: t("columns.tool"),
-              render: (row) => <Code>{row.tool}</Code>,
-            },
-            {
-              key: "decision",
-              header: t("columns.decision"),
-              render: (row) =>
-                [t(`waitStatuses.${row.status}`), row.action]
-                  .filter(Boolean)
-                  .join(": "),
-            },
-            {
-              key: "decidedBy",
-              header: t("columns.decidedBy"),
-              render: (row) => row.decidedBy ?? "—",
-            },
-            {
-              key: "time",
-              header: t("columns.time"),
-              render: (row) => time(row.decidedAt ?? row.askedAt),
-            },
-          ]}
-        />
-      )}
-      {node.effects.length > 0 && (
-        <DataTable
-          caption={t("effects")}
-          rows={node.effects}
-          getRowKey={(row) => row.id}
-          columns={[
-            {
-              key: "id",
-              header: t("columns.id"),
-              render: (row) => <Code>{row.id}</Code>,
-            },
-            {
-              key: "tool",
-              header: t("columns.tool"),
-              render: (row) => <Code>{row.tool}</Code>,
-            },
-            {
-              key: "state",
-              header: t("columns.state"),
-              render: (row) => t(`writeStates.${row.state}`),
-            },
-            {
-              key: "finding",
-              header: t("columns.finding"),
-              render: (row) =>
-                row.reconciliation
-                  ? [
-                      t(`findings.${row.reconciliation.outcome}`),
-                      row.reconciliation.reference,
-                    ]
-                      .filter(Boolean)
-                      .join(": ")
-                  : "—",
-            },
-          ]}
-        />
-      )}
-      {node.attempts && (
-        <DataTable
-          caption={t("attempts")}
-          rows={node.attempts}
-          getRowKey={(row, index) => `${row.step}:${index}`}
-          columns={[
-            {
-              key: "step",
-              header: t("columns.step"),
-              render: (row) => format.number(row.step),
-            },
-            {
-              key: "model",
-              header: t("columns.model"),
-              render: (row) => row.model ?? t("notRecorded"),
-            },
-            {
-              key: "reason",
-              header: t("columns.reason"),
-              render: (row) => row.reason,
-            },
-            {
-              key: "billing",
-              header: t("columns.billing"),
-              render: (row) => t(`billing.${row.billing}`),
-            },
-          ]}
-        />
-      )}
-      <Section
-        title={t("notes")}
-        items={node.notes.map((note) =>
-          [t(`noteKinds.${note.kind}`), note.code].filter(Boolean).join(": "),
+        {node.actions.length > 0 && (
+          <DataTable
+            caption={t("actions")}
+            rows={node.actions}
+            getRowKey={(row) => `${row.step}:${row.callID}`}
+            columns={[
+              {
+                key: "tool",
+                header: t("columns.tool"),
+                render: (row) => <Code>{row.tool}</Code>,
+              },
+              {
+                key: "state",
+                header: t("columns.state"),
+                render: (row) => t(`actionStates.${row.state}`),
+              },
+              {
+                key: "approval",
+                header: t("columns.approval"),
+                render: (row) =>
+                  row.approval ? t(`permissions.${row.approval}`) : "—",
+              },
+              {
+                key: "effect",
+                header: t("columns.effect"),
+                render: (row) =>
+                  row.effect ? t(`effectKinds.${row.effect}`) : "—",
+              },
+              {
+                key: "resources",
+                header: t("columns.resources"),
+                render: (row) => row.resources.join(", ") || "—",
+              },
+              {
+                key: "duration",
+                header: t("columns.duration"),
+                render: (row) =>
+                  row.durationMs === undefined
+                    ? "—"
+                    : milliseconds(row.durationMs),
+              },
+            ]}
+          />
         )}
-      />
-      <Section title={t("resources")} items={node.resources} />
-      <Text size="sm" fw={600}>
-        {t("trace")}
-      </Text>
-      {node.events.length === 0 && <Text c="dimmed">{t("noEvents")}</Text>}
-      <ol className={classes.timeline} aria-label={t("trace")}>
-        {node.events.map((event) => (
-          <li key={event.seq}>
-            <Text size="xs" c="dimmed" span mr="sm">
-              {time(event.time)}
-            </Text>
-            <Text ff="monospace" size="sm" span mr="sm">
-              {event.type}
-            </Text>
-            {event.tool && (
-              <Text ff="monospace" size="sm" span>
-                {event.tool}
+        {node.approvals.length > 0 && (
+          <DataTable
+            caption={t("approvals")}
+            rows={node.approvals}
+            getRowKey={(row) => row.requestID}
+            columns={[
+              {
+                key: "kind",
+                header: t("columns.kind"),
+                render: (row) => t(`waitKinds.${row.kind}`),
+              },
+              {
+                key: "tool",
+                header: t("columns.tool"),
+                render: (row) => <Code>{row.tool}</Code>,
+              },
+              {
+                key: "decision",
+                header: t("columns.decision"),
+                render: (row) =>
+                  [t(`waitStatuses.${row.status}`), row.action]
+                    .filter(Boolean)
+                    .join(": "),
+              },
+              {
+                key: "decidedBy",
+                header: t("columns.decidedBy"),
+                render: (row) => row.decidedBy ?? "—",
+              },
+              {
+                key: "time",
+                header: t("columns.time"),
+                render: (row) => time(row.decidedAt ?? row.askedAt),
+              },
+            ]}
+          />
+        )}
+        {node.effects.length > 0 && (
+          <DataTable
+            caption={t("effects")}
+            rows={node.effects}
+            getRowKey={(row) => row.id}
+            columns={[
+              {
+                key: "id",
+                header: t("columns.id"),
+                render: (row) => <Code>{row.id}</Code>,
+              },
+              {
+                key: "tool",
+                header: t("columns.tool"),
+                render: (row) => <Code>{row.tool}</Code>,
+              },
+              {
+                key: "state",
+                header: t("columns.state"),
+                render: (row) => t(`writeStates.${row.state}`),
+              },
+              {
+                key: "finding",
+                header: t("columns.finding"),
+                render: (row) =>
+                  row.reconciliation
+                    ? [
+                        t(`findings.${row.reconciliation.outcome}`),
+                        row.reconciliation.reference,
+                      ]
+                        .filter(Boolean)
+                        .join(": ")
+                    : "—",
+              },
+            ]}
+          />
+        )}
+        {node.attempts && (
+          <DataTable
+            caption={t("attempts")}
+            rows={node.attempts}
+            getRowKey={(row, index) => `${row.step}:${index}`}
+            columns={[
+              {
+                key: "step",
+                header: t("columns.step"),
+                render: (row) => format.number(row.step),
+              },
+              {
+                key: "model",
+                header: t("columns.model"),
+                render: (row) => row.model ?? t("notRecorded"),
+              },
+              {
+                key: "reason",
+                header: t("columns.reason"),
+                render: (row) => row.reason,
+              },
+              {
+                key: "billing",
+                header: t("columns.billing"),
+                render: (row) => t(`billing.${row.billing}`),
+              },
+            ]}
+          />
+        )}
+        <Section
+          title={t("notes")}
+          items={node.notes.map((note) =>
+            [t(`noteKinds.${note.kind}`), note.code].filter(Boolean).join(": "),
+          )}
+        />
+        <Section title={t("resources")} items={node.resources} />
+        <Text size="sm" fw={600}>
+          {t("trace")}
+        </Text>
+        {node.events.length === 0 && <Text c="dimmed">{t("noEvents")}</Text>}
+        <ol className={classes.timeline} aria-label={t("trace")}>
+          {node.events.map((event) => (
+            <li key={event.seq}>
+              <Text size="xs" c="dimmed" span mr="sm">
+                {time(event.time)}
               </Text>
-            )}
-          </li>
+              <Text ff="monospace" size="sm" span mr="sm">
+                {event.type}
+              </Text>
+              {event.tool && (
+                <Text ff="monospace" size="sm" span>
+                  {event.tool}
+                </Text>
+              )}
+            </li>
+          ))}
+        </ol>
+        {node.children.map((child) => (
+          <FormSection
+            key={child.runID}
+            title={t("delegated", { agent: child.agent })}
+            surface={false}
+            actions={
+              <Anchor
+                component={Link}
+                href={`/audit/runs?run=${encodeURIComponent(child.runID)}`}
+              >
+                {t("openRun")}
+              </Anchor>
+            }
+          >
+            <RunAuditView node={child} review={review} />
+          </FormSection>
         ))}
-      </ol>
-      {node.children.map((child) => (
-        <FormSection
-          key={child.runID}
-          title={t("delegated", { agent: child.agent })}
-          surface={false}
-          actions={
-            <Anchor
-              component={Link}
-              href={`/audit/runs?run=${encodeURIComponent(child.runID)}`}
-            >
-              {t("openRun")}
-            </Anchor>
-          }
-        >
-          <RunAuditView node={child} review={review} />
-        </FormSection>
-      ))}
       </Part>
 
       <Part title={t("measures")}>
@@ -355,36 +355,36 @@ export function RunAuditView({ node, review }: Props) {
             {t("unreported", { count: usage.unreportedAttempts })}
           </Text>
         )}
-      {node.steps.length > 0 && (
-        <DataTable
-          caption={t("modelSteps")}
-          rows={node.steps}
-          getRowKey={(row, index) => `${row.step}:${index}`}
-          columns={[
-            {
-              key: "step",
-              header: t("columns.step"),
-              render: (row) => format.number(row.step),
-            },
-            {
-              key: "model",
-              header: t("columns.model"),
-              render: (row) => row.model ?? t("notRecorded"),
-            },
-            {
-              key: "tokens",
-              header: t("columns.tokens"),
-              render: (row) =>
-                row.usage ? format.number(row.usage.total) : t("notRecorded"),
-            },
-            {
-              key: "finish",
-              header: t("columns.finish"),
-              render: (row) => row.finishReason ?? "—",
-            },
-          ]}
-        />
-      )}
+        {node.steps.length > 0 && (
+          <DataTable
+            caption={t("modelSteps")}
+            rows={node.steps}
+            getRowKey={(row, index) => `${row.step}:${index}`}
+            columns={[
+              {
+                key: "step",
+                header: t("columns.step"),
+                render: (row) => format.number(row.step),
+              },
+              {
+                key: "model",
+                header: t("columns.model"),
+                render: (row) => row.model ?? t("notRecorded"),
+              },
+              {
+                key: "tokens",
+                header: t("columns.tokens"),
+                render: (row) =>
+                  row.usage ? format.number(row.usage.total) : t("notRecorded"),
+              },
+              {
+                key: "finish",
+                header: t("columns.finish"),
+                render: (row) => row.finishReason ?? "—",
+              },
+            ]}
+          />
+        )}
       </Part>
 
       <Stack gap={4} role="group" aria-label={t("quality")}>
@@ -427,51 +427,53 @@ export function RunAuditView({ node, review }: Props) {
           <Accordion.Panel>
             <Stack gap="md">
               <RunFacts facts={technical} />
-      {node.dependencies.length > 0 && (
-        <DataTable
-          caption={t("dependencies")}
-          rows={node.dependencies}
-          getRowKey={(row, index) => `${row.kind}:${row.id}:${index}`}
-          columns={[
-            {
-              key: "kind",
-              header: t("columns.kind"),
-              render: (row) => t(`dependencyKinds.${row.kind}`),
-            },
-            {
-              key: "name",
-              header: t("columns.name"),
-              render: (row) => (
-                <>
-                  {row.name && <Code>{row.name}</Code>}
-                  <CopyValue
-                    value={row.id}
-                    label={t("copy.dependency", { name: row.name ?? row.id })}
-                  />
-                </>
-              ),
-            },
-            {
-              key: "version",
-              header: t("columns.version"),
-              render: (row) => row.version ?? "—",
-            },
-            {
-              key: "hash",
-              header: t("columns.hash"),
-              render: (row) =>
-                row.hash ? (
-                  <CopyValue
-                    value={row.hash}
-                    label={t("copy.hash", { name: row.name ?? row.id })}
-                  />
-                ) : (
-                  "—"
-                ),
-            },
-          ]}
-        />
-      )}
+              {node.dependencies.length > 0 && (
+                <DataTable
+                  caption={t("dependencies")}
+                  rows={node.dependencies}
+                  getRowKey={(row, index) => `${row.kind}:${row.id}:${index}`}
+                  columns={[
+                    {
+                      key: "kind",
+                      header: t("columns.kind"),
+                      render: (row) => t(`dependencyKinds.${row.kind}`),
+                    },
+                    {
+                      key: "name",
+                      header: t("columns.name"),
+                      render: (row) => (
+                        <>
+                          {row.name && <Code>{row.name}</Code>}
+                          <CopyValue
+                            value={row.id}
+                            label={t("copy.dependency", {
+                              name: row.name ?? row.id,
+                            })}
+                          />
+                        </>
+                      ),
+                    },
+                    {
+                      key: "version",
+                      header: t("columns.version"),
+                      render: (row) => row.version ?? "—",
+                    },
+                    {
+                      key: "hash",
+                      header: t("columns.hash"),
+                      render: (row) =>
+                        row.hash ? (
+                          <CopyValue
+                            value={row.hash}
+                            label={t("copy.hash", { name: row.name ?? row.id })}
+                          />
+                        ) : (
+                          "—"
+                        ),
+                    },
+                  ]}
+                />
+              )}
             </Stack>
           </Accordion.Panel>
         </Accordion.Item>

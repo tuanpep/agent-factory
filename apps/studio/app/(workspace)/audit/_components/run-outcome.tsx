@@ -49,7 +49,8 @@ export function RunOutcomeSummary({ node }: { node: RunAudit.Node }) {
         {failed && failures.length === 0 && ` ${t("outcome.noCause")}`}
       </Text>
       <Text size="sm" c="dimmed">
-        {t("result")}: {node.outcome.answered ? t("answered") : t("notAnswered")}
+        {t("result")}:{" "}
+        {node.outcome.answered ? t("answered") : t("notAnswered")}
         {node.outcome.structuredResult && ` · ${t("structured")}`}
       </Text>
       <RunWarnings warnings={node.outcome.warnings} />

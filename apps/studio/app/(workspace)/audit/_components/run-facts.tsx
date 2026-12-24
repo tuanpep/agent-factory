@@ -12,7 +12,13 @@ export function RunFacts({ facts }: { facts: [string, ReactNode][] }) {
           <Text component="dt" c="dimmed" size="xs">
             {label}
           </Text>
-          <Text component="dd" size="sm" fw={600} m={0} className={classes.fact}>
+          <Text
+            component="dd"
+            size="sm"
+            fw={600}
+            m={0}
+            className={classes.fact}
+          >
             {value}
           </Text>
         </div>
