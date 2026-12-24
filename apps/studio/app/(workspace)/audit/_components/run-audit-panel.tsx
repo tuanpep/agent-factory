@@ -14,6 +14,7 @@ import { downloadBlob } from "@/app/_lib/download";
 import { errorMessage } from "@/app/_lib/errors";
 
 import { RunAuditView } from "./run-audit";
+import { RunErrorMessage } from "./run-error-message";
 
 /** How often a run that has not ended is read again. */
 const REFRESH_MS = 3000;
@@ -33,7 +34,7 @@ export function RunAuditPanel({
   agent: string;
   source?: Pick<
     typeof client.run,
-    "audit" | "auditExport" | "writes" | "review"
+    "audit" | "auditExport" | "get" | "writes" | "review"
   >;
 }) {
   const t = useTranslations("Audit.runs");
@@ -119,20 +120,28 @@ export function RunAuditPanel({
           <RunAuditView
             node={audit.run}
             review={(node) => (
-              <RunWrites
-                hideArguments
-                revision={node.effects
-                  .filter(
-                    (effect) =>
-                      effect.state === "unknown" && !effect.reconciliation,
-                  )
-                  .map((effect) => effect.id)
-                  .join(" ")}
-                load={() => source.writes(node.runID)}
-                onReview={(writeID, finding) =>
-                  source.review(node.runID, writeID, finding).finally(load)
-                }
-              />
+              <>
+                {node.status === "failed" && (
+                  <RunErrorMessage
+                    key={node.runID}
+                    load={() => source.get(node.runID)}
+                  />
+                )}
+                <RunWrites
+                  hideArguments
+                  revision={node.effects
+                    .filter(
+                      (effect) =>
+                        effect.state === "unknown" && !effect.reconciliation,
+                    )
+                    .map((effect) => effect.id)
+                    .join(" ")}
+                  load={() => source.writes(node.runID)}
+                  onReview={(writeID, finding) =>
+                    source.review(node.runID, writeID, finding).finally(load)
+                  }
+                />
+              </>
             )}
           />
         </Stack>

@@ -6,7 +6,7 @@ import { Event } from "@xone/contracts/event"
 import { Agent } from "../src/agent"
 import { Engine } from "../src/engine"
 import { Loop } from "../src/loop"
-import type { Model } from "../src/model"
+import { Model } from "../src/model"
 import { ScriptedModel } from "../src/model/scripted"
 import { Store } from "../src/store"
 import { PostgresStore } from "../src/store/postgres"
@@ -201,6 +201,23 @@ for (const [name, make] of Object.entries(adapters)) {
       const broken = setup(made.store, [])
       const failed = await broken.engine.run({ task: "t" })
       expect((await reread(made.store, failed.runID)).run).toMatchObject({ status: "failed", stopReason: "error" })
+    })
+
+    test("an error records what failed in fixed words, and nothing else does", async () => {
+      await using made = await make()
+      const endOf = async (options: Parameters<typeof setup>[2], script: ScriptedModel.Reply[] = []) => {
+        const result = await setup(made.store, script, options).engine.run({ task: "t" })
+        return (await reread(made.store, result.runID)).end
+      }
+      const limited = await endOf({}, [{ error: new Model.Error("bad_request", "Rejected: QUOTED-REQUEST") }])
+      expect(limited).toMatchObject({ status: "failed" })
+      expect(limited).toHaveProperty("failure", { kind: "model", step: 1, reason: "bad_request" })
+
+      const crashed: Model.Info = { id: "m", generate: () => Promise.reject(new Error("socket table full")) }
+      expect(await endOf({ model: crashed })).toHaveProperty("failure", { kind: "internal", step: 1 })
+
+      expect(await endOf({}, [{ refusal: "No." }])).not.toHaveProperty("failure")
+      expect(await endOf({}, [{ text: "Done." }])).not.toHaveProperty("failure")
     })
 
     test("a cancel accepted while the final answer is in flight wins over completion", async () => {
