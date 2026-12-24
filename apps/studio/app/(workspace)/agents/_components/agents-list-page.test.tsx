@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   searchParams: new URLSearchParams(),
   specs: vi.fn(),
+  list: vi.fn(),
   remove: vi.fn(),
 }));
 
@@ -27,6 +28,7 @@ vi.mock("@/app/_lib/client", () => ({
   client: {
     agent: {
       specs: (...args: unknown[]) => mocks.specs(...args),
+      list: () => mocks.list(),
       remove: (...args: unknown[]) => mocks.remove(...args),
     },
   },
@@ -107,6 +109,16 @@ beforeEach(() => {
   mocks.remove.mockReset().mockResolvedValue(undefined);
   mocks.specs.mockReset().mockResolvedValue(storedAgents);
   mocks.searchParams = new URLSearchParams();
+  mocks.list.mockReset().mockResolvedValue(
+    storedAgents.map(({ spec }) => ({
+      id: spec.id,
+      name: spec.name,
+      description: spec.description,
+      mode: spec.mode,
+      model: "gpt-4.1",
+      tools: ["orders_get_order"],
+    })),
+  );
 });
 
 afterEach(() => clearClientCache());
@@ -146,6 +158,20 @@ it("hides create, edit and delete actions from contributors", async () => {
   expect(screen.queryByRole("link", { name: "New agent" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  // Definitions are admin-only: no request, so no permission error and no columns made from them.
+  expect(mocks.specs).not.toHaveBeenCalled();
+  expect(screen.queryByRole("columnheader", { name: "Status" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Status" })).toBeNull();
+});
+
+it("searches a contributor's agents from the URL", async () => {
+  mocks.searchParams = new URLSearchParams("q=broken");
+  renderList(contributor);
+
+  expect(
+    await screen.findByRole("link", { name: "broken-agent" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "orders-agent" })).toBeNull();
 });
 
 it("filters from URL params and clears filters", async () => {
@@ -184,7 +210,7 @@ it("shows global empty actions only for admins", async () => {
   ).toBeGreaterThan(0);
   view.unmount();
   clearClientCache();
-  mocks.specs.mockResolvedValue([]);
+  mocks.list.mockResolvedValue([]);
   renderList(contributor);
   expect(await screen.findByText("No agents yet")).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "New agent" })).toBeNull();

@@ -21,9 +21,15 @@ export type PalettePage = {
   detail: string;
 };
 
+/** What the palette needs of an agent; the runnable list has no category. */
+export type PaletteAgent = Pick<
+  AgentSpec.Info,
+  "id" | "name" | "description" | "mode"
+> & { category?: string };
+
 export type PaletteInput = {
   pages?: readonly PalettePage[];
-  agents?: readonly AgentSpec.Detail[];
+  agents?: readonly PaletteAgent[];
   toolboxes?: readonly Toolbox.Summary[];
   registry?: readonly Registry.Summary[];
   tools?: readonly Catalog.Tool[];
@@ -81,13 +87,13 @@ export function buildPaletteItems(input: PaletteInput): PaletteEntry[] {
       href: page.href,
       keywords: [page.label, page.detail],
     })),
-    ...(input.agents ?? []).map(({ spec }) => ({
+    ...(input.agents ?? []).map((spec) => ({
       key: `agent:${spec.id}`,
       group: "agents" as const,
       label: spec.name,
       detail: joinDetail([spec.category, spec.description]),
       href: `/agents/${spec.id}`,
-      keywords: [spec.id, spec.category, spec.description, spec.mode],
+      keywords: [spec.id, spec.category ?? "", spec.description, spec.mode],
     })),
     ...(input.toolboxes ?? []).map((toolbox) => ({
       key: `toolbox:${toolbox.id}`,

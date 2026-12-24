@@ -172,7 +172,7 @@
     "cards": {
       "agents": "Trợ lý",
       "toolboxes": "Bộ công cụ",
-      "registry": "Kho thành phần",
+      "registry": "Thư viện",
       "catalog": "Danh mục",
       "open": "Mở {name}"
     },
@@ -1165,6 +1165,8 @@
     },
     "new": "Trợ lý mới",
     "editTitle": "Sửa trợ lý",
+    "notMaintainerTitle": "Chỉ người phụ trách mới mở được trợ lý này",
+    "notMaintainerDescription": "Bạn vẫn chạy được trợ lý. Quản trị viên có thể thêm bạn làm người phụ trách.",
     "backToList": "Về danh sách trợ lý",
     "notFoundTitle": "Không tìm thấy trợ lý",
     "notFoundDescription": "Trợ lý này có thể đã bị xóa.",

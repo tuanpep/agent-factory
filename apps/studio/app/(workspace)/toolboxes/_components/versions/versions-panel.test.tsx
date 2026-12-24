@@ -1115,3 +1115,40 @@ it("shows the stored selector range and its resolution in the used-by list", asy
     "resolves to 1.1.0",
   );
 });
+
+it("loads agent definitions for admins only", async () => {
+  const view = renderPanel({ user: admin });
+  await screen.findByRole("table", { name: "Toolbox versions" });
+  expect(mocks.specs).toHaveBeenCalled();
+  view.unmount();
+  clearClientCache();
+  mocks.specs.mockClear();
+
+  renderPanel({ user: alice });
+  await screen.findByRole("table", { name: "Toolbox versions" });
+  expect(mocks.specs).not.toHaveBeenCalled();
+});
+
+it("shows a contributor each referencing agent with its stored selector", async () => {
+  mocks.version.mockResolvedValue(
+    versionDetail(2, "published", {
+      references: [
+        {
+          agentID: "agt_01900000-0000-7000-8000-000000000011",
+          agentName: "agent-one",
+          version: "^1.0.0",
+          tools: [],
+        },
+      ],
+    }),
+  );
+  renderPanel({ user: alice });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "View version 2" }),
+  );
+
+  expect(
+    await screen.findByRole("link", { name: "agent-one" }),
+  ).toBeInTheDocument();
+  expect(screen.getByText("^1.0.0")).toBeInTheDocument();
+});

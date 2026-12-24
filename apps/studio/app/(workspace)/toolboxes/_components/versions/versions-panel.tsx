@@ -648,10 +648,18 @@ function SavedVersionsPanel(
   const canDecide = detail.review !== null && canApprove(user, detail.review);
   const loadVersions = useCallback(() => client.toolbox.versions(id), [id]);
   const loadReviews = useCallback(() => client.toolbox.reviews(id), [id]);
-  const loadAgents = useCallback(() => client.agent.specs(), []);
+  // Definitions are admin-only. They only add each agent's stored selector, which the version references carry too.
+  const admin = isAdmin(user);
+  const loadAgents = useCallback(
+    () => (admin ? client.agent.specs() : Promise.resolve(undefined)),
+    [admin],
+  );
   const versions = useResource(`toolbox:${id}:versions`, loadVersions);
   const reviews = useResource(`toolbox:${id}:reviews`, loadReviews);
-  const agents = useResource("agent.specs", loadAgents);
+  const agents = useResource(
+    admin ? "agent.specs" : "toolbox:no-agent-specs",
+    loadAgents,
+  );
   const loadPublishDiff = useCallback(async () => {
     if (!directPublish || detail.publishedVersion === null) return undefined;
     return fetchDiff(id, detail.publishedVersion, detail.draftVersion);
