@@ -12,7 +12,6 @@ import {
   labelRef,
   partID,
   partRefStatus,
-  pinAllRefs,
   replaceRefAt,
   resolvedVersion,
   versionRef,
@@ -117,7 +116,7 @@ it("builds label and version refs and finds the newest policy pin", () => {
   expect(defaultPolicyPin(undefined)).toBeUndefined();
 });
 
-it("replaces and pins refs in place", () => {
+it("replaces a ref in place", () => {
   const refs: AgentSpec.PartRef[] = [
     ITEM_ID,
     { prompt: "prm_01900000-0000-7000-8000-000000000011", label: "staging" },
@@ -125,17 +124,6 @@ it("replaces and pins refs in place", () => {
   expect(replaceRefAt(refs, 0, { skill: ITEM_ID, version: 2 })).toEqual([
     { skill: ITEM_ID, version: 2 },
     refs[1],
-  ]);
-  expect(
-    pinAllRefs(
-      [ITEM_ID, { skill: ITEM_ID, label: "production" }],
-      ITEM_ID,
-      4,
-      "skill",
-    ),
-  ).toEqual([
-    { skill: ITEM_ID, version: 4 },
-    { skill: ITEM_ID, version: 4 },
   ]);
 });
 

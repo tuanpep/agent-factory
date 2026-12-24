@@ -259,6 +259,35 @@ test("a release keeps the model it resolved, and holds no key", async () => {
   expect(JSON.stringify(release)).not.toContain("sk-release-test-key")
 })
 
+test("neither a guardrail edit nor a label move changes a published agent until it is published again", async () => {
+  await using ctx = await setup()
+  const guard = (pattern: string) => ({
+    kind: "guardrail",
+    name: "own",
+    spec: { type: "pattern", words: [pattern], action: "block", stages: ["input"] },
+  })
+  const own = await created(ctx.builder, guard("FIRST"))
+  const clerk = await agent(ctx.builder, { name: "clerk", guardrails: [own.id] })
+  const status = async (task: string) => (await ctx.builder.engine.run({ task, agentID: clerk.id })).status
+
+  await move(ctx.builder, own.id, guard("SECOND"))
+  expect(await status("FIRST")).toBe("blocked")
+  expect(await status("SECOND")).toBe("completed")
+
+  // Moving production back and forth moves the label and nothing else.
+  const live = () => ctx.builder.registry.get(own.id)!.labels!.production!
+  for (const version of [1, 2, 1].filter((target) => target !== live())) {
+    await ctx.builder.registry.promote(own.id, "production", { version, expectedVersion: live() }, adminActor)
+    expect(await status("FIRST")).toBe("blocked")
+    expect(await status("SECOND")).toBe("completed")
+  }
+
+  // Publishing the agent again is what picks up the guardrail's latest version, whatever its labels say.
+  await ctx.builder.agents.publish(clerk.id, {}, adminActor)
+  expect(await status("FIRST")).toBe("completed")
+  expect(await status("SECOND")).toBe("blocked")
+})
+
 test("a release keeps its guardrail version, and a guardrail added to the platform still applies", async () => {
   await using ctx = await setup()
   const guard = (name: string, pattern: string) => ({

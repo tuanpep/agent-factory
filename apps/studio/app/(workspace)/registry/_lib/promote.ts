@@ -4,21 +4,6 @@ import { ErrorBody } from "@xone/contracts/error";
 import { Registry } from "@xone/contracts/registry";
 import { z } from "zod";
 
-/** Labels on the wire until Item grows an official field; empty when none. */
-export const ItemLabels = z.record(z.string(), z.number().int().positive());
-export type ItemLabels = z.infer<typeof ItemLabels>;
-
-const DEFAULT_LABELS = ["production", "staging"] as const;
-
-/** Always offer production and staging, then any other labels already set on the item. */
-export function labelNames(labels: ItemLabels): string[] {
-  const ordered: string[] = [...DEFAULT_LABELS];
-  for (const name of Object.keys(labels).sort()) {
-    if (!ordered.includes(name)) ordered.push(name);
-  }
-  return ordered;
-}
-
 async function readError(response: Response): Promise<never> {
   const body = ErrorBody.Info.safeParse(
     await response.json().catch(() => undefined),
@@ -52,21 +37,6 @@ function jsonInit(method: string, body?: unknown): RequestInit {
   };
 }
 
-/** Read labels from the raw item payload (Item schema still strips them). */
-export async function fetchItemLabels(itemID: string): Promise<ItemLabels> {
-  const response = await fetch(
-    Api.path(Api.routes.registry.get.path, { itemID }),
-  );
-  if (!response.ok) return readError(response);
-  const body: unknown = await response.json();
-  if (body === null || typeof body !== "object" || Array.isArray(body)) {
-    return {};
-  }
-  const raw = (body as { labels?: unknown }).labels;
-  const parsed = ItemLabels.safeParse(raw ?? {});
-  return parsed.success ? parsed.data : {};
-}
-
 export function runRegistryChecks(itemID: string): Promise<Registry.Check[]> {
   const route = Api.routes.registry.checks;
   return requestJson(
@@ -95,30 +65,6 @@ export function setLabelGate(
     route.response,
     jsonInit(route.method, gate),
   );
-}
-
-export async function promoteLabel(
-  itemID: string,
-  label: string,
-  input: Registry.PromoteInput,
-): Promise<{ item: Registry.Item; labels: ItemLabels }> {
-  const route = Api.routes.registry.promote;
-  const response = await fetch(Api.path(route.path, { itemID, label }), {
-    method: route.method,
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
-  if (!response.ok) return readError(response);
-  const body: unknown = await response.json();
-  const item = route.response.parse(body);
-  const labels =
-    body !== null && typeof body === "object" && !Array.isArray(body)
-      ? ItemLabels.safeParse((body as { labels?: unknown }).labels ?? {})
-          .success
-        ? ItemLabels.parse((body as { labels?: unknown }).labels ?? {})
-        : {}
-      : {};
-  return { item, labels };
 }
 
 /** Gate failure lines from a promote error (path starts with gate). */

@@ -11,7 +11,6 @@ import {
   bindRecord,
   bindRows,
   conflictFromFailure,
-  disallowedEnvReferences,
   emptyDraft,
   fixedQueryPairs,
   fixedQueryText,
@@ -19,7 +18,6 @@ import {
   formatOperationSelection,
   hasOperationIssues,
   headersFromRows,
-  headerEnvReferences,
   importedOperation,
   initialTestInputs,
   newApiSource,
@@ -902,19 +900,5 @@ it("parses header rows and finds header environment references", () => {
       { key: "x-test", value: "b" },
     ]),
   ).toEqual({ error: "duplicate" });
-  expect(
-    headerEnvReferences({
-      Authorization: "Bearer ${env:ECHO_TOKEN}",
-      "X-Other": "${env:SECOND} ${env:ECHO_TOKEN}",
-    }),
-  ).toEqual(["ECHO_TOKEN", "SECOND"]);
-  expect(
-    disallowedEnvReferences({ Authorization: "Bearer ${env:ECHO_TOKEN}" }, []),
-  ).toEqual(["ECHO_TOKEN"]);
-  expect(
-    disallowedEnvReferences({ Authorization: "Bearer ${env:ECHO_TOKEN}" }, [
-      "ECHO_TOKEN",
-    ]),
-  ).toEqual([]);
   expect(newMcpSource(["mcp"]).id).toBe("mcp-2");
 });

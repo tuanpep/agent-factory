@@ -4,6 +4,8 @@ import { Tabs } from "@mantine/core";
 import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
+import classes from "./section-tabs.module.css";
+
 export type SectionTabItem = {
   value: string;
   label: string;
@@ -44,7 +46,10 @@ export function SectionTabsRoot({
 export function SectionTabList({ tabs }: { tabs: SectionTabsConfig }) {
   const t = useTranslations("Components");
   return (
-    <Tabs.List aria-label={tabs.ariaLabel ?? t("nav.sections")}>
+    <Tabs.List
+      className={classes.list}
+      aria-label={tabs.ariaLabel ?? t("nav.sections")}
+    >
       {tabs.items.map((item) => (
         <Tabs.Tab key={item.value} value={item.value} rightSection={item.badge}>
           {item.label}

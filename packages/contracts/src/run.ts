@@ -51,6 +51,20 @@ export const StopReason = z.enum([
 ])
 export type StopReason = z.infer<typeof StopReason>
 
+/**
+ * What an error that ended a run came from, in fixed words only: the message itself may quote the request. Other
+ * failures, such as a refusal, are told apart by their `stopReason`.
+ */
+export const Failure = z.object({
+  /** `result`: no valid structured result. `resume`: the run could not be continued after its process ended. */
+  kind: z.enum(["model", "result", "resume", "internal"]),
+  /** The step it failed in. Absent when it failed outside one. */
+  step: z.number().int().positive().optional(),
+  /** For `model`, how the model call failed. */
+  reason: z.enum(["auth", "rate_limit", "bad_request", "network", "aborted", "provider"]).optional(),
+})
+export type Failure = z.infer<typeof Failure>
+
 export const CreateInput = z
   .object({
     /** Free-text task. Optional when declared `inputs` satisfy the agent's input schema. */

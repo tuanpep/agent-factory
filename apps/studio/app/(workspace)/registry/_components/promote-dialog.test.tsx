@@ -151,18 +151,24 @@ it("opens promote dialog with checks, requireTests toggle and override after gat
       detail={skill()}
       usage={{
         agents: [
-          { id: "agt_01900000-0000-7000-8000-000000000004", name: "follower", ref: { label: "production" }, resolvedVersion: 1, versionsBehind: 0 },
+          {
+            id: "agt_01900000-0000-7000-8000-000000000004",
+            name: "follower",
+            ref: { label: "production" },
+            resolvedVersion: 1,
+            versionsBehind: 0,
+          },
         ],
         ceiling: false,
       }}
     />,
   );
 
-  expect(await screen.findByText("Labels")).toBeInTheDocument();
-  expect(screen.getByText("production")).toBeInTheDocument();
-
-  const promoteButtons = screen.getAllByRole("button", { name: /^Promote/ });
-  fireEvent.click(promoteButtons[0]!);
+  await screen.findByRole("button", { name: "Details of v2" });
+  fireEvent.click(screen.getByRole("button", { name: "Actions for v2" }));
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Promote production to v2" }),
+  );
 
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText("Static checks")).toBeInTheDocument();

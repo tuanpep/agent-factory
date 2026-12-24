@@ -47,6 +47,11 @@ const sessionFetch: typeof fetch = async (input, init) => {
 
 const base = Client.create({ fetch: sessionFetch });
 
+/** For reads a page can do without: a refusal stays quiet instead of asking the reader to sign in again. */
+export const optionalClient = Client.create({
+  fetch: (input, init) => fetch(input, init),
+});
+
 /** Same origin: Next.js forwards /api/* to the agent server, so the browser never holds a key. */
 export const client = {
   ...base,

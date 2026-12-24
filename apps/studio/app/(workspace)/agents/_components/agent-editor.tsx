@@ -3,14 +3,14 @@
 import {
   Alert,
   Anchor,
-  Badge,
+  Breadcrumbs,
   Button,
-  Group,
   List,
+  SegmentedControl,
   Stack,
   Text,
   Textarea,
-  Title,
+  TextInput,
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import type { Agent } from "@xone/contracts/agent";
@@ -18,7 +18,6 @@ import { AgentSpec } from "@xone/contracts/agent-spec";
 import type { Provider } from "@xone/contracts/provider";
 import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
-import { IconDownload } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -30,13 +29,17 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 
 import { useOptionalAuth } from "@/app/_components/auth/auth-context";
-import { ChangeRequestsPanel, type ChangeRequestsApi } from "@/app/_components/change-requests-panel";
+import { ChangeRequests } from "@/app/_components/release/changes";
+import {
+  maintainedChanges,
+  type MaintainedChangesApi,
+} from "@/app/_components/release/maintained-changes";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { MaintainersPanel } from "@/app/_components/maintainers-panel";
-import { DeleteButton } from "@/app/_components/delete-button";
 import {
   FieldIssueSummary,
   fieldAnchorId,
@@ -44,17 +47,21 @@ import {
   useFieldLabels,
 } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
-import { SaveStatus, type SaveState } from "@/app/_components/save-status";
-import {
-  SectionPanels,
-  SectionTabList,
-  SectionTabsRoot,
-  type SectionTabItem,
-} from "@/app/_components/section-tabs";
+import type { SaveState } from "@/app/_components/save-status";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
+import {
+  WorkbenchFrame,
+  type WorkbenchAction,
+  type WorkbenchTabs,
+} from "@/app/_components/workbench-frame";
 import { client } from "@/app/_lib/client";
-import { conflictOf, errorMessage, mapError } from "@/app/_lib/errors";
+import {
+  conflictOf,
+  errorMessage,
+  isConflict,
+  mapError,
+} from "@/app/_lib/errors";
 import { fieldLabel, type Issues } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
@@ -71,10 +78,26 @@ import {
   fetchAgentVersions,
   hasUnpublishedChanges,
   parseAgentEditorTab,
+  promoteAgent,
+  promoteInput,
+  publishAgent,
+  publishInput,
   saveAgentDraft,
+  type AgentEditorTab,
 } from "../_lib/history";
 import { manifestApi } from "../_lib/manifest-api";
 import { downloadManifest } from "../_lib/manifest";
+import {
+  BUILD_SECTIONS,
+  issueCounts,
+  issueSection,
+  releaseState,
+  sectionCounts,
+  type BuildSection,
+} from "../_lib/workbench";
+import { AgentRuns } from "./agent-runs";
+import { AgentReleasePanel } from "./release-panel";
+import { BuildNav, BuildSection as Section } from "./build-section";
 import {
   BasicsSection,
   ModelSection,
@@ -95,7 +118,7 @@ import { RoutingSection } from "./routing-section";
 import { TriggersPanel } from "./triggers-panel";
 import { AgentMemoryPanel } from "./agent-memory-panel";
 import { MemorySettingsSection } from "./memory-section";
-import { AgentVersionsPanel } from "./versions-panel";
+import { AgentRelease } from "./agent-release";
 import classes from "./agent-editor.module.css";
 
 export type AgentDetail = AgentSpec.Detail & {
@@ -133,23 +156,45 @@ export function AgentEditor({
   const searchParams = useSearchParams();
   const searchString = searchParams.toString();
   const id = detail?.spec.id ?? draftRecord?.agentID;
-  const changeApi = useMemo<ChangeRequestsApi>(
+  const changeApi = useMemo<MaintainedChangesApi>(
     () => ({
       list: () => client.agent.changes(id ?? ""),
       open: (input) => client.agent.openChange(id ?? "", input),
-      update: (changeID, input) => client.agent.updateChange(id ?? "", changeID, input as never),
-      submit: (changeID, input) => client.agent.submitChange(id ?? "", changeID, input),
-      approve: (changeID, input) => client.agent.approveChange(id ?? "", changeID, input),
-      reject: (changeID, input) => client.agent.rejectChange(id ?? "", changeID, input),
-      rebase: (changeID, input) => client.agent.rebaseChange(id ?? "", changeID, input),
+      update: (changeID, input) =>
+        client.agent.updateChange(id ?? "", changeID, input as never),
+      submit: (changeID, input) =>
+        client.agent.submitChange(id ?? "", changeID, input),
+      approve: (changeID, input) =>
+        client.agent.approveChange(id ?? "", changeID, input),
+      reject: (changeID, input) =>
+        client.agent.rejectChange(id ?? "", changeID, input),
+      rebase: (changeID, input) =>
+        client.agent.rebaseChange(id ?? "", changeID, input),
     }),
     [id],
   );
   const versioned = detail !== undefined;
-  const tab = parseAgentEditorTab(searchParams.get("tab"), versioned);
-  const showTestAside =
-    useMediaQuery("(min-width: 75em)") &&
-    Boolean(id && versioned && tab === "editor");
+  const admin = user.role === "admin";
+  const wide = useMediaQuery("(min-width: 75em)") ?? false;
+  const requested = parseAgentEditorTab(searchParams.get("tab"), versioned);
+  // Triggers and shared memory are admin-only on the server. Beside the form, "What will run" needs no section.
+  const tab: AgentEditorTab =
+    (!admin && (requested === "memory" || requested === "triggers")) ||
+    (wide && requested === "effective")
+      ? "editor"
+      : requested;
+  const [asideMode, setAsideMode] = useState<"test" | "effective">(
+    requested === "effective" ? "effective" : "test",
+  );
+  const [openSections, setOpenSections] = useState<readonly BuildSection[]>(
+    requested === "memory" && !admin ? ["memory"] : [],
+  );
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [makeLiveOpen, setMakeLiveOpen] = useState(false);
+  const [releaseError, setReleaseError] = useState<string>();
+  const [publishNote, setPublishNote] = useState("");
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const releaseAction = useAction();
   const initialSpec = draftRecord?.spec ?? detail?.spec;
   const [draft, setDraft] = useState<AgentDraft>(() =>
     initialSpec ? toDraft(initialSpec) : emptyDraft(),
@@ -173,7 +218,6 @@ export function AgentEditor({
   const [serverErrors, setServerErrors] = useState<AgentSpec.FieldError[]>(
     () => draftRecord?.errors ?? detail?.errors ?? [],
   );
-  const [changelog, setChangelog] = useState("");
   const [issues, setIssues] = useState<Issues>({});
   const [saveError, setSaveError] = useState<string>();
   const [conflict, setConflict] = useState<{
@@ -212,11 +256,7 @@ export function AgentEditor({
   const partItems = useResource(`registry.items:${partIDsKey}`, loadPartItems);
   const partDetails = partItems.data ?? [];
   const exportAction = useAction();
-  const guard = useDirtyGuard(
-    { draft, changelog },
-    { draft: baseline, changelog: "" },
-    { disabled: readOnly },
-  );
+  const guard = useDirtyGuard(draft, baseline, { disabled: readOnly });
   // Held here so that the side panel and the Test tab show one session, and switching tabs loses nothing.
   const testSession = useDraftSession({
     agentID: versioned ? id : undefined,
@@ -236,26 +276,23 @@ export function AgentEditor({
       ? `agent:${id}:versions`
       : `agent:pending:${id ?? "new"}:versions`;
   const versions = useResource(versionsKey, loadVersions);
-  const unpublishedChanges = hasUnpublishedChanges(
-    release.hash,
-    versions.data,
-    release.labels,
+  const loadPolicy = useCallback(
+    async () =>
+      id && versioned ? client.agent.releasePolicy(id) : Promise.resolve(null),
+    [id, versioned],
   );
+  const policy = useResource(`agent:${id ?? "new"}:release-policy`, loadPolicy);
+  const loadSettings = useCallback(async () => client.settings.get(), []);
+  const settings = useResource("settings.info", loadSettings);
 
+  // The field may sit on another tab or in a closed section, so try again once those have rendered.
   useEffect(() => {
     if (!focusRequest.current) return;
-    focusRequest.current = false;
-    focusFirstInvalid(issues);
-  }, [issues]);
+    if (focusFirstInvalid(issues)) focusRequest.current = false;
+  }, [issues, tab, openSections]);
 
   const update = (patch: Partial<AgentDraft>) => {
     setDraft((last) => ({ ...last, ...patch }));
-    setSaved(false);
-    setSaveError(undefined);
-  };
-
-  const updateChangelog = (next: string) => {
-    setChangelog(next);
     setSaved(false);
     setSaveError(undefined);
   };
@@ -270,6 +307,34 @@ export function AgentEditor({
     tool: tRules("issues.tool"),
     duplicate: tRules("issues.duplicate"),
   };
+
+  function openSection(section: BuildSection) {
+    setOpenSections((last) =>
+      last.includes(section) ? last : [...last, section],
+    );
+  }
+
+  /** Brings up the tab and section that hold a field. */
+  function reveal(path: string) {
+    const section = issueSection(path);
+    if (section === "settings") {
+      if (versioned && tab !== "maintainers") changeTab("maintainers");
+      return;
+    }
+    if (versioned && tab !== "editor" && tab !== "memory") changeTab("editor");
+    openSection(section);
+  }
+
+  function showIssues(found: Issues) {
+    focusRequest.current = true;
+    setIssues(found);
+    for (const path of Object.keys(found)) {
+      const section = issueSection(path);
+      if (section !== "settings") openSection(section);
+    }
+    const [first] = Object.keys(found);
+    if (first) reveal(first);
+  }
 
   function applyRelease(record: AgentSpec.Draft) {
     setRelease({
@@ -303,6 +368,7 @@ export function AgentEditor({
     }));
     if (!first) return undefined;
     focusRequest.current = true;
+    openSection("io");
     return t("outputs.testBlocked", {
       field: fieldLabel(first[0], labels),
       message: first[1],
@@ -311,15 +377,9 @@ export function AgentEditor({
 
   async function submit() {
     if (readOnly || pending || conflict) return;
-    const found = toInput(
-      draft,
-      ruleMessages,
-      versioned ? "" : changelog,
-      outputMessages,
-    );
+    const found = toInput(draft, ruleMessages, "", outputMessages);
     if ("issues" in found) {
-      focusRequest.current = true;
-      setIssues(found.issues);
+      showIssues(found.issues);
       setSaveError(undefined);
       return;
     }
@@ -341,10 +401,7 @@ export function AgentEditor({
         }
         const mapped = mapError(result.failure);
         setSaveError(mapped.message);
-        if (Object.keys(mapped.issues).length > 0) {
-          focusRequest.current = true;
-          setIssues(mapped.issues);
-        }
+        if (Object.keys(mapped.issues).length > 0) showIssues(mapped.issues);
         return;
       }
       const savedDraft = result.value;
@@ -352,7 +409,6 @@ export function AgentEditor({
       setDraft(next);
       setBaseline(next);
       applyRelease(savedDraft);
-      setChangelog("");
       setSaved(true);
       setConflict(undefined);
       setSaveError(undefined);
@@ -364,13 +420,9 @@ export function AgentEditor({
     if ("failure" in result) {
       const mapped = mapError(result.failure);
       setSaveError(mapped.message);
-      if (Object.keys(mapped.issues).length > 0) {
-        focusRequest.current = true;
-        setIssues(mapped.issues);
-      }
+      if (Object.keys(mapped.issues).length > 0) showIssues(mapped.issues);
       return;
     }
-    setChangelog("");
     invalidate("agent");
     router.push(`/agents/${result.value.id}`);
   }
@@ -412,6 +464,60 @@ export function AgentEditor({
     return true;
   }
 
+  async function refreshRelease() {
+    versions.reload();
+    const fresh = await fetchAgentDraft(id!).catch(() => undefined);
+    if (fresh) applyRelease(fresh);
+    invalidate(`agent:${id}`);
+    onReload?.();
+  }
+
+  async function publish(): Promise<boolean> {
+    if (!id) return false;
+    setReleaseError(undefined);
+    const found = publishInput(publishNote, release.revision);
+    if ("issues" in found) {
+      setReleaseError(Object.values(found.issues).join(" "));
+      return false;
+    }
+    const done = await releaseAction.runDetailed(() =>
+      publishAgent(id, found.input),
+    );
+    if ("failure" in done) {
+      setReleaseError(errorMessage(done.failure));
+      return false;
+    }
+    setPublishNote("");
+    await refreshRelease();
+    return true;
+  }
+
+  async function makeLive(): Promise<boolean> {
+    const version = release.labels?.latest;
+    if (!id || version === undefined) return false;
+    setReleaseError(undefined);
+    const found = promoteInput(
+      "production",
+      version,
+      "",
+      release.labels?.production ?? null,
+    );
+    if ("issues" in found) {
+      setReleaseError(Object.values(found.issues).join(" "));
+      return false;
+    }
+    const done = await releaseAction.runDetailed(() =>
+      promoteAgent(id, found.label, found.input),
+    );
+    if ("failure" in done) {
+      setReleaseError(errorMessage(done.failure));
+      if (isConflict(done.failure)) await refreshRelease();
+      return false;
+    }
+    await refreshRelease();
+    return true;
+  }
+
   async function applyReload(): Promise<boolean> {
     let current = conflict?.current;
     if (!current && id) {
@@ -431,7 +537,6 @@ export function AgentEditor({
     setConflict(undefined);
     setIssues({});
     setSaveError(undefined);
-    setChangelog("");
     setSaved(false);
     onReload?.();
     return true;
@@ -472,410 +577,626 @@ export function AgentEditor({
           ? "saved"
           : "clean";
 
-  const editorFields = (
+  const fieldsProps = {
+    draft,
+    onChange: update,
+    issues,
+    disabled: fieldDisabled,
+  };
+  const breadcrumbs = (
+    <Breadcrumbs>
+      <Anchor
+        component={Link}
+        href="/agents"
+        size="sm"
+        onNavigate={guard.onNavigate}
+      >
+        {t("title")}
+      </Anchor>
+    </Breadcrumbs>
+  );
+  const saveStatus = readOnly
+    ? undefined
+    : { state: saveState, error: conflict ? t("conflictTitle") : saveError };
+  const notices = (
     <>
-      <BasicsSection
-        draft={draft}
-        onChange={update}
-        issues={issues}
-        disabled={fieldDisabled}
-      />
-      <PromptSection
-        draft={draft}
-        onChange={update}
-        issues={issues}
-        prompts={ofKind("prompt")}
-        partItems={partDetails}
-        disabled={fieldDisabled}
-      />
-      <InputSection
-        draft={draft}
-        onChange={update}
-        issues={issues}
-        disabled={fieldDisabled}
-      />
-      <OutputSection
-        draft={draft}
-        onChange={update}
-        issues={issues}
-        disabled={fieldDisabled}
-      />
-      <ModelSection
-        draft={draft}
-        onChange={update}
-        issues={issues}
-        providers={providers}
-        disabled={fieldDisabled}
-      />
-      <RoutingSection
-        draft={draft}
-        onChange={update}
-        issues={issues}
-        prompts={ofKind("prompt")}
-        disabled={fieldDisabled}
-      />
-      <ToolsSection
-        draft={draft}
-        onChange={update}
-        issues={issues}
-        toolboxes={toolboxes}
-        disabled={fieldDisabled}
-      />
-      <ReferencesSection
-        draft={draft}
-        onChange={update}
-        issues={issues}
-        items={items}
-        partItems={partDetails}
-        agents={agents}
-        selfID={id}
-        disabled={fieldDisabled}
-      />
-      <PermissionsSection
-        draft={draft}
-        onChange={update}
-        issues={issues}
-        disabled={fieldDisabled}
-      />
-      {!versioned && (
-        <MemorySettingsSection
-          draft={draft}
-          onChange={update}
-          issues={issues}
-          disabled={fieldDisabled}
-        />
+      {readOnly && (
+        <Alert color="blue" title={t("readOnlyTitle")}>
+          {t("readOnlyHint")}
+        </Alert>
       )}
-      {!readOnly && !versioned && (
-        <FormSection
-          id="changelog"
-          title={t("changelog.title")}
-          description={t("changelog.hint")}
-        >
-          <Textarea
-            id={fieldAnchorId("changelog")}
-            label={t("changelog.label")}
-            value={changelog}
-            onChange={(event) => updateChangelog(event.currentTarget.value)}
-            error={issues.changelog}
-            maxLength={500}
-            autosize
-            minRows={2}
-            disabled={fieldDisabled}
-          />
-        </FormSection>
+      {exportError && (
+        <Alert color="red" title={t("manifest.exportFailed")} role="alert">
+          <Text size="sm">{exportError}</Text>
+        </Alert>
       )}
+      {conflict && (
+        <Alert color="red" title={t("conflictTitle")} role="alert">
+          <Stack gap="sm">
+            <Text size="sm">{t("conflictHint")}</Text>
+            <Button
+              type="button"
+              variant="default"
+              size="xs"
+              w="fit-content"
+              onClick={() => setReloadOpen(true)}
+            >
+              {t("reload")}
+            </Button>
+          </Stack>
+        </Alert>
+      )}
+      {serverErrors.length > 0 && (
+        <Alert color="red" title={t("cannotRun")} role="alert">
+          <List size="sm">
+            {serverErrors.map((error, index) => (
+              <List.Item key={index}>
+                {fieldLabel(error.path.map(String).join("."), labels)}:{" "}
+                {error.message}
+              </List.Item>
+            ))}
+          </List>
+        </Alert>
+      )}
+      <FieldIssueSummary issues={issues} labels={labels} onSelect={reveal} />
     </>
   );
+  const reloadDialog = (
+    <ConfirmModal
+      opened={reloadOpen}
+      onClose={() => setReloadOpen(false)}
+      onConfirm={applyReload}
+      title={t("reloadTitle")}
+      confirmLabel={t("reload")}
+      color="blue"
+    >
+      {t("reloadHint")}
+    </ConfirmModal>
+  );
 
-  const tabItems: SectionTabItem[] | undefined = versioned
-    ? [
-        {
-          value: "editor",
-          label: t("tabs.editor"),
-          content: <Stack gap="xl">{editorFields}</Stack>,
+  // A new agent needs only a name, instructions and a model. The rest waits in the workbench.
+  if (!versioned) {
+    return (
+      <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
+        <WorkbenchFrame
+          width="form"
+          title={t("new")}
+          breadcrumbs={breadcrumbs}
+          status={t("workbench.newStatus")}
+          saveStatus={saveStatus}
+          primary={{
+            label: t("workbench.create"),
+            submit: true,
+            loading: pending,
+            disabled: pending,
+          }}
+          notices={notices}
+        >
+          <Stack gap="lg">
+            <TextInput
+              id={fieldAnchorId("name")}
+              label={t("name")}
+              description={t("nameHint")}
+              value={draft.name}
+              onChange={(event) => update({ name: event.currentTarget.value })}
+              error={issues.name}
+              required
+              disabled={fieldDisabled}
+            />
+            <Textarea
+              id={fieldAnchorId("prompt")}
+              label={t("prompt")}
+              value={draft.prompt ?? ""}
+              onChange={(event) =>
+                update({ prompt: event.currentTarget.value })
+              }
+              error={issues.prompt}
+              autosize
+              minRows={6}
+              disabled={fieldDisabled}
+            />
+            <ModelSection {...fieldsProps} providers={providers} basic />
+          </Stack>
+        </WorkbenchFrame>
+      </form>
+    );
+  }
+
+  const latestVersion = versions.data?.at(-1)?.version;
+  const nextVersion = (latestVersion ?? 0) + 1;
+  const state = releaseState({
+    labels: release.labels,
+    draftAhead: hasUnpublishedChanges(
+      release.hash,
+      versions.data,
+      release.labels,
+    ),
+    guarded: Boolean(policy.data?.policy?.labels.includes("production")),
+  });
+  // Unknown settings read as off: the button then promises less than it may do.
+  const publishGoesLive =
+    settings.data?.registry.autoPromote !== false &&
+    settings.data !== undefined &&
+    !state.guarded;
+  const blocked = releaseAction.pending || Boolean(conflict);
+  const status = [
+    state.live === undefined
+      ? t("workbench.status.nothingLive")
+      : t("workbench.status.live", { published: state.live }),
+    ...(state.latest !== undefined && state.latest !== state.live
+      ? [t("workbench.status.waiting", { version: state.latest })]
+      : []),
+    ...(state.draftAhead ? [t("workbench.status.draftChanges")] : []),
+    ...(guard.dirty ? [t("workbench.status.unsaved")] : []),
+  ].join(" · ");
+
+  function primaryAction(): WorkbenchAction | undefined {
+    if (readOnly) return undefined;
+    if (guard.dirty || pending || conflict) {
+      return {
+        label: t("workbench.saveDraft"),
+        submit: true,
+        loading: pending,
+        disabled: pending || Boolean(conflict),
+      };
+    }
+    if (state.action === "publish") {
+      return {
+        label: publishGoesLive
+          ? t("workbench.publishLive")
+          : t("workbench.publish", { version: nextVersion }),
+        onClick: () => {
+          setReleaseError(undefined);
+          setPublishOpen(true);
         },
-        {
-          value: "tests",
-          label: t("tabs.tests"),
-          content: id ? (
+        disabled: blocked || serverErrors.length > 0,
+      };
+    }
+    if (state.action === "makeLive") {
+      return {
+        label: t("workbench.makeLive", { version: state.latest! }),
+        onClick: () => {
+          setReleaseError(undefined);
+          setMakeLiveOpen(true);
+        },
+        disabled: blocked,
+      };
+    }
+    if (state.action === "checkRelease" && tab !== "comparison") {
+      return {
+        label: t("workbench.checkRelease"),
+        onClick: () => {
+          changeTab("comparison");
+          // This button goes away on that tab, so the keyboard moves to the tab it opened.
+          setTimeout(() =>
+            document
+              .querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+              ?.focus(),
+          );
+        },
+      };
+    }
+    return undefined;
+  }
+
+  const counts = issueCounts({
+    ...Object.fromEntries(
+      serverErrors.map((error) => [
+        error.path.map(String).join("."),
+        error.message,
+      ]),
+    ),
+    ...issues,
+  });
+  const summaries = sectionCounts(draft);
+  const sectionTitles: Record<BuildSection, string> = {
+    instructions: t("workbench.sections.instructions"),
+    model: t("sections.model"),
+    tools: t("sections.tools"),
+    references: t("workbench.sections.references"),
+    io: t("workbench.sections.io"),
+    memory: t("tabs.memory"),
+    permissions: t("sections.permissions"),
+  };
+  /** Props of one Build section; optional ones pass what they hold and start closed. */
+  const sectionProps = (section: BuildSection, summary?: string) => ({
+    id: section,
+    title: sectionTitles[section],
+    summary,
+    opened: openSections.includes(section) || Boolean(counts[section]),
+    onToggle: () =>
+      setOpenSections((last) =>
+        last.includes(section)
+          ? last.filter((entry) => entry !== section)
+          : [...last, section],
+      ),
+  });
+  const build = (
+    <div className={classes.build}>
+      <BuildNav
+        label={t("workspace.sections")}
+        links={BUILD_SECTIONS.map((section) => ({
+          id: section,
+          label: sectionTitles[section],
+          count: counts[section],
+        }))}
+        onSelect={(section) => openSection(section as BuildSection)}
+      />
+      <Stack gap="lg" miw={0}>
+        <Section {...sectionProps("instructions")}>
+          <PromptSection
+            {...fieldsProps}
+            prompts={ofKind("prompt")}
+            partItems={partDetails}
+          />
+        </Section>
+        <Section {...sectionProps("model")}>
+          <ModelSection {...fieldsProps} providers={providers} />
+          <RoutingSection {...fieldsProps} prompts={ofKind("prompt")} />
+        </Section>
+        <Section
+          {...sectionProps(
+            "tools",
+            t("workbench.summary.tools", { count: summaries.tools }),
+          )}
+        >
+          <ToolsSection {...fieldsProps} toolboxes={toolboxes} />
+        </Section>
+        <Section
+          {...sectionProps(
+            "references",
+            t("workbench.summary.added", { count: summaries.references }),
+          )}
+        >
+          <ReferencesSection
+            {...fieldsProps}
+            items={items}
+            partItems={partDetails}
+            agents={agents}
+            selfID={id}
+          />
+        </Section>
+        <Section
+          {...sectionProps(
+            "io",
+            t("workbench.summary.declared", { count: summaries.io }),
+          )}
+        >
+          <InputSection {...fieldsProps} />
+          <OutputSection {...fieldsProps} />
+        </Section>
+        <Section
+          {...sectionProps(
+            "memory",
+            t(
+              summaries.memory
+                ? "workbench.summary.on"
+                : "workbench.summary.off",
+            ),
+          )}
+        >
+          <MemorySettingsSection {...fieldsProps} />
+        </Section>
+        <Section
+          {...sectionProps(
+            "permissions",
+            t("workbench.summary.permissions", {
+              count: summaries.permissions,
+            }),
+          )}
+        >
+          <PermissionsSection {...fieldsProps} />
+        </Section>
+      </Stack>
+    </div>
+  );
+
+  const whatWillRun = (
+    <Stack gap="xl">
+      {id && (
+        <AgentPreviewPanel
+          agentID={id}
+          revision={release.revision}
+          dirty={guard.dirty}
+          allowed={!readOnly}
+        />
+      )}
+      <EffectiveConfiguration effective={detail.effective} saved />
+      {id && <McpPanel agentID={id} spec={detail.spec} />}
+    </Stack>
+  );
+  const tryIt = (side: boolean) => (
+    <AgentTestPanel
+      session={testSession}
+      side={side}
+      blocker={testBlocker}
+      onReload={reloadDraft}
+    />
+  );
+  const section = (
+    value: AgentEditorTab,
+    label: string,
+    content: ReactNode,
+  ) => ({
+    value,
+    label,
+    content,
+  });
+  const groups: WorkbenchTabs["groups"] = id
+    ? {
+        build: [
+          {
+            ...section("editor", t("workbench.sections.setup"), build),
+            count:
+              BUILD_SECTIONS.reduce(
+                (sum, entry) => sum + (counts[entry] ?? 0),
+                0,
+              ) || undefined,
+          },
+          ...(wide
+            ? []
+            : [section("effective", t("workbench.whatWillRun"), whatWillRun)]),
+        ],
+        test: [
+          section(
+            "tests",
+            t("workbench.sections.cases"),
             <AgentTestsPanel
               agentID={id}
-              readOnly={readOnly}
+              // Only an admin may write or run saved cases.
+              readOnly={readOnly || !admin}
               draftBlocker={testBlocker}
-            />
-          ) : null,
-        },
-        {
-          value: "test",
-          label: t("tabs.test"),
-          content: id ? (
-            <AgentTestPanel
-              session={testSession}
-              blocker={testBlocker}
-              onReload={reloadDraft}
-            />
-          ) : null,
-        },
-        {
-          value: "versions",
-          label: t("tabs.versions"),
-          content: id ? (
-            <AgentVersionsPanel
-              agentID={id}
-              labels={release.labels}
-              revision={release.revision}
-              dirty={guard.dirty}
-              readOnly={readOnly}
-              onDraftChange={applyRelease}
-              name={detail?.spec.name}
-            />
-          ) : null,
-        },
-        {
-          value: "changes",
-          label: t("tabs.changes"),
-          content: id ? (
-            <ChangeRequestsPanel
-              cacheKey={`agent:${id}:changes`}
-              api={changeApi}
-              user={user}
-              maintainers={detail?.maintainers ?? []}
-              defaultBaseVersion={release.labels?.latest ?? release.labels?.production ?? 1}
-            />
-          ) : null,
-        },
-        {
-          value: "maintainers",
-          label: t("tabs.maintainers"),
-          content: id ? (
-            <MaintainersPanel
-              maintainers={detail?.maintainers ?? draftRecord?.maintainers ?? []}
-              user={user}
-              onSave={async (maintainers) => {
-                const saved = await client.agent.maintainers(id, { maintainers });
-                onReload?.();
-                return saved.maintainers ?? [];
-              }}
-            />
-          ) : null,
-        },
-        {
-          value: "scores",
-          label: t("tabs.scores"),
-          content: id ? (
+            />,
+          ),
+          section("test", t("workbench.tryIt"), tryIt(false)),
+          section(
+            "comparison",
+            t("workbench.sections.comparison"),
+            versions.data?.length ? (
+              <AgentReleasePanel
+                agentID={id}
+                versions={versions.data}
+                labels={release.labels ?? {}}
+                readOnly={readOnly}
+                canCompare={admin}
+                maintainers={detail.maintainers}
+                onMoved={refreshRelease}
+              />
+            ) : (
+              <Text size="sm" c="dimmed">
+                {t("workbench.noVersions")}
+              </Text>
+            ),
+          ),
+          section(
+            "scores",
+            t("tabs.scores"),
             <ScoresPanel
               agentID={id}
               spec={detail.spec}
+              readOnly={readOnly || !admin}
+            />,
+          ),
+        ],
+        release: [
+          section(
+            "versions",
+            t("tabs.versions"),
+            <AgentRelease
+              agentID={id}
+              name={detail.spec.name}
+              admin={admin}
+              maintainers={detail.maintainers}
+              labels={release.labels ?? {}}
+              draftAhead={state.draftAhead}
+              dirty={guard.dirty}
               readOnly={readOnly}
-            />
-          ) : null,
-        },
-        {
-          value: "triggers",
-          label: t("tabs.triggers"),
-          content: id ? (
-            <TriggersPanel agentID={id} readOnly={readOnly} />
-          ) : null,
-        },
-        {
-          value: "memory",
-          label: t("tabs.memory"),
-          content: (
-            <Stack gap="xl">
-              <MemorySettingsSection
-                draft={draft}
-                onChange={update}
-                issues={issues}
-                disabled={fieldDisabled}
-              />
-              {id ? (
-                <AgentMemoryPanel agentID={id} readOnly={readOnly} />
-              ) : null}
-            </Stack>
+              onMoved={refreshRelease}
+              onPublishAgain={() => {
+                setReleaseError(undefined);
+                setPublishOpen(true);
+              }}
+            />,
           ),
-        },
-        {
-          value: "effective",
-          label: t("tabs.effective"),
-          content: (
-            <Stack gap="xl">
-              {id && detail && (
-                <AgentPreviewPanel agentID={id} revision={release.revision} dirty={guard.dirty} allowed={!readOnly} />
-              )}
-              <EffectiveConfiguration
-                effective={detail?.effective}
-                saved={Boolean(detail)}
-              />
-              {id && detail && <McpPanel agentID={id} spec={detail.spec} />}
-            </Stack>
+          section(
+            "changes",
+            t("tabs.changes"),
+            <ChangeRequests
+              adapter={maintainedChanges({
+                cacheKey: `agent:${id}:changes`,
+                api: changeApi,
+                user,
+                maintainers: detail.maintainers ?? [],
+                baseVersion:
+                  release.labels?.latest ?? release.labels?.production ?? 1,
+              })}
+            />,
           ),
-        },
-      ]
-    : undefined;
-
-  const tabConfig = tabItems && {
-    items: tabItems,
-    value: tab,
-    onChange: changeTab,
-    ariaLabel: t("tabs.label"),
-  };
-  const sectionLinks = [
-    { id: "basics", label: t("sections.basics") },
-    { id: "prompt", label: t("sections.prompt") },
-    { id: "inputs", label: t("inputs.title") },
-    { id: "outputs", label: t("outputs.title") },
-    { id: "model", label: t("sections.model") },
-    { id: "routing", label: t("routing.title") },
-    { id: "tools", label: t("sections.tools") },
-    { id: "references", label: t("sections.references") },
-    { id: "permissions", label: t("sections.permissions") },
-  ];
-  const content = (
-    <>
-      <Group className={classes.header} justify="space-between" gap="sm">
-        <Group gap="sm" miw={0}>
-          <Anchor
-            component={Link}
-            href="/agents"
-            size="sm"
-            onNavigate={guard.onNavigate}
-          >
-            {t("title")}
-          </Anchor>
-          <Text c="dimmed" aria-hidden>
-            /
-          </Text>
-          <Title order={1}>{detail ? detail.spec.name : t("new")}</Title>
-          {detail && (
-            <Group gap="xs">
-              <StatusBadge
-                kind="readiness"
-                value={serverErrors.length > 0 ? "broken" : "ready"}
-              />
-              {release.labels?.production !== undefined && (
-                <Text c="dimmed" size="xs">
-                  {t("workspace.live", { version: release.labels.production })}
-                </Text>
-              )}
-              {unpublishedChanges && (
-                <Badge variant="light" color="yellow">
-                  {t("unpublishedChanges")}
-                </Badge>
-              )}
-            </Group>
-          )}
-        </Group>
-        <Group gap="sm">
-          {id && detail && (
-            <>
-              <Button
-                type="button"
-                variant="default"
-                leftSection={<IconDownload size={16} aria-hidden />}
-                loading={exportAction.pending}
-                disabled={pending}
-                onClick={() => void exportManifest()}
-              >
-                {t("manifest.export")}
-              </Button>
-              {!readOnly && (
-                <DeleteButton
-                  name={detail.spec.name}
-                  pending={pending}
-                  onConfirm={remove}
+        ],
+        operate: [
+          section("runs", t("runs.title"), <AgentRuns agentID={id} />),
+          ...(admin
+            ? [
+                section(
+                  "triggers",
+                  t("tabs.triggers"),
+                  <TriggersPanel agentID={id} readOnly={readOnly} />,
+                ),
+                section(
+                  "memory",
+                  t("workbench.sections.memories"),
+                  <AgentMemoryPanel agentID={id} readOnly={readOnly} />,
+                ),
+              ]
+            : []),
+        ],
+        settings: [
+          {
+            ...section(
+              "maintainers",
+              t("workbench.sections.general"),
+              <Stack gap="xl">
+                <BasicsSection {...fieldsProps} />
+                <MaintainersPanel
+                  type="agent"
+                  maintainers={
+                    detail.maintainers ?? draftRecord?.maintainers ?? []
+                  }
+                  user={user}
+                  onSave={async (maintainers) => {
+                    const saved = await client.agent.maintainers(id, {
+                      maintainers,
+                    });
+                    onReload?.();
+                    return saved.maintainers ?? [];
+                  }}
                 />
-              )}
-            </>
-          )}
-          {!readOnly && (tab === "editor" || tab === "memory") && (
-            <>
-              <SaveStatus
-                state={saveState}
-                error={conflict ? t("conflictTitle") : saveError}
-              />
-              <Button
-                type="submit"
-                variant="filled"
-                className="studio-touch"
-                loading={pending}
-                disabled={pending || Boolean(conflict)}
-              >
-                {tCommon("save")}
-              </Button>
-            </>
-          )}
-        </Group>
-      </Group>
-      <div
-        className={classes.workbench}
-        data-editor={tab === "editor"}
-        data-test={Boolean(id && versioned && tab === "editor")}
-      >
-        <nav className={classes.sections} aria-label={t("workspace.sections")}>
-          {tab === "editor" &&
-            sectionLinks.map(({ id, label }) => (
-              <Anchor key={id} href={`#${id}`} c="inherit" underline="never">
-                {label}
-              </Anchor>
-            ))}
-          {tabConfig && <SectionTabList tabs={tabConfig} />}
-        </nav>
-        <Stack gap="lg" miw={0} className={classes.fields}>
-          {readOnly && (
-            <Alert color="blue" title={t("readOnlyTitle")}>
-              {t("readOnlyHint")}
-            </Alert>
-          )}
-          {exportError && (
-            <Alert color="red" title={t("manifest.exportFailed")} role="alert">
-              <Text size="sm">{exportError}</Text>
-            </Alert>
-          )}
-          {conflict && (
-            <Alert color="red" title={t("conflictTitle")} role="alert">
-              <Stack gap="sm">
-                <Text size="sm">{t("conflictHint")}</Text>
-                <Button
-                  type="button"
-                  variant="default"
-                  size="xs"
-                  w="fit-content"
-                  onClick={() => setReloadOpen(true)}
-                >
-                  {t("reload")}
-                </Button>
-              </Stack>
-            </Alert>
-          )}
-          {serverErrors.length > 0 && (
-            <Alert color="red" title={t("cannotRun")} role="alert">
-              <List size="sm">
-                {serverErrors.map((error, index) => (
-                  <List.Item key={index}>
-                    {fieldLabel(error.path.map(String).join("."), labels)}:{" "}
-                    {error.message}
-                  </List.Item>
-                ))}
-              </List>
-            </Alert>
-          )}
-          <FieldIssueSummary issues={issues} labels={labels} />
-          {tabItems ? (
-            <SectionPanels items={tabItems} />
-          ) : (
-            <Stack gap="lg">{editorFields}</Stack>
-          )}
-        </Stack>
-        {id && showTestAside && (
-          <aside className={classes.test} aria-label={t("test.title")}>
-            <AgentTestPanel
-              session={testSession}
-              side
-              blocker={testBlocker}
-              onReload={reloadDraft}
-            />
-          </aside>
-        )}
-      </div>
-    </>
-  );
+              </Stack>,
+            ),
+            count: counts.settings,
+          },
+        ],
+      }
+    : {};
 
   return (
     <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate>
-      {tabConfig ? (
-        <SectionTabsRoot tabs={tabConfig}>{content}</SectionTabsRoot>
-      ) : (
-        content
-      )}
+      <WorkbenchFrame
+        width="full"
+        title={detail.spec.name}
+        breadcrumbs={breadcrumbs}
+        health={
+          serverErrors.length > 0 ? (
+            <StatusBadge kind="readiness" value="broken" />
+          ) : undefined
+        }
+        status={status}
+        saveStatus={saveStatus}
+        primary={primaryAction()}
+        menu={{
+          export: {
+            label: t("manifest.export"),
+            onClick: () => void exportManifest(),
+            disabled: exportAction.pending || pending,
+          },
+          ...(readOnly
+            ? {}
+            : {
+                delete: {
+                  label: tCommon("delete"),
+                  onClick: () => setDeleteOpen(true),
+                  disabled: pending,
+                },
+              }),
+        }}
+        tabs={{ groups, value: tab, onChange: changeTab }}
+        notices={notices}
+        aside={
+          wide && tab === "editor"
+            ? {
+                label: t("workbench.side"),
+                content: (
+                  <Stack gap="md">
+                    <SegmentedControl
+                      // Choosing a panel is not an action, so the selected one stays neutral.
+                      vars={() => ({
+                        root: {
+                          "--sc-color": "var(--mantine-color-body)",
+                          "--sc-label-color": "var(--mantine-color-text)",
+                          "--sc-shadow": "var(--mantine-shadow-xs)",
+                          "--sc-radius": undefined,
+                          "--sc-padding": undefined,
+                          "--sc-font-size": undefined,
+                          "--sc-transition-duration": undefined,
+                          "--sc-transition-timing-function": undefined,
+                        },
+                      })}
+                      aria-label={t("workbench.side")}
+                      value={asideMode}
+                      onChange={(value) =>
+                        setAsideMode(value as "test" | "effective")
+                      }
+                      data={[
+                        { value: "test", label: t("workbench.tryIt") },
+                        {
+                          value: "effective",
+                          label: t("workbench.whatWillRun"),
+                        },
+                      ]}
+                    />
+                    {asideMode === "test" ? tryIt(true) : whatWillRun}
+                  </Stack>
+                ),
+              }
+            : undefined
+        }
+      />
+      {reloadDialog}
       <ConfirmModal
-        opened={reloadOpen}
-        onClose={() => setReloadOpen(false)}
-        onConfirm={applyReload}
-        title={t("reloadTitle")}
-        confirmLabel={t("reload")}
+        opened={publishOpen}
+        onClose={() => setPublishOpen(false)}
+        onConfirm={publish}
+        title={t("workbench.publishTitle", { version: nextVersion })}
+        confirmLabel={
+          publishGoesLive
+            ? t("workbench.publishLive")
+            : t("workbench.publish", { version: nextVersion })
+        }
         color="blue"
+        pending={releaseAction.pending}
       >
-        {t("reloadHint")}
+        <Stack gap="sm">
+          <Text size="sm">
+            {publishGoesLive
+              ? t("workbench.effect.publishLive")
+              : state.guarded
+                ? t("workbench.effect.publishGuarded")
+                : t("workbench.effect.publish")}
+          </Text>
+          <Textarea
+            label={t("changelog.label")}
+            value={publishNote}
+            onChange={(event) => setPublishNote(event.currentTarget.value)}
+            maxLength={500}
+            autosize
+            minRows={2}
+          />
+          {releaseError && (
+            <Alert color="red" role="alert">
+              {releaseError}
+            </Alert>
+          )}
+        </Stack>
+      </ConfirmModal>
+      <ConfirmModal
+        opened={makeLiveOpen}
+        onClose={() => setMakeLiveOpen(false)}
+        onConfirm={makeLive}
+        title={t("workbench.makeLive", { version: state.latest ?? 0 })}
+        confirmLabel={t("workbench.makeLive", { version: state.latest ?? 0 })}
+        color="blue"
+        pending={releaseAction.pending}
+      >
+        <Stack gap="sm">
+          <Text size="sm">{t("workbench.effect.makeLive")}</Text>
+          {releaseError && (
+            <Alert color="red" role="alert">
+              {releaseError}
+            </Alert>
+          )}
+        </Stack>
+      </ConfirmModal>
+      <ConfirmModal
+        opened={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        onConfirm={remove}
+        title={tCommon("delete")}
+        confirmLabel={tCommon("delete")}
+        pending={pending}
+      >
+        <Text size="sm">
+          {tCommon("confirmDelete", { name: detail.spec.name })}
+        </Text>
       </ConfirmModal>
     </form>
   );

@@ -19,6 +19,7 @@ import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
+import { AreaTabs } from "@/app/_components/area-tabs";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
 import {
@@ -44,7 +45,6 @@ import {
   type AuthFilterDraft,
   type AuthFilterKey,
 } from "../_lib/auth-filters";
-import { AuditTabs } from "./audit-tabs";
 
 /** Write the auth audit export as a JSON attachment and release its object URL. */
 export function downloadAuthExport(data: Audit.AuthExport): void {
@@ -66,6 +66,7 @@ export function downloadAuthExport(data: Audit.AuthExport): void {
 
 export function AuthAuditPage() {
   const t = useTranslations("Audit.auth");
+  const tShell = useTranslations("Shell");
   const tCommon = useTranslations("Common");
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -215,8 +216,8 @@ export function AuthAuditPage() {
   return (
     <PageContainer variant="full">
       <Stack gap="lg">
-        <PageHeader title={t("title")} />
-        <AuditTabs active="auth" />
+        <PageHeader title={tShell("areas.settings")} />
+        <AreaTabs area="settings" active="/audit/auth" />
         <form noValidate onSubmit={(event) => void generate(event)}>
           <FormSection title={t("filters.title")} description={t("hint")}>
             <FieldIssueSummary issues={issues} id="auth-audit-issues" />

@@ -203,6 +203,9 @@ it("keeps showing the accepted revision, and needs a fresh session for another",
     await screen.findByText("This session tests an older revision"),
   ).toBeInTheDocument();
   expect(screen.getAllByText("Revision 3")).toHaveLength(2);
+  expect(
+    screen.getByText(/The editor now shows revision 4/),
+  ).toBeInTheDocument();
   type("Follow-up", "Again");
   expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   expect(mocks.create).toHaveBeenCalledOnce();

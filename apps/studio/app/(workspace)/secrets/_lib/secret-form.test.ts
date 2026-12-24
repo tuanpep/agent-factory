@@ -1,16 +1,6 @@
 import { expect, it } from "vitest";
 
-import { validateSecretName, validateSecretPut } from "./secret-form";
-
-it("validates secret names with the contracts schema", () => {
-  expect(validateSecretName(" ORDERS_TOKEN ")).toEqual({
-    name: "ORDERS_TOKEN",
-  });
-  expect(validateSecretName("orders-token")).toEqual({
-    issues: { name: "Use a secret name such as ORDERS_TOKEN" },
-  });
-  expect(validateSecretName("")).toHaveProperty("issues");
-});
+import { validateSecretPut } from "./secret-form";
 
 it("validates an upsert against the name and value schemas", () => {
   const value = "  super-secret-value  ";

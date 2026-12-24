@@ -16,6 +16,7 @@ Other starting points: [Project profile](profile/README.md) (historical snapshot
 | [Studio consolidation](proposals/studio-consolidation.md) | Proposal: navigation, API and service boundaries, storage design | 2026-12-21 · `560ec13` |
 | [Consolidation rollout](proposals/studio-consolidation-rollout.md) | Planning only: compatibility, rehearsal, approval, cutover and retirement | 2026-12-21 · `560ec13` |
 | [Studio design language](proposals/studio-design-language.md) | Approved design reference: visual language and templates | 2026-12-19 |
+| [Studio redesign](proposals/studio-redesign.md) | Approved to build: navigation and one lifecycle workbench for versioned resources | 2026-12-24 · `5dd6583` |
 | [Studio forms UX](proposals/studio-forms-ux.md) | Proposed design reference: field behavior and interactions | 2026-12-17 |
 | [Studio hardening](proposals/studio-hardening.md) | Findings revalidated by source; remaining hardening proposals | 2026-12-20 · `bfd14e7` → `560ec13` |
 | [Cloud tool model](proposals/cloud-tool-model.md) | Decision: data-defined tools, no in-process plugins, opt-in defaults | 2026-12-17 |

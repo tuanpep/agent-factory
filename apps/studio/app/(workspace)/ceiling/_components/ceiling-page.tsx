@@ -6,6 +6,7 @@ import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
 import { useState, type FormEvent } from "react";
 
+import { AreaTabs } from "@/app/_components/area-tabs";
 import { useAuth } from "@/app/_components/auth/auth-context";
 import {
   FieldIssueSummary,
@@ -43,6 +44,7 @@ const loadCeiling = async (): Promise<CeilingData> => {
 /** The policy that caps every agent's rules; both roles view, admins save. */
 export function CeilingPage() {
   const t = useTranslations("Ceiling");
+  const tShell = useTranslations("Shell");
   const { user } = useAuth();
   const admin = isAdmin(user);
   const resource = useResource<CeilingData>("settings.ceiling", loadCeiling);
@@ -120,7 +122,8 @@ export function CeilingPage() {
   return (
     <PageContainer variant="form">
       <Stack gap="lg">
-        <PageHeader title={t("title")} />
+        <PageHeader title={tShell("areas.limits")} />
+        <AreaTabs area="limits" active="/ceiling" dirty={admin && changed} />
         {data === undefined ? (
           <LoadState
             error={

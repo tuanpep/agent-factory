@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { render } from "@/test/render";
 import { SaveStatus } from "./save-status";
-import { StickyActionBar, StickyActions } from "./sticky-actions";
+import { StickyActionBar } from "./sticky-actions";
 
 describe("StickyActionBar", () => {
   it("renders a footer with action children", () => {
@@ -16,18 +16,6 @@ describe("StickyActionBar", () => {
     const footer = container.querySelector("footer");
     expect(footer).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
-  });
-
-  it("keeps the StickyActions compatibility name", () => {
-    const { container } = render(
-      <StickyActions>
-        <button type="button">Save draft</button>
-      </StickyActions>,
-    );
-    expect(container.querySelector("footer")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Save draft" }),
-    ).toBeInTheDocument();
   });
 });
 

@@ -12,12 +12,16 @@ import {
   TextInput,
 } from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
+import type { Agent } from "@xone/contracts/agent";
+import type { AgentSpec } from "@xone/contracts/agent-spec";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { useId, useState, type KeyboardEvent } from "react";
 
 import { useAuth } from "@/app/_components/auth/auth-context";
+import { areaTabs, type AreaKey } from "@/app/_lib/areas";
 import { client } from "@/app/_lib/client";
+import { isAdmin } from "@/app/_lib/roles";
 import { useResource } from "@/app/_lib/use-request";
 import { navigationGroups } from "../shell-nav";
 import {
@@ -27,7 +31,8 @@ import {
   type PaletteEntry,
 } from "./lib";
 
-const loadAgents = () => client.agent.specs();
+const loadDefinitions = () => client.agent.specs();
+const loadRunnableAgents = () => client.agent.list();
 const loadToolboxes = () => client.toolbox.list();
 const loadRegistry = () => client.registry.list();
 const loadCatalog = () => client.catalog.tools();
@@ -42,21 +47,44 @@ function PaletteContent({ onClose }: { onClose: () => void }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const listboxId = useId();
 
-  const agents = useResource("agent.specs", loadAgents);
+  // Definitions are admin-only, so contributors search the agents they can run.
+  const admin = isAdmin(user);
+  const agents = useResource<(AgentSpec.Detail | Agent.Summary)[]>(
+    admin ? "agent.specs" : "agent.list",
+    admin ? loadDefinitions : loadRunnableAgents,
+  );
   const toolboxes = useResource("toolbox.list", loadToolboxes);
   const registry = useResource("registry.list", loadRegistry);
   const tools = useResource("catalog.tools", loadCatalog);
 
-  const pages = navigationGroups(user.role).flatMap((group) =>
-    group.items.map((item) => ({
-      href: item.href,
-      label: tShell(`nav.${item.label}`),
-      detail: tShell(`groups.${group.labelKey}`),
-    })),
-  );
+  const tabPages = (area: AreaKey, detail: string) =>
+    areaTabs(area, user.role).map((tab) => ({
+      href: tab.href,
+      label: tShell(`tabs.${tab.label}`),
+      detail,
+    }));
+  // A destination with tabs is listed tab by tab, so each page is found by its own name.
+  const pages = [
+    ...navigationGroups(user.role).flatMap((group) =>
+      group.items.flatMap((item) =>
+        item.area
+          ? tabPages(item.area, tShell(`nav.${item.label}`))
+          : [
+              {
+                href: item.href,
+                label: tShell(`nav.${item.label}`),
+                detail: tShell(`groups.${group.labelKey}`),
+              },
+            ],
+      ),
+    ),
+    ...tabPages("account", tShell("accountSettings")),
+  ];
   const items = buildPaletteItems({
     pages,
-    agents: agents.data ?? [],
+    agents: (agents.data ?? []).map((agent) =>
+      "spec" in agent ? agent.spec : agent,
+    ),
     toolboxes: toolboxes.data ?? [],
     registry: registry.data ?? [],
     tools: tools.data ?? [],

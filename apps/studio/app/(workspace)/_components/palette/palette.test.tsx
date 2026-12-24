@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   replace: vi.fn(),
   specs: vi.fn(),
+  agents: vi.fn(),
   toolboxes: vi.fn(),
   registry: vi.fn(),
   catalog: vi.fn(),
@@ -31,7 +32,10 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/app/_lib/client", () => ({
   client: {
-    agent: { specs: (...args: unknown[]) => mocks.specs(...args) },
+    agent: {
+      specs: (...args: unknown[]) => mocks.specs(...args),
+      list: () => mocks.agents(),
+    },
     toolbox: { list: (...args: unknown[]) => mocks.toolboxes(...args) },
     registry: { list: (...args: unknown[]) => mocks.registry(...args) },
     catalog: { tools: (...args: unknown[]) => mocks.catalog(...args) },
@@ -171,6 +175,16 @@ beforeEach(() => {
   mocks.push.mockReset();
   mocks.replace.mockReset();
   mocks.specs.mockReset().mockResolvedValue([agentFixture()]);
+  mocks.agents.mockReset().mockResolvedValue([
+    {
+      id: AGENT_ID,
+      name: "trip-planner",
+      description: "Plans trips.",
+      mode: "primary",
+      model: "gpt-4.1",
+      tools: [],
+    },
+  ]);
   mocks.toolboxes.mockReset().mockResolvedValue([toolboxFixture()]);
   mocks.registry.mockReset().mockResolvedValue([registryFixture()]);
   mocks.catalog.mockReset().mockResolvedValue([catalogFixture()]);
@@ -180,14 +194,14 @@ afterEach(() => clearClientCache());
 
 it("does not load data while closed and loads lazily with grouped results on open", async () => {
   const onClose = vi.fn();
-  const view = renderPalette({ opened: false, onClose });
+  const view = renderPalette({ user: admin, opened: false, onClose });
   expect(screen.queryByRole("dialog", { name: "Quick switch" })).toBeNull();
   expect(mocks.specs).not.toHaveBeenCalled();
   expect(mocks.toolboxes).not.toHaveBeenCalled();
   expect(mocks.registry).not.toHaveBeenCalled();
   expect(mocks.catalog).not.toHaveBeenCalled();
 
-  view.rerender(paletteTree(contributor, true, onClose));
+  view.rerender(paletteTree(admin, true, onClose));
   const dialog = await screen.findByRole("dialog", { name: "Quick switch" });
   await waitFor(() =>
     expect(
@@ -217,7 +231,7 @@ it("does not load data while closed and loads lazily with grouped results on ope
     within(dialog).getByRole("group", { name: "Toolboxes" }),
   ).toHaveTextContent("pay");
   expect(
-    within(dialog).getByRole("group", { name: "Registry" }),
+    within(dialog).getByRole("group", { name: "Library" }),
   ).toHaveTextContent("pii-filter");
   expect(
     within(dialog).getByRole("group", { name: "Catalog tools" }),
@@ -226,6 +240,18 @@ it("does not load data while closed and loads lazily with grouped results on ope
   fireEvent.click(within(dialog).getByRole("option", { name: /pii-filter/ }));
   expect(mocks.push).toHaveBeenCalledWith(`/registry/${GUARDRAIL_ID}`);
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it("searches a contributor's runnable agents without asking for definitions", async () => {
+  renderPalette();
+  const dialog = await screen.findByRole("dialog", { name: "Quick switch" });
+  const option = await within(dialog).findByRole("option", {
+    name: /trip-planner/,
+  });
+  expect(mocks.specs).not.toHaveBeenCalled();
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+  fireEvent.click(option);
+  expect(mocks.push).toHaveBeenCalledWith(`/agents/${AGENT_ID}`);
 });
 
 it("focuses the combobox, moves with arrow keys, wraps and navigates with Enter", async () => {
@@ -293,7 +319,7 @@ it("shows loading while a source is pending and announces the result count", asy
         resolveAgents = resolve;
       }),
   );
-  renderPalette();
+  renderPalette({ user: admin });
   const dialog = await screen.findByRole("dialog", { name: "Quick switch" });
   const status = within(dialog).getByRole("status");
   await waitFor(() => expect(status).toHaveTextContent("Loading…"));
@@ -315,7 +341,7 @@ it("keeps other results when one source fails and retries failed sources", async
   renderPalette();
   const dialog = await screen.findByRole("dialog", { name: "Quick switch" });
   expect(await within(dialog).findByRole("alert")).toHaveTextContent(
-    "Could not load Registry. Showing available results.",
+    "Could not load Library. Showing available results.",
   );
   expect(
     within(dialog).getByRole("option", { name: /trip-planner/ }),
@@ -336,7 +362,7 @@ it("keeps other results when one source fails and retries failed sources", async
 });
 
 it("shows an empty state for empty lists and no-match feedback for queries", async () => {
-  mocks.specs.mockResolvedValue([]);
+  mocks.agents.mockResolvedValue([]);
   mocks.toolboxes.mockResolvedValue([]);
   mocks.registry.mockResolvedValue([]);
   mocks.catalog.mockResolvedValue([]);
@@ -365,9 +391,15 @@ it("omits admin-only pages for contributors", async () => {
     .getAllByRole("option")
     .map((option) => option.textContent ?? "")
     .join("\n");
-  for (const adminPage of ["Providers", "Reviews", "People", "Runs & audit"]) {
+  for (const adminPage of [
+    "Providers",
+    "Reviews",
+    "People",
+    "Single sign-on",
+  ]) {
     expect(pageText).not.toContain(adminPage);
   }
+  expect(pageText).toContain("Runs");
   expect(pageText).toContain("Secrets");
 
   const input = within(dialog).getByRole("combobox");
@@ -390,7 +422,12 @@ it("shows admin-only pages for admins", async () => {
     .getAllByRole("option")
     .map((option) => option.textContent ?? "")
     .join("\n");
-  for (const adminPage of ["Providers", "Reviews", "People", "Runs & audit"]) {
+  for (const adminPage of [
+    "Providers",
+    "Reviews",
+    "People",
+    "Single sign-on",
+  ]) {
     expect(pageText).toContain(adminPage);
   }
 

@@ -177,6 +177,13 @@ function stubDraftSave() {
   return { fetchMock, requests };
 }
 
+// Optional Build sections start closed.
+function openSections() {
+  for (const name of [/^Tools/, /^Knowledge and skills/]) {
+    fireEvent.click(screen.getByRole("button", { name }));
+  }
+}
+
 beforeEach(() => {
   clearClientCache();
   mocks.update.mockReset();
@@ -196,6 +203,7 @@ afterEach(() => {
 it("shows resolution status for every part and switches between label and pin", async () => {
   const save = stubDraftSave();
   renderEditor();
+  openSections();
 
   expect(
     await screen.findByText("follows production → v2"),
@@ -205,14 +213,14 @@ it("shows resolution status for every part and switches between label and pin", 
 
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Pin Base prompt to version 2",
+      name: "Pin to v2: Base prompt",
     }),
   );
   expect(screen.getByText("pinned v2")).toBeInTheDocument();
 
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Make Safety follow production",
+      name: "Follow production: Safety",
     }),
   );
   expect(screen.getAllByText("follows production → v2").length).toBeGreaterThan(
@@ -220,7 +228,7 @@ it("shows resolution status for every part and switches between label and pin", 
   );
   expect(screen.queryByText("pinned v1 · v2 available")).toBeNull();
 
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(save.requests).toHaveLength(1));
   expect(save.requests[0]).toMatchObject({
     prompts: [{ prompt: PROMPT_ID, version: 2 }],
@@ -231,54 +239,57 @@ it("shows resolution status for every part and switches between label and pin", 
 
 it("shows the changelog and diff before updating a pin", async () => {
   const saveRequests: Record<string, unknown>[] = [];
-  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if (
-      url.endsWith(`/api/agents/${AGENT_ID}/draft`) &&
-      init?.method === "PUT"
-    ) {
-      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-      saveRequests.push(body);
-      return json(draftFromBody(body));
-    }
-    if (url.endsWith(`/api/registry/${SKILL_ID}/versions`)) {
-      return json([
-        {
-          itemID: SKILL_ID,
-          version: 1,
-          hash: "a".repeat(64),
-          changelog: "Initial",
-          author: "alice",
-          createdAt: STAMP,
-        },
-        {
-          itemID: SKILL_ID,
-          version: 2,
-          hash: "b".repeat(64),
-          changelog: "Fix lookup",
-          author: "alice",
-          createdAt: STAMP,
-        },
-        {
-          itemID: SKILL_ID,
-          version: 3,
-          hash: "c".repeat(64),
-          changelog: "Add citations",
-          author: "bob",
-          createdAt: STAMP,
-        },
-      ]);
-    }
-    if (url.endsWith(`/api/registry/${SKILL_ID}/versions/1/diff/3`)) {
-      return json({
-        fields: [{ path: "body", before: "Old body", after: "New body" }],
-        files: [],
-      });
-    }
-    throw new Error(`Unexpected fetch ${url}`);
-  });
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (
+        url.endsWith(`/api/agents/${AGENT_ID}/draft`) &&
+        init?.method === "PUT"
+      ) {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        saveRequests.push(body);
+        return json(draftFromBody(body));
+      }
+      if (url.endsWith(`/api/registry/${SKILL_ID}/versions`)) {
+        return json([
+          {
+            itemID: SKILL_ID,
+            version: 1,
+            hash: "a".repeat(64),
+            changelog: "Initial",
+            author: "alice",
+            createdAt: STAMP,
+          },
+          {
+            itemID: SKILL_ID,
+            version: 2,
+            hash: "b".repeat(64),
+            changelog: "Fix lookup",
+            author: "alice",
+            createdAt: STAMP,
+          },
+          {
+            itemID: SKILL_ID,
+            version: 3,
+            hash: "c".repeat(64),
+            changelog: "Add citations",
+            author: "bob",
+            createdAt: STAMP,
+          },
+        ]);
+      }
+      if (url.endsWith(`/api/registry/${SKILL_ID}/versions/1/diff/3`)) {
+        return json({
+          fields: [{ path: "body", before: "Old body", after: "New body" }],
+          files: [],
+        });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    },
+  );
   vi.stubGlobal("fetch", fetchMock);
   renderEditor();
+  openSections();
 
   fireEvent.click(
     await screen.findByRole("button", {
@@ -304,7 +315,7 @@ it("shows the changelog and diff before updating a pin", async () => {
   );
   expect(screen.getByText("pinned v3")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(saveRequests).toHaveLength(1));
   expect(saveRequests[0]).toMatchObject({
     skills: [{ skill: SKILL_ID, version: 3 }],
@@ -355,6 +366,7 @@ it("shows skill file changes in the update-pin diff even without field changes",
   vi.stubGlobal("fetch", fetchMock);
   mocks.update.mockResolvedValue(spec());
   renderEditor();
+  openSections();
 
   fireEvent.click(
     await screen.findByRole("button", {
@@ -407,6 +419,7 @@ it.each([
     vi.stubGlobal("fetch", fetchMock);
     mocks.update.mockResolvedValue(spec());
     renderEditor();
+    openSections();
 
     fireEvent.click(
       await screen.findByRole("button", {
@@ -443,13 +456,14 @@ it.each([
 it("pins a newly added policy to the production version", async () => {
   const save = stubDraftSave();
   renderEditor({ policies: [] });
+  openSections();
 
   await screen.findByText("No policies selected.");
   fireEvent.click(screen.getByRole("combobox", { name: "Add policy" }));
   fireEvent.click(await screen.findByText("Safety"));
   expect(await screen.findByText("pinned v2")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
   await waitFor(() => expect(save.requests).toHaveLength(1));
   expect(save.requests[0]).toMatchObject({
     policies: [{ policy: POLICY_ID, version: 2 }],

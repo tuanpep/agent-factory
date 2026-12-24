@@ -122,7 +122,7 @@ export function AgentTestPanel({
             <Text size="sm">
               {t("changedHint", {
                 current: session.newest,
-                revision: revision ?? 0,
+                revision: session.editorRevision ?? 0,
               })}
             </Text>
             {onReload && (
@@ -141,7 +141,7 @@ export function AgentTestPanel({
         {session.sessionBehind && (
           <Notice title={t("behindTitle")}>
             <Text size="sm">
-              {t("behindHint", { revision: revision ?? 0 })}
+              {t("behindHint", { revision: session.editorRevision ?? 0 })}
             </Text>
             <Button
               type="button"

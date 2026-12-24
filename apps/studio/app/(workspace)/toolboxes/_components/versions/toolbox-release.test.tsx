@@ -9,7 +9,7 @@ import { render } from "@/test/render";
 import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { clearClientCache, useResource } from "@/app/_lib/use-request";
 import { ToolboxEditor } from "../editor/toolbox-editor";
-import { VersionsPanel } from "./versions-panel";
+import { ToolboxRelease } from "./toolbox-release";
 
 vi.setConfig({ testTimeout: 20000 });
 
@@ -300,7 +300,7 @@ function renderPanel({
   busy?: boolean;
 } = {}) {
   return render(
-    <VersionsPanel
+    <ToolboxRelease
       detail={initial}
       user={user}
       expected={expected}
@@ -311,6 +311,36 @@ function renderPanel({
       onConflict={vi.fn()}
     />,
   );
+}
+
+const titleOf = (version: number) => `1.${version - 1}.0 · v${version}`;
+
+/** Waits until the versions are listed. */
+const listed = () =>
+  screen.findByRole("button", { name: `Details of ${titleOf(1)}` });
+
+async function choose(version: number | "Draft", action: string) {
+  const name = version === "Draft" ? version : titleOf(version);
+  fireEvent.click(screen.getByRole("button", { name: `Actions for ${name}` }));
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: action, hidden: true }),
+  );
+}
+
+/** The header is where a toolbox is published or sent for approval. */
+async function open(action: string) {
+  fireEvent.click(await screen.findByRole("button", { name: action }));
+  return screen.findByRole("dialog");
+}
+
+async function actionsOf(version: number) {
+  fireEvent.click(
+    screen.getByRole("button", { name: `Actions for ${titleOf(version)}` }),
+  );
+  const menu = await screen.findByRole("menu");
+  return within(menu)
+    .getAllByRole("menuitem", { hidden: true })
+    .map((entry) => entry.textContent);
 }
 
 beforeEach(() => {
@@ -428,18 +458,25 @@ it("shows published status, versions and a version detail with changes, snapshot
     versionSummary(3, "draft"),
   ]);
   renderEditor({ user: admin, initial: detail({ ownerID: null }) });
-  await screen.findByRole("table", { name: "Toolbox versions" });
+  await listed();
 
-  const status = screen.getByRole("region", { name: "Published status" });
-  expect(within(status).getByText("Published version v2")).toBeInTheDocument();
+  const [draftRow] = within(
+    screen.getByRole("list", { name: "Versions" }),
+  ).getAllByRole("listitem");
   expect(
-    within(status).getByText("Differs from published"),
+    within(draftRow!).getByText("Published version v2"),
   ).toBeInTheDocument();
-  expect(within(status).getByText(DRAFT_HASH)).toBeInTheDocument();
-  expect(within(status).getByText(PUBLISHED_HASH)).toBeInTheDocument();
+  expect(
+    within(draftRow!).getByText("Differs from published"),
+  ).toBeInTheDocument();
+  // Hashes wait behind the details.
+  expect(screen.queryByText(new RegExp(DRAFT_HASH))).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Details of Draft" }));
+  expect(screen.getByText(new RegExp(DRAFT_HASH))).toBeInTheDocument();
+  expect(screen.getByText(new RegExp(PUBLISHED_HASH))).toBeInTheDocument();
   expect(screen.getByText("Note: Second release")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "View version 2" }));
+  await choose(2, "View version 2");
   await waitFor(() =>
     expect(mocks.version).toHaveBeenCalledWith(TOOLBOX_ID, 2),
   );
@@ -501,11 +538,9 @@ it("confirms rollback with deduplicated impact and refreshes hashes and caches",
     initial: detail({ ownerID: null }),
     probe: true,
   });
-  await screen.findByRole("table", { name: "Toolbox versions" });
+  await listed();
 
-  fireEvent.click(
-    screen.getByRole("button", { name: "Roll back to version 1" }),
-  );
+  await choose(1, "Roll back to version 1");
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText("Roll back to v1?")).toBeInTheDocument();
   expect(within(dialog).getByText("Rollback impact")).toBeInTheDocument();
@@ -522,14 +557,15 @@ it("confirms rollback with deduplicated impact and refreshes hashes and caches",
   );
   expect(dialog).toHaveTextContent("orders_get_order, orders_list");
   expect(dialog).toHaveTextContent("Already on v1");
+  expect(dialog).toHaveTextContent(
+    "Rollback publishes v1 again as a new patch version.",
+  );
   expect(dialog).toHaveTextContent("Pinned to another version");
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(mocks.rollback).not.toHaveBeenCalled();
 
-  fireEvent.click(
-    screen.getByRole("button", { name: "Roll back to version 1" }),
-  );
+  await choose(1, "Roll back to version 1");
   const confirmDialog = await screen.findByRole("dialog");
   fireEvent.click(
     within(confirmDialog).getByRole("button", { name: "Roll back" }),
@@ -540,7 +576,9 @@ it("confirms rollback with deduplicated impact and refreshes hashes and caches",
     expectedDraftVersion: 3,
     expectedPublishedVersion: 2,
   });
+  // A toolbox rollback publishes a new version: nothing moves back to v1.
   expect(await screen.findByText("Published version v4")).toBeInTheDocument();
+  expect(mocks.publish).not.toHaveBeenCalled();
   await waitFor(() =>
     expect(mocks.versions.mock.calls.length).toBeGreaterThanOrEqual(2),
   );
@@ -561,12 +599,16 @@ it("lets a contributor owner submit for review and disables repeat submissions",
     user: alice,
     initial: detail({ ownerID: ALICE_ID, reviewState: null, review: null }),
   });
-  const note = await screen.findByLabelText(/Note for reviewers/);
   expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
-  fireEvent.change(note, { target: { value: "  please review  " } });
-  fireEvent.click(screen.getByRole("button", { name: "Submit for review" }));
+  const dialog = await open("Submit for review");
+  fireEvent.change(within(dialog).getByLabelText(/Note for reviewers/), {
+    target: { value: "  please review  " },
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Submit for review" }),
+  );
   await waitFor(() => expect(mocks.submit).toHaveBeenCalledTimes(1));
   expect(mocks.submit).toHaveBeenCalledWith(TOOLBOX_ID, {
     note: "please review",
@@ -577,8 +619,8 @@ it("lets a contributor owner submit for review and disables repeat submissions",
     await screen.findByText("A review is already pending."),
   ).toBeInTheDocument();
   expect(
-    screen.getByRole("button", { name: "Submit for review" }),
-  ).toBeDisabled();
+    screen.queryByRole("button", { name: "Submit for review" }),
+  ).toBeNull();
   expect(screen.getByText("Submitted by Alice")).toBeInTheDocument();
   expect(screen.getAllByText("Pending review").length).toBeGreaterThan(0);
   await waitFor(() =>
@@ -697,10 +739,14 @@ it("lets an admin publish a legacy toolbox with a note and refreshes hashes and 
     initial: detail({ ownerID: null }),
     probe: true,
   });
-  const note = await screen.findByLabelText(/Release note/);
-  expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
-  fireEvent.change(note, { target: { value: "  v4 release " } });
-  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+  // The Release tab has no publish form of its own.
+  await listed();
+  expect(screen.queryByLabelText(/Release note/)).toBeNull();
+  const dialog = await open("Review and publish");
+  fireEvent.change(within(dialog).getByLabelText(/Release note/), {
+    target: { value: "  v4 release " },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Publish" }));
   await waitFor(() => expect(mocks.publish).toHaveBeenCalledTimes(1));
   expect(mocks.publish).toHaveBeenCalledWith(TOOLBOX_ID, {
     note: "v4 release",
@@ -708,7 +754,7 @@ it("lets an admin publish a legacy toolbox with a note and refreshes hashes and 
     expectedPublishedVersion: 2,
   });
   expect(await screen.findByText("Published version v4")).toBeInTheDocument();
-  expect(screen.getByLabelText(/Release note/)).toHaveValue("");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   await waitFor(() =>
     expect(mocks.get.mock.calls.length).toBeGreaterThanOrEqual(2),
   );
@@ -723,20 +769,17 @@ it("lets an admin publish a legacy toolbox with a note and refreshes hashes and 
   );
 });
 
-it("disables publish and submit with reasons while the draft is dirty", async () => {
+it("offers no publish or submit on the draft while it is dirty", async () => {
   const first = renderPanel({
     user: admin,
     initial: detail({ ownerID: null }),
     dirty: true,
   });
-  await screen.findByRole("table", { name: "Toolbox versions" });
-  expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
+  await listed();
   expect(
-    screen.getByText("Save the draft before publishing."),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByRole("button", { name: "Roll back to version 1" }),
-  ).toBeEnabled();
+    screen.queryByRole("button", { name: "Actions for Draft" }),
+  ).toBeNull();
+  await choose(1, "View version 1");
   first.unmount();
   clearClientCache();
 
@@ -745,16 +788,19 @@ it("disables publish and submit with reasons while the draft is dirty", async ()
     initial: detail({ ownerID: ALICE_ID }),
     dirty: true,
   });
-  await screen.findByRole("table", { name: "Toolbox versions" });
-  expect(
-    screen.getByRole("button", { name: "Submit for review" }),
-  ).toBeDisabled();
+  await listed();
   expect(
     screen.getByText("Save the draft before submitting for review."),
   ).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: `Actions for ${titleOf(1)}` }),
+  );
+  await screen.findByRole("menu");
   expect(
-    screen.queryByRole("button", { name: "Roll back to version 1" }),
+    screen.queryByRole("menuitem", {
+      name: "Roll back to version 1",
+      hidden: true,
+    }),
   ).toBeNull();
   second.unmount();
 });
@@ -764,7 +810,7 @@ it("shows read-only hints for contributors who do not own the toolbox and for ad
     user: alice,
     initial: detail({ ownerID: BOB_ID }),
   });
-  await screen.findByRole("table", { name: "Toolbox versions" });
+  await listed();
   expect(
     screen.getByText(
       "Only the toolbox owner can submit this draft for review.",
@@ -774,9 +820,7 @@ it("shows read-only hints for contributors who do not own the toolbox and for ad
     screen.queryByRole("button", { name: "Submit for review" }),
   ).toBeNull();
   expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
-  expect(
-    screen.queryByRole("button", { name: "Roll back to version 1" }),
-  ).toBeNull();
+  expect(await actionsOf(1)).not.toContain("Roll back to version 1");
   first.unmount();
   clearClientCache();
 
@@ -784,16 +828,14 @@ it("shows read-only hints for contributors who do not own the toolbox and for ad
     user: admin,
     initial: detail({ ownerID: ALICE_ID }),
   });
-  await screen.findByRole("table", { name: "Toolbox versions" });
+  await listed();
   expect(
     screen.getByText(
       "This toolbox belongs to a contributor. Ask the owner to submit the draft for review.",
     ),
   ).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Publish" })).toBeNull();
-  expect(
-    screen.queryByRole("button", { name: "Roll back to version 1" }),
-  ).toBeNull();
+  expect(await actionsOf(1)).not.toContain("Roll back to version 1");
   second.unmount();
 });
 
@@ -826,8 +868,8 @@ it("exports a manifest for a specific version and downloads the attachment", asy
   });
 
   renderPanel({ user: alice, initial: detail({ ownerID: BOB_ID }) });
-  await screen.findByRole("table", { name: "Toolbox versions" });
-  fireEvent.click(screen.getByRole("button", { name: "Export version 2" }));
+  await listed();
+  await choose(2, "Export version 2");
 
   await waitFor(() =>
     expect(mocks.manifestExport).toHaveBeenCalledWith(
@@ -843,13 +885,13 @@ it("exports a manifest for a specific version and downloads the attachment", asy
   click.mockRestore();
 });
 
-it("shows an export failure in the versions panel", async () => {
+it("shows an export failure above the versions", async () => {
   mocks.manifestExport.mockRejectedValueOnce(
     new Error("No exported version with that number"),
   );
   renderPanel();
-  await screen.findByRole("table", { name: "Toolbox versions" });
-  fireEvent.click(screen.getByRole("button", { name: "Export version 1" }));
+  await listed();
+  await choose(1, "Export version 1");
   expect(
     await screen.findByText("No exported version with that number"),
   ).toBeInTheDocument();
@@ -877,8 +919,8 @@ it("shows a conflict on publish and reloads the latest detail after confirmation
     initial: detail({ ownerID: null }),
     probe: true,
   });
-  await screen.findByLabelText(/Release note/);
-  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+  const dialog = await open("Review and publish");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Publish" }));
   expect(
     await screen.findByText("Latest server state: draft v4, published v3."),
   ).toBeInTheDocument();
@@ -924,10 +966,8 @@ it("closes rollback confirmation on a conflict and shows the reload notice", asy
     ),
   );
   renderEditor({ user: admin, initial: detail({ ownerID: null }) });
-  await screen.findByRole("table", { name: "Toolbox versions" });
-  fireEvent.click(
-    screen.getByRole("button", { name: "Roll back to version 1" }),
-  );
+  await listed();
+  await choose(1, "Roll back to version 1");
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "Roll back" }));
   expect(
@@ -958,28 +998,31 @@ it("shows semver with build, lifecycle badges and deprecate/yank actions", async
     }),
   );
   renderPanel({ user: admin, initial: detail({ ownerID: null }) });
-  await screen.findByRole("table", { name: "Toolbox versions" });
+  await listed();
 
-  expect(screen.getByText("1.0.0")).toBeInTheDocument();
-  expect(screen.getByText("1.1.0")).toBeInTheDocument();
-  expect(screen.getByText("v1")).toBeInTheDocument();
-  expect(screen.getByText("v2")).toBeInTheDocument();
+  expect(screen.getByText(titleOf(1))).toBeInTheDocument();
+  expect(screen.getByText(titleOf(2))).toBeInTheDocument();
   expect(screen.getByText("Deprecated")).toBeInTheDocument();
   expect(screen.getByText("Yanked")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Deprecate version 2" }));
+  await choose(2, "Deprecate version 2");
   await waitFor(() =>
     expect(mocks.deprecate).toHaveBeenCalledWith(TOOLBOX_ID, 2),
   );
 
-  fireEvent.click(
-    screen.getByRole("button", { name: "Undeprecate version 1" }),
-  );
+  await waitFor(() => expect(mocks.versions.mock.calls.length).toBe(2));
+  await choose(1, "Undeprecate version 1");
   await waitFor(() =>
     expect(mocks.undeprecate).toHaveBeenCalledWith(TOOLBOX_ID, 1),
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Yank version 1" }));
+  await choose(1, "Yank version 1");
+  // Removing cannot be undone, so nothing is sent until it is confirmed.
+  const confirm = await screen.findByRole("dialog");
+  expect(mocks.yank).not.toHaveBeenCalled();
+  fireEvent.click(
+    within(confirm).getByRole("button", { name: "Yank version" }),
+  );
   await waitFor(() => expect(mocks.yank).toHaveBeenCalledWith(TOOLBOX_ID, 1));
 });
 
@@ -1007,7 +1050,8 @@ it("shows the computed bump and sends a raised bump on publish", async () => {
       publishedHash: "c".repeat(64),
     }),
   );
-  renderPanel({ user: admin, initial: detail({ ownerID: null }) });
+  renderEditor({ user: admin, initial: detail({ ownerID: null }) });
+  await open("Review and publish");
   expect(
     await screen.findByText("Computed bump: Minor → 1.2.0"),
   ).toBeInTheDocument();
@@ -1017,7 +1061,11 @@ it("shows the computed bump and sends a raised bump on publish", async () => {
   fireEvent.change(screen.getByLabelText(/Release note/), {
     target: { value: "Raise" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Publish",
+    }),
+  );
 
   await waitFor(() =>
     expect(mocks.publish).toHaveBeenCalledWith(TOOLBOX_ID, {
@@ -1063,8 +1111,8 @@ it("shows the version diff with bump reasons when a version is selected", async 
       publishedVersion: 4,
     }),
   });
-  await screen.findByRole("table", { name: "Toolbox versions" });
-  fireEvent.click(screen.getByRole("button", { name: "View version 4" }));
+  await listed();
+  await choose(4, "View version 4");
 
   expect(await screen.findByText("Semver impact")).toBeInTheDocument();
   await waitFor(() =>
@@ -1106,12 +1154,48 @@ it("shows the stored selector range and its resolution in the used-by list", asy
     }),
   );
   renderPanel({ user: admin, initial: detail({ ownerID: null }) });
-  await screen.findByRole("table", { name: "Toolbox versions" });
-  fireEvent.click(screen.getByRole("button", { name: "View version 2" }));
+  await listed();
+  await choose(2, "View version 2");
 
   expect(await screen.findByText("^1.0")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "agent-one" })).toBeInTheDocument();
   expect(screen.getByText("^1.0").closest("li")).toHaveTextContent(
     "resolves to 1.1.0",
   );
+});
+
+it("loads agent definitions for admins only", async () => {
+  const view = renderPanel({ user: admin });
+  await listed();
+  expect(mocks.specs).toHaveBeenCalled();
+  view.unmount();
+  clearClientCache();
+  mocks.specs.mockClear();
+
+  renderPanel({ user: alice });
+  await listed();
+  expect(mocks.specs).not.toHaveBeenCalled();
+});
+
+it("shows a contributor each referencing agent with its stored selector", async () => {
+  mocks.version.mockResolvedValue(
+    versionDetail(2, "published", {
+      references: [
+        {
+          agentID: "agt_01900000-0000-7000-8000-000000000011",
+          agentName: "agent-one",
+          version: "^1.0.0",
+          tools: [],
+        },
+      ],
+    }),
+  );
+  renderPanel({ user: alice });
+  await listed();
+  await choose(2, "View version 2");
+
+  expect(
+    await screen.findByRole("link", { name: "agent-one" }),
+  ).toBeInTheDocument();
+  expect(screen.getByText("^1.0.0")).toBeInTheDocument();
 });

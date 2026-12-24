@@ -6,6 +6,7 @@ export const TOOLBOX_TABS = [
   "test",
   "versions",
   "changes",
+  "agents",
   "settings",
 ] as const;
 

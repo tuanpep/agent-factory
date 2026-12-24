@@ -10,6 +10,7 @@ import { useLoad } from "@/app/_lib/use-request";
 
 export function IndexStatus({ id, name }: { id: string; name: string }) {
   const t = useTranslations("Knowledge");
+  const tComponents = useTranslations("Components");
   const load = useCallback(() => client.knowledge.index(id), [id]);
   const status = useLoad(load);
   return (
@@ -32,7 +33,15 @@ export function IndexStatus({ id, name }: { id: string; name: string }) {
                 {t("empty")}
               </Text>
             ) : (
-              <Table.ScrollContainer minWidth={420}>
+              <Table.ScrollContainer
+                type="native"
+                minWidth={420}
+                role="region"
+                tabIndex={0}
+                aria-label={tComponents("table.scrollRegion", {
+                  name: t("document"),
+                })}
+              >
                 <Table>
                   <Table.Thead>
                     <Table.Tr>

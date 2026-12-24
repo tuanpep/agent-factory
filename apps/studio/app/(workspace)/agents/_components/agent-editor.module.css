@@ -1,80 +1,17 @@
 /* Mantine's published component classes are capitalized. */
 /* stylelint-disable selector-class-pattern */
-.header {
-  margin: -16px -16px 0;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--antd-color-border-secondary);
-  background: var(--antd-color-bg-container);
-  overflow-wrap: anywhere;
-}
-
-.workbench {
+.build {
   display: grid;
   grid-template-columns: 168px minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--mantine-spacing-lg);
   align-items: start;
 }
 
-.sections {
+.build > nav {
   position: sticky;
-  top: var(--studio-header-height);
-  display: grid;
-  gap: 4px;
-  max-height: calc(100dvh - var(--studio-header-height));
-  padding-block: 16px;
-  overflow: auto;
+  top: calc(var(--app-shell-header-offset, 0rem) + 96px);
 }
 
-.sections :is(a, :global(.mantine-Tabs-tab)) {
-  display: flex;
-  align-items: center;
-  min-height: 32px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 4px;
-  text-align: start;
-}
-
-.sections a:hover,
-.sections :global(.mantine-Tabs-tab)[data-active] {
-  background: var(--antd-nav-selected-bg);
-  box-shadow: inset 3px 0 var(--antd-nav-indicator);
-}
-
-.sections :global(.mantine-Tabs-list) {
-  display: grid;
-  gap: 4px;
-}
-
-.sections :global(.mantine-Tabs-list)::before {
-  display: none;
-}
-
-.fields {
-  padding-block: 16px;
-}
-
-.fields section[id] {
-  scroll-margin-top: calc(var(--studio-header-height) + 16px);
-}
-
-.test {
-  position: sticky;
-  top: var(--studio-header-height);
-  min-width: 0;
-  max-height: calc(100dvh - var(--studio-header-height));
-  padding: 16px;
-  border-inline-start: 1px solid var(--antd-color-border-secondary);
-  background: var(--antd-color-bg-container);
-  overflow: auto;
-  overflow-wrap: anywhere;
-}
-
-.test > section {
-  min-height: 100%;
-}
-
-.test > section > :last-child,
 .test-body {
   flex: 1;
 }
@@ -85,43 +22,8 @@
   border-top: 1px solid var(--antd-color-border-secondary);
 }
 
-@media (width >= 75em) {
-  .workbench[data-test="true"] {
-    grid-template-columns: 168px minmax(0, 1fr) minmax(240px, 29%);
-  }
-
-  .test {
-    align-self: stretch;
-    height: calc(100dvh - var(--studio-header-height));
-    margin-inline-end: -16px;
-  }
-}
-
-@media (width < 75em) {
-  .test {
-    display: none;
-  }
-}
-
-@media (width < 56em) {
-  .workbench {
+@media (width < 48em) {
+  .build {
     grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-  }
-
-  .sections,
-  .sections :global(.mantine-Tabs-list) {
-    position: static;
-    display: flex;
-    flex-wrap: wrap;
-  }
-
-  .sections :global(.mantine-Tabs-list) {
-    flex-basis: 100%;
-    border-top: 1px solid var(--antd-color-border-secondary);
-  }
-
-  .sections :is(a, :global(.mantine-Tabs-tab)) {
-    min-height: 44px;
   }
 }

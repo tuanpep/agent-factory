@@ -1,7 +1,6 @@
 import { Toolbox } from "@xone/contracts/toolbox";
 import { ToolboxReview } from "@xone/contracts/toolbox-review";
 
-import { conflictOf } from "@/app/_lib/errors";
 import { type Issues, toIssues } from "@/app/_lib/issues";
 import { isAdmin, type RoleUser } from "@/app/_lib/roles";
 
@@ -419,20 +418,4 @@ export function canRebaseChange(
     isAdmin(user) ||
     maintainers.includes(user.id)
   );
-}
-
-/** Parses a 409 change-request conflict, whose `current` is the latest change request. */
-export function changeConflictFromFailure(cause: unknown):
-  | {
-      issues: Issues;
-      current?: Toolbox.ChangeRequest;
-    }
-  | undefined {
-  const info = conflictOf(cause);
-  if (!info) return undefined;
-  const parsed = Toolbox.ChangeRequest.safeParse(info.current);
-  return {
-    issues: info.issues,
-    ...(parsed.success ? { current: parsed.data } : {}),
-  };
 }

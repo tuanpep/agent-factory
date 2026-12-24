@@ -266,7 +266,7 @@ describe("CatalogPage", () => {
     renderCatalog("vi");
 
     expect(
-      await screen.findByRole("heading", { name: "Danh mục" }),
+      await screen.findByRole("heading", { name: "Công cụ" }),
     ).toBeInTheDocument();
     expect(
       await screen.findByRole("link", { name: "Xem chi tiết orders_list" }),

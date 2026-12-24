@@ -66,6 +66,13 @@ function renderEditor(draft?: AgentSpec.Draft) {
   );
 }
 
+async function choose(version: string, action: string) {
+  fireEvent.click(
+    screen.getByRole("button", { name: `Actions for ${version}` }),
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+}
+
 beforeEach(() => {
   clearClientCache();
   nav.search = "tab=versions";
@@ -124,15 +131,17 @@ it("shows agent history with changelog and author and diffs any two versions sid
 
   renderEditor();
 
-  const history = await screen.findByRole("table", {
-    name: "Agent versions",
-  });
+  const history = await screen.findByRole("list", { name: "Versions" });
+  await within(history).findByText("v2");
   expect(within(history).getByText("v1")).toBeInTheDocument();
   expect(within(history).getByText("v2")).toBeInTheDocument();
   expect(within(history).getByText("First version")).toBeInTheDocument();
-  expect(within(history).getByText("No changelog")).toBeInTheDocument();
-  expect(within(history).getByText("alice")).toBeInTheDocument();
-  expect(within(history).getByText("system")).toBeInTheDocument();
+  // Hashes wait behind the version's details.
+  expect(screen.queryByText(/a{64}/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Details of v1" }));
+  expect(screen.getByText(/a{64}/)).toBeInTheDocument();
+  expect(within(history).getByText(/alice/)).toBeInTheDocument();
+  expect(within(history).getByText(/system/)).toBeInTheDocument();
 
   const diffTable = await screen.findByRole("table", {
     name: "Version diff",
@@ -161,7 +170,7 @@ it("shows agent history with changelog and author and diffs any two versions sid
   ).toBeInTheDocument();
 });
 
-it("publishes the saved draft with its changelog and expected revision", async () => {
+it("publishes from the header only, with the changelog in its dialog and the expected revision", async () => {
   const versions = [
     AgentSpec.VersionSummary.parse({
       agentID: AGENT_ID,
@@ -220,10 +229,15 @@ it("publishes the saved draft with its changelog and expected revision", async (
   vi.stubGlobal("fetch", fetchMock);
   renderEditor(draftRecord({ revision: 7, hash: "c".repeat(64) }));
 
-  fireEvent.change(screen.getByLabelText("Changelog (optional)"), {
+  // The Release tab has no publish box of its own.
+  await screen.findByRole("list", { name: "Versions" });
+  expect(screen.queryByLabelText("Changelog (optional)")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Publish v3" }));
+  const dialog = await screen.findByRole("dialog", { name: "Publish v3" });
+  fireEvent.change(within(dialog).getByLabelText("Changelog (optional)"), {
     target: { value: "  Third  " },
   });
-  fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Publish v3" }));
 
   await waitFor(() => {
     const post = fetchMock.mock.calls.find(
@@ -235,7 +249,6 @@ it("publishes the saved draft with its changelog and expected revision", async (
       expectedDraftRevision: 7,
     });
   });
-  expect(await screen.findByText("Published v3.")).toBeInTheDocument();
 });
 
 it("promotes a label and rolls a label back to its previous version", async () => {
@@ -296,20 +309,23 @@ it("promotes a label and rolls a label back to its previous version", async () =
     draftRecord({ labels: { latest: 2, production: 2, staging: 1 } }),
   );
 
-  await screen.findByRole("table", { name: "Agent versions" });
-  fireEvent.change(screen.getByLabelText("Label"), {
+  await screen.findByRole("button", { name: "Details of v2" });
+  await choose("v2", "Point a label at v2");
+  const dialog = await screen.findByRole("dialog", {
+    name: "Point a label at v2",
+  });
+  fireEvent.change(within(dialog).getByLabelText("Label"), {
     target: { value: "staging" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Promote" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Promote" }));
   await waitFor(() => expect(puts).toHaveLength(1));
   expect(puts[0]).toEqual({
     url: `/api/agents/${AGENT_ID}/labels/staging`,
     body: { version: 2, expectedVersion: 1 },
   });
 
-  fireEvent.click(
-    screen.getByRole("button", { name: "Roll back production to v1" }),
-  );
+  // Rolling an agent back moves its label. Nothing is published.
+  await choose("v1", "Roll back production to v1");
   await waitFor(() => expect(puts).toHaveLength(2));
   expect(puts[1]).toEqual({
     url: `/api/agents/${AGENT_ID}/labels/production`,
@@ -319,6 +335,9 @@ it("promotes a label and rolls a label back to its previous version", async () =
       reason: "Roll back to v1",
     },
   });
+  expect(
+    fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"),
+  ).toHaveLength(0);
 });
 
 function stubDownload() {
@@ -395,8 +414,8 @@ it("exports a published agent version and downloads the attachment", async () =>
   const download = stubDownload();
 
   renderEditor(draftRecord());
-  await screen.findByRole("table", { name: "Agent versions" });
-  fireEvent.click(screen.getByRole("button", { name: "Export version 2" }));
+  await screen.findByRole("button", { name: "Details of v2" });
+  await choose("v2", "Export version 2");
 
   await waitFor(() =>
     expect(fetchMock).toHaveBeenCalledWith(
@@ -413,7 +432,7 @@ it("exports a published agent version and downloads the attachment", async () =>
   download.restore();
 });
 
-it("shows an agent export failure in the versions panel", async () => {
+it("shows an agent export failure above the versions", async () => {
   const versions = [
     AgentSpec.VersionSummary.parse({
       agentID: AGENT_ID,
@@ -448,9 +467,36 @@ it("shows an agent export failure in the versions panel", async () => {
   vi.stubGlobal("fetch", fetchMock);
 
   renderEditor(draftRecord());
-  await screen.findByRole("table", { name: "Agent versions" });
-  fireEvent.click(screen.getByRole("button", { name: "Export version 1" }));
+  await screen.findByRole("button", { name: "Details of v1" });
+  await choose("v1", "Export version 1");
   expect(
     await screen.findByText("No exported version with that number"),
+  ).toBeInTheDocument();
+});
+
+it("offers to publish an unchanged draft again, so parts that moved can reach the agent", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) =>
+      String(input).endsWith("/versions")
+        ? json([
+            AgentSpec.VersionSummary.parse({
+              agentID: AGENT_ID,
+              version: 1,
+              hash: "b".repeat(64),
+              changelog: null,
+              author: "alice",
+              createdAt: STAMP,
+            }),
+          ])
+        : json({ fields: [], files: [] }),
+    ),
+  );
+  renderEditor(draftRecord({ labels: { latest: 1, production: 1 } }));
+
+  await screen.findByRole("button", { name: "Details of v1" });
+  await choose("Draft", "Publish again with current parts");
+  expect(
+    await screen.findByRole("dialog", { name: "Publish v2" }),
   ).toBeInTheDocument();
 });

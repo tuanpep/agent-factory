@@ -1,6 +1,6 @@
 "use client";
 
-import type { AgentSpec } from "@xone/contracts/agent-spec";
+import { AgentSpec } from "@xone/contracts/agent-spec";
 import type { Provider } from "@xone/contracts/provider";
 import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
@@ -13,13 +13,24 @@ import { EmptyState } from "@/app/_components/empty-state";
 import { LoadState } from "@/app/_components/load-state";
 import { PageContainer } from "@/app/_components/page-container";
 import { client } from "@/app/_lib/client";
-import { errorMessage, isNotFound } from "@/app/_lib/errors";
+import { errorMessage, isNotFound, statusOf } from "@/app/_lib/errors";
 import { canMaintainItem } from "@/app/_lib/maintainers";
+import { isAdmin } from "@/app/_lib/roles";
 import { useResource } from "@/app/_lib/use-request";
 import { fetchAgentDraft } from "../_lib/history";
 import { AgentEditor } from "./agent-editor";
 
 const loadAgentSpecs = () => client.agent.specs();
+/**
+ * Definitions are admin-only. The editor only needs the other agents to choose subagents from, so a contributor's
+ * choices are the agents they can run.
+ */
+const loadRunnableAgents = async () =>
+  (await client.agent.list()).map(({ id, name, mode }) => ({
+    spec: AgentSpec.Info.parse({ id, name, mode }),
+    errors: [],
+    revision: 0,
+  }));
 const loadRegistry = () => client.registry.list();
 const loadToolboxes = () => client.toolbox.list();
 const loadProviders = () => client.provider.list();
@@ -36,7 +47,12 @@ function useEditorOptions(): {
   error?: string;
   onRetry: () => void;
 } {
-  const specs = useResource("agent.specs", loadAgentSpecs);
+  const { user } = useAuth();
+  const admin = isAdmin(user);
+  const specs = useResource(
+    admin ? "agent.specs" : "agent.choices",
+    admin ? loadAgentSpecs : loadRunnableAgents,
+  );
   const registry = useResource("registry.list", loadRegistry);
   const toolboxes = useResource("toolbox.list", loadToolboxes);
   const providers = useResource("provider.list", loadProviders);
@@ -100,6 +116,19 @@ function ExistingAgent({
   }, [detail, draft]);
 
   if (!detail.data || !draft.data) {
+    // Contributors may run every agent, but only its maintainers may read its definition.
+    if (statusOf(detail.error) === 403 || statusOf(draft.error) === 403) {
+      return (
+        <PageContainer variant="agent">
+          <EmptyState
+            tone="notFound"
+            title={t("notMaintainerTitle")}
+            description={t("notMaintainerDescription")}
+            action={{ label: t("backToList"), href: "/agents" }}
+          />
+        </PageContainer>
+      );
+    }
     const notFound =
       (detail.error && isNotFound(detail.error)) ||
       (draft.error && isNotFound(draft.error));

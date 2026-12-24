@@ -1,6 +1,6 @@
 "use client";
 
-import { Anchor, Badge, Button, Group, Select, Text } from "@mantine/core";
+import { Anchor, Badge, Box, Button, Group, Select, Text } from "@mantine/core";
 import { IconPlus, IconUpload } from "@tabler/icons-react";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { useLocale, useTranslations } from "next-intl";
@@ -8,6 +8,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
+import { AreaTabs } from "@/app/_components/area-tabs";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { ListPage } from "@/app/_components/list-page";
 import { ListToolbar } from "@/app/_components/list-toolbar";
@@ -40,6 +41,7 @@ function formatDate(value: string, locale: string): string {
 
 export function ToolboxList() {
   const t = useTranslations("Toolboxes");
+  const tShell = useTranslations("Shell");
   const locale = useLocale();
   const router = useRouter();
   const pathname = usePathname();
@@ -144,7 +146,9 @@ export function ToolboxList() {
       header: t("list.columns.published"),
       render: (row) =>
         row.publishedVersion === null ? (
-          <StatusBadge kind="projection" value="unpublished" />
+          <Box w="max-content">
+            <StatusBadge kind="projection" value="unpublished" />
+          </Box>
         ) : (
           <Text size="sm" fw={500}>
             {t("list.publishedVersion", { version: row.publishedVersion })}
@@ -155,22 +159,30 @@ export function ToolboxList() {
       key: "review",
       header: t("list.columns.review"),
       render: (row) =>
-        row.reviewState ? (
-          <StatusBadge kind="toolboxReview" value={row.reviewState} />
+        // A badge only where a decision is waiting or was refused; settled states are plain text.
+        row.reviewState === "pending" || row.reviewState === "rejected" ? (
+          <Box w="max-content">
+            <StatusBadge kind="toolboxReview" value={row.reviewState} />
+          </Box>
         ) : (
           <Text size="sm" c="dimmed">
-            {t("list.review.none")}
+            {t(`list.review.${row.reviewState ?? "none"}`)}
           </Text>
         ),
     },
     {
       key: "enabled",
       header: t("list.columns.enabled"),
-      render: (row) => (
-        <Badge variant="light" color={row.enabled ? "green" : "gray"}>
-          {t(row.enabled ? "list.status.enabled" : "list.status.disabled")}
-        </Badge>
-      ),
+      render: (row) =>
+        row.enabled ? (
+          <Text size="sm">{t("list.status.enabled")}</Text>
+        ) : (
+          <Box w="max-content">
+            <Badge variant="light" color="gray">
+              {t("list.status.disabled")}
+            </Badge>
+          </Box>
+        ),
     },
     {
       key: "owner",
@@ -216,7 +228,8 @@ export function ToolboxList() {
   return (
     <>
       <ListPage
-        title={t("title")}
+        title={tShell("areas.tools")}
+        tabs={<AreaTabs area="tools" active="/toolboxes" />}
         actions={
           <Group gap="sm">
             <Button

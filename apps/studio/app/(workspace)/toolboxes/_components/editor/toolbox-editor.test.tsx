@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   sync: vi.fn(),
   importDocument: vi.fn(),
   secretList: vi.fn(),
+  versions: vi.fn(),
+  version: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -31,6 +33,8 @@ vi.mock("@/app/_lib/client", () => ({
       testSource: (...args: unknown[]) => mocks.testSource(...args),
       sync: (...args: unknown[]) => mocks.sync(...args),
       import: (...args: unknown[]) => mocks.importDocument(...args),
+      versions: (...args: unknown[]) => mocks.versions(...args),
+      version: (...args: unknown[]) => mocks.version(...args),
     },
     secret: {
       list: (...args: unknown[]) => mocks.secretList(...args),
@@ -175,6 +179,14 @@ function renderEditor({
   );
 }
 
+/** A panel inside a tab: the frame shows these as a segmented control. */
+const panel = (name: RegExp) => screen.getByRole("radio", { name });
+
+async function menuItem(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+  return screen.findByRole("menuitem", { name: new RegExp(`^${name}`) });
+}
+
 beforeEach(() => {
   clearClientCache();
   nav.search = "";
@@ -204,15 +216,18 @@ it("shows header meta and editable general fields for an admin", async () => {
   expect(
     await screen.findByRole("heading", { name: "orders" }),
   ).toBeInTheDocument();
-  expect(screen.getByText("Published")).toBeInTheDocument();
-  expect(screen.getByText("v2")).toBeInTheDocument();
-  expect(screen.getByText("Matches published")).toBeInTheDocument();
-  expect(screen.getByText("Approved")).toBeInTheDocument();
+  expect(
+    screen.getByText("v2 is published and the draft matches it"),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Approved")).toBeNull();
   expect(screen.getByRole("switch", { name: /Enabled/ })).toBeChecked();
-  expect(screen.getByRole("tab", { name: /General/ })).toHaveAttribute(
+  expect(screen.getByRole("tab", { name: "Build" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
+  expect(panel(/General/)).toBeChecked();
+  // Nothing is waiting on a clean published draft, so there is no primary action.
+  expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
   const name = screen.getByLabelText(/^Name/);
   expect(name).toHaveValue("orders");
   expect(name).not.toHaveAttribute("readonly");
@@ -220,7 +235,7 @@ it("shows header meta and editable general fields for an admin", async () => {
   expect(prefix).toHaveValue("orders");
   expect(prefix).toHaveAttribute("readonly");
   expect(screen.getByText(/immutable after creation/i)).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Delete" })).toBeInTheDocument();
+  expect(await menuItem("Delete")).toBeInTheDocument();
 });
 
 it("marks a contributor who is not the owner as read-only with no delete", async () => {
@@ -231,10 +246,10 @@ it("marks a contributor who is not the owner as read-only with no delete", async
     ),
   ).toBeInTheDocument();
   expect(screen.getByLabelText(/^Name/)).toHaveAttribute("readonly");
-  expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
   expect(screen.getByRole("button", { name: "Validate" })).toBeDisabled();
-  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Fork" })).toBeEnabled();
+  expect(await menuItem("Fork")).toBeEnabled();
+  expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
 });
 
 it("lets a contributor edit their own toolbox", async () => {
@@ -244,16 +259,13 @@ it("lets a contributor edit their own toolbox", async () => {
   ).toBeInTheDocument();
   expect(screen.queryByText(/Only the toolbox owner/)).toBeNull();
   expect(screen.getByLabelText(/^Name/)).not.toHaveAttribute("readonly");
-  expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
+  expect(await menuItem("Delete")).toBeEnabled();
 });
 
 it("uses ?tab= and writes tab changes to the URL", async () => {
   nav.search = "tab=sources";
   renderEditor();
-  const sourcesTab = screen.getByRole("tab", {
-    name: /Source & credentials/,
-  });
-  expect(sourcesTab).toHaveAttribute("aria-selected", "true");
+  expect(panel(/Source & credentials/)).toBeChecked();
   expect(screen.getAllByLabelText(/^Source name/)).toHaveLength(2);
   expect(screen.getByLabelText(/^Base URL/)).toHaveValue(
     "https://orders.example/api",
@@ -263,7 +275,7 @@ it("uses ?tab= and writes tab changes to the URL", async () => {
   );
   expect(screen.getByRole("checkbox", { name: /read_file/ })).toBeChecked();
 
-  fireEvent.click(screen.getByRole("tab", { name: /General/ }));
+  fireEvent.click(panel(/General/));
   expect(nav.replace).toHaveBeenCalledWith(`${nav.pathname}?tab=general`, {
     scroll: false,
   });
@@ -296,10 +308,7 @@ it("edits auth schemes on the Auth schemes tab and saves them with the draft", a
   nav.search = "tab=auth";
   renderEditor({ initial: detail({ spec: authed }) });
 
-  expect(screen.getByRole("tab", { name: /Auth schemes/ })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  expect(panel(/Auth schemes/)).toBeChecked();
   const ids = screen.getAllByLabelText(/^Scheme ID/);
   expect(ids.map((input) => (input as HTMLInputElement).value)).toEqual([
     "orders_key",
@@ -331,10 +340,7 @@ it("edits auth schemes on the Auth schemes tab and saves them with the draft", a
 it("falls back to General for an unknown tab", async () => {
   nav.search = "tab=unknown";
   renderEditor();
-  expect(screen.getByRole("tab", { name: /General/ })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  expect(panel(/General/)).toBeChecked();
 });
 
 it("renders multi-source cards, limits and credentials without secret values", async () => {
@@ -406,10 +412,9 @@ it("validates the saved draft and shows errors, readable labels and tab badges",
   expect(
     screen.getByText(/Orders API → Base URL: Enter a full URL/),
   ).toBeInTheDocument();
-  expect(
-    screen.getByRole("tab", { name: /Source & credentials/ }),
-  ).toHaveTextContent("1");
-  expect(screen.getByRole("tab", { name: /General/ })).toHaveTextContent("1");
+  expect(panel(/Source & credentials \(1\)/)).toBeInTheDocument();
+  expect(panel(/General \(1\)/)).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: /Build/ })).toHaveTextContent("2");
 });
 
 it("shows compiled tools after a successful validation", async () => {
@@ -481,7 +486,7 @@ it("maps a delete refusal inside the confirmation dialog and deletes on success"
     .mockRejectedValueOnce(new Client.Error(400, "Used by: agent-one"))
     .mockResolvedValueOnce(undefined);
   renderEditor();
-  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  fireEvent.click(await menuItem("Delete"));
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   expect(
@@ -574,10 +579,7 @@ it("resets operation editor state after a 409 conflict reload on the Operations 
 it("keeps tab and other params while selecting operations through ?op=", () => {
   nav.search = "tab=operations&op=0:0&q=keep";
   renderEditor();
-  expect(screen.getByRole("tab", { name: /Operations/ })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  expect(panel(/Operations/)).toBeChecked();
   expect(screen.getByLabelText(/^Name(?! \d)/)).toHaveValue("get_order");
   fireEvent.click(screen.getByRole("button", { name: "Add operation" }));
   expect(nav.replace).toHaveBeenCalledWith(
@@ -675,24 +677,88 @@ it("applies imported operations to the editor draft", async () => {
   expect(
     screen.getByRole("button", { name: /^GET\s+list_orders\s+Read$/ }),
   ).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
 });
 
-it("shows the Changes and Settings tabs and writes tab changes to the URL", async () => {
+it("groups the panels under five tabs and writes tab changes to the URL", () => {
   renderEditor();
-  expect(screen.getByRole("tab", { name: /Tests/ })).toBeInTheDocument();
-  const changes = screen.getByRole("tab", { name: /Changes/ });
-  const settings = screen.getByRole("tab", { name: /Settings/ });
-  expect(changes).toBeInTheDocument();
-  expect(settings).toBeInTheDocument();
-  fireEvent.click(changes);
-  expect(nav.replace).toHaveBeenCalledWith(`${nav.pathname}?tab=changes`, {
+  const tabs = screen.getAllByRole("tab").map((tab) => tab.textContent);
+  expect(tabs).toEqual(["Build", "Test", "Release", "Operate", "Settings"]);
+  fireEvent.click(screen.getByRole("tab", { name: "Release" }));
+  expect(nav.replace).toHaveBeenLastCalledWith(`${nav.pathname}?tab=versions`, {
     scroll: false,
   });
-  fireEvent.click(settings);
+  fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
   expect(nav.replace).toHaveBeenLastCalledWith(`${nav.pathname}?tab=settings`, {
     scroll: false,
   });
+});
+
+it("offers the next release step for a changed draft", async () => {
+  renderEditor({
+    user: alice,
+    initial: detail({ draftHash: "b".repeat(64), reviewState: null }),
+  });
+  expect(
+    screen.getByText(
+      "v2 is published and the draft has changes · publishing needs an admin's approval",
+    ),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Submit for review" }));
+  // Sending for approval happens in a dialog over the editor, wherever the person is.
+  expect(
+    await screen.findByRole("dialog", { name: "Submit for review" }),
+  ).toBeInTheDocument();
+  expect(nav.replace).not.toHaveBeenCalled();
+});
+
+it("says why export is unavailable before the first publish", async () => {
+  renderEditor({
+    initial: detail({ publishedVersion: null, publishedHash: null }),
+  });
+  const item = await menuItem("Export");
+  expect(item).toHaveAttribute("data-disabled", "true");
+  expect(item).toHaveTextContent("Nothing is published yet.");
+});
+
+it("keeps what a panel holds while another one is shown", async () => {
+  nav.search = "tab=operations&op=0:0";
+  const view = renderEditor();
+  const editor = (
+    <AuthProvider value={{ user: admin, logout: vi.fn() }}>
+      <ToolboxEditor detail={detail()} />
+    </AuthProvider>
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Advanced JSON" }));
+  nav.search = "tab=general";
+  view.rerender(editor);
+  expect(screen.queryByLabelText("Parameters (Advanced JSON)")).toBeNull();
+  nav.search = "tab=operations&op=0:0";
+  view.rerender(editor);
+  expect(
+    await screen.findByLabelText("Parameters (Advanced JSON)"),
+  ).toBeInTheDocument();
+});
+
+it("lists the agents using the published version", async () => {
+  mocks.version.mockResolvedValue({
+    references: [
+      { agentID: "helper", agentName: "Helper", version: 2, tools: [] },
+    ],
+  });
+  mocks.versions.mockResolvedValue([{ version: 2, semver: "1.1.0" }]);
+  nav.search = "tab=agents";
+  renderEditor();
+  expect(screen.getByRole("tab", { name: "Operate" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  expect(await screen.findByRole("link", { name: "Helper" })).toHaveAttribute(
+    "href",
+    "/agents/helper",
+  );
+  expect(screen.getByText("1.1.0")).toBeInTheDocument();
+  expect(mocks.version).toHaveBeenCalledWith(TOOLBOX_ID, 2);
 });
 
 it("preserves saved test cases when saving the draft", async () => {

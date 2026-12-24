@@ -1,13 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
-  defaultVersionPair,
   deprecateRegistryVersion,
-  diffValueText,
   fetchRegistryDiff,
   fetchRegistryReleases,
   fetchRegistryVersions,
-  formatHistoryDate,
   parseRegistryEditorTab,
   promoteRegistryLabel,
   publishRegistryItem,
@@ -29,7 +26,7 @@ afterEach(() => {
 
 it("parses editor tabs and falls back for missing, unknown or unversioned items", () => {
   expect(parseRegistryEditorTab("versions", true)).toBe("versions");
-  expect(parseRegistryEditorTab("labels", true)).toBe("labels");
+  expect(parseRegistryEditorTab("labels", true)).toBe("versions");
   expect(parseRegistryEditorTab("usage", true)).toBe("usage");
   expect(parseRegistryEditorTab("usage", false)).toBe("editor");
   expect(parseRegistryEditorTab("editor", true)).toBe("editor");
@@ -38,29 +35,6 @@ it("parses editor tabs and falls back for missing, unknown or unversioned items"
   expect(parseRegistryEditorTab("labels", false)).toBe("editor");
   expect(parseRegistryEditorTab(null, true)).toBe("editor");
   expect(parseRegistryEditorTab(undefined, true)).toBe("editor");
-});
-
-it("picks the latest two versions as the default comparison", () => {
-  expect(defaultVersionPair([])).toBeUndefined();
-  expect(defaultVersionPair([{ version: 3 }])).toEqual({ from: 3, to: 3 });
-  expect(
-    defaultVersionPair([{ version: 1 }, { version: 2 }, { version: 3 }]),
-  ).toEqual({ from: 2, to: 3 });
-});
-
-it("formats diff values and missing values are represented as undefined", () => {
-  expect(diffValueText("text")).toBe("text");
-  expect(diffValueText(null)).toBe("null");
-  expect(diffValueText(42)).toBe("42");
-  expect(diffValueText(false)).toBe("false");
-  expect(diffValueText({ rules: { "*": "ask" } })).toBe(
-    '{\n  "rules": {\n    "*": "ask"\n  }\n}',
-  );
-  expect(diffValueText([{ path: ["rules"], message: "Bad" }])).toContain(
-    '"message": "Bad"',
-  );
-  expect(formatHistoryDate("not-a-date", "en")).toBe("not-a-date");
-  expect(formatHistoryDate(STAMP, "en")).not.toBe(STAMP);
 });
 
 it("fetches registry versions from the history route and validates the response", async () => {

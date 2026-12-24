@@ -194,3 +194,11 @@ body {
     transition: none;
   }
 }
+
+/*
+ * Mantine colors a menu item with shade 6 of its palette in both schemes, which is unreadable on the dark dropdown
+ * for this theme's red. Its own text color is readable in both.
+ */
+.mantine-Menu-item[style*="--mantine-color-red-6"] {
+  --menu-item-color: var(--mantine-color-red-text) !important;
+}
