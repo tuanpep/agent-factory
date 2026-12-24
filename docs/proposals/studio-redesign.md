@@ -106,7 +106,8 @@ controls, 4 px grid, light and dark. Four refinements:
 
 ## Delivery
 
-Each phase ships on its own, in this order. Phase 3 is the largest and riskiest.
+Home and run detail run beside phase 1. Agents and toolboxes run in parallel after phase 2. Release follows both,
+then the final pass. Phase 3 is the largest and riskiest.
 
 | Phase | Work | Done when |
 | --- | --- | --- |
