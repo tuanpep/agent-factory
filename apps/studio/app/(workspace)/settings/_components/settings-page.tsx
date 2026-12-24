@@ -1,9 +1,13 @@
 "use client";
 
 import {
+  ActionIcon,
   Alert,
   Button,
+  Code,
+  CopyButton,
   Group,
+  Menu,
   Paper,
   PasswordInput,
   Select,
@@ -12,9 +16,17 @@ import {
   TagsInput,
   Text,
   TextInput,
+  Tooltip,
 } from "@mantine/core";
 import type { Settings } from "@xone/contracts/settings";
-import { IconPlus, IconTrash } from "@tabler/icons-react";
+import {
+  IconCheck,
+  IconChevronDown,
+  IconCopy,
+  IconPlus,
+  IconTrash,
+} from "@tabler/icons-react";
+import { ProviderIcon } from "@xone/ui/components/provider-icon";
 import { useTranslations } from "next-intl";
 import { useState, type FormEvent, type RefObject } from "react";
 
@@ -31,14 +43,73 @@ import {
 } from "@/app/_components/platform-settings";
 import { client } from "@/app/_lib/client";
 import { issueAt } from "@/app/_lib/issues";
-import { invalidate } from "@/app/_lib/use-request";
+import { invalidate, useResource } from "@/app/_lib/use-request";
 import { hasPermissiveWildcard } from "../_lib/permission-rules";
 import {
   blankProvider,
   draftOf,
+  registrationRisks,
   validateSsoSettings,
   type SsoProviderDraft,
 } from "../_lib/sso-settings";
+
+const PROVIDER_TYPES = ["google", "github", "oidc"] as const;
+
+const listSecrets = () => client.secret.list();
+
+/** What to register at the provider. It is this site's address: the server builds the callback from the Origin. */
+function CallbackUrl() {
+  const t = useTranslations("Settings.sso.callback");
+  const url = `${window.location.origin}/api/auth/sso/callback`;
+  return (
+    <Stack gap={4}>
+      <Text size="sm" fw={500}>
+        {t("label")}
+      </Text>
+      <Group gap="xs" wrap="nowrap">
+        <Code style={{ overflowWrap: "anywhere" }}>{url}</Code>
+        <CopyButton value={url}>
+          {({ copied, copy }) => (
+            <Tooltip label={copied ? t("copied") : t("copy")}>
+              <ActionIcon
+                variant="default"
+                aria-label={copied ? t("copied") : t("copy")}
+                onClick={copy}
+              >
+                {copied ? (
+                  <IconCheck size={16} aria-hidden />
+                ) : (
+                  <IconCopy size={16} aria-hidden />
+                )}
+              </ActionIcon>
+            </Tooltip>
+          )}
+        </CopyButton>
+      </Group>
+      <Text size="xs" c="dimmed">
+        {t("hint")}
+      </Text>
+    </Stack>
+  );
+}
+
+function RegistrationWarning({ draft }: { draft: SsoProviderDraft }) {
+  const t = useTranslations("Settings.sso.warnings");
+  const { publicDomains, github } = registrationRisks(draft);
+  if (publicDomains.length === 0 && !github) return null;
+  return (
+    <Alert color="yellow" title={t("title")} role="status">
+      <Stack gap="xs">
+        {publicDomains.length > 0 && (
+          <Text size="sm">
+            {t("publicDomain", { domains: publicDomains.join(", ") })}
+          </Text>
+        )}
+        {github && <Text size="sm">{t("github")}</Text>}
+      </Stack>
+    </Alert>
+  );
+}
 
 function SsoSettingsForm({
   settings,
@@ -56,6 +127,8 @@ function SsoSettingsForm({
     settings.sso.providers.map(draftOf),
   );
   const { issues, pending } = form;
+  // Only to suggest a secret name that will not overwrite a stored one.
+  const secrets = useResource("secret.list", listSecrets);
 
   function update(index: number, patch: Partial<SsoProviderDraft>) {
     form.touched();
@@ -66,9 +139,18 @@ function SsoSettingsForm({
     );
   }
 
-  function add() {
+  function add(type: (typeof PROVIDER_TYPES)[number]) {
     form.touched();
-    setDrafts((list) => [...list, blankProvider()]);
+    setDrafts((list) => [
+      ...list,
+      blankProvider(type, {
+        ids: list.map((item) => item.id),
+        secrets: [
+          ...list.map((item) => item.clientSecretRef),
+          ...(secrets.data ?? []).map((secret) => secret.name),
+        ],
+      }),
+    ]);
   }
 
   function remove(index: number) {
@@ -121,19 +203,35 @@ function SsoSettingsForm({
           id="sso-settings"
           title={t("sso.title")}
           actions={
-            <Button
-              type="button"
-              variant="default"
-              leftSection={<IconPlus size={16} aria-hidden />}
-              disabled={pending}
-              onClick={add}
-            >
-              {t("sso.add")}
-            </Button>
+            <Menu position="bottom-end">
+              <Menu.Target>
+                <Button
+                  type="button"
+                  variant="default"
+                  leftSection={<IconPlus size={16} aria-hidden />}
+                  rightSection={<IconChevronDown size={14} aria-hidden />}
+                  disabled={pending}
+                >
+                  {t("sso.add")}
+                </Button>
+              </Menu.Target>
+              <Menu.Dropdown>
+                {PROVIDER_TYPES.map((type) => (
+                  <Menu.Item
+                    key={type}
+                    leftSection={<ProviderIcon type={type} />}
+                    onClick={() => add(type)}
+                  >
+                    {t(`sso.types.${type}`)}
+                  </Menu.Item>
+                ))}
+              </Menu.Dropdown>
+            </Menu>
           }
         >
           <FieldIssueSummary issues={issues} id="settings-issues" />
           <SettingsFailure error={form.error} onReload={onReload} />
+          <CallbackUrl />
           {drafts.length === 0 && (
             <Text size="sm" c="dimmed">
               {t("sso.empty")}
@@ -170,9 +268,18 @@ function SsoSettingsForm({
                     </Button>
                   </Group>
                   <TextInput
+                    label={t("fields.type")}
+                    value={t(`sso.types.${draft.type}`)}
+                    readOnly
+                  />
+                  <TextInput
                     id={fieldAnchorId(`${prefix}.id`)}
                     label={t("fields.id")}
                     placeholder="okta"
+                    description={
+                      draft.stored ? t("fields.idLockedHint") : undefined
+                    }
+                    readOnly={draft.stored}
                     autoComplete="off"
                     value={draft.id}
                     onChange={(event) =>
@@ -194,19 +301,21 @@ function SsoSettingsForm({
                     disabled={pending}
                     required
                   />
-                  <TextInput
-                    id={fieldAnchorId(`${prefix}.issuer`)}
-                    label={t("fields.issuer")}
-                    placeholder="https://id.example.com"
-                    autoComplete="off"
-                    value={draft.issuer}
-                    onChange={(event) =>
-                      update(index, { issuer: event.currentTarget.value })
-                    }
-                    error={issueAt(issues, `${prefix}.issuer`)}
-                    disabled={pending}
-                    required
-                  />
+                  {draft.type === "oidc" && (
+                    <TextInput
+                      id={fieldAnchorId(`${prefix}.issuer`)}
+                      label={t("fields.issuer")}
+                      placeholder="https://id.example.com"
+                      autoComplete="off"
+                      value={draft.issuer}
+                      onChange={(event) =>
+                        update(index, { issuer: event.currentTarget.value })
+                      }
+                      error={issueAt(issues, `${prefix}.issuer`)}
+                      disabled={pending}
+                      required
+                    />
+                  )}
                   <TextInput
                     id={fieldAnchorId(`${prefix}.clientID`)}
                     label={t("fields.clientID")}
@@ -253,6 +362,7 @@ function SsoSettingsForm({
                     id={fieldAnchorId(`${prefix}.allowedEmailDomains`)}
                     label={t("fields.allowedEmailDomains")}
                     placeholder="example.com"
+                    description={t("fields.allowedEmailDomainsHint")}
                     value={draft.allowedEmailDomains}
                     onChange={(value) =>
                       update(index, { allowedEmailDomains: value })
@@ -260,25 +370,28 @@ function SsoSettingsForm({
                     error={issueAt(issues, `${prefix}.allowedEmailDomains`)}
                     disabled={pending}
                   />
-                  <Select
-                    id={fieldAnchorId(`${prefix}.defaultRole`)}
-                    label={t("fields.defaultRole")}
-                    allowDeselect={false}
-                    data={[
-                      {
-                        value: "contributor",
-                        label: t("roles.contributor"),
-                      },
-                      { value: "admin", label: t("roles.admin") },
-                    ]}
-                    value={draft.defaultRole}
-                    onChange={(value) => {
-                      if (value === "admin" || value === "contributor")
-                        update(index, { defaultRole: value });
-                    }}
-                    error={issueAt(issues, `${prefix}.defaultRole`)}
-                    disabled={pending}
-                  />
+                  {/* Google and GitHub accounts are never created as admin. */}
+                  {draft.type === "oidc" && (
+                    <Select
+                      id={fieldAnchorId(`${prefix}.defaultRole`)}
+                      label={t("fields.defaultRole")}
+                      allowDeselect={false}
+                      data={[
+                        {
+                          value: "contributor",
+                          label: t("roles.contributor"),
+                        },
+                        { value: "admin", label: t("roles.admin") },
+                      ]}
+                      value={draft.defaultRole}
+                      onChange={(value) => {
+                        if (value === "admin" || value === "contributor")
+                          update(index, { defaultRole: value });
+                      }}
+                      error={issueAt(issues, `${prefix}.defaultRole`)}
+                      disabled={pending}
+                    />
+                  )}
                   <Switch
                     id={fieldAnchorId(`${prefix}.autoProvision`)}
                     label={t("fields.autoProvision")}
@@ -291,6 +404,7 @@ function SsoSettingsForm({
                     error={issueAt(issues, `${prefix}.autoProvision`)}
                     disabled={pending}
                   />
+                  <RegistrationWarning draft={draft} />
                 </Stack>
               </Paper>
             );
@@ -302,7 +416,7 @@ function SsoSettingsForm({
   );
 }
 
-/** Admin platform settings: OIDC single sign-on providers with write-only client secrets. */
+/** Admin platform settings: single sign-on providers with write-only client secrets. */
 export function SettingsPage() {
   const t = useTranslations("Settings");
   return (

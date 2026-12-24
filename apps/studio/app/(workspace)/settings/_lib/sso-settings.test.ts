@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { blankProvider, draftOf, validateSsoSettings } from "./sso-settings";
+import {
+  blankProvider,
+  draftOf,
+  registrationRisks,
+  validateSsoSettings,
+} from "./sso-settings";
 
 const base = {
   ...blankProvider(),
@@ -85,5 +90,48 @@ describe("validateSsoSettings", () => {
       autoProvision: false,
     });
     expect(draft.clientSecret).toBe("");
+  });
+});
+
+describe("blankProvider", () => {
+  it("numbers a taken ID and secret name", () => {
+    expect(
+      blankProvider("google", {
+        ids: ["google", "google-2"],
+        secrets: ["GOOGLE_CLIENT_SECRET"],
+      }),
+    ).toMatchObject({
+      id: "google-3",
+      clientSecretRef: "GOOGLE_CLIENT_SECRET_2",
+      stored: false,
+    });
+  });
+
+  it("saves a known provider without an issuer of its own", () => {
+    const parsed = validateSsoSettings([
+      { ...blankProvider("github"), clientID: "client-1" },
+    ]);
+    expect(parsed).toMatchObject({
+      providers: [{ issuer: "https://github.com/login/oauth" }],
+    });
+  });
+});
+
+describe("registrationRisks", () => {
+  const open = {
+    ...base,
+    autoProvision: true,
+    allowedEmailDomains: [" @Gmail.com ", "example.test"],
+  };
+
+  it("names public mail domains and GitHub only with auto-provision on", () => {
+    expect(registrationRisks(open)).toEqual({
+      publicDomains: ["gmail.com"],
+      github: false,
+    });
+    expect(registrationRisks({ ...open, type: "github" }).github).toBe(true);
+    expect(
+      registrationRisks({ ...open, type: "github", autoProvision: false }),
+    ).toEqual({ publicDomains: [], github: false });
   });
 });
