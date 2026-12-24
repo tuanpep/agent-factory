@@ -9,6 +9,7 @@ import { Api } from "@xone/contracts/api"
 import { Auth } from "@xone/contracts/auth"
 import { Hosts } from "@xone/contracts/hosts"
 import { Id } from "@xone/contracts/id"
+import { NextPath } from "@xone/contracts/next-path"
 import { Settings } from "@xone/contracts/settings"
 import { Hono } from "hono"
 import type { Context } from "hono"
@@ -155,6 +156,8 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
 
   const providers = () => options.settings?.().sso.providers ?? []
   const providerByID = (id: string) => providers().find((provider) => provider.id === id)
+  const nextPath = (value: string | undefined) =>
+    NextPath.safe(value && value.length <= MAX_NEXT_LENGTH ? value : undefined)
   /** GitHub is not OpenID Connect and has no adapter yet, so it is neither listed nor started. */
   const usable = (provider: Settings.SsoProvider) => providerType(provider) !== "github"
   function oidcProvider(provider: Settings.SsoProvider): Oidc.Provider {
@@ -582,7 +585,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
         codeVerifier: started.codeVerifier,
         redirectUri,
         origin: parsedOrigin,
-        next: safeNext(input.data.next),
+        next: nextPath(input.data.next),
         correlation,
         expiresAt: started.expiresAt,
       })
@@ -1128,18 +1131,6 @@ function providerType(provider: Settings.SsoProvider): Settings.SsoProviderType 
   return provider.type === "oidc" && new URL(provider.issuer).href === new URL(Settings.SSO_ISSUERS.google).href
     ? "google"
     : provider.type
-}
-
-/** A same-site path to open after sign-in, or `/`. The login page itself is refused so it cannot loop. */
-function safeNext(value: string | undefined) {
-  if (!value || value.length > MAX_NEXT_LENGTH) return "/"
-  if (!value.startsWith("/") || value.startsWith("//") || /[\\\u0000-\u001f\u007f]/.test(value)) return "/"
-  const base = "http://next.invalid"
-  const parsed = URL.canParse(value, base) ? new URL(value, base) : undefined
-  // Dot segments can collapse into `//host`, so the parsed path is checked again.
-  if (!parsed || parsed.origin !== base || parsed.pathname.startsWith("//")) return "/"
-  if (parsed.pathname === "/login" || parsed.pathname.startsWith("/login/")) return "/"
-  return `${parsed.pathname}${parsed.search}${parsed.hash}`
 }
 
 function emailDomainAllowed(provider: Settings.SsoProvider, email: string) {

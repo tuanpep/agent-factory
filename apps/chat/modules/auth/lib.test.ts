@@ -30,6 +30,7 @@ describe("safeNext", () => {
   it("rejects external, protocol-relative, backslash and malformed paths", () => {
     expect(safeNext("//evil.example/path")).toBe("/");
     expect(safeNext("/\\evil.example")).toBe("/");
+    expect(safeNext("/.//evil.example")).toBe("/");
     expect(safeNext("https://evil.example/path")).toBe("/");
     expect(safeNext("javascript:alert(1)")).toBe("/");
     expect(safeNext("/a\\b")).toBe("/");

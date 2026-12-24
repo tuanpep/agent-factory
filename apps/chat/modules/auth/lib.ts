@@ -1,4 +1,5 @@
 import { Auth } from "@xone/contracts/auth";
+import { NextPath } from "@xone/contracts/next-path";
 import { ErrorBody } from "@xone/contracts/error";
 
 export const DEFAULT_AFTER_LOGIN = "/";
@@ -167,24 +168,7 @@ export function safeNext(
   value: string | null | undefined,
   fallback = DEFAULT_AFTER_LOGIN,
 ): string {
-  if (!value) return fallback;
-  if (
-    !value.startsWith("/") ||
-    value.startsWith("//") ||
-    value.startsWith("/\\") ||
-    value.includes("\\") ||
-    /[\u0000-\u001f\u007f]/.test(value)
-  )
-    return fallback;
-  try {
-    const parsed = new URL(value, "http://chat.invalid");
-    if (parsed.origin !== "http://chat.invalid") return fallback;
-    if (parsed.pathname === "/login" || parsed.pathname.startsWith("/login/"))
-      return fallback;
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-  } catch {
-    return fallback;
-  }
+  return NextPath.safe(value, fallback);
 }
 
 /** The login route, carrying only a safe relative `next` path. */
