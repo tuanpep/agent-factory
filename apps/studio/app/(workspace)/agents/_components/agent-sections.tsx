@@ -691,12 +691,15 @@ export function ModelSection({
   issues,
   providers,
   disabled,
+  basic = false,
 }: {
   draft: AgentDraft;
   onChange: Patch;
   issues: Issues;
   providers: Provider.Info[];
   disabled?: boolean;
+  /** Only the provider and model, for a new agent. */
+  basic?: boolean;
 }) {
   const t = useTranslations("Agents");
   const provider = providers.find((item) => item.id === draft.provider);
@@ -756,104 +759,106 @@ export function ModelSection({
           />
         )}
       </SimpleGrid>
-      <Stack gap="sm">
-        <Group justify="space-between">
-          <Box>
-            <Text size="sm" fw={500}>
-              {t("fallbacks")}
+      {!basic && (
+        <Stack gap="sm">
+          <Group justify="space-between">
+            <Box>
+              <Text size="sm" fw={500}>
+                {t("fallbacks")}
+              </Text>
+              <Text size="xs" c="dimmed">
+                {t("fallbacksHint")}
+              </Text>
+            </Box>
+            <Button
+              size="xs"
+              variant="light"
+              onClick={() =>
+                onChange({
+                  fallbacks: [...draft.fallbacks, { provider: draft.provider }],
+                })
+              }
+              disabled={disabled || draft.fallbacks.length >= 3}
+            >
+              {t("addFallback")}
+            </Button>
+          </Group>
+          {draft.fallbacks.length === 0 ? (
+            <Text size="sm" c="dimmed">
+              {t("fallbacksEmpty")}
             </Text>
-            <Text size="xs" c="dimmed">
-              {t("fallbacksHint")}
+          ) : (
+            draft.fallbacks.map((fallback, index) => {
+              const fallbackProvider = providers.find(
+                (item) => item.id === fallback.provider,
+              );
+              const fallbackModels = fallbackProvider
+                ? [
+                    ...new Set([
+                      ...fallbackProvider.models,
+                      ...(fallback.model ? [fallback.model] : []),
+                    ]),
+                  ]
+                : [];
+              return (
+                <Group key={index} align="flex-end" grow>
+                  <Select
+                    label={t("fallbackProvider", { index: index + 1 })}
+                    data={choices(
+                      providers,
+                      fallback.provider ? [fallback.provider] : [],
+                    )}
+                    value={fallback.provider ?? null}
+                    onChange={(value) =>
+                      setFallback(index, {
+                        provider: value ?? undefined,
+                        model: undefined,
+                      })
+                    }
+                    searchable
+                    clearable
+                    error={issueAt(issues, `fallbacks.${index}.provider`)}
+                    disabled={disabled}
+                  />
+                  <Select
+                    label={t("fallbackModel", { index: index + 1 })}
+                    data={fallbackModels}
+                    value={fallback.model ?? null}
+                    onChange={(value) =>
+                      setFallback(index, { model: value ?? undefined })
+                    }
+                    placeholder={fallbackProvider?.models[0] ?? "?"}
+                    searchable
+                    clearable
+                    error={issueAt(issues, `fallbacks.${index}.model`)}
+                    disabled={disabled || !fallbackProvider}
+                  />
+                  <ActionIcon
+                    variant="subtle"
+                    color="red"
+                    aria-label={t("removeFallback", { index: index + 1 })}
+                    onClick={() =>
+                      onChange({
+                        fallbacks: draft.fallbacks.filter(
+                          (_, at) => at !== index,
+                        ),
+                      })
+                    }
+                    disabled={disabled}
+                  >
+                    <IconTrash size={16} />
+                  </ActionIcon>
+                </Group>
+              );
+            })
+          )}
+          {issueAt(issues, "fallbacks") && (
+            <Text size="xs" c="red">
+              {issueAt(issues, "fallbacks")}
             </Text>
-          </Box>
-          <Button
-            size="xs"
-            variant="light"
-            onClick={() =>
-              onChange({
-                fallbacks: [...draft.fallbacks, { provider: draft.provider }],
-              })
-            }
-            disabled={disabled || draft.fallbacks.length >= 3}
-          >
-            {t("addFallback")}
-          </Button>
-        </Group>
-        {draft.fallbacks.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            {t("fallbacksEmpty")}
-          </Text>
-        ) : (
-          draft.fallbacks.map((fallback, index) => {
-            const fallbackProvider = providers.find(
-              (item) => item.id === fallback.provider,
-            );
-            const fallbackModels = fallbackProvider
-              ? [
-                  ...new Set([
-                    ...fallbackProvider.models,
-                    ...(fallback.model ? [fallback.model] : []),
-                  ]),
-                ]
-              : [];
-            return (
-              <Group key={index} align="flex-end" grow>
-                <Select
-                  label={t("fallbackProvider", { index: index + 1 })}
-                  data={choices(
-                    providers,
-                    fallback.provider ? [fallback.provider] : [],
-                  )}
-                  value={fallback.provider ?? null}
-                  onChange={(value) =>
-                    setFallback(index, {
-                      provider: value ?? undefined,
-                      model: undefined,
-                    })
-                  }
-                  searchable
-                  clearable
-                  error={issueAt(issues, `fallbacks.${index}.provider`)}
-                  disabled={disabled}
-                />
-                <Select
-                  label={t("fallbackModel", { index: index + 1 })}
-                  data={fallbackModels}
-                  value={fallback.model ?? null}
-                  onChange={(value) =>
-                    setFallback(index, { model: value ?? undefined })
-                  }
-                  placeholder={fallbackProvider?.models[0] ?? "?"}
-                  searchable
-                  clearable
-                  error={issueAt(issues, `fallbacks.${index}.model`)}
-                  disabled={disabled || !fallbackProvider}
-                />
-                <ActionIcon
-                  variant="subtle"
-                  color="red"
-                  aria-label={t("removeFallback", { index: index + 1 })}
-                  onClick={() =>
-                    onChange({
-                      fallbacks: draft.fallbacks.filter(
-                        (_, at) => at !== index,
-                      ),
-                    })
-                  }
-                  disabled={disabled}
-                >
-                  <IconTrash size={16} />
-                </ActionIcon>
-              </Group>
-            );
-          })
-        )}
-        {issueAt(issues, "fallbacks") && (
-          <Text size="xs" c="red">
-            {issueAt(issues, "fallbacks")}
-          </Text>
-        )}
-      </Stack>
+          )}
+        </Stack>
+      )}
     </FormSection>
   );
 }

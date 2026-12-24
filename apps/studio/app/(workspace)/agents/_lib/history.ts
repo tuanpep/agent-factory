@@ -18,6 +18,8 @@ export const AGENT_EDITOR_TABS = [
   "triggers",
   "memory",
   "effective",
+  "comparison",
+  "runs",
 ] as const;
 export type AgentEditorTab = (typeof AGENT_EDITOR_TABS)[number];
 

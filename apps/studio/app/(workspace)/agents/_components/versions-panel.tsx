@@ -35,7 +35,6 @@ import {
   publishAgent,
   publishInput,
 } from "../_lib/history";
-import { AgentReleasePanel } from "./release-panel";
 
 function DiffValue({ value }: { value: unknown }) {
   const t = useTranslations("Agents.versions.diff");
@@ -535,16 +534,7 @@ export function AgentVersionsPanel({
           )}
         </Stack>
       </FormSection>
-      {rows.length > 0 && (
-        <AgentReleasePanel
-          agentID={agentID}
-          versions={rows}
-          labels={activeLabels}
-          readOnly={readOnly}
-          onMoved={refreshDraft}
-        />
-      )}
-            {exportError && (
+      {exportError && (
         <Alert color="red" title={tManifest("exportFailed")} role="alert">
           <Text size="sm">{exportError}</Text>
         </Alert>

@@ -150,7 +150,9 @@ it("loads the create editor for admins", async () => {
   expect(
     await screen.findByRole("heading", { name: "New agent" }),
   ).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Create agent" }),
+  ).toBeInTheDocument();
   expect(mocks.specs).toHaveBeenCalled();
   expect(mocks.list).not.toHaveBeenCalled();
 });
@@ -158,8 +160,8 @@ it("loads the create editor for admins", async () => {
 it("renders the detail read-only for contributors", async () => {
   renderPage(<AgentEditPage id={AGENT_ID} />, contributor);
 
-  expect(await screen.findByText("Read-only")).toBeInTheDocument();
-  expect(screen.getByRole("textbox", { name: /Name/ })).toBeDisabled();
+  expect((await screen.findAllByText("Read-only"))[0]).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Agent prompt" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   expect(mocks.get).toHaveBeenCalledWith(AGENT_ID);
   expect(mocks.list).toHaveBeenCalled();

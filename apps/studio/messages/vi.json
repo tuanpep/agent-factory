@@ -1903,7 +1903,71 @@
       "restored": "Khôi phục",
       "promote": "Đưa v{version} lên {label}"
     },
-    "viewToolboxVersions": "Xem phiên bản của {name}"
+    "viewToolboxVersions": "Xem phiên bản của {name}",
+    "workbench": {
+      "newStatus": "Tạo trợ lý sẽ lưu và xuất bản phiên bản 1.",
+      "create": "Tạo trợ lý",
+      "saveDraft": "Lưu bản nháp",
+      "publish": "Xuất bản v{version}",
+      "publishLive": "Xuất bản và đưa vào sử dụng",
+      "makeLive": "Đưa v{version} vào sử dụng",
+      "checkRelease": "Kiểm tra bản phát hành",
+      "publishTitle": "Xuất bản v{version}",
+      "noVersions": "Chưa có phiên bản đã xuất bản để so sánh.",
+      "tryIt": "Dùng thử",
+      "whatWillRun": "Cấu hình sẽ chạy",
+      "side": "Bảng bên",
+      "status": {
+        "live": "v{published} đang được dùng",
+        "nothingLive": "Chưa có phiên bản nào được dùng",
+        "waiting": "v{version} đã xuất bản, chưa được dùng",
+        "draftChanges": "bản nháp có thay đổi",
+        "unsaved": "có thay đổi chưa lưu"
+      },
+      "sections": {
+        "instructions": "Chỉ dẫn",
+        "io": "Đầu vào và đầu ra",
+        "setup": "Thiết lập",
+        "cases": "Ca kiểm thử đã lưu",
+        "comparison": "So sánh bản phát hành",
+        "memories": "Ghi nhớ đã lưu",
+        "general": "Chung",
+        "references": "Kiến thức và kỹ năng"
+      },
+      "summary": {
+        "tools": "{count, plural, =0 {không có} other {# nguồn công cụ}}",
+        "added": "{count, plural, =0 {không có} other {đã thêm #}}",
+        "declared": "{count, plural, =0 {không có} other {đã khai báo #}}",
+        "permissions": "{count, plural, =0 {mặc định} other {# thiết lập}}",
+        "on": "bật",
+        "off": "tắt"
+      },
+      "effect": {
+        "publishLive": "Xuất bản sẽ đóng băng bản nháp cùng các thành phần thành phiên bản mới và đưa vào sử dụng. Lượt chạy mới dùng phiên bản này; lượt chạy đã nhận vẫn giữ phiên bản cũ.",
+        "publish": "Xuất bản sẽ đóng băng bản nháp cùng các thành phần thành phiên bản mới. Phiên bản này chưa được dùng cho đến khi bạn đưa vào sử dụng.",
+        "publishGuarded": "Xuất bản sẽ đóng băng bản nháp cùng các thành phần thành phiên bản mới. Production đang được bảo vệ: chỉ chuyển sau khi kiểm tra bản phát hành đạt.",
+        "makeLive": "Lượt chạy mới dùng phiên bản này. Lượt chạy đã nhận và phiên đã ghim giữ phiên bản của mình, và các hạn chế nền tảng được thêm sau đó vẫn áp dụng."
+      }
+    },
+    "runs": {
+      "title": "Lượt chạy gần đây",
+      "description": "Các lượt chạy mới nhất của trợ lý này mà bạn xem được.",
+      "task": "Nhiệm vụ",
+      "status": "Trạng thái",
+      "started": "Bắt đầu",
+      "empty": "Chưa có lượt chạy nào.",
+      "statuses": {
+        "running": "Đang chạy",
+        "completed": "Hoàn thành",
+        "max_steps": "Hết số bước",
+        "looped": "Bị lặp",
+        "blocked": "Bị chặn",
+        "budget_exceeded": "Vượt ngân sách",
+        "aborted": "Đã dừng",
+        "failed": "Thất bại",
+        "interrupted": "Bị gián đoạn"
+      }
+    }
   },
   "Toolboxes": {
     "title": "Bộ công cụ",
