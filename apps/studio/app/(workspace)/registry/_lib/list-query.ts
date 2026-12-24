@@ -11,8 +11,6 @@ export type RegistryListQuery = {
   q: string;
 };
 
-export const EMPTY_REGISTRY_LIST_QUERY: RegistryListQuery = { q: "" };
-
 export const isRegistryKind = (value: string): value is Registry.Kind =>
   (KINDS as readonly string[]).includes(value);
 

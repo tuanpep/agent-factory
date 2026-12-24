@@ -622,24 +622,6 @@ export function headersFromRows(
   return { headers: Object.fromEntries(entries) };
 }
 
-export function headerEnvReferences(headers: Record<string, string>): string[] {
-  const names = new Set<string>();
-  for (const value of Object.values(headers)) {
-    for (const match of value.matchAll(new RegExp(Registry.ENV_REFERENCE))) {
-      if (match[1]) names.add(match[1]);
-    }
-  }
-  return [...names];
-}
-
-export function disallowedEnvReferences(
-  headers: Record<string, string>,
-  allowEnv: readonly string[],
-): string[] {
-  const allowed = new Set(allowEnv);
-  return headerEnvReferences(headers).filter((name) => !allowed.has(name));
-}
-
 function mcpSourceInput(source: McpSourceDraft, index: number, local: Issues) {
   const headers = headersFromRows(source.headers);
   if ("error" in headers) {

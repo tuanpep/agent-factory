@@ -403,11 +403,9 @@
       "email": "Email",
       "name": "Name",
       "role": "Role",
-      "password": "Password",
       "disabled": "Disabled",
       "region": "Region"
     },
-    "passwordHint": "At least 12 characters.",
     "roles": {
       "admin": "Admin",
       "contributor": "Contributor"
@@ -419,7 +417,6 @@
     "table": {
       "label": "Users",
       "name": "Name",
-      "email": "Email",
       "role": "Role",
       "status": "Status",
       "actions": "Actions"
@@ -429,33 +426,18 @@
       "editUser": "Edit {name}",
       "resetPassword": "Reset password",
       "resetPasswordFor": "Reset password for {name}",
-      "saveUser": "Save {name}",
-      "cancelEdit": "Cancel editing {name}",
       "copyResetLink": "Copy reset link"
     },
     "edit": {
-      "name": "Name for {name}",
-      "role": "Role for {name}",
-      "disabled": "Disabled for {name}",
       "disableHint": "Disabling signs the user out everywhere and revokes active sessions.",
       "failed": "Could not update user",
       "regionHint": "Lowercase letters, digits and -. Agent routing rules read it; the user cannot change it."
     },
-    "reset": {
-      "title": "Reset password for {name}",
-      "message": "Set a new password for {name}. Their active sessions will be signed out.",
-      "confirm": "Reset password",
-      "failed": "Could not reset password"
-    },
     "notices": {
-      "created": "Created user {name}.",
-      "updated": "Updated user {name}.",
-      "passwordReset": "Reset password for {name}.",
       "resetLink": "Reset link for {name}. Share it; it expires in 48 hours."
     },
     "empty": {
-      "title": "No users",
-      "description": "No user accounts to show."
+      "title": "No users"
     }
   },
   "Secrets": {
@@ -473,8 +455,6 @@
     "namePlaceholder": "ORDERS_TOKEN",
     "valueHint": "Stored encrypted and never shown again.",
     "list": {
-      "title": "Stored secrets",
-      "description": "Toolbox credentials reference these names.",
       "label": "Secrets",
       "name": "Name",
       "updated": "Updated",
@@ -491,7 +471,6 @@
       "failed": "Could not delete secret"
     },
     "notices": {
-      "saved": "Saved secret {name}.",
       "deleted": "Deleted secret {name}."
     }
   },
@@ -2761,16 +2740,13 @@
   "Catalog": {
     "title": "Catalog",
     "intro": "Browse toolbox operations available to agents.",
-    "addMcp": "Add MCP server",
     "filters": {
       "searchLabel": "Search tools",
       "searchPlaceholder": "Search by name, description or source",
       "category": "Category",
       "allCategories": "All categories",
       "allCategoriesCount": "All categories ({count})",
-      "categoryOption": "{name} ({count})",
-      "source": "Source",
-      "allSources": "All sources"
+      "categoryOption": "{name} ({count})"
     },
     "table": {
       "caption": "Compiled tools",
@@ -2780,7 +2756,6 @@
         "source": "Source",
         "risk": "Risk",
         "category": "Category",
-        "review": "Review",
         "permission": "Permission"
       },
       "openTool": "View details for {name}",
@@ -2798,7 +2773,6 @@
         "overview": "Overview",
         "source": "Source provenance",
         "pin": "Pin & definition",
-        "review": "Review state",
         "permissions": "Permission patterns"
       },
       "description": "Description",
@@ -2810,26 +2784,17 @@
       "no": "No",
       "sourceType": "Source type",
       "sourceTypes": {
-        "toolbox": "Toolbox",
-        "mcp": "MCP server"
+        "toolbox": "Toolbox"
       },
       "toolboxName": "Toolbox",
-      "mcpServer": "MCP server",
       "version": "Version",
       "sourceID": "Source ID",
       "toolboxID": "Toolbox ID",
-      "prefix": "Prefix",
-      "remoteName": "Remote name",
-      "mcpID": "MCP item ID",
       "pinSourceID": "Pin source ID",
       "pinToolName": "Pinned tool name",
       "pinToolboxID": "Pinned toolbox ID",
       "pinToolboxVersion": "Pinned toolbox version",
       "definitionHash": "Definition hash",
-      "reviewState": "State",
-      "reviewedAt": "Reviewed at",
-      "baselineHash": "Baseline hash",
-      "currentHash": "Current hash",
       "permissionDefault": "Default action",
       "patterns": {
         "caption": "Matching permission patterns",
@@ -3600,8 +3565,7 @@
       "removeLabel": "Remove {name}",
       "created": "Added {date}",
       "lastUsed": "Last used {date}",
-      "added": "Passkey added.",
-      "failed": "Couldn’t update passkeys."
+      "added": "Passkey added."
     }
   },
   "Connections": {
