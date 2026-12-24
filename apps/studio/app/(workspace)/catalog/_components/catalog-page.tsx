@@ -1,6 +1,6 @@
 "use client";
 
-import { Anchor, Group, Select, Stack, Text } from "@mantine/core";
+import { Anchor, Box, Group, Select, Stack, Text } from "@mantine/core";
 import type { Catalog } from "@xone/contracts/catalog";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useTranslations } from "next-intl";
@@ -151,8 +151,12 @@ export function CatalogPage() {
     },
     {
       key: "risk",
-      header: t("table.columns.risk"),
-      render: (tool) => <StatusBadge kind="risk" value={tool.risk} />,
+      header: <Box w="max-content">{t("table.columns.risk")}</Box>,
+      render: (tool) => (
+        <Box w="max-content">
+          <StatusBadge kind="risk" value={tool.risk} />
+        </Box>
+      ),
     },
     {
       key: "category",
@@ -161,9 +165,9 @@ export function CatalogPage() {
     },
     {
       key: "permission",
-      header: t("table.columns.permission"),
+      header: <Box w="max-content">{t("table.columns.permission")}</Box>,
       render: (tool) => (
-        <Stack gap={4} align="flex-start">
+        <Stack gap={4} align="flex-start" w="max-content">
           <StatusBadge kind="permission" value={tool.permission.default} />
           <Text size="xs" c="dimmed">
             {tool.permission.patterns.length === 0
@@ -227,7 +231,7 @@ export function CatalogPage() {
           error={error}
           onRetry={tools.reload}
           empty={empty}
-          minWidth={1040}
+          minWidth={760}
         />
       </Stack>
     </PageContainer>

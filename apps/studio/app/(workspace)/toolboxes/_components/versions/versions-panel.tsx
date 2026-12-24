@@ -4,6 +4,7 @@ import {
   Alert,
   Anchor,
   Badge,
+  Box,
   Button,
   Card,
   Group,
@@ -967,7 +968,7 @@ function SavedVersionsPanel(
       key: "status",
       header: t("history.columns.status"),
       render: (row) => (
-        <Group gap={4} wrap="wrap">
+        <Group gap={4} wrap="wrap" miw="max-content">
           <Badge
             variant="light"
             color={lifecycleColor(row.status, row.deprecatedAt, row.yankedAt)}
@@ -1156,7 +1157,9 @@ function SavedVersionsPanel(
                 <StatusBadge kind="projection" value="unpublished" />
               ) : (
                 <>
-                  <StatusBadge kind="projection" value="published" />
+                  <Box w="max-content">
+                    <StatusBadge kind="projection" value="published" />
+                  </Box>
                   <Text size="sm" fw={500}>
                     {t("status.version", { version: detail.publishedVersion })}
                   </Text>
