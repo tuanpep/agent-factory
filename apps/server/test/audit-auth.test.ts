@@ -19,6 +19,7 @@ import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
+import { Audit } from "@xone/contracts/audit"
 import { Client } from "@xone/contracts/client"
 
 import { tmpDatabase, url } from "../../../packages/agent/test/lib/postgres"
@@ -275,6 +276,41 @@ async function verifyAuditStore(store: AuditStore.Store) {
     ).items,
   ).toEqual([second])
 }
+
+/** Written by the release after this one, so a rollback to this one can still read and export the log. */
+async function verifyIdentityTypes(store: AuditStore.Store) {
+  const user = "usr_00000000-0000-7000-8000-000000000001"
+  for (const type of ["auth.identity_linked", "auth.identity_unlinked"] as const)
+    await store.append({
+      type,
+      actor: user,
+      subject: user,
+      ip: null,
+      userAgent: null,
+      outcome: "ok",
+      reason: "sso:acme",
+    })
+  const exported = Audit.AuthExport.parse(await AuditReport.auth(store, {}))
+  expect(exported.items.map((item) => item.type).toSorted()).toEqual([
+    "auth.identity_linked",
+    "auth.identity_unlinked",
+  ])
+}
+
+test("auth audit reads connected and disconnected sign-in method records", async () => {
+  await verifyIdentityTypes(AuditStore.memory())
+})
+
+test.skipIf(!url)("PostgreSQL: auth audit reads connected and disconnected sign-in method records", async () => {
+  await using database = await tmpDatabase()
+  const sql = Database.open(database.url)
+  try {
+    await Migrations.applyAll(sql, [PostgresAuditStore.migration])
+    await verifyIdentityTypes(PostgresAuditStore.connect(sql))
+  } finally {
+    await sql.close()
+  }
+})
 
 test("auth audit store is append-only with monotonic sequences and report filters", async () => {
   await verifyAuditStore(AuditStore.memory())

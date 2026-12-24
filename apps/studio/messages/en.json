@@ -947,7 +947,9 @@
           "password_reset_requested": "Password reset requested",
           "invite_created": "Invite created",
           "invite_accepted": "Invite accepted",
-          "rate_limited": "Rate limited"
+          "rate_limited": "Rate limited",
+          "identity_linked": "Sign-in method connected",
+          "identity_unlinked": "Sign-in method disconnected"
         },
         "user": {
           "role_changed": "Role changed",
