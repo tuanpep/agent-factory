@@ -14,6 +14,7 @@ vi.setConfig({ testTimeout: 20000 });
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   specs: vi.fn(),
+  list: vi.fn(),
   get: vi.fn(),
   registry: vi.fn(),
   toolboxes: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock("@/app/_lib/client", () => ({
   client: {
     agent: {
       specs: (...args: unknown[]) => mocks.specs(...args),
+      list: () => mocks.list(),
       get: (...args: unknown[]) => mocks.get(...args),
       create: vi.fn(),
       update: vi.fn(),
@@ -100,6 +102,7 @@ beforeEach(() => {
   clearClientCache();
   mocks.push.mockReset();
   mocks.specs.mockReset().mockResolvedValue([]);
+  mocks.list.mockReset().mockResolvedValue([]);
   mocks.get.mockReset().mockResolvedValue(detail);
   mocks.registry.mockReset().mockResolvedValue([]);
   mocks.toolboxes.mockReset().mockResolvedValue([]);
@@ -148,6 +151,8 @@ it("loads the create editor for admins", async () => {
     await screen.findByRole("heading", { name: "New agent" }),
   ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+  expect(mocks.specs).toHaveBeenCalled();
+  expect(mocks.list).not.toHaveBeenCalled();
 });
 
 it("renders the detail read-only for contributors", async () => {
@@ -157,6 +162,8 @@ it("renders the detail read-only for contributors", async () => {
   expect(screen.getByRole("textbox", { name: /Name/ })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   expect(mocks.get).toHaveBeenCalledWith(AGENT_ID);
+  expect(mocks.list).toHaveBeenCalled();
+  expect(mocks.specs).not.toHaveBeenCalled();
 });
 
 it("shows a not-found state with a back link for a missing agent", async () => {
@@ -169,4 +176,18 @@ it("shows a not-found state with a back link for a missing agent", async () => {
   const back = screen.getByRole("link", { name: "Back to agents" });
   expect(back).toHaveAttribute("href", "/agents");
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+});
+
+it("explains to a contributor that only maintainers can open an agent", async () => {
+  mocks.get.mockRejectedValue(new Client.Error(403, "Not a maintainer"));
+  renderPage(<AgentEditPage id={AGENT_ID} />, contributor);
+
+  expect(
+    await screen.findByText("Only maintainers can open this agent"),
+  ).toBeInTheDocument();
+  expect(screen.queryByText("Not a maintainer")).toBeNull();
+  expect(screen.getByRole("link", { name: "Back to agents" })).toHaveAttribute(
+    "href",
+    "/agents",
+  );
 });

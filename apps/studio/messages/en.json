@@ -172,7 +172,7 @@
     "cards": {
       "agents": "Agents",
       "toolboxes": "Toolboxes",
-      "registry": "Registry",
+      "registry": "Library",
       "catalog": "Catalog",
       "open": "Open {name}"
     },
@@ -1165,6 +1165,8 @@
     },
     "new": "New agent",
     "editTitle": "Edit agent",
+    "notMaintainerTitle": "Only maintainers can open this agent",
+    "notMaintainerDescription": "You can still run it. An administrator can add you as a maintainer.",
     "backToList": "Back to agents",
     "notFoundTitle": "Agent not found",
     "notFoundDescription": "This agent may have been deleted.",

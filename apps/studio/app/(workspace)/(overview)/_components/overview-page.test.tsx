@@ -343,6 +343,27 @@ it.each([
   ).toBeInTheDocument();
 });
 
+it.each([
+  ["contributor", contributor],
+  ["admin", admin],
+])("links recent runs and the run list for the %s", async (_role, user) => {
+  mocks.runs.mockResolvedValue([failedRun("run_1")]);
+  renderOverview(user);
+
+  expect(await screen.findByRole("link", { name: "All runs" })).toHaveAttribute(
+    "href",
+    "/audit/runs",
+  );
+  expect(await screen.findByRole("link", { name: "ok-agent" })).toHaveAttribute(
+    "href",
+    "/audit/runs?run=run_1",
+  );
+  expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute(
+    "href",
+    "/registry",
+  );
+});
+
 it("shows five failed runs until the failed filter is chosen", async () => {
   mocks.runs.mockResolvedValue(
     [1, 2, 3, 4, 5, 6, 7].map((n) => failedRun(`run_${n}`)),
