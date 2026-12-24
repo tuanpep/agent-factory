@@ -33,10 +33,11 @@ import {
 } from "react";
 
 import { useOptionalAuth } from "@/app/_components/auth/auth-context";
+import { ChangeRequests } from "@/app/_components/release/changes";
 import {
-  ChangeRequestsPanel,
-  type ChangeRequestsApi,
-} from "@/app/_components/change-requests-panel";
+  maintainedChanges,
+  type MaintainedChangesApi,
+} from "@/app/_components/release/maintained-changes";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { MaintainersPanel } from "@/app/_components/maintainers-panel";
 import {
@@ -117,7 +118,7 @@ import { RoutingSection } from "./routing-section";
 import { TriggersPanel } from "./triggers-panel";
 import { AgentMemoryPanel } from "./agent-memory-panel";
 import { MemorySettingsSection } from "./memory-section";
-import { AgentVersionsPanel } from "./versions-panel";
+import { AgentRelease } from "./agent-release";
 import classes from "./agent-editor.module.css";
 
 export type AgentDetail = AgentSpec.Detail & {
@@ -155,7 +156,7 @@ export function AgentEditor({
   const searchParams = useSearchParams();
   const searchString = searchParams.toString();
   const id = detail?.spec.id ?? draftRecord?.agentID;
-  const changeApi = useMemo<ChangeRequestsApi>(
+  const changeApi = useMemo<MaintainedChangesApi>(
     () => ({
       list: () => client.agent.changes(id ?? ""),
       open: (input) => client.agent.openChange(id ?? "", input),
@@ -972,30 +973,32 @@ export function AgentEditor({
           section(
             "versions",
             t("tabs.versions"),
-            <AgentVersionsPanel
+            <AgentRelease
               agentID={id}
-              labels={release.labels}
-              revision={release.revision}
+              name={detail.spec.name}
+              labels={release.labels ?? {}}
+              draftAhead={state.draftAhead}
               dirty={guard.dirty}
               readOnly={readOnly}
-              onDraftChange={(record) => {
-                applyRelease(record);
-                versions.reload();
+              onMoved={refreshRelease}
+              onPublishAgain={() => {
+                setReleaseError(undefined);
+                setPublishOpen(true);
               }}
-              name={detail.spec.name}
             />,
           ),
           section(
             "changes",
             t("tabs.changes"),
-            <ChangeRequestsPanel
-              cacheKey={`agent:${id}:changes`}
-              api={changeApi}
-              user={user}
-              maintainers={detail.maintainers ?? []}
-              defaultBaseVersion={
-                release.labels?.latest ?? release.labels?.production ?? 1
-              }
+            <ChangeRequests
+              adapter={maintainedChanges({
+                cacheKey: `agent:${id}:changes`,
+                api: changeApi,
+                user,
+                maintainers: detail.maintainers ?? [],
+                baseVersion:
+                  release.labels?.latest ?? release.labels?.production ?? 1,
+              })}
             />,
           ),
         ],

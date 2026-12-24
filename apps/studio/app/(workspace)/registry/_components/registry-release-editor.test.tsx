@@ -54,6 +54,13 @@ function skill(): Registry.Item {
 
 const unused = { agents: [], ceiling: false };
 
+async function choose(version: string, action: string) {
+  fireEvent.click(
+    screen.getByRole("button", { name: `Actions for ${version}` }),
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+}
+
 beforeEach(() => {
   clearClientCache();
   nav.search = "tab=versions";
@@ -119,15 +126,15 @@ it("shows history with changelog and author and diffs any two versions side by s
 
   render(<RegistryEditor detail={policy()} usage={unused} />);
 
-  const history = await screen.findByRole("table", {
-    name: "Registry item versions",
-  });
+  const history = await screen.findByRole("list", { name: "Versions" });
+  await within(history).findByText("v2");
   expect(within(history).getByText("v1")).toBeInTheDocument();
   expect(within(history).getByText("v2")).toBeInTheDocument();
   expect(within(history).getByText("Initial release")).toBeInTheDocument();
-  expect(within(history).getByText("No changelog")).toBeInTheDocument();
-  expect(within(history).getByText("alice")).toBeInTheDocument();
-  expect(within(history).getByText("system")).toBeInTheDocument();
+  expect(within(history).getByText(/alice/)).toBeInTheDocument();
+  expect(within(history).getByText(/system/)).toBeInTheDocument();
+  // Hashes wait behind the version's details.
+  expect(screen.queryByText(/a{64}/)).toBeNull();
 
   const diffTable = await screen.findByRole("table", {
     name: "Version diff",
@@ -210,9 +217,9 @@ it("shows skill file changes between versions", async () => {
 
   render(<RegistryEditor detail={skill()} usage={unused} />);
 
-  expect(await screen.findByText("Skill file changes")).toBeInTheDocument();
+  expect(await screen.findByText("File changes")).toBeInTheDocument();
   const files = await screen.findByRole("table", {
-    name: "Skill file changes between versions",
+    name: "File changes between versions",
   });
   expect(within(files).getByText("policy.pdf")).toBeInTheDocument();
   expect(within(files).getByText(fileHash)).toBeInTheDocument();
@@ -400,9 +407,8 @@ it("deprecates a version with an optional reason", async () => {
 
   render(<RegistryEditor detail={policy()} usage={unused} />);
 
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Deprecate version 2" }),
-  );
+  await screen.findByRole("button", { name: "Details of v2" });
+  await choose("v2", "Deprecate version 2");
   const dialog = await screen.findByRole("dialog");
   fireEvent.change(within(dialog).getByLabelText("Reason (optional)"), {
     target: { value: "Replaced" },
@@ -483,7 +489,11 @@ it("says what is not live, publishes the saved item and makes the latest version
   expect(
     await screen.findByText("v1 is live · v2 is not live yet"),
   ).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Publish saved item" }));
+  // Publishing again is the draft's own action; the Release tab has no button for it.
+  expect(
+    screen.queryByRole("button", { name: "Publish saved item" }),
+  ).toBeNull();
+  await choose("Draft", "Publish saved item");
   await waitFor(() =>
     expect(writes).toEqual([
       {
@@ -548,7 +558,7 @@ function stubDownload() {
   };
 }
 
-it("exports a published version from the version table and downloads the attachment", async () => {
+it("exports a published version from its row menu and downloads the attachment", async () => {
   const versions = [
     Registry.VersionSummary.parse({
       itemID: POLICY_ID,
@@ -599,8 +609,8 @@ it("exports a published version from the version table and downloads the attachm
   const download = stubDownload();
 
   render(<RegistryEditor detail={policy()} usage={unused} />);
-  await screen.findByRole("table", { name: "Registry item versions" });
-  fireEvent.click(screen.getByRole("button", { name: "Export version 2" }));
+  await screen.findByRole("button", { name: "Details of v2" });
+  await choose("v2", "Export version 2");
 
   await waitFor(() =>
     expect(fetchMock).toHaveBeenCalledWith(
@@ -617,7 +627,7 @@ it("exports a published version from the version table and downloads the attachm
   download.restore();
 });
 
-it("shows an export failure in the versions panel", async () => {
+it("shows an export failure above the versions", async () => {
   const versions = [
     Registry.VersionSummary.parse({
       itemID: POLICY_ID,
@@ -658,8 +668,8 @@ it("shows an export failure in the versions panel", async () => {
   vi.stubGlobal("fetch", fetchMock);
 
   render(<RegistryEditor detail={policy()} usage={unused} />);
-  await screen.findByRole("table", { name: "Registry item versions" });
-  fireEvent.click(screen.getByRole("button", { name: "Export version 1" }));
+  await screen.findByRole("button", { name: "Details of v1" });
+  await choose("v1", "Export version 1");
   expect(
     await screen.findByText("No exported version with that number"),
   ).toBeInTheDocument();

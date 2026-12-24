@@ -1,0 +1,10 @@
+/* Five tabs do not fit a phone in every language: they scroll sideways instead of wrapping. */
+.list {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.list > * {
+  flex-shrink: 0;
+}

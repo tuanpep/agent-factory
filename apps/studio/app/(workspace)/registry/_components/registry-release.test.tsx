@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { clearClientCache } from "@/app/_lib/use-request";
 import { render } from "@/test/render";
-import { RegistryLabelsPanel } from "./labels-panel";
+import { RegistryRelease } from "./registry-release";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -98,6 +98,9 @@ function stubFetch(
         const response = onWrite(url, init);
         if (response) return response;
       }
+      if (url.endsWith(`/api/registry/${ITEM_ID}/releases`)) return json([]);
+      if (url.endsWith(`/api/registry/${ITEM_ID}/checks`)) return json([]);
+      if (url.endsWith("/gate")) return json({ requireTests: false });
       if (url.endsWith(`/api/registry/${ITEM_ID}/versions`)) {
         return json(versions);
       }
@@ -129,25 +132,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("shows each label and its version and keeps latest read-only", async () => {
-  stubFetch();
-  render(<RegistryLabelsPanel item={prompt()} usage={usage} />);
+async function choose(version: string, action: string) {
+  await screen.findByRole("button", { name: `Details of ${version}` });
+  fireEvent.click(
+    screen.getByRole("button", { name: `Actions for ${version}` }),
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+}
 
-  const table = await screen.findByRole("table", {
-    name: "Registry item labels",
-  });
-  expect(within(table).getByText("production")).toBeInTheDocument();
-  expect(within(table).getByText("staging")).toBeInTheDocument();
-  expect(within(table).getByText("latest")).toBeInTheDocument();
-  expect(within(table).getByText("Protected")).toBeInTheDocument();
-  expect(within(table).getByText("Moved by the server")).toBeInTheDocument();
-  expect(
-    within(table).getByRole("button", { name: "Promote staging" }),
-  ).toBeInTheDocument();
-  expect(
-    within(table).getByRole("button", { name: "Roll back production" }),
-  ).toBeInTheDocument();
-  expect(within(table).queryByRole("button", { name: /latest/ })).toBeNull();
+it("shows each label on its version, marks what is live and never moves latest", async () => {
+  stubFetch();
+  render(<RegistryRelease summary="Saved" item={prompt()} usage={usage} />);
+
+  const list = await screen.findByRole("list", { name: "Versions" });
+  await within(list).findByText("v2");
+  const [, newest, oldest] = within(list).getAllByRole("listitem");
+  expect(within(newest!).getByText("production")).toBeInTheDocument();
+  expect(within(newest!).getByText("latest")).toBeInTheDocument();
+  expect(within(newest!).getByText("Live")).toBeInTheDocument();
+  expect(within(oldest!).getByText("staging")).toBeInTheDocument();
+
+  await choose("v1", "Roll back production to v1");
+  await screen.findByRole("dialog");
+  expect(screen.queryByRole("menuitem", { name: /latest/ })).toBeNull();
 });
 
 it("promotes a label with diff, impact list and reason", async () => {
@@ -163,12 +170,15 @@ it("promotes a label with diff, impact list and reason", async () => {
     return undefined;
   });
   render(
-    <RegistryLabelsPanel item={prompt()} usage={usage} onChanged={onChanged} />,
+    <RegistryRelease
+      summary="Saved"
+      item={prompt()}
+      usage={usage}
+      onChanged={onChanged}
+    />,
   );
 
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Promote staging" }),
-  );
+  await choose("v2", "Promote staging to v2");
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText("Current version: v1")).toBeInTheDocument();
   expect(
@@ -219,11 +229,9 @@ it("rolls production back to an earlier version with reason and impact", async (
     }
     return undefined;
   });
-  render(<RegistryLabelsPanel item={prompt()} usage={usage} />);
+  render(<RegistryRelease summary="Saved" item={prompt()} usage={usage} />);
 
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Roll back production" }),
-  );
+  await choose("v1", "Roll back production to v1");
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText("Current version: v2")).toBeInTheDocument();
   expect(
@@ -269,9 +277,9 @@ it("adds a new label after validating its name", async () => {
     }
     return undefined;
   });
-  render(<RegistryLabelsPanel item={prompt()} usage={usage} />);
+  render(<RegistryRelease summary="Saved" item={prompt()} usage={usage} />);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Add label" }));
+  await choose("v2", "Add a label at v2");
   const dialog = await screen.findByRole("dialog");
   fireEvent.change(within(dialog).getByLabelText(/^Label name/), {
     target: { value: "latest" },
@@ -301,14 +309,18 @@ it("adds a new label after validating its name", async () => {
   );
 });
 
-it("hides promote, rollback and add controls for read-only viewers", async () => {
+it("leaves only export to read-only viewers", async () => {
   stubFetch();
-  render(<RegistryLabelsPanel item={prompt()} usage={usage} readOnly />);
+  render(
+    <RegistryRelease summary="Saved" item={prompt()} usage={usage} readOnly />,
+  );
 
-  await screen.findByRole("table", { name: "Registry item labels" });
-  expect(screen.queryByRole("button", { name: "Promote staging" })).toBeNull();
+  await screen.findByRole("button", { name: "Details of v1" });
+  fireEvent.click(screen.getByRole("button", { name: "Actions for v1" }));
+  const menu = await screen.findByRole("menu");
   expect(
-    screen.queryByRole("button", { name: "Roll back production" }),
-  ).toBeNull();
-  expect(screen.queryByRole("button", { name: "Add label" })).toBeNull();
+    within(menu)
+      .getAllByRole("menuitem", { hidden: true })
+      .map((entry) => entry.textContent),
+  ).toEqual(["Export version 1"]);
 });

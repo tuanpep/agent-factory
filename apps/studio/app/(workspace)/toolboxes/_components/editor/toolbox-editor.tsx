@@ -39,6 +39,7 @@ import {
 } from "@/app/_components/workbench-frame";
 import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
+import { canDirectPublish, canSubmit, isAdmin } from "@/app/_lib/roles";
 import {
   issueRows,
   toIssues,
@@ -49,7 +50,7 @@ import { withQuery, writeParam } from "@/app/_lib/list-search";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import { ToolboxAgentsPanel } from "../agents/agents-panel";
 import { AuthSchemesPanel } from "./auth-schemes-panel";
-import { ChangesPanel } from "../changes/changes-panel";
+import { ToolboxChanges } from "../changes/toolbox-changes";
 import { ForkModal } from "../fork-modal";
 import { SettingsPanel } from "../settings/settings-panel";
 import { GeneralPanel } from "./general-panel";
@@ -73,8 +74,10 @@ import {
   type ToolboxDraft,
 } from "../../_lib/toolbox-form";
 import { manifestApi } from "../../_lib/manifest-api";
+import { hashMatchState } from "../../_lib/toolbox-diff";
 import { primaryAction, statusParts } from "../../_lib/workbench";
-import { VersionsPanel } from "../versions/versions-panel";
+import { PublishDialog } from "../versions/publish-dialog";
+import { ToolboxRelease } from "../versions/toolbox-release";
 
 const ISSUE_SUMMARY_ID = "field-issues";
 
@@ -134,6 +137,7 @@ function ValidationAlert({
 
 export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
   const t = useTranslations("Toolboxes");
+  const tReview = useTranslations("Toolboxes.versions.review");
   const tEditor = useTranslations("Toolboxes.editor");
   const tTabs = useTranslations("Toolboxes.tabs");
   const tActions = useTranslations("Toolboxes.actions");
@@ -158,6 +162,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     publishedVersion: detail?.publishedVersion ?? null,
   }));
   const [issues, setIssues] = useState<Issues>({});
+  const [releasing, setReleasing] = useState<"publish" | "submit">();
   const [conflict, setConflict] = useState<Toolbox.Conflict>();
   const [validation, setValidation] = useState<Toolbox.Validation>();
   const [saved, setSaved] = useState(false);
@@ -513,7 +518,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
     dirty: guard.dirty,
     canManage,
   });
-  // Publishing, submitting and deciding happen in the Release panel, which has its own buttons.
+  // Publishing and submitting start here; deciding a review happens beside the draft in the Release tab.
   const primary =
     next === "save"
       ? {
@@ -522,13 +527,47 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
           loading: pending && busyKind === "save",
           disabled: busy,
         }
-      : next && tab !== "versions"
+      : next === "publish" || next === "submit"
         ? {
             label: tActions(next),
-            onClick: () => changeTab("versions"),
+            onClick: () => setReleasing(next),
             disabled: busy,
           }
-        : undefined;
+        : next && tab !== "versions"
+          ? {
+              label: tActions(next),
+              onClick: () => changeTab("versions"),
+              disabled: busy,
+            }
+          : undefined;
+  // What the header is not offering is still on the draft: publishing it again, or past a waiting review.
+  const draftActions =
+    !loaded || guard.dirty || busy
+      ? []
+      : [
+          ...(next !== "publish" && canDirectPublish(user, loaded)
+            ? [
+                {
+                  key: "publish",
+                  label: tReview(
+                    hashMatchState(loaded) === "matches"
+                      ? "publishAgain"
+                      : "publishNow",
+                  ),
+                  onClick: () => setReleasing("publish"),
+                },
+              ]
+            : []),
+          ...(next !== "submit" && !isAdmin(user) && canSubmit(user, loaded)
+            ? [
+                {
+                  key: "submit",
+                  label: tReview("submit"),
+                  onClick: () => setReleasing("submit"),
+                },
+              ]
+            : []),
+        ];
 
   const menu = loaded
     ? {
@@ -641,7 +680,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       />
     ),
     versions: (
-      <VersionsPanel
+      <ToolboxRelease
         detail={loaded}
         user={user}
         expected={expected}
@@ -651,10 +690,11 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
         onReviewChange={applyReviewRecord}
         onConflict={showConflict}
         onNavigate={guard.onNavigate}
+        draftActions={draftActions}
       />
     ),
     changes: loaded && (
-      <ChangesPanel
+      <ToolboxChanges
         detail={loaded}
         user={user}
         onDetailChange={applyReviewDetail}
@@ -823,6 +863,17 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       >
         <Text size="sm">{tEditor("conflict.reloadBody")}</Text>
       </ConfirmModal>
+      {loaded && releasing && (
+        <PublishDialog
+          mode={releasing}
+          detail={loaded}
+          expected={expected}
+          onClose={() => setReleasing(undefined)}
+          onDetailChange={applyReviewDetail}
+          onReviewChange={applyReviewRecord}
+          onConflict={showConflict}
+        />
+      )}
       {loaded && (
         <ForkModal
           opened={forkOpen}

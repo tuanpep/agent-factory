@@ -23,14 +23,14 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
-  type ReactNode,
 } from "react";
 
 import { useOptionalAuth } from "@/app/_components/auth/auth-context";
+import { ChangeRequests } from "@/app/_components/release/changes";
 import {
-  ChangeRequestsPanel,
-  type ChangeRequestsApi,
-} from "@/app/_components/change-requests-panel";
+  maintainedChanges,
+  type MaintainedChangesApi,
+} from "@/app/_components/release/maintained-changes";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { MaintainersPanel } from "@/app/_components/maintainers-panel";
 import { useDirtyGuard } from "@/app/_components/dirty-guard";
@@ -69,7 +69,6 @@ import {
 import { manifestApi } from "../_lib/manifest-api";
 import { downloadManifest, manifestFileName } from "../_lib/manifest";
 import { GuardrailTestBench } from "./guardrail-test-bench";
-import { RegistryLabelsPanel } from "./labels-panel";
 import {
   BasicsSection,
   GuardrailSection,
@@ -79,7 +78,7 @@ import {
   UsageSection,
 } from "./registry-sections";
 import { SkillFilesSection } from "./skill-files-section";
-import { RegistryVersionsPanel } from "./versions-panel";
+import { RegistryRelease } from "./registry-release";
 import { PromoteDialog, type PromoteDialogProps } from "./promote-dialog";
 
 export type RegistryEditorProps = {
@@ -95,7 +94,7 @@ export type RegistryEditorProps = {
 function MakeLiveDialog({
   itemID,
   ...props
-}: Omit<PromoteDialogProps, "opened" | "label" | "versions">) {
+}: Omit<PromoteDialogProps, "opened" | "label" | "versions" | "target">) {
   const load = useCallback(() => fetchRegistryVersions(itemID), [itemID]);
   const versions = useResource(`registry:${itemID}:versions`, load);
   return (
@@ -134,7 +133,7 @@ export function RegistryEditor({
   const searchParams = useSearchParams();
   const searchString = searchParams.toString();
   const id = detail?.id;
-  const changeApi = useMemo<ChangeRequestsApi>(
+  const changeApi = useMemo<MaintainedChangesApi>(
     () => ({
       list: () => client.registry.changes(id ?? ""),
       open: (input) => client.registry.openChange(id ?? "", input),
@@ -571,28 +570,6 @@ export function RegistryEditor({
   const effect = t(
     `workbench.effect.${releaseEffect(draft.kind, usage?.ceiling)}`,
   );
-  /** Every Release panel says what publishing changes, and offers to publish the saved item. */
-  const released = (content: ReactNode) => (
-    <Stack gap="lg">
-      <Stack gap="xs" align="flex-start">
-        <Text size="sm">{effect}</Text>
-        {!locked && state.status !== "unpublished" && (
-          <Button
-            type="button"
-            variant="default"
-            size="xs"
-            loading={releaseAction.pending}
-            disabled={releaseBlocked}
-            title={guard.dirty ? t("release.saveFirst") : undefined}
-            onClick={() => void release()}
-          >
-            {t("workbench.publishSaved")}
-          </Button>
-        )}
-      </Stack>
-      {content}
-    </Stack>
-  );
   const groups: WorkbenchTabs["groups"] | undefined =
     id && detail
       ? {
@@ -616,44 +593,46 @@ export function RegistryEditor({
             {
               value: "versions",
               label: t("tabs.versions"),
-              content: released(
-                <RegistryVersionsPanel
-                  itemID={id}
-                  usageAgents={usage?.agents ?? []}
-                  name={detail.name}
-                  kind={detail.kind}
-                  readOnly={readOnly}
-                  onChanged={onReload}
-                  effect={effect}
-                />,
-              ),
-            },
-            {
-              value: "labels",
-              label: t("tabs.labels"),
-              content: released(
-                <RegistryLabelsPanel
+              content: (
+                <RegistryRelease
                   item={detail}
                   usage={usage}
                   readOnly={readOnly}
+                  summary={status}
+                  // The header publishes what has never been published; after that it is the draft's own action.
+                  draftActions={
+                    locked || state.status === "unpublished" || releaseBlocked
+                      ? []
+                      : [
+                          {
+                            key: "publish",
+                            label: t("workbench.publishSaved"),
+                            onClick: () => void release(),
+                          },
+                        ]
+                  }
                   onChanged={onReload}
                   effect={effect}
-                />,
+                />
               ),
             },
             {
               value: "changes",
               label: t("tabs.changes"),
-              content: released(
-                <ChangeRequestsPanel
-                  cacheKey={`registry:${id}:changes`}
-                  api={changeApi}
-                  user={user}
-                  maintainers={detail.maintainers ?? []}
-                  defaultBaseVersion={
-                    detail.labels?.latest ?? detail.labels?.production ?? 1
-                  }
-                />,
+              content: (
+                <Stack gap="lg">
+                  <Text size="sm">{effect}</Text>
+                  <ChangeRequests
+                    adapter={maintainedChanges({
+                      cacheKey: `registry:${id}:changes`,
+                      api: changeApi,
+                      user,
+                      maintainers: detail.maintainers ?? [],
+                      baseVersion:
+                        detail.labels?.latest ?? detail.labels?.production ?? 1,
+                    })}
+                  />
+                </Stack>
               ),
             },
           ],
@@ -791,7 +770,7 @@ export function RegistryEditor({
         <MakeLiveDialog
           itemID={id}
           currentVersion={detail?.labels?.[Registry.DEFAULT_LABEL]}
-          usageAgents={usage?.agents ?? []}
+          usage={usage}
           note={effect}
           onClose={() => setMakeLiveOpen(false)}
           onPromoted={() => {

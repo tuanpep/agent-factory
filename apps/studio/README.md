@@ -104,6 +104,17 @@ The agent workbench keeps the old `?tab=` values as section names: `editor` and 
 `maintainers` (Settings). Triggers and stored memories are admin-only on the server, so others do not get them. From
 75em, "Try it" and "What will run" sit beside Build.
 
+### Release
+
+`app/_components/release` is the one release view: `ReleaseTimeline` (the draft, then every version, with what is live
+marked and labels on their versions; actions in a row menu, hashes behind "Details"), `ReleaseDiff`, and
+`ChangeRequests`. None of them holds a type's rules. Each feature passes the data, the actions this person may take and
+the words for their effect; agents and library items share `maintainedChanges` for their change requests.
+
+The header is where something is published: an agent's dialog takes the changelog, a toolbox's shows the diff, the
+version bump and the note, or sends the draft for approval. Publishing an unchanged item again is an action on the
+draft. Library labels are moved from a version's menu, and `?tab=labels` opens the versions.
+
 ### Widths
 
 `PageContainer` (`PAGE_WIDTHS`) sets the content frame; all values are max widths in px and lists stay full width:

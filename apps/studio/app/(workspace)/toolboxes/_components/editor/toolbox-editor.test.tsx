@@ -694,7 +694,7 @@ it("groups the panels under five tabs and writes tab changes to the URL", () => 
   });
 });
 
-it("offers the next release step for a changed draft", () => {
+it("offers the next release step for a changed draft", async () => {
   renderEditor({
     user: alice,
     initial: detail({ draftHash: "b".repeat(64), reviewState: null }),
@@ -705,9 +705,11 @@ it("offers the next release step for a changed draft", () => {
     ),
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Submit for review" }));
-  expect(nav.replace).toHaveBeenCalledWith(`${nav.pathname}?tab=versions`, {
-    scroll: false,
-  });
+  // Sending for approval happens in a dialog over the editor, wherever the person is.
+  expect(
+    await screen.findByRole("dialog", { name: "Submit for review" }),
+  ).toBeInTheDocument();
+  expect(nav.replace).not.toHaveBeenCalled();
 });
 
 it("says why export is unavailable before the first publish", async () => {
