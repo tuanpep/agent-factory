@@ -82,7 +82,7 @@ services:
       XONE_PORT: "3001"
       XONE_HOST: "0.0.0.0"
       # The sites reach the server as server:3001, so that name must be allowed too.
-      XONE_ALLOWED_HOSTS: server,${XONE_ALLOWED_HOSTS}
+      XONE_ALLOWED_HOSTS: server,127.0.0.1,localhost,${XONE_ALLOWED_HOSTS}  # loopback: container healthcheck
       XONE_DATABASE_URL: postgres://xone:${XONE_DB_PASSWORD}@postgres:5432/xone
       XONE_S3_ENDPOINT: http://minio:9000
     depends_on:
