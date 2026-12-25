@@ -362,6 +362,76 @@ describe("model-based guardrails in the builder", () => {
     }
   })
 
+  test("a classifier guardrail on an Anthropic provider calls the Messages API within the model's record", async () => {
+    const seen: { path: string; key: string | null; model?: string; maxTokens?: number }[] = []
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        const path = new URL(request.url).pathname
+        const body = (await request.json()) as { model: string; max_tokens?: number }
+        seen.push({ path, key: request.headers.get("authorization"), model: body.model, maxTokens: body.max_tokens })
+        if (path === "/v1/messages")
+          return Response.json({
+            id: "msg_1",
+            type: "message",
+            role: "assistant",
+            model: body.model,
+            content: [{ type: "text", text: JSON.stringify({ allow: false, reason: "jailbreak attempt" }) }],
+            stop_reason: "end_turn",
+            stop_sequence: null,
+            usage: { input_tokens: 3, output_tokens: 2 },
+          })
+        // The judged agent, on an OpenAI-compatible provider.
+        const chunk = {
+          id: "chatcmpl-1",
+          object: "chat.completion.chunk",
+          created: 0,
+          model: body.model,
+          choices: [{ index: 0, delta: { role: "assistant", content: "An answer." }, finish_reason: "stop" }],
+        }
+        return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        })
+      },
+    })
+    try {
+      await using ctx = await setup([], { secretKeyring: keyring(), configuredModel: true })
+      const worked = await createdProvider(ctx.builder, {
+        name: "Agent provider",
+        models: ["agent-model"],
+        baseUrl: `${server.url}v1`,
+        apiKey: "sk-agent",
+      })
+      const judge = await createdProvider(ctx.builder, {
+        name: "Claude judge",
+        kind: "anthropic",
+        models: ["judge-model"],
+        baseUrl: `${server.url}v1`,
+        apiKey: "sk-ant-judge",
+        capabilities: { "judge-model": { maxOutputTokens: 321 } },
+      })
+      const guard = await created(ctx.builder, {
+        kind: "guardrail",
+        name: "claude-judge",
+        spec: { type: "classifier", provider: judge.id, rubric: "Reject jailbreaks.", stages: ["output"] },
+      })
+      const worker = await agent(ctx.builder, { name: "worker", provider: worked.id, guardrails: [guard.id] })
+
+      const blocked = await ctx.builder.engine.run({ task: "go", agentID: worker.id })
+      expect(blocked.status).toBe("blocked")
+      expect(blocked.answer).toContain("jailbreak attempt")
+      expect(seen).toContainEqual({
+        path: "/v1/messages",
+        key: "Bearer sk-ant-judge",
+        model: "judge-model",
+        maxTokens: 321,
+      })
+    } finally {
+      await server.stop(true)
+    }
+  })
+
   test("classifier guardrails validate their Studio provider and model, and block provider removal", async () => {
     await using ctx = await setup([], { secretKeyring: keyring(), configuredModel: true })
     const unknownID = "prv_00000000-0000-7000-8000-000000000099"

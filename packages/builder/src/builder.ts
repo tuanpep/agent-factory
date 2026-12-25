@@ -14,6 +14,7 @@ import { Engine } from "@xone/agent/engine"
 import { Guard } from "@xone/agent/guard"
 import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
+import { AnthropicModel } from "@xone/agent/model/anthropic"
 import { ModelCapabilities } from "@xone/agent/model/capabilities"
 import { Input } from "@xone/agent/input"
 import type { Model } from "@xone/agent/model"
@@ -6218,14 +6219,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
     ])
     const cached = classifierModels.get(key)
     if (cached) return cached
-    const base = OpenAIModel.create({
+    const shared = {
       apiKey,
       model: modelName,
       maxTokens: state.settings.maxTokens,
       capabilities: ModelCapabilities.of(record.info, modelName),
-      api: record.info.api,
       ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
-    })
+    }
+    const base =
+      record.info.kind === "anthropic"
+        ? AnthropicModel.create(shared)
+        : OpenAIModel.create({ ...shared, api: record.info.api })
     const built = RetryModel.wrap(base, state.settings.retry)
     classifierModels.set(key, built)
     return built
