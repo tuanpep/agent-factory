@@ -13,7 +13,9 @@ import {
   Text,
   TextInput,
   ThemeIcon,
+  useProps,
   VisuallyHidden,
+  type ModalProps,
 } from "@mantine/core";
 import {
   IconCheck,
@@ -64,6 +66,12 @@ export function MasterSearch({
   onChooseAgent: (id: string) => void;
 }) {
   const t = useTranslations("Agent");
+  // Modal.Root does not read the theme's Modal defaults by itself.
+  const { overlayProps, ...modalProps } = useProps("Modal", null, {
+    opened,
+    onClose,
+    size: "44rem",
+  } as ModalProps);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<SearchTab>("all");
   const [settled, setSettled] = useState<{
@@ -223,22 +231,25 @@ export function MasterSearch({
   }
 
   return (
-    <Modal
-      opened={opened}
-      onClose={onClose}
-      size="44rem"
+    <Modal.Root
+      {...modalProps}
       styles={{
         content: { borderRadius: "var(--mantine-radius-lg)" },
         header: { borderBottom: "1px solid var(--chat-line)" },
-        title: { flex: 1 },
         body: { paddingTop: "var(--mantine-spacing-md)" },
       }}
-      title={
-        <>
-          <VisuallyHidden>{t("search")}</VisuallyHidden>
+    >
+      <Modal.Overlay {...overlayProps} />
+      <Modal.Content>
+        <Modal.Header>
+          {/* The title names the dialog, so the input stays outside it. */}
+          <VisuallyHidden>
+            <Modal.Title>{t("search")}</Modal.Title>
+          </VisuallyHidden>
           <TextInput
             type="search"
             data-autofocus
+            flex={1}
             className={classes["search-input"]}
             aria-label={t("search")}
             placeholder={t("searchPlaceholder")}
@@ -259,35 +270,37 @@ export function MasterSearch({
             value={query}
             onChange={(event) => setQuery(event.currentTarget.value)}
           />
-        </>
-      }
-    >
-      <Tabs
-        value={tab}
-        onChange={(value) => setTab((value ?? "all") as SearchTab)}
-      >
-        <Tabs.List>
-          <Tabs.Tab value="all">{t("searchAll")}</Tabs.Tab>
-          <Tabs.Tab value="conversations">
-            {t("searchConversationsTab")}
-          </Tabs.Tab>
-          <Tabs.Tab value="agents">{t("searchAgentsTab")}</Tabs.Tab>
-          <Tabs.Tab value="files">{t("searchFilesTab")}</Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="all" pt="md">
-          {resultsView("all")}
-        </Tabs.Panel>
-        <Tabs.Panel value="conversations" pt="md">
-          {resultsView("conversations")}
-        </Tabs.Panel>
-        <Tabs.Panel value="agents" pt="md">
-          {resultsView("agents")}
-        </Tabs.Panel>
-        <Tabs.Panel value="files" pt="md">
-          {resultsView("files")}
-        </Tabs.Panel>
-      </Tabs>
-    </Modal>
+          <Modal.CloseButton />
+        </Modal.Header>
+        <Modal.Body>
+          <Tabs
+            value={tab}
+            onChange={(value) => setTab((value ?? "all") as SearchTab)}
+          >
+            <Tabs.List>
+              <Tabs.Tab value="all">{t("searchAll")}</Tabs.Tab>
+              <Tabs.Tab value="conversations">
+                {t("searchConversationsTab")}
+              </Tabs.Tab>
+              <Tabs.Tab value="agents">{t("searchAgentsTab")}</Tabs.Tab>
+              <Tabs.Tab value="files">{t("searchFilesTab")}</Tabs.Tab>
+            </Tabs.List>
+            <Tabs.Panel value="all" pt="md">
+              {resultsView("all")}
+            </Tabs.Panel>
+            <Tabs.Panel value="conversations" pt="md">
+              {resultsView("conversations")}
+            </Tabs.Panel>
+            <Tabs.Panel value="agents" pt="md">
+              {resultsView("agents")}
+            </Tabs.Panel>
+            <Tabs.Panel value="files" pt="md">
+              {resultsView("files")}
+            </Tabs.Panel>
+          </Tabs>
+        </Modal.Body>
+      </Modal.Content>
+    </Modal.Root>
   );
 }
 
