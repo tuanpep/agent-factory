@@ -307,7 +307,7 @@ export function create(
         c.res.headers.set("X-Request-Id", c.get("requestId"))
       })
       .use(secureHeaders())
-      .use(options.log ? logger() : async (_, next) => next())
+      .use(options.log ? logger(logLine) : async (_, next) => next())
       .use((c, next) => routeLimit(c.req.method, c.req.path)(c, next))
       // Authenticated API responses default to no-store; SSE and attachment routes keep their own Cache-Control.
       .use(async (c, next) => {
@@ -378,6 +378,11 @@ export function create(
         return Http.error("internal", "Internal error")
       })
   )
+}
+
+/** One request log line without its query, which can hold a sign-in code or a signed download token. */
+export function logLine(line: string, ...rest: string[]) {
+  console.log(line.replace(/\?\S*/, ""), ...rest)
 }
 
 /** A memory write that consent, the preference allowlist or a guardrail does not allow. */
