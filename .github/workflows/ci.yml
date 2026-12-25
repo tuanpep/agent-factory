@@ -57,6 +57,43 @@ jobs:
           XONE_TEST_S3_SECRET_KEY: xone-secret
         run: bun run test
 
+  sites:
+    name: Build sites and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Install dependencies from the frozen lockfile
+        run: bun install --frozen-lockfile
+      - name: Build Chat, Studio and the landing page
+        run: bun run build
+      - name: Install the browser Playwright drives
+        working-directory: apps/chat
+        run: bunx playwright install --with-deps chromium
+      # Each config starts the seeded server and rebuilds its site to proxy to it.
+      - name: Chat browser tests
+        working-directory: apps/chat
+        run: bun run test:e2e
+      - name: Studio browser tests
+        if: ${{ !cancelled() }}
+        working-directory: apps/studio
+        run: bun run test:e2e
+      - name: Keep failure traces and reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-results
+          path: |
+            apps/chat/test-results
+            apps/chat/playwright-report
+            apps/studio/test-results
+            apps/studio/playwright-report
+          if-no-files-found: ignore
+          retention-days: 14
+
   osv-scanner:
     name: Dependency vulnerability scan
     runs-on: ubuntu-latest
