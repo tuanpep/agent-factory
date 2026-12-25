@@ -22,8 +22,14 @@ export interface Connection {
 }
 
 const MAX_NAME = 64
+/** A server is third party, so listing its tools has to end. */
+const MAX_PAGES = 100
+const MAX_TOOLS = 1000
 
-/** Starts or reaches one MCP server and lists its tools. Rejects when the server cannot be reached. */
+/**
+ * Starts or reaches one MCP server and lists all its tools. Rejects when the server cannot be reached, lists more than
+ * the page or tool limit, or lists two tools that would get the same name.
+ */
 export async function connect(name: string, server: Server): Promise<Connection> {
   const client = new Client({ name: "xone", version: "0.1.0" })
   const remoteServer = "url" in server
@@ -33,11 +39,48 @@ export async function connect(name: string, server: Server): Promise<Connection>
   }
   await client.connect(transport(server)).catch(refuse)
   const close = () => client.close()
-  const listed = await client.listTools().catch(async (cause: unknown) => {
+  const listed = await list(client, name).catch(async (cause: unknown) => {
     await close().catch(() => undefined)
     return refuse(cause)
   })
-  return { name, tools: listed.tools.map((remote) => adapt(name, client, remote, remoteServer)), close }
+  return { name, tools: listed.map((remote) => adapt(name, client, remote, remoteServer)), close }
+}
+
+/**
+ * Every page of the server's tools. These errors are built only from our own facts: a tool name or a cursor is part of
+ * the server's response, so tools are identified by their position in the list.
+ */
+async function list(client: Client, server: string) {
+  const tools: Remote[] = []
+  const positions = new Map<string, number>()
+  let cursor: string | undefined
+  let pages = 0
+  do {
+    if (++pages > MAX_PAGES)
+      throw new Tool.Error(`MCP server '${server}' lists its tools in more than ${MAX_PAGES} pages.`)
+    const page = await client.listTools(cursor === undefined ? undefined : { cursor })
+    if (tools.length + page.tools.length > MAX_TOOLS)
+      throw new Tool.Error(`MCP server '${server}' lists more than ${MAX_TOOLS} tools.`)
+    for (const remote of page.tools) {
+      const name = toolName(server, remote.name)
+      const first = positions.get(name)
+      tools.push(remote)
+      if (first !== undefined)
+        throw new Tool.Error(
+          `MCP server '${server}': tools ${first} and ${tools.length} in its list get the same name once limited to ` +
+            `letters, digits, '_' and '-' and cut to ${MAX_NAME} characters. Rename one on the server.`,
+        )
+      positions.set(name, tools.length)
+    }
+    cursor = page.nextCursor
+  } while (cursor !== undefined)
+  // listTools() keeps output schemas and task flags for the last page only; callTool() needs them for every tool.
+  ;(client as unknown as { cacheToolMetadata(all: Remote[]): void }).cacheToolMetadata(tools)
+  return tools
+}
+
+function toolName(server: string, remoteName: string) {
+  return `${server}_${remoteName}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, MAX_NAME)
 }
 
 /** Why an HTTP server failed, built only from facts we own: never a response body or a JSON-RPC message. */
@@ -70,7 +113,7 @@ function transport(server: Server) {
 type Remote = Awaited<ReturnType<Client["listTools"]>>["tools"][number]
 
 function adapt(server: string, client: Client, remote: Remote, remoteServer: boolean): Tool.Info {
-  const name = `${server}_${remote.name}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, MAX_NAME)
+  const name = toolName(server, remote.name)
   const outputSchema = normalizeObject(remote.outputSchema)
   const annotations = normalizeObject(remote.annotations)
   const make = (callName: string): Tool.Info => {

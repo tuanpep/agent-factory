@@ -65,6 +65,21 @@ for (const [label, answer] of bodies)
     }
   })
 
+const listings: [string, object][] = [
+  ["colliding names", { tools: [SECRET, SECRET].map((name) => ({ name, inputSchema: { type: "object" } })) }],
+  ["an endless cursor", { tools: [], nextCursor: SECRET }],
+]
+
+for (const [label, result] of listings)
+  test(`a listing refused for ${label} never repeats the upstream body`, async () => {
+    await using server = upstream((message) =>
+      message.method === "tools/list" ? Response.json({ jsonrpc: "2.0", id: message.id, result }) : undefined,
+    )
+    const text = await failure(McpTools.connect("echo", { url: server.url }))
+    expect(text).toContain("MCP server 'echo'")
+    expect(text).not.toContain(SECRET)
+  })
+
 test("a failed call reports the status, not the body", async () => {
   await using server = upstream((message) =>
     message.method === "tools/call" ? new Response(SECRET, { status: 502 }) : undefined,
