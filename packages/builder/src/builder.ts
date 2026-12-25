@@ -83,6 +83,7 @@ import { Extract } from "./extract"
 import { FileStore } from "./file-store"
 import { SkillFiles } from "./file-store/skill-files"
 import { Hash } from "./hash"
+import { Latest } from "./latest"
 import { KnowledgeFiles } from "./knowledge-files"
 import { KnowledgeIndex } from "./knowledge-index"
 import { KnowledgeStore } from "./knowledge-store"
@@ -1323,48 +1324,54 @@ export async function create(config: Config.Resolved, options: Options): Promise
   /** Values resolved for HTTP guardrail credentials, kept for redacting records, events and test results. */
   const guardrailSecrets = new Map<string, string>()
   const webhookSecrets = new Map<string, string>()
-  const rememberProvider = async (record: ProviderStore.Record) => {
-    providerRecords.set(record.info.id, record)
-    providerKeys.delete(record.info.id)
-    providerKeyErrors.delete(record.info.id)
-    if (!secretBox) {
-      providerKeyErrors.set(
-        record.info.id,
-        `The API key for model provider '${record.info.name}' cannot be decrypted: no secret keyring is configured`,
-      )
-      return
-    }
+  /** The provider's key, or why it has none. Nothing is stored, so callers can apply it together with its record. */
+  const openProvider = async (record: ProviderStore.Record): Promise<{ key: string } | { error: string }> => {
+    const { name, id } = record.info
+    if (!secretBox)
+      return { error: `The API key for model provider '${name}' cannot be decrypted: no secret keyring is configured` }
     try {
-      providerKeys.set(record.info.id, await secretBox.open(record.info.id, "API_KEY", record.sealed, "provider-key"))
+      return { key: await secretBox.open(id, "API_KEY", record.sealed, "provider-key") }
     } catch (cause) {
-      providerKeyErrors.set(
-        record.info.id,
-        `The API key for model provider '${record.info.name}' could not be decrypted: ${message(cause)}`,
-      )
+      return { error: `The API key for model provider '${name}' could not be decrypted: ${message(cause)}` }
     }
   }
-  for (const entry of await providerStore.entries()) {
-    providerRevisions.set(entry.value.info.id, entry.revision)
-    await rememberProvider(entry.value)
+  /** Moves on every provider write this process applies to the maps below. */
+  let providerWrites = 0
+  const setProvider = (entry: Revision.Entry<ProviderStore.Record>, opened: { key: string } | { error: string }) => {
+    const { id } = entry.value.info
+    providerRecords.set(id, entry.value)
+    providerRevisions.set(id, entry.revision)
+    providerKeys.delete(id)
+    providerKeyErrors.delete(id)
+    if ("key" in opened) providerKeys.set(id, opened.key)
+    else providerKeyErrors.set(id, opened.error)
+  }
+  const forgetProvider = (id: string) => {
+    providerRecords.delete(id)
+    providerRevisions.delete(id)
+    providerKeys.delete(id)
+    providerKeyErrors.delete(id)
   }
   /** Loads what other processes changed; true when something did. */
-  async function refreshProviders() {
-    const entries = await providerStore.entries()
-    const stored = new Set(entries.map((entry) => entry.value.info.id))
-    const removed = [...providerRecords.keys()].filter((id) => !stored.has(id))
-    for (const id of removed) {
-      providerRecords.delete(id)
-      providerRevisions.delete(id)
-      providerKeys.delete(id)
-      providerKeyErrors.delete(id)
-    }
-    const changed = entries.filter((entry) => providerRevisions.get(entry.value.info.id) !== entry.revision)
-    for (const entry of changed) {
-      providerRevisions.set(entry.value.info.id, entry.revision)
-      await rememberProvider(entry.value)
-    }
-    return removed.length > 0 || changed.length > 0
-  }
+  const refreshProviders = Latest.loader({
+    writes: () => providerWrites,
+    load: async () => {
+      const entries = await providerStore.entries()
+      const changed = entries.filter((entry) => providerRevisions.get(entry.value.info.id) !== entry.revision)
+      return {
+        entries,
+        opened: await Promise.all(changed.map(async (entry) => ({ entry, key: await openProvider(entry.value) }))),
+      }
+    },
+    apply: ({ entries, opened }) => {
+      const stored = new Set(entries.map((entry) => entry.value.info.id))
+      const removed = [...providerRecords.keys()].filter((id) => !stored.has(id))
+      removed.forEach(forgetProvider)
+      opened.forEach((item) => setProvider(item.entry, item.key))
+      return removed.length > 0 || opened.length > 0
+    },
+  })
+  await refreshProviders()
   /** The provider as stored now. Every model call asks, so a key replaced or removed anywhere is not used again. */
   const currentProvider = async (id: string) => {
     const name = providerRecords.get(id)?.info.name ?? id
@@ -1453,30 +1460,30 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const secretRevisions = new Map<string, number>()
   const secretCreated = new Map<string, string>()
   const secretKey = (ownerID: string, name: string) => `${ownerID}:${name}`
-  const rememberSecret = async (entry: Revision.Entry<SecretStore.Record>, plaintext: string | undefined) => {
+  const secretCiphertexts = new Map<string, string>()
+  const sealedID = (sealed: SecretBox.Sealed) => `${sealed.keyID}:${sealed.nonce}:${sealed.ciphertext}`
+  const openSecret = async (record: SecretStore.Record): Promise<{ value: string } | { error: string }> => {
+    if (!secretBox) return { error: `Secret '${record.name}' cannot be decrypted: no secret keyring is configured` }
+    try {
+      return { value: await secretBox.open(record.ownerID, record.name, record.sealed, "user-secret") }
+    } catch (cause) {
+      return { error: message(cause) }
+    }
+  }
+  /** Moves on every secret write this process applies to the maps above. */
+  let secretWrites = 0
+  const setSecret = (entry: Revision.Entry<SecretStore.Record>, opened: { value: string } | { error: string }) => {
     const record = entry.value
     const key = secretKey(record.ownerID, record.name)
     secretRevisions.set(key, entry.revision)
     secretCreated.set(key, record.createdAt)
     secretMetadata.set(key, { ownerID: record.ownerID, name: record.name, updatedAt: record.updatedAt })
-    secretErrors.delete(key)
     secretCiphertexts.set(key, sealedID(record.sealed))
-    if (plaintext !== undefined) {
-      secretPlaintexts.set(key, plaintext)
-      return
-    }
     secretPlaintexts.delete(key)
-    if (!secretBox) {
-      secretErrors.set(key, `Secret '${record.name}' cannot be decrypted: no secret keyring is configured`)
-      return
-    }
-    try {
-      secretPlaintexts.set(key, await secretBox.open(record.ownerID, record.name, record.sealed, "user-secret"))
-    } catch (cause) {
-      secretErrors.set(key, message(cause))
-    }
+    secretErrors.delete(key)
+    if ("value" in opened) secretPlaintexts.set(key, opened.value)
+    else secretErrors.set(key, opened.error)
   }
-  const secretCiphertexts = new Map<string, string>()
   const forgetSecret = (key: string) => {
     secretRevisions.delete(key)
     secretCreated.delete(key)
@@ -1485,25 +1492,34 @@ export async function create(config: Config.Resolved, options: Options): Promise
     secretMetadata.delete(key)
     secretCiphertexts.delete(key)
   }
-  const sealedID = (sealed: SecretBox.Sealed) => `${sealed.keyID}:${sealed.nonce}:${sealed.ciphertext}`
   /** Loads what other processes changed; unchanged secrets are not decrypted again. */
-  async function refreshSecrets() {
-    const entries = await secretStore.entries()
-    const stored = new Set(entries.map((entry) => secretKey(entry.value.ownerID, entry.value.name)))
-    for (const key of [...secretRevisions.keys()]) if (!stored.has(key)) forgetSecret(key)
-    for (const entry of entries) {
-      const key = secretKey(entry.value.ownerID, entry.value.name)
-      if (secretRevisions.get(key) === entry.revision && secretCiphertexts.get(key) === sealedID(entry.value.sealed))
-        continue
-      await rememberSecret(entry, undefined)
-    }
-  }
+  const refreshSecrets = Latest.loader({
+    writes: () => secretWrites,
+    load: async () => {
+      const entries = await secretStore.entries()
+      const changed = entries.filter((entry) => {
+        const key = secretKey(entry.value.ownerID, entry.value.name)
+        return (
+          secretRevisions.get(key) !== entry.revision || secretCiphertexts.get(key) !== sealedID(entry.value.sealed)
+        )
+      })
+      return {
+        entries,
+        opened: await Promise.all(changed.map(async (entry) => ({ entry, value: await openSecret(entry.value) }))),
+      }
+    },
+    apply: ({ entries, opened }) => {
+      const stored = new Set(entries.map((entry) => secretKey(entry.value.ownerID, entry.value.name)))
+      for (const key of [...secretRevisions.keys()]) if (!stored.has(key)) forgetSecret(key)
+      opened.forEach((item) => setSecret(item.entry, item.value))
+    },
+  })
   /** Before a value is sent: one replaced or deleted anywhere is never used from memory. */
   async function syncSecret(ownerID: string | null, name: string) {
     if (ownerID === null) return
     const key = secretKey(ownerID, name)
     const record = await secretStore.get(ownerID, name)
-    if (!record) return forgetSecret(key)
+    if (!record) return void (await refreshSecrets())
     if (secretCiphertexts.get(key) !== sealedID(record.sealed)) await refreshSecrets()
     const now = Date.now()
     if (record.lastUsedAt !== undefined && now - Date.parse(record.lastUsedAt) < 3_600_000) return
@@ -2788,10 +2804,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const sealed = await secretBox.seal(id, "API_KEY", data.apiKey, "provider-key")
           const record: ProviderStore.Record = { info, sealed }
           const entry = await providerStore.create(record)
-          providerRecords.set(id, entry.value)
-          providerRevisions.set(id, entry.revision)
-          providerKeys.set(id, data.apiKey)
-          providerKeyErrors.delete(id)
+          setProvider(entry, { key: data.apiKey })
+          providerWrites++
           refresh()
           await recordConfig(
             "config.provider.created",
@@ -2861,15 +2875,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
           } catch (cause) {
             if (!(cause instanceof Revision.ConflictError)) throw cause
             const current = cause.current as Revision.Entry<ProviderStore.Record> | undefined
-            if (current) {
-              providerRevisions.set(id, current.revision)
-              await rememberProvider(current.value)
-            } else {
-              providerRecords.delete(id)
-              providerRevisions.delete(id)
-              providerKeys.delete(id)
-              providerKeyErrors.delete(id)
-            }
+            if (current) setProvider(current, await openProvider(current.value))
+            else forgetProvider(id)
+            providerWrites++
             refresh()
             return {
               conflict: {
@@ -2878,12 +2886,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
               },
             }
           }
-          providerRecords.set(id, entry.value)
-          providerRevisions.set(id, entry.revision)
-          if (data.apiKey !== undefined) {
-            providerKeys.set(id, data.apiKey)
-            providerKeyErrors.delete(id)
-          }
+          setProvider(entry, data.apiKey !== undefined ? { key: data.apiKey } : await openProvider(entry.value))
+          providerWrites++
           refresh()
           await recordConfig(
             "config.provider.updated",
@@ -2931,10 +2935,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (testCases.length) return inUse(["id"], "Used by agent tests", testCases)
           const revision = providerRevisions.get(id) ?? null
           await providerStore.remove(id)
-          providerRecords.delete(id)
-          providerRevisions.delete(id)
-          providerKeys.delete(id)
-          providerKeyErrors.delete(id)
+          forgetProvider(id)
+          providerWrites++
           refresh()
           await recordConfig(
             "config.provider.removed",
@@ -8050,7 +8052,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
         expectedRevision === undefined
           ? await secretStore.create(record)
           : await secretStore.update(record, expectedRevision)
-      await rememberSecret(entry, parsedValue.data.value)
+      setSecret(entry, { value: parsedValue.data.value })
+      secretWrites++
       await recordConfig(
         "config.secret.set",
         actor?.id ?? null,
@@ -8064,8 +8067,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
     } catch (cause) {
       if (!(cause instanceof Revision.ConflictError)) throw cause
       const current = cause.current as Revision.Entry<SecretStore.Record> | undefined
-      if (current) await rememberSecret(current, undefined)
+      if (current) setSecret(current, await openSecret(current.value))
       else forgetSecret(key)
+      secretWrites++
       return {
         conflict: {
           fields: conflictFields("The secret changed in storage; reload and retry."),
@@ -8082,6 +8086,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const revision = secretRevisions.get(key) ?? null
     const removed = await secretStore.remove(ownerID, name)
     forgetSecret(key)
+    secretWrites++
     if (removed)
       await recordConfig("config.secret.removed", actor?.id ?? null, key, revision, Hash.sha256({ ownerID, name }))
     return removed
