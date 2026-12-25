@@ -38,13 +38,20 @@ export const CallInput = z.object({
 })
 export type CallInput = z.infer<typeof CallInput>
 
+/**
+ * Arguments of a 2026-07-28 call with follow-up on. That revision has no MCP session, so the caller passes back the
+ * `sessionID` of an earlier result to continue its conversation.
+ */
+export const FollowUpInput = CallInput.extend({ sessionID: z.string().min(1).max(100).optional() })
+export type FollowUpInput = z.infer<typeof FollowUpInput>
+
 /** The input schema of an `ask_<agent>` tool when the agent declares none of its own: one required `task`
  * string.
  */
 export const TASK_INPUT_SCHEMA: {
   type: "object"
   additionalProperties: boolean
-  properties: Record<string, object>
+  properties: Record<string, { type: "string"; description: string }>
   required: string[]
 } = {
   type: "object",
@@ -73,6 +80,21 @@ export function tool(agent: { name: string; description: string }): Tool {
     description: agent.description,
     inputSchema: TASK_INPUT_SCHEMA,
     execution: { taskSupport: "optional" },
+  }
+}
+
+/** A tool as 2026-07-28 lists it: no `execution`, and with follow-up on, the `sessionID` argument. */
+export function statelessTool({ execution: _, ...tool }: Tool, followUp: boolean): Omit<Tool, "execution"> {
+  if (!followUp) return tool
+  return {
+    ...tool,
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: {
+        ...tool.inputSchema.properties,
+        sessionID: { type: "string", description: "The sessionID of an earlier result, to continue it." },
+      },
+    },
   }
 }
 
