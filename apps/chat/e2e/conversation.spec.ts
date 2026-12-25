@@ -1001,7 +1001,7 @@ test("reloading mid-dispatch requires reviewing the conversation before sending 
   await task.fill(run.task);
   await task.press("Enter");
   await expect.poll(playback.submissions).toBe(1);
-  await expect(page.getByRole("button", { name: agent.name })).toBeDisabled();
+  await expect(page.getByRole("button", { name: agent.name, exact: true })).toBeDisabled();
   try {
     await page.reload();
     await expect(page.getByText(en.Agent.sendUncertain)).toBeVisible();
