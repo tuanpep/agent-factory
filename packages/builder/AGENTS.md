@@ -72,6 +72,9 @@ live registry, and wires the engine to it. Any save or settings update recompile
   A new channel adapter implements `ChannelPort.Port` in `channel/`; it must be able to look a delivery up, and it
   reports `NotSent` only when the channel certainly took nothing. A channel action never carries admin rights.
 
+- `reranker.ts` is the port that reorders hybrid search hits (`knowledge.reranker`, unset by default), with its adapter
+  in `reranker/`. Search must never fail or wait past the timeout because of it.
+
 ## Domain modules
 
 `builder.ts` wires domains; a domain's logic lives in its own module: `knowledge-bases.ts`, `toolboxes.ts`

@@ -17,6 +17,8 @@ import type { FileStore } from "./file-store"
 import { KnowledgeFiles } from "./knowledge-files"
 import { KnowledgeIndex } from "./knowledge-index"
 import type { KnowledgeStore } from "./knowledge-store"
+import { Reranker } from "./reranker"
+import { HttpReranker } from "./reranker/http"
 
 /** Everything knowledge needs from the Builder. Functions are read at call time, so settings and providers stay live. */
 export interface Input {
@@ -29,6 +31,9 @@ export interface Input {
   embedding: () => Settings.Info["knowledge"]["embedding"]
   /** Whether passages are indexed with their document name and headings. */
   context: () => boolean
+  reranker: () => Settings.Info["knowledge"]["reranker"]
+  approvedInternalHosts: () => readonly string[]
+  resolveSecret: (name: string) => Promise<string | undefined>
   /** A model provider with a usable API key. */
   provider: (id: string) => { baseUrl?: string; apiKey: string } | undefined
   /** Why this base cannot be removed, when agents or releases still use it. */
@@ -229,21 +234,49 @@ export async function create(deps: Input) {
     mode: Knowledge.SearchMode = "hybrid",
   ): Promise<Knowledge.Hit[]> => {
     if (!baseIDs.length) return []
-    if (mode === "hybrid") {
-      const embedder = configuredEmbedder()
-      if (embedder) {
-        const vector = await embedQuery(embedder, query)
-        if (vector)
-          return store.search({
-            baseIDs,
-            query,
-            limit,
-            queryVector: vector,
-            embeddingModel: embedder.id,
-          })
-      }
-    }
-    return store.search({ baseIDs, query, limit })
+    // `keyword` shows the store's own ranking, without any model.
+    const reranker = mode === "hybrid" ? deps.reranker() : undefined
+    const hits = await ranked(baseIDs, query, reranker ? Math.max(limit, reranker.candidates) : limit, mode)
+    return reranker && hits.length > 1 ? (await rerank(reranker, query, hits)).slice(0, limit) : hits.slice(0, limit)
+  }
+  const ranked = async (baseIDs: readonly string[], query: string, limit: number, mode: Knowledge.SearchMode) => {
+    const embedder = mode === "hybrid" ? configuredEmbedder() : undefined
+    const vector = embedder && (await embedQuery(embedder, query))
+    return store.search({
+      baseIDs,
+      query,
+      limit,
+      ...(embedder && vector ? { queryVector: vector, embeddingModel: embedder.id } : {}),
+    })
+  }
+  /** The hits in the reranker's order, or as they came when it cannot give one in time. */
+  const rerank = (
+    setting: NonNullable<Settings.Info["knowledge"]["reranker"]>,
+    query: string,
+    hits: Knowledge.Hit[],
+  ): Promise<Knowledge.Hit[]> => {
+    const { url, model, apiKeyRef, timeoutMs } = setting
+    const port = HttpReranker.create({
+      url,
+      model,
+      ...(apiKeyRef === undefined
+        ? {}
+        : {
+            apiKey: async () => {
+              const value = await deps.resolveSecret(apiKeyRef)
+              if (!value) throw new Error(`The secret '${apiKeyRef}' has no value`)
+              return value
+            },
+          }),
+      approvedInternalHosts: deps.approvedInternalHosts(),
+      timeoutMs,
+    })
+    const text = (hit: Knowledge.Hit) =>
+      [...(deps.context() ? [hit.documentName, hit.heading] : []), hit.text].filter(Boolean).join("\n")
+    return Reranker.reorder(port, { query, items: hits, text, timeoutMs }).catch((cause: unknown) => {
+      console.warn(`Knowledge search kept its own order, the reranker failed: ${(cause as Error).message}`)
+      return hits
+    })
   }
   const api: Builder.Info["knowledge"] = {
     list: async (actor) => (await store.listBases()).filter((base) => canRead(base, actor)),

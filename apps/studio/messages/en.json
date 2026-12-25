@@ -3447,6 +3447,22 @@
       "exportContent": "Export content",
       "exportContentHint": "Sends tasks, answers, tool arguments and results, error messages and evaluation explanations to the telemetry collector. When off, only run metadata is sent. Applies only when the server has a collector configured."
     },
+    "reranker": {
+      "title": "Knowledge search reranker",
+      "enabled": "Rerank search results",
+      "enabledHint": "Sends the question and the best matching passages to a reranking model, which reorders them. Search keeps its own order when the model fails or is slow.",
+      "url": "Rerank endpoint URL",
+      "urlHint": "Takes the Cohere and Jina /rerank request. An internal host also needs egress approval.",
+      "model": "Model",
+      "apiKeyRef": "Secret name",
+      "apiKeyRefHint": "Name of the admin secret that stores the API key. Leave blank for an endpoint without a key.",
+      "apiKey": "API key",
+      "apiKeyHint": "Stored encrypted and never shown again. Leave blank to keep the stored secret.",
+      "timeoutMs": "Timeout (ms)",
+      "timeoutMsHint": "How long a search waits for the reranker.",
+      "candidates": "Passages to rerank",
+      "candidatesHint": "How many of the best matches are sent."
+    },
     "sso": {
       "title": "Sign-in providers",
       "empty": "No SSO providers configured.",

@@ -193,6 +193,29 @@ export const Info = z.object({
        * A change applies to new uploads; reindex a base to apply it to the documents it holds.
        */
       context: z.boolean().default(true),
+      /**
+       * A reranking model that reorders the best passages of a hybrid search; unset (the default) keeps the search
+       * order. The query and those passages are sent to it. Search keeps its own order when it fails or is slow.
+       */
+      reranker: z
+        .object({
+          /** Full endpoint that takes the Cohere and Jina `/rerank` request. An internal host needs egress approval. */
+          url: z
+            .string()
+            .url()
+            .refine((value) => {
+              if (!URL.canParse(value)) return false
+              const url = new URL(value)
+              return /^https?:$/.test(url.protocol) && !url.username && !url.password
+            }, "Use an http(s) URL without credentials"),
+          model: z.string().trim().min(1).max(200).optional(),
+          /** Names an admin-owned encrypted secret holding the API key; the value is never stored here. */
+          apiKeyRef: Secret.Name.optional(),
+          timeoutMs: z.number().int().min(100).max(10_000).default(2000),
+          /** How many passages the search hands to the reranker. */
+          candidates: z.number().int().min(2).max(50).default(20),
+        })
+        .optional(),
     })
     .prefault({}),
   /** How long a run waits for a person before an `ask` counts as rejected. */

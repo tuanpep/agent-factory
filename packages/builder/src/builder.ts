@@ -1199,6 +1199,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
     embedder: options.embedder,
     embedding: () => state.settings.knowledge.embedding,
     context: () => state.settings.knowledge.context,
+    reranker: () => state.settings.knowledge.reranker,
+    approvedInternalHosts,
+    resolveSecret: resolveGuardrailSecret,
     provider: (id) => {
       const record = providerRecords.get(id)
       const apiKey = providerKeys.get(id)

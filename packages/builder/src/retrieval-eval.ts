@@ -8,6 +8,7 @@ import { z } from "zod"
 
 import { KnowledgeIndex } from "./knowledge-index"
 import { KnowledgeStore } from "./knowledge-store"
+import { Reranker } from "./reranker"
 
 /** Ranks at which recall is reported; MRR and nDCG use the last one, which is also how many hits are asked for. */
 export const CUTOFFS = [1, 3, 5, 10] as const
@@ -127,6 +128,8 @@ export interface Report {
   }[]
   /** Expected passages that no chunk holds whole, so no ranking can find them. */
   unreachable: { id: string; document: string; quote: string }[]
+  /** Time the reranker added per question, in milliseconds, and how often the search order was kept instead. */
+  reranker?: { p50: number; p95: number; max: number; fallbacks: number }
 }
 
 export interface Options {
@@ -136,6 +139,8 @@ export interface Options {
   chunk?: (text: string, name: string) => readonly KnowledgeStore.Chunk[]
   /** Whether passages carry their document name and headings, as the `knowledge.context` setting does. Default on. */
   context?: boolean
+  /** Reorders the first `candidates` hits of each question, as the `knowledge.reranker` setting does. */
+  reranker?: { port: Reranker.Port; candidates: number; timeoutMs: number }
 }
 
 /** Indexes the set's documents into one knowledge base and asks every question. */
@@ -175,8 +180,28 @@ export async function run(set: Set, options: Options = {}): Promise<Report> {
     )
   }
   const questions: Report["questions"] = []
+  const reranker = options.reranker
+  const latencies: number[] = []
+  let fallbacks = 0
   for (const { id, language, category, question, expected } of set.questions) {
-    const hits = await store.search({ baseIDs: [base.id], query: question, limit: LIMIT })
+    const limit = reranker ? Math.max(LIMIT, reranker.candidates) : LIMIT
+    let hits = await store.search({ baseIDs: [base.id], query: question, limit })
+    if (reranker && hits.length > 1) {
+      const started = performance.now()
+      const text = (hit: (typeof hits)[number]) =>
+        [...(options.context === false ? [] : [hit.documentName, hit.heading]), hit.text].filter(Boolean).join("\n")
+      hits = await Reranker.reorder(reranker.port, {
+        query: question,
+        items: hits,
+        text,
+        timeoutMs: reranker.timeoutMs,
+      }).catch(() => {
+        fallbacks++
+        return hits
+      })
+      latencies.push(performance.now() - started)
+    }
+    hits = hits.slice(0, LIMIT)
     const ranks = expected.map(({ document, quote }) => {
       const index = hits.findIndex((hit) => hit.documentName === document && hit.text.includes(quote))
       return index < 0 ? null : index + 1
@@ -192,7 +217,12 @@ export async function run(set: Set, options: Options = {}): Promise<Report> {
         score(group!),
       ]),
     )
+  const sorted = latencies.toSorted((a, b) => a - b)
+  const percentile = (share: number) => Math.round(sorted[Math.max(0, Math.ceil(sorted.length * share) - 1)] ?? 0)
   return {
+    ...(reranker
+      ? { reranker: { p50: percentile(0.5), p95: percentile(0.95), max: percentile(1), fallbacks } }
+      : {}),
     version: set.version,
     documents: set.documents.length,
     chunks: [...chunks.values()].reduce((total, pieces) => total + pieces.length, 0),
@@ -221,6 +251,12 @@ export function format(report: Report): string {
   const missed = report.questions.filter((question) => question.ranks.some((rank) => rank === null || rank > 5))
   return [
     `Retrieval set v${report.version}: ${report.documents} documents, ${report.chunks} chunks`,
+    ...(report.reranker
+      ? [
+          `Reranker latency: p50 ${report.reranker.p50} ms, p95 ${report.reranker.p95} ms, ` +
+            `max ${report.reranker.max} ms, ${report.reranker.fallbacks} fallbacks to search order`,
+        ]
+      : []),
     "",
     `| group | questions | ${CUTOFFS.map((cutoff) => `recall@${cutoff}`).join(" | ")} | MRR@${LIMIT} | nDCG@${LIMIT} |`,
     `|---|${"--:|".repeat(CUTOFFS.length + 3)}`,
