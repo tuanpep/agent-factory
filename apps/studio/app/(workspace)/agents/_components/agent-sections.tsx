@@ -127,20 +127,18 @@ export function PromptSection({
   onChange,
   issues,
   prompts,
-  partItems = [],
   disabled,
 }: {
   draft: AgentDraft;
   onChange: Patch;
   issues: Issues;
-  prompts: Registry.Summary[];
-  partItems?: Registry.Item[];
+  prompts: Registry.Item[];
   disabled?: boolean;
 }) {
   const t = useTranslations("Agents");
   const names = new Map(prompts.map((item) => [item.id, item.name]));
   const nameOf = (id: string) => names.get(id) ?? id;
-  const itemFor = (id: string) => partItems.find((item) => item.id === id);
+  const itemFor = (id: string) => prompts.find((item) => item.id === id);
   const options = prompts
     .filter((item) => !draft.prompts.some((ref) => partID(ref) === item.id))
     .map((item) => ({ value: item.id, label: item.name }));
@@ -268,7 +266,6 @@ export function ReferencesSection({
   onChange,
   issues,
   items,
-  partItems = [],
   agents,
   selfID,
   disabled,
@@ -276,8 +273,7 @@ export function ReferencesSection({
   draft: AgentDraft;
   onChange: Patch;
   issues: Issues;
-  items: Registry.Summary[];
-  partItems?: Registry.Item[];
+  items: Registry.Item[];
   agents: AgentSpec.Detail[];
   selfID?: string;
   disabled?: boolean;
@@ -291,7 +287,7 @@ export function ReferencesSection({
   const policyName = (id: string) => policyNames.get(id) ?? id;
   const skillNames = new Map(skills.map((item) => [item.id, item.name]));
   const skillName = (id: string) => skillNames.get(id) ?? id;
-  const itemFor = (id: string) => partItems.find((item) => item.id === id);
+  const itemFor = (id: string) => items.find((item) => item.id === id);
   const skillOptions = skills
     .filter((item) => !draft.skills.some((ref) => partID(ref) === item.id))
     .map((item) => ({ value: item.id, label: item.name }));

@@ -11,7 +11,6 @@ vi.setConfig({ testTimeout: 20000 });
 
 const mocks = vi.hoisted(() => ({
   update: vi.fn(),
-  registryGet: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -28,9 +27,7 @@ vi.mock("@/app/_lib/client", () => ({
       remove: vi.fn(),
       get: vi.fn(),
     },
-    registry: {
-      get: (...args: unknown[]) => mocks.registryGet(...args),
-    },
+    registry: {},
     toolbox: { version: vi.fn(), list: vi.fn() },
     provider: { list: vi.fn() },
   },
@@ -41,33 +38,6 @@ const AGENT_ID = "agt_01900000-0000-7000-8000-000000000004";
 const PROMPT_ID = "prm_01900000-0000-7000-8000-000000000010";
 const POLICY_ID = "pol_01900000-0000-7000-8000-000000000011";
 const SKILL_ID = "skl_01900000-0000-7000-8000-000000000012";
-
-const summaries = [
-  Registry.Summary.parse({
-    id: PROMPT_ID,
-    kind: "prompt",
-    name: "Base prompt",
-    category: "common",
-    description: "",
-    updatedAt: STAMP,
-  }),
-  Registry.Summary.parse({
-    id: POLICY_ID,
-    kind: "policy",
-    name: "Safety",
-    category: "common",
-    description: "",
-    updatedAt: STAMP,
-  }),
-  Registry.Summary.parse({
-    id: SKILL_ID,
-    kind: "skill",
-    name: "Search",
-    category: "common",
-    description: "",
-    updatedAt: STAMP,
-  }),
-];
 
 function promptItem(): Registry.Item {
   return Registry.Item.parse({
@@ -129,7 +99,7 @@ function renderEditor(overrides: Record<string, unknown> = {}) {
   return render(
     <AgentEditor
       detail={{ spec: spec(overrides), errors: [], revision: 1 }}
-      items={summaries}
+      items={[promptItem(), policyItem(), skillItem()]}
       agents={[]}
       toolboxes={[]}
       providers={[]}
@@ -187,12 +157,6 @@ function openSections() {
 beforeEach(() => {
   clearClientCache();
   mocks.update.mockReset();
-  mocks.registryGet.mockReset().mockImplementation(async (id: string) => {
-    if (id === PROMPT_ID) return promptItem();
-    if (id === POLICY_ID) return policyItem();
-    if (id === SKILL_ID) return skillItem();
-    throw new Error(`Unexpected registry item ${id}`);
-  });
 });
 
 afterEach(() => {
@@ -213,7 +177,7 @@ it("shows resolution status for every part and switches between label and pin", 
 
   fireEvent.click(
     screen.getByRole("button", {
-      name: "Pin to v2: Base prompt",
+      name: "Pin to v2: base-prompt",
     }),
   );
   expect(screen.getByText("pinned v2")).toBeInTheDocument();

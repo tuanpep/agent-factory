@@ -53,30 +53,33 @@ const SKILL_ID = "skl_01900000-0000-7000-8000-000000000012";
 const TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000014";
 const PROVIDER_ID = "prv_01900000-0000-7000-8000-000000000015";
 
-const items = [
-  Registry.Summary.parse({
-    id: PROMPT_ID,
-    kind: "prompt",
-    name: "Base prompt",
+const item = (input: Record<string, unknown>) =>
+  Registry.Item.parse({
     category: "common",
     description: "",
+    createdAt: STAMP,
     updatedAt: STAMP,
+    ...input,
+  });
+
+const items = [
+  item({
+    id: PROMPT_ID,
+    kind: "prompt",
+    name: "base-prompt",
+    spec: { body: "Be brief." },
   }),
-  Registry.Summary.parse({
+  item({
     id: POLICY_ID,
     kind: "policy",
     name: "Safety",
-    category: "common",
-    description: "",
-    updatedAt: STAMP,
+    spec: { rules: { "*": "ask" }, noRemember: [] },
   }),
-  Registry.Summary.parse({
+  item({
     id: SKILL_ID,
     kind: "skill",
     name: "Search",
-    category: "common",
-    description: "",
-    updatedAt: STAMP,
+    spec: { body: "Search.", files: [] },
   }),
 ];
 
@@ -134,7 +137,7 @@ const effective = Agent.Effective.parse({
   completionTokenLimit: { value: 2048, source: "server" },
   tools: ["gh_read_file"],
   promptComponents: [
-    { kind: "block", id: PROMPT_ID, name: "Base prompt" },
+    { kind: "block", id: PROMPT_ID, name: "base-prompt" },
     { kind: "agent" },
     { kind: "skills" },
     { kind: "tools" },
@@ -459,7 +462,7 @@ it("shows compile errors above the tabs and saved effective configuration in its
     ),
   ).toBeInTheDocument();
   expect(screen.getByText("Resolved tools: gh_read_file")).toBeInTheDocument();
-  expect(screen.getByText("Prompt block: Base prompt")).toBeInTheDocument();
+  expect(screen.getByText("Prompt block: base-prompt")).toBeInTheDocument();
   expect(
     screen.getByText("Policy sources, in order: Safety, Agent’s own rules"),
   ).toBeInTheDocument();

@@ -797,6 +797,7 @@ export function create(options: Options = {}) {
       list: async (query: Registry.ListQuery = {}) =>
         read(await send(Api.routes.registry.list, { query: defined(query) }), Api.routes.registry.list.response),
       /** Fields left out take the item's defaults. */
+      items: async () => read(await send(Api.routes.registry.items), Api.routes.registry.items.response),
       create: async (input: z.input<typeof Registry.Input>) =>
         read(await send(Api.routes.registry.create, { body: input }), Api.routes.registry.create.response),
       get: async (itemID: string) =>

@@ -32,6 +32,10 @@ export function registryHandlers(app: Builder.Info, identity?: IdentityStore.Sto
         })),
       )
     })
+    .get(Api.routes.registry.items.path, async () => {
+      const lookup = await names()
+      return Http.json(registry.list().map(({ id }) => namedItem(registry.get(id)!, lookup)))
+    })
     .post(Api.routes.registry.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.registry.create.body)
       if ("response" in input) return input.response

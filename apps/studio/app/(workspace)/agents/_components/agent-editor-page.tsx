@@ -31,12 +31,12 @@ const loadRunnableAgents = async () =>
     errors: [],
     revision: 0,
   }));
-const loadRegistry = () => client.registry.list();
+const loadRegistry = () => client.registry.items();
 const loadToolboxes = () => client.toolbox.list();
 const loadProviders = () => client.provider.list();
 
 type EditorOptions = {
-  items: Registry.Summary[];
+  items: Registry.Item[];
   agents: AgentSpec.Detail[];
   toolboxes: Toolbox.Summary[];
   providers: Provider.Info[];
@@ -53,7 +53,7 @@ function useEditorOptions(): {
     admin ? "agent.specs" : "agent.choices",
     admin ? loadAgentSpecs : loadRunnableAgents,
   );
-  const registry = useResource("registry.list", loadRegistry);
+  const registry = useResource("registry.items", loadRegistry);
   const toolboxes = useResource("toolbox.list", loadToolboxes);
   const providers = useResource("provider.list", loadProviders);
   const resources = [specs, registry, toolboxes, providers];
