@@ -15,7 +15,7 @@ import { Guard } from "@xone/agent/guard"
 import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
 import { Input } from "@xone/agent/input"
-import type { Model } from "@xone/agent/model"
+import { Model } from "@xone/agent/model"
 import { OpenAIModel } from "@xone/agent/model/openai"
 import { RetryModel } from "@xone/agent/model/retry"
 import { ScriptedModel } from "@xone/agent/model/scripted"
@@ -1341,6 +1341,39 @@ export async function create(config: Config.Resolved, options: Options): Promise
     providerRevisions.set(entry.value.info.id, entry.revision)
     await rememberProvider(entry.value)
   }
+  /** Loads what other processes changed; true when something did. */
+  async function refreshProviders() {
+    const entries = await providerStore.entries()
+    const stored = new Set(entries.map((entry) => entry.value.info.id))
+    const removed = [...providerRecords.keys()].filter((id) => !stored.has(id))
+    for (const id of removed) {
+      providerRecords.delete(id)
+      providerRevisions.delete(id)
+      providerKeys.delete(id)
+      providerKeyErrors.delete(id)
+    }
+    const changed = entries.filter((entry) => providerRevisions.get(entry.value.info.id) !== entry.revision)
+    for (const entry of changed) {
+      providerRevisions.set(entry.value.info.id, entry.revision)
+      await rememberProvider(entry.value)
+    }
+    return removed.length > 0 || changed.length > 0
+  }
+  /** The provider as stored now. Every model call asks, so a key replaced or removed anywhere is not used again. */
+  const currentProvider = async (id: string) => {
+    const name = providerRecords.get(id)?.info.name ?? id
+    if (await refreshProviders()) refresh()
+    const record = providerRecords.get(id)
+    if (!record) throw new Model.Error("auth", `Model provider '${name}' was removed.`)
+    const apiKey = providerKeys.get(id)
+    if (apiKey === undefined)
+      throw new Model.Error(
+        "auth",
+        providerKeyErrors.get(id) ?? `The API key for model provider '${name}' is unavailable.`,
+      )
+    const { kind, baseUrl } = record.info
+    return { kind, apiKey, ...(baseUrl === undefined ? {} : { baseURL: baseUrl }) }
+  }
   const embedders = new Map<string, Model.Embedder>()
   const configuredEmbedder = (): Model.Embedder | undefined => {
     if (options.embedder) return options.embedder
@@ -1359,7 +1392,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     })
     const built: Model.Embedder = {
       id: `${setting.provider}/${setting.model}`,
-      embed: (texts) => adapter.embed(texts),
+      embed: async (texts) => {
+        const current = await currentProvider(setting.provider)
+        if (current.apiKey !== apiKey || current.baseURL !== record.info.baseUrl)
+          throw new Error("The embedding provider changed; try again")
+        return adapter.embed(texts)
+      },
     }
     embedders.set(key, built)
     return built
@@ -1416,6 +1454,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     secretCreated.set(key, record.createdAt)
     secretMetadata.set(key, { ownerID: record.ownerID, name: record.name, updatedAt: record.updatedAt })
     secretErrors.delete(key)
+    secretCiphertexts.set(key, sealedID(record.sealed))
     if (plaintext !== undefined) {
       secretPlaintexts.set(key, plaintext)
       return
@@ -1431,10 +1470,42 @@ export async function create(config: Config.Resolved, options: Options): Promise
       secretErrors.set(key, message(cause))
     }
   }
-  for (const entry of await secretStore.entries()) {
-    await rememberSecret(entry, undefined)
+  const secretCiphertexts = new Map<string, string>()
+  const forgetSecret = (key: string) => {
+    secretRevisions.delete(key)
+    secretCreated.delete(key)
+    secretPlaintexts.delete(key)
+    secretErrors.delete(key)
+    secretMetadata.delete(key)
+    secretCiphertexts.delete(key)
   }
+  const sealedID = (sealed: SecretBox.Sealed) => `${sealed.keyID}:${sealed.nonce}:${sealed.ciphertext}`
+  /** Loads what other processes changed; unchanged secrets are not decrypted again. */
+  async function refreshSecrets() {
+    const entries = await secretStore.entries()
+    const stored = new Set(entries.map((entry) => secretKey(entry.value.ownerID, entry.value.name)))
+    for (const key of [...secretRevisions.keys()]) if (!stored.has(key)) forgetSecret(key)
+    for (const entry of entries) {
+      const key = secretKey(entry.value.ownerID, entry.value.name)
+      if (secretRevisions.get(key) === entry.revision && secretCiphertexts.get(key) === sealedID(entry.value.sealed))
+        continue
+      await rememberSecret(entry, undefined)
+    }
+  }
+  /** Before a value is sent: one replaced or deleted anywhere is never used from memory. */
+  async function syncSecret(ownerID: string | null, name: string) {
+    if (ownerID === null) return
+    const key = secretKey(ownerID, name)
+    const record = await secretStore.get(ownerID, name)
+    if (!record) return forgetSecret(key)
+    if (secretCiphertexts.get(key) !== sealedID(record.sealed)) await refreshSecrets()
+    const now = Date.now()
+    if (record.lastUsedAt !== undefined && now - Date.parse(record.lastUsedAt) < 3_600_000) return
+    await secretStore.touch(ownerID, name, new Date(now).toISOString())
+  }
+  await refreshSecrets()
   async function refreshConnections() {
+    await refreshSecrets()
     const entries = await connectionStore.entries()
     const records = new Map<string, ConnectionStore.Record>()
     const revisions = new Map<string, number>()
@@ -1726,6 +1797,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   const host = Host.create(config, registry, {
+    currentProvider,
     store: runs,
     authorize: authorizeCall,
     approveSwitch: async (input) =>
@@ -2727,13 +2799,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
         }),
       update: (id, input, actor) =>
         serialize(async () => {
+          // Without a revision the write is based on what this server had shown, not on what it reads now.
+          const known = providerRevisions.get(id)
+          await refreshProviders()
           const previous = providerRecords.get(id)
           if (!previous) return undefined
           const { revision: requestedRevision, ...body } = input
           const parsed = Provider.UpdateInput.omit({ revision: true }).safeParse(body)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           const data = parsed.data
-          const expectedRevision = requestedRevision ?? providerRevisions.get(id) ?? 0
+          const expectedRevision = requestedRevision ?? known ?? 0
           if (
             [...providerRecords.values()].some(
               (record) => record.info.id !== id && record.info.name.toLowerCase() === data.name.toLowerCase(),
@@ -3657,15 +3732,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
       current: () => structuredClone(state.settings),
     },
     secrets: {
-      list: async (ownerID) =>
-        [...secretMetadata.values()]
-          .filter((entry) => entry.ownerID === ownerID)
+      list: async (ownerID) => {
+        await refreshSecrets()
+        const stored = await secretStore.list(ownerID)
+        return stored
           .toSorted((a, b) => a.name.localeCompare(b.name))
-          .map(({ ownerID: owner, name, updatedAt }) => ({
+          .map(({ name, updatedAt, lastUsedAt }) => ({
             name,
             updatedAt,
-            revision: secretRevisions.get(secretKey(owner, name)) ?? 1,
-          })),
+            revision: secretRevisions.get(secretKey(ownerID, name)) ?? 1,
+            ...(lastUsedAt === undefined ? {} : { lastUsedAt }),
+          }))
+      },
       put: (ownerID, name, value, revision, actor) => serialize(() => putSecret(ownerID, name, value, revision, actor)),
       remove: (ownerID, name, actor) => serialize(() => removeSecret(ownerID, name, actor)),
     },
@@ -4174,6 +4252,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ? ScriptedModel.create(testCase.script.map((reply) => ({ ...reply }))).model
         : (options.model ?? ScriptedModel.create([{ text: "" }]).model)
     const testHost = Host.create(config, testAgents, {
+      currentProvider,
       store: testStore,
       workspaceFiles: async (runID) =>
         (await isolation.artifacts.listWorkspace(runID)).map((file) => ({
@@ -6513,7 +6592,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
       maxTokens: state.settings.maxTokens,
       ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
     })
-    const built = RetryModel.wrap(base, state.settings.retry)
+    const checked: Model.Info = {
+      id: base.id,
+      async generate(request) {
+        const current = await currentProvider(providerID)
+        if (current.apiKey === apiKey && current.baseURL === record.info.baseUrl) return base.generate(request)
+        return providerModel(providerID, requestedModel).generate(request)
+      },
+    }
+    const built = RetryModel.wrap(checked, state.settings.retry)
     classifierModels.set(key, built)
     return built
   }
@@ -7909,8 +7996,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     const now = new Date().toISOString()
     const key = secretKey(ownerID, parsedName.data)
+    // Without a revision the write is based on what this server had shown, not on what it reads now.
+    const known = secretRevisions.get(key)
+    await refreshSecrets()
     const existingRevision = secretRevisions.get(key)
-    const expectedRevision = existingRevision === undefined ? undefined : (requestedRevision ?? existingRevision)
+    const expectedRevision =
+      existingRevision === undefined ? undefined : (requestedRevision ?? known ?? existingRevision)
     const sealed = await secretBox.seal(ownerID, parsedName.data, parsedValue.data.value, "user-secret")
     const record: SecretStore.Record = {
       ownerID,
@@ -7939,13 +8030,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (!(cause instanceof Revision.ConflictError)) throw cause
       const current = cause.current as Revision.Entry<SecretStore.Record> | undefined
       if (current) await rememberSecret(current, undefined)
-      else {
-        secretRevisions.delete(key)
-        secretCreated.delete(key)
-        secretPlaintexts.delete(key)
-        secretErrors.delete(key)
-        secretMetadata.delete(key)
-      }
+      else forgetSecret(key)
       return {
         conflict: {
           fields: conflictFields("The secret changed in storage; reload and retry."),
@@ -7961,11 +8046,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const key = secretKey(ownerID, name)
     const revision = secretRevisions.get(key) ?? null
     const removed = await secretStore.remove(ownerID, name)
-    secretRevisions.delete(key)
-    secretCreated.delete(key)
-    secretPlaintexts.delete(key)
-    secretErrors.delete(key)
-    secretMetadata.delete(key)
+    forgetSecret(key)
     if (removed)
       await recordConfig("config.secret.removed", actor?.id ?? null, key, revision, Hash.sha256({ ownerID, name }))
     return removed
@@ -8316,7 +8397,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
   }
 
-  function resolveSecretValue(name: string, ownerID: string | null, envFallback: boolean) {
+  async function resolveSecretValue(name: string, ownerID: string | null, envFallback: boolean) {
+    await syncSecret(ownerID, name)
     try {
       return secrets.resolve(ownerID, name, effectiveEnvFallback(ownerID, envFallback))
     } catch (cause) {
@@ -8632,6 +8714,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (record.scope === "personal" && record.secretOwnerID !== record.ownerID)
       throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' does not belong to its user`)
     const fallback = effectiveEnvFallback(context.ownerID ?? null, context.envFallback ?? true) && record.envFallback
+    await syncSecret(record.secretOwnerID, record.secret)
     try {
       return secrets.resolve(record.secretOwnerID, record.secret, fallback)
     } catch (cause) {

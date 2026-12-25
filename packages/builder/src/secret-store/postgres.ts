@@ -24,6 +24,7 @@ const STEPS = [
   `ALTER TABLE user_secret ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;`,
   ConnectionMigration.schema,
   ConnectionMigration.migrateLegacyCredentials,
+  `ALTER TABLE user_secret ADD COLUMN last_used_at TIMESTAMPTZ;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "secret", steps: STEPS }
@@ -47,6 +48,7 @@ interface SecretRow {
   created_at: Date | string
   updated_at: Date | string
   revision: number
+  last_used_at: Date | string | null
 }
 
 function iso(value: Date | string) {
@@ -65,6 +67,7 @@ function readSecret(row: SecretRow): Record {
     },
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
+    ...(row.last_used_at === null ? {} : { lastUsedAt: iso(row.last_used_at) }),
   }
 }
 
@@ -98,6 +101,9 @@ export function connect(sql: SQL): Store {
           ${record.updatedAt}::timestamptz)
         RETURNING revision::int AS revision`
       return { value: record, revision: rows[0]!.revision }
+    },
+    async touch(ownerID, name, at) {
+      await sql`UPDATE user_secret SET last_used_at = ${at}::timestamptz WHERE owner_id = ${ownerID} AND name = ${name}`
     },
     async update(record, expectedRevision) {
       const rows: { revision: number }[] = await sql`UPDATE user_secret SET

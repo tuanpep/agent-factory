@@ -49,7 +49,7 @@ export interface RunOptions {
   now?: () => number
   /** Secret values redacted from requests, outputs, errors and recorded fixtures. */
   knownSecrets?: readonly string[]
-  resolveSecret?: (name: string) => string
+  resolveSecret?: (name: string) => string | Promise<string>
   /** Resolves one auth scheme declared by the checked spec to its credential value for the acting user. */
   resolveAuth?: (scheme: Toolbox.AuthScheme) => string | Promise<string>
   /** When set, live calls must target this origin; `null` rejects every live call. Undefined leaves it unchecked. */
