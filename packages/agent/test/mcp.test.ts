@@ -39,6 +39,49 @@ test("sanitizes and shortens names", async () => {
   expect(find(connection, "my_server_v2_echo")).toBeDefined()
 })
 
+const paged = path.join(import.meta.dir, "fixtures", "paged-server.ts")
+const pagedServer = (options: { pages: string[][]; endless?: boolean }) => ({
+  command: process.execPath,
+  args: [paged, JSON.stringify(options)],
+})
+const names = (count: number, start = 0) => Array.from({ length: count }, (_, index) => `t${start + index}`)
+
+async function openPaged(pages: string[][]) {
+  const connection = await McpTools.connect("p", pagedServer({ pages }))
+  cleanup.push(() => connection.close())
+  return connection
+}
+
+test("loads the tools of every page", async () => {
+  const connection = await openPaged([["a", "b"], [], ["c"]])
+  expect(connection.tools.map((tool) => tool.name)).toEqual(["p_a", "p_b", "p_c"])
+  expect(await find(connection, "p_c").execute({}, context)).toBe("c")
+})
+
+test("checks output schemas of tools on every page, not just the last", async () => {
+  const connection = await openPaged([["typed_first"], ["typed_last"]])
+  for (const tool of connection.tools)
+    await expect(tool.execute({}, context) as Promise<unknown>).rejects.toThrow("output schema")
+})
+
+test("allows exactly the page and tool limits and refuses one more", async () => {
+  expect((await openPaged(names(100).map((name) => [name]))).tools).toHaveLength(100)
+  expect((await openPaged([names(600), names(400, 600)])).tools).toHaveLength(1000)
+  await expect(openPaged(names(101).map((name) => [name]))).rejects.toThrow("more than 100 pages")
+  await expect(openPaged([names(600), names(401, 600)])).rejects.toThrow("more than 1000 tools")
+})
+
+test("stops listing from a server whose cursor never ends", async () => {
+  await expect(McpTools.connect("p", pagedServer({ pages: [[]], endless: true }))).rejects.toThrow("pages")
+})
+
+test("refuses names that collide after shortening or sanitizing, across pages too", async () => {
+  const long = "x".repeat(70)
+  await expect(openPaged([[`${long}_one`], ["ok", `${long}_two`]])).rejects.toThrow("tools 1 and 3")
+  await expect(openPaged([["a.b", "a_b"]])).rejects.toThrow("tools 1 and 2")
+  await expect(openPaged([["same"], ["same"]])).rejects.toThrow("tools 1 and 2")
+})
+
 test("executes and summarizes non-text content", async () => {
   const connection = await open()
   expect(await find(connection, "echo_echo").execute({ text: "hi" }, context)).toBe("hi")
