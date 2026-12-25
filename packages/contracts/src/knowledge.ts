@@ -54,8 +54,9 @@ export const Document = z.object({
   /** How the passages were built. Reindex rebuilds documents where it differs from what uploads get now. */
   indexVersion: z.string().optional(),
   /**
-   * Set while the vectors of this document are being made in the background (`running`) or after that failed
-   * (`failed`, which a retry starts again). Keywords find its passages either way. Absent when nothing is outstanding.
+   * Set while the document is being read by the OCR service or its vectors made in the background (`running`), or after
+   * that failed (`failed`, which a retry starts again). Keywords find the passages it has either way; a scan has none
+   * until OCR has read it. Absent when nothing is outstanding.
    */
   indexing: z.enum(["running", "failed"]).optional(),
   /** Why the last attempt failed. */
@@ -166,11 +167,11 @@ export const IndexStatus = z.object({
       chunks: z.number().int().nonnegative(),
       uploadedAt: z.string(),
       /**
-       * Only keywords find a document until it is `indexed`: `indexing` vectors are being made, `failed` ones can be
-       * retried and `pending` ones wait for a reindex.
+       * Only keywords find a document until it is `indexed`: `indexing` OCR or vectors are in progress, `failed` ones
+       * can be retried and `pending` ones wait for a reindex.
        */
       embedding: z.enum(["indexed", "indexing", "failed", "pending", "off"]),
-      /** Why a `failed` document has no vectors. */
+      /** Why indexing a `failed` document did not finish. */
       error: z.string().optional(),
     }),
   ),

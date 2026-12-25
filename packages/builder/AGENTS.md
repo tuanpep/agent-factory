@@ -75,6 +75,10 @@ live registry, and wires the engine to it. Any save or settings update recompile
 - `reranker.ts` is the port that reorders hybrid search hits (`knowledge.reranker`, unset by default), with its adapter
   in `reranker/`. Search must never fail or wait past the timeout because of it.
 
+- `ocr.ts` is the port that reads scanned PDFs and tables (`knowledge.ocr`, unset by default), with its adapter in
+  `ocr/`. Only the background indexer calls it, outside the write queue. What it read is stored beside the original and
+  is what a reindex splits again.
+
 ## Domain modules
 
 `builder.ts` wires domains; a domain's logic lives in its own module: `knowledge-bases.ts`, `toolboxes.ts`

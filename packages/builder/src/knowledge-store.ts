@@ -48,7 +48,7 @@ export interface Store {
   ): Promise<Knowledge.Document>
   /**
    * Swaps a stored document's chunks, vectors and index version for new ones in one write; false when the document is
-   * missing. `document.chunks` is the number of new chunks.
+   * missing. `document.chunks` is the number of new chunks and `document.chars` the length of their text.
    */
   replaceChunks(document: Knowledge.Document, chunks: readonly Chunk[], embedding?: ChunkEmbedding): Promise<boolean>
   /**
