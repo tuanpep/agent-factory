@@ -1795,6 +1795,11 @@ OAuth the `flow` (`authorizationCode` or `clientCredentials`), fixed `authorizat
 is attached only when the request URL matches the scheme's exact host and transport scheme; previews show
 `${secret:<schemeID>}` placeholders.
 
+Studio's Tools area has a Marketplace tab of curated connectors. Adding one copies a toolbox draft into this install;
+nothing installs at run time. Custom connection creates an HTTP API or remote MCP toolbox draft from a short form.
+An agent can pin the toolbox only after it is published. MCP sources still use transport headers, not per-user
+connections.
+
 A **connection** satisfies one auth scheme of one toolbox and is either `personal` (owned by one user, who along with
 admins may see its metadata, create it, re-authorize it or delete it) or `shared` (org-owned; only admins may create,
 edit, re-authorize or delete it). A user has at most one personal connection per toolbox scheme and each toolbox scheme

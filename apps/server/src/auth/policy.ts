@@ -178,6 +178,11 @@ export const MATRIX: Record<string, Policy> = {
   "catalog.tools": "authenticated",
   "catalog.categories": "authenticated",
 
+  "marketplace.list": "authenticated",
+  "marketplace.get": "authenticated",
+  "marketplace.add": "authenticated",
+  "marketplace.custom": "authenticated",
+
   "toolbox.list": "authenticated",
   "toolbox.create": "authenticated",
   "toolbox.get": "authenticated",

@@ -67,6 +67,8 @@ it.each([
   ["/agents/agt_1", "agents"],
   ["/toolboxes/new", "tools"],
   ["/catalog/orders_list", "tools"],
+  ["/marketplace", "tools"],
+  ["/marketplace/custom", "tools"],
   ["/registry/prm_1", "library"],
   ["/audit/runs", "runs"],
   ["/audit", "settings"],
