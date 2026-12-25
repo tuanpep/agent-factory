@@ -104,6 +104,8 @@ export const MATRIX: Record<string, Policy> = {
 
   "agent.list": "authenticated",
   "agent.create": "admin-recent",
+  "agent.suggest": "admin",
+  "agent.createDraft": "admin-recent",
   "agent.get": "authenticated",
   "agent.update": "authenticated",
   "agent.draft": "authenticated",

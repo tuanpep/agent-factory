@@ -8,6 +8,7 @@ import { Agent } from "./agent"
 import { AgentPreview } from "./agent-preview"
 import { AgentRelease } from "./agent-release"
 import { AgentSpec } from "./agent-spec"
+import { AgentSuggestion } from "./agent-suggestion"
 import { AgentTest } from "./agent-test"
 import { Audit } from "./audit"
 import { Auth } from "./auth"
@@ -402,6 +403,15 @@ export const routes = {
       response: AgentSpec.Detail.extend({ effective: Agent.Effective.optional() }),
     },
     update: { method: "PUT", path: "/api/agents/:agentID", body: AgentSpec.UpdateInput, response: AgentSpec.Info },
+    /** Proposes a spec, tools and test cases from a description, limited to what the caller can use. Saves nothing. */
+    suggest: {
+      method: "POST",
+      path: "/api/agents/suggest",
+      body: AgentSuggestion.Input,
+      response: AgentSuggestion.Info,
+    },
+    /** Creates an agent that has no published version, using only resources the caller can use. */
+    createDraft: { method: "POST", path: "/api/agents/drafts", body: AgentSpec.Input, response: AgentSpec.Info },
     draft: { method: "GET", path: "/api/agents/:agentID/draft", response: AgentSpec.Draft },
     preview: {
       method: "GET",

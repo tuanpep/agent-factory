@@ -335,6 +335,12 @@ export function create(options: Options = {}) {
           await send(Api.routes.agent.update, { params: { agentID }, body: input }),
           Api.routes.agent.update.response,
         ),
+      /** A proposal to review; it saves nothing. */
+      suggest: async (input: z.input<typeof Api.routes.agent.suggest.body>) =>
+        read(await send(Api.routes.agent.suggest, { body: input }), Api.routes.agent.suggest.response),
+      /** Creates the agent without publishing a version. */
+      createDraft: async (input: z.input<typeof Api.routes.agent.createDraft.body>) =>
+        read(await send(Api.routes.agent.createDraft, { body: input }), Api.routes.agent.createDraft.response),
       draft: async (agentID: string) =>
         read(await send(Api.routes.agent.draft, { params: { agentID } }), Api.routes.agent.draft.response),
       /** What a run of the saved draft would use. Read only: it starts nothing. */

@@ -305,6 +305,9 @@ function AllAgentsList() {
             >
               {t("manifest.open")}
             </Button>
+            <Button component={Link} href="/agents/draft" variant="default">
+              {t("suggest.open")}
+            </Button>
             <Button
               component={Link}
               href="/agents/new"

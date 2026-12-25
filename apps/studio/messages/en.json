@@ -1063,6 +1063,32 @@
     }
   },
   "Agents": {
+    "suggest": {
+      "open": "Draft from description",
+      "title": "Draft an agent",
+      "intro": "Describe the job. You get a proposal to review; nothing is saved until you create the draft.",
+      "description": "What should the agent do?",
+      "placeholder": "For example: answer customers' questions about returns and refunds.",
+      "provider": "Model provider",
+      "noProvider": "Add a model provider first.",
+      "suggest": "Suggest a draft",
+      "again": "Suggest again",
+      "failed": "No suggestion",
+      "review": "Review the suggestion",
+      "name": "Name",
+      "summary": "Short description",
+      "instructions": "Instructions",
+      "tools": "Tools",
+      "knowledge": "Knowledge bases",
+      "cases": "Test cases",
+      "none": "Nothing suggested.",
+      "rubric": "Judge: {text}",
+      "create": "Create draft agent",
+      "createFailed": "The draft was not created",
+      "casesFailed": "The draft was created, but not every test case was saved",
+      "unpublished": "The agent is created without a published version. Publish it yourself when it is ready.",
+      "openDraft": "Open the draft"
+    },
     "preview": {
       "title": "Run preview",
       "description": "What a run of the saved draft would use for you. Nothing is started.",

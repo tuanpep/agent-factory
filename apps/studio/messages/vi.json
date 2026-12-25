@@ -1063,6 +1063,32 @@
     }
   },
   "Agents": {
+    "suggest": {
+      "open": "Soạn từ mô tả",
+      "title": "Soạn nháp trợ lý",
+      "intro": "Mô tả công việc. Bạn nhận một đề xuất để xem lại; chưa có gì được lưu cho đến khi bạn tạo bản nháp.",
+      "description": "Trợ lý cần làm gì?",
+      "placeholder": "Ví dụ: trả lời câu hỏi của khách về đổi trả và hoàn tiền.",
+      "provider": "Nhà cung cấp mô hình",
+      "noProvider": "Hãy thêm nhà cung cấp mô hình trước.",
+      "suggest": "Đề xuất bản nháp",
+      "again": "Đề xuất lại",
+      "failed": "Không có đề xuất",
+      "review": "Xem lại đề xuất",
+      "name": "Tên",
+      "summary": "Mô tả ngắn",
+      "instructions": "Chỉ dẫn",
+      "tools": "Công cụ",
+      "knowledge": "Kho tri thức",
+      "cases": "Ca kiểm thử",
+      "none": "Không có đề xuất nào.",
+      "rubric": "Giám khảo: {text}",
+      "create": "Tạo trợ lý nháp",
+      "createFailed": "Chưa tạo được bản nháp",
+      "casesFailed": "Đã tạo bản nháp nhưng chưa lưu được hết ca kiểm thử",
+      "unpublished": "Trợ lý được tạo mà không có phiên bản xuất bản. Hãy tự xuất bản khi đã sẵn sàng.",
+      "openDraft": "Mở bản nháp"
+    },
     "preview": {
       "title": "Xem trước khi chạy",
       "description": "Những gì một lần chạy bản nháp đã lưu sẽ dùng cho bạn. Không có gì được khởi chạy.",
