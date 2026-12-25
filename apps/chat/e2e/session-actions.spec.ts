@@ -58,7 +58,14 @@ test("session actions stay on the conversation and use dialogs, not browser prom
     name: vi.Agent.sessionActions,
   });
 
-  await actions.click();
+  // With a mouse, a row shows its menu only under the pointer.
+  const row = history.getByRole("link", { name: session.title });
+  const openActions = async () => {
+    await row.hover();
+    await actions.click();
+  };
+
+  await openActions();
   await expect(page).toHaveURL(/chat=session_1/);
 
   await page.getByRole("menuitem", { name: vi.Agent.renameSession }).click();
@@ -71,7 +78,7 @@ test("session actions stay on the conversation and use dialogs, not browser prom
   await expect(rename).toBeHidden();
   expect(patches).toContainEqual({ title: "Renamed conversation" });
 
-  await actions.click();
+  await openActions();
   await page.getByRole("menuitem", { name: vi.Agent.pinSession }).click();
   await expect
     .poll(() =>
@@ -79,7 +86,7 @@ test("session actions stay on the conversation and use dialogs, not browser prom
     )
     .toBe(true);
 
-  await actions.click();
+  await openActions();
   await page.getByRole("menuitem", { name: vi.Agent.deleteSession }).click();
   const remove = page.getByRole("dialog", { name: vi.Agent.deleteSession });
   await expect(remove).toContainText(vi.Agent.deleteSessionConfirm);
