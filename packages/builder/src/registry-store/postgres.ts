@@ -172,6 +172,13 @@ const STEPS = [
       updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
     );
    CREATE INDEX registry_change_request_item ON registry_change_request (item_id, created_at, id);`,
+  // Label gates were held in memory only, so a restart or another process did not see them.
+  `CREATE TABLE registry_label_gate (
+      item_id TEXT NOT NULL REFERENCES registry_item (id) ON DELETE CASCADE,
+      label   TEXT NOT NULL,
+      gate    JSON NOT NULL,
+      PRIMARY KEY (item_id, label)
+    );`,
 ]
 
 export const migration: Migrations.Plan = { scope: "registry", steps: STEPS }
@@ -571,6 +578,20 @@ export function connect(sql: SQL): RegistryStore.Store {
         }
       })
     },
+    async labelGates() {
+      const rows: { item_id: string; label: string; gate: string }[] =
+        await sql`SELECT item_id, label, gate::text AS gate FROM registry_label_gate`
+      return rows.map((row) => ({
+        itemID: row.item_id,
+        label: row.label,
+        gate: Registry.LabelGate.parse(JSON.parse(row.gate)),
+      }))
+    },
+    async saveLabelGate({ itemID, label, gate }) {
+      await sql`INSERT INTO registry_label_gate (item_id, label, gate)
+        VALUES (${itemID}, ${label}, ${JSON.stringify(gate)}::text::json)
+        ON CONFLICT (item_id, label) DO UPDATE SET gate = excluded.gate`
+    },
     async changeRequests() {
       const rows: ChangeRequestRow[] =
         await sql`SELECT id, item_id, base_version::int AS base_version, revision::int AS revision, state, title,
@@ -596,8 +617,7 @@ export function connect(sql: SQL): RegistryStore.Store {
             review = EXCLUDED.review, conflicts = EXCLUDED.conflicts, updated_at = EXCLUDED.updated_at`
         return
       }
-      const updated: { id: string }[] =
-        await sql`UPDATE registry_change_request SET
+      const updated: { id: string }[] = await sql`UPDATE registry_change_request SET
             base_version = ${record.baseVersion}, revision = ${record.revision}, state = ${record.state},
             title = ${record.title}, description = ${record.description},
             spec = ${JSON.stringify(record.spec)}::text::json, hash = ${record.hash},

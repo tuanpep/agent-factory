@@ -110,3 +110,7 @@ test in `test/knowledge.test.ts` compares them.
   `memory-semantic.ts` embeds entries after a write, outside it; the store's `setEmbedding` rechecks revision, status
   and opt-out, and a missing vector is what survives a restart. Hybrid order is `memory-store/search.ts`, shared by
   both adapters.
+- Definitions are held in memory, and processes that share the stores follow each other through `change-store.ts`
+  (PostgreSQL: `change-store/postgres.ts`). `Builder.create` records every write to a cached store (`trackWrites`); a
+  new write method or cached store joins that list and `reload` in `builder.ts`. `Info.sync()` reloads when another
+  process wrote, and every queued write syncs first so revision and name checks see what is stored.

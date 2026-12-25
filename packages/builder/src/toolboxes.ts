@@ -192,7 +192,38 @@ export async function create(deps: Input) {
 
   /** Replaces the cached toolbox state with what the store holds, after another writer changed it. */
   async function reloadToolboxState() {
+    applyState(await toolboxStore.load())
+    refresh()
+  }
+
+  /**
+   * Reads the stored toolboxes and connects the MCP sources this process has not seen; the returned function swaps
+   * them in. Existing connections stay, so calls in progress are not cut.
+   */
+  async function prepareReload() {
     const fresh = await toolboxStore.load()
+    const known = mcpTargets([...toolboxHeads.values()], [...toolboxVersions.values()].flat())
+    const stored = mcpTargets(fresh.heads, fresh.versions)
+    await Promise.all([...stored].flatMap(([key, target]) => (known.has(key) ? [] : [mcp.start(target)])))
+    return () => {
+      applyState(fresh)
+      for (const key of known.keys()) if (!stored.has(key)) void mcp.close(key)
+    }
+  }
+
+  function mcpTargets(heads: ToolboxStore.HeadRecord[], versions: ToolboxStore.VersionRecord[]) {
+    const active = new Set(heads.flatMap((head) => (head.deletedAt ? [] : [head.id])))
+    return new Map(
+      versions.flatMap((version) => {
+        const found = active.has(version.id) ? mcpSourceOf(version.spec) : undefined
+        if (!found) return []
+        const target = mcpTargetOf(version.spec, found.source, version.id, version.version)
+        return [[target.id, target] as const]
+      }),
+    )
+  }
+
+  function applyState(fresh: ToolboxStore.State) {
     toolboxHeads.clear()
     for (const head of fresh.heads) toolboxHeads.set(head.id, head)
     toolboxMaintainers.clear()
@@ -222,7 +253,6 @@ export async function create(deps: Input) {
     }
     toolboxChangeRequests.clear()
     for (const change of fresh.changeRequests ?? []) toolboxChangeRequests.set(change.id, change)
-    refresh()
   }
 
   function conflictAfterReload(
@@ -2992,6 +3022,7 @@ export async function create(deps: Input) {
     toolboxVersions,
     toolboxHeads,
     reconnectToolboxMcp,
+    prepareReload,
     secretValuesForPins,
     runSecretValues,
     semverOf,

@@ -10,6 +10,7 @@ import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
 import { PostgresAuditStore } from "@xone/builder/audit-store/postgres"
 import type { Builder } from "@xone/builder/builder"
+import { PostgresChangeStore } from "@xone/builder/change-store/postgres"
 import { PostgresChannelStore } from "@xone/builder/channel-store/postgres"
 import { S3FileStore } from "@xone/builder/file-store/s3"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
@@ -26,6 +27,7 @@ import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
 import { PostgresTriggerStore } from "@xone/builder/trigger-store/postgres"
 import { Hosts } from "@xone/contracts/hosts"
 import { Bootstrap } from "./bootstrap"
+import { DefinitionSync } from "./definition-sync"
 import { Lease } from "./lease"
 import { Metrics } from "./metrics"
 import { Server } from "./server"
@@ -54,6 +56,7 @@ const adapters = [
   PostgresAgentTestStore,
   PostgresKnowledgeStore,
   PostgresChannelStore,
+  PostgresChangeStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -79,6 +82,7 @@ const [
   agentTestAdapter,
   knowledgeAdapter,
   channelAdapter,
+  changeAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -96,6 +100,7 @@ const scores = scoreAdapter.connect(sql)
 const agentTests = agentTestAdapter.connect(sql)
 const knowledgeStore = knowledgeAdapter.connect(sql)
 const channelStore = channelAdapter.connect(sql)
+const changes = changeAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -135,6 +140,7 @@ const application = await Server.compose(config, {
   agentTests,
   knowledgeStore,
   channelStore,
+  changes,
   files,
   artifacts,
   env: process.env,
@@ -186,6 +192,8 @@ const stopLease = Lease.keep(
   () => app.settings.current().recovery.leaseSeconds * 1000,
   metrics.leaseRenewalFailed,
 )
+// Agents, registry items, toolboxes and settings another process changed are picked up here.
+const stopDefinitionSync = DefinitionSync.keep(app.sync)
 let stopped = false
 let sweepTimer: ReturnType<typeof setTimeout> | undefined
 // Due cron triggers are claimed by compare-and-swap inside the same periodic loop as orphan recovery.
@@ -264,6 +272,7 @@ const shutdown = () => {
   shuttingDown = true
   stopped = true
   stopLease()
+  stopDefinitionSync()
   if (sweepTimer !== undefined) clearTimeout(sweepTimer)
   clearInterval(artifactSweep)
   if (channelTimer !== undefined) clearTimeout(channelTimer)
