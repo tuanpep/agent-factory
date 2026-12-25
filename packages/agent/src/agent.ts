@@ -1,5 +1,6 @@
 export * as Agent from "./agent"
 
+import type { Provider } from "@xone/contracts/provider"
 import type { ProviderSwitch } from "@xone/contracts/provider-switch"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentSpec } from "@xone/contracts/agent-spec"
@@ -51,6 +52,12 @@ export interface Info {
   provider?: string
   /** The model this agent uses from its provider; unset uses the provider's first model. */
   model?: string
+  /** Reasoning effort, for a model that lists the level. */
+  effort?: Provider.Effort
+  /** Thinking token budget, for a model that takes one. */
+  thinkingBudget?: number
+  /** Most tokens of one model reply; unset uses the platform setting. */
+  maxOutputTokens?: number
   /** Backup provider models, tried in order when the selected one cannot answer. */
   fallbacks?: { provider: string; model: string }[]
   /** The alternatives of an approved provider switch, in the order tried. Never together with `fallbacks`. */

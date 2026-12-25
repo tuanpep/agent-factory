@@ -12,6 +12,7 @@ import { Memory } from "./memory"
 import { ModelChoice } from "./model-choice"
 import { ProviderSwitch } from "./provider-switch"
 import { Permission } from "./permission"
+import { Provider } from "./provider"
 import { Registry } from "./registry"
 import { Release } from "./release"
 import { Scoring } from "./scoring"
@@ -271,6 +272,12 @@ export const Info = z.object({
   provider: Id.Provider.optional(),
   /** A model from the selected provider; unset uses the provider's first model. */
   model: z.string().trim().min(1, "Use a model name").max(200, "Use a model name of at most 200 characters").optional(),
+  /** Reasoning effort. Sent only to a model that lists the level; unset leaves the model's default. */
+  effort: Provider.Effort.optional(),
+  /** Thinking token budget, for models that take thinking with a fixed budget. Ignored by other models. */
+  thinkingBudget: z.number().int().min(1024, "Use at least 1024 tokens").optional(),
+  /** Most tokens of one model reply, reasoning included. Unset uses the platform setting. */
+  maxOutputTokens: z.number().int().positive().optional(),
   /** Up to 3 backup models, tried in order after the selected model's retries run out. */
   fallbacks: z.array(FallbackModel).max(3, "Add at most 3 fallback models").default([]),
   /** Admission checks scored after a run finishes, on the background queue. */
@@ -317,6 +324,16 @@ function validateInput(
   ctx: { addIssue(issue: { code: "custom"; path: (string | number)[]; message: string }): void },
 ) {
   refuseMcpRefs(input, ctx)
+  if (
+    input.thinkingBudget !== undefined &&
+    input.maxOutputTokens !== undefined &&
+    input.thinkingBudget >= input.maxOutputTokens
+  )
+    ctx.addIssue({
+      code: "custom",
+      path: ["thinkingBudget"],
+      message: "Keep the thinking budget under the output limit",
+    })
   if (input.providerSwitch) {
     const refuse = (message: string) => ctx.addIssue({ code: "custom", path: ["providerSwitch"], message })
     if (!input.provider) refuse("Select a model provider before enabling an approved provider switch")

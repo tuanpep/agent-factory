@@ -70,7 +70,7 @@ export const Info = z.object({
   maxStepsCeiling: z.number().int().positive().default(100),
   /** The agent that takes tasks when a request names none. The first primary agent when unset. */
   defaultAgent: z.string().min(1).optional(),
-  /** The most tokens of one model reply, reasoning included. */
+  /** The most tokens of one model reply, reasoning included, for agents that set no output limit. */
   maxTokens: z.number().int().positive().default(8192),
   /** Hard ceiling for any agent's run token budget; compile clamps larger values with a warning. */
   maxTokensCeiling: z.number().int().positive().default(1_000_000),

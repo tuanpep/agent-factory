@@ -1,5 +1,6 @@
 import { AgentSpec } from "@xone/contracts/agent-spec";
 import { Inputs } from "@xone/contracts/inputs";
+import type { Provider } from "@xone/contracts/provider";
 import { Registry } from "@xone/contracts/registry";
 import { z } from "zod";
 
@@ -79,8 +80,16 @@ export type OutputFileDraft = {
 
 export type AgentDraft = Omit<
   AgentSpec.Input,
-  "tools" | "permission" | "limits" | "fallbacks" | "io"
+  | "tools"
+  | "permission"
+  | "limits"
+  | "fallbacks"
+  | "io"
+  | "thinkingBudget"
+  | "maxOutputTokens"
 > & {
+  thinkingBudget: number | string;
+  maxOutputTokens: number | string;
   tools: ToolDraft[];
   rules: RuleRow[];
   maxSteps: number | string;
@@ -126,7 +135,8 @@ export const DEFAULT_OUTPUT_MESSAGES: OutputMessages = {
   duplicateField: "Use each result field name once.",
   preservedField: "This name is used by a preserved result field.",
   options: "Add at least one option.",
-  schemaRoot: "The result schema must describe an object. Remove it to continue.",
+  schemaRoot:
+    "The result schema must describe an object. Remove it to continue.",
   schema: "The result schema cannot be used. Fix or remove it.",
   fileName: "Name the file.",
   duplicateFile: "Another expected file already uses this name.",
@@ -146,6 +156,9 @@ export const emptyDraft = (): AgentDraft => ({
   mode: "primary",
   provider: undefined,
   model: undefined,
+  effort: undefined,
+  thinkingBudget: "",
+  maxOutputTokens: "",
   fallbacks: [],
   scoring: { scorers: [] },
   prompts: [],
@@ -254,6 +267,34 @@ const outputFileRows = (
     source: file,
   }));
 
+/** A provider as the list returns it: with what each of its models supports. */
+export type ModelProvider = Provider.Info &
+  Partial<Pick<Provider.Detail, "resolved">>;
+
+/** What the model an agent would run on supports. Undefined without a provider or a record. */
+export function modelSupport(
+  providers: readonly ModelProvider[],
+  provider: string | undefined,
+  model: string | undefined,
+): Provider.Capabilities | undefined {
+  const found = providers.find((item) => item.id === provider);
+  return found?.resolved?.[model ?? found.models[0] ?? ""];
+}
+
+/** The model settings left after a change of model: those the new one does not take are dropped. */
+export function supportedSettings(
+  draft: Pick<AgentDraft, "effort" | "thinkingBudget">,
+  support: Provider.Capabilities | undefined,
+): Pick<AgentDraft, "effort" | "thinkingBudget"> {
+  return {
+    effort:
+      draft.effort && support?.efforts.includes(draft.effort)
+        ? draft.effort
+        : undefined,
+    thinkingBudget: support?.thinking === "budget" ? draft.thinkingBudget : "",
+  };
+}
+
 /** Converts a stored agent into the editable draft, keeping reference and rule order. */
 export function toDraft(spec: AgentSpec.Info): AgentDraft {
   const { id: _, tools, permission, limits, io, ...rest } = spec;
@@ -272,6 +313,8 @@ export function toDraft(spec: AgentSpec.Info): AgentDraft {
     inputFiles: inputFilesFrom(io?.input?.files),
     tools: tools.map(toToolDraft),
     rules: toRows(permission),
+    thinkingBudget: spec.thinkingBudget ?? "",
+    maxOutputTokens: spec.maxOutputTokens ?? "",
     maxSteps: limits.maxSteps ?? "",
     maxDelegations: limits.maxDelegations ?? "",
     maxTokens: limits.budget?.maxTokens ?? "",
@@ -709,6 +752,9 @@ export function toInput(
     category,
     provider,
     model,
+    effort,
+    thinkingBudget,
+    maxOutputTokens,
     fallbacks,
     inputFields,
     inputFiles,
@@ -749,6 +795,8 @@ export function toInput(
   const maxDelegationsValue = optionalNumber(maxDelegations);
   const maxTokensValue = optionalNumber(maxTokens);
   const maxCostValue = optionalNumber(maxCost);
+  const thinkingBudgetValue = optionalNumber(thinkingBudget);
+  const maxOutputTokensValue = optionalNumber(maxOutputTokens);
   const budget = {
     ...(maxTokensValue === undefined ? {} : { maxTokens: maxTokensValue }),
     ...(maxCostValue === undefined ? {} : { maxCost: maxCostValue }),
@@ -812,6 +860,13 @@ export function toInput(
   const parsed = AgentSpec.Input.safeParse({
     ...rest,
     ...(provider ? { provider } : {}),
+    ...(effort ? { effort } : {}),
+    ...(thinkingBudgetValue === undefined
+      ? {}
+      : { thinkingBudget: thinkingBudgetValue }),
+    ...(maxOutputTokensValue === undefined
+      ? {}
+      : { maxOutputTokens: maxOutputTokensValue }),
     ...(model ? { model } : {}),
     fallbacks: fallbacks.map((fallback) => ({
       provider: fallback.provider,

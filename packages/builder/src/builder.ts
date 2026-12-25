@@ -1615,7 +1615,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       ProviderSwitch.refusal({
         ...input,
         approvals: switchApprovals(),
-        maxTokens: (input.agent as ReleasedAgent).release?.maxTokens ?? state.settings.maxTokens,
+        maxTokens:
+          input.agent.maxOutputTokens ?? (input.agent as ReleasedAgent).release?.maxTokens ?? state.settings.maxTokens,
       }),
     model: options.model,
     workspaceFiles: async (runID) => {
@@ -2159,7 +2160,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
             riskSummary: riskSummary(agent),
             runTokenBudget: budget === undefined ? { source: "unset" } : { source: "agent", value: budget },
             // The configured completion limit is applied by Host's model, not by an injected model.
-            ...(options.model ? {} : { completionTokenLimit: { value: state.settings.maxTokens, source: "server" } }),
+            ...(options.model
+              ? {}
+              : {
+                  completionTokenLimit:
+                    agent.maxOutputTokens === undefined
+                      ? { value: state.settings.maxTokens, source: "server" }
+                      : { value: agent.maxOutputTokens, source: "agent" },
+                }),
             ceiling: ceilingSource,
           },
         }
@@ -2324,11 +2332,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
           .map((record) => ({
             ...structuredClone(record.info),
             revision: providerRevisions.get(record.info.id) ?? 1,
+            resolved: resolvedCapabilities(record.info),
           }))
           .toSorted((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id)),
       get: (id) => {
         const record = providerRecords.get(id)
-        return record ? { ...structuredClone(record.info), revision: providerRevisions.get(id) ?? 1 } : undefined
+        return record
+          ? {
+              ...structuredClone(record.info),
+              revision: providerRevisions.get(id) ?? 1,
+              resolved: resolvedCapabilities(record.info),
+            }
+          : undefined
       },
       create: (input, actor) =>
         serialize(async () => {
@@ -2377,7 +2392,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
             entry.revision,
             Hash.sha256({ info, apiKey: true }),
           )
-          return { provider: { ...structuredClone(info), revision: entry.revision } }
+          return {
+            provider: {
+              ...structuredClone(info),
+              revision: entry.revision,
+              resolved: resolvedCapabilities(info),
+            },
+          }
         }),
       update: (id, input, actor) =>
         serialize(async () => {
@@ -2457,7 +2478,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
             entry.revision,
             Hash.sha256({ info, apiKeyUpdated: data.apiKey !== undefined }),
           )
-          return { provider: { ...structuredClone(info), revision: entry.revision } }
+          return {
+            provider: {
+              ...structuredClone(info),
+              revision: entry.revision,
+              resolved: resolvedCapabilities(info),
+            },
+          }
         }),
       remove: (id, actor) =>
         serialize(async () => {
@@ -6021,6 +6048,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return { items: resolvedItems, failedIds, failures, pins, warnings, ceilingItem }
   }
 
+  function resolvedCapabilities(info: Provider.Info) {
+    return Object.fromEntries(info.models.map((model) => [model, ModelCapabilities.of(info, model)]))
+  }
+
   type CompiledAgent = Exclude<ReturnType<typeof AgentSpec.compile>, { errors: FieldError[] }>
 
   /**
@@ -6488,9 +6519,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             name: record.info.name,
             models: record.info.models,
             ...(record.info.pricing ? { pricing: record.info.pricing } : {}),
-            capabilities: Object.fromEntries(
-              record.info.models.map((model) => [model, ModelCapabilities.of(record.info, model)]),
-            ),
+            capabilities: resolvedCapabilities(record.info),
           }
         },
       },
@@ -11803,7 +11832,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ...(agent.budget?.maxTokens === undefined ? {} : { maxTokens: agent.budget.maxTokens }),
         ...(agent.budget?.maxCost === undefined ? {} : { maxCost: agent.budget.maxCost }),
         // The configured completion limit is applied by Host's model, not by an injected model.
-        ...(options.model ? {} : { completionTokens: base.maxTokens }),
+        ...(options.model ? {} : { completionTokens: agent.maxOutputTokens ?? base.maxTokens }),
       },
       context: {
         ...AgentPreviewEstimate.context(agent),

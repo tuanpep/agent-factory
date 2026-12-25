@@ -303,6 +303,9 @@
       "sections": "Các mục"
     },
     "fields": {
+      "effort": "Mức độ suy luận",
+      "thinkingBudget": "Ngân sách suy nghĩ",
+      "maxOutputTokens": "Giới hạn đầu ra",
       "action": "Hành động",
       "allowHosts": "Máy chủ cho phép",
       "apiKey": "Khóa API",
@@ -1324,6 +1327,21 @@
     "model": "Mô hình",
     "modelHint": "Bỏ trống sẽ dùng mô hình đầu tiên của nhà cung cấp.",
     "modelPlaceholder": "Mặc định nhà cung cấp ({name})",
+    "effort": "Mức độ suy luận",
+    "effortHint": "Mô hình bỏ bao nhiêu công sức cho một câu trả lời.",
+    "modelDefault": "Mặc định của mô hình",
+    "efforts": {
+      "low": "Thấp",
+      "medium": "Trung bình",
+      "high": "Cao",
+      "xhigh": "Rất cao",
+      "max": "Tối đa"
+    },
+    "thinkingBudget": "Ngân sách suy nghĩ (token)",
+    "thinkingBudgetHint": "Số token mô hình được dùng để suy nghĩ trước khi trả lời.",
+    "thinkingOff": "Không suy nghĩ",
+    "maxOutputTokens": "Giới hạn đầu ra (token)",
+    "maxOutputTokensHint": "Số token tối đa của một câu trả lời, gồm cả suy luận.",
     "fallbacks": "Mô hình dự phòng",
     "fallbacksHint": "Được thử lần lượt khi mô hình đã chọn hết lượt thử lại.",
     "fallbacksEmpty": "Chưa có mô hình dự phòng.",
