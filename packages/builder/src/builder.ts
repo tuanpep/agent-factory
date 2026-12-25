@@ -8700,42 +8700,69 @@ export async function create(config: Config.Resolved, options: Options): Promise
       token.refreshToken === undefined
         ? fresh.sealed.refreshToken
         : await ConnectionStore.seal(secretBox, fresh, "refreshToken", token.refreshToken)
-    const next: ConnectionStore.Record = {
-      ...fresh,
+    /** The refreshed record on top of `base`, which holds the tokens the refresh started from. */
+    const refreshed = (base: ConnectionStore.Record): ConnectionStore.Record => ({
+      ...base,
       status: "authorized",
       sealed: {
-        clientSecret: fresh.sealed.clientSecret,
+        clientSecret: base.sealed.clientSecret,
         accessToken: sealedAccess,
-        refreshToken: sealedRefresh,
+        refreshToken: token.refreshToken === undefined ? base.sealed.refreshToken : sealedRefresh,
       },
-      scopes: token.scopes ?? fresh.scopes,
+      scopes: token.scopes ?? base.scopes,
       tokenExpiresAt:
         token.expiresInSeconds === undefined
           ? null
           : new Date(Date.now() + token.expiresInSeconds * 1000).toISOString(),
       updatedAt: new Date().toISOString(),
-    }
-    try {
-      await connectionStore.update(next, entry.revision)
-    } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) throw cause
-      const latest = await connectionEntry(record.id)
-      if (
-        latest &&
-        latest.value.status === "authorized" &&
-        latest.value.sealed.accessToken &&
-        !needsRefresh(latest.value)
-      ) {
-        await refreshConnections()
-        return openAccessToken(latest.value, scheme)
+    })
+    // A re-wrap or another edit may save the record meanwhile. While it still holds the same tokens, the new ones go on
+    // top of it: the provider may already have retired the old refresh token.
+    let target = entry
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await connectionStore.update(refreshed(target.value), target.revision)
+        break
+      } catch (cause) {
+        if (!(cause instanceof Revision.ConflictError)) throw cause
+        const latest = await connectionEntry(record.id)
+        if (latest && attempt < 3 && (await sameTokens(latest.value, fresh))) {
+          target = latest
+          continue
+        }
+        if (
+          latest &&
+          latest.value.status === "authorized" &&
+          latest.value.sealed.accessToken &&
+          !needsRefresh(latest.value)
+        ) {
+          await refreshConnections()
+          return openAccessToken(latest.value, scheme)
+        }
+        throw new Tool.Error(
+          `Connection '${record.id}' for auth scheme '${scheme.id}' changed while refreshing its token; try again`,
+        )
       }
-      throw new Tool.Error(
-        `Connection '${record.id}' for auth scheme '${scheme.id}' changed while refreshing its token; try again`,
-      )
     }
     await refreshConnections()
     rememberRunTokens([token.accessToken, ...(token.refreshToken === undefined ? [] : [token.refreshToken])])
     return token.accessToken
+  }
+
+  /** Whether two versions of a connection are still authorized with the same tokens, however they are sealed. */
+  async function sameTokens(latest: ConnectionStore.Record, used: ConnectionStore.Record): Promise<boolean> {
+    if (!secretBox || latest.disabled || latest.status !== "authorized" || latest.clientID !== used.clientID)
+      return false
+    const field = used.sealed.refreshToken ? "refreshToken" : "accessToken"
+    const [before, after] = [used.sealed[field], latest.sealed[field]]
+    if (!before || !after) return false
+    return Promise.all([
+      ConnectionStore.open(secretBox, used, field, before),
+      ConnectionStore.open(secretBox, latest, field, after),
+    ]).then(
+      ([first, second]) => first === second,
+      () => false,
+    )
   }
 
   async function resolveOAuthValue(record: ConnectionStore.Record, scheme: Toolbox.AuthScheme): Promise<string> {

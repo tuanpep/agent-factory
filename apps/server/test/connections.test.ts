@@ -1258,3 +1258,96 @@ test("signing in through the OAuth callback resumes the run that waits for that 
   expect(events.find((event) => event.type === "connection.resolved")).toMatchObject({ outcome: "connected" })
   expect(JSON.stringify(events)).not.toContain("oauth-access-signed-in")
 })
+
+test("a refresh keeps its rotated tokens when the connection was re-wrapped meanwhile", async () => {
+  const api = oauthApi()
+  api.setTokenHandler((params) =>
+    params.get("grant_type") === "refresh_token"
+      ? Response.json({
+          access_token: "rotated-access-token",
+          token_type: "Bearer",
+          expires_in: 3600,
+          refresh_token: "rotated-refresh-token",
+        })
+      : Response.json({
+          access_token: "initial-access-token",
+          token_type: "Bearer",
+          expires_in: 1,
+          refresh_token: "initial-refresh-token",
+        }),
+  )
+  const stored = ConnectionStore.memory()
+  const key = await SecretBox.create(KEYRING)
+  let rewrapNext = false
+  // Another request re-seals the same tokens between the refresh reading the record and saving the new ones.
+  const connections: ConnectionStore.Store = {
+    ...stored,
+    update: async (record, expectedRevision) => {
+      if (rewrapNext && record.scope === "personal") {
+        rewrapNext = false
+        const entry = (await stored.entries()).find((candidate) => candidate.value.id === record.id)!
+        const reseal = async (field: "accessToken" | "refreshToken") =>
+          ConnectionStore.seal(
+            key,
+            entry.value,
+            field,
+            await ConnectionStore.open(key, entry.value, field, entry.value.sealed[field]!),
+          )
+        const sealed = {
+          ...entry.value.sealed,
+          accessToken: await reseal("accessToken"),
+          refreshToken: await reseal("refreshToken"),
+        }
+        await stored.update({ ...entry.value, sealed }, entry.revision)
+      }
+      return stored.update(record, expectedRevision)
+    },
+  }
+  const ctx = await setup({
+    connections,
+    script: [{ calls: [{ name: "orders_get_order", arguments: { id: "1" } }] }, { text: "Done." }],
+  })
+  const alice = await user(ctx.url, ctx.identity, "alice@example.test", "Alice")
+  const box = await published(
+    ctx,
+    oauthToolboxInput(api.url, {
+      id: "orders_oauth",
+      type: "oauth2",
+      flow: "authorizationCode",
+      authorizationUrl: `${api.url}/authorize`,
+      tokenUrl: `${api.url}/token`,
+      scopes: ["orders.read"],
+    }),
+  )
+  await ctx.admin.connection.create({
+    toolboxID: box.id,
+    authSchemeID: "orders_oauth",
+    scope: "shared",
+    clientID: "client-1-id",
+    clientSecret: "client-secret-value-123",
+  })
+  const connection = await alice.connection.create({
+    toolboxID: box.id,
+    authSchemeID: "orders_oauth",
+    scope: "personal",
+  })
+  const started = await alice.connection.oauthStart({
+    toolboxID: box.id,
+    authSchemeID: "orders_oauth",
+    scope: "personal",
+    connectionID: connection.id,
+  })
+  const state = new URL(started.authorizationUrl).searchParams.get("state")!
+  await fetch(`${ctx.url}/api/connections/oauth/callback?state=${state}&code=code-alice`)
+  const agent = await createAgent(ctx.app, box.id, box.version, "oauth-rewrap", { orders_oauth: "per-user" })
+
+  rewrapNext = true
+  const run = await ctx.app.engine.run({ task: "alice", agentID: agent.id, userID: alice.account.id })
+
+  expect(run.status).toBe("completed")
+  expect(api.apiRequests.at(-1)?.auth).toBe("Bearer rotated-access-token")
+  const record = (await stored.get(connection.id))!
+  expect(await ConnectionStore.open(key, record, "refreshToken", record.sealed.refreshToken!)).toBe(
+    "rotated-refresh-token",
+  )
+})
