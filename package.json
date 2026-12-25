@@ -13,6 +13,7 @@
     "dev:landing": "bun run --cwd apps/landing dev",
     "demo:model": "bun run demo/mock-model.ts",
     "demo:seed": "bun run demo/seed.ts",
+    "eval:retrieval": "bun run --cwd packages/builder eval:retrieval",
     "xone": "bun run apps/cli/src/main.ts",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",

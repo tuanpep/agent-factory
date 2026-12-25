@@ -1,0 +1,53 @@
+# Retrieval set
+
+Questions with their expected passages, in English and Vietnamese, to judge changes to knowledge search. All content
+is original and synthetic.
+
+```sh
+bun run eval:retrieval              # tables, and the questions missed in the top 5
+bun run eval:retrieval -- --json    # every question's ranks
+```
+
+It splits the documents with `KnowledgeIndex.chunk`, indexes them in the memory `KnowledgeStore` and searches with
+keywords only: no embeddings, model or database, so every run gives the same numbers. The PostgreSQL adapter ranks the
+same way (see the parity test in `../knowledge.test.ts`). `RetrievalEval.run` in `../../src/retrieval-eval.ts` takes
+another `store` or `chunk` function to compare against.
+
+## The set
+
+`v1/set.json` lists the documents (in `v1/documents`) and the questions. An expected passage is a document and a
+verbatim quote from it, so it stays valid when chunk boundaries change: a hit is relevant when it comes from that
+document and contains the quote. A quote that no chunk holds whole counts as missed and is listed as unreachable.
+
+| category | what it tests |
+|---|---|
+| direct | the question shares its words with the passage |
+| rare-word | a code or uncommon term, in some questions buried among common words |
+| distractor | a long passage elsewhere repeats the question's words without answering |
+| paraphrase | the answer uses different words |
+| multi-passage | two passages in different documents |
+| no-diacritics | Vietnamese typed without tone marks |
+| cross-language | the question and the passage are in different languages |
+
+Do not edit a published version's documents or questions, because its numbers stop being comparable. Add `v2` beside
+it instead and point `../../src/retrieval-eval-cli.ts` at it.
+
+Limits: the set is small (12 documents, 29 chunks), so read recall@1, MRR and nDCG rather than recall@10, and treat a
+change in one or two questions of a small category as noise.
+
+## Baseline
+
+Set v1, keyword ranking, 1200-character chunks with 150 overlap, 2026-12-25.
+
+| group | questions | recall@1 | recall@3 | recall@5 | recall@10 | MRR@10 | nDCG@10 |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| all | 51 | 0.637 | 0.775 | 0.873 | 0.922 | 0.752 | 0.788 |
+| en | 25 | 0.580 | 0.760 | 0.840 | 0.920 | 0.707 | 0.757 |
+| vi | 26 | 0.692 | 0.788 | 0.904 | 0.923 | 0.796 | 0.818 |
+| direct | 9 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| rare-word | 15 | 0.600 | 0.800 | 1.000 | 1.000 | 0.743 | 0.806 |
+| distractor | 11 | 0.818 | 1.000 | 1.000 | 1.000 | 0.909 | 0.933 |
+| paraphrase | 7 | 0.286 | 0.286 | 0.571 | 0.857 | 0.388 | 0.495 |
+| multi-passage | 4 | 0.375 | 0.875 | 0.875 | 1.000 | 0.875 | 0.841 |
+| cross-language | 2 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| no-diacritics | 3 | 0.667 | 0.667 | 0.667 | 0.667 | 0.667 | 0.667 |
