@@ -1,0 +1,29 @@
+Quarterly planning notes
+
+Travel budget discussion
+
+The travel budget came up again. Several people said the travel policy is hard to follow, that travel approval takes too long, and that travel booking through the portal is slow. Nobody proposed changing the travel limits this quarter. The travel team will gather examples of travel requests that were delayed and bring the travel examples to the next travel review. It was agreed that travel matters and that travel feedback is welcome. Someone asked whether the travel budget for the conference is separate from the general travel budget, and the answer was that the travel lead would check. A hotel near the venue was mentioned, and a hotel in the old town, but no hotel was chosen and no hotel rate was agreed. Claims were also discussed: claim forms, claim status, claim reminders and the claim queue. The group wants a claim dashboard so that a person can see where a claim is.
+
+Leave planning
+
+Leave over the summer needs planning. Managers asked people to put leave in the calendar early, because leave that arrives late makes cover hard. There was a long discussion about leave requests, leave balances, leave carried over, and whether leave shown in the calendar matches leave shown in payroll. No change to leave rules was decided. The people team will write a short note about leave and send it out. Parental leave was mentioned once when someone asked who would cover the support queue, and sick leave was mentioned in passing.
+
+Backup and server topics
+
+The backup job has been noisy. Alerts about the backup fire at night and the backup owner is tired of them. The team talked about the backup schedule, backup storage cost, backup retention, backup encryption and whether the backup alerts should page anyone at all. No decision was taken beyond asking the backup owner to tune the thresholds. A server migration was also proposed. The server team wants a server inventory first, listing each server, its server owner and the server age. The restore drill was praised but nobody had the numbers from it to hand.
+
+Laptops and printers
+
+Laptops are getting old and several people want a new laptop. The label printer in the warehouse jammed twice and someone suggested buying a second printer. A printer that overheats was blamed on the summer weather. The printer supplier will be contacted.
+
+Safety and the warehouse
+
+The warehouse team reported that the forklift training session was well attended. Forklift refresher dates will be posted. Racking was inspected and the racking report is pending. The fire drill went smoothly apart from a few people who took their bags. The cold store heater was discussed and the cold store sensor was replaced. Safety shoes can be ordered through the portal.
+
+Laboratory
+
+The laboratory asked for more calendar slots. The centrifuge queue is long on Mondays. Someone left the autoclave door open. A new balance was requested, and the balance request will be reviewed with the other equipment requests in the next budget round.
+
+Any other business
+
+The office plants need watering. The coffee machine will be serviced. The next planning meeting keeps the same time, and notes will be shared in the team folder. People were reminded to read the policies before asking questions about them, and to raise a ticket instead of sending a direct message when something is broken.
