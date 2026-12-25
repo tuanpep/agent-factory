@@ -72,6 +72,7 @@ import { Native } from "@xone/tools/native"
 
 import { Access } from "./access"
 import { AgentTestAssertions } from "./agent-test-assertions"
+import { AgentTestConversation } from "./agent-test-conversation"
 import { AgentTestIsolation } from "./agent-test-isolation"
 import { AgentTestStore } from "./agent-test-store"
 import { AgentTestTrials } from "./agent-test-trials"
@@ -1943,7 +1944,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!specs.has(agentID)) return undefined
           const parsed = AgentTest.CaseInput.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          const referenceErrors = agentTestReferenceErrors(parsed.data.assertions)
+          const referenceErrors = agentTestReferenceErrors(parsed.data)
           if (referenceErrors.length) return { errors: referenceErrors }
           const now = new Date().toISOString()
           return agentTestStore.createCase(
@@ -1964,10 +1965,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!existing) return undefined
           const parsed = AgentTest.CaseInput.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          const referenceErrors = agentTestReferenceErrors(parsed.data.assertions)
+          const referenceErrors = agentTestReferenceErrors(parsed.data)
           if (referenceErrors.length) return { errors: referenceErrors }
           // An update replaces the case, so an optional field left out is removed.
-          const { script, dataset, approvals, trials, passRate, ...kept } = existing
+          const { conversation, script, dataset, approvals, trials, passRate, ...kept } = existing
           return agentTestStore.updateCase(
             AgentTest.Case.parse({
               ...kept,
@@ -2531,8 +2532,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const testCases = (
             await Promise.all(
               [...specs.keys()].map(async (agentID) =>
-                (await agentTestStore.listCases(agentID)).filter((testCase) =>
-                  testCase.assertions.some((assertion) => assertion.type === "judge" && assertion.provider === id),
+                (await agentTestStore.listCases(agentID)).filter(
+                  (testCase) =>
+                    testCase.assertions.some((assertion) => assertion.type === "judge" && assertion.provider === id) ||
+                    (testCase.conversation?.type === "simulated" && testCase.conversation.provider === id),
                 ),
               ),
             )
@@ -3945,12 +3948,30 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (reply) void testHost.engine.permission.reply(event.request.id, reply)
     })
 
-    const started = performance.now()
-    const outcome = await testHost.engine.run({ task: testCase.task, agentID: agentSpec.id })
-    const latencyMs = Math.round(performance.now() - started)
-    const runs = await testRuns(testStore, outcome.runID)
-    const files = await Promise.all(runs.map((run) => isolation.artifacts.list(run.info.id)))
+    // Turns after the first continue a session, which needs a title of its own so that none is generated.
+    const session = testCase.conversation
+      ? await testHost.engine.createSession({ agentID: agentSpec.id, title: testCase.name })
+      : undefined
     const secrets = redactionValues()
+    const redact = (text: string) => redactText(text, secrets)
+    const { outcome, runs, latencyMs, transcript, cut } = await AgentTestConversation.run({
+      task: testCase.task,
+      conversation: testCase.conversation,
+      redact,
+      userModel: (user) => providerModel(user.provider, user.model),
+      unanswered: () => isolation.strict && isolation.unmatched.length > 0,
+      async send(message, turn) {
+        const started = performance.now()
+        const outcome = await testHost.engine.run({
+          task: message,
+          ...(turn && session ? {} : { agentID: agentSpec.id }),
+          ...(session ? { sessionID: session.id } : {}),
+        })
+        const latencyMs = Math.round(performance.now() - started)
+        return { outcome, latencyMs, runs: await testRuns(testStore, outcome.runID) }
+      },
+    })
+    const files = await Promise.all(runs.map((run) => isolation.artifacts.list(run.info.id)))
     const results = await AgentTestAssertions.evaluate(
       testCase.assertions,
       {
@@ -3963,8 +3984,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       {
         task: testCase.task,
         judgeModel: (assertion) => providerModel(assertion.provider, assertion.model),
-        redact: (text) => redactText(text, secrets),
+        redact,
         skipJudge: isolation.strict && isolation.unmatched.length > 0,
+        ...(transcript ? { transcript } : {}),
       },
     )
     const unmatched = [...new Set(isolation.unmatched)]
@@ -3974,6 +3996,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       latencyMs,
       unmatched,
       incomplete: isolation.strict && unmatched.length > 0,
+      ...(cut === undefined ? {} : { cut }),
+      ...(transcript ? { transcript } : {}),
     }
   }
 
@@ -6303,24 +6327,28 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return []
   }
 
-  /** Validates judge assertions' Studio provider and model references before a test case is saved. */
-  function agentTestReferenceErrors(assertions: readonly AgentTest.Assertion[]): FieldError[] {
-    return assertions.flatMap((assertion, index) => {
-      if (assertion.type !== "judge") return []
-      const record = providerRecords.get(assertion.provider)
-      if (!record)
-        return [{ path: ["assertions", index, "provider"], message: `Unknown model provider '${assertion.provider}'` }]
-      const keyError = providerKeyErrors.get(assertion.provider)
-      if (keyError) return [{ path: ["assertions", index, "provider"], message: keyError }]
-      if (assertion.model !== undefined && !record.info.models.includes(assertion.model))
+  /** Validates the Studio provider and model references of judges and a simulated user before a case is saved. */
+  function agentTestReferenceErrors(testCase: Pick<AgentTest.Case, "assertions" | "conversation">): FieldError[] {
+    const referenceErrors = (ref: { provider: string; model?: string }, path: FieldError["path"]): FieldError[] => {
+      const record = providerRecords.get(ref.provider)
+      if (!record) return [{ path: [...path, "provider"], message: `Unknown model provider '${ref.provider}'` }]
+      const keyError = providerKeyErrors.get(ref.provider)
+      if (keyError) return [{ path: [...path, "provider"], message: keyError }]
+      if (ref.model !== undefined && !record.info.models.includes(ref.model))
         return [
           {
-            path: ["assertions", index, "model"],
-            message: `Model '${assertion.model}' is not available in provider '${record.info.name}'`,
+            path: [...path, "model"],
+            message: `Model '${ref.model}' is not available in provider '${record.info.name}'`,
           },
         ]
       return []
-    })
+    }
+    return [
+      ...testCase.assertions.flatMap((assertion, index) =>
+        assertion.type === "judge" ? referenceErrors(assertion, ["assertions", index]) : [],
+      ),
+      ...(testCase.conversation?.type === "simulated" ? referenceErrors(testCase.conversation, ["conversation"]) : []),
+    ]
   }
 
   /** Resolved tool risk and default permission counts for the agent editor summary. */

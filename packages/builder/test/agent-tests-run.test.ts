@@ -658,3 +658,153 @@ describe("repeated trials", () => {
     expect(ReleaseGate.caseHash(updated)).not.toBe(ReleaseGate.caseHash(testCase))
   })
 })
+
+describe("conversation cases", () => {
+  async function agentOf(ctx: Awaited<ReturnType<typeof setup>>) {
+    const agent = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "talker", prompt: "Answer." }))
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+    return agent.spec
+  }
+
+  async function ran(ctx: Awaited<ReturnType<typeof setup>>, agentID: string, input: Partial<AgentTest.CaseInput>) {
+    const created = await ctx.builder.agentTests.create(agentID, {
+      name: "talk",
+      task: "Refund my order",
+      assertions: [{ type: "finished_ok" }],
+      ...input,
+    })
+    if (!created || "errors" in created) throw new Error(JSON.stringify(created))
+    const run = await ctx.builder.agentTests.run(agentID, {
+      caseID: created.id,
+      candidate: { agent: { draft: true } },
+      model: "scripted",
+    })
+    if (!run || "errors" in run) throw new Error(JSON.stringify(run))
+    return { testCase: created, run }
+  }
+
+  test("sends scripted turns in one conversation and covers all of them", async () => {
+    await using ctx = await setup([{ text: "Which order?" }, { text: "Order 42 is refunded." }])
+    const agent = await agentOf(ctx)
+    const { testCase, run } = await ran(ctx, agent.id, {
+      conversation: { type: "scripted", turns: ["It is order 42"] },
+      assertions: [{ type: "finished_ok" }, { type: "answer_contains", text: "refunded" }],
+    })
+    expect(run.status).toBe("passed")
+    expect(run.transcript).toEqual({
+      ended: "script_end",
+      turns: [
+        { user: "Refund my order", answer: "Which order?" },
+        { user: "It is order 42", answer: "Order 42 is refunded." },
+      ],
+    })
+    expect(run.usage!.tokens).toBe(30)
+    expect(ctx.scripted.requests[1]!.messages.map((message) => message.content)).toContain("Which order?")
+    expect(ReleaseGate.caseHash(testCase)).not.toBe(ReleaseGate.caseHash({ ...testCase, conversation: undefined }))
+    const updated = await ctx.builder.agentTests.update(agent.id, testCase.id, {
+      name: testCase.name,
+      task: testCase.task,
+      assertions: testCase.assertions,
+    })
+    expect(updated).not.toHaveProperty("conversation")
+  })
+
+  test("a script of the case answers every turn, and a turn that fails leaves the rest unsent", async () => {
+    await using ctx = await setup()
+    const agent = await agentOf(ctx)
+    const { run } = await ran(ctx, agent.id, {
+      conversation: { type: "scripted", turns: ["second", "third"] },
+      script: [{ text: "one" }],
+      assertions: [{ type: "answer_not_contains", text: "never" }],
+      trials: 2,
+    })
+    expect(run.status).toBe("failed")
+    expect(run.repetition?.trials.map((trial) => trial.transcript?.ended)).toEqual(["agent_stopped", "agent_stopped"])
+    expect(run.error).toBe("The conversation ended after 2 of 3 scripted turns")
+  })
+
+  test("a simulated user talks until it stops, and the judge reads the conversation", async () => {
+    const seen: { system: string; user: string }[] = []
+    const replies = ['{"message":"It is order 42"}', '{"done":true}', '{"score":1,"reason":"ok"}', '{"message":"a"}']
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        const body = (await request.json()) as { stream?: boolean; messages: { content: string }[] }
+        seen.push({ system: body.messages[0]!.content, user: body.messages.at(-1)!.content })
+        const content = replies.shift() ?? '{"message":"more"}'
+        const usage = { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 }
+        const base = { id: "chatcmpl-1", model: "user-model" }
+        if (!body.stream)
+          return Response.json({
+            ...base,
+            object: "chat.completion",
+            choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+            usage,
+          })
+        const chunk = {
+          ...base,
+          object: "chat.completion.chunk",
+          choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }],
+          usage,
+        }
+        return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        })
+      },
+    })
+    try {
+      await using ctx = await setup([
+        { text: "Which order?" },
+        { text: "Refunded." },
+        { text: "Which?" },
+        { text: "Done." },
+      ])
+      const provider = await ctx.builder.providers.create(
+        Provider.CreateInput.parse({
+          name: "Users",
+          models: ["user-model"],
+          baseUrl: `${server.url}v1`,
+          apiKey: "sk-user-secret",
+        }),
+      )
+      if (!("provider" in provider)) throw new Error(JSON.stringify(provider))
+      const agent = await agentOf(ctx)
+      const conversation = {
+        type: "simulated" as const,
+        goal: "Get order 42 refunded",
+        stop: "The refund is confirmed",
+        provider: provider.provider.id,
+      }
+      const { run } = await ran(ctx, agent.id, {
+        conversation,
+        assertions: [{ type: "judge", rubric: "Refunds the order.", provider: provider.provider.id }],
+      })
+      expect(run.status).toBe("passed")
+      expect(run.transcript?.ended).toBe("user_stopped")
+      expect(run.transcript?.turns.map((turn) => turn.user)).toEqual(["Refund my order", "It is order 42"])
+      expect(seen[0]!.user).toContain("Get order 42 refunded")
+      expect(seen[0]!.user).toContain("The refund is confirmed")
+      expect(seen[2]!.user).toContain("Agent: Which order?\nUser: It is order 42\nAgent: Refunded.")
+
+      const limited = await ran(ctx, agent.id, { conversation: { ...conversation, maxTurns: 2 } })
+      expect(limited.run.transcript?.ended).toBe("turn_limit")
+      expect(limited.run.transcript?.turns).toHaveLength(2)
+      expect(JSON.stringify(await ctx.builder.providers.remove(provider.provider.id))).toContain("Used by agent tests")
+    } finally {
+      await server.stop(true)
+    }
+  })
+
+  test("refuses a simulated user of an unknown provider", async () => {
+    await using ctx = await setup()
+    const agent = await agentOf(ctx)
+    const saved = await ctx.builder.agentTests.create(agent.id, {
+      name: "talk",
+      task: "hi",
+      assertions: [{ type: "finished_ok" }],
+      conversation: { type: "simulated", goal: "g", provider: "prv_00000000-0000-7000-8000-000000000099" },
+    })
+    expect(saved).toMatchObject({ errors: [{ path: ["conversation", "provider"] }] })
+  })
+})

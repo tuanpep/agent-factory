@@ -1545,7 +1545,8 @@
         "datasetInvalid": "Nhập đối tượng JSON có fixtures và guardrails hợp lệ.",
         "approvalsInvalid": "Nhập mảng JSON các phản hồi phê duyệt hợp lệ.",
         "trialsInvalid": "Nhập số nguyên từ 1 đến 20.",
-        "passRateInvalid": "Nhập tỷ lệ phần trăm lớn hơn 0 và không quá 100."
+        "passRateInvalid": "Nhập tỷ lệ phần trăm lớn hơn 0 và không quá 100.",
+        "conversationInvalid": "Nhập đối tượng JSON mô tả hội thoại theo kịch bản hoặc mô phỏng hợp lệ."
       },
       "trials": "Số lần thử",
       "trialsHint": "Số lần một lượt chạy thử lặp lại trường hợp, tối đa 20. Giới hạn chi phí áp dụng cho tổng tất cả các lần thử.",
@@ -1563,6 +1564,23 @@
         "latency": "Độ trễ (ms)",
         "tokens": "Token",
         "cost": "Chi phí ($)"
+      },
+      "conversation": "Hội thoại (JSON)",
+      "conversationHint": "Để trống thì chỉ gửi tác vụ. Kịch bản: '{'\"type\": \"scripted\", \"turns\": [\"…\"]'}'. Người dùng mô phỏng: '{'\"type\": \"simulated\", \"goal\": \"…\", \"stop\": \"…\", \"maxTurns\": 5, \"provider\": \"prv_…\"'}', model không bắt buộc; mỗi lượt chạy thử đều gọi nhà cung cấp đó. Kiểm tra câu trả lời xét câu trả lời cuối; các kiểm tra khác và giám khảo xét cả hội thoại.",
+      "conversationScripted": "Hội thoại theo kịch bản, {count} lượt",
+      "conversationSimulated": "Người dùng mô phỏng, tối đa {count} lượt. Mục tiêu: {text}",
+      "transcript": {
+        "title": "Hội thoại",
+        "trial": "Hội thoại của lần thử {number}",
+        "user": "Người dùng: {text}",
+        "agent": "Trợ lý: {text}",
+        "ended": {
+          "script_end": "Đã gửi hết các lượt trong kịch bản.",
+          "user_stopped": "Người dùng mô phỏng đã kết thúc hội thoại.",
+          "turn_limit": "Đã đạt giới hạn số lượt.",
+          "agent_stopped": "Một lượt chạy không hoàn tất nên hội thoại dừng lại.",
+          "unanswered": "Đã dừng ở lời gọi mà trường hợp không có câu trả lời."
+        }
       }
     },
     "memory": {

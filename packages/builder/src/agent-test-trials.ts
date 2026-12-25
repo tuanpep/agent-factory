@@ -12,9 +12,15 @@ export interface Attempt {
   unmatched: string[]
   /** The case states what answers its calls and something was left unanswered. */
   incomplete: boolean
+  /** Why a scripted conversation ended before all its turns were sent; the run does not pass then. */
+  cut?: string
+  transcript?: AgentTest.Transcript
 }
 
-export type Summary = Pick<AgentTest.Run, "status" | "results" | "usage" | "unmatched" | "error" | "repetition">
+export type Summary = Pick<
+  AgentTest.Run,
+  "status" | "results" | "usage" | "unmatched" | "error" | "repetition" | "transcript"
+>
 
 type Finished = AgentTest.Trial & { spent?: Attempt["spent"] }
 
@@ -52,13 +58,15 @@ export async function run(
 }
 
 function single(found: Attempt): Summary {
-  const { results, unmatched, incomplete } = found
+  const { results, unmatched, transcript } = found
+  const error = failure(found)
   return {
-    status: !incomplete && results.every((result) => result.passed) ? "passed" : "failed",
+    status: error === undefined && results.every((result) => result.passed) ? "passed" : "failed",
     results,
     usage: usageOf(found),
     ...(unmatched.length ? { unmatched } : {}),
-    ...(incomplete ? { error: unanswered(unmatched) } : {}),
+    ...(error === undefined ? {} : { error }),
+    ...(transcript ? { transcript } : {}),
   }
 }
 
@@ -134,13 +142,15 @@ function summarize(
 
 function trial(found: Attempt, spendIndexes: Set<number>): Finished {
   const results = found.results.filter((result) => !spendIndexes.has(result.index))
+  const error = failure(found)
   return {
-    status: !found.incomplete && results.every((result) => result.passed) ? "passed" : "failed",
+    status: error === undefined && results.every((result) => result.passed) ? "passed" : "failed",
     results,
     usage: usageOf(found),
     spent: found.spent,
     ...(found.unmatched.length ? { unmatched: found.unmatched } : {}),
-    ...(found.incomplete ? { error: unanswered(found.unmatched) } : {}),
+    ...(error === undefined ? {} : { error }),
+    ...(found.transcript ? { transcript: found.transcript } : {}),
   }
 }
 
@@ -170,7 +180,9 @@ function usageOf({ spent, latencyMs }: Attempt): AgentTest.Usage {
   return { latencyMs, tokens: spent.total, ...(spent.cost > 0 || spent.total === 0 ? { cost: spent.cost } : {}) }
 }
 
-const unanswered = (unmatched: string[]) => `Nothing in the case answers ${unmatched.join(", ")}`
+/** What fails a run whatever its assertions say. */
+const failure = (found: Attempt) =>
+  found.incomplete ? `Nothing in the case answers ${found.unmatched.join(", ")}` : found.cut
 
 const sum = (values: number[]) => values.reduce((all, value) => all + value, 0)
 

@@ -133,6 +133,10 @@ it("lists cases, creates one, runs against draft and shows per-assertion results
             { index: 0, passed: true },
             { index: 1, passed: false, message: "answer lacked refunded" },
           ],
+          transcript: {
+            ended: "user_stopped",
+            turns: [{ user: "Refund order 42", answer: "Which order?" }],
+          },
           createdAt: STAMP,
           finishedAt: STAMP,
         });
@@ -161,6 +165,10 @@ it("lists cases, creates one, runs against draft and shows per-assertion results
     await screen.findByText("Pass rate 50% (1 of 2 trials, 50% required)"),
   ).toBeTruthy();
   expect(screen.getByText("Latency (ms)")).toBeTruthy();
+  expect(screen.getByText("Agent: Which order?")).toBeTruthy();
+  expect(
+    screen.getByText("The simulated user ended the conversation."),
+  ).toBeTruthy();
   expect(
     await screen.findByText(/answer lacked refunded/i),
   ).toBeInTheDocument();
