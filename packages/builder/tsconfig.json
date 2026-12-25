@@ -4,7 +4,8 @@
   "compilerOptions": {
     "types": ["bun"],
     "lib": ["ESNext", "DOM", "DOM.Iterable"],
-    "noUnusedLocals": true
+    "noUnusedLocals": true,
+    "resolveJsonModule": true
   },
   "include": ["src", "test", "script"]
 }

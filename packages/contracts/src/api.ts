@@ -21,6 +21,7 @@ import { Health } from "./health"
 import { Integration } from "./integration"
 import { Knowledge } from "./knowledge"
 import { Manifest } from "./manifest"
+import { Marketplace } from "./marketplace"
 import { McpEndpoint } from "./mcp-endpoint"
 import { Memory } from "./memory"
 import { OpenApi } from "./openapi"
@@ -154,7 +155,7 @@ export const routes = {
       body: Auth.PasskeyMfaVerifyInput,
       response: Auth.MfaVerifyResult,
     },
-    /** Public provider names only. */
+    /** Public provider names, plus a Google or GitHub brand when that is the configured provider. */
     ssoProviders: { method: "GET", path: "/api/auth/sso/providers", response: z.array(Auth.SsoProvider) },
     /** Public; requires an allowed Origin like login and builds the redirect URI from it. */
     ssoStart: {
@@ -666,6 +667,19 @@ export const routes = {
       response: z.array(Catalog.Tool),
     },
     categories: { method: "GET", path: "/api/catalog/categories", response: z.array(Catalog.CategoryCount) },
+  },
+  marketplace: {
+    list: { method: "GET", path: "/api/marketplace", response: z.array(Marketplace.Entry) },
+    get: { method: "GET", path: "/api/marketplace/:entryID", response: Marketplace.Entry },
+    /** Copies the curated entry into a toolbox draft. Returns the existing toolbox when this install already has it. */
+    add: { method: "POST", path: "/api/marketplace/:entryID/add", response: Marketplace.Added },
+    /** Creates an HTTP or MCP toolbox draft from a guided form. Never publishes. */
+    custom: {
+      method: "POST",
+      path: "/api/marketplace/custom",
+      body: Marketplace.CustomInput,
+      response: Marketplace.Added,
+    },
   },
   toolbox: {
     list: { method: "GET", path: "/api/toolboxes", response: z.array(Toolbox.Summary) },

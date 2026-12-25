@@ -347,6 +347,44 @@ describe("Loop", () => {
     expect(end?.type === "run.finished" && end.presentation).toBeUndefined()
   })
 
+  test("presentAnswer stores a presentation and publishes the Markdown fallback", async () => {
+    const presentation = { format: "openui", library: "chat", version: 1, document: "root = Stack([])" }
+    const ctx = setup([{ text: "```openui\nroot = Stack([])\n```" }], [])
+    const result = await Loop.execute({
+      runID: "run_1",
+      agent: "test",
+      task: "t",
+      tools: Tool.registry([]),
+      permission: Permission.create({ ruleset: { "*": "allow" }, timeoutMs: 500, publish: () => {} }),
+      maxSteps: 2,
+      model: ctx.scripted.model,
+      publish: () => {},
+      presentAnswer: (answer) => (answer.includes("openui") ? { presentation, answer: "Dashboard" } : undefined),
+    })
+    expect(result).toMatchObject({ status: "completed", answer: "Dashboard", presentation })
+    expect(result.messages.at(-1)).toMatchObject({ role: "assistant", content: "```openui\nroot = Stack([])\n```" })
+  })
+
+  test("an invalid presentAnswer result keeps the model text", async () => {
+    const ctx = setup([{ text: "Hello." }], [])
+    const result = await Loop.execute({
+      runID: "run_1",
+      agent: "test",
+      task: "t",
+      tools: Tool.registry([]),
+      permission: Permission.create({ ruleset: { "*": "allow" }, timeoutMs: 500, publish: () => {} }),
+      maxSteps: 2,
+      model: ctx.scripted.model,
+      publish: () => {},
+      presentAnswer: () => ({
+        presentation: { format: "openui", library: "chat", version: 1, document: "" },
+        answer: "x",
+      }),
+    })
+    expect(result).toMatchObject({ status: "completed", answer: "Hello." })
+    expect(result.presentation).toBeUndefined()
+  })
+
   test("run attachments become content parts and assistant extraContent survives steps", async () => {
     const attachments = {
       info: async (_runID: string, id: string) =>
@@ -690,7 +728,6 @@ describe("Loop", () => {
     expect(finished?.type === "tool.finished" && finished.output).toContain("Cancelled")
   })
 })
-
 
 describe("Trust labels, taint and spotlighting", () => {
   test("untrusted output is enveloped, escaped, taints the run and reaches the gate", async () => {

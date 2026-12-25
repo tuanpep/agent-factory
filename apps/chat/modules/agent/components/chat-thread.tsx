@@ -44,6 +44,12 @@ export function ChatThread({
   );
   const latestAnswerIndex = turns.findLastIndex((run) => run.answer);
   const latestAnswer = turns[latestAnswerIndex];
+  const busy = [...turns, ...delegated].some((run) => run.status === "running");
+  const followUp =
+    history || busy
+      ? undefined
+      : (task: string) =>
+          state.start(task, session?.agentID ?? null, () => undefined);
   return (
     <Transcript
       key={threadKey}
@@ -148,6 +154,7 @@ export function ChatThread({
           reconnecting={state.reconnecting.has(run.runID)}
           onRetryArtifacts={() => state.refreshArtifacts(run.runID)}
           onOpenActivity={() => onOpenActivity(run.runID)}
+          onFollowUp={followUp}
         />
       ))}
     </Transcript>

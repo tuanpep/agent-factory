@@ -117,6 +117,13 @@ export function validateReauth(form: {
     : { issues: toIssues(parsed.error.issues) };
 }
 
+export function validateLoginEmail(
+  email: string,
+): { email: string } | { issues: Issues } {
+  const trimmed = email.trim();
+  return trimmed ? { email: trimmed } : { issues: { email: "Required" } };
+}
+
 export function validateLogin(form: {
   email: string;
   password: string;

@@ -13,20 +13,37 @@ import { ProviderSwitch } from "./provider-switch"
 import { Secret } from "./secret"
 import { Webhook } from "./webhook"
 
-/** One OIDC provider. `clientSecretRef` names an admin-owned encrypted secret; the value is never stored here. */
-export const SsoProvider = z.object({
-  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "Use a provider id such as okta"),
-  name: z.string().trim().min(1),
-  issuer: z
-    .string()
-    .url()
-    .refine((value) => /^https?:\/\//.test(value), "Use an http(s) issuer URL"),
-  clientID: z.string().min(1),
-  clientSecretRef: Secret.Name,
-  allowedEmailDomains: z.array(z.string().trim().min(1)).default([]),
-  defaultRole: Auth.Role.default("contributor"),
-  autoProvision: z.boolean().default(false),
-})
+const loopbackHost = (hostname: string) => hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]"
+
+/** One sign-in provider. `clientSecretRef` names an admin-owned encrypted secret; the value is never stored here. */
+export const SsoProvider = z
+  .object({
+    id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "Use a provider id such as okta"),
+    name: z.string().trim().min(1),
+    /** `oidc` uses issuer discovery. `github` uses GitHub OAuth; GitHub does not issue ID tokens. */
+    kind: z.enum(["oidc", "github"]).default("oidc"),
+    issuer: z
+      .string()
+      .url()
+      .refine((value) => /^https?:\/\//.test(value), "Use an http(s) issuer URL"),
+    clientID: z.string().min(1),
+    clientSecretRef: Secret.Name,
+    allowedEmailDomains: z.array(z.string().trim().min(1)).default([]),
+    defaultRole: Auth.Role.default("contributor"),
+    autoProvision: z.boolean().default(false),
+  })
+  .superRefine((provider, ctx) => {
+    if (provider.kind !== "github") return
+    const issuer = new URL(provider.issuer)
+    const github = issuer.protocol === "https:" && issuer.hostname === "github.com"
+    const local = issuer.protocol === "http:" && loopbackHost(issuer.hostname)
+    if (!github && !local)
+      ctx.addIssue({
+        code: "custom",
+        path: ["issuer"],
+        message: "Use https://github.com or a local test issuer",
+      })
+  })
 export type SsoProvider = z.infer<typeof SsoProvider>
 
 /** Optional US-dollar cost ceilings for one day and/or calendar month. */
@@ -206,7 +223,7 @@ export const Info = z.object({
         ),
     })
     .prefault({}),
-  /** OIDC single sign-on providers. Provider ids must be unique for route lookups. */
+  /** Single sign-on providers (OIDC or GitHub). Provider ids must be unique for route lookups. */
   sso: z
     .object({
       providers: z.array(SsoProvider).default([]),

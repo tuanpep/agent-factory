@@ -49,6 +49,7 @@ import { secretHandlers } from "./handlers/secret"
 import { sessionHandlers } from "./handlers/session"
 import { settingsHandlers } from "./handlers/settings"
 import { tokenHandlers } from "./handlers/token"
+import { marketplaceHandlers } from "./handlers/marketplace"
 import { toolboxHandlers } from "./handlers/toolbox"
 import { triggerHandlers } from "./handlers/trigger"
 import { integrationHandlers } from "./handlers/integration"
@@ -364,6 +365,7 @@ export function create(
       .route("/", registryHandlers(app, identity))
       .route("/", settingsHandlers(app))
       .route("/", usageHandlers(app))
+      .route("/", marketplaceHandlers(app, identity))
       .route("/", toolboxHandlers(app, identity))
       .route("/", auditHandlers(app, identity))
       .notFound(() => Http.error("not_found", "Not found"))

@@ -70,6 +70,8 @@ const FIELD_LABELS: Record<string, string> = {
   newPassword: "New password",
   noRemember: "Never remembered",
   note: "Note",
+  operationDescription: "Operation description",
+  operationName: "Operation name",
   operations: "Operations",
   parameters: "Parameters",
   password: "Password",

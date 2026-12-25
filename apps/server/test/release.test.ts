@@ -15,6 +15,7 @@ import { FileStore } from "@xone/builder/file-store"
 import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
+import { Release } from "@xone/contracts/release"
 
 import { tmpDatabase, url } from "../../../packages/agent/test/lib/postgres"
 import { tmpProject } from "../../../packages/agent/test/lib/project"
@@ -93,7 +94,7 @@ for (const [name, skip, database] of [
         const tone = await first.client.registry.create(block("FIRST-TONE"))
         agentID = (await first.client.agent.create({ name: "clerk", prompts: [tone.id] })).id
         const [published] = await first.client.agent.versions(agentID)
-        expect(published!.release).toMatchObject({ compiler: 1, revision: 1 })
+        expect(published!.release).toMatchObject({ compiler: Release.COMPILER, revision: 1 })
         digest = published!.release!.digest
         const current = await first.client.registry.get(tone.id)
         await first.client.registry.update(tone.id, { ...block("SECOND-TONE"), revision: current.revision! })

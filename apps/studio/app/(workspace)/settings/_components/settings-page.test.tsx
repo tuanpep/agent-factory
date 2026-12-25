@@ -38,8 +38,6 @@ it("does not warn for the fail-closed default", async () => {
   mocks.get.mockResolvedValue(Settings.Info.parse({}));
   render(<SettingsPage />);
 
-  expect(await screen.findByText("OIDC providers")).toBeInTheDocument();
-  expect(
-    screen.queryByText("Stored permissions allow every tool"),
-  ).toBeNull();
+  expect(await screen.findByText("Sign-in providers")).toBeInTheDocument();
+  expect(screen.queryByText("Stored permissions allow every tool")).toBeNull();
 });

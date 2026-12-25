@@ -1,15 +1,7 @@
 "use client";
 
-import {
-  Alert,
-  Anchor,
-  Button,
-  Card,
-  Center,
-  Stack,
-  TextInput,
-  Title,
-} from "@mantine/core";
+import { Alert, Anchor, Button, Stack, TextInput, Title } from "@mantine/core";
+import { AuthPage } from "@xone/ui/components/auth-page";
 import { useTranslations } from "next-intl";
 import { useState, type FormEvent } from "react";
 
@@ -18,6 +10,7 @@ import { validateForgotPassword, type ForgotIssues } from "./lib";
 
 export function ForgotPasswordPage() {
   const t = useTranslations("Auth");
+  const app = useTranslations("App");
   const [email, setEmail] = useState("");
   const [issues, setIssues] = useState<ForgotIssues>({});
   const [pending, setPending] = useState(false);
@@ -42,43 +35,41 @@ export function ForgotPasswordPage() {
   }
 
   return (
-    <Center mih="100vh" px="md">
-      <Card withBorder padding="lg" w="100%" maw={380}>
-        <Stack gap="md">
-          <Title order={1} size="h3">
-            {t("forgotTitle")}
-          </Title>
-          {sent ? (
-            <>
-              <Alert color="green">{t("forgotSent")}</Alert>
-              <Anchor href="/login" size="sm">
+    <AuthPage name={app("name")}>
+      <Stack gap="md">
+        <Title order={1} size="h3">
+          {t("forgotTitle")}
+        </Title>
+        {sent ? (
+          <>
+            <Alert color="green">{t("forgotSent")}</Alert>
+            <Anchor href="/login" size="sm">
+              {t("backToLogin")}
+            </Anchor>
+          </>
+        ) : (
+          <form onSubmit={submit} noValidate>
+            <Stack gap="md">
+              {failed && <Alert color="red">{t("forgotFailed")}</Alert>}
+              <TextInput
+                label={t("email")}
+                type="email"
+                autoComplete="username"
+                value={email}
+                onChange={(event) => setEmail(event.currentTarget.value)}
+                error={issues.email ? t("required") : undefined}
+                required
+              />
+              <Button type="submit" loading={pending}>
+                {t("forgotSubmit")}
+              </Button>
+              <Anchor href="/login" size="sm" ta="center">
                 {t("backToLogin")}
               </Anchor>
-            </>
-          ) : (
-            <form onSubmit={submit} noValidate>
-              <Stack gap="md">
-                {failed && <Alert color="red">{t("forgotFailed")}</Alert>}
-                <TextInput
-                  label={t("email")}
-                  type="email"
-                  autoComplete="username"
-                  value={email}
-                  onChange={(event) => setEmail(event.currentTarget.value)}
-                  error={issues.email ? t("required") : undefined}
-                  required
-                />
-                <Button type="submit" loading={pending}>
-                  {t("forgotSubmit")}
-                </Button>
-                <Anchor href="/login" size="sm" ta="center">
-                  {t("backToLogin")}
-                </Anchor>
-              </Stack>
-            </form>
-          )}
-        </Stack>
-      </Card>
-    </Center>
+            </Stack>
+          </form>
+        )}
+      </Stack>
+    </AuthPage>
   );
 }

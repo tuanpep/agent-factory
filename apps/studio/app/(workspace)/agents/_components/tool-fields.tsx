@@ -229,6 +229,14 @@ export function ToolFields({
           disabled={disabled || pickerData.length === 0}
           leftSection={<IconPlus size={16} aria-hidden />}
         />
+        <Group gap="md">
+          <Anchor component={Link} href="/marketplace" size="sm">
+            {t("fromMarketplace")}
+          </Anchor>
+          <Anchor component={Link} href="/marketplace/custom" size="sm">
+            {t("customConnection")}
+          </Anchor>
+        </Group>
         {value.length === 0 ? (
           <Text size="sm" c="dimmed">
             {t("toolsEmpty")}

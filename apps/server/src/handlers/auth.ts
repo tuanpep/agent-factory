@@ -15,6 +15,7 @@ import type { Context } from "hono"
 
 import { Account } from "../auth/account"
 import { Middleware } from "../auth/middleware"
+import { Github } from "../auth/github"
 import { Oidc } from "../auth/oidc"
 import { Password } from "../auth/password"
 import { Session } from "../auth/session"
@@ -385,7 +386,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     if (!provider) return Http.error("unauthorized", "SSO sign-in request is invalid or expired")
     const clientSecret = await resolveSecret(provider.clientSecretRef).catch(() => undefined)
     if (!clientSecret) return Http.error("internal", "SSO provider client secret is not available")
-    const claims = await Oidc.complete(provider, clientSecret, transaction.redirectUri, parameters, transaction).catch(
+    const claims = await completeSso(provider, clientSecret, transaction.redirectUri, parameters, transaction).catch(
       () => undefined,
     )
     if (!claims) return ssoFailed()
@@ -486,9 +487,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       const cookies = await browserSession(c, signed.account)
       return Http.json(Account.publicUser(signed.account), 200, cookies)
     })
-    .get(Api.routes.auth.ssoProviders.path, () =>
-      Http.json(providers().map((provider) => ({ id: provider.id, name: provider.name }))),
-    )
+    .get(Api.routes.auth.ssoProviders.path, () => Http.json(providers().map(publicSsoProvider)))
     .post(Api.routes.auth.ssoStart.path, async (c) => {
       if (!Middleware.originAllowed(c.req.raw, allowedHosts))
         return Http.error("forbidden", "Origin is required and must be allowed")
@@ -502,7 +501,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       const provider = providerByID(input.data.provider)
       if (!provider) return Http.error("not_found", "No SSO provider with that ID")
       const redirectUri = `${parsedOrigin}/api/auth/sso/callback`
-      const started = await Oidc.start(provider, redirectUri).catch(() => undefined)
+      const started = await startSso(provider, redirectUri).catch(() => undefined)
       if (!started) return Http.error("upstream", "The identity provider could not be reached")
       const correlation = randomToken()
       rememberPending({
@@ -1045,6 +1044,37 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       const cookies = await browserSession(c, updated)
       return Http.json(Account.publicUser(updated), 200, cookies)
     })
+}
+
+function publicSsoProvider(provider: Settings.SsoProvider): Auth.SsoProvider {
+  const brand = ssoBrand(provider)
+  return brand ? { id: provider.id, name: provider.name, brand } : { id: provider.id, name: provider.name }
+}
+
+function ssoBrand(provider: Settings.SsoProvider): Auth.SsoProvider["brand"] {
+  if (provider.kind === "github") return "github"
+  try {
+    if (new URL(provider.issuer).hostname === "accounts.google.com") return "google"
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
+function startSso(provider: Settings.SsoProvider, redirectUri: string) {
+  return provider.kind === "github" ? Github.start(provider, redirectUri) : Oidc.start(provider, redirectUri)
+}
+
+function completeSso(
+  provider: Settings.SsoProvider,
+  clientSecret: string,
+  redirectUri: string,
+  parameters: URLSearchParams,
+  transaction: { state: string; nonce: string; codeVerifier: string },
+) {
+  return provider.kind === "github"
+    ? Github.complete(provider, clientSecret, redirectUri, parameters, transaction)
+    : Oidc.complete(provider, clientSecret, redirectUri, parameters, transaction)
 }
 
 function emailDomainAllowed(provider: Settings.SsoProvider, email: string) {

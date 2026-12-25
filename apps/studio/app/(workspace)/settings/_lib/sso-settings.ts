@@ -7,6 +7,7 @@ import type { Issues } from "@/app/_lib/issues";
 export type SsoProviderDraft = {
   id: string;
   name: string;
+  kind: Settings.SsoProvider["kind"];
   issuer: string;
   clientID: string;
   clientSecretRef: string;
@@ -31,6 +32,7 @@ export function blankProvider(): SsoProviderDraft {
   return {
     id: "",
     name: "",
+    kind: "oidc",
     issuer: "",
     clientID: "",
     clientSecretRef: "",
@@ -38,6 +40,27 @@ export function blankProvider(): SsoProviderDraft {
     allowedEmailDomains: [],
     defaultRole: "contributor",
     autoProvision: false,
+  };
+}
+
+export function googleProvider(): SsoProviderDraft {
+  return {
+    ...blankProvider(),
+    id: "google",
+    name: "Google",
+    issuer: "https://accounts.google.com",
+    clientSecretRef: "GOOGLE_CLIENT_SECRET",
+  };
+}
+
+export function githubProvider(): SsoProviderDraft {
+  return {
+    ...blankProvider(),
+    id: "github",
+    name: "GitHub",
+    kind: "github",
+    issuer: "https://github.com",
+    clientSecretRef: "GITHUB_CLIENT_SECRET",
   };
 }
 
@@ -57,7 +80,9 @@ export function validateSsoSettings(
     const parsed = Settings.SsoProvider.safeParse({
       id: draft.id.trim(),
       name: draft.name.trim(),
-      issuer: draft.issuer.trim(),
+      kind: draft.kind,
+      issuer:
+        draft.kind === "github" ? "https://github.com" : draft.issuer.trim(),
       clientID: draft.clientID.trim(),
       clientSecretRef: draft.clientSecretRef.trim(),
       allowedEmailDomains: draft.allowedEmailDomains

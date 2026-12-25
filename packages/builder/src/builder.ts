@@ -20,6 +20,7 @@ import { OpenAIModel } from "@xone/agent/model/openai"
 import { RetryModel } from "@xone/agent/model/retry"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
+import { Prompts } from "@xone/agent/prompts"
 import { Queue } from "@xone/agent/queue"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
@@ -40,6 +41,7 @@ import { Id } from "@xone/contracts/id"
 import { Inputs } from "@xone/contracts/inputs"
 import { Knowledge } from "@xone/contracts/knowledge"
 import type { Manifest } from "@xone/contracts/manifest"
+import { Marketplace } from "@xone/contracts/marketplace"
 import type { ModelChoice } from "@xone/contracts/model-choice"
 import { Memory } from "@xone/contracts/memory"
 import type { OpenApi as OpenApiContract } from "@xone/contracts/openapi"
@@ -86,8 +88,10 @@ import { KnowledgeIndex } from "./knowledge-index"
 import { KnowledgeStore } from "./knowledge-store"
 import { ManifestExport } from "./manifest-export"
 import { ManifestImport } from "./manifest-import"
+import { MarketplaceCatalog } from "./marketplace"
 import { McpServers } from "./mcp-servers"
 import { OAuth } from "./oauth"
+import { OpenUI } from "./openui"
 import { MemoryPolicy } from "./memory-policy"
 import { MemoryStore } from "./memory-store"
 import { RegistryStore } from "./registry-store"
@@ -260,6 +264,8 @@ export interface ReleaseAuditEntry {
 }
 export type SavedToolbox =
   { detail: Toolbox.Detail } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
+export type SavedMarketplace =
+  { created: boolean; detail: Toolbox.Detail } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 /** One tool snapshot added, removed or changed between two discoveries, identified by definition hash. */
 export interface ToolDefinitionChange {
   toolName: string
@@ -887,6 +893,13 @@ export interface Info extends Host.Info {
     oauthStart(input: Connection.OAuthStartInput, actor: Auth.Actor): Promise<OAuthStartResult>
     /** Consumes one pending attempt atomically; never trusts a user or connection ID from the query. */
     oauthCallback(query: Connection.OAuthCallbackQuery): Promise<{ ok: boolean; connection?: Connection.Metadata }>
+  }
+  /** Curated marketplace connectors and guided custom connection drafts. Adding copies a toolbox; it never publishes. */
+  marketplace: {
+    list(): Marketplace.Entry[]
+    get(id: string): Marketplace.Entry | undefined
+    add(id: string, actor: Auth.Actor): Promise<SavedMarketplace | undefined>
+    custom(input: Marketplace.CustomInput, actor: Auth.Actor): Promise<SavedMarketplace>
   }
   /** Versioned toolboxes: drafts edited here, published versions immutable, agents pin published versions. */
   toolboxes: {
@@ -3662,6 +3675,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
       remove: (id, actor) => serialize(() => removeConnection(id, actor)),
       oauthStart: (input, actor) => serialize(() => startOAuth(input, actor)),
       oauthCallback: (query) => serialize(() => finishOAuth(query)),
+    },
+    marketplace: {
+      list: () => MarketplaceCatalog.list(),
+      get: (id) => MarketplaceCatalog.get(id),
+      add: (id, actor) => serialize(() => addMarketplace(id, actor)),
+      custom: (input, actor) => serialize(() => createCustomConnection(input, actor)),
     },
     toolboxes: {
       list: (actor) =>
@@ -6861,9 +6880,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ]
     const warnings = [...result.warnings, ...(resolution?.warnings ?? [])]
     const choice = spec.providerSwitch
+    const openui = spec.openui
+      ? {
+          prompt: `${result.agent.prompt.trim() ? result.agent.prompt : Prompts.DEFAULT_SYSTEM}\n\n${OpenUI.PROMPT}`,
+          presentAnswer: OpenUI.present,
+        }
+      : {}
     return {
       agent: {
         ...result.agent,
+        ...openui,
         ...(guards.length ? { guards } : {}),
         ...(completion ? { completion } : {}),
         ...(parts.length ? { parts } : {}),
@@ -9734,6 +9760,35 @@ export async function create(config: Config.Resolved, options: Options): Promise
       sources.push({ ...source, operations: compiled.operations })
     }
     return errors.length ? { errors } : { spec: { ...spec, sources } }
+  }
+
+  async function addMarketplace(id: string, actor: Auth.Actor): Promise<SavedMarketplace | undefined> {
+    const spec = MarketplaceCatalog.specOf(id)
+    if (!spec) return undefined
+    const existing = [...toolboxHeads.values()].find(
+      (head) => !head.deletedAt && head.name.toLowerCase() === spec.name.toLowerCase(),
+    )
+    if (existing) {
+      if (!canReadHead(existing, actor))
+        return { errors: [{ path: ["name"], message: `A toolbox named '${spec.name}' already exists` }] }
+      return { created: false, detail: detailOf(existing) }
+    }
+    const saved = await saveToolbox(spec, undefined, actor)
+    if ("detail" in saved) return { created: true, detail: saved.detail }
+    return saved
+  }
+
+  async function createCustomConnection(
+    rawInput: Marketplace.CustomInput,
+    actor: Auth.Actor,
+  ): Promise<SavedMarketplace> {
+    const parsed = Marketplace.CustomInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const spec = MarketplaceCatalog.customSpec(parsed.data)
+    if ("errors" in spec) return spec
+    const saved = await saveToolbox(spec, undefined, actor)
+    if ("detail" in saved) return { created: true, detail: saved.detail }
+    return saved
   }
 
   async function saveToolbox(

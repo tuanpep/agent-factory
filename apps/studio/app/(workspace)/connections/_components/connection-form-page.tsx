@@ -19,7 +19,7 @@ import type { Secret } from "@xone/contracts/secret";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { useAuth } from "@/app/_components/auth/auth-context";
@@ -166,6 +166,8 @@ export function ConnectionCreatePage() {
   const t = useTranslations("Connections");
   const tCommon = useTranslations("Common");
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestedToolbox = searchParams.get("toolbox") ?? "";
   const { user } = useAuth();
   const admin = isAdmin(user);
   const toolboxes = useResource<Toolbox.Summary[]>(
@@ -173,7 +175,10 @@ export function ConnectionCreatePage() {
     loadToolboxes,
   );
   const secrets = useResource<Secret.Metadata[]>("secret.list", loadSecrets);
-  const [form, setForm] = useState<ConnectionCreateForm>(emptyCreateForm);
+  const [form, setForm] = useState<ConnectionCreateForm>(() => ({
+    ...emptyCreateForm(),
+    toolboxID: requestedToolbox,
+  }));
   const [token, setToken] = useState<TokenDraft>({ kind: "paste", value: "" });
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState<MappedError>();
