@@ -5,6 +5,7 @@ import { Tool } from "@xone/agent/tool"
 import { McpTools } from "@xone/agent/tool/mcp"
 import { Registry } from "@xone/contracts/registry"
 import type { Toolbox } from "@xone/contracts/toolbox"
+import { HttpFetch } from "@xone/tools/http-fetch"
 
 /** One HTTP MCP server to connect to: a toolbox source, keyed by `id`. */
 export interface Target {
@@ -41,10 +42,14 @@ export function pool(
   env: Record<string, string | undefined>,
   allowEnv: readonly string[] | (() => readonly string[]) = [],
   knownSecrets: readonly string[] | (() => readonly string[]) = [],
+  approvedInternalHosts: readonly string[] | (() => readonly string[]) = [],
 ): Pool {
   const live = new Map<string, McpTools.Connection | { error: string }>()
   const allowedEnv = () => (typeof allowEnv === "function" ? allowEnv() : allowEnv)
   const known = () => (typeof knownSecrets === "function" ? knownSecrets() : knownSecrets)
+  const allowedInternal = () =>
+    typeof approvedInternalHosts === "function" ? approvedInternalHosts() : approvedInternalHosts
+  const mcpFetch = HttpFetch.create({ policy: () => ({ approvedInternalHosts: allowedInternal() }) })
   const secretsList = (extra: readonly string[] = []) =>
     [...new Set([...allowedEnv().map((name) => env[name]), ...known(), ...extra])]
       .filter((value): value is string => typeof value === "string" && value.length > 0)
@@ -59,7 +64,7 @@ export function pool(
   // Async, so a missing variable rejects like a failed connection instead of throwing.
   const connect = async (item: Target) => {
     try {
-      const connection = await McpTools.connect(item.prefix, server(item.transport, env, allowedEnv()))
+      const connection = await McpTools.connect(item.prefix, server(item.transport, env, allowedEnv(), mcpFetch))
       // Keep the secrets resolved at connect time redacted until this connection closes, while also redacting any
       // newly known secret values from later settings or toolbox updates.
       const resolved = secretsList()
@@ -193,6 +198,7 @@ function server(
   transport: Toolbox.McpSource["transport"],
   env: Record<string, string | undefined>,
   allowEnv: readonly string[],
+  fetch: McpTools.Fetch,
 ): McpTools.Server {
   const [name] = refused(transport, allowEnv)
   if (name) throw new Error(`Environment variable ${name} is not allowed; enable it in settings registry.allowEnv`)
@@ -205,5 +211,6 @@ function server(
   return {
     url: transport.url,
     headers: Object.fromEntries(Object.entries(transport.headers).map(([key, value]) => [key, fill(value)])),
+    fetch,
   }
 }

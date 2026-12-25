@@ -2,14 +2,17 @@ export * as McpTools from "./mcp"
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { McpError } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
 
 import { Tool } from "../tool"
 
+export type Fetch = (input: URL | Request | string, init?: RequestInit) => Promise<Response>
+
 export type Server =
   | { command: string; args?: string[]; env?: Record<string, string>; cwd?: string }
-  | { url: string; headers?: Record<string, string> }
+  | { url: string; headers?: Record<string, string>; fetch?: Fetch }
 
 export interface Connection {
   name: string
@@ -23,13 +26,30 @@ const MAX_NAME = 64
 /** Starts or reaches one MCP server and lists its tools. Rejects when the server cannot be reached. */
 export async function connect(name: string, server: Server): Promise<Connection> {
   const client = new Client({ name: "xone", version: "0.1.0" })
-  await client.connect(transport(server))
+  const remoteServer = "url" in server
+  // What an HTTP server answers with is not ours to repeat: it may be any service the URL reaches.
+  const refuse = (cause: unknown): never => {
+    throw remoteServer ? new Error(describeFailure(cause)) : cause
+  }
+  await client.connect(transport(server)).catch(refuse)
   const close = () => client.close()
   const listed = await client.listTools().catch(async (cause: unknown) => {
     await close().catch(() => undefined)
-    throw cause
+    return refuse(cause)
   })
-  return { name, tools: listed.tools.map((remote) => adapt(name, client, remote)), close }
+  return { name, tools: listed.tools.map((remote) => adapt(name, client, remote, remoteServer)), close }
+}
+
+/** Why an HTTP server failed, built only from facts we own: never a response body or a JSON-RPC message. */
+function describeFailure(cause: unknown) {
+  // Our own refusals and network errors, raised by the injected fetch.
+  if (cause instanceof Tool.Error) return cause.message
+  if (cause instanceof McpError) return `The server answered with MCP error ${cause.code}.`
+  if (cause instanceof StreamableHTTPError && cause.code !== undefined && cause.code >= 300)
+    return cause.code < 400
+      ? `The server answered with HTTP ${cause.code}; redirects to another origin are not followed.`
+      : `The server answered with HTTP ${cause.code}.`
+  return "Could not connect, or the server sent an invalid response."
 }
 
 function transport(server: Server) {
@@ -41,12 +61,15 @@ function transport(server: Server) {
         cwd: server.cwd,
         stderr: "inherit",
       })
-    : new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers: server.headers } })
+    : new StreamableHTTPClientTransport(new URL(server.url), {
+        requestInit: { headers: server.headers },
+        ...(server.fetch === undefined ? {} : { fetch: server.fetch }),
+      })
 }
 
 type Remote = Awaited<ReturnType<Client["listTools"]>>["tools"][number]
 
-function adapt(server: string, client: Client, remote: Remote): Tool.Info {
+function adapt(server: string, client: Client, remote: Remote, remoteServer: boolean): Tool.Info {
   const name = `${server}_${remote.name}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, MAX_NAME)
   const outputSchema = normalizeObject(remote.outputSchema)
   const annotations = normalizeObject(remote.annotations)
@@ -68,9 +91,14 @@ function adapt(server: string, client: Client, remote: Remote): Tool.Info {
           .callTool({ name: callName, arguments: input }, undefined, { signal: context.signal })
           .catch((cause: unknown) => {
             // No answer from the server: the call may have reached it.
-            throw new Tool.Error(`MCP tool '${name}' failed: ${cause instanceof Error ? cause.message : cause}`, {
-              unknown: true,
-            })
+            // A JSON-RPC error is the server's answer to the call; anything else from HTTP may carry a raw body.
+            const reason =
+              remoteServer && !(cause instanceof McpError)
+                ? describeFailure(cause)
+                : cause instanceof Error
+                  ? cause.message
+                  : String(cause)
+            throw new Tool.Error(`MCP tool '${name}' failed: ${reason}`, { unknown: true })
           })
         const text = describe(result.content)
         if (result.isError) throw new Tool.Error(text || `MCP tool '${name}' reported an error.`)
