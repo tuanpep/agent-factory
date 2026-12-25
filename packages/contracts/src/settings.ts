@@ -151,6 +151,19 @@ export const Info = z.object({
       enabled: z.boolean().default(true),
     })
     .prefault({}),
+  /**
+   * The OTLP exporter the server enables from its environment. It always sends run metadata: agent, model, tool
+   * names, token counts, status and scores.
+   */
+  telemetry: z
+    .object({
+      /**
+       * Also send content: the task, model answers, tool arguments and results, error and status messages, and
+       * evaluation explanations. Off by default.
+       */
+      exportContent: z.boolean().default(false),
+    })
+    .prefault({}),
   /** Runs whose process died, found by an expired lease. */
   recovery: z
     .object({

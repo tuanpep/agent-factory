@@ -57,6 +57,9 @@ function SsoSettingsForm({
   const [drafts, setDrafts] = useState<SsoProviderDraft[]>(() =>
     settings.sso.providers.map(draftOf),
   );
+  const [exportContent, setExportContent] = useState(
+    settings.telemetry.exportContent,
+  );
   const { issues, pending } = form;
 
   function update(index: number, patch: Partial<SsoProviderDraft>) {
@@ -100,6 +103,7 @@ function SsoSettingsForm({
       return client.settings.update({
         ...settings,
         sso: { providers: parsed.providers },
+        telemetry: { exportContent },
       });
     });
     if (!saved) return;
@@ -338,13 +342,25 @@ function SsoSettingsForm({
             );
           })}
         </FormSection>
+        <FormSection id="telemetry-settings" title={t("telemetry.title")}>
+          <Switch
+            label={t("telemetry.exportContent")}
+            description={t("telemetry.exportContentHint")}
+            checked={exportContent}
+            onChange={(event) => {
+              form.touched();
+              setExportContent(event.currentTarget.checked);
+            }}
+            disabled={pending}
+          />
+        </FormSection>
         <SettingsSubmit form={form} />
       </Stack>
     </form>
   );
 }
 
-/** Admin platform settings: OIDC single sign-on providers with write-only client secrets. */
+/** Admin platform settings: single sign-on providers with write-only client secrets, and telemetry content. */
 export function SettingsPage() {
   const t = useTranslations("Settings");
   return (

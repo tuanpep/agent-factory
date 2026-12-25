@@ -144,6 +144,7 @@ const application = await Server.compose(config, {
 const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(process.env), {
   scores: application.builder.scores,
   providers: application.builder.providers,
+  settings: application.builder.settings,
 })
 const app = application.builder
 activeApp = app
