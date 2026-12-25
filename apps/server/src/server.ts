@@ -133,7 +133,7 @@ export async function compose(
       const record = await secretStore.get(admin.id, name)
       if (!record) continue
       if (!secretBox) throw new Error("Secret storage is not configured: the server needs a secret keyring")
-      return secretBox.open(admin.id, name, record.sealed)
+      return secretBox.open(admin.id, name, record.sealed, "user-secret")
     }
     return undefined
   }

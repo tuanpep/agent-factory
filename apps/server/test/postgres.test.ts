@@ -518,7 +518,7 @@ test.skipIf(!url)(
       const secretValue = "legacy-orders-token"
       const keyring = { active: "k1", keys: { k1: Buffer.alloc(32, 7).toString("base64") } }
       const box = await SecretBox.create(keyring)
-      const sealed = await box.seal(ownerID, "ORDERS_TOKEN", secretValue)
+      const sealed = await box.seal(ownerID, "ORDERS_TOKEN", secretValue, "user-secret")
       const spec = Toolbox.Spec.parse({
         name: "orders",
         prefix: "orders",
@@ -590,8 +590,10 @@ test.skipIf(!url)(
 
       const secret = await secrets.get(connection.secretOwnerID!, connection.secret!)
       if (!secret) throw new Error("Expected the legacy secret row to stay in place")
-      expect(await box.open(connection.secretOwnerID!, connection.secret!, secret.sealed)).toBe(secretValue)
-      expect(await box.open(secret.ownerID, secret.name, secret.sealed)).toBe(secretValue)
+      expect(await box.open(connection.secretOwnerID!, connection.secret!, secret.sealed, "user-secret")).toBe(
+        secretValue,
+      )
+      expect(await box.open(secret.ownerID, secret.name, secret.sealed, "user-secret")).toBe(secretValue)
     } finally {
       await sql.close()
     }

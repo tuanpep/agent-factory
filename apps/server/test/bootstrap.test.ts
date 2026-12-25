@@ -5,7 +5,7 @@ import { IdentityStore } from "@xone/builder/identity-store"
 import { Password } from "../src/auth/password"
 import { Bootstrap } from "../src/bootstrap"
 
-const KEY = Buffer.alloc(32, 3).toString("base64")
+const KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")
 
 test("bootstrap admin requires env on an empty store and never overwrites existing accounts", async () => {
   const identity = IdentityStore.memory()
@@ -69,4 +69,15 @@ test("secret keyring and cookie secure env parsing validate strictly", async () 
   expect(Bootstrap.cookieSecure({ XONE_ALLOWED_HOSTS: "localhost,example.com" })).toBe(true)
   expect(Bootstrap.cookieSecure({ XONE_ALLOWED_HOSTS: "example.com", XONE_COOKIE_SECURE: "0" })).toBe(false)
   expect(Bootstrap.cookieSecure({ XONE_ALLOWED_HOSTS: "localhost", XONE_COOKIE_SECURE: "1" })).toBe(true)
+})
+
+test("a patterned key may open old secrets but never be the active one", async () => {
+  for (const weak of [Buffer.alloc(32), Buffer.alloc(32, 7), Buffer.from("abcdabcdabcdabcdabcdabcdabcdabcd")]) {
+    const encoded = weak.toString("base64")
+    const refused = Bootstrap.secretKeyring({ XONE_SECRET_KEYS: `k1:${encoded}`, XONE_SECRET_KEY_ACTIVE: "k1" })
+    await expect(refused).rejects.toThrow("not random")
+    await expect(refused).rejects.not.toThrow(encoded)
+    const env = { XONE_SECRET_KEYS: `k1:${encoded},k2:${KEY}`, XONE_SECRET_KEY_ACTIVE: "k2" }
+    expect(await Bootstrap.secretKeyring(env)).toMatchObject({ active: "k2" })
+  }
 })

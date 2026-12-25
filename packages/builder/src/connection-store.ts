@@ -71,7 +71,7 @@ export function seal(
   field: SealedField,
   plaintext: string,
 ): Promise<SecretBox.Sealed> {
-  return box.seal(record.id, location(record, field), plaintext)
+  return box.seal(record.id, location(record, field), plaintext, "connection")
 }
 
 /** Open one sealed connection value; ciphertext moved to another connection, owner or field is refused. */
@@ -81,7 +81,7 @@ export function open(
   field: SealedField,
   sealed: SecretBox.Sealed,
 ): Promise<string> {
-  return box.open(record.id, location(record, field), sealed)
+  return box.open(record.id, location(record, field), sealed, "connection")
 }
 
 function location(record: Pick<Record, "ownerID">, field: SealedField) {

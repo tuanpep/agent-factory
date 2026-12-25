@@ -355,7 +355,7 @@ export function create(options: Options) {
     if (!claimed) return
     const target = {
       url: new URL(record.binding.outboundURL),
-      secret: await box.open(record.binding.id, "outbound", record.outbound),
+      secret: await box.open(record.binding.id, "outbound", record.outbound, "channel"),
     }
     const delivered = (reference: string) => store.saveDelivery({ ...claimed, state: "delivered", reference })
     const retry = (state: "pending" | "unconfirmed") =>
@@ -430,8 +430,8 @@ export function create(options: Options) {
       }
       await store.createBinding({
         binding,
-        inbound: await box.seal(binding.id, "inbound", inboundSecret),
-        outbound: await box.seal(binding.id, "outbound", outboundSecret),
+        inbound: await box.seal(binding.id, "inbound", inboundSecret, "channel"),
+        outbound: await box.seal(binding.id, "outbound", outboundSecret, "channel"),
       })
       await audit("config.channel.created", actor, binding.id, binding)
       return { binding }
@@ -481,7 +481,7 @@ export function create(options: Options) {
       const missing = { error: "not_found" as const, message: "No channel with that ID" }
       const record = await store.binding(bindingID)
       if (!box || !record || record.binding.disabledAt !== null) return missing
-      const secret = await box.open(bindingID, "inbound", record.inbound)
+      const secret = await box.open(bindingID, "inbound", record.inbound, "channel")
       const { timestamp, signature, rawBody } = inbound
       if (!timestamp || !signature || !TriggerSignature.verify(secret, timestamp, rawBody, signature, now()))
         return missing

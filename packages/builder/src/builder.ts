@@ -1329,7 +1329,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return
     }
     try {
-      providerKeys.set(record.info.id, await secretBox.open(record.info.id, "API_KEY", record.sealed))
+      providerKeys.set(record.info.id, await secretBox.open(record.info.id, "API_KEY", record.sealed, "provider-key"))
     } catch (cause) {
       providerKeyErrors.set(
         record.info.id,
@@ -1426,7 +1426,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return
     }
     try {
-      secretPlaintexts.set(key, await secretBox.open(record.ownerID, record.name, record.sealed))
+      secretPlaintexts.set(key, await secretBox.open(record.ownerID, record.name, record.sealed, "user-secret"))
     } catch (cause) {
       secretErrors.set(key, message(cause))
     }
@@ -2708,7 +2708,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             createdAt: now,
             updatedAt: now,
           }
-          const sealed = await secretBox.seal(id, "API_KEY", data.apiKey)
+          const sealed = await secretBox.seal(id, "API_KEY", data.apiKey, "provider-key")
           const record: ProviderStore.Record = { info, sealed }
           const entry = await providerStore.create(record)
           providerRecords.set(id, entry.value)
@@ -2752,7 +2752,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
                   },
                 ],
               }
-            sealed = await secretBox.seal(id, "API_KEY", data.apiKey)
+            sealed = await secretBox.seal(id, "API_KEY", data.apiKey, "provider-key")
           }
           const info: Provider.Info = {
             id: previous.info.id,
@@ -7911,7 +7911,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const key = secretKey(ownerID, parsedName.data)
     const existingRevision = secretRevisions.get(key)
     const expectedRevision = existingRevision === undefined ? undefined : (requestedRevision ?? existingRevision)
-    const sealed = await secretBox.seal(ownerID, parsedName.data, parsedValue.data.value)
+    const sealed = await secretBox.seal(ownerID, parsedName.data, parsedValue.data.value, "user-secret")
     const record: SecretStore.Record = {
       ownerID,
       name: parsedName.data,
@@ -9283,7 +9283,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     const fresh = OAuth.attempt()
     const stateHash = OAuth.hashState(fresh.state)
-    const sealedVerifier = await secretBox.seal(stateHash, "oauth:verifier", fresh.verifier)
+    const sealedVerifier = await secretBox.seal(stateHash, "oauth:verifier", fresh.verifier, "oauth-attempt")
     const now = Date.now()
     const pending: PendingOAuth = {
       stateHash,
@@ -9359,7 +9359,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     let verifier: string
     try {
-      verifier = await secretBox.open(stateHash, "oauth:verifier", pending.sealedVerifier)
+      verifier = await secretBox.open(stateHash, "oauth:verifier", pending.sealedVerifier, "oauth-attempt")
     } catch {
       return { ok: false }
     }

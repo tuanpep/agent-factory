@@ -182,20 +182,24 @@ describe("secret box and scoped resolution", () => {
   test("AES-256-GCM round trips, binds owner and name, and validates keys", async () => {
     const box = await SecretBox.create(keyring("k1"))
     expect(box.keyID).toBe("k1")
-    const sealed = await box.seal(contributorA.id, "ORDERS_TOKEN", "plaintext-value")
-    expect(sealed).toMatchObject({ keyID: "k1", alg: "AES-256-GCM" })
+    const sealed = await box.seal(contributorA.id, "ORDERS_TOKEN", "plaintext-value", "user-secret")
+    expect(sealed).toMatchObject({ keyID: "k1", alg: "AES-256-GCM;v=2" })
     expect(JSON.stringify(sealed)).not.toContain("plaintext-value")
-    expect(await box.open(contributorA.id, "ORDERS_TOKEN", sealed)).toBe("plaintext-value")
-    await expect(box.open(contributorB.id, "ORDERS_TOKEN", sealed)).rejects.toThrow("could not be decrypted")
-    await expect(box.open(contributorA.id, "OTHER_TOKEN", sealed)).rejects.toThrow("could not be decrypted")
+    expect(await box.open(contributorA.id, "ORDERS_TOKEN", sealed, "user-secret")).toBe("plaintext-value")
+    await expect(box.open(contributorB.id, "ORDERS_TOKEN", sealed, "user-secret")).rejects.toThrow(
+      "could not be decrypted",
+    )
+    await expect(box.open(contributorA.id, "OTHER_TOKEN", sealed, "user-secret")).rejects.toThrow(
+      "could not be decrypted",
+    )
     const bytes = Buffer.from(sealed.ciphertext, "base64")
     bytes[0] = (bytes[0] ?? 0) ^ 1
     await expect(
-      box.open(contributorA.id, "ORDERS_TOKEN", { ...sealed, ciphertext: bytes.toString("base64") }),
+      box.open(contributorA.id, "ORDERS_TOKEN", { ...sealed, ciphertext: bytes.toString("base64") }, "user-secret"),
     ).rejects.toThrow("could not be decrypted")
     const rotated = await SecretBox.create(keyring("k2"))
-    expect(await rotated.open(contributorA.id, "ORDERS_TOKEN", sealed)).toBe("plaintext-value")
-    expect((await rotated.seal(contributorA.id, "ORDERS_TOKEN", "next")).keyID).toBe("k2")
+    expect(await rotated.open(contributorA.id, "ORDERS_TOKEN", sealed, "user-secret")).toBe("plaintext-value")
+    expect((await rotated.seal(contributorA.id, "ORDERS_TOKEN", "next", "user-secret")).keyID).toBe("k2")
     await expect(SecretBox.create({ active: "missing", keys: { k1: keyring().keys.k1! } })).rejects.toThrow(
       "active key",
     )
@@ -1263,7 +1267,7 @@ secretAdapters.forEach(([name, skip, open]) => {
       const { store, dispose } = await open()
       try {
         const box = await SecretBox.create(keyring())
-        const sealed = await box.seal(contributorA.id, "ORDERS_TOKEN", "plaintext-value")
+        const sealed = await box.seal(contributorA.id, "ORDERS_TOKEN", "plaintext-value", "user-secret")
         const createdAt = "2026-01-01T00:00:00.000Z"
         const record = {
           ownerID: contributorA.id,
@@ -1278,7 +1282,7 @@ secretAdapters.forEach(([name, skip, open]) => {
         expect(await store.list(contributorB.id)).toEqual([])
         expect(await store.all()).toEqual([record])
         expect(JSON.stringify(await store.all())).not.toContain("plaintext-value")
-        const other = await box.seal(contributorB.id, "ORDERS_TOKEN", "other-plaintext")
+        const other = await box.seal(contributorB.id, "ORDERS_TOKEN", "other-plaintext", "user-secret")
         await store.create({
           ownerID: contributorB.id,
           name: "ORDERS_TOKEN",
@@ -1287,7 +1291,7 @@ secretAdapters.forEach(([name, skip, open]) => {
           updatedAt: createdAt,
         })
         expect(await store.all()).toHaveLength(2)
-        const nextSealed = await box.seal(contributorA.id, "ORDERS_TOKEN", "updated-plaintext")
+        const nextSealed = await box.seal(contributorA.id, "ORDERS_TOKEN", "updated-plaintext", "user-secret")
         await store.update({ ...record, sealed: nextSealed, updatedAt: "2026-01-02T00:00:00.000Z" }, created.revision)
         const updated = (await store.get(contributorA.id, "ORDERS_TOKEN"))!
         expect(updated.sealed).toEqual(nextSealed)
