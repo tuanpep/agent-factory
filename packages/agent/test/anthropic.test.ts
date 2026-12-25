@@ -130,6 +130,42 @@ describe("AnthropicModel", () => {
     expect(seen.at(-1)?.path).toBe("/v1/messages")
   })
 
+  test("asks for thinking in the format of the model", async () => {
+    const sent = async (id: string, options: Partial<AnthropicModel.Options>) => {
+      const created = AnthropicModel.create({
+        apiKey: "k",
+        baseURL: String(server.url),
+        model: id,
+        maxTokens: 8192,
+        maxRetries: 0,
+        ...options,
+      })
+      await created.generate({ messages: [{ role: "user", content: "hello" }] })
+      return seen.at(-1)!.body
+    }
+    const adaptive = await sent("claude-opus-5-6", { effort: "xhigh" })
+    expect(adaptive).toMatchObject({ thinking: { type: "adaptive" }, output_config: { effort: "xhigh" } })
+    expect(await sent("claude-opus-5-6", {})).not.toHaveProperty("thinking")
+
+    const budgeted = await sent("claude-haiku-4-5", { thinking: 4000, effort: "high" })
+    expect(budgeted.thinking).toEqual({ type: "enabled", budget_tokens: 4000 })
+    expect(budgeted).not.toHaveProperty("output_config")
+    expect((await sent("claude-haiku-4-5", { thinking: 20_000 })).thinking.budget_tokens).toBe(8191)
+    expect(await sent("claude-haiku-4-5", { thinking: 4000, maxTokens: 1024 })).not.toHaveProperty("thinking")
+  })
+
+  test("streams a reply too long to wait for in one piece", async () => {
+    const long = AnthropicModel.create({
+      apiKey: "k",
+      baseURL: String(server.url),
+      model: "claude-opus-5-6",
+      maxTokens: 64_000,
+      maxRetries: 0,
+    })
+    await long.generate({ messages: [{ role: "user", content: "hello" }] })
+    expect(seen.at(-1)?.body).toMatchObject({ stream: true, max_tokens: 64_000 })
+  })
+
   test("accepts a base URL with the version segment already in it", async () => {
     const withoutVersion = AnthropicModel.create({
       apiKey: "k",

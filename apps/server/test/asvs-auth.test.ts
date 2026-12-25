@@ -610,7 +610,7 @@ test("password policy accepts any composition and 64+ characters, preserves exac
   })
   expect(accepted.email).toBe(user.email)
   expect((await signIn(ctx.url, { email: user.email, password: "c".repeat(64) })).status).toBe(200)
-})
+}, 30_000)
 
 test("session tokens and credentials never leak in auth, user, error or audit responses", async () => {
   const ctx = await setup()

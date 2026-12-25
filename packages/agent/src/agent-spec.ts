@@ -5,6 +5,7 @@ import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { Knowledge } from "@xone/contracts/knowledge"
 import { Memory } from "@xone/contracts/memory"
 import type { Permission } from "@xone/contracts/permission"
+import type { Provider } from "@xone/contracts/provider"
 import type { Registry } from "@xone/contracts/registry"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { Transform } from "@xone/contracts/transform"
@@ -62,7 +63,7 @@ export interface Catalog {
         name: string
         models: string[]
         pricing?: Record<string, { contextTokens?: number }>
-        capabilities?: Record<string, { contextTokens?: number }>
+        capabilities?: Record<string, Partial<Provider.Capabilities>>
       }
     | { error: string }
     | undefined
@@ -341,6 +342,26 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
         message: `Model '${spec.model}' is not available in provider '${providerInfo.name}'`,
       })
   }
+  if (providerInfo && !("error" in providerInfo)) {
+    const model = spec.model ?? providerInfo.models[0]
+    const record = model === undefined ? undefined : providerInfo.capabilities?.[model]
+    const ignored = (path: Path, message: string) => warnings.push({ path, message: `${message}; it is ignored` })
+    if (spec.effort && record?.efforts && !record.efforts.includes(spec.effort))
+      ignored(["effort"], `Model '${model}' does not take effort '${spec.effort}'`)
+    if (spec.thinkingBudget !== undefined && record?.thinking === "none")
+      ignored(["thinkingBudget"], `Model '${model}' does not take a thinking budget`)
+    if (spec.thinkingBudget !== undefined && record?.thinking === "adaptive")
+      warnings.push({
+        path: ["thinkingBudget"],
+        message: `Model '${model}' decides how much to think; the budget only turns thinking on`,
+      })
+    const limit = record?.maxOutputTokens
+    if (limit !== undefined && spec.maxOutputTokens !== undefined && spec.maxOutputTokens > limit)
+      warnings.push({
+        path: ["maxOutputTokens"],
+        message: `Model '${model}' replies with at most ${limit} tokens; using ${limit}`,
+      })
+  }
   const providerOf = catalog.provider
   if (spec.fallbacks.length && providerOf) {
     const primary = providerInfo && !("error" in providerInfo) ? providerInfo : undefined
@@ -495,6 +516,18 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       ...(spec.transforms?.length ? { transforms: spec.transforms } : {}),
       ...(spec.provider === undefined ? {} : { provider: spec.provider }),
       ...(spec.model === undefined ? {} : { model: spec.model }),
+      ...(spec.effort === undefined ? {} : { effort: spec.effort }),
+      ...(spec.thinkingBudget === undefined ? {} : { thinkingBudget: spec.thinkingBudget }),
+      ...(spec.maxOutputTokens === undefined
+        ? {}
+        : {
+            maxOutputTokens: clamp(
+              spec.maxOutputTokens,
+              defaults.maxTokensCeiling,
+              ["maxOutputTokens"],
+              "Output limit",
+            ),
+          }),
       ...(spec.fallbacks.length ? { fallbacks: spec.fallbacks.map((fallback) => ({ ...fallback })) } : {}),
       subagents,
       ...(spec.limits.maxDelegations === undefined ? {} : { maxDelegations: spec.limits.maxDelegations }),

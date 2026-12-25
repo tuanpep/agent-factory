@@ -86,6 +86,7 @@ export const MATRIX: Record<string, Policy> = {
   "knowledge.download": "authenticated",
   "knowledge.documentText": "authenticated",
   "knowledge.removeDocument": "authenticated",
+  "knowledge.retryIndexing": "authenticated",
 
   "connection.list": "authenticated",
   "connection.create": "authenticated",
@@ -227,6 +228,7 @@ export const MATRIX: Record<string, Policy> = {
   "audit.config": "admin",
 
   "registry.list": "authenticated",
+  "registry.items": "authenticated",
   "registry.create": "admin-recent",
   "registry.get": "authenticated",
   "registry.update": "authenticated",

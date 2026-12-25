@@ -74,6 +74,7 @@ import { Access } from "./access"
 import { AgentTestAssertions } from "./agent-test-assertions"
 import { AgentTestIsolation } from "./agent-test-isolation"
 import { AgentTestStore } from "./agent-test-store"
+import { AgentTestTrials } from "./agent-test-trials"
 import { AgentStore } from "./agent-store"
 import { AgentPreviewEstimate } from "./agent-preview"
 import type { Artifacts } from "./artifacts"
@@ -859,6 +860,13 @@ export interface Info extends Host.Info {
     /** What can be ranked in a base the actor can read. */
     index(id: string, actor: Auth.Actor): Promise<Knowledge.IndexStatus | undefined>
     /**
+     * Owner or admin: queues the vectors of one document again after indexing failed or never ran. Undefined when the
+     * base or document does not exist.
+     */
+    retryIndexing(id: string, documentID: string, actor: Auth.Actor): Promise<SavedKnowledgeDocument | undefined>
+    /** Resolves once no background indexing is queued or running in this process. */
+    settled(): Promise<void>
+    /**
      * Stored citations as this actor may see them now: evidence they can no longer read, or that is gone, comes back
      * as an `unavailable` marker.
      */
@@ -1217,6 +1225,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     artifacts: options.artifacts,
     embedder: options.embedder,
     embedding: () => state.settings.knowledge.embedding,
+    context: () => state.settings.knowledge.context,
     provider: (id) => {
       const record = providerRecords.get(id)
       const apiKey = providerKeys.get(id)
@@ -1615,7 +1624,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       ProviderSwitch.refusal({
         ...input,
         approvals: switchApprovals(),
-        maxTokens: (input.agent as ReleasedAgent).release?.maxTokens ?? state.settings.maxTokens,
+        maxTokens:
+          input.agent.maxOutputTokens ?? (input.agent as ReleasedAgent).release?.maxTokens ?? state.settings.maxTokens,
       }),
     model: options.model,
     workspaceFiles: async (runID) => {
@@ -1666,6 +1676,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return [
           {
             kind: record.info.kind,
+            api: record.info.api,
             providerID: fallback.provider,
             model: fallback.model,
             capabilities: ModelCapabilities.of(record.info, fallback.model),
@@ -1685,6 +1696,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ...base,
         provider: {
           kind: record.info.kind,
+          api: record.info.api,
           providerID: agent.provider,
           model,
           capabilities: ModelCapabilities.of(record.info, model),
@@ -1863,6 +1875,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
   }
 
+  await knowledge.resume()
+
   const baseCreateSession = host.engine.createSession
   host.engine.createSession = async (input = {}, userID) => {
     const route = pickSessionRoute(input)
@@ -1952,8 +1966,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           const referenceErrors = agentTestReferenceErrors(parsed.data.assertions)
           if (referenceErrors.length) return { errors: referenceErrors }
-          // An update replaces the case, so a script, dataset or approval script left out is removed.
-          const { script, dataset, approvals, ...kept } = existing
+          // An update replaces the case, so an optional field left out is removed.
+          const { script, dataset, approvals, trials, passRate, ...kept } = existing
           return agentTestStore.updateCase(
             AgentTest.Case.parse({
               ...kept,
@@ -2159,7 +2173,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
             riskSummary: riskSummary(agent),
             runTokenBudget: budget === undefined ? { source: "unset" } : { source: "agent", value: budget },
             // The configured completion limit is applied by Host's model, not by an injected model.
-            ...(options.model ? {} : { completionTokenLimit: { value: state.settings.maxTokens, source: "server" } }),
+            ...(options.model
+              ? {}
+              : {
+                  completionTokenLimit:
+                    agent.maxOutputTokens === undefined
+                      ? { value: state.settings.maxTokens, source: "server" }
+                      : { value: agent.maxOutputTokens, source: "agent" },
+                }),
             ceiling: ceilingSource,
           },
         }
@@ -2324,11 +2345,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
           .map((record) => ({
             ...structuredClone(record.info),
             revision: providerRevisions.get(record.info.id) ?? 1,
+            resolved: resolvedCapabilities(record.info),
           }))
           .toSorted((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id)),
       get: (id) => {
         const record = providerRecords.get(id)
-        return record ? { ...structuredClone(record.info), revision: providerRevisions.get(id) ?? 1 } : undefined
+        return record
+          ? {
+              ...structuredClone(record.info),
+              revision: providerRevisions.get(id) ?? 1,
+              resolved: resolvedCapabilities(record.info),
+            }
+          : undefined
       },
       create: (input, actor) =>
         serialize(async () => {
@@ -2355,6 +2383,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             id,
             name: data.name,
             kind: data.kind ?? "openai-compatible",
+            ...(data.api === undefined || data.kind === "anthropic" ? {} : { api: data.api }),
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
@@ -2377,7 +2406,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
             entry.revision,
             Hash.sha256({ info, apiKey: true }),
           )
-          return { provider: { ...structuredClone(info), revision: entry.revision } }
+          return {
+            provider: {
+              ...structuredClone(info),
+              revision: entry.revision,
+              resolved: resolvedCapabilities(info),
+            },
+          }
         }),
       update: (id, input, actor) =>
         serialize(async () => {
@@ -2408,10 +2443,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
               }
             sealed = await secretBox.seal(id, "API_KEY", data.apiKey)
           }
+          const kind = data.kind ?? previous.info.kind
+          const api = kind === "anthropic" ? undefined : (data.api ?? previous.info.api)
           const info: Provider.Info = {
             id: previous.info.id,
             name: data.name,
-            kind: data.kind ?? previous.info.kind,
+            kind,
+            ...(api === undefined ? {} : { api }),
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
@@ -2457,7 +2495,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
             entry.revision,
             Hash.sha256({ info, apiKeyUpdated: data.apiKey !== undefined }),
           )
-          return { provider: { ...structuredClone(info), revision: entry.revision } }
+          return {
+            provider: {
+              ...structuredClone(info),
+              revision: entry.revision,
+              resolved: resolvedCapabilities(info),
+            },
+          }
         }),
       remove: (id, actor) =>
         serialize(async () => {
@@ -3665,6 +3709,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     auditConfig: (query = {}) => AuditReport.config(auditStore, query),
     close: async () => {
       unwatchConnections()
+      knowledge.stop()
       // Waiting calls stop here and stay stored, for the next process to continue.
       host.engine.close()
       await mcp.closeAll()
@@ -3680,8 +3725,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   /**
-   * Compiles a candidate (draft or published agent version plus optional part pins), runs the saved case once, evaluates
-   * assertions over the run's events, and stores a redacted record. Does not publish agents or registry items, and does
+   * Compiles a candidate (draft or published agent version plus optional part pins), runs the saved case as many times
+   * as it asks, evaluates assertions over each run's events, and stores one redacted record. Does not publish agents or registry items, and does
    * not move labels.
    */
   async function runAgentTestCase(
@@ -3703,15 +3748,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (!testCase) return undefined
 
     const createdAt = new Date().toISOString()
-    const isolation = AgentTestIsolation.create({
-      testCase,
-      model: input.model,
-      nativeSource: nativeSourceOf,
-      guardrail: (id) => {
-        const item = items.get(id)
-        return item?.kind === "guardrail" ? { name: item.name, type: item.spec.type } : undefined
-      },
-    })
     const facts = {
       caseRevision: testCase.revision,
       fixtureRevision: { revision: testCase.datasetRevision, hash: datasetHash(testCase.dataset) },
@@ -3812,7 +3848,42 @@ export async function create(config: Config.Resolved, options: Options): Promise
       status: "running",
     })
 
-    const candidate = isolation.agent(compiled.agent)
+    const attempt = () => runAgentTestTrial(testCase, input.model, agentSpec, compiled.agent)
+    try {
+      const summary = await AgentTestTrials.run(testCase, attempt, (spent) => redactText(spent, redactionValues()))
+      const finished = AgentTest.Run.parse(
+        redactValue({ ...baseRun(), ...summary, finishedAt: new Date().toISOString() }, redactionValues()),
+      )
+      return (await agentTestStore.updateRun(agentID, finished)) ?? finished
+    } catch (cause) {
+      const secrets = redactionValues()
+      const failed = AgentTest.Run.parse(
+        redactValue(
+          { ...baseRun(), status: "error", error: message(cause), finishedAt: new Date().toISOString() },
+          secrets,
+        ),
+      )
+      return (await agentTestStore.updateRun(agentID, failed)) ?? failed
+    }
+  }
+
+  /** One run of a case behind fresh walls: its own fixtures, files, memory, approvals and store. */
+  async function runAgentTestTrial(
+    testCase: AgentTest.Case,
+    model: AgentTest.Model,
+    agentSpec: AgentSpecContract.Info,
+    compiled: Agent.Info,
+  ): Promise<AgentTestTrials.Attempt> {
+    const isolation = AgentTestIsolation.create({
+      testCase,
+      model,
+      nativeSource: nativeSourceOf,
+      guardrail: (id) => {
+        const item = items.get(id)
+        return item?.kind === "guardrail" ? { name: item.name, type: item.spec.type } : undefined
+      },
+    })
+    const candidate = isolation.agent(compiled)
     const testAgents: Agent.Registry = {
       get: (id) => {
         if (id === agentSpec.id) return candidate
@@ -3838,7 +3909,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           filename: file.filename,
           mediaType: file.mediaType,
         })),
-      ...(input.model === "scripted" ? { model: scripted() } : {}),
+      ...(model === "scripted" ? { model: scripted() } : {}),
       settings: (agent?: Host.Choice): Host.Settings => {
         const base = {
           ...state.settings,
@@ -3857,6 +3928,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           ...base,
           provider: {
             kind: record.info.kind,
+            api: record.info.api,
             model,
             capabilities: ModelCapabilities.of(record.info, model),
             apiKey,
@@ -3873,61 +3945,35 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (reply) void testHost.engine.permission.reply(event.request.id, reply)
     })
 
-    try {
-      const started = performance.now()
-      const outcome = await testHost.engine.run({ task: testCase.task, agentID: agentSpec.id })
-      const latencyMs = Math.round(performance.now() - started)
-      const runs = await testRuns(testStore, outcome.runID)
-      const files = await Promise.all(runs.map((run) => isolation.artifacts.list(run.info.id)))
-      const secrets = redactionValues()
-      const results = await AgentTestAssertions.evaluate(
-        testCase.assertions,
-        {
-          outcome,
-          runs,
-          files: [...new Set(files.flat().map((file) => file.filename))],
-          latencyMs,
-          guardrailName: (id) => items.get(id)?.name,
-        },
-        {
-          task: testCase.task,
-          judgeModel: (assertion) => providerModel(assertion.provider, assertion.model),
-          redact: (text) => redactText(text, secrets),
-          skipJudge: isolation.strict && isolation.unmatched.length > 0,
-        },
-      )
-      const unmatched = [...new Set(isolation.unmatched)]
-      const incomplete = isolation.strict && unmatched.length > 0
-      const status: AgentTest.RunStatus = !incomplete && results.every((result) => result.passed) ? "passed" : "failed"
-      const finished = AgentTest.Run.parse(
-        redactValue(
-          {
-            ...baseRun(),
-            status,
-            results,
-            usage: {
-              latencyMs,
-              tokens: outcome.usage.total,
-              // Tokens that cost nothing have no configured price, so their cost is unknown.
-              ...(outcome.usage.cost > 0 || outcome.usage.total === 0 ? { cost: outcome.usage.cost } : {}),
-            },
-            ...(unmatched.length ? { unmatched } : {}),
-            ...(incomplete ? { error: `Nothing in the case answers ${unmatched.join(", ")}` } : {}),
-            finishedAt: new Date().toISOString(),
-          },
-          secrets,
-        ),
-      )
-      return (await agentTestStore.updateRun(agentID, finished)) ?? finished
-    } catch (cause) {
-      const secrets = redactionValues()
-      const failed = AgentTest.Run.parse(
-        redactValue(
-          { ...baseRun(), status: "error", error: message(cause), finishedAt: new Date().toISOString() },
-          secrets,
-        ),
-      )
-      return (await agentTestStore.updateRun(agentID, failed)) ?? failed
+    const started = performance.now()
+    const outcome = await testHost.engine.run({ task: testCase.task, agentID: agentSpec.id })
+    const latencyMs = Math.round(performance.now() - started)
+    const runs = await testRuns(testStore, outcome.runID)
+    const files = await Promise.all(runs.map((run) => isolation.artifacts.list(run.info.id)))
+    const secrets = redactionValues()
+    const results = await AgentTestAssertions.evaluate(
+      testCase.assertions,
+      {
+        outcome,
+        runs,
+        files: [...new Set(files.flat().map((file) => file.filename))],
+        latencyMs,
+        guardrailName: (id) => items.get(id)?.name,
+      },
+      {
+        task: testCase.task,
+        judgeModel: (assertion) => providerModel(assertion.provider, assertion.model),
+        redact: (text) => redactText(text, secrets),
+        skipJudge: isolation.strict && isolation.unmatched.length > 0,
+      },
+    )
+    const unmatched = [...new Set(isolation.unmatched)]
+    return {
+      results,
+      spent: outcome.usage,
+      latencyMs,
+      unmatched,
+      incomplete: isolation.strict && unmatched.length > 0,
     }
   }
 
@@ -6021,6 +6067,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return { items: resolvedItems, failedIds, failures, pins, warnings, ceilingItem }
   }
 
+  function resolvedCapabilities(info: Provider.Info) {
+    return Object.fromEntries(info.models.map((model) => [model, ModelCapabilities.of(info, model)]))
+  }
+
   type CompiledAgent = Exclude<ReturnType<typeof AgentSpec.compile>, { errors: FieldError[] }>
 
   /**
@@ -6161,6 +6211,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       apiKey,
       modelName,
       record.info.baseUrl,
+      record.info.api,
       state.settings.maxTokens,
       state.settings.retry,
       record.info.capabilities?.[modelName],
@@ -6172,6 +6223,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       model: modelName,
       maxTokens: state.settings.maxTokens,
       capabilities: ModelCapabilities.of(record.info, modelName),
+      api: record.info.api,
       ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
     })
     const built = RetryModel.wrap(base, state.settings.retry)
@@ -6488,9 +6540,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             name: record.info.name,
             models: record.info.models,
             ...(record.info.pricing ? { pricing: record.info.pricing } : {}),
-            capabilities: Object.fromEntries(
-              record.info.models.map((model) => [model, ModelCapabilities.of(record.info, model)]),
-            ),
+            capabilities: resolvedCapabilities(record.info),
           }
         },
       },
@@ -11803,7 +11853,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ...(agent.budget?.maxTokens === undefined ? {} : { maxTokens: agent.budget.maxTokens }),
         ...(agent.budget?.maxCost === undefined ? {} : { maxCost: agent.budget.maxCost }),
         // The configured completion limit is applied by Host's model, not by an injected model.
-        ...(options.model ? {} : { completionTokens: base.maxTokens }),
+        ...(options.model ? {} : { completionTokens: agent.maxOutputTokens ?? base.maxTokens }),
       },
       context: {
         ...AgentPreviewEstimate.context(agent),

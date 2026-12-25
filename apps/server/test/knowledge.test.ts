@@ -228,7 +228,7 @@ test("knowledge base IDs and routes stay authenticated and scoped", async () => 
   const missing = await ctx.admin.client.knowledge.get(Id.create("knowledgeBase")).catch((cause: unknown) => cause)
   expect(missing).toMatchObject({ status: 404 })
   const noEmbedder = await ctx.admin.client.knowledge.create({ name: "keyword-only" })
-  await expect(ctx.admin.client.knowledge.reindex(noEmbedder.id)).rejects.toMatchObject({ status: 400 })
+  expect(await ctx.admin.client.knowledge.reindex(noEmbedder.id)).toEqual({ documents: 0, chunks: 0 })
 })
 
 test("promoting a run artifact to knowledge copies, indexes and enforces access", async () => {
@@ -305,4 +305,35 @@ test("promoting a run artifact to knowledge copies, indexes and enforces access"
       )
     ).text(),
   ).toContain("3000000")
+})
+
+test("an upload answers while indexing and a failed document can be retried over HTTP", async () => {
+  let broken = true
+  const ctx = await setup([], {
+    embedder: {
+      id: "test-embed",
+      async embed(texts) {
+        if (broken) throw new Error("embeddings unavailable")
+        return texts.map(() => [1, 0])
+      },
+    },
+  })
+  const base = await ctx.client.knowledge.create({ name: "async", description: "", visibility: "private" })
+  const uploaded = await ctx.client.knowledge.upload(base.id, new Blob(["Some notes."]), "notes.txt")
+  expect(uploaded.indexing).toBe("running")
+  await ctx.app.knowledge.settled()
+  expect((await ctx.client.knowledge.documents(base.id))[0]).toMatchObject({
+    indexing: "failed",
+    indexingError: "embeddings unavailable",
+  })
+
+  const contributor = await userSession(ctx.url, ctx.identity, { email: "eve@test.local", name: "Eve" })
+  await expect(contributor.client.knowledge.retryIndexing(base.id, uploaded.id)).rejects.toMatchObject({ status: 403 })
+  await expect(ctx.client.knowledge.retryIndexing(base.id, Id.create("knowledgeDocument"))).rejects.toMatchObject({
+    status: 404,
+  })
+  broken = false
+  expect((await ctx.client.knowledge.retryIndexing(base.id, uploaded.id)).indexing).toBe("running")
+  await ctx.app.knowledge.settled()
+  expect((await ctx.client.knowledge.index(base.id)).documents[0]).toMatchObject({ embedding: "indexed" })
 })

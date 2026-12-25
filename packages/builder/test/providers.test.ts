@@ -357,7 +357,7 @@ describe("managed model providers", () => {
     const spec = AgentSpec.Info.parse({ id: Id.agent(), name: "stored-agent", provider: id })
     await agents.create(spec)
     await using ctx = await setup({ providers, agents })
-    expect(ctx.builder.providers.list()).toEqual([{ ...info, revision: 1 }])
+    expect(ctx.builder.providers.list()).toEqual([{ ...info, revision: 1, resolved: expect.any(Object) }])
     expect(ctx.builder.agents.get(spec.id)).toEqual({
       spec,
       errors: [{ path: ["provider"], message: expect.stringContaining("keyring") }],
@@ -628,6 +628,65 @@ describe("managed model providers", () => {
     }
   })
 
+  test("an agent's effort and output limit reach the model and stay with its published version", async () => {
+    const bodies: Record<string, any>[] = []
+    const stub = openAIStub("sk-effort", [])
+    const spy = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        const text = await request.text()
+        bodies.push(JSON.parse(text))
+        return fetch(new URL("/v1/chat/completions", stub.url), {
+          method: "POST",
+          headers: request.headers,
+          body: text,
+        })
+      },
+    })
+    try {
+      await using fixture = await setup({ secretKeyring: keyring(), configuredModel: true })
+      const { builder } = fixture
+      const provider = await createdProvider(
+        builder,
+        createInput({
+          name: "Reasoning",
+          models: ["reasoner"],
+          apiKey: "sk-effort",
+          baseUrl: `${spy.url}v1`,
+          capabilities: { reasoner: { efforts: ["low", "high"], maxOutputTokens: 5000 } },
+        }),
+      )
+      expect(builder.providers.get(provider.id)?.resolved?.reasoner).toMatchObject({ efforts: ["low", "high"] })
+      const spec = await createdAgent(builder, {
+        name: "thinker",
+        provider: provider.id,
+        effort: "high",
+        maxOutputTokens: 4000,
+      })
+      await builder.engine.run({ task: "hello", agentID: spec.id })
+      expect(bodies[0]).toMatchObject({ reasoning_effort: "high", max_completion_tokens: 4000 })
+
+      const saved = await builder.agents.draft(spec.id)
+      expect(saved?.spec).toMatchObject({ effort: "high", maxOutputTokens: 4000 })
+      expect(saved?.errors).toEqual([])
+      await builder.agents.publish(spec.id, {}, adminActor)
+      const published = await builder.agents.version(spec.id, 1)
+      expect(published?.spec).toMatchObject({ effort: "high", maxOutputTokens: 4000 })
+
+      const unsupported = await builder.agents.create(
+        AgentSpec.Input.parse({ name: "greedy", provider: provider.id, effort: "max", thinkingBudget: 2000 }),
+        adminActor,
+      )
+      if (!("spec" in unsupported)) throw new Error("not created")
+      const warned = builder.agents.get(unsupported.spec.id)
+      expect(warned?.warnings?.map((warning) => warning.path)).toEqual([["effort"], ["thinkingBudget"]])
+    } finally {
+      spy.stop(true)
+      stub.stop(true)
+    }
+  })
+
   test("a provider's kind selects the native Anthropic adapter", async () => {
     const apiKey = "sk-ant-provider-secret"
     const seen: { model?: string; authorization: string | null; path: string }[] = []
@@ -706,6 +765,50 @@ describe("managed model providers", () => {
         { model: "claude-primary", authorization: `Bearer ${apiKey}`, path: "/v1/messages" },
         { model: "claude-fallback", authorization: `Bearer ${apiKey}`, path: "/v1/messages" },
       ])
+    } finally {
+      await server.stop(true)
+    }
+  })
+
+  test("a provider set to Responses is called on it, and keeps the choice", async () => {
+    const apiKey = "sk-responses-secret"
+    const seen: { path: string; store?: boolean }[] = []
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        const body = (await request.json()) as { store?: boolean; stream?: boolean }
+        seen.push({ path: new URL(request.url).pathname, store: body.store })
+        const reply = {
+          id: "resp_1",
+          status: "completed",
+          output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Done" }] }],
+          usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
+        }
+        if (!body.stream) return Response.json(reply)
+        return new Response(
+          `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: reply })}\n\n`,
+          { headers: { "content-type": "text/event-stream" } },
+        )
+      },
+    })
+    try {
+      await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+      const provider = await createdProvider(
+        ctx.builder,
+        createInput({ name: "OpenAI", api: "responses", models: ["gpt-test"], baseUrl: `${server.url}v1`, apiKey }),
+      )
+      const updated = await ctx.builder.providers.update(provider.id, {
+        name: "OpenAI",
+        models: ["gpt-test"],
+        baseUrl: `${server.url}v1`,
+        revision: provider.revision,
+      })
+      expect(updated).toMatchObject({ provider: { api: "responses" } })
+      const agent = await createdAgent(ctx.builder, { name: "runner", provider: provider.id })
+      const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
+      expect(run).toMatchObject({ status: "completed", answer: "Done" })
+      expect(seen).toEqual([{ path: "/v1/responses", store: false }])
     } finally {
       await server.stop(true)
     }

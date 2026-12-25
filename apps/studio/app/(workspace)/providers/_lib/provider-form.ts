@@ -6,6 +6,8 @@ export type ProviderForm = {
   name: string;
   /** Wire protocol; omitted leaves the provider default (OpenAI-compatible, or the stored kind on update). */
   kind?: Provider.Kind;
+  /** OpenAI wire API; omitted keeps the stored choice. */
+  api?: Provider.Api;
   models: string[];
   baseUrl: string;
   apiKey: string;
@@ -54,6 +56,7 @@ export function createProviderInput(
   const parsed = Provider.CreateInput.safeParse({
     name: form.name.trim(),
     ...(form.kind === undefined ? {} : { kind: form.kind }),
+    ...(form.api === undefined ? {} : { api: form.api }),
     models: form.models,
     ...(baseUrl ? { baseUrl } : {}),
     ...(pricing.value === undefined ? {} : { pricing: pricing.value }),
@@ -81,6 +84,7 @@ export function updateProviderInput(
   const parsed = Provider.UpdateInput.safeParse({
     name: form.name.trim(),
     ...(form.kind === undefined ? {} : { kind: form.kind }),
+    ...(form.api === undefined ? {} : { api: form.api }),
     models: form.models,
     ...(baseUrl ? { baseUrl } : {}),
     ...(pricing.value === undefined ? {} : { pricing: pricing.value }),

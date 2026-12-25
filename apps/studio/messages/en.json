@@ -304,6 +304,9 @@
       "sections": "Sections"
     },
     "fields": {
+      "effort": "Reasoning effort",
+      "thinkingBudget": "Thinking budget",
+      "maxOutputTokens": "Output limit",
       "action": "Action",
       "allowHosts": "Allowed hosts",
       "apiKey": "API key",
@@ -1324,6 +1327,21 @@
     "model": "Model",
     "modelHint": "Unset uses the provider’s first model.",
     "modelPlaceholder": "Provider default ({name})",
+    "effort": "Reasoning effort",
+    "effortHint": "How hard the model works on a reply.",
+    "modelDefault": "Model default",
+    "efforts": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "xhigh": "Extra high",
+      "max": "Maximum"
+    },
+    "thinkingBudget": "Thinking budget (tokens)",
+    "thinkingBudgetHint": "Tokens the model may spend thinking before it replies.",
+    "thinkingOff": "Thinking off",
+    "maxOutputTokens": "Output limit (tokens)",
+    "maxOutputTokensHint": "Most tokens of one reply, reasoning included.",
     "fallbacks": "Fallback models",
     "fallbacksHint": "Tried in order when the selected model’s retries run out.",
     "fallbacksEmpty": "No fallback models.",
@@ -1525,7 +1543,26 @@
         "assertionsInvalid": "Enter a JSON array of valid assertions.",
         "scriptInvalid": "Enter a JSON array of valid replies.",
         "datasetInvalid": "Enter a JSON object with valid fixtures and guardrails.",
-        "approvalsInvalid": "Enter a JSON array of valid approval replies."
+        "approvalsInvalid": "Enter a JSON array of valid approval replies.",
+        "trialsInvalid": "Enter a whole number from 1 to 20.",
+        "passRateInvalid": "Enter a percentage above 0 and at most 100."
+      },
+      "trials": "Trials",
+      "trialsHint": "How many times a test run repeats the case, up to 20. Spend limits cover all trials together.",
+      "passRate": "Required pass rate",
+      "passRateHint": "Share of trials that must pass, in test runs and release gates.",
+      "repetition": {
+        "passRate": "Pass rate {value}% ({used} of {total} trials, {max}% required)",
+        "stopped": "Stopped after {used} of {total} trials: a spend limit was used up.",
+        "trials": "Trials",
+        "trial": "{number}: {status}",
+        "spread": "Spread per trial",
+        "min": "Min",
+        "mean": "Mean",
+        "max": "Max",
+        "latency": "Latency (ms)",
+        "tokens": "Tokens",
+        "cost": "Cost ($)"
       }
     },
     "memory": {
@@ -2844,11 +2881,17 @@
     "fields": {
       "name": "Name",
       "kind": "Provider kind",
+      "api": "OpenAI API",
       "models": "Models",
       "baseUrl": "Base URL",
       "pricing": "Model prices",
       "capabilities": "Model capabilities (JSON, optional)",
       "apiKey": "API key"
+    },
+    "apiHint": "Chat Completions works with OpenAI and compatible gateways. Choose Responses for endpoints that serve it, such as OpenAI, to use reasoning effort together with tools. Nothing is stored at the provider by this choice.",
+    "apis": {
+      "chat-completions": "Chat Completions",
+      "responses": "Responses"
     },
     "kindHint": "The wire protocol this provider speaks. OpenAI-compatible covers OpenAI, Azure, Ollama, OpenRouter and most gateways; Anthropic uses the native Messages API.",
     "kinds": {
@@ -3759,6 +3802,10 @@
     "hybrid": "Keyword and vector search · {model}",
     "keyword": "Keyword search only",
     "indexed": "Indexed",
+    "indexing": "Indexing",
+    "failed": "Indexing failed",
+    "retry": "Retry",
+    "retryDocument": "Retry indexing {name}",
     "pending": "Needs reindex",
     "off": "Off",
     "empty": "No documents."

@@ -27,6 +27,8 @@ export interface Input {
   /** In place of the configured embedding model, for tests. */
   embedder?: Model.Embedder
   embedding: () => Settings.Info["knowledge"]["embedding"]
+  /** Whether passages are indexed with their document name and headings. */
+  context: () => boolean
   /** A model provider with a usable API key. */
   provider: (id: string) => { baseUrl?: string; apiKey: string } | undefined
   /** Why this base cannot be removed, when agents or releases still use it. */
@@ -61,40 +63,78 @@ export async function create(deps: Input) {
       return {
         errors: [{ path: ["name"], message: `The knowledge base already has a document named '${upload.name}'` }],
       }
-    const extracted = await Extract.text(upload.bytes, upload.extractAs ?? upload.name).catch(
+    const extracted = await Extract.document(upload.bytes, upload.extractAs ?? upload.name).catch(
       (cause: unknown) => cause as Error,
     )
     if (extracted instanceof Error) return { errors: [{ path: ["file"], message: extracted.message }] }
-    const chunks = KnowledgeIndex.chunk(extracted)
-    const embedder = configuredEmbedder()
-    const embedding = embedder
-      ? await embedPassages(embedder, chunks).catch((cause: unknown) => cause as Error)
-      : undefined
-    if (embedding instanceof Error)
-      return {
-        errors: [{ path: ["file"], message: `Could not embed the document: ${embedding.message}` }],
-      }
+    const context = deps.context()
+    const chunks = passages(extracted.pages ?? extracted.text, upload.name, context)
+    const embedded = configuredEmbedder() !== undefined
     const document: Knowledge.Document = {
       id: Id.create("knowledgeDocument"),
       knowledgeBaseID: base.id,
       name: upload.name,
       contentType: upload.contentType,
       sizeBytes: upload.bytes.byteLength,
-      chars: extracted.length,
+      chars: extracted.text.length,
       chunks: chunks.length,
       uploadedAt: new Date().toISOString(),
       revision: KnowledgeIndex.revision(upload.bytes),
+      indexVersion: KnowledgeIndex.version(context),
+      ...(embedded ? { indexing: "running" as const } : {}),
     }
-    await KnowledgeFiles.put(deps.files, document, upload.bytes, extracted)
+    await KnowledgeFiles.put(deps.files, document, upload.bytes, extracted.text)
     try {
-      await store.addDocument(document, chunks, embedding)
+      await store.addDocument(document, chunks)
     } catch (cause) {
       await deps.files.remove(KnowledgeFiles.keys(document))
       throw cause
     }
     const updated = await store.getBase(base.id)
     if (updated) records.set(base.id, updated)
+    if (embedded) enqueue(document.id)
     return { document }
+  }
+  /** Documents waiting for vectors, embedded one at a time so uploads do not crowd the provider. */
+  const queued = new Set<string>()
+  let worker = Promise.resolve()
+  let stopped = false
+  const enqueue = (documentID: string) => {
+    if (stopped || queued.has(documentID)) return
+    queued.add(documentID)
+    worker = worker.then(async () => {
+      queued.delete(documentID)
+      // A store that fails leaves the document `running`, for the next process to take up.
+      await embedDocument(documentID).catch((cause: unknown) =>
+        console.error(`Could not index knowledge document ${documentID}:`, cause),
+      )
+    })
+  }
+  /** Embeds outside the write queue, which other writes must not wait on; only the result is written inside it. */
+  const embedDocument = async (documentID: string) => {
+    if (stopped) return
+    const document = await store.getDocument(documentID)
+    if (document?.indexing !== "running") return
+    const embedder = configuredEmbedder()
+    const outcome = embedder
+      ? await embedPassages(embedder, await store.documentPassages(documentID)).catch((cause: unknown) =>
+          failure(cause as Error),
+        )
+      : deps.embedding()
+        ? failure(new Error(NO_KEY))
+        : undefined
+    await deps.serialize(async () => {
+      // A reindex or removal meanwhile has already settled this document.
+      if (stopped || (await store.getDocument(documentID))?.indexing !== "running") return
+      if (outcome && "vectors" in outcome) await store.setEmbedding(documentID, outcome)
+      else await store.setIndexing(documentID, outcome)
+    })
+  }
+  const failure = (cause: Error): KnowledgeStore.Indexing => {
+    const setting = deps.embedding()
+    const key = setting && deps.provider(setting.provider)?.apiKey
+    const message = key ? cause.message.replaceAll(key, "[redacted]") : cause.message
+    return { state: "failed", error: message.slice(0, 500) }
   }
   const toolStore: NonNullable<Native.Options["knowledge"]> = {
     async list({ baseIDs, userID }) {
@@ -118,7 +158,13 @@ export async function create(deps: Input) {
       if (!document || !baseIDs.includes(document.knowledgeBaseID)) return undefined
       const base = records.get(document.knowledgeBaseID)
       if (!base || !Access.canRetrieveKnowledge(base, userID)) return undefined
-      return { document, knowledgeBaseName: base.name, chunks: await store.documentChunks(documentID) }
+      const found = await store.documentPassages(documentID)
+      return {
+        document,
+        knowledgeBaseName: base.name,
+        chunks: found.map((passage) => passage.text),
+        locations: found.map(({ heading, page }) => ({ heading, page })),
+      }
     },
   }
   const embedders = new Map<string, Model.Embedder>()
@@ -144,11 +190,27 @@ export async function create(deps: Input) {
     embedders.set(key, built)
     return built
   }
+  const passages = (source: string | string[], name: string, context: boolean) =>
+    KnowledgeIndex.chunk(source, context ? { name } : {})
+  /** The stored original decides for a PDF, which alone has pages; other documents keep the text already extracted. */
+  const source = async (document: Knowledge.Document): Promise<string | string[] | undefined> => {
+    const original = await deps.files.get(KnowledgeFiles.keys(document)[0])
+    const pdf = original && (await original.slice(0, 4).text()) === "%PDF"
+    if (pdf && (document.contentType === "application/pdf" || document.name.toLowerCase().endsWith(".pdf"))) {
+      const bytes = new Uint8Array(await original.arrayBuffer())
+      return (await Extract.document(bytes, "original.pdf")).pages
+    }
+    return KnowledgeFiles.text(deps.files, document)
+  }
   const embedPassages = async (
     embedder: Model.Embedder,
-    texts: readonly string[],
+    chunks: readonly KnowledgeIndex.Passage[],
   ): Promise<KnowledgeStore.ChunkEmbedding> => {
-    const vectors = await embedder.embed(texts)
+    const texts = chunks.map(KnowledgeIndex.indexed)
+    const vectors: number[][] = []
+    // Providers limit how much one request may hold.
+    for (let start = 0; start < texts.length && !stopped; start += EMBED_BATCH)
+      vectors.push(...(await embedder.embed(texts.slice(start, start + EMBED_BATCH))))
     if (vectors.length !== texts.length || vectors.some((vector) => !vector.length))
       throw new Error(`The embedding model returned ${vectors.length} vectors for ${texts.length} passages`)
     return { model: embedder.id, vectors }
@@ -378,36 +440,88 @@ export async function create(deps: Input) {
         if (!base) return undefined
         requireManage(base, actor)
         const embedder = configuredEmbedder()
-        if (!embedder)
-          return {
-            errors: [
-              {
-                path: ["embedding"],
-                message: "No embedding model is configured; set knowledge.embedding in platform settings",
-              },
-            ],
-          }
-        const pending = await store.pendingEmbeddings(embedder.id, id)
+        // Rebuilding without vectors while a model is configured would drop the ones a document has.
+        if (!embedder && deps.embedding()) return { errors: [{ path: ["embedding"], message: NO_KEY }] }
+        const context = deps.context()
+        const version = KnowledgeIndex.version(context)
+        const pending = new Set(
+          embedder ? (await store.pendingEmbeddings(embedder.id, id)).map((document) => document.id) : [],
+        )
+        let documents = 0
         let chunks = 0
-        for (const document of pending) {
-          const textChunks = await store.documentChunks(document.id)
-          if (!textChunks.length) continue
-          const embedding = await embedPassages(embedder, textChunks).catch((cause: unknown) => cause as Error)
+        for (const document of await store.listDocuments(id)) {
+          const outdated = document.indexVersion !== version
+          if (!outdated && !pending.has(document.id)) continue
+          const text = outdated ? await source(document).catch((cause: unknown) => cause as Error) : undefined
+          if (text instanceof Error)
+            return { errors: [{ path: ["file"], message: `Could not read '${document.name}': ${text.message}` }] }
+          // A document whose stored files are gone keeps its passages.
+          const rebuilt = text === undefined ? undefined : passages(text, document.name, context)
+          const next = rebuilt ?? (await store.documentPassages(document.id))
+          if (!next.length || (!rebuilt && !pending.has(document.id))) continue
+          const embedding = embedder
+            ? await embedPassages(embedder, next).catch((cause: unknown) => cause as Error)
+            : undefined
           if (embedding instanceof Error)
             return {
               errors: [
                 { path: ["embedding"], message: `Could not embed document '${document.name}': ${embedding.message}` },
               ],
             }
-          await store.setEmbedding(document.id, embedding)
-          chunks += textChunks.length
+          const { indexing: _, indexingError: __, ...settled } = document
+          if (rebuilt)
+            await store.replaceChunks({ ...settled, chunks: next.length, indexVersion: version }, next, embedding)
+          else await store.setEmbedding(document.id, embedding)
+          documents++
+          chunks += next.length
         }
-        return { result: { model: embedder.id, documents: pending.length, chunks } }
+        return { result: { ...(embedder ? { model: embedder.id } : {}), documents, chunks } }
       }),
+    retryIndexing: (id, documentID, actor) =>
+      deps.serialize(async () => {
+        const base = await store.getBase(id)
+        if (!base) return undefined
+        requireManage(base, actor)
+        const document = await store.getDocument(documentID)
+        if (!document || document.knowledgeBaseID !== id) return undefined
+        const embedder = configuredEmbedder()
+        if (!embedder)
+          return {
+            errors: [{ path: ["embedding"], message: deps.embedding() ? NO_KEY : "No embedding model is configured" }],
+          }
+        const pending = await store.pendingEmbeddings(embedder.id, id)
+        if (!document.indexing && !pending.some((entry) => entry.id === document.id)) return { document }
+        await store.setIndexing(document.id, { state: "running" })
+        enqueue(document.id)
+        const { indexingError: _, ...rest } = document
+        return { document: { ...rest, indexing: "running" as const } }
+      }),
+    settled: async () => {
+      // Jobs queued while waiting extend the chain.
+      let seen: Promise<void> | undefined
+      while (seen !== worker) await (seen = worker)
+    },
   }
 
-  return { records, canRead, toolStore, api }
+  return {
+    records,
+    canRead,
+    toolStore,
+    api,
+    /** Takes up documents a stopped process left unfinished. Call once providers and settings are loaded. */
+    resume: async () => {
+      for (const document of await store.runningDocuments()) enqueue(document.id)
+    },
+    /** Starts no more indexing and writes no more results; unfinished documents stay `running`. */
+    stop: () => {
+      stopped = true
+    },
+  }
 }
+
+/** Passages sent in one embedding request. */
+const EMBED_BATCH = 96
+const NO_KEY = "The provider of the configured embedding model has no usable API key"
 
 /** Calls `load` once per key. */
 function once<T>(load: (key: string) => Promise<T>): (key: string) => Promise<T> {

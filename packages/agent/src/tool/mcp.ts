@@ -1,9 +1,7 @@
 export * as McpTools from "./mcp"
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
-import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { McpError } from "@modelcontextprotocol/sdk/types.js"
+import { Client, ProtocolError, SdkHttpError, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 import { z } from "zod"
 
 import { Tool } from "../tool"
@@ -31,7 +29,12 @@ const MAX_TOOLS = 1000
  * the page or tool limit, or lists two tools that would get the same name.
  */
 export async function connect(name: string, server: Server): Promise<Connection> {
-  const client = new Client({ name: "xone", version: "0.1.0" })
+  // `auto` probes `server/discover` (2026-07-28) and falls back to `initialize` for older servers. We offer no way to
+  // answer a server that asks for input, so such a result fails the call instead.
+  const client = new Client(
+    { name: "xone", version: "0.1.0" },
+    { versionNegotiation: { mode: "auto" }, inputRequired: { autoFulfill: false } },
+  )
   const remoteServer = "url" in server
   // What an HTTP server answers with is not ours to repeat: it may be any service the URL reaches.
   const refuse = (cause: unknown): never => {
@@ -58,7 +61,8 @@ async function list(client: Client, server: string) {
   do {
     if (++pages > MAX_PAGES)
       throw new Tool.Error(`MCP server '${server}' lists its tools in more than ${MAX_PAGES} pages.`)
-    const page = await client.listTools(cursor === undefined ? undefined : { cursor })
+    // `listTools()` without a cursor would walk every page itself, under its own limits.
+    const page = await client.request({ method: "tools/list", params: cursor === undefined ? {} : { cursor } })
     if (tools.length + page.tools.length > MAX_TOOLS)
       throw new Tool.Error(`MCP server '${server}' lists more than ${MAX_TOOLS} tools.`)
     for (const remote of page.tools) {
@@ -74,8 +78,6 @@ async function list(client: Client, server: string) {
     }
     cursor = page.nextCursor
   } while (cursor !== undefined)
-  // listTools() keeps output schemas and task flags for the last page only; callTool() needs them for every tool.
-  ;(client as unknown as { cacheToolMetadata(all: Remote[]): void }).cacheToolMetadata(tools)
   return tools
 }
 
@@ -84,14 +86,18 @@ function toolName(server: string, remoteName: string) {
 }
 
 /** Why an HTTP server failed, built only from facts we own: never a response body or a JSON-RPC message. */
-function describeFailure(cause: unknown) {
+function describeFailure(cause: unknown): string {
   // Our own refusals and network errors, raised by the injected fetch.
   if (cause instanceof Tool.Error) return cause.message
-  if (cause instanceof McpError) return `The server answered with MCP error ${cause.code}.`
-  if (cause instanceof StreamableHTTPError && cause.code !== undefined && cause.code >= 300)
-    return cause.code < 400
-      ? `The server answered with HTTP ${cause.code}; redirects to another origin are not followed.`
-      : `The server answered with HTTP ${cause.code}.`
+  if (cause instanceof ProtocolError) return `The server answered with MCP error ${cause.code}.`
+  if (cause instanceof SdkHttpError && cause.status >= 300)
+    return cause.status < 400
+      ? `The server answered with HTTP ${cause.status}; redirects to another origin are not followed.`
+      : `The server answered with HTTP ${cause.status}.`
+  // Version negotiation wraps what the probe failed with.
+  const inner =
+    cause instanceof Error ? (cause.cause ?? (cause as { data?: { cause?: unknown } }).data?.cause) : undefined
+  if (inner !== undefined && inner !== cause) return describeFailure(inner)
   return "Could not connect, or the server sent an invalid response."
 }
 
@@ -131,12 +137,16 @@ function adapt(server: string, client: Client, remote: Remote, remoteServer: boo
       resources: () => [remote.name],
       async execute(input, context) {
         const result = await client
-          .callTool({ name: callName, arguments: input }, undefined, { signal: context.signal })
+          // The definition gives the SDK this tool's output schema and parameter headers, whichever page listed it.
+          .callTool(
+            { name: callName, arguments: input },
+            { signal: context.signal, toolDefinition: { ...remote, name: callName } },
+          )
           .catch((cause: unknown) => {
             // No answer from the server: the call may have reached it.
             // A JSON-RPC error is the server's answer to the call; anything else from HTTP may carry a raw body.
             const reason =
-              remoteServer && !(cause instanceof McpError)
+              remoteServer && !(cause instanceof ProtocolError)
                 ? describeFailure(cause)
                 : cause instanceof Error
                   ? cause.message

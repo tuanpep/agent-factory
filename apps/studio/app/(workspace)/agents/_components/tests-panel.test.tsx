@@ -116,6 +116,19 @@ it("lists cases, creates one, runs against draft and shows per-assertion results
           candidate: { agent: { draft: true }, overrides: [] },
           model: "scripted",
           status: "failed",
+          repetition: {
+            requested: 2,
+            requiredPassRate: 0.5,
+            passRate: 0.5,
+            trials: [
+              { status: "passed", results: [] },
+              { status: "failed", results: [] },
+            ],
+            spread: {
+              latencyMs: { min: 10, mean: 15, max: 20 },
+              tokens: { min: 5, mean: 6, max: 7 },
+            },
+          },
           results: [
             { index: 0, passed: true },
             { index: 1, passed: false, message: "answer lacked refunded" },
@@ -144,6 +157,10 @@ it("lists cases, creates one, runs against draft and shows per-assertion results
   expect(screen.getByText(/finished ok/i)).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Run" }));
+  expect(
+    await screen.findByText("Pass rate 50% (1 of 2 trials, 50% required)"),
+  ).toBeTruthy();
+  expect(screen.getByText("Latency (ms)")).toBeTruthy();
   expect(
     await screen.findByText(/answer lacked refunded/i),
   ).toBeInTheDocument();

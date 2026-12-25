@@ -17,8 +17,9 @@ export interface Options {
   /** Retries done by the SDK itself. Default 0: wrap the model in `RetryModel.wrap` instead. */
   maxRetries?: number
   /**
-   * Asks for extended thinking; the number is the token budget of a model that takes one. Unset leaves the model's
-   * default, and a model without thinking is never asked.
+   * Asks for extended thinking; the number is the token budget of a model that takes one. A model that decides for
+   * itself how much is asked by this or by an effort. Unset leaves the model's default, and a model without thinking
+   * is never asked.
    */
   thinking?: number
   /** Reasoning effort, sent only when the record lists it. */
@@ -28,6 +29,12 @@ export interface Options {
 }
 
 const CACHE = { type: "ephemeral" } as const
+
+/** Above this the SDK refuses a request that is not streamed, as it could outlast its timeout. */
+const MAX_UNSTREAMED_TOKENS = 16_000
+
+/** The smallest thinking budget the API takes. */
+const MIN_THINKING_BUDGET = 1024
 
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"])
 
@@ -48,10 +55,11 @@ export function create(input: Options): Model.Info {
     baseURL: apiRoot(options.baseURL),
     maxRetries: options.maxRetries ?? 0,
   })
-  return {
+  const model: Model.Info = {
     id: options.model,
     async generate(request) {
       const { params, prefix } = await toParams(request, options)
+      if (params.max_tokens > MAX_UNSTREAMED_TOKENS) return model.stream!(request, () => {})
       const response = await client.messages.create(params, { signal: request.signal }).catch((cause: unknown) => {
         throw toModelError(cause)
       })
@@ -76,6 +84,7 @@ export function create(input: Options): Model.Info {
       return state.response()
     },
   }
+  return model
 }
 
 /**
@@ -121,23 +130,31 @@ async function toParams(
   }
   const lastTool = tools.at(-1)
   if (lastTool) lastTool.cache_control = CACHE
+  const maxTokens = Math.min(options.maxTokens, options.capabilities.maxOutputTokens ?? options.maxTokens)
+  const effort = options.effort && options.capabilities.efforts.includes(options.effort) ? options.effort : undefined
   const params: Anthropic.MessageCreateParamsNonStreaming = {
     model: options.model,
-    max_tokens: Math.min(options.maxTokens, options.capabilities.maxOutputTokens ?? options.maxTokens),
+    max_tokens: maxTokens,
     messages,
     ...(system ? { system: [{ type: "text", text: system, cache_control: CACHE }] } : {}),
     ...(tools.length ? { tools } : {}),
-    ...thinkingParam(options.capabilities.thinking, options.thinking),
-    ...(options.effort && options.capabilities.efforts.includes(options.effort)
-      ? { output_config: { effort: options.effort } }
-      : {}),
+    ...thinkingParam(options.capabilities.thinking, maxTokens, options.thinking, effort),
+    ...(effort ? { output_config: { effort } } : {}),
   }
   return { params, prefix }
 }
 
-function thinkingParam(style: Provider.ThinkingStyle, budget?: number): { thinking?: Anthropic.ThinkingConfigParam } {
-  if (budget === undefined || style === "none") return {}
-  return { thinking: style === "adaptive" ? { type: "adaptive" } : { type: "enabled", budget_tokens: budget } }
+function thinkingParam(
+  style: Provider.ThinkingStyle,
+  maxTokens: number,
+  budget?: number,
+  effort?: Provider.Effort,
+): { thinking?: Anthropic.ThinkingConfigParam } {
+  if (style === "adaptive") return budget === undefined && !effort ? {} : { thinking: { type: "adaptive" } }
+  if (style === "none" || budget === undefined) return {}
+  // The budget has to leave room for the reply.
+  const fitted = Math.min(budget, maxTokens - 1)
+  return fitted < MIN_THINKING_BUDGET ? {} : { thinking: { type: "enabled", budget_tokens: fitted } }
 }
 
 function fingerprint(previous: string, value: unknown): string {

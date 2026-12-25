@@ -42,6 +42,13 @@ const baseUrl = z
 export const Kind = z.enum(["openai-compatible", "anthropic"])
 export type Kind = z.infer<typeof Kind>
 
+/**
+ * The OpenAI wire API an OpenAI-compatible provider is called on. Unset is Chat Completions, which compatible gateways
+ * serve. Anthropic providers ignore it.
+ */
+export const Api = z.enum(["chat-completions", "responses"])
+export type Api = z.infer<typeof Api>
+
 /** Optional US-dollar prices per million tokens for one model, and its context window. */
 export const Price = z.object({
   inputPerMTok: z.number().nonnegative(),
@@ -105,6 +112,7 @@ export const Info = z.object({
   name,
   /** The wire protocol this provider speaks; stored providers without one are OpenAI-compatible. */
   kind: Kind.default("openai-compatible"),
+  api: Api.optional(),
   /** Models this provider's key can call; the first is the default. */
   models,
   baseUrl: baseUrl.optional(),
@@ -118,7 +126,11 @@ export const Info = z.object({
 export type Info = z.infer<typeof Info>
 
 /** A stored provider with its optimistic revision for compare-and-set updates. */
-export const Detail = Info.extend({ revision: z.number().int().positive() })
+export const Detail = Info.extend({
+  revision: z.number().int().positive(),
+  /** What each listed model supports, built-in and recorded capabilities combined. Reads only. */
+  resolved: z.record(z.string(), Capabilities).optional(),
+})
 export type Detail = z.infer<typeof Detail>
 
 /** Create or replace a provider's display settings and model list. */
@@ -126,6 +138,8 @@ export const Input = z.object({
   name,
   /** Omitted keeps the stored provider's kind; a new provider is OpenAI-compatible. */
   kind: Kind.optional(),
+  /** Omitted keeps the stored choice; a new provider uses Chat Completions. */
+  api: Api.optional(),
   models,
   baseUrl: baseUrl.optional(),
   pricing: pricing.optional(),

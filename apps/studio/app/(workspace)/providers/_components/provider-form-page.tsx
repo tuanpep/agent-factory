@@ -75,6 +75,9 @@ function ProviderForm({
   const [kind, setKind] = useState<Provider.Kind>(
     editing?.kind ?? "openai-compatible",
   );
+  const [api, setApi] = useState<Provider.Api>(
+    editing?.api ?? "chat-completions",
+  );
   const [models, setModels] = useState<string[]>(editing?.models ?? []);
   const [baseUrl, setBaseUrl] = useState(editing?.baseUrl ?? "");
   const [pricing, setPricing] = useState(
@@ -112,6 +115,11 @@ function ProviderForm({
     const form = {
       name,
       kind,
+      // The default is left unsent unless a stored choice is being changed.
+      ...(kind === "openai-compatible" &&
+      (api === "responses" || editing?.api)
+        ? { api }
+        : {}),
       models,
       baseUrl,
       apiKey,
@@ -210,6 +218,24 @@ function ProviderForm({
               error={issues.kind}
               disabled={pending}
             />
+            {kind === "openai-compatible" && (
+              <Select
+                id={fieldAnchorId("api")}
+                label={t("fields.api")}
+                description={t("apiHint")}
+                data={Provider.Api.options.map((value) => ({
+                  value,
+                  label: t(`apis.${value}`),
+                }))}
+                value={api}
+                onChange={(value) => {
+                  if (value) setApi(Provider.Api.parse(value));
+                }}
+                allowDeselect={false}
+                error={issues.api}
+                disabled={pending}
+              />
+            )}
             <TagsInput
               id={fieldAnchorId("models")}
               label={t("fields.models")}

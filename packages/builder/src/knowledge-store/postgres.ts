@@ -6,7 +6,7 @@ import type { Knowledge } from "@xone/contracts/knowledge"
 import { SQL } from "bun"
 
 import { KnowledgeIndex } from "../knowledge-index"
-import type { Store } from "../knowledge-store"
+import { KnowledgeStore } from "../knowledge-store"
 
 const STEPS = [
   `CREATE TABLE knowledge_base (
@@ -65,11 +65,34 @@ const STEPS = [
       ADD COLUMN token_count INTEGER NOT NULL GENERATED ALWAYS AS (cardinality(knowledge_tokens(text))) STORED;
     DROP INDEX knowledge_chunk_base;
     CREATE INDEX knowledge_chunk_base ON knowledge_chunk (knowledge_base_id) INCLUDE (token_count);`,
+  // Passages know their heading and page, and may carry context that is searched with their text. Generated columns
+  // cannot change their expression, so both are rebuilt, with the indexes that go with them.
+  `ALTER TABLE knowledge_document ADD COLUMN index_version TEXT;
+    ALTER TABLE knowledge_chunk
+      ADD COLUMN heading TEXT,
+      ADD COLUMN page INTEGER,
+      ADD COLUMN context TEXT,
+      DROP COLUMN tokens,
+      DROP COLUMN token_count;
+    DROP INDEX IF EXISTS knowledge_chunk_base;
+    ALTER TABLE knowledge_chunk
+      ADD COLUMN tokens TEXT[] NOT NULL
+        GENERATED ALWAYS AS (knowledge_tokens(coalesce(context || chr(10), '') || text)) STORED,
+      ADD COLUMN token_count INTEGER NOT NULL
+        GENERATED ALWAYS AS (cardinality(knowledge_tokens(coalesce(context || chr(10), '') || text))) STORED;
+    CREATE INDEX knowledge_chunk_tokens ON knowledge_chunk USING gin (tokens);
+    CREATE INDEX knowledge_chunk_base ON knowledge_chunk (knowledge_base_id) INCLUDE (token_count);`,
+  // Vectors are made after the upload returns, so a document records where that stands. No approximate vector index:
+  // see the load test, `test/knowledge.load.ts`.
+  `ALTER TABLE knowledge_document
+      ADD COLUMN indexing TEXT CHECK (indexing IN ('running', 'failed')),
+      ADD COLUMN indexing_error TEXT;
+    CREATE INDEX knowledge_document_running ON knowledge_document (uploaded_at, id) WHERE indexing = 'running';`,
 ]
 
 export const migration: Migrations.Plan = { scope: "knowledge", steps: STEPS }
 
-export async function open(url: string): Promise<Store> {
+export async function open(url: string): Promise<KnowledgeStore.Store> {
   const sql = Database.open(url)
   await Migrations.applyAll(sql, [migration]).catch(async (cause: unknown) => {
     await sql.close()
@@ -99,6 +122,9 @@ interface DocumentRow {
   chunk_count: number
   uploaded_at: Date | string
   revision: string | null
+  index_version: string | null
+  indexing: string | null
+  indexing_error: string | null
 }
 
 interface ChunkRow {
@@ -108,6 +134,8 @@ interface ChunkRow {
   document_name: string
   chunk_index: number
   text: string
+  heading: string | null
+  page: number | null
   score: number
   revision: string | null
 }
@@ -142,6 +170,9 @@ function readDocument(row: DocumentRow): Knowledge.Document {
     chunks: row.chunk_count,
     uploadedAt: iso(row.uploaded_at),
     ...(row.revision === null ? {} : { revision: row.revision }),
+    ...(row.index_version === null ? {} : { indexVersion: row.index_version }),
+    ...(row.indexing === null ? {} : { indexing: row.indexing as Knowledge.Document["indexing"] }),
+    ...(row.indexing_error === null ? {} : { indexingError: row.indexing_error }),
   }
 }
 
@@ -154,16 +185,59 @@ function readHit(row: ChunkRow): Knowledge.Hit {
     chunkIndex: row.chunk_index,
     score: row.score,
     text: row.text,
+    ...(row.heading === null ? {} : { heading: row.heading }),
+    ...(row.page === null ? {} : { page: row.page }),
     ...(row.revision === null ? {} : { revision: row.revision }),
   }
 }
 
-export function connect(sql: SQL): Store {
+function requireVectors(chunks: number, embedding: KnowledgeStore.ChunkEmbedding | undefined) {
+  if (embedding && embedding.vectors.length !== chunks)
+    throw new Error(`Expected ${chunks} embedding vectors, received ${embedding.vectors.length}`)
+}
+
+/** Rows written by one statement: a large document is many passages, and each statement is a round trip. */
+const BATCH_ROWS = 200
+
+const batches = <T>(rows: readonly T[]) =>
+  Array.from({ length: Math.ceil(rows.length / BATCH_ROWS) }, (_, index) =>
+    rows.slice(index * BATCH_ROWS, (index + 1) * BATCH_ROWS),
+  )
+
+async function insertChunks(
+  tx: SQL,
+  document: Knowledge.Document,
+  chunks: readonly KnowledgeStore.Chunk[],
+  embedding: KnowledgeStore.ChunkEmbedding | undefined,
+) {
+  const rows = chunks.map((chunk, index) => {
+    const { text, heading, page, context } = KnowledgeStore.passage(chunk)
+    // A split can cut a surrogate pair in two, and jsonb refuses half of one.
+    return {
+      chunk_index: index,
+      text: text.toWellFormed(),
+      heading: heading?.toWellFormed(),
+      page,
+      context: context?.toWellFormed(),
+      embedding: vectorText(embedding?.vectors[index]),
+    }
+  })
+  for (const batch of batches(rows)) {
+    await tx`INSERT INTO knowledge_chunk
+      (document_id, knowledge_base_id, chunk_index, text, heading, page, context, embedding_model, embedding)
+      SELECT ${document.id}, ${document.knowledgeBaseID}, r.chunk_index, r.text, r.heading, r.page, r.context,
+        ${embedding?.model ?? null}, r.embedding::vector
+      FROM jsonb_to_recordset(${JSON.stringify(batch)}::text::jsonb)
+        AS r(chunk_index int, text text, heading text, page int, context text, embedding text)`
+  }
+}
+
+export function connect(sql: SQL): KnowledgeStore.Store {
   const baseColumns = sql`b.id, b.name, b.description, b.visibility, b.owner_id,
     (SELECT count(*) FROM knowledge_document d WHERE d.knowledge_base_id = b.id)::int AS document_count,
     b.created_at, b.updated_at`
   const documentColumns = sql`d.id, d.knowledge_base_id, d.name, d.content_type, d.size_bytes, d.chars,
-    d.chunk_count, d.uploaded_at, d.revision`
+    d.chunk_count, d.uploaded_at, d.revision, d.index_version, d.indexing, d.indexing_error`
   const getBase = async (id: string): Promise<Knowledge.Info | undefined> => {
     const rows: BaseRow[] = await sql`SELECT ${baseColumns} FROM knowledge_base b WHERE b.id = ${id}`
     return rows[0] && readBase(rows[0])
@@ -205,23 +279,31 @@ export function connect(sql: SQL): Store {
       return rows[0] && readDocument(rows[0])
     },
     async addDocument(document, textChunks, embedding) {
-      if (embedding && embedding.vectors.length !== textChunks.length)
-        throw new Error(`Expected ${textChunks.length} embedding vectors, received ${embedding.vectors.length}`)
+      requireVectors(textChunks.length, embedding)
       await Database.transaction(sql, async (tx) => {
         await tx`INSERT INTO knowledge_document
-          (id, knowledge_base_id, name, content_type, size_bytes, chars, chunk_count, uploaded_at, revision)
+          (id, knowledge_base_id, name, content_type, size_bytes, chars, chunk_count, uploaded_at, revision,
+            index_version, indexing, indexing_error)
           VALUES (${document.id}, ${document.knowledgeBaseID}, ${document.name}, ${document.contentType},
             ${document.sizeBytes}, ${document.chars}, ${document.chunks}, ${document.uploadedAt}::timestamptz,
-            ${document.revision ?? null})`
-        for (const [index, text] of textChunks.entries()) {
-          const vector = vectorText(embedding?.vectors[index])
-          await tx`INSERT INTO knowledge_chunk
-            (document_id, knowledge_base_id, chunk_index, text, embedding_model, embedding)
-            VALUES (${document.id}, ${document.knowledgeBaseID}, ${index}, ${text}, ${embedding?.model ?? null},
-              ${vector}::text::vector)`
-        }
+            ${document.revision ?? null}, ${document.indexVersion ?? null}, ${document.indexing ?? null},
+            ${document.indexingError ?? null})`
+        await insertChunks(tx, document, textChunks, embedding)
       })
       return document
+    },
+    async replaceChunks(document, textChunks, embedding) {
+      requireVectors(textChunks.length, embedding)
+      return Database.transaction(sql, async (tx) => {
+        const rows: unknown[] = await tx`UPDATE knowledge_document
+          SET chunk_count = ${textChunks.length}, index_version = ${document.indexVersion ?? null},
+            indexing = ${document.indexing ?? null}, indexing_error = ${document.indexingError ?? null}
+          WHERE id = ${document.id} RETURNING id`
+        if (!rows.length) return false
+        await tx`DELETE FROM knowledge_chunk WHERE document_id = ${document.id}`
+        await insertChunks(tx, document, textChunks, embedding)
+        return true
+      })
     },
     async setEmbedding(documentID, embedding) {
       return Database.transaction(sql, async (tx) => {
@@ -236,13 +318,30 @@ export function connect(sql: SQL): Store {
             WHERE document_id = ${documentID}`
           return true
         }
-        for (const [index, vector] of embedding.vectors.entries()) {
-          await tx`UPDATE knowledge_chunk SET embedding_model = ${embedding.model},
-              embedding = ${vectorText(vector)}::text::vector
-            WHERE document_id = ${documentID} AND chunk_index = ${index}`
+        const vectors = embedding.vectors.map((vector, index) => ({
+          chunk_index: index,
+          embedding: vectorText(vector),
+        }))
+        for (const batch of batches(vectors)) {
+          await tx`UPDATE knowledge_chunk c SET embedding_model = ${embedding.model}, embedding = r.embedding::vector
+            FROM jsonb_to_recordset(${JSON.stringify(batch)}::text::jsonb) AS r(chunk_index int, embedding text)
+            WHERE c.document_id = ${documentID} AND c.chunk_index = r.chunk_index`
         }
+        await tx`UPDATE knowledge_document SET indexing = NULL, indexing_error = NULL WHERE id = ${documentID}`
         return true
       })
+    },
+    async setIndexing(documentID, indexing) {
+      const rows: unknown[] = await sql`UPDATE knowledge_document
+        SET indexing = ${indexing?.state ?? null},
+          indexing_error = ${indexing?.state === "failed" ? indexing.error : null}
+        WHERE id = ${documentID} RETURNING id`
+      return rows.length > 0
+    },
+    async runningDocuments() {
+      const rows: DocumentRow[] = await sql`SELECT ${documentColumns} FROM knowledge_document d
+        WHERE d.indexing = 'running' ORDER BY d.uploaded_at, d.id`
+      return rows.map(readDocument)
     },
     async pendingEmbeddings(model, knowledgeBaseID) {
       const rows: DocumentRow[] =
@@ -271,6 +370,17 @@ export function connect(sql: SQL): Store {
       const rows: { text: string }[] = await sql`SELECT text FROM knowledge_chunk
         WHERE document_id = ${documentID} ORDER BY chunk_index`
       return rows.map((row) => row.text)
+    },
+    async documentPassages(documentID) {
+      const rows: { text: string; heading: string | null; page: number | null; context: string | null }[] =
+        await sql`SELECT text, heading, page, context FROM knowledge_chunk
+          WHERE document_id = ${documentID} ORDER BY chunk_index`
+      return rows.map((row) => ({
+        text: row.text,
+        ...(row.heading === null ? {} : { heading: row.heading }),
+        ...(row.page === null ? {} : { page: row.page }),
+        ...(row.context === null ? {} : { context: row.context }),
+      }))
     },
     // The same ranking as `KnowledgeIndex.rank`, computed where the chunks are so only the hits are sent back.
     async search({ baseIDs, query, limit, queryVector, embeddingModel }) {
@@ -336,7 +446,7 @@ export function connect(sql: SQL): Store {
           FROM keyword FULL JOIN semantic USING (document_id, chunk_index)
         )
         SELECT c.knowledge_base_id, b.name AS knowledge_base_name, c.document_id, d.name AS document_name,
-          c.chunk_index, c.text, f.score, d.revision
+          c.chunk_index, c.text, c.heading, c.page, f.score, d.revision
         FROM fused f
         JOIN knowledge_chunk c ON c.document_id = f.document_id AND c.chunk_index = f.chunk_index
         JOIN knowledge_base b ON b.id = c.knowledge_base_id

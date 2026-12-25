@@ -29,6 +29,8 @@ type Price = {
 export interface ModelSettings {
   /** Wire protocol; OpenAI-compatible when unset. */
   kind?: ProviderContract.Kind
+  /** The wire API of an OpenAI-compatible endpoint; unset is Chat Completions. */
+  api?: ProviderContract.Api
   model: string
   apiKey: string
   baseURL?: string
@@ -43,6 +45,10 @@ export interface ModelSettings {
 /** Platform behavior needed by the engine; the builder supplies a live persisted view. */
 export interface Settings {
   maxTokens: number
+  /** Reasoning effort of the agent, sent to each model that lists it. */
+  effort?: ProviderContract.Effort
+  /** Thinking token budget of the agent, for models that take one. */
+  thinkingBudget?: number
   retry: { attempts: number; baseMs: number; maxMs: number }
   permission: Permission.Ruleset
   permissionTimeoutSeconds: number
@@ -66,6 +72,9 @@ export interface Settings {
 export interface Choice {
   provider?: string
   model?: string
+  effort?: ProviderContract.Effort
+  thinkingBudget?: number
+  maxOutputTokens?: number
   fallbacks?: { provider: string; model: string }[]
   approvedSwitch?: { alternatives: { provider: string; model: string }[] }
 }
@@ -121,6 +130,16 @@ const unconfigured: Model.Info = {
 
 export function create(config: Config.Resolved, agents: Agent.Registry, options: Options): Info {
   const models = new Map<string, Model.Info>()
+  // The agent's own model settings go over the platform's, for every model that may answer it.
+  const settingsFor = (agent?: Choice): Settings => {
+    const settings = options.settings(agent)
+    return {
+      ...settings,
+      maxTokens: agent?.maxOutputTokens ?? settings.maxTokens,
+      ...(agent?.effort ? { effort: agent.effort } : {}),
+      ...(agent?.thinkingBudget ? { thinkingBudget: agent.thinkingBudget } : {}),
+    }
+  }
   const build = (settings: Settings, entry: ModelSettings) => {
     const shared = {
       apiKey: entry.apiKey,
@@ -128,8 +147,12 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
       model: entry.model,
       maxTokens: settings.maxTokens,
       capabilities: capabilitiesOf(entry),
+      effort: settings.effort,
     }
-    const base = entry.kind === "anthropic" ? AnthropicModel.create(shared) : OpenAIModel.create(shared)
+    const base =
+      entry.kind === "anthropic"
+        ? AnthropicModel.create({ ...shared, thinking: settings.thinkingBudget })
+        : OpenAIModel.create({ ...shared, api: entry.api })
     const priced = entry.price ? withPrice(base, entry.price) : base
     return RetryModel.wrap(entry.providerID ? { ...priced, provider: entry.providerID } : priced, settings.retry)
   }
@@ -141,6 +164,8 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
       provider,
       settings.fallbacks,
       settings.maxTokens,
+      settings.effort,
+      settings.thinkingBudget,
       settings.retry,
       settings.approvedSwitch,
     ])
@@ -157,9 +182,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
   }
   const modelFor = (selection?: Choice, override?: string) => {
     if (options.model) return options.model
-    const settings = options.settings(
-      selection && override !== undefined ? { ...selection, model: override } : selection,
-    )
+    const settings = settingsFor(selection && override !== undefined ? { ...selection, model: override } : selection)
     const provider = settings.provider
     if (!provider) return unconfigured
     const model = override ?? provider.model
@@ -168,7 +191,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
   }
   const engine = Engine.create({
     settings: (agent?: Agent.Info) => {
-      const settings = options.settings(agent)
+      const settings = settingsFor(agent)
       return {
         model: currentModel(settings),
         ruleset: settings.permission,

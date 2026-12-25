@@ -304,6 +304,9 @@
       "sections": "Các mục"
     },
     "fields": {
+      "effort": "Mức độ suy luận",
+      "thinkingBudget": "Ngân sách suy nghĩ",
+      "maxOutputTokens": "Giới hạn đầu ra",
       "action": "Hành động",
       "allowHosts": "Máy chủ cho phép",
       "apiKey": "Khóa API",
@@ -1326,6 +1329,21 @@
     "model": "Mô hình",
     "modelHint": "Bỏ trống sẽ dùng mô hình đầu tiên của nhà cung cấp.",
     "modelPlaceholder": "Mặc định nhà cung cấp ({name})",
+    "effort": "Mức độ suy luận",
+    "effortHint": "Mô hình bỏ bao nhiêu công sức cho một câu trả lời.",
+    "modelDefault": "Mặc định của mô hình",
+    "efforts": {
+      "low": "Thấp",
+      "medium": "Trung bình",
+      "high": "Cao",
+      "xhigh": "Rất cao",
+      "max": "Tối đa"
+    },
+    "thinkingBudget": "Ngân sách suy nghĩ (token)",
+    "thinkingBudgetHint": "Số token mô hình được dùng để suy nghĩ trước khi trả lời.",
+    "thinkingOff": "Không suy nghĩ",
+    "maxOutputTokens": "Giới hạn đầu ra (token)",
+    "maxOutputTokensHint": "Số token tối đa của một câu trả lời, gồm cả suy luận.",
     "fallbacks": "Mô hình dự phòng",
     "fallbacksHint": "Được thử lần lượt khi mô hình đã chọn hết lượt thử lại.",
     "fallbacksEmpty": "Chưa có mô hình dự phòng.",
@@ -1527,7 +1545,26 @@
         "assertionsInvalid": "Nhập mảng JSON các khẳng định hợp lệ.",
         "scriptInvalid": "Nhập mảng JSON các câu trả lời hợp lệ.",
         "datasetInvalid": "Nhập đối tượng JSON có fixtures và guardrails hợp lệ.",
-        "approvalsInvalid": "Nhập mảng JSON các phản hồi phê duyệt hợp lệ."
+        "approvalsInvalid": "Nhập mảng JSON các phản hồi phê duyệt hợp lệ.",
+        "trialsInvalid": "Nhập số nguyên từ 1 đến 20.",
+        "passRateInvalid": "Nhập tỷ lệ phần trăm lớn hơn 0 và không quá 100."
+      },
+      "trials": "Số lần thử",
+      "trialsHint": "Số lần một lượt chạy thử lặp lại trường hợp, tối đa 20. Giới hạn chi phí áp dụng cho tổng tất cả các lần thử.",
+      "passRate": "Tỷ lệ đạt yêu cầu",
+      "passRateHint": "Tỷ lệ lần thử phải đạt, áp dụng cho lượt chạy thử và cổng phát hành.",
+      "repetition": {
+        "passRate": "Tỷ lệ đạt {value}% ({used}/{total} lần thử, yêu cầu {max}%)",
+        "stopped": "Đã dừng sau {used}/{total} lần thử: đã dùng hết giới hạn chi phí.",
+        "trials": "Các lần thử",
+        "trial": "{number}: {status}",
+        "spread": "Độ phân tán mỗi lần thử",
+        "min": "Thấp nhất",
+        "mean": "Trung bình",
+        "max": "Cao nhất",
+        "latency": "Độ trễ (ms)",
+        "tokens": "Token",
+        "cost": "Chi phí ($)"
       }
     },
     "memory": {
@@ -2846,11 +2883,17 @@
     "fields": {
       "name": "Tên",
       "kind": "Loại nhà cung cấp",
+      "api": "API của OpenAI",
       "models": "Mô hình",
       "baseUrl": "URL cơ sở",
       "pricing": "Giá mô hình",
       "capabilities": "Khả năng của mô hình (JSON, tùy chọn)",
       "apiKey": "Khóa API"
+    },
+    "apiHint": "Chat Completions hoạt động với OpenAI và các gateway tương thích. Chọn Responses cho endpoint có hỗ trợ, chẳng hạn OpenAI, để dùng mức độ suy luận cùng với công cụ. Lựa chọn này không lưu dữ liệu ở nhà cung cấp.",
+    "apis": {
+      "chat-completions": "Chat Completions",
+      "responses": "Responses"
     },
     "kindHint": "Giao thức mà nhà cung cấp này sử dụng. Tương thích OpenAI bao gồm OpenAI, Azure, Ollama, OpenRouter và hầu hết cổng kết nối; Anthropic dùng Messages API gốc.",
     "kinds": {
@@ -3761,6 +3804,10 @@
     "hybrid": "Tìm theo từ khóa và vector · {model}",
     "keyword": "Chỉ tìm theo từ khóa",
     "indexed": "Đã lập chỉ mục",
+    "indexing": "Đang lập chỉ mục",
+    "failed": "Lập chỉ mục thất bại",
+    "retry": "Thử lại",
+    "retryDocument": "Thử lập chỉ mục lại cho {name}",
     "pending": "Cần lập lại chỉ mục",
     "off": "Tắt",
     "empty": "Chưa có tài liệu."

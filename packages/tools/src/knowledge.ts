@@ -18,6 +18,8 @@ export interface ReadDocument {
   document: KnowledgeContract.Document
   knowledgeBaseName: string
   chunks: string[]
+  /** Where each chunk sits, in chunk order. */
+  locations?: { heading?: string; page?: number }[]
 }
 
 /** The retrieval port behind the core knowledge tools. Access checks happen in the implementation. */
@@ -99,7 +101,7 @@ export function tools(options: Options = {}): Tool.Info[] {
           output: hits
             .map(
               (hit, index) =>
-                `[${index + 1}] ${hit.knowledgeBaseName} / ${hit.documentName} (document ${hit.documentID}, chunk ${hit.chunkIndex}):\n${hit.text}`,
+                `[${index + 1}] ${hit.knowledgeBaseName} / ${hit.documentName} (document ${hit.documentID}, chunk ${hit.chunkIndex}${location(hit)}):\n${hit.text}`,
             )
             .join("\n\n"),
           citations: hits.map(({ score: _, ...hit }) => citation(hit)),
@@ -156,12 +158,17 @@ export function tools(options: Options = {}): Tool.Info[] {
               revision: found.document.revision,
               chunkIndex,
               text: chunk,
+              ...found.locations?.[chunkIndex],
             }),
           ),
         }
       },
     }),
   ]
+}
+
+function location({ heading, page }: { heading?: string; page?: number }) {
+  return `${heading === undefined ? "" : `, section "${heading}"`}${page === undefined ? "" : `, page ${page}`}`
 }
 
 /** The evidence a run records for one passage: the document revision, a reference to the passage and its source. */
@@ -175,6 +182,8 @@ function citation(
     documentName: passage.documentName,
     chunkIndex: passage.chunkIndex,
     text: passage.text,
+    ...(passage.heading === undefined ? {} : { heading: passage.heading }),
+    ...(passage.page === undefined ? {} : { page: passage.page }),
     ...(passage.revision === undefined ? {} : { revision: passage.revision }),
     passage: `${passage.documentID}#${passage.chunkIndex}`,
     source: `knowledge/${passage.knowledgeBaseID}/${passage.documentID}`,

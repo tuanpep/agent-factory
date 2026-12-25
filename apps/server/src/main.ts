@@ -27,6 +27,7 @@ import { PostgresTriggerStore } from "@xone/builder/trigger-store/postgres"
 import { Hosts } from "@xone/contracts/hosts"
 import { Bootstrap } from "./bootstrap"
 import { Lease } from "./lease"
+import { Metrics } from "./metrics"
 import { Server } from "./server"
 import { Shutdown } from "./shutdown"
 import { Telemetry } from "./telemetry"
@@ -148,6 +149,12 @@ const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(
 })
 const app = application.builder
 activeApp = app
+// Subscribed before recovery too, so the runs it closes are counted. The queues are shared by every process.
+const metrics = Metrics.start(app.engine, Metrics.fromEnv(process.env), {
+  channel_events: async () => (await channelStore.openEvents()).filter((event) => event.state === "received").length,
+  channel_deliveries: async () => (await channelStore.due(new Date().toISOString())).length,
+  pending_waits: async () => (await runs.waits({ status: "pending" })).length,
+})
 const memoryExtraction = MemoryExtraction.create({
   runs: app.engine.store,
   memories: app.memoryStore,
@@ -172,8 +179,13 @@ const artifactSweep = setInterval(() => void artifacts.sweep(), Artifacts.SWEEP_
 // Runs whose process died continue from their last checkpoint; those without one are closed as interrupted.
 // A process that just died still holds its lease, so its runs are picked up by a later sweep.
 const recovered = await app.engine.recover({ resume: app.settings.current().recovery.resume })
+metrics.recovered(recovered)
 // The lease is renewed on its own timer, not by the sweep below, using the live settings lease length.
-const stopLease = Lease.keep(app.engine, () => app.settings.current().recovery.leaseSeconds * 1000)
+const stopLease = Lease.keep(
+  app.engine,
+  () => app.settings.current().recovery.leaseSeconds * 1000,
+  metrics.leaseRenewalFailed,
+)
 let stopped = false
 let sweepTimer: ReturnType<typeof setTimeout> | undefined
 // Due cron triggers are claimed by compare-and-swap inside the same periodic loop as orphan recovery.
@@ -202,6 +214,7 @@ const sweep = async () => {
     return undefined
   })
   if (later) {
+    metrics.recovered(later)
     if (later.resumed.length) console.log(`Resumed ${later.resumed.length} run(s) from a dead process.`)
     if (later.interrupted.length)
       console.log(`Marked ${later.interrupted.length} run(s) from a dead process as interrupted.`)
@@ -259,6 +272,8 @@ const shutdown = () => {
   void Shutdown.stop({
     server,
     close: async () => {
+      // First: its last export still reads the queues from the stores.
+      await metrics.close()
       await application.channels.close()
       await telemetry.close()
       await extractionClosed
