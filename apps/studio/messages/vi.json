@@ -3449,6 +3449,22 @@
       "exportContent": "Xuất nội dung",
       "exportContentHint": "Gửi tác vụ, câu trả lời, đối số và kết quả công cụ, thông báo lỗi và giải thích đánh giá đến bộ thu dữ liệu đo từ xa. Khi tắt, chỉ gửi siêu dữ liệu của lượt chạy. Chỉ có tác dụng khi máy chủ đã cấu hình bộ thu."
     },
+    "reranker": {
+      "title": "Xếp hạng lại kết quả tìm kiếm tri thức",
+      "enabled": "Xếp hạng lại kết quả tìm kiếm",
+      "enabledHint": "Gửi câu hỏi và các đoạn khớp nhất đến mô hình xếp hạng lại để sắp xếp lại. Khi mô hình lỗi hoặc chậm, tìm kiếm giữ thứ tự ban đầu.",
+      "url": "URL endpoint xếp hạng lại",
+      "urlHint": "Nhận yêu cầu /rerank theo dạng của Cohere và Jina. Máy chủ nội bộ còn cần được phê duyệt kết nối ra ngoài.",
+      "model": "Mô hình",
+      "apiKeyRef": "Tên bí mật",
+      "apiKeyRefHint": "Tên bí mật quản trị lưu khóa API. Để trống nếu endpoint không cần khóa.",
+      "apiKey": "Khóa API",
+      "apiKeyHint": "Được lưu mã hóa và không bao giờ hiển thị lại. Để trống để giữ bí mật đã lưu.",
+      "timeoutMs": "Thời gian chờ (ms)",
+      "timeoutMsHint": "Tìm kiếm chờ mô hình xếp hạng lại trong bao lâu.",
+      "candidates": "Số đoạn được xếp hạng lại",
+      "candidatesHint": "Số kết quả khớp nhất được gửi đi."
+    },
     "sso": {
       "title": "Nhà cung cấp đăng nhập",
       "empty": "Chưa cấu hình nhà cung cấp SSO nào.",

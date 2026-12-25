@@ -14,6 +14,15 @@ keywords only: no embeddings, model or database, so every run gives the same num
 same way (see the parity test in `../knowledge.test.ts`). `RetrievalEval.run` in `../../src/retrieval-eval.ts` takes
 another `store` or `chunk` function to compare against.
 
+## Reranker
+
+```sh
+bun run eval:retrieval -- --reranker http://localhost:8000/v1/rerank --reranker-model <name>
+```
+
+Adds the `knowledge.reranker` step over the first 20 hits and reports its latency and how often it fell back. Compare
+with a run without the flag. No gain or latency has been measured with a real reranking model yet.
+
 ## The set
 
 `v1/set.json` lists the documents (in `v1/documents`) and the questions. An expected passage is a document and a

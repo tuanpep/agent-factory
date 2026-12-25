@@ -67,3 +67,34 @@ it("saves the telemetry content setting, off by default", async () => {
     ),
   );
 });
+
+it("saves a reranker only once it is turned on", async () => {
+  const settings = { ...Settings.Info.parse({}), revision: 3 };
+  mocks.get.mockResolvedValue(settings);
+  mocks.update.mockResolvedValue(settings);
+  render(<SettingsPage />);
+
+  const toggle = await screen.findByRole("switch", { name: /^Rerank search/ });
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  fireEvent.change(
+    screen.getByRole("textbox", { name: /^Rerank endpoint URL/ }),
+    { target: { value: "https://rerank.example.com/v1/rerank" } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+  await waitFor(() =>
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        knowledge: {
+          context: true,
+          reranker: {
+            url: "https://rerank.example.com/v1/rerank",
+            timeoutMs: 2000,
+            candidates: 20,
+          },
+        },
+      }),
+    ),
+  );
+});
