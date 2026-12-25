@@ -278,14 +278,24 @@ function check(assertion: Exclude<AgentTest.Assertion, { type: "judge" }>, evide
     case "spend": {
       const { cost, total } = outcome.usage
       return verdict(
-        (assertion.maxCost === undefined || cost <= assertion.maxCost) &&
-          (assertion.maxTokens === undefined || total <= assertion.maxTokens),
+        withinSpend(assertion, outcome.usage),
         `The run spent ${total} tokens costing $${cost}`,
         { maxCost: assertion.maxCost, maxTokens: assertion.maxTokens },
         { cost, tokens: total },
       )
     }
   }
+}
+
+/** Whether what was spent stays inside a spend assertion's limits. */
+export function withinSpend(
+  assertion: Extract<AgentTest.Assertion, { type: "spend" }>,
+  spent: { cost: number; total: number },
+): boolean {
+  return (
+    (assertion.maxCost === undefined || spent.cost <= assertion.maxCost) &&
+    (assertion.maxTokens === undefined || spent.total <= assertion.maxTokens)
+  )
 }
 
 function field(value: unknown, path: string): { present: boolean; value?: unknown } {

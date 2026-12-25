@@ -8,7 +8,9 @@ import {
   Group,
   List,
   NativeSelect,
+  NumberInput,
   Stack,
+  Table,
   Text,
   TextInput,
   Textarea,
@@ -118,6 +120,112 @@ function CaseEditor({
           styles={monospace}
         />
       ))}
+      <Group grow align="flex-start">
+        <NumberInput
+          label={t("trials")}
+          description={t("trialsHint")}
+          placeholder="1"
+          value={draft.trials}
+          onChange={(value) => onChange({ ...draft, trials: value })}
+          error={issues.trials}
+          disabled={disabled}
+          min={1}
+          max={20}
+          allowDecimal={false}
+          allowNegative={false}
+        />
+        <NumberInput
+          label={t("passRate")}
+          description={t("passRateHint")}
+          placeholder="100"
+          value={draft.passPercent}
+          onChange={(value) => onChange({ ...draft, passPercent: value })}
+          error={issues.passRate}
+          disabled={disabled || Number(draft.trials || 1) <= 1}
+          min={1}
+          max={100}
+          allowNegative={false}
+          suffix="%"
+        />
+      </Group>
+    </Stack>
+  );
+}
+
+const percent = (rate: number) => Math.round(rate * 100);
+
+/** Pass rate, spread and each trial of a case that ran more than once. */
+function Trials({ repetition }: { repetition: AgentTest.Repetition }) {
+  const t = useTranslations("Agents.tests");
+  const { requested, trials, spread } = repetition;
+  const passed = trials.filter((trial) => trial.status === "passed").length;
+  const rows = spread
+    ? [
+        { key: "latency", values: spread.latencyMs, digits: 0 },
+        { key: "tokens", values: spread.tokens, digits: 0 },
+        ...(spread.cost
+          ? [{ key: "cost", values: spread.cost, digits: 4 }]
+          : []),
+      ]
+    : [];
+  return (
+    <Stack gap="xs">
+      <Text size="sm" fw={600}>
+        {t("repetition.passRate", {
+          value: percent(repetition.passRate),
+          used: passed,
+          total: trials.length,
+          max: percent(repetition.requiredPassRate),
+        })}
+      </Text>
+      {trials.length < requested && (
+        <Text size="xs" c="dimmed">
+          {t("repetition.stopped", {
+            used: trials.length,
+            total: requested,
+          })}
+        </Text>
+      )}
+      <Group gap={4} aria-label={t("repetition.trials")}>
+        {trials.map((trial, index) => (
+          <Badge
+            key={index}
+            size="sm"
+            variant="light"
+            color={statusColor(trial.status)}
+            title={trial.error}
+          >
+            {t("repetition.trial", {
+              number: index + 1,
+              status: t(`status.${trial.status}`),
+            })}
+          </Badge>
+        ))}
+      </Group>
+      {rows.length > 0 && (
+        <Table aria-label={t("repetition.spread")}>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>{t("repetition.spread")}</Table.Th>
+              <Table.Th>{t("repetition.min")}</Table.Th>
+              <Table.Th>{t("repetition.mean")}</Table.Th>
+              <Table.Th>{t("repetition.max")}</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {rows.map((row) => (
+              <Table.Tr key={row.key}>
+                <Table.Th scope="row">{t(`repetition.${row.key}`)}</Table.Th>
+                {[row.values.min, row.values.mean, row.values.max].map(
+                  (value, index) => (
+                    <Table.Td key={index}>{value.toFixed(row.digits)}</Table.Td>
+                  ),
+                )}
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      )}
     </Stack>
   );
 }
@@ -148,6 +256,7 @@ function RunResults({
           </Text>
         )}
       </Group>
+      {run.repetition && <Trials repetition={run.repetition} />}
       {run.error && (
         <Alert color="red" role="alert">
           {run.error}
@@ -235,6 +344,8 @@ function CaseCard({
     scriptInvalid: t("issues.scriptInvalid"),
     datasetInvalid: t("issues.datasetInvalid"),
     approvalsInvalid: t("issues.approvalsInvalid"),
+    trialsInvalid: t("issues.trialsInvalid"),
+    passRateInvalid: t("issues.passRateInvalid"),
   };
 
   async function act(work: () => Promise<void>) {
@@ -498,6 +609,8 @@ export function AgentTestsPanel({
     scriptInvalid: t("issues.scriptInvalid"),
     datasetInvalid: t("issues.datasetInvalid"),
     approvalsInvalid: t("issues.approvalsInvalid"),
+    trialsInvalid: t("issues.trialsInvalid"),
+    passRateInvalid: t("issues.passRateInvalid"),
   };
 
   async function create() {

@@ -1541,7 +1541,26 @@
         "assertionsInvalid": "Enter a JSON array of valid assertions.",
         "scriptInvalid": "Enter a JSON array of valid replies.",
         "datasetInvalid": "Enter a JSON object with valid fixtures and guardrails.",
-        "approvalsInvalid": "Enter a JSON array of valid approval replies."
+        "approvalsInvalid": "Enter a JSON array of valid approval replies.",
+        "trialsInvalid": "Enter a whole number from 1 to 20.",
+        "passRateInvalid": "Enter a percentage above 0 and at most 100."
+      },
+      "trials": "Trials",
+      "trialsHint": "How many times a test run repeats the case, up to 20. Spend limits cover all trials together.",
+      "passRate": "Required pass rate",
+      "passRateHint": "Share of trials that must pass, in test runs and release gates.",
+      "repetition": {
+        "passRate": "Pass rate {value}% ({used} of {total} trials, {max}% required)",
+        "stopped": "Stopped after {used} of {total} trials: a spend limit was used up.",
+        "trials": "Trials",
+        "trial": "{number}: {status}",
+        "spread": "Spread per trial",
+        "min": "Min",
+        "mean": "Mean",
+        "max": "Max",
+        "latency": "Latency (ms)",
+        "tokens": "Tokens",
+        "cost": "Cost ($)"
       }
     },
     "memory": {

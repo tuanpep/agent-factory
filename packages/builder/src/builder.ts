@@ -74,6 +74,7 @@ import { Access } from "./access"
 import { AgentTestAssertions } from "./agent-test-assertions"
 import { AgentTestIsolation } from "./agent-test-isolation"
 import { AgentTestStore } from "./agent-test-store"
+import { AgentTestTrials } from "./agent-test-trials"
 import { AgentStore } from "./agent-store"
 import { AgentPreviewEstimate } from "./agent-preview"
 import type { Artifacts } from "./artifacts"
@@ -1956,8 +1957,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           const referenceErrors = agentTestReferenceErrors(parsed.data.assertions)
           if (referenceErrors.length) return { errors: referenceErrors }
-          // An update replaces the case, so a script, dataset or approval script left out is removed.
-          const { script, dataset, approvals, ...kept } = existing
+          // An update replaces the case, so an optional field left out is removed.
+          const { script, dataset, approvals, trials, passRate, ...kept } = existing
           return agentTestStore.updateCase(
             AgentTest.Case.parse({
               ...kept,
@@ -3714,8 +3715,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   /**
-   * Compiles a candidate (draft or published agent version plus optional part pins), runs the saved case once, evaluates
-   * assertions over the run's events, and stores a redacted record. Does not publish agents or registry items, and does
+   * Compiles a candidate (draft or published agent version plus optional part pins), runs the saved case as many times
+   * as it asks, evaluates assertions over each run's events, and stores one redacted record. Does not publish agents or registry items, and does
    * not move labels.
    */
   async function runAgentTestCase(
@@ -3737,15 +3738,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (!testCase) return undefined
 
     const createdAt = new Date().toISOString()
-    const isolation = AgentTestIsolation.create({
-      testCase,
-      model: input.model,
-      nativeSource: nativeSourceOf,
-      guardrail: (id) => {
-        const item = items.get(id)
-        return item?.kind === "guardrail" ? { name: item.name, type: item.spec.type } : undefined
-      },
-    })
     const facts = {
       caseRevision: testCase.revision,
       fixtureRevision: { revision: testCase.datasetRevision, hash: datasetHash(testCase.dataset) },
@@ -3846,7 +3838,42 @@ export async function create(config: Config.Resolved, options: Options): Promise
       status: "running",
     })
 
-    const candidate = isolation.agent(compiled.agent)
+    const attempt = () => runAgentTestTrial(testCase, input.model, agentSpec, compiled.agent)
+    try {
+      const summary = await AgentTestTrials.run(testCase, attempt, (spent) => redactText(spent, redactionValues()))
+      const finished = AgentTest.Run.parse(
+        redactValue({ ...baseRun(), ...summary, finishedAt: new Date().toISOString() }, redactionValues()),
+      )
+      return (await agentTestStore.updateRun(agentID, finished)) ?? finished
+    } catch (cause) {
+      const secrets = redactionValues()
+      const failed = AgentTest.Run.parse(
+        redactValue(
+          { ...baseRun(), status: "error", error: message(cause), finishedAt: new Date().toISOString() },
+          secrets,
+        ),
+      )
+      return (await agentTestStore.updateRun(agentID, failed)) ?? failed
+    }
+  }
+
+  /** One run of a case behind fresh walls: its own fixtures, files, memory, approvals and store. */
+  async function runAgentTestTrial(
+    testCase: AgentTest.Case,
+    model: AgentTest.Model,
+    agentSpec: AgentSpecContract.Info,
+    compiled: Agent.Info,
+  ): Promise<AgentTestTrials.Attempt> {
+    const isolation = AgentTestIsolation.create({
+      testCase,
+      model,
+      nativeSource: nativeSourceOf,
+      guardrail: (id) => {
+        const item = items.get(id)
+        return item?.kind === "guardrail" ? { name: item.name, type: item.spec.type } : undefined
+      },
+    })
+    const candidate = isolation.agent(compiled)
     const testAgents: Agent.Registry = {
       get: (id) => {
         if (id === agentSpec.id) return candidate
@@ -3872,7 +3899,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           filename: file.filename,
           mediaType: file.mediaType,
         })),
-      ...(input.model === "scripted" ? { model: scripted() } : {}),
+      ...(model === "scripted" ? { model: scripted() } : {}),
       settings: (agent?: Host.Choice): Host.Settings => {
         const base = {
           ...state.settings,
@@ -3908,61 +3935,35 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (reply) void testHost.engine.permission.reply(event.request.id, reply)
     })
 
-    try {
-      const started = performance.now()
-      const outcome = await testHost.engine.run({ task: testCase.task, agentID: agentSpec.id })
-      const latencyMs = Math.round(performance.now() - started)
-      const runs = await testRuns(testStore, outcome.runID)
-      const files = await Promise.all(runs.map((run) => isolation.artifacts.list(run.info.id)))
-      const secrets = redactionValues()
-      const results = await AgentTestAssertions.evaluate(
-        testCase.assertions,
-        {
-          outcome,
-          runs,
-          files: [...new Set(files.flat().map((file) => file.filename))],
-          latencyMs,
-          guardrailName: (id) => items.get(id)?.name,
-        },
-        {
-          task: testCase.task,
-          judgeModel: (assertion) => providerModel(assertion.provider, assertion.model),
-          redact: (text) => redactText(text, secrets),
-          skipJudge: isolation.strict && isolation.unmatched.length > 0,
-        },
-      )
-      const unmatched = [...new Set(isolation.unmatched)]
-      const incomplete = isolation.strict && unmatched.length > 0
-      const status: AgentTest.RunStatus = !incomplete && results.every((result) => result.passed) ? "passed" : "failed"
-      const finished = AgentTest.Run.parse(
-        redactValue(
-          {
-            ...baseRun(),
-            status,
-            results,
-            usage: {
-              latencyMs,
-              tokens: outcome.usage.total,
-              // Tokens that cost nothing have no configured price, so their cost is unknown.
-              ...(outcome.usage.cost > 0 || outcome.usage.total === 0 ? { cost: outcome.usage.cost } : {}),
-            },
-            ...(unmatched.length ? { unmatched } : {}),
-            ...(incomplete ? { error: `Nothing in the case answers ${unmatched.join(", ")}` } : {}),
-            finishedAt: new Date().toISOString(),
-          },
-          secrets,
-        ),
-      )
-      return (await agentTestStore.updateRun(agentID, finished)) ?? finished
-    } catch (cause) {
-      const secrets = redactionValues()
-      const failed = AgentTest.Run.parse(
-        redactValue(
-          { ...baseRun(), status: "error", error: message(cause), finishedAt: new Date().toISOString() },
-          secrets,
-        ),
-      )
-      return (await agentTestStore.updateRun(agentID, failed)) ?? failed
+    const started = performance.now()
+    const outcome = await testHost.engine.run({ task: testCase.task, agentID: agentSpec.id })
+    const latencyMs = Math.round(performance.now() - started)
+    const runs = await testRuns(testStore, outcome.runID)
+    const files = await Promise.all(runs.map((run) => isolation.artifacts.list(run.info.id)))
+    const secrets = redactionValues()
+    const results = await AgentTestAssertions.evaluate(
+      testCase.assertions,
+      {
+        outcome,
+        runs,
+        files: [...new Set(files.flat().map((file) => file.filename))],
+        latencyMs,
+        guardrailName: (id) => items.get(id)?.name,
+      },
+      {
+        task: testCase.task,
+        judgeModel: (assertion) => providerModel(assertion.provider, assertion.model),
+        redact: (text) => redactText(text, secrets),
+        skipJudge: isolation.strict && isolation.unmatched.length > 0,
+      },
+    )
+    const unmatched = [...new Set(isolation.unmatched)]
+    return {
+      results,
+      spent: outcome.usage,
+      latencyMs,
+      unmatched,
+      incomplete: isolation.strict && unmatched.length > 0,
     }
   }
 
