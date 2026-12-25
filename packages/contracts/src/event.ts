@@ -50,7 +50,11 @@ export const Info = z.discriminatedUnion("type", [
     step: z.number().int(),
     /** The model's own text: its plan before tool calls, or the final answer. */
     text: z.string().nullable(),
-    finishReason: z.string().nullable(),
+    /** Provider stop reasons are normalized when parsed; older events may hold a provider's raw word. */
+    finishReason: z
+      .string()
+      .nullable()
+      .transform((reason) => Run.normalizeFinishReason(reason)),
     usage: TokenUsage.Info.nullable(),
     /** The model that answered this step: a fallback when the selected one could not. Older events lack it. */
     model: z.string().optional(),

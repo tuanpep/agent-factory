@@ -117,7 +117,7 @@ describe("AnthropicModel", () => {
 
   test("returns text, thinking blocks and cache-aware usage", async () => {
     const response = await model("thinking").generate({ messages: [{ role: "user", content: "hello" }] })
-    expect(response.finishReason).toBe("end_turn")
+    expect(response.finishReason).toBe("stop")
     expect(response.usage).toEqual({ input: 14, output: 3, total: 17, cached: 7, cacheWrite: 2 })
     expect(response.message).toEqual({
       role: "assistant",
@@ -142,7 +142,7 @@ describe("AnthropicModel", () => {
 
   test("returns tool calls with their arguments as JSON", async () => {
     const response = await model("tools").generate({ messages: [{ role: "user", content: "go" }] })
-    expect(response.finishReason).toBe("tool_use")
+    expect(response.finishReason).toBe("tool_calls")
     expect(response.message.toolCalls).toEqual([{ id: "toolu_1", name: "add", arguments: '{"a":1,"b":2}' }])
   })
 
@@ -268,7 +268,7 @@ describe("AnthropicModel", () => {
         toolCalls: [{ id: "toolu_1", name: "add", arguments: '{"a":1,"b":2}' }],
         extraContent: { thinking: [{ type: "thinking", thinking: "plan", signature: "sig-1" }] },
       },
-      finishReason: "tool_use",
+      finishReason: "tool_calls",
       usage: { input: 14, output: 3, total: 17, cached: 7, cacheWrite: 2 },
     })
     expect(seen.at(-1)?.body).toMatchObject({ stream: true, max_tokens: 16 })
