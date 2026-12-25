@@ -106,6 +106,18 @@ services:
     image: ghcr.io/tuanpep/agent-factory-studio:${IMAGE_TAG:-latest}
     expose: ["3000"]
 
+  # The public page. It has no session and never calls the server, so it needs no `depends_on`.
+  landing:
+    image: ghcr.io/tuanpep/agent-factory-landing:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      XONE_CHAT_URL: https://chat.yellowduckco.com
+      XONE_STUDIO_URL: https://studio.yellowduckco.com
+      XONE_LANDING_URL: https://yellowduckco.com
+    expose: ["3000"]
+    mem_limit: 256m
+    logging: *logging
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped

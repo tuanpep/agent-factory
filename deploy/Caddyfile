@@ -1,5 +1,5 @@
 # Internal HTTP listener behind the standalone edge proxy, which terminates
-# HTTPS for chat.yellowduckco.com / studio.yellowduckco.com and forwards by host name.
+# HTTPS for yellowduckco.com / chat.yellowduckco.com / studio.yellowduckco.com and forwards by host name.
 {
 	auto_https off
 }
@@ -31,4 +31,10 @@ http://{$CHAT_HOST:chat.yellowduckco.com} {
 
 http://{$STUDIO_HOST:studio.yellowduckco.com} {
 	import site studio:3000
+}
+
+http://{$LANDING_HOST:yellowduckco.com} {
+	encode zstd gzip
+	reverse_proxy landing:3000
+	header -Server
 }
