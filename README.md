@@ -26,6 +26,10 @@ turns on `telemetry.exportContent` (Studio Settings, or `PUT /api/settings`) to 
 and results, error messages and evaluation explanations. Upgrading installs that already export telemetry stop sending
 content until they turn it on.
 
+The same variables also export service metrics (runs, durations, tool calls, tokens, queue depth, lease recoveries) to
+`/v1/metrics` every 60 seconds. Set `OTEL_METRICS_EXPORTER=none` for a collector that accepts only traces. Queue depth
+is read from shared stores, so do not sum it across replicas.
+
 ## Docker
 
 ```bash
