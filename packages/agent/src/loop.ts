@@ -830,7 +830,8 @@ async function evaluate(
   state.usage = TokenUsage.add(state.usage, spent ?? { ...TokenUsage.empty(), cost })
   const called = { model: response?.model ?? model.id, ...(spent ? { usage: spent } : {}) }
   if (!response) return { ...unavailable(timeout.aborted ? "timeout" : "judge_error"), ...called }
-  const verdict = judge.verdict(response.message.content ?? "")
+  // A cut-off verdict may still parse, but it is not what the judge would have said.
+  const verdict = response.finishReason === "length" ? undefined : judge.verdict(response.message.content ?? "")
   if (!verdict) return { ...unavailable("unreadable_verdict"), ...called }
   return {
     ...base,

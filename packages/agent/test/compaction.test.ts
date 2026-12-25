@@ -96,6 +96,17 @@ describe("Compaction", () => {
     }
   })
 
+  test("a cut-off or refused summary leaves the history alone", async () => {
+    for (const reply of [
+      { text: GOOD, finishReason: "length" as const },
+      { text: GOOD, refusal: "I will not summarize this conversation." },
+    ]) {
+      const { model, requests } = ScriptedModel.create([reply])
+      expect(await Compaction.compact(history(), model, { triggerTokens: 100, keepRecent: 2 })).toBeUndefined()
+      expect(requests).toHaveLength(1)
+    }
+  })
+
   test("returns undefined when fewer than two old messages remain", async () => {
     const { model, requests } = ScriptedModel.create([{ text: GOOD }])
     const result = await Compaction.compact(history(), model, { triggerTokens: 100, keepRecent: 5 })

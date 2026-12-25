@@ -225,6 +225,26 @@ describe("background memory extraction", () => {
     expect(ctx.scripted.requests).toHaveLength(1)
   })
 
+  test("a cut-off extraction reply saves nothing and marks the job failed", async () => {
+    const ctx = setup({
+      script: [
+        {
+          text: JSON.stringify({ candidates: [{ topic: "budget", text: "Budget is 1,000 USD" }] }),
+          finishReason: "length",
+        },
+      ],
+    })
+    const [agent] = ctx.agents
+    const runID = await finishRun(ctx.runs, agent!, {
+      userID: "usr_alice",
+      messages: [{ role: "user", content: "My budget is 1,000 USD." }],
+    })
+
+    expect(await ctx.extractor.runDue()).toEqual({ processed: 0, failed: 1 })
+    expect((await ctx.jobs.get(runID))?.status).toBe("failed")
+    expect(await ctx.memories.list(`user:usr_alice/agent:${agent!.id}`)).toEqual([])
+  })
+
   test("skips failed runs, disabled extraction, read-only memory and subagent runs", async () => {
     const disabled = Agent.define({
       name: "disabled",

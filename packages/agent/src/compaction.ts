@@ -50,7 +50,9 @@ export async function compact(
   if (options.maxRequestTokens !== undefined && estimate(request) > options.maxRequestTokens) return unsummarized
   const summary = await model.generate({ messages: request, signal: options.signal })
   const text = summary.message.content?.trim() ?? ""
-  if (text.length < MIN_SUMMARY_CHARS) return unsummarized
+  // A cut-off or refused summary would silently replace history with part of it, or with none.
+  if (summary.finishReason === "length" || summary.refusal !== undefined || text.length < MIN_SUMMARY_CHARS)
+    return unsummarized
 
   return {
     removed: old.length,

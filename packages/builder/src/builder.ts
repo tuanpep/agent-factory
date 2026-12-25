@@ -1801,6 +1801,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
         })
         if (!response) continue
         judgeSpend = { ...judgeSpend, cost: judgeSpend.cost + (response.usage?.cost ?? 0) }
+        // A cut-off verdict is no verdict: it is not scored.
+        if (response.finishReason === "length") {
+          console.error(`Judge scorer '${scorer.id}' reply for run ${runID} was cut off at the output limit.`)
+          continue
+        }
         const verdict = Scoring.parseVerdict(response.message.content ?? "")
         outcome = verdict ?? { value: 0, reason: "Judge returned an unreadable verdict" }
       } else if (check.type === "output_valid") {

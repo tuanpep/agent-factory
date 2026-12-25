@@ -81,6 +81,8 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 - A reply that reaches the output limit is never a finished one (`cutOff` in `loop.ts`): none of its tool calls is
   kept or run, it is continued at most `MAX_CONTINUATIONS` times, and then recorded with stop reason `output_limit`.
   Its parts pass the `output` guards one by one and again joined; `answerOnly` guards judge only the joined answer.
+  Every other model call (compaction summary, title, judges, classifier guardrail, memory extraction) checks for
+  `length` too and treats such a reply as no reply; a new call does the same.
 - A model refusal ends the run `failed` with stop reason `refusal`; adapters set `Model.Response.refusal`.
 - Tool failures never throw to the loop. `Tool.Error` messages go to the model; any other throw is reported as
   unexpected.
