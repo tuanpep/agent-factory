@@ -38,6 +38,7 @@ export type Prepared =
   | {
       model: Model.Info
       messages: Model.Message[]
+      outputSchema?: Model.OutputSchema
       /** The most the call may use. The cost ceiling and the run's budget are held to it before anything is sent. */
       estimate: { tokens: number; cost: number }
       price: (usage: { input: number; output: number; cached?: number; cacheWrite?: number }) => number

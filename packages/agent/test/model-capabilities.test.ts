@@ -13,11 +13,13 @@ describe("model capability records", () => {
       thinking: "none",
       efforts: [],
       vision: false,
+      structuredOutput: false,
     })
     expect(ModelCapabilities.resolve("anthropic", "claude-opus-9")).toEqual({
       thinking: "none",
       efforts: [],
       vision: true,
+      structuredOutput: false,
     })
   })
 
@@ -96,6 +98,32 @@ describe("adapters follow the capability record", () => {
       expect(body).not.toHaveProperty("thinking")
       expect(body).not.toHaveProperty("output_config")
       expect(body).not.toHaveProperty("reasoning_effort")
+    }
+  })
+
+  test("asks for a JSON schema only where the record says the model can be held to one", async () => {
+    const schema = { type: "object", properties: {}, required: [], additionalProperties: false }
+    const outputSchema = { name: "verdict", schema }
+    const bodies = async (capabilities: Provider.Capabilities) => {
+      const models = [
+        AnthropicModel.create({ ...options, capabilities }),
+        OpenAIModel.create({ ...options, capabilities }),
+      ]
+      const found: Record<string, unknown>[] = []
+      for (const model of models) {
+        await model.generate({ ...request, outputSchema })
+        found.push(seen.at(-1)!)
+      }
+      return found
+    }
+    const [anthropic, openai] = await bodies(record({ structuredOutput: true }))
+    expect(anthropic).toMatchObject({ output_config: { format: { type: "json_schema", schema } } })
+    expect(openai).toMatchObject({
+      response_format: { type: "json_schema", json_schema: { name: "verdict", strict: true, schema } },
+    })
+    for (const body of await bodies(record({}))) {
+      expect(body).not.toHaveProperty("output_config")
+      expect(body).not.toHaveProperty("response_format")
     }
   })
 

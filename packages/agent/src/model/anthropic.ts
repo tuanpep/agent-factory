@@ -166,6 +166,10 @@ async function toParams(
   if (lastTool) lastTool.cache_control = CACHE
   const maxTokens = Math.min(options.maxTokens, options.capabilities.maxOutputTokens ?? options.maxTokens)
   const effort = options.effort && options.capabilities.efforts.includes(options.effort) ? options.effort : undefined
+  const format =
+    request.outputSchema && options.capabilities.structuredOutput
+      ? { type: "json_schema" as const, schema: request.outputSchema.schema }
+      : undefined
   const params: Anthropic.MessageCreateParamsNonStreaming = {
     model: options.model,
     max_tokens: maxTokens,
@@ -173,7 +177,7 @@ async function toParams(
     ...(system ? { system: [{ type: "text", text: system, cache_control: CACHE }] } : {}),
     ...(tools.length ? { tools } : {}),
     ...thinkingParam(options.capabilities.thinking, maxTokens, options.thinking, effort),
-    ...(effort ? { output_config: { effort } } : {}),
+    ...(effort || format ? { output_config: { ...(effort ? { effort } : {}), ...(format ? { format } : {}) } } : {}),
   }
   return { params, prefix }
 }
@@ -320,7 +324,9 @@ function toolToWire(tool: Model.ToolDefinition, defer: boolean): Anthropic.Tool 
 }
 
 function fromMessage(message: Anthropic.Message, prefix: string): Model.Response {
-  const text = message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")
+  // Text that never matched the schema asked for is not an answer.
+  const unmatched = (message.stop_reason as string) === "schema_enforcement_failed"
+  const text = unmatched ? "" : message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")
   const calls = message.content.flatMap((block) =>
     block.type === "tool_use" ? [{ id: block.id, name: block.name, arguments: JSON.stringify(block.input ?? {}) }] : [],
   )

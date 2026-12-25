@@ -821,7 +821,7 @@ async function evaluate(
   const timeout = AbortSignal.timeout(judge.timeoutMs)
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout
   const response = await Promise.race([
-    model.generate({ messages: prepared.messages, signal }),
+    model.generate({ messages: prepared.messages, outputSchema: prepared.outputSchema, signal }),
     // For an adapter that ignores the signal.
     new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })),
   ]).catch(() => undefined)

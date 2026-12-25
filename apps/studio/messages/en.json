@@ -1469,6 +1469,15 @@
       "addTestCase": "Add as test case",
       "added": "Added",
       "addedHint": "Copied the task and failing check into a test case.",
+      "agreementTitle": "Agreement with people",
+      "agreementDescription": "How often each scorer's pass (0.5 or higher) or fail matches the labels people gave.",
+      "agreementSummary": "{scorer}: {percent}% agreement · {agreed} of {labelled} labels",
+      "agreementMisses": "Passed by the scorer but failed by a person: {falsePass} · Failed by the scorer but passed by a person: {falseFail}",
+      "viewRun": "View run",
+      "labels": {
+        "pass": "Should pass",
+        "fail": "Should fail"
+      },
       "sampledTitle": "Sampled evaluation",
       "sampledDescription": "Delivered runs scored by sampling policies, per release. An unavailable result is neither a pass nor a fail.",
       "sampledRelease": "v{version} · {policy} · rubric {revision}",
@@ -2917,7 +2926,7 @@
       "anthropic": "Anthropic"
     },
     "pricingHint": "Optional JSON object keyed by model name, with USD prices per million tokens: inputPerMTok, outputPerMTok, optional cachedPerMTok and cacheWritePerMTok.",
-    "capabilitiesHint": "Per model: thinking (\"none\", \"adaptive\" or \"budget\"), efforts, vision, contextTokens and maxOutputTokens. Unset fields use what is built in for known Claude models. Unknown OpenAI-compatible models get no images or files until you set vision to true.",
+    "capabilitiesHint": "Per model: thinking (\"none\", \"adaptive\" or \"budget\"), efforts, vision, structuredOutput, contextTokens and maxOutputTokens. Unset fields use what is built in for known Claude models. Unknown OpenAI-compatible models get no images or files until you set vision to true.",
     "capabilitiesPlaceholder": "'{\"model-id\": {\"vision\": true, \"contextTokens\": 128000}}'",
     "pricingPlaceholder": "Enter model prices as JSON",
     "modelsHint": "Add at least one model. The first model is the default.",

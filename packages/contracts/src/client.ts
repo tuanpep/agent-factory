@@ -16,6 +16,7 @@ import type { Memory } from "./memory"
 import type { Permission } from "./permission"
 import type { Registry } from "./registry"
 import type { Run } from "./run"
+import type { Score } from "./score"
 import type { Search } from "./search"
 import type { Session } from "./session"
 import { Sse } from "./sse"
@@ -426,6 +427,8 @@ export function create(options: Options = {}) {
       specs: async () => read(await send(Api.routes.agent.specs), Api.routes.agent.specs.response),
       scores: async (agentID: string) =>
         read(await send(Api.routes.agent.scores, { params: { agentID } }), Api.routes.agent.scores.response),
+      scoreLabels: async (agentID: string) =>
+        read(await send(Api.routes.agent.scoreLabels, { params: { agentID } }), Api.routes.agent.scoreLabels.response),
       releasePolicy: async (agentID: string) =>
         read(
           await send(Api.routes.agent.releasePolicy, { params: { agentID } }),
@@ -1033,6 +1036,11 @@ export function create(options: Options = {}) {
         void (await send(Api.routes.run.input, { params: { runID }, body: input })),
       scores: async (runID: string) =>
         read(await send(Api.routes.run.scores, { params: { runID } }), Api.routes.run.scores.response),
+      labelScore: async (runID: string, scoreID: string, input: Score.LabelInput) =>
+        read(
+          await send(Api.routes.run.labelScore, { params: { runID, scoreID }, body: input }),
+          Api.routes.run.labelScore.response,
+        ),
       evaluations: async (runID: string) =>
         read(await send(Api.routes.run.evaluations, { params: { runID } }), Api.routes.run.evaluations.response),
       feedback: async (runID: string, input: z.input<typeof Api.routes.run.feedback.body>) =>

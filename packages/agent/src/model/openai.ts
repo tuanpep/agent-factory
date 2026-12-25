@@ -38,6 +38,10 @@ export function create(options: Options): Model.Info {
         { reasoning_effort: options.effort as OpenAI.ReasoningEffort }
       : {}),
   }
+  const format = (request: Model.Request) =>
+    request.outputSchema && capabilities.structuredOutput
+      ? { response_format: { type: "json_schema" as const, json_schema: { ...request.outputSchema, strict: true } } }
+      : {}
   return {
     id: options.model,
     async generate(request) {
@@ -49,6 +53,7 @@ export function create(options: Options): Model.Info {
             messages,
             ...limits,
             ...chatTools(request),
+            ...format(request),
           },
           { signal: request.signal },
         )
@@ -85,6 +90,7 @@ export function create(options: Options): Model.Info {
             stream: true,
             stream_options: { include_usage: true },
             ...chatTools(request),
+            ...format(request),
           },
           { signal: request.signal },
         )
@@ -150,6 +156,9 @@ function responses(client: OpenAI, options: Options, capabilities: Provider.Capa
     max_output_tokens: Math.min(options.maxTokens, capabilities.maxOutputTokens ?? options.maxTokens),
     ...(options.effort && capabilities.efforts.includes(options.effort)
       ? { reasoning: { effort: options.effort as OpenAI.ReasoningEffort } }
+      : {}),
+    ...(request.outputSchema && capabilities.structuredOutput
+      ? { text: { format: { type: "json_schema" as const, ...request.outputSchema, strict: true } } }
       : {}),
     // Responses is strict unless told otherwise; an unmarked tool stays non-strict, as on Chat Completions.
     ...(request.tools?.length

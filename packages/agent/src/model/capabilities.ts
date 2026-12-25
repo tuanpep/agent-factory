@@ -6,6 +6,7 @@ type Known = Provider.CapabilityOverride
 
 const EFFORTS = Provider.Effort.options
 const current: Known = {
+  structuredOutput: true,
   thinking: "adaptive",
   efforts: [...EFFORTS],
   contextTokens: 1_000_000,
@@ -13,12 +14,18 @@ const current: Known = {
 }
 /** The 4.6 generation has no `xhigh`. */
 const previous: Known = { ...current, efforts: EFFORTS.filter((effort) => effort !== "xhigh") }
-const budgeted: Known = { thinking: "budget", efforts: [], contextTokens: 200_000, maxOutputTokens: 64_000 }
+const budgeted: Known = {
+  structuredOutput: true,
+  thinking: "budget",
+  efforts: [],
+  contextTokens: 200_000,
+  maxOutputTokens: 64_000,
+}
 const opus45: Known = { ...budgeted, efforts: ["low", "medium", "high"] }
 
 /**
  * Anthropic's published limits, looked up by exact model ID and never by a part of a name
- * (platform.claude.com/docs/en/models/overview and /build-with-claude/effort, read 2026-12-25).
+ * (platform.claude.com/docs/en/models/overview, /build-with-claude/effort and /structured-outputs, read 2026-12-25).
  */
 const ANTHROPIC = new Map<string, Known>([
   ...[
