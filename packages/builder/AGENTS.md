@@ -96,3 +96,6 @@ test in `test/knowledge.test.ts` compares them.
 - Long-term memory is written only through `memory-policy.ts` (guardrails, preference allowlist, retention); consent,
   deletions and expected revisions are checked inside each `memory-store` adapter's write. Background writers take
   `builder.memoryStore`, never the raw adapter.
+  `memory-semantic.ts` embeds entries after a write, outside it; the store's `setEmbedding` rechecks revision, status
+  and opt-out, and a missing vector is what survives a restart. Hybrid order is `memory-store/search.ts`, shared by
+  both adapters.

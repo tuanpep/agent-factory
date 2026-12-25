@@ -202,22 +202,25 @@ describe("AgentSpec.Info", () => {
   })
 
   test("settings memory holds optional extraction and maintenance fields", () => {
+    const embedding = { provider: "prv_0195e9a8-7c1e-7000-8000-000000000000", model: "text-embedding-3-small" }
     const parsed = Settings.Info.parse({
       memory: {
         extractionModel: "gpt-4.1-mini",
-        embedding: "text-embedding-3-small",
+        embedding,
         retentionDays: 30,
         maxEntriesPerNamespace: 200,
       },
     })
     expect(parsed.memory).toEqual({
       extractionModel: "gpt-4.1-mini",
-      embedding: "text-embedding-3-small",
+      embedding,
       retentionDays: 30,
       maxEntriesPerNamespace: 200,
       preferenceKeys: [],
     })
     expect(Settings.Info.parse({}).memory).toEqual({ preferenceKeys: [] })
+    // A bare model name names no provider.
+    expect(Settings.Info.parse({ memory: { embedding: "text-embedding-3-small" } }).memory.embedding).toBeUndefined()
     expect(Settings.Info.safeParse({ memory: { retentionDays: 0 } }).success).toBe(false)
     expect(Settings.Info.safeParse({ memory: { maxEntriesPerNamespace: -1 } }).success).toBe(false)
   })

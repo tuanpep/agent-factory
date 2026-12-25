@@ -87,6 +87,7 @@ import { FileStore } from "./file-store"
 import { SkillFiles } from "./file-store/skill-files"
 import { Hash } from "./hash"
 import { KnowledgeBases } from "./knowledge-bases"
+import { MemorySemantic } from "./memory-semantic"
 import { KnowledgeStore } from "./knowledge-store"
 import { ManifestExport } from "./manifest-export"
 import { ManifestImport } from "./manifest-import"
@@ -181,6 +182,8 @@ export interface Options {
   connectionStore?: ConnectionStore.Store
   /** Scoped long-term memory. Defaults to memory. */
   memoryStore?: MemoryStore.Store
+  /** In place of the configured memory embedding model, for tests. */
+  memoryEmbedder?: Model.Embedder
   /** Knowledge bases, their documents and searchable chunks. Defaults to memory. */
   knowledgeStore?: KnowledgeStore.Store
   /** Ready artifacts that can be promoted into a knowledge base. */
@@ -809,6 +812,8 @@ export interface Info extends Host.Info {
     removeOwned(userID: string, memoryID: string): Promise<boolean>
     /** Every owned entry with its stored revisions for export. */
     exportOwned(userID: string): Promise<Memory.Export>
+    /** Resolves once queued memory embedding is done. */
+    settled(): Promise<void>
     /** Per-user opt-out preference. */
     preferences(userID: string): Promise<Memory.Preferences>
     updatePreferences(userID: string, input: Memory.PreferencesInput): Promise<Memory.Preferences>
@@ -1204,7 +1209,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
   ]
   const secretStore = options.secretStore ?? SecretStore.memory()
   // Every write goes through this: the API, the agent's memory tool and background extraction.
-  const memoryStore = MemoryPolicy.guarded(options.memoryStore ?? MemoryStore.memory(), {
+  const semanticMemory = MemorySemantic.create({
+    store: options.memoryStore ?? MemoryStore.memory(),
+    embedder: options.memoryEmbedder,
+    embedding: () => state.settings.memory.embedding,
+    provider: (id) => {
+      const record = providerRecords.get(id)
+      const apiKey = providerKeys.get(id)
+      return record && apiKey !== undefined ? { baseUrl: record.info.baseUrl, apiKey } : undefined
+    },
+  })
+  const memoryStore = MemoryPolicy.guarded(semanticMemory.store, {
     keys: () => state.settings.memory.preferenceKeys,
     guards: () => [
       ...state.settings.guardrails.flatMap((id) => {
@@ -1877,6 +1892,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   await knowledge.resume()
+  semanticMemory.resume()
 
   const baseCreateSession = host.engine.createSession
   host.engine.createSession = async (input = {}, userID) => {
@@ -2043,6 +2059,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         )
         return { version: 1, exportedAt: new Date().toISOString(), memories }
       },
+      settled: semanticMemory.settled,
       preferences: (userID) => memoryStore.preferences(userID),
       updatePreferences: (userID, input) => memoryStore.setPreferences(userID, input),
       purgeUser: (userID) => memoryStore.purgeUser(userID),
@@ -2489,6 +2506,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             providerKeyErrors.delete(id)
           }
           refresh()
+          semanticMemory.resume()
           await recordConfig(
             "config.provider.updated",
             actor?.id ?? null,
@@ -3348,6 +3366,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             await reconnectToolboxMcp()
           }
           refresh()
+          semanticMemory.resume()
           await recordConfig(
             "config.settings.updated",
             actor?.id ?? null,
@@ -3711,6 +3730,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     close: async () => {
       unwatchConnections()
       knowledge.stop()
+      semanticMemory.stop()
       // Waiting calls stop here and stay stored, for the next process to continue.
       host.engine.close()
       await mcp.closeAll()

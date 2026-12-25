@@ -4,6 +4,7 @@ import { Tool } from "@xone/agent/tool"
 import { Id } from "@xone/contracts/id"
 import { Memory } from "@xone/contracts/memory"
 
+import { KnowledgeIndex } from "./knowledge-index"
 import { Search } from "./memory-store/search"
 
 /** One stored memory. Namespaces isolate users and agents: `user:<id>`, `user:<id>/agent:<id>` or `agent:<id>`. */
@@ -90,6 +91,17 @@ export interface ListOptions {
   includeInvalid?: boolean
   /** With `listOwned`, return every entry revision that this run produced, ignoring the status filter. */
   runID?: string
+  /**
+   * With `query` on `list`: the query's vector, which makes the search hybrid. Only entries embedded by this model
+   * are compared.
+   */
+  vector?: Embedding
+}
+
+/** A vector and the embedding model that made it. */
+export interface Embedding {
+  model: string
+  vector: readonly number[]
 }
 
 /** How many relevant facts and recent episodes a recall adds after preferences and instructions. */
@@ -133,6 +145,16 @@ export interface Store {
    */
   purgeUser(userID: string, options?: { keepOptOut?: boolean }): Promise<number>
   revocation(namespace: string, subject?: string): Promise<Revocation>
+  /**
+   * Active entries without a vector from this model, leaving out users who opted out: everywhere, or in one namespace.
+   */
+  pendingEmbeddings(model: string, namespace?: string): Promise<Record[]>
+  /**
+   * Stores the vector of one entry, checked in the same step: false, and nothing stored, unless the entry is still
+   * active at this revision and its user has not opted out. A vector is dropped when the text changes, the entry stops
+   * being active or is deleted, or its user opts out.
+   */
+  setEmbedding(id: string, revision: number, embedding: Embedding): Promise<boolean>
   all(): Promise<Record[]>
   close(): Promise<void>
 }
@@ -176,10 +198,7 @@ export function mergeRevocations(left: Revocation, right: Revocation): Revocatio
       .at(-1)
   const revokedAt = latest(left.revokedAt, right.revokedAt)
   const [earlier, agentRevoked] = byTime(left.agentRevoked, right.agentRevoked)
-  const personRevokedAt = latest(
-    latest(left.personRevokedAt, right.personRevokedAt),
-    displaced(earlier, agentRevoked),
-  )
+  const personRevokedAt = latest(latest(left.personRevokedAt, right.personRevokedAt), displaced(earlier, agentRevoked))
   return {
     optedOut: left.optedOut || right.optedOut,
     ...(revokedAt === undefined ? {} : { revokedAt }),
@@ -252,6 +271,8 @@ export function memory(): Store {
   const revokedUsers = new Map<string, string>()
   const personRevoked = new Map<string, string>()
   const agentRevoked = new Map<string, { at: string; runID?: string }>()
+  const embeddings = new Map<string, Embedding>()
+  const optedOut = (namespace: string) => preferences.get(userOf(namespace) ?? "")?.optedOut ?? false
   // Nothing below awaits between reading this and writing, which makes each check and write one step.
   const scopeRevocation = (namespace: string): Revocation => {
     const userID = userOf(namespace)
@@ -287,10 +308,14 @@ export function memory(): Store {
   const drop = (record: Record) => {
     revoke(record.namespace)
     versions.delete(record.id)
+    embeddings.delete(record.id)
     records.delete(record.id)
   }
   const setPreferences = (userID: string, optedOut: boolean) => {
     preferences.set(userID, { optedOut })
+    if (optedOut)
+      for (const record of records.values())
+        if (Memory.ownedNamespace(record.namespace, userID)) embeddings.delete(record.id)
     revokedUsers.set(userID, new Date().toISOString())
   }
   const clone = (record: Record): Record => structuredClone(record)
@@ -316,6 +341,16 @@ export function memory(): Store {
       .toSorted((left, right) => right.score - left.score || order(left.record, right.record))
       .map(({ record }) => clone(record))
   }
+  const nearest = (found: readonly Record[], query: Embedding) =>
+    found
+      .flatMap((record) => {
+        const stored = embeddings.get(record.id)
+        if (stored?.model !== query.model) return []
+        const similarity = KnowledgeIndex.cosine(stored.vector, query.vector)
+        return similarity === undefined || similarity < KnowledgeIndex.MIN_SIMILARITY ? [] : [{ record, similarity }]
+      })
+      .toSorted((left, right) => right.similarity - left.similarity || order(left.record, right.record))
+      .map(({ record }) => clone(record))
   const limit = (found: Record[], options: ListOptions) =>
     options.limit === undefined ? found : found.slice(0, Math.max(0, options.limit))
   const recordVersion = (record: Record) => {
@@ -381,6 +416,7 @@ export function memory(): Store {
       }
       if (next.topic === undefined) delete next.topic
       if (next.expiresAt === undefined) delete next.expiresAt
+      if (next.status !== "active" || next.text !== current.text) embeddings.delete(id)
       records.set(id, clone(next))
       recordVersion(next)
       return clone(next)
@@ -391,11 +427,10 @@ export function memory(): Store {
       return (versions.get(id) ?? []).toSorted((a, b) => a.revision - b.revision).map(clone)
     },
     async list(namespace, options = {}) {
-      const found = search(
-        [...records.values()].filter((record) => matched(record, namespace, options)),
-        options,
-      )
-      return limit(found, options)
+      const scoped = [...records.values()].filter((record) => matched(record, namespace, options))
+      const found = search(scoped, options)
+      const hybrid = options.query?.trim() && options.vector
+      return limit(hybrid ? Search.fuse(found, nearest(scoped, hybrid)) : found, options)
     },
     async remove(namespace, id) {
       const record = records.get(id)
@@ -445,6 +480,25 @@ export function memory(): Store {
       return owned.length
     },
     revocation: async (namespace, subject) => revocation(namespace, subject),
+    async pendingEmbeddings(model, namespace) {
+      return [...records.values()]
+        .filter(
+          (record) =>
+            (namespace === undefined || record.namespace === namespace) &&
+            record.status === "active" &&
+            embeddings.get(record.id)?.model !== model &&
+            !optedOut(record.namespace),
+        )
+        .toSorted(order)
+        .map(clone)
+    },
+    async setEmbedding(id, revision, embedding) {
+      const record = records.get(id)
+      if (record?.revision !== revision || record.status !== "active" || optedOut(record.namespace)) return false
+      if (!Search.usable(embedding.vector)) return false
+      embeddings.set(id, structuredClone(embedding))
+      return true
+    },
     all: async () => [...records.values()].toSorted(order).map(clone),
     close: async () => {},
   }
