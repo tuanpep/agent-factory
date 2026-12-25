@@ -147,10 +147,20 @@ export async function compose(
     names.set(account.id, account.name)
     roles.set(account.id, account.role)
   }
-  // Keep the role and name caches current as users are created, renamed, promoted or demoted through this server.
+  const forget = (userID: string) => {
+    names.delete(userID)
+    roles.delete(userID)
+  }
+  // Keep the role and name caches current as users are created, renamed, promoted, demoted or deleted. Every signed-in
+  // request reads its account here, so a change made by another server is picked up too.
   const liveIdentity: IdentityStore.Store = {
     listUsers: () => identity.listUsers(),
-    user: (id) => identity.user(id),
+    user: async (id) => {
+      const account = await identity.user(id)
+      if (account) remember(account)
+      else forget(id)
+      return account
+    },
     userByEmail: (email) => identity.userByEmail(email),
     createUser: async (account) => {
       await identity.createUser(account)
@@ -164,7 +174,11 @@ export async function compose(
       await identity.updateUserAndRevokeSessions(account)
       remember(account)
     },
-    deleteUser: (userID) => identity.deleteUser(userID),
+    deleteUser: async (userID) => {
+      const deleted = await identity.deleteUser(userID)
+      forget(userID)
+      return deleted
+    },
     deleteSessionsForUser: (userID) => identity.deleteSessionsForUser(userID),
     createAuthToken: (token) => identity.createAuthToken(token),
     authToken: (tokenHash) => identity.authToken(tokenHash),
@@ -195,8 +209,8 @@ export async function compose(
     deletePersonalAccessTokenForUser: (userID, id) => identity.deletePersonalAccessTokenForUser(userID, id),
     close: () => identity.close(),
   }
-  // Unknown IDs default to allowed so raw-seeded accounts keep env fallback; demoted admins are known contributors.
-  const isAdminOwner = (userID: string) => roles.get(userID) !== "contributor"
+  // A deleted account is unknown, so it no longer lends its toolboxes the server's environment.
+  const isAdminOwner = (userID: string) => roles.get(userID) === "admin"
   const authorizeRunAs = async (actorID: string, runAs: string) => {
     const target = await identity.user(runAs)
     if (!target || target.disabled) return "runAs must name an enabled user"

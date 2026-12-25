@@ -349,13 +349,9 @@ describe("builder toolbox access", () => {
         },
       })
 
-      const tested = await ctx.builder.toolboxes.test(
-        head.id,
-        { operation: "get_order", arguments: { id: "7" }, confirm: false },
-        contributorB,
-      )
-      expect(tested).toMatchObject({ passed: true })
-      expect(api.seen.at(-1)).toBe("Bearer owner-secret")
+      const call = { operation: "get_order", arguments: { id: "7" }, confirm: false }
+      expect(await ctx.builder.toolboxes.test(head.id, call, contributorB)).toMatchObject({ passed: false })
+      expect(api.seen).toEqual([])
 
       const imported = await ctx.builder.toolboxes.import(head.id, { document: { openapi: "3.0.3" } }, contributorB)
       expect(imported).toMatchObject({ errors: expect.any(Array) })
@@ -372,6 +368,13 @@ describe("builder toolbox access", () => {
           version: 2,
         },
       })
+      if (!submitted || !("review" in submitted)) throw new Error(JSON.stringify(submitted))
+      expect(
+        await ctx.builder.toolboxes.approve(head.id, submitted.review.id, { expectedDraftVersion: 2 }, admin),
+      ).not.toHaveProperty("errors")
+      const tested = await ctx.builder.toolboxes.test(head.id, call, contributorB)
+      expect(tested).toMatchObject({ passed: true })
+      expect(api.seen.at(-1)).toBe("Bearer owner-secret")
 
       expect(await ctx.builder.toolboxes.remove(head.id, contributorB)).toBe(true)
       expect(ctx.builder.toolboxes.get(head.id)).toBeUndefined()

@@ -9476,11 +9476,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return `toolbox:${toolboxID}:${version}:${sourceID}`
   }
 
-  function mcpTargetOf(spec: Toolbox.Spec, source: Toolbox.McpSource, toolboxID: string, version: number) {
+  function mcpTargetOf(
+    spec: Toolbox.Spec,
+    source: Toolbox.McpSource,
+    head: Pick<ToolboxStore.HeadRecord, "id" | "ownerID" | "envFallback">,
+    version: number,
+  ) {
     return {
-      id: mcpSourceKey(toolboxID, version, source.id),
+      id: mcpSourceKey(head.id, version, source.id),
       prefix: spec.prefix,
       transport: source.transport,
+      mayUseEnv: () => effectiveEnvFallback(head.ownerID, head.envFallback),
     } satisfies McpServers.Target
   }
 
@@ -9653,7 +9659,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }))
   }
 
-  function validateMcpSource(spec: Toolbox.Spec, source: Toolbox.McpSource): Toolbox.FieldError[] {
+  function validateMcpSource(
+    spec: Toolbox.Spec,
+    source: Toolbox.McpSource,
+    ownerID: string | null,
+    envFallback: boolean,
+  ): Toolbox.FieldError[] {
     const errors: Toolbox.FieldError[] = []
     const fail = (path: (string | number)[], text: string) => void errors.push({ path, message: text })
     if (spec.sources.length !== 1) fail(["sources"], "A toolbox needs exactly one MCP source")
@@ -9668,6 +9679,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           ["sources", 0, "transport", "headers"],
           `Environment variable ${name} is not allowed; enable it in settings registry.allowEnv`,
         )
+      else if (McpServers.envNames(source.transport).length && !effectiveEnvFallback(ownerID, envFallback))
+        fail(["sources", 0, "transport", "headers"], McpServers.OWNER_NEEDS_ADMIN)
     }
     const seen = new Set<string>()
     source.tools?.forEach((name, index) => {
@@ -9684,7 +9697,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     toolboxID?: string,
   ): Toolbox.FieldError[] {
     const source = spec.sources[0]
-    if (source?.type === "mcp") return validateMcpSource(spec, source)
+    if (source?.type === "mcp") return validateMcpSource(spec, source, ownerID, envFallback)
     const apiSpec = source?.type === "openapi" ? { ...spec, sources: [apiSourceOf(source)] } : spec
     const errors = source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(apiSpec)
     if (errors.length) return errors
@@ -9852,6 +9865,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (others.some((head) => draftOf(head)?.spec.prefix === spec.prefix)) {
       errors.push({ path: ["prefix"], message: `Another toolbox uses the prefix '${spec.prefix}'` })
     }
+    if (previous) errors.push(...credentialErrors(spec, previous, actor, [previousSpec, publishedOf(previous)?.spec]))
     errors.push(...validateSpec(spec, ownerID, envFallback, previous?.id))
     if (errors.length) return { errors }
     const now = new Date().toISOString()
@@ -9918,7 +9932,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       id,
       [...versionsOf(id), version].sort((a, b) => a.version - b.version),
     )
-    await startToolboxMcpVersion(id, version.version, spec)
+    await startToolboxMcpVersion(head, version.version, spec)
     refresh()
     return { detail: detailOf(head) }
   }
@@ -10084,6 +10098,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
       confirmed = true
     }
     if (!confirmed) return { passed: false, confirmationRequired: false, operation: input.operation, request }
+    // A draft may hold references nobody approved; a non-owner's test sends only what the published version does.
+    const refused = credentialErrors(draft.spec, head, actor, [publishedOf(head)?.spec])[0]
+    if (refused) {
+      const result: Toolbox.TestResult = {
+        passed: false,
+        confirmationRequired: false,
+        operation: input.operation,
+        request,
+        error: "This draft has a credential that is not published yet; its owner or an admin must test it",
+      }
+      await recordTest(head, draft.version, input, result, actor)
+      return result
+    }
     const tool = HttpOperation.create({
       toolboxID: head.id,
       toolboxVersion: draft.version,
@@ -10136,7 +10163,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   async function testMcpSource(
     head: ToolboxStore.HeadRecord,
     input: Toolbox.SourceTestInput,
-    _actor: Auth.Actor,
+    actor: Auth.Actor,
   ): Promise<Toolbox.SourceTestResult | { errors: Toolbox.FieldError[] }> {
     const draft = draftOf(head)
     if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
@@ -10152,9 +10179,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
           },
         ],
       }
-    const staticErrors = validateMcpSource(draft.spec, source)
+    const staticErrors = validateMcpSource(draft.spec, source, head.ownerID, head.envFallback)
     if (staticErrors.length) return { errors: staticErrors }
-    const discovered = await mcp.test(mcpTargetOf(draft.spec, source, head.id, draft.version)).then(
+    const refused = credentialErrors(draft.spec, head, actor, [publishedOf(head)?.spec])
+    if (refused.length) return { errors: refused }
+    const discovered = await mcp.test(mcpTargetOf(draft.spec, source, head, draft.version)).then(
       (tools) => ({ tools }),
       (cause: unknown) => ({ error: message(cause) }),
     )
@@ -10254,7 +10283,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const versionNumber = Math.max(0, ...versionsOf(head.id).map((entry) => entry.version)) + 1
     const mcpSource = mcpSourceOf(target.spec)
     if (mcpSource) {
-      const failed = await mcp.replace(mcpTargetOf(target.spec, mcpSource.source, head.id, versionNumber)).then(
+      const failed = await mcp.replace(mcpTargetOf(target.spec, mcpSource.source, head, versionNumber)).then(
         () => undefined,
         (cause: unknown) => message(cause),
       )
@@ -10427,9 +10456,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
           ],
         }
       }
-      const staticErrors = validateMcpSource(draft.spec, found)
+      const staticErrors = validateMcpSource(draft.spec, found, head.ownerID, head.envFallback)
       if (staticErrors.length) return { errors: staticErrors }
-      const discovered = await mcp.test({ id: "sync", prefix: draft.spec.prefix, transport: found.transport }).then(
+      const discovered = await mcp.test(mcpTargetOf(draft.spec, found, head, draft.version)).then(
         (tools) => ({ tools }),
         (cause: unknown) => ({ error: message(cause) }),
       )
@@ -10488,7 +10517,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         head.id,
         [...versionsOf(head.id), version].sort((a, b) => a.version - b.version),
       )
-      await startToolboxMcpVersion(head.id, versionNumber, draft.spec)
+      await startToolboxMcpVersion(updated, versionNumber, draft.spec)
       await reconnectToolboxMcpFor(head.id, versionNumber)
       refresh()
       return { detail: detailOf(updated), diff }
@@ -10778,6 +10807,40 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return publishVersion(head, draft, decisionNote, null, { review, actor, decisionNote })
   }
 
+  /** Every place a spec sends a stored secret or an environment value, with what decides where it goes. */
+  function secretUsesOf(spec: Toolbox.Spec | undefined): { key: string; path: (string | number)[] }[] {
+    return (spec?.sources ?? []).flatMap((source, at) => {
+      if (source.type === "mcp") {
+        if (!McpServers.envNames(source.transport).length) return []
+        const { url, headers } = source.transport
+        const sorted = Object.entries(headers ?? {}).toSorted(([a], [b]) => (a < b ? -1 : 1))
+        return [{ key: JSON.stringify(["mcp", url, sorted]), path: ["sources", at, "transport", "headers"] }]
+      }
+      if (source.type === "native") return []
+      return source.credentials.map(({ secret, scheme, host, header, prefix }, index) => ({
+        key: JSON.stringify(["credential", secret, scheme, host, header, prefix]),
+        path: ["sources", at, "credentials", index],
+      }))
+    })
+  }
+
+  /**
+   * A credential names a secret of the toolbox's owner, so only the owner or an admin decides which one goes where.
+   * Everyone else may keep the references in `known` but not add or change one.
+   */
+  function credentialErrors(
+    spec: Toolbox.Spec,
+    head: ToolboxStore.HeadRecord,
+    actor: Auth.Actor,
+    known: readonly (Toolbox.Spec | undefined)[],
+  ): Toolbox.FieldError[] {
+    if (Access.canManage(head.ownerID, actor)) return []
+    const allowed = new Set(known.flatMap(secretUsesOf).map((use) => use.key))
+    return secretUsesOf(spec)
+      .filter((use) => !allowed.has(use.key))
+      .map((use) => ({ path: use.path, message: "Only the toolbox owner or an admin may add or change a credential" }))
+  }
+
   function missingSecretErrors(spec: Toolbox.Spec, head: ToolboxStore.HeadRecord): Toolbox.FieldError[] {
     const envFallback = effectiveEnvFallback(head.ownerID, head.envFallback)
     const missingSecrets: Toolbox.FieldError[] = []
@@ -10996,7 +11059,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
           { path: ["conflicts"], message: "Resolve the rebase conflicts before publishing this change request" },
         ],
       }
-    const specErrors = validateSpec(change.spec, head.ownerID, head.envFallback, head.id)
+    const specErrors = [
+      ...credentialErrors(change.spec, head, actor, [published.spec]),
+      ...validateSpec(change.spec, head.ownerID, head.envFallback, head.id),
+    ]
     if (specErrors.length) return { errors: specErrors }
     const missing = missingSecretErrors(change.spec, head)
     if (missing.length) return { errors: missing }
@@ -12803,10 +12869,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return errors
   }
 
-  async function startToolboxMcpVersion(toolboxID: string, version: number, spec: Toolbox.Spec) {
+  async function startToolboxMcpVersion(head: ToolboxStore.HeadRecord, version: number, spec: Toolbox.Spec) {
     const found = mcpSourceOf(spec)
     if (!found) return
-    await mcp.start(mcpTargetOf(spec, found.source, toolboxID, version))
+    await mcp.start(mcpTargetOf(spec, found.source, head, version))
   }
 
   async function reconnectToolboxMcpFor(toolboxID: string, skipVersion?: number) {
@@ -12817,13 +12883,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (version.version === skipVersion) return []
         const found = mcpSourceOf(version.spec)
         if (!found) return []
-        return [
-          mcp.start({
-            id: mcpSourceKey(toolboxID, version.version, found.source.id),
-            prefix: version.spec.prefix,
-            transport: found.source.transport,
-          }),
-        ]
+        return [mcp.start(mcpTargetOf(version.spec, found.source, version, version.version))]
       }),
     )
   }

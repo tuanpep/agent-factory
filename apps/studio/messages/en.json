@@ -2092,7 +2092,7 @@
       "mcpUrlHint": "HTTP MCP endpoint. The URL cannot use environment references; put secrets in headers instead.",
       "mcpUrlPlaceholder": "https://mcp.example.com/rpc",
       "mcpHeaders": "Headers",
-      "mcpHeadersHint": "Header values may reference server environment variables allowed in settings registry.allowEnv:",
+      "mcpHeadersHint": "In toolboxes owned by an admin, header values may reference server environment variables allowed in settings registry.allowEnv:",
       "mcpTools": "Tool allowlist",
       "mcpToolsHint": "Leave empty to offer every tool the server lists.",
       "mcpToolsPlaceholder": "Tool name, then Enter",

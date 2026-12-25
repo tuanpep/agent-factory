@@ -2094,7 +2094,7 @@
       "mcpUrlHint": "Điểm cuối HTTP MCP. URL không được dùng tham chiếu biến môi trường; hãy đặt bí mật trong tiêu đề.",
       "mcpUrlPlaceholder": "https://mcp.example.com/rpc",
       "mcpHeaders": "Tiêu đề",
-      "mcpHeadersHint": "Giá trị tiêu đề có thể tham chiếu biến môi trường máy chủ được cho phép trong cài đặt nền tảng registry.allowEnv:",
+      "mcpHeadersHint": "Trong bộ công cụ do quản trị viên sở hữu, giá trị tiêu đề có thể tham chiếu biến môi trường máy chủ được cho phép trong cài đặt nền tảng registry.allowEnv:",
       "mcpTools": "Danh sách công cụ cho phép",
       "mcpToolsHint": "Để trống để cung cấp mọi công cụ máy chủ liệt kê.",
       "mcpToolsPlaceholder": "Tên công cụ, rồi Enter",
