@@ -34,6 +34,20 @@ describe("Egress.blocked", () => {
     "::ffff:169.254.169.254",
     "[::1]",
     "0:0:0:0:0:0:0:1",
+    // NAT64 well-known prefix (RFC 6052) embedding an internal IPv4 target.
+    "64:ff9b::127.0.0.1",
+    "64:ff9b::a00:1",
+    "64:ff9b::a9fe:a9fe",
+    "64:ff9b::c0a8:101",
+    // NAT64 local-use prefix (RFC 8215) is not globally reachable, whatever it embeds.
+    "64:ff9b:1::808:808",
+    "64:ff9b:1:ffff:ffff:ffff:ffff:ffff",
+    // 6to4 embedding an internal IPv4 target.
+    "2002:7f00:1::",
+    "2002:a00:1::1",
+    "2002:a9fe:a9fe::",
+    "2002:ac10:1::",
+    "2002:c0a8:101:1:2:3:4:5",
   ])("blocks %s", (address) => expect(Egress.blocked(address)).toBe(true))
 
   test.each([
@@ -52,6 +66,13 @@ describe("Egress.blocked", () => {
     "2001:db8::1",
     "::ffff:8.8.8.8",
     "fec0::1",
+    "64:ff9b::8.8.8.8",
+    "64:ff9b::101:101",
+    "2002:808:808::1",
+    // Neighbours of the translation prefixes are ordinary addresses.
+    "64:ff9b:2::a00:1",
+    "64:ff9b::1:a00:1",
+    "2003:a00:1::1",
   ])("allows %s", (address) => expect(Egress.blocked(address)).toBe(false))
 })
 
@@ -75,6 +96,9 @@ describe("Egress.inspect", () => {
       "http://169.254.169.254/latest/meta-data",
       "http://2130706433/",
       "http://[fe80::1]/",
+      "http://[64:ff9b::169.254.169.254]/latest/meta-data",
+      "http://[64:ff9b:1::a00:1]/",
+      "http://[2002:7f00:1::]:8080/",
     ]) {
       await expect(inspect(url)).rejects.toThrow("refused")
     }

@@ -59,7 +59,15 @@ export function blocked(address: string): boolean {
   if (!groups) return true
   const first = groups[0]!
   const mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff
-  if (mapped) return blockedV4([groups[6]! >> 8, groups[6]! & 255, groups[7]! >> 8, groups[7]! & 255])
+  if (mapped) return blockedV4(embeddedV4(groups, 6))
+  if (first === 0x64 && groups[1] === 0xff9b) {
+    // RFC 8215 local-use NAT64 (64:ff9b:1::/48): internal, and where it embeds IPv4 depends on the site.
+    if (groups[2] === 1) return true
+    // RFC 6052 well-known NAT64 (64:ff9b::/96): as internal as the IPv4 target in the last 32 bits.
+    if (groups.slice(2, 6).every((group) => group === 0)) return blockedV4(embeddedV4(groups, 6))
+  }
+  // 6to4 (2002::/16) carries its IPv4 endpoint right after the prefix.
+  if (first === 0x2002) return blockedV4(embeddedV4(groups, 1))
   if (groups.every((group) => group === 0)) return true
   if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) return true
   return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 || (first & 0xff00) === 0xff00
@@ -85,6 +93,11 @@ function blockedV4([a, b, c]: number[]) {
     (a === 198 && (b === 18 || b === 19)) ||
     a! >= 224
   )
+}
+
+/** The IPv4 address held in the two 16-bit groups starting at `at`. */
+function embeddedV4(groups: number[], at: number) {
+  return [groups[at]! >> 8, groups[at]! & 255, groups[at + 1]! >> 8, groups[at + 1]! & 255]
 }
 
 /** `all: true` returns every IPv4 and IPv6 answer the system resolver knows for the name. */
