@@ -3,7 +3,9 @@ export * as Telemetry from "./telemetry"
 import { createHash } from "node:crypto"
 
 import type { Event } from "@xone/contracts/event"
+import type { Provider } from "@xone/contracts/provider"
 import type { Score } from "@xone/contracts/score"
+import type { TokenUsage } from "@xone/contracts/token-usage"
 
 /**
  * Optional OTLP/HTTP (JSON) exporter for run events. A run is one trace, each model step is a `chat` child span and
@@ -21,6 +23,11 @@ export interface Source {
 /** Where new scores arrive, so each one is exported onto the run's trace as an evaluation result. */
 export interface ScoreSource {
   subscribe(listener: (score: Score.Info) => void): () => void
+}
+
+/** Looks up the Studio provider an event names by ID, to report which vendor answered. */
+export interface ProviderSource {
+  get(id: string): Pick<Provider.Info, "kind" | "baseUrl"> | undefined
 }
 
 export interface Options {
@@ -67,7 +74,11 @@ export function fromEnv(env: Record<string, string | undefined>): Options | unde
   }
 }
 
-export function start(source: Source, options?: Options, sources: { scores?: ScoreSource } = {}): Control {
+export function start(
+  source: Source,
+  options?: Options,
+  sources: { scores?: ScoreSource; providers?: ProviderSource } = {},
+): Control {
   const endpoint = options?.endpoint.trim()
   if (!options || !endpoint) return disabled()
 
@@ -142,10 +153,7 @@ export function start(source: Source, options?: Options, sources: { scores?: Sco
       name: "invoke_agent",
       kind: KIND_INTERNAL,
       start: at,
-      attributes: new Map<string, AttributeValue>([
-        ["gen_ai.operation.name", "invoke_agent"],
-        ["gen_ai.system", "openai"],
-      ]),
+      attributes: new Map<string, AttributeValue>([["gen_ai.operation.name", "invoke_agent"]]),
       status: { code: STATUS_UNSET },
     }
     const state: RunState = {
@@ -191,7 +199,7 @@ export function start(source: Source, options?: Options, sources: { scores?: Sco
     state.stepStart = at
     setAttribute(state.root, "gen_ai.agent.name", event.agent)
     setAttribute(state.root, "gen_ai.request.model", event.model)
-    setAttribute(state.root, "gen_ai.prompt", JSON.stringify([{ role: "user", content: event.task }]))
+    setAttribute(state.root, "gen_ai.input.messages", messages("user", event.task))
   }
 
   const resumeRun = (event: Event.Of<"run.resumed">) => {
@@ -219,24 +227,20 @@ export function start(source: Source, options?: Options, sources: { scores?: Sco
       kind: KIND_CLIENT,
       start,
       end,
-      attributes: new Map<string, AttributeValue>([
-        ["gen_ai.operation.name", "chat"],
-        ["gen_ai.system", "openai"],
-      ]),
+      attributes: new Map<string, AttributeValue>([["gen_ai.operation.name", "chat"]]),
       status: { code: STATUS_OK },
     }
+    const provider = event.provider === undefined ? undefined : sources.providers?.get(event.provider)
+    if (provider) setAttribute(span, "gen_ai.provider.name", providerName(provider))
     if (answered !== undefined) {
       state.model = answered
       setAttribute(state.root, "gen_ai.request.model", answered)
       setAttribute(span, "gen_ai.request.model", answered)
     }
     if (event.finishReason !== null) setAttribute(span, "gen_ai.response.finish_reasons", [event.finishReason])
-    if (event.usage) {
-      setAttribute(span, "gen_ai.usage.input_tokens", event.usage.input)
-      setAttribute(span, "gen_ai.usage.output_tokens", event.usage.output)
-    }
+    if (event.usage) setUsage(span, event.usage)
     if (event.text !== null) {
-      setAttribute(span, "gen_ai.completion", JSON.stringify([{ role: "assistant", content: event.text }]))
+      setAttribute(span, "gen_ai.output.messages", messages("assistant", event.text, event.finishReason))
     }
     state.spans.push(span)
     state.stepStart = end
@@ -309,9 +313,8 @@ export function start(source: Source, options?: Options, sources: { scores?: Sco
     root.end = end
     if (root.start > end) root.start = end
     setAttribute(root, "xone.run.status", event.status)
-    setAttribute(root, "gen_ai.usage.input_tokens", event.usage.input)
-    setAttribute(root, "gen_ai.usage.output_tokens", event.usage.output)
-    setAttribute(root, "gen_ai.completion", JSON.stringify([{ role: "assistant", content: event.answer }]))
+    setUsage(root, event.usage)
+    setAttribute(root, "gen_ai.output.messages", messages("assistant", event.answer))
     root.status = runStatus(event.status, state.failed ?? event.answer)
     for (const span of state.spans) if (span.end === undefined) span.end = end
     rememberRoot(event.runID, root.spanId)
@@ -465,6 +468,17 @@ interface OtlpPayload {
   }[]
 }
 
+/** Well-known `gen_ai.provider.name` values of vendors reached through the OpenAI-compatible protocol. */
+const PROVIDER_HOSTS = new Map([
+  ["api.deepseek.com", "deepseek"],
+  ["api.groq.com", "groq"],
+  ["api.mistral.ai", "mistral"],
+  ["api.moonshot.ai", "moonshot_ai"],
+  ["api.perplexity.ai", "perplexity"],
+  ["api.x.ai", "x_ai"],
+  ["generativelanguage.googleapis.com", "gcp.gemini"],
+])
+
 const KIND_INTERNAL = 1
 const KIND_CLIENT = 3
 const STATUS_UNSET = 0
@@ -546,6 +560,30 @@ function runStatus(status: Event.Of<"run.finished">["status"], message: string):
 function setAttribute(span: Span, key: string, value: AttributeValue | undefined) {
   if (value === undefined) return
   span.attributes.set(key, value)
+}
+
+/** `input_tokens` includes the cached ones, which the convention also wants on their own when there are any. */
+function setUsage(span: Span, usage: TokenUsage.Info) {
+  setAttribute(span, "gen_ai.usage.input_tokens", usage.input)
+  setAttribute(span, "gen_ai.usage.output_tokens", usage.output)
+  if (usage.cached > 0) setAttribute(span, "gen_ai.usage.cache_read.input_tokens", usage.cached)
+}
+
+/** One text message as the JSON string form of `gen_ai.input.messages` and `gen_ai.output.messages`. */
+function messages(role: "user" | "assistant", content: string, finishReason?: string | null) {
+  const reason = finishReason === "tool_calls" ? "tool_call" : finishReason
+  return JSON.stringify([{ role, parts: [{ type: "text", content }], ...(reason ? { finish_reason: reason } : {}) }])
+}
+
+/**
+ * The `gen_ai.provider.name` of a Studio provider. An OpenAI-compatible endpoint on a host we do not know is reported
+ * as `openai`: the convention lets the name follow the API flavor the instrumentation speaks.
+ */
+function providerName(provider: Pick<Provider.Info, "kind" | "baseUrl">) {
+  if (provider.kind === "anthropic") return "anthropic"
+  const host = provider.baseUrl ? new URL(provider.baseUrl).hostname : "api.openai.com"
+  if (host.endsWith(".openai.azure.com")) return "azure.ai.openai"
+  return PROVIDER_HOSTS.get(host) ?? "openai"
 }
 
 function toolKey(event: { step: number; callID: string }) {

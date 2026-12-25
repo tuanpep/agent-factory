@@ -143,6 +143,7 @@ const application = await Server.compose(config, {
 // Subscribe before recovering orphaned runs so resumed and interrupted runs are traced too. No endpoint, no exporter.
 const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(process.env), {
   scores: application.builder.scores,
+  providers: application.builder.providers,
 })
 const app = application.builder
 activeApp = app
