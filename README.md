@@ -1070,6 +1070,13 @@ unavailable and pending runs and coverage (scored over eligible) by release, whi
 `GET /api/runs/:runID/evaluations` lists a run's records. Revoking consent stops further use but keeps results already
 recorded.
 
+People check scorers by labelling what they scored. `PUT /api/runs/:runID/scores/:scoreID/label` (`{ verdict }`, `pass`
+or `fail`) records the caller's label on a scorer's score of a run they may manage, replacing their earlier one, and
+`GET /api/agents/:agentID/score-labels` lists the labels. Studio's Scores tab shows each scorer's agreement: a score of
+0.5 or higher is a pass, and each person's label counts once. Judges ask for a JSON schema when the model's capability
+record has `structuredOutput` (built in for known Claude models, off for others until recorded); replies are checked
+either way.
+
 `dailyBudget` fails closed. A `judge` call is made only when the provider's `pricing` has an entry for the model (the
 check's `model`, else the agent's, else the provider's first; fallback models are never used); otherwise the sample is
 `unpriced`. An explicit price of 0 is a free model. When a call to a priced model that is not free times out, fails,
@@ -1368,6 +1375,8 @@ field is the agent's name at the time, for display.
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/health`                                              | `{ ok, model }`                                                                                                                                                                                                       |
 | `GET /api/agents/:agentID/evaluations`                         | Sampled evaluation counts and coverage by release (own runs for non-admins).                                                                                                                              |
+| `GET /api/agents/:agentID/score-labels`                        | Human labels on the agent's scores (own runs for non-admins).                                                                                                                                             |
+| `PUT /api/runs/:runID/scores/:scoreID/label`                   | Label a scorer's score `pass` or `fail`, on a run the caller may manage.                                                                                                                                  |
 | `GET /api/runs/:runID/evaluations`                             | A run's sampled evaluation records (run owner or admin).                                                                                                                                                  |
 | `GET`/`PUT /api/evaluation-consent`                            | The signed-in user's own consent to sampled evaluation.                                                                                                                                                   |
 | `GET /api/auth/me`                                             | Current signed-in user (`Auth.User`), or `401` when signed out.                                                                                                                                                       |

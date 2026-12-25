@@ -135,9 +135,17 @@ export interface Switching {
   revoked(target: Target, request: Request): Promise<string | undefined>
 }
 
+/** A JSON schema for the reply text: every property required and no others allowed, which every provider takes. */
+export interface OutputSchema {
+  name: string
+  schema: Record<string, unknown>
+}
+
 export interface Request {
   messages: Message[]
   tools?: ToolDefinition[]
+  /** Holds the reply to a schema where the model's record says it can; elsewhere it is ignored, so check the reply. */
+  outputSchema?: OutputSchema
   signal?: AbortSignal
   /** Resolves artifact IDs in user content parts. Adapters that inline attachments call it. */
   attachments?: AttachmentReader

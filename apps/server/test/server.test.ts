@@ -2598,6 +2598,22 @@ test("scores for an agent and its runs are served through the API", async () => 
     source: "scorer",
   })
   expect(await ctx.client.agent.scores(created.id)).toEqual(scores)
+
+  const scoreID = scores[0]!.id
+  await ctx.client.run.labelScore(run.id, scoreID, { verdict: "pass" })
+  const label = await ctx.client.run.labelScore(run.id, scoreID, { verdict: "fail" })
+  expect(label).toMatchObject({ scoreID, runID: run.id, agentID: created.id, scorerID: "contains", verdict: "fail" })
+  expect(await ctx.client.agent.scoreLabels(created.id)).toEqual([label])
+  const other = await userSession(ctx.url, ctx.identity, { email: "labeller@example.test" })
+  expect(await other.client.agent.scoreLabels(created.id)).toEqual([])
+  await expect(other.client.run.labelScore(run.id, scoreID, { verdict: "pass" })).rejects.toMatchObject({
+    status: 404,
+  })
+  const feedback = await ctx.client.run.feedback(run.id, { rating: "up" })
+  await expect(ctx.client.run.labelScore(run.id, feedback.id, { verdict: "pass" })).rejects.toMatchObject({
+    status: 404,
+  })
+
   await expect(ctx.client.agent.scores(Id.create("agent"))).rejects.toMatchObject({ status: 404 })
   await expect(ctx.client.run.scores("run_missing")).rejects.toMatchObject({ status: 404 })
 })

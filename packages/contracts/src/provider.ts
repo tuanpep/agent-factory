@@ -82,6 +82,8 @@ const capability = {
   efforts: z.array(Effort).refine((values) => new Set(values).size === values.length, "List each effort level once"),
   /** Whether the model accepts images and files as they are; otherwise it gets their extracted text. */
   vision: z.boolean(),
+  /** Whether the model can be held to a JSON schema for its reply. */
+  structuredOutput: z.boolean(),
   /** Prompt tokens the model can take. */
   contextTokens: z.number().int().positive(),
   /** Most tokens one reply may have; larger requests are lowered to it. */
@@ -94,6 +96,7 @@ export const Capabilities = z.strictObject({
   thinking: capability.thinking.default("none"),
   efforts: capability.efforts.default([]),
   vision: capability.vision.default(false),
+  structuredOutput: capability.structuredOutput.default(false),
   contextTokens: capability.contextTokens.optional(),
   maxOutputTokens: capability.maxOutputTokens.optional(),
 })

@@ -198,7 +198,7 @@ export function create(options: Options) {
     if (!(await dispatch(scorer))) return {}
     const signal = AbortSignal.timeout(policy.timeoutSeconds * 1000)
     const response = await Promise.race([
-      model.generate({ messages, signal }),
+      model.generate({ messages, signal, outputSchema: Scoring.VERDICT_SCHEMA }),
       // For an adapter that ignores the signal.
       new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })),
     ]).catch((cause: unknown) => {

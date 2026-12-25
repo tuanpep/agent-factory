@@ -136,6 +136,12 @@ it.each([
       fields: "x",
       digest: "x",
       scorer: "x",
+      // Scorer agreement.
+      percent: 1,
+      agreed: 1,
+      labelled: 1,
+      falsePass: 1,
+      falseFail: 1,
     }),
   );
   expect(failed).toEqual([]);

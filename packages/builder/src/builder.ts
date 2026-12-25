@@ -1025,6 +1025,9 @@ export interface Info extends Host.Info {
     listByRun(runID: string): Promise<Score.Info[]>
     /** Records the owner's thumbs-up/down feedback on a finished run as a user score. Undefined when missing. */
     feedback(runID: string, input: Score.FeedbackInput): Promise<Score.Info | undefined>
+    labelsByAgent(agentID: string): Promise<Score.Label[]>
+    /** Stores what a person says a scorer's score should have been. Undefined when the run has no such score. */
+    label(runID: string, scoreID: string, userID: string, input: Score.LabelInput): Promise<Score.Label | undefined>
     /** Calls `listener` with every new score. Returns an unsubscribe function. */
     subscribe(listener: (score: Score.Info) => void): () => void
   }
@@ -1797,7 +1800,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (judgeBudgetRemaining() <= 0) continue
         const model = host.modelFor(spec, check.model)
         const prompt = Scoring.judgeMessages({ run, events, messages, rubric: check.rubric, secrets })
-        const response = await model.generate({ messages: prompt }).catch((cause: unknown) => {
+        const request = { messages: prompt, outputSchema: Scoring.VERDICT_SCHEMA }
+        const response = await model.generate(request).catch((cause: unknown) => {
           console.error(`Judge scorer '${scorer.id}' failed for run ${runID}:`, cause)
           return undefined
         })
@@ -1915,6 +1919,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
     scores: {
       listByAgent: (agentID) => scoreStore.listByAgent(agentID),
       listByRun: (runID) => scoreStore.listByRun(runID),
+      labelsByAgent: (agentID) => scoreStore.labelsByAgent(agentID),
+      label: async (runID, scoreID, userID, input) => {
+        const score = (await scoreStore.listByRun(runID)).find((entry) => entry.id === scoreID)
+        if (score?.source !== "scorer") return undefined
+        const { agentID, scorerID } = score
+        const updatedAt = new Date().toISOString()
+        return scoreStore.saveLabel({ scoreID, runID, agentID, scorerID, userID, verdict: input.verdict, updatedAt })
+      },
       feedback: async (runID, input) => {
         const run = await options.runs.get(runID)
         if (!run || run.status === "running") return undefined

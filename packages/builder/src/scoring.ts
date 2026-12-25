@@ -199,6 +199,17 @@ export function judgeMessages(input: {
   ]
 }
 
+/** The shape `parseVerdict` reads, for models that can be held to it. The range is checked there, not here. */
+export const VERDICT_SCHEMA: Model.OutputSchema = {
+  name: "verdict",
+  schema: {
+    type: "object",
+    properties: { value: { type: "number" }, reason: { type: "string" } },
+    required: ["value", "reason"],
+    additionalProperties: false,
+  },
+}
+
 /** Parses the judge's JSON reply into a value in 0..1 and a reason; undefined when unreadable. */
 export function parseVerdict(text: string): Outcome | undefined {
   const candidates = [

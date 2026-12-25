@@ -1471,6 +1471,15 @@
       "addTestCase": "Thêm làm ca kiểm thử",
       "added": "Đã thêm",
       "addedHint": "Đã sao chép nhiệm vụ và kiểm tra thất bại vào một ca kiểm thử.",
+      "agreementTitle": "Mức đồng thuận với người đánh giá",
+      "agreementDescription": "Tần suất kết quả đạt (từ 0,5 trở lên) hoặc không đạt của mỗi bộ chấm khớp với nhãn do người gắn.",
+      "agreementSummary": "{scorer}: đồng thuận {percent}% · {agreed}/{labelled} nhãn",
+      "agreementMisses": "Bộ chấm cho đạt nhưng người cho không đạt: {falsePass} · Bộ chấm cho không đạt nhưng người cho đạt: {falseFail}",
+      "viewRun": "Xem lượt chạy",
+      "labels": {
+        "pass": "Nên đạt",
+        "fail": "Không nên đạt"
+      },
       "sampledTitle": "Đánh giá lấy mẫu",
       "sampledDescription": "Các lượt chạy đã trả kết quả được chấm theo chính sách lấy mẫu, theo từng bản phát hành. Kết quả không có được không tính là đạt hay không đạt.",
       "sampledRelease": "v{version} · {policy} · tiêu chí {revision}",
@@ -2919,7 +2928,7 @@
       "anthropic": "Anthropic"
     },
     "pricingHint": "Đối tượng JSON tùy chọn theo tên mô hình, với giá USD trên một triệu token: inputPerMTok, outputPerMTok, cachedPerMTok và cacheWritePerMTok tùy chọn.",
-    "capabilitiesHint": "Theo từng mô hình: thinking (\"none\", \"adaptive\" hoặc \"budget\"), efforts, vision, contextTokens và maxOutputTokens. Trường để trống dùng giá trị có sẵn cho các mô hình Claude đã biết. Mô hình tương thích OpenAI chưa biết sẽ không nhận hình ảnh hay tệp cho đến khi bạn đặt vision là true.",
+    "capabilitiesHint": "Theo từng mô hình: thinking (\"none\", \"adaptive\" hoặc \"budget\"), efforts, vision, structuredOutput, contextTokens và maxOutputTokens. Trường để trống dùng giá trị có sẵn cho các mô hình Claude đã biết. Mô hình tương thích OpenAI chưa biết sẽ không nhận hình ảnh hay tệp cho đến khi bạn đặt vision là true.",
     "capabilitiesPlaceholder": "'{\"model-id\": {\"vision\": true, \"contextTokens\": 128000}}'",
     "pricingPlaceholder": "Nhập giá mô hình dạng JSON",
     "modelsHint": "Thêm ít nhất một mô hình. Mô hình đầu tiên là mặc định.",

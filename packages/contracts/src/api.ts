@@ -530,6 +530,8 @@ export const routes = {
     specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
     /** Scores recorded for this agent's runs, oldest first. Non-admins see runs they may manage. */
     scores: { method: "GET", path: "/api/agents/:agentID/scores", response: z.array(Score.Info) },
+    /** Human labels on this agent's scores. Non-admins see labels on runs they may manage. */
+    scoreLabels: { method: "GET", path: "/api/agents/:agentID/score-labels", response: z.array(Score.Label) },
     evaluations: { method: "GET", path: "/api/agents/:agentID/evaluations", response: z.array(Evaluation.Report) },
     /** Export an agent manifest; `version` omitted exports the current draft, and `lock=true` includes resolved pins. */
     export: {
@@ -1158,6 +1160,13 @@ export const routes = {
     input: { method: "POST", path: "/api/runs/:runID/input", body: Permission.Input },
     /** Scores recorded for this run, oldest first. */
     scores: { method: "GET", path: "/api/runs/:runID/scores", response: z.array(Score.Info) },
+    /** The caller labels a scorer's score of this run. Feedback scores are already a person's judgment. */
+    labelScore: {
+      method: "PUT",
+      path: "/api/runs/:runID/scores/:scoreID/label",
+      body: Score.LabelInput,
+      response: Score.Label,
+    },
     evaluations: { method: "GET", path: "/api/runs/:runID/evaluations", response: z.array(Evaluation.Info) },
     /** The run's owner records thumbs-up or thumbs-down feedback as a user score. */
     feedback: {

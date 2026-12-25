@@ -135,6 +135,7 @@ export const MATRIX: Record<string, Policy> = {
   "agent.rejectChange": "authenticated",
   "agent.rebaseChange": "authenticated",
   "agent.scores": "authenticated",
+  "agent.scoreLabels": "authenticated",
   "agent.evaluations": "authenticated",
 
   "agentTest.list": "authenticated",
@@ -288,6 +289,7 @@ export const MATRIX: Record<string, Policy> = {
   "run.review": "authenticated",
   "run.input": "authenticated",
   "run.scores": "authenticated",
+  "run.labelScore": "authenticated",
   "run.evaluations": "authenticated",
   "evaluationConsent.get": "authenticated",
   "evaluationConsent.put": "authenticated",

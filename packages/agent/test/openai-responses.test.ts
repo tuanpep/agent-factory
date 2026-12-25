@@ -46,9 +46,7 @@ const streamed = (body: ReturnType<typeof reply> & { status: string }) =>
       { type: "response.output_item.added", output_index, item },
       ...(item.type === "message"
         ? item.content.flatMap((part: any) =>
-            part.type === "output_text"
-              ? [{ type: "response.output_text.delta", output_index, delta: part.text }]
-              : [],
+            part.type === "output_text" ? [{ type: "response.output_text.delta", output_index, delta: part.text }] : [],
           )
         : []),
       { type: "response.output_item.done", output_index, item },
@@ -89,7 +87,7 @@ describe("OpenAIModel on the Responses API", () => {
     script.tools = () => reply([reasoning, call])
     const response = await model("tools", {
       effort: "high",
-      capabilities: { thinking: "none", efforts: ["high"], vision: false },
+      capabilities: { thinking: "none", efforts: ["high"], vision: false, structuredOutput: false },
     }).generate({
       messages: [{ role: "system", content: "Be brief." }, user("go")],
       tools: [{ name: "add", description: "d", parameters: { type: "object" } }],

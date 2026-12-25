@@ -35,3 +35,25 @@ export const Info = z.object({
   createdAt: z.string(),
 })
 export type Info = z.infer<typeof Info>
+
+/** A person's own judgment of what a scorer scored: the run should have passed, or should have failed. */
+export const Verdict = z.enum(["pass", "fail"])
+export type Verdict = z.infer<typeof Verdict>
+
+export const LabelInput = z.strictObject({ verdict: Verdict })
+export type LabelInput = z.infer<typeof LabelInput>
+
+/** The value a score passes from, when it is compared with a person's label. */
+export const PASS_VALUE = 0.5
+
+/** One person's label on one scorer's score. Labelling again replaces it. */
+export const Label = z.object({
+  scoreID: Id.Score,
+  runID: z.string().min(1),
+  agentID: z.string().min(1),
+  scorerID: z.string().min(1),
+  userID: z.string().min(1),
+  verdict: Verdict,
+  updatedAt: z.string(),
+})
+export type Label = z.infer<typeof Label>
