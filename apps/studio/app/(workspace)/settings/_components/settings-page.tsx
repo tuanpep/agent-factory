@@ -36,6 +36,8 @@ import { hasPermissiveWildcard } from "../_lib/permission-rules";
 import {
   blankProvider,
   draftOf,
+  githubProvider,
+  googleProvider,
   validateSsoSettings,
   type SsoProviderDraft,
 } from "../_lib/sso-settings";
@@ -66,9 +68,9 @@ function SsoSettingsForm({
     );
   }
 
-  function add() {
+  function add(draft: SsoProviderDraft = blankProvider()) {
     form.touched();
-    setDrafts((list) => [...list, blankProvider()]);
+    setDrafts((list) => [...list, draft]);
   }
 
   function remove(index: number) {
@@ -121,15 +123,33 @@ function SsoSettingsForm({
           id="sso-settings"
           title={t("sso.title")}
           actions={
-            <Button
-              type="button"
-              variant="default"
-              leftSection={<IconPlus size={16} aria-hidden />}
-              disabled={pending}
-              onClick={add}
-            >
-              {t("sso.add")}
-            </Button>
+            <Group gap="xs">
+              <Button
+                type="button"
+                variant="default"
+                disabled={pending}
+                onClick={() => add(googleProvider())}
+              >
+                {t("sso.addGoogle")}
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                disabled={pending}
+                onClick={() => add(githubProvider())}
+              >
+                {t("sso.addGithub")}
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                leftSection={<IconPlus size={16} aria-hidden />}
+                disabled={pending}
+                onClick={() => add()}
+              >
+                {t("sso.add")}
+              </Button>
+            </Group>
           }
         >
           <FieldIssueSummary issues={issues} id="settings-issues" />
@@ -194,19 +214,41 @@ function SsoSettingsForm({
                     disabled={pending}
                     required
                   />
-                  <TextInput
-                    id={fieldAnchorId(`${prefix}.issuer`)}
-                    label={t("fields.issuer")}
-                    placeholder="https://id.example.com"
-                    autoComplete="off"
-                    value={draft.issuer}
-                    onChange={(event) =>
-                      update(index, { issuer: event.currentTarget.value })
+                  <Select
+                    id={fieldAnchorId(`${prefix}.kind`)}
+                    label={t("fields.kind")}
+                    data={[
+                      { value: "oidc", label: t("fields.kindOidc") },
+                      { value: "github", label: t("fields.kindGithub") },
+                    ]}
+                    value={draft.kind}
+                    onChange={(value) =>
+                      update(index, {
+                        kind: value === "github" ? "github" : "oidc",
+                        issuer:
+                          value === "github"
+                            ? "https://github.com"
+                            : draft.issuer,
+                      })
                     }
-                    error={issueAt(issues, `${prefix}.issuer`)}
                     disabled={pending}
-                    required
+                    allowDeselect={false}
                   />
+                  {draft.kind !== "github" && (
+                    <TextInput
+                      id={fieldAnchorId(`${prefix}.issuer`)}
+                      label={t("fields.issuer")}
+                      placeholder="https://id.example.com"
+                      autoComplete="off"
+                      value={draft.issuer}
+                      onChange={(event) =>
+                        update(index, { issuer: event.currentTarget.value })
+                      }
+                      error={issueAt(issues, `${prefix}.issuer`)}
+                      disabled={pending}
+                      required
+                    />
+                  )}
                   <TextInput
                     id={fieldAnchorId(`${prefix}.clientID`)}
                     label={t("fields.clientID")}

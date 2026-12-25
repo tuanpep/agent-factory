@@ -37,7 +37,7 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 - Auth persistence lives in `@xone/builder`: `identity-store` (accounts, sessions, personal access tokens, link
   tokens, SSO identities, MFA state and passkeys), `rate-limit` (persisted email/IP throttling), `audit-store`
   (append-only auth audit) and `mailer` (console/SMTP adapter behind `Mailer.Port`).
-- `auth/oidc.ts` is the only `oauth4webapi` importer and `auth/webauthn.ts` the only `@simplewebauthn/server` importer;
+- `auth/oidc.ts` is the only `oauth4webapi` importer, `auth/github.ts` is the GitHub OAuth adapter, and `auth/webauthn.ts` is the only `@simplewebauthn/server` importer;
   `auth/totp.ts` uses `node:crypto`. SSO provider client secrets resolve from an admin-owned encrypted secret through the
   keyring; external identities are unique on provider + subject with `email_verified` and allowed-domain checks.
 - `main.ts` creates the first admin from `XONE_BOOTSTRAP_ADMIN_EMAIL`/`XONE_BOOTSTRAP_ADMIN_PASSWORD` (optional
@@ -76,6 +76,7 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 | `auth/policy.ts`         | Central `Api.routes` access-policy matrix (`public`, `authenticated`, `recent`, `admin`, `admin-recent`) and route matching.                                                                                                                                              |
 | `auth/middleware.ts`     | Bearer personal-access-token/cookie actor resolution, token scope enforcement, policy and recent-auth enforcement, MFA enrollment grace gate, unsafe-method and login `Origin` checks, actor helper.                                                                      |
 | `auth/oidc.ts`           | OIDC discovery, authorization code + PKCE (S256) start and callback validation (state, nonce, issuer, audience) via `oauth4webapi`.                                                                                                                                       |
+| `auth/github.ts`         | GitHub OAuth authorization code + PKCE (S256). GitHub does not issue ID tokens; the adapter reads the user id and a verified email from the GitHub API.                                                                                                                 |
 | `auth/totp.ts`           | RFC 6238 TOTP generation/verification with replay protection and single-use hashed recovery codes (`node:crypto`).                                                                                                                                                        |
 | `auth/webauthn.ts`       | Passkey registration/authentication via `@simplewebauthn/server`; relying party and origins derived from `XONE_ALLOWED_HOSTS`, single-use 5-minute challenges.                                                                                                            |
 | `event-feed.ts`          | `EventFeed.response`: SSE response, heartbeat, disconnect signal.                                                                                                                                                                                                         |

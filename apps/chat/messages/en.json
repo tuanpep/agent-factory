@@ -7,13 +7,17 @@
     "title": "Sign in",
     "email": "Email",
     "password": "Password",
+    "continue": "Continue",
+    "changeEmail": "Use a different email",
     "submit": "Sign in",
     "loading": "Loading",
     "required": "Required",
     "invalid": "Couldn’t sign in. Check your email and password.",
     "sso": {
       "divider": "or",
-      "button": "Sign in with {name}",
+      "google": "Continue with Google",
+      "github": "Continue with GitHub",
+      "button": "Continue with {name}",
       "failed": "Couldn’t start single sign-on. Try again."
     },
     "mfa": {

@@ -14,6 +14,7 @@ import {
   tokenFromLink,
   validateForgotPassword,
   validateLogin,
+  validateLoginEmail,
   validateMfaCode,
   validateMfaVerify,
   validatePasswordSetup,
@@ -235,6 +236,17 @@ describe("validateLogin", () => {
       password: "",
     });
     expect(noPassword).toEqual({ issues: { password: "required" } });
+  });
+});
+
+describe("validateLoginEmail", () => {
+  it("trims a present email and rejects a blank one", () => {
+    expect(validateLoginEmail("  admin@example.com ")).toEqual({
+      email: "admin@example.com",
+    });
+    expect(validateLoginEmail("   ")).toEqual({
+      issues: { email: "required" },
+    });
   });
 });
 

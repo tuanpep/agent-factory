@@ -188,10 +188,12 @@ export type MfaVerifyInput = z.infer<typeof MfaVerifyInput>
 export const MfaVerifyResult = User
 export type MfaVerifyResult = z.infer<typeof MfaVerifyResult>
 
-/** Public provider listing: names only. Issuer, client IDs and secret references stay on the server. */
+/** Public provider listing. Issuer, client IDs and secret references stay on the server. */
 export const SsoProvider = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  /** Present for Google and GitHub so the sign-in page can use those product names and marks. */
+  brand: z.enum(["google", "github"]).optional(),
 })
 export type SsoProvider = z.infer<typeof SsoProvider>
 

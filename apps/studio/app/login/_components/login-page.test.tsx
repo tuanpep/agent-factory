@@ -84,6 +84,20 @@ beforeEach(() => {
   mocks.getPasskey.mockReset();
 });
 
+it("asks for email first and hides the password until Continue", async () => {
+  render(<LoginPage />);
+
+  expect(await screen.findByLabelText(/^Email/)).toBeInTheDocument();
+  expect(screen.queryByLabelText(/^Password/)).toBeNull();
+  fireEvent.change(screen.getByLabelText(/^Email/), {
+    target: { value: "alice@example.test" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+  expect(await screen.findByLabelText(/^Password/)).toBeInTheDocument();
+  expect(screen.getByText("alice@example.test")).toBeInTheDocument();
+});
+
 it("shows the MFA step after password sign-in and verifies the code", async () => {
   mocks.login.mockResolvedValue({
     mfaRequired: true,
@@ -96,7 +110,8 @@ it("shows the MFA step after password sign-in and verifies the code", async () =
   fireEvent.change(await screen.findByLabelText(/^Email/), {
     target: { value: "alice@example.test" },
   });
-  fireEvent.change(screen.getByLabelText(/^Password/), {
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  fireEvent.change(await screen.findByLabelText(/^Password/), {
     target: { value: "secret" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));

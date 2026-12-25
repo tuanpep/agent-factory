@@ -78,6 +78,7 @@ async function setup(options: { secret?: string | null } = {}) {
           {
             id: "acme",
             name: "Acme",
+            kind: "oidc",
             issuer: idp.issuer,
             clientID: idp.clientID,
             clientSecretRef: "OIDC_CLIENT_SECRET",
