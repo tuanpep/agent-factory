@@ -23,7 +23,14 @@
     },
     "test": {
       "dependsOn": ["transit"],
-      "env": ["XONE_TEST_DATABASE_URL"],
+      "env": [
+        "CI",
+        "XONE_TEST_DATABASE_URL",
+        "XONE_TEST_S3_ENDPOINT",
+        "XONE_TEST_S3_BUCKET",
+        "XONE_TEST_S3_ACCESS_KEY",
+        "XONE_TEST_S3_SECRET_KEY"
+      ],
       "outputs": []
     },
     "lint": {},
