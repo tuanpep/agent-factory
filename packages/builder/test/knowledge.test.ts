@@ -339,7 +339,7 @@ test("chunking splits long text with overlap and keeps every passage searchable"
     (_, index) => `Paragraph ${index} explains the travel rule number ${index}.`,
   )
   const text = paragraphs.join("\n\n")
-  const chunks = KnowledgeIndex.chunk(text)
+  const chunks = KnowledgeIndex.chunk(text).map((passage) => passage.text)
   expect(chunks.length).toBeGreaterThan(1)
   expect(chunks.every((chunk) => chunk.length <= KnowledgeIndex.CHUNK_CHARS)).toBe(true)
   expect(chunks[0]).toContain("Paragraph 0")
@@ -357,6 +357,83 @@ test("chunking splits long text with overlap and keeps every passage searchable"
     1,
   )
   expect(hits[0]?.text).toContain("Paragraph 79")
+})
+
+test("chunking follows headings and pages, and adds only the context a passage does not say", () => {
+  const manual = ["Field manual", "Safety", "Wear a helmet on the site.", "Travel", "Book trains two weeks ahead."]
+  expect(KnowledgeIndex.chunk(manual.join("\n\n"), { name: "manual.txt" })).toEqual([
+    {
+      text: "Field manual\n\nSafety\n\nWear a helmet on the site.",
+      heading: "Field manual > Safety",
+      context: "manual",
+    },
+    {
+      text: "Travel\n\nBook trains two weeks ahead.",
+      heading: "Field manual > Travel",
+      context: "manual\nField manual",
+    },
+  ])
+
+  const markdown = "# Guide\n## Setup\nInstall it.\n```\n# not a heading\n```\n## Use\nRun it."
+  expect(KnowledgeIndex.chunk(markdown).map((passage) => passage.heading)).toEqual(["Guide > Setup", "Guide > Use"])
+
+  const long = `# Rules\n\n${"The rule applies to every trip. ".repeat(80)}`
+  const pieces = KnowledgeIndex.chunk(long, { name: "r.md" })
+  expect(pieces.length).toBeGreaterThan(1)
+  expect(pieces.every((passage) => passage.heading === "Rules")).toBe(true)
+  expect(pieces.at(-1)!.context).toBe("r\nRules")
+
+  expect(KnowledgeIndex.chunk(["First page text.", "", "Third page text."])).toEqual([
+    { text: "First page text.", page: 1 },
+    { text: "Third page text.", page: 3 },
+  ])
+  expect(KnowledgeIndex.chunk(" \n ")).toEqual([])
+})
+
+test("reindex rebuilds passages indexed another way, and keeps the context switch", async () => {
+  await using ctx = await setup()
+  const base = await createBase(ctx.builder, { name: "manuals", description: "", visibility: "org" }, adminActor)
+  const uploaded = await uploadDocument(
+    ctx.builder,
+    base.id,
+    "forklift.md",
+    "# Charging\n\nPlug in overnight.",
+    adminActor,
+  )
+  expect((await ctx.builder.knowledge.search({ q: "forklift" }, adminActor))[0]).toMatchObject({
+    heading: "Charging",
+    text: "# Charging\n\nPlug in overnight.",
+  })
+  const current = (await ctx.knowledgeStore.getDocument(uploaded.id))!
+  const { indexVersion: _, ...legacy } = current
+  await ctx.knowledgeStore.replaceChunks({ ...legacy, chunks: 2 }, ["Plug in", "overnight."])
+
+  expect(await ctx.builder.knowledge.reindex(base.id, adminActor)).toEqual({ result: { documents: 1, chunks: 1 } })
+  expect(await ctx.knowledgeStore.getDocument(uploaded.id)).toEqual(current)
+  expect(await ctx.builder.knowledge.reindex(base.id, adminActor)).toEqual({ result: { documents: 0, chunks: 0 } })
+
+  await ctx.builder.settings.update({ ...ctx.builder.settings.get(), knowledge: { context: false } })
+  expect(await ctx.builder.knowledge.reindex(base.id, adminActor)).toEqual({ result: { documents: 1, chunks: 1 } })
+  expect(await ctx.builder.knowledge.search({ q: "forklift" }, adminActor)).toEqual([])
+  expect(await ctx.builder.knowledge.search({ q: "charging" }, adminActor)).toHaveLength(1)
+})
+
+test("passages of a PDF carry their page, also after reindex", async () => {
+  await using ctx = await setup()
+  const base = await createBase(ctx.builder, { name: "pdfs", description: "", visibility: "org" }, adminActor)
+  const saved = await ctx.builder.knowledge.upload(
+    base.id,
+    { name: "policy.pdf", contentType: "application/pdf", bytes: await document("pdf") },
+    adminActor,
+  )
+  if (!saved || !("document" in saved)) throw new Error(JSON.stringify(saved))
+  const pages = async () => (await ctx.builder.knowledge.search({ q: "economy" }, adminActor)).map((hit) => hit.page)
+  expect(await pages()).toEqual([1])
+  const { indexVersion: _, ...legacy } = saved.document
+  await ctx.knowledgeStore.replaceChunks(legacy, ["Economy under 6 hours."])
+  expect(await pages()).toEqual([undefined])
+  await ctx.builder.knowledge.reindex(base.id, adminActor)
+  expect(await pages()).toEqual([1])
 })
 
 async function setup(
@@ -857,6 +934,13 @@ describe.skipIf(!process.env.XONE_TEST_DATABASE_URL)("knowledge search in Postgr
         for (const store of [memory, postgres])
           await store.addDocument(document, chunks, vectors && { model: "embed-a", vectors })
       }
+      const placed = [
+        { text: "Rules apply.", heading: "Travel > Hotel", page: 2, context: "Travel policy\nHotel" },
+        { text: "Rules apply.", context: "Office" },
+      ]
+      const guide = documentInfo(travel.id, "guide.txt", ["Rules apply.", "Rules apply."])
+      for (const store of [memory, postgres]) await store.addDocument(guide, placed)
+      expect(await postgres.documentPassages(guide.id)).toEqual(placed)
       const elsewhere = documentInfo(other.id, "elsewhere.txt", ["Travel hotel."])
       for (const store of [memory, postgres]) await store.addDocument(elsewhere, ["Travel hotel."])
 
@@ -917,6 +1001,15 @@ describe.skipIf(!process.env.XONE_TEST_DATABASE_URL)("knowledge search in Postgr
         )
       expect(await indexes("đà nẵng")).toEqual([1])
       expect(await indexes("unmatched", [1, 0])).toEqual([0])
+
+      // Old passages can be swapped for new ones, which are searched with their context.
+      const stored = (await store.getDocument(document.id))!
+      expect(stored).not.toHaveProperty("indexVersion")
+      const next = { ...stored, chunks: 1, indexVersion: "2+context" }
+      expect(await store.replaceChunks(next, [{ text: "New rule.", page: 1, context: "Handbook" }])).toBe(true)
+      expect(await store.getDocument(document.id)).toEqual(next)
+      expect(await indexes("handbook")).toEqual([0])
+      expect(await indexes("đà nẵng")).toEqual([])
     } finally {
       await sql.close()
     }

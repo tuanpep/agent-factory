@@ -17,18 +17,24 @@ export class Error extends globalThis.Error {
  * HTML, EPUB and plain text formats. Scanned pages (images without a text layer) yield no text, and are refused.
  */
 export async function text(bytes: Uint8Array, name: string): Promise<string> {
+  return (await document(bytes, name)).text
+}
+
+/** `text`, and for a PDF also the text of each page, in order, so passages can say where they are. */
+export async function document(bytes: Uint8Array, name: string): Promise<{ text: string; pages?: string[] }> {
   const extension = name.toLowerCase().split(".").at(-1) ?? ""
-  const extracted = PLAIN.has(extension)
-    ? new TextDecoder().decode(bytes)
-    : extension === "pdf"
-      ? await pdf(bytes, name)
+  const pages = extension === "pdf" ? await pdf(bytes, name) : undefined
+  const extracted = pages
+    ? pages.join("\n\n")
+    : PLAIN.has(extension)
+      ? new TextDecoder().decode(bytes)
       : await parse(bytes, extension, name)
   const trimmed = extracted.replace(/\r\n/g, "\n").trim()
   if (!trimmed) throw new Error(`No text found in '${name}'. A scanned document needs a text layer first.`)
-  return trimmed
+  return { text: trimmed, ...(pages ? { pages } : {}) }
 }
 
-/** PDF goes straight to pdf.js: officeparser's PDF path never settles under Bun. Pages are separated by a blank line. */
+/** PDF goes straight to pdf.js: officeparser's PDF path never settles under Bun. Returns one text per page. */
 async function pdf(bytes: Uint8Array, name: string) {
   // pdf.js takes ownership of the buffer it is given, so it gets a copy.
   // Errors only: text extraction needs no font files, so the warnings about them are noise.
@@ -44,7 +50,7 @@ async function pdf(bytes: Uint8Array, name: string) {
     }),
   )
   await task.destroy()
-  return pages.join("\n\n")
+  return pages
 }
 
 async function parse(bytes: Uint8Array, extension: string, name: string) {

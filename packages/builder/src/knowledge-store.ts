@@ -11,6 +11,12 @@ export interface ChunkEmbedding {
   vectors: readonly (readonly number[])[]
 }
 
+/** A chunk to store: bare text, or a passage with its place in the document. */
+export type Chunk = string | KnowledgeIndex.Passage
+
+/** A chunk as the passage it is stored as. */
+export const passage = (chunk: Chunk): KnowledgeIndex.Passage => (typeof chunk === "string" ? { text: chunk } : chunk)
+
 export interface SearchInput {
   baseIDs: readonly string[]
   query: string
@@ -35,9 +41,14 @@ export interface Store {
   /** Stores the metadata, indexed chunks and optional one-per-chunk embeddings together. */
   addDocument(
     document: Knowledge.Document,
-    chunks: readonly string[],
+    chunks: readonly Chunk[],
     embedding?: ChunkEmbedding,
   ): Promise<Knowledge.Document>
+  /**
+   * Swaps a stored document's chunks, vectors and index version for new ones in one write; false when the document is
+   * missing. `document.chunks` is the number of new chunks.
+   */
+  replaceChunks(document: Knowledge.Document, chunks: readonly Chunk[], embedding?: ChunkEmbedding): Promise<boolean>
   /** Replaces or clears every stored chunk embedding of one document; false when the document is missing. */
   setEmbedding(documentID: string, embedding: ChunkEmbedding | undefined): Promise<boolean>
   /** Documents with at least one chunk not embedded by `model`, optionally limited to one base. */
@@ -46,6 +57,8 @@ export interface Store {
   removeDocument(knowledgeBaseID: string, documentID: string): Promise<boolean>
   /** The ordered text chunks of one document. */
   documentChunks(documentID: string): Promise<string[]>
+  /** The same chunks with where they sit: heading, page and added context. */
+  documentPassages(documentID: string): Promise<KnowledgeIndex.Passage[]>
   /** Hybrid or keyword search over the listed bases. Every adapter ranks as `KnowledgeIndex.rank` does. */
   search(input: SearchInput): Promise<Knowledge.Hit[]>
   close(): Promise<void>
@@ -55,7 +68,7 @@ export interface Store {
 export function memory(): Store {
   const bases = new Map<string, Omit<Knowledge.Info, "documentCount">>()
   const documents = new Map<string, Knowledge.Document>()
-  const chunks = new Map<string, string[]>()
+  const chunks = new Map<string, KnowledgeIndex.Passage[]>()
   const embeddings = new Map<string, ChunkEmbedding>()
   const cloneBase = (base: Omit<Knowledge.Info, "documentCount">): Knowledge.Info => ({
     ...base,
@@ -116,10 +129,25 @@ export function memory(): Store {
       const stored = cloneDocument(document)
       const validated = embedding ? validateEmbedding(textChunks.length, embedding) : undefined
       documents.set(stored.id, stored)
-      chunks.set(stored.id, [...textChunks])
+      chunks.set(
+        stored.id,
+        textChunks.map((chunk) => ({ ...passage(chunk) })),
+      )
       if (validated) embeddings.set(stored.id, validated)
       else embeddings.delete(stored.id)
       return cloneDocument(stored)
+    },
+    async replaceChunks(document, textChunks, embedding) {
+      if (!documents.has(document.id)) return false
+      const validated = embedding ? validateEmbedding(textChunks.length, embedding) : undefined
+      documents.set(document.id, cloneDocument(document))
+      chunks.set(
+        document.id,
+        textChunks.map((chunk) => ({ ...passage(chunk) })),
+      )
+      if (validated) embeddings.set(document.id, validated)
+      else embeddings.delete(document.id)
+      return true
     },
     async setEmbedding(documentID, embedding) {
       const found = documents.get(documentID)
@@ -146,7 +174,8 @@ export function memory(): Store {
       embeddings.delete(documentID)
       return true
     },
-    documentChunks: async (documentID) => [...(chunks.get(documentID) ?? [])],
+    documentChunks: async (documentID) => (chunks.get(documentID) ?? []).map((chunk) => chunk.text),
+    documentPassages: async (documentID) => structuredClone(chunks.get(documentID) ?? []),
     async search({ baseIDs, query, limit, queryVector, embeddingModel }) {
       if (!baseIDs.length) return []
       const allowed = new Set(baseIDs)
@@ -158,7 +187,7 @@ export function memory(): Store {
         const textChunks = chunks.get(document.id) ?? []
         const stored = embeddings.get(document.id)
         const vectors = stored && embeddingModel !== undefined && stored.model === embeddingModel ? stored.vectors : []
-        textChunks.forEach((text, chunkIndex) => {
+        textChunks.forEach((chunk, chunkIndex) => {
           const embedding = vectors[chunkIndex]
           candidates.push({
             knowledgeBaseID: document.knowledgeBaseID,
@@ -166,7 +195,7 @@ export function memory(): Store {
             documentID: document.id,
             documentName: document.name,
             chunkIndex,
-            text,
+            ...chunk,
             ...(document.revision === undefined ? {} : { revision: document.revision }),
             ...(embedding ? { embedding } : {}),
           })

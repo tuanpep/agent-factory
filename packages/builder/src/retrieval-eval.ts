@@ -133,7 +133,9 @@ export interface Options {
   /** The store whose ranking is measured; it must be empty. Defaults to the memory adapter. */
   store?: KnowledgeStore.Store
   /** How documents are split before indexing. Defaults to what ingestion uses. */
-  chunk?: (text: string) => string[]
+  chunk?: (text: string, name: string) => readonly KnowledgeStore.Chunk[]
+  /** Whether passages carry their document name and headings, as the `knowledge.context` setting does. Default on. */
+  context?: boolean
 }
 
 /** Indexes the set's documents into one knowledge base and asks every question. */
@@ -150,11 +152,13 @@ export async function run(set: Set, options: Options = {}): Promise<Report> {
     createdAt: now,
     updatedAt: now,
   })
-  const chunks = new Map<string, string[]>()
+  const chunks = new Map<string, readonly KnowledgeStore.Chunk[]>()
   // Ties rank by document ID, so IDs follow the manifest order to give the same result on every run.
   for (const [index, name] of set.documents.entries()) {
     const text = set.texts.get(name)!
-    const pieces = (options.chunk ?? KnowledgeIndex.chunk)(text)
+    const pieces = options.chunk
+      ? options.chunk(text, name)
+      : KnowledgeIndex.chunk(text, options.context === false ? {} : { name })
     chunks.set(name, pieces)
     await store.addDocument(
       {
@@ -198,7 +202,10 @@ export async function run(set: Set, options: Options = {}): Promise<Report> {
     questions,
     unreachable: set.questions.flatMap(({ id, expected }) =>
       expected
-        .filter(({ document, quote }) => !chunks.get(document)!.some((piece) => piece.includes(quote)))
+        .filter(
+          ({ document, quote }) =>
+            !chunks.get(document)!.some((piece) => KnowledgeStore.passage(piece).text.includes(quote)),
+        )
         .map(({ document, quote }) => ({ id, document, quote })),
     ),
   }

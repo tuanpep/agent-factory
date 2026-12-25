@@ -27,6 +27,8 @@ export interface Input {
   /** In place of the configured embedding model, for tests. */
   embedder?: Model.Embedder
   embedding: () => Settings.Info["knowledge"]["embedding"]
+  /** Whether passages are indexed with their document name and headings. */
+  context: () => boolean
   /** A model provider with a usable API key. */
   provider: (id: string) => { baseUrl?: string; apiKey: string } | undefined
   /** Why this base cannot be removed, when agents or releases still use it. */
@@ -61,11 +63,12 @@ export async function create(deps: Input) {
       return {
         errors: [{ path: ["name"], message: `The knowledge base already has a document named '${upload.name}'` }],
       }
-    const extracted = await Extract.text(upload.bytes, upload.extractAs ?? upload.name).catch(
+    const extracted = await Extract.document(upload.bytes, upload.extractAs ?? upload.name).catch(
       (cause: unknown) => cause as Error,
     )
     if (extracted instanceof Error) return { errors: [{ path: ["file"], message: extracted.message }] }
-    const chunks = KnowledgeIndex.chunk(extracted)
+    const context = deps.context()
+    const chunks = passages(extracted.pages ?? extracted.text, upload.name, context)
     const embedder = configuredEmbedder()
     const embedding = embedder
       ? await embedPassages(embedder, chunks).catch((cause: unknown) => cause as Error)
@@ -80,12 +83,13 @@ export async function create(deps: Input) {
       name: upload.name,
       contentType: upload.contentType,
       sizeBytes: upload.bytes.byteLength,
-      chars: extracted.length,
+      chars: extracted.text.length,
       chunks: chunks.length,
       uploadedAt: new Date().toISOString(),
       revision: KnowledgeIndex.revision(upload.bytes),
+      indexVersion: KnowledgeIndex.version(context),
     }
-    await KnowledgeFiles.put(deps.files, document, upload.bytes, extracted)
+    await KnowledgeFiles.put(deps.files, document, upload.bytes, extracted.text)
     try {
       await store.addDocument(document, chunks, embedding)
     } catch (cause) {
@@ -118,7 +122,13 @@ export async function create(deps: Input) {
       if (!document || !baseIDs.includes(document.knowledgeBaseID)) return undefined
       const base = records.get(document.knowledgeBaseID)
       if (!base || !Access.canRetrieveKnowledge(base, userID)) return undefined
-      return { document, knowledgeBaseName: base.name, chunks: await store.documentChunks(documentID) }
+      const found = await store.documentPassages(documentID)
+      return {
+        document,
+        knowledgeBaseName: base.name,
+        chunks: found.map((passage) => passage.text),
+        locations: found.map(({ heading, page }) => ({ heading, page })),
+      }
     },
   }
   const embedders = new Map<string, Model.Embedder>()
@@ -144,10 +154,23 @@ export async function create(deps: Input) {
     embedders.set(key, built)
     return built
   }
+  const passages = (source: string | string[], name: string, context: boolean) =>
+    KnowledgeIndex.chunk(source, context ? { name } : {})
+  /** The stored original decides for a PDF, which alone has pages; other documents keep the text already extracted. */
+  const source = async (document: Knowledge.Document): Promise<string | string[] | undefined> => {
+    const original = await deps.files.get(KnowledgeFiles.keys(document)[0])
+    const pdf = original && (await original.slice(0, 4).text()) === "%PDF"
+    if (pdf && (document.contentType === "application/pdf" || document.name.toLowerCase().endsWith(".pdf"))) {
+      const bytes = new Uint8Array(await original.arrayBuffer())
+      return (await Extract.document(bytes, "original.pdf")).pages
+    }
+    return KnowledgeFiles.text(deps.files, document)
+  }
   const embedPassages = async (
     embedder: Model.Embedder,
-    texts: readonly string[],
+    chunks: readonly KnowledgeIndex.Passage[],
   ): Promise<KnowledgeStore.ChunkEmbedding> => {
+    const texts = chunks.map(KnowledgeIndex.indexed)
     const vectors = await embedder.embed(texts)
     if (vectors.length !== texts.length || vectors.some((vector) => !vector.length))
       throw new Error(`The embedding model returned ${vectors.length} vectors for ${texts.length} passages`)
@@ -378,31 +401,49 @@ export async function create(deps: Input) {
         if (!base) return undefined
         requireManage(base, actor)
         const embedder = configuredEmbedder()
-        if (!embedder)
+        // Rebuilding without vectors while a model is configured would drop the ones a document has.
+        if (!embedder && deps.embedding())
           return {
             errors: [
               {
                 path: ["embedding"],
-                message: "No embedding model is configured; set knowledge.embedding in platform settings",
+                message: "The provider of the configured embedding model has no usable API key",
               },
             ],
           }
-        const pending = await store.pendingEmbeddings(embedder.id, id)
+        const context = deps.context()
+        const version = KnowledgeIndex.version(context)
+        const pending = new Set(
+          embedder ? (await store.pendingEmbeddings(embedder.id, id)).map((document) => document.id) : [],
+        )
+        let documents = 0
         let chunks = 0
-        for (const document of pending) {
-          const textChunks = await store.documentChunks(document.id)
-          if (!textChunks.length) continue
-          const embedding = await embedPassages(embedder, textChunks).catch((cause: unknown) => cause as Error)
+        for (const document of await store.listDocuments(id)) {
+          const outdated = document.indexVersion !== version
+          if (!outdated && !pending.has(document.id)) continue
+          const text = outdated ? await source(document).catch((cause: unknown) => cause as Error) : undefined
+          if (text instanceof Error)
+            return { errors: [{ path: ["file"], message: `Could not read '${document.name}': ${text.message}` }] }
+          // A document whose stored files are gone keeps its passages.
+          const rebuilt = text === undefined ? undefined : passages(text, document.name, context)
+          const next = rebuilt ?? (await store.documentPassages(document.id))
+          if (!next.length || (!rebuilt && !pending.has(document.id))) continue
+          const embedding = embedder
+            ? await embedPassages(embedder, next).catch((cause: unknown) => cause as Error)
+            : undefined
           if (embedding instanceof Error)
             return {
               errors: [
                 { path: ["embedding"], message: `Could not embed document '${document.name}': ${embedding.message}` },
               ],
             }
-          await store.setEmbedding(document.id, embedding)
-          chunks += textChunks.length
+          if (rebuilt)
+            await store.replaceChunks({ ...document, chunks: next.length, indexVersion: version }, next, embedding)
+          else await store.setEmbedding(document.id, embedding)
+          documents++
+          chunks += next.length
         }
-        return { result: { model: embedder.id, documents: pending.length, chunks } }
+        return { result: { ...(embedder ? { model: embedder.id } : {}), documents, chunks } }
       }),
   }
 

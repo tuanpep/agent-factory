@@ -228,7 +228,7 @@ test("knowledge base IDs and routes stay authenticated and scoped", async () => 
   const missing = await ctx.admin.client.knowledge.get(Id.create("knowledgeBase")).catch((cause: unknown) => cause)
   expect(missing).toMatchObject({ status: 404 })
   const noEmbedder = await ctx.admin.client.knowledge.create({ name: "keyword-only" })
-  await expect(ctx.admin.client.knowledge.reindex(noEmbedder.id)).rejects.toMatchObject({ status: 400 })
+  expect(await ctx.admin.client.knowledge.reindex(noEmbedder.id)).toEqual({ documents: 0, chunks: 0 })
 })
 
 test("promoting a run artifact to knowledge copies, indexes and enforces access", async () => {
