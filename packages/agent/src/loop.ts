@@ -508,6 +508,8 @@ export async function execute(options: Options): Promise<Store.Outcome> {
           (options.attachmentIDs?.length ?? 0) > 0 ||
           (options.history ?? []).some(Prompts.hasUntrustedData),
       }
+  // A conversation taken over from an earlier run keeps what it loaded.
+  options.tools.load?.(Model.loadedTools(state.messages))
   if (options.completion) state.completion ??= { evaluations: 0, spent: 0 }
   if (options.context && !state.context)
     state.context = {
@@ -975,6 +977,8 @@ async function resume(
     ...(calls.some((call) => priorOf(call).some((wait) => wait.status === "pending")) ? { waiting: true } : {}),
     ...(untouched.length ? { untouched } : {}),
   })
+  // Before any call is continued, one of them may be a tool loaded earlier.
+  options.tools.load?.(Model.loadedTools(checkpoint.messages))
   const { format: _, ...cloned } = structuredClone(checkpoint)
   const state: State = {
     ...cloned,
@@ -1603,12 +1607,21 @@ async function generate(
   cut?: { calls: boolean; continues: boolean }
 }> {
   const visual = state.visual?.kind === "single" && state.visual.fallback ? state.visual : undefined
+  // Added at the end and kept, so the request before it stays a prefix of this one.
+  const standing = state.messages.findLast((message, index) => index > 0 && message.role === "system")
   const notice = visual
-    ? `The last usable visual result is from ${visual.tool}. If that result alone fully answers the user's request, reply with exactly ${Presentation.USE} and nothing else. If you need to ask a question, give a caveat, or include anything the card does not cover, reply in plain text without that marker.`
-    : undefined
+    ? Prompts.visualNotice(visual.tool, Presentation.USE)
+    : standing && standing.content !== Prompts.VISUAL_NOTICE_WITHDRAWN
+      ? Prompts.VISUAL_NOTICE_WITHDRAWN
+      : undefined
+  const last = state.messages.at(-1)
+  if (notice && (last?.role === "tool" || last?.role === "user"))
+    state.messages.push({ role: "system", content: notice })
   const definitions = definitionsOf(options)
+  // What the model can see of them: a deferred tool counts once it is loaded.
+  const visible = () => Model.visibleTools(definitions, state.messages)
   const budget = options.context
-  const tools = budget ? Math.ceil(JSON.stringify(definitions).length / 4) : 0
+  const tools = budget ? Math.ceil(JSON.stringify(visible()).length / 4) : 0
   // Trimmers shorten what a request is chosen from, so selection counts exactly what is sent.
   const conversation = () => trimmed(options, state, memory)
   const choose = async (messages: readonly Model.Message[]) =>
@@ -1616,8 +1629,7 @@ async function generate(
       window: budget!,
       messages,
       task: state.context!.task,
-      tools: definitions,
-      ...(notice === undefined ? {} : { notice }),
+      tools: visible(),
       ...(state.context!.preferences ? { preferences: state.context!.preferences } : {}),
       ...(options.promptSections ? { sections: options.promptSections } : {}),
       attachments: await attachmentSizes(options, state, memory),
@@ -1683,11 +1695,7 @@ async function generate(
     view.messages.every((message, index) => message === state.messages[index]) &&
     (!selection || selection.entries.every((entry) => entry.included))
   const sent = state.messages.length
-  const messages = Compaction.withoutStaleReasoning(
-    state.messages,
-    selection?.messages ??
-      (notice === undefined ? view.messages : [{ role: "system", content: notice }, ...view.messages]),
-  )
+  const messages = Compaction.withoutStaleReasoning(state.messages, selection?.messages ?? view.messages)
   const request: Model.Request = {
     messages,
     tools: definitions,
@@ -1999,7 +2007,7 @@ export function fits(
       { role: "user", content: options.task },
     ],
     task: 1,
-    tools: definitionsOf(options),
+    tools: Model.visibleTools(definitionsOf(options), []),
   }).overflow
 }
 
@@ -2982,7 +2990,13 @@ async function finish(options: Options, state: State, running: Running): Promise
     }
   }
   selectVisual(state, running.call.name, outcome.visual)
-  state.messages.push({ role: "tool", callID: running.call.id, content })
+  const loaded = options.tools.takeLoaded?.(running.call.id)
+  state.messages.push({
+    role: "tool",
+    callID: running.call.id,
+    content,
+    ...(loaded && !outcome.isError ? { loadedTools: loaded } : {}),
+  })
   clearStarted(state, state.steps, running.call.id)
   // A crash after this keeps the result: the call does not run again on resume.
   await options.checkpoint?.(snapshot(state))

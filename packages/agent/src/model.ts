@@ -18,6 +18,8 @@ export interface ToolDefinition {
   /** JSON Schema of the arguments. */
   parameters: Record<string, unknown>
   strict?: boolean
+  /** Hidden until a tool result loads it (`ToolMessage.loadedTools`). */
+  deferred?: boolean
 }
 
 /** A piece of a user message: plain text, or a workspace image or file referenced by artifact ID. */
@@ -26,6 +28,10 @@ export type Part =
   | { type: "image"; artifactID: string; filename?: string; mediaType?: string }
   | { type: "file"; artifactID: string; filename?: string; mediaType?: string }
 
+/**
+ * The first one is the run's instructions. A later one is a notice added to the conversation at that point: it stays
+ * where it is, so the prefix before and after it never changes.
+ */
 export type SystemMessage = { role: "system"; content: string }
 export type UserMessage = { role: "user"; content: string | Part[] }
 export type AssistantMessage = {
@@ -35,7 +41,13 @@ export type AssistantMessage = {
   /** Provider-specific wire fields attached to the reply (for example reasoning items) and echoed back. */
   extraContent?: Record<string, unknown>
 }
-export type ToolMessage = { role: "tool"; callID: string; content: string }
+export type ToolMessage = {
+  role: "tool"
+  callID: string
+  content: string
+  /** Deferred tools this result made callable. */
+  loadedTools?: string[]
+}
 export type Message = SystemMessage | UserMessage | AssistantMessage | ToolMessage
 
 /** Metadata of one workspace attachment referenced by a content part. */
@@ -199,4 +211,21 @@ export class Error extends globalThis.Error {
 
 export function toolCalls(message: AssistantMessage): ToolCall[] {
   return message.toolCalls ?? []
+}
+
+/** The deferred tools a conversation has loaded, in the order it loaded them. */
+export function loadedTools(messages: readonly Message[]): string[] {
+  return [...new Set(messages.flatMap((message) => (message.role === "tool" ? (message.loadedTools ?? []) : [])))]
+}
+
+/**
+ * The definitions to offer a provider that cannot defer a tool itself: the others as given, then the loaded ones at
+ * the end, so loading changes only the tail of the tool list.
+ */
+export function visibleTools(tools: readonly ToolDefinition[], messages: readonly Message[]): ToolDefinition[] {
+  const deferred = new Map(tools.flatMap((tool) => (tool.deferred ? [[tool.name, tool] as const] : [])))
+  return [
+    ...tools.filter((tool) => !tool.deferred),
+    ...loadedTools(messages).flatMap((name) => deferred.get(name) ?? []),
+  ]
 }

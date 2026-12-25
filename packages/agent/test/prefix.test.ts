@@ -7,6 +7,7 @@ import { ContextSelect } from "../src/context-select"
 import { Engine } from "../src/engine"
 import type { Model } from "../src/model"
 import { AnthropicModel } from "../src/model/anthropic"
+import { OpenAIModel } from "../src/model/openai"
 import { ScriptedModel } from "../src/model/scripted"
 import { Prompts } from "../src/prompts"
 import { Store } from "../src/store"
@@ -280,5 +281,158 @@ describe("preserved thinking prefix checks", () => {
     const compacted = await drive(true)
     expect(compacted.mismatches).toEqual([])
     expect(compacted.status).toBe("completed")
+  })
+})
+
+describe("append-only requests within a run", () => {
+  const presentation = { format: "openui", library: "test", version: 1, document: "d" }
+  const define = (name: string, execute: () => Promise<Tool.Result>) =>
+    Tool.define({ name, description: `${name} things.`, input: z.object({}), effect: "read", execute })
+  const render = define("render", async () => ({ output: "rendered", presentation, fallback: "Shown." }))
+  const orders = define("orders_list", async () => "none")
+
+  const withoutCache = (value: unknown): any =>
+    JSON.parse(JSON.stringify(value, (key, item) => (key === "cache_control" ? undefined : item)))
+
+  /** Runs two turns of a session against a local Messages endpoint and returns what was sent. */
+  const drive = async (modelName: string) => {
+    const sent: Record<string, any>[] = []
+    const script = [
+      { name: "tool_search", input: { query: "orders" } },
+      { name: "render", input: {} },
+      // A second visual result leaves no single one to show, which withdraws the notice.
+      { name: "render", input: {} },
+      undefined,
+      // The next run of the session calls what the first one loaded.
+      { name: "orders_list", input: {} },
+      undefined,
+    ]
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        sent.push((await req.json()) as Record<string, any>)
+        const call = script[sent.length - 1]
+        return Response.json({
+          id: "msg_prefix",
+          type: "message",
+          role: "assistant",
+          model: modelName,
+          content: [
+            { type: "thinking", thinking: "plan", signature: `sig-${sent.length}` },
+            call ? { type: "tool_use", id: `toolu_${sent.length}`, ...call } : { type: "text", text: "Done." },
+          ],
+          stop_reason: call ? "tool_use" : "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 5, output_tokens: 3 },
+        })
+      },
+    })
+    try {
+      const model = AnthropicModel.create({ apiKey: "k", baseURL: `${server.url}v1`, model: modelName, maxTokens: 64 })
+      const engine = Engine.create({
+        model: { id: model.id, generate: (request) => model.generate(request) },
+        agents: Agent.registry([
+          Agent.define({ name: "test", description: "test", prompt: "test", tools: [render], deferred: [orders] }),
+        ]),
+        store: Store.memory(),
+        ruleset: { "*": "allow" },
+        permissionTimeoutMs: 60_000,
+      })
+      const session = await engine.createSession()
+      const first = await engine.run({ task: "go", sessionID: session.id })
+      const second = await engine.run({ task: "again", sessionID: session.id })
+      expect([first.status, second.status]).toEqual(["completed", "completed"])
+      return sent.map(withoutCache)
+    } finally {
+      server.stop(true)
+    }
+  }
+
+  const names = (body: Record<string, any>) => body.tools.map((tool: { name: string }) => tool.name)
+  const results = (body: Record<string, any>) =>
+    body.messages.flatMap((message: any) =>
+      message.content.filter((block: any) => block.type === "tool_result").map((block: any) => block.content),
+    )
+  const thinkingCount = (body: Record<string, any>) =>
+    body.messages.flatMap((message: any) => message.content).filter((block: any) => block.type === "thinking").length
+
+  test("each step extends the previous request where the model defers tools and takes system messages", async () => {
+    const sent = await drive("claude-opus-5-6")
+    const run = sent.slice(0, 4)
+    for (const [index, body] of run.entries()) {
+      if (!index) continue
+      const previous = run[index - 1]!
+      expect(body.system).toEqual(previous.system)
+      expect(body.tools).toEqual(previous.tools)
+      expect(body.messages.slice(0, previous.messages.length)).toEqual(previous.messages)
+      // Every earlier reply keeps its thinking.
+      expect(thinkingCount(body)).toBe(index)
+    }
+    expect(run[0]!.tools.find((tool: { name: string }) => tool.name === "orders_list")).toMatchObject({
+      defer_loading: true,
+    })
+    expect(results(run[1]!)).toEqual([[{ type: "tool_reference", tool_name: "orders_list" }]])
+    // The notice follows the visual result, and the next one withdraws it without removing it.
+    expect(run[2]!.messages.at(-1)).toMatchObject({
+      role: "system",
+      content: [{ text: expect.stringContaining("The last usable visual result is from render") }],
+    })
+    expect(run[3]!.messages.at(-1).content[0].text).toBe(Prompts.VISUAL_NOTICE_WITHDRAWN)
+    expect(results(sent[5]!)).toHaveLength(4)
+    expect(sent[5]!.tools).toEqual(sent[0]!.tools)
+  })
+
+  test("another model gets loaded tools at the end of the list and notices in the user turn", async () => {
+    const run = (await drive("claude-compatible")).slice(0, 4)
+    expect(names(run[0]!)).toEqual(["render", "tool_search", "ask_user"])
+    expect(names(run[1]!)).toEqual(["render", "tool_search", "ask_user", "orders_list"])
+    for (const [index, body] of run.entries()) {
+      expect(body.system).toEqual(run[0]!.system)
+      if (index) expect(body.messages.slice(0, run[index - 1]!.messages.length)).toEqual(run[index - 1]!.messages)
+      expect(body.messages.every((message: { role: string }) => message.role !== "system")).toBe(true)
+    }
+    expect(run[2]!.messages.at(-1).content.at(-1).text).toStartWith("<system_notice>")
+    // Loading changed the tool list once, so only thinking from before it is dropped.
+    expect(run.map(thinkingCount)).toEqual([0, 0, 1, 2])
+  })
+
+  test("Chat Completions gets loaded tools last and a later system message as a user turn in its place", async () => {
+    const sent: Record<string, any>[] = []
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        sent.push((await req.json()) as Record<string, any>)
+        return Response.json({ choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] })
+      },
+    })
+    try {
+      const model = OpenAIModel.create({ apiKey: "k", baseURL: `${server.url}v1`, model: "m", maxTokens: 64 })
+      const definition = (name: string) => ({ name, description: name, parameters: { type: "object" } })
+      await model.generate({
+        messages: [
+          { role: "system", content: "instructions" },
+          { role: "user", content: "task" },
+          { role: "assistant", content: null, toolCalls: [{ id: "c1", name: "tool_search", arguments: "{}" }] },
+          { role: "tool", callID: "c1", content: "found", loadedTools: ["second"] },
+          { role: "system", content: "notice" },
+        ],
+        tools: [
+          { ...definition("first"), deferred: true },
+          { ...definition("second"), deferred: true },
+          definition("tool_search"),
+        ],
+      })
+      expect(sent[0]!.tools.map((tool: any) => tool.function.name)).toEqual(["tool_search", "second"])
+      expect(sent[0]!.messages.map((message: any) => message.role)).toEqual([
+        "system",
+        "user",
+        "assistant",
+        "tool",
+        "user",
+      ])
+      expect(sent[0]!.messages.at(-1).content).toBe(Prompts.systemNotice("notice"))
+    } finally {
+      server.stop(true)
+    }
   })
 })
