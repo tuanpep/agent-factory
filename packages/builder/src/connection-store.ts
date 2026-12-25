@@ -116,6 +116,14 @@ export function memory(): Store {
       return found ? clone(found.value) : undefined
     },
     async create(record) {
+      const taken = sorted().find(
+        ({ value }) =>
+          value.toolboxID === record.toolboxID &&
+          value.authSchemeID === record.authSchemeID &&
+          value.scope === record.scope &&
+          value.ownerID === record.ownerID,
+      )
+      if (taken) throw new Revision.ConflictError("A connection for this scheme already exists", cloneEntry(taken))
       const entry = { value: clone(record), revision: 1 }
       records.set(record.id, entry)
       return cloneEntry(entry)

@@ -186,6 +186,22 @@ adapters.forEach(([name, skip, open]) => {
       }
     })
 
+    test("holds one connection per toolbox, scheme, scope and owner", async () => {
+      const { store, dispose } = await open()
+      try {
+        const shared = { scope: "shared" as const, ownerID: null }
+        const personal = apiKeyRecord()
+        await store.create(apiKeyRecord(shared))
+        await store.create(personal)
+        for (const again of [shared, { ownerID: personal.ownerID }])
+          await expect(store.create(apiKeyRecord(again))).rejects.toBeInstanceOf(Revision.ConflictError)
+        await store.create(apiKeyRecord())
+        expect(await store.list()).toHaveLength(3)
+      } finally {
+        await dispose()
+      }
+    })
+
     test("updates with compare-and-swap revision and keeps rotated tokens", async () => {
       const { store, dispose } = await open()
       try {

@@ -9192,7 +9192,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
       createdAt: now,
       updatedAt: now,
     }
-    await connectionStore.create(record)
+    try {
+      await connectionStore.create(record)
+    } catch (cause) {
+      // Another server stored one between the check above and this write.
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      return {
+        errors: [{ path: ["authSchemeID"], message: `A ${input.scope} connection for this scheme already exists` }],
+      }
+    }
     await refreshConnections()
     await recordConnection("config.connection.created", record, actor.id)
     return { connection: connectionMetadata(record) }
