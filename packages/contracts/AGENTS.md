@@ -42,8 +42,10 @@ parsing and framing.
 | `health.ts`      | `Health.Info`.                                                                                                                                                                                  |
 | `error.ts`       | `ErrorBody`: the body of every non-2xx response.                                                                                                                                                |
 | `token-usage.ts` | `TokenUsage.Info`, `empty`, `add`.                                                                                                                                                              |
-| `api.ts`         | `Api.routes` (method, path, body, response, stream), `Api.path`, `Api.STREAM_EVENT`.                                                                                                            |
-| `client.ts`      | `Client.create`: typed fetch client. `run.events` replays then follows, delivering each `seq` once with no gaps; aborting only stops listening.                                                                                          |
+| `api.ts`         | `Api.routes` (method, path, body, response, stream), `Api.path`, `Api.STREAM_EVENT`. Composes the route table from the domain files in `api/`. |
+| `api/*.ts`       | The routes of each domain: `agent`, `automation`, `identity`, `memory`, `platform`, `registry`, `run`, `toolbox`. |
+| `client.ts`      | `Client.create`: typed fetch client. `run.events` replays then follows, delivering each `seq` once with no gaps; aborting only stops listening. Composes the domain files in `client/`. |
+| `client/*.ts`    | The client methods, in the same domains as `api/`. `transport.ts` sends requests, reads responses and defines `Client.Error`. |
 | `sse.ts`         | `Sse.encode`, `Sse.heartbeat`, `Sse.parser`.                                                                                                                                                    |
 | `id.ts`          | `Id.create(kind)` makes every stored ID; `Id.prefixes` lists the kinds. Schemas accept nothing else.                                                                                            |
 | `json-schema.ts` | `JsonSchema.Info`: any JSON Schema object.                                                                                                                                                      |

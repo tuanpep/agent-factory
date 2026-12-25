@@ -1383,7 +1383,7 @@ data are redacted by default), consent, and the preference allowlist.
 
 ## HTTP API
 
-Defined once in `packages/contracts/src/api.ts`. Errors are `{ "error": { "code", "message" } }`.
+Defined once in `packages/contracts`: `src/api.ts` composes the route table from one file per domain in `src/api/`. Errors are `{ "error": { "code", "message" } }`.
 Runs, sessions and saved approvals refer to an agent by `agentID`, so renaming an agent breaks nothing; their `agent`
 field is the agent's name at the time, for display.
 
