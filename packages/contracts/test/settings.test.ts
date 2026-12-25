@@ -19,7 +19,7 @@ describe("Settings contracts", () => {
       registry: { allowEnv: [], autoPromote: true },
       egress: { approvedInternalHosts: [] },
       mcpServer: { enabled: true },
-      knowledge: {},
+      knowledge: { context: true },
       recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },
       permissionTimeoutSeconds: 600,
       unattended: { onAsk: "reject" },
@@ -46,7 +46,7 @@ describe("Settings contracts", () => {
     const provider = Id.create("provider")
     expect(
       Settings.Info.parse({ knowledge: { embedding: { provider, model: "text-embedding-3-small" } } }).knowledge,
-    ).toEqual({ embedding: { provider, model: "text-embedding-3-small" } })
+    ).toEqual({ embedding: { provider, model: "text-embedding-3-small" }, context: true })
     expect(Settings.Info.safeParse({ knowledge: { embedding: { provider: "prv_bad", model: "m" } } }).success).toBe(
       false,
     )

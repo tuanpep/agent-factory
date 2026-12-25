@@ -185,6 +185,11 @@ export const Info = z.object({
           model: z.string().trim().min(1).max(200),
         })
         .optional(),
+      /**
+       * Index each passage with its document name and the headings above it, for both keyword and vector search.
+       * A change applies to new uploads; reindex a base to apply it to the documents it holds.
+       */
+      context: z.boolean().default(true),
     })
     .prefault({}),
   /** How long a run waits for a person before an `ask` counts as rejected. */

@@ -1217,6 +1217,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     artifacts: options.artifacts,
     embedder: options.embedder,
     embedding: () => state.settings.knowledge.embedding,
+    context: () => state.settings.knowledge.context,
     provider: (id) => {
       const record = providerRecords.get(id)
       const apiKey = providerKeys.get(id)
