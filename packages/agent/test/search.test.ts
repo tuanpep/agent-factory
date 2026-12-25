@@ -65,9 +65,9 @@ describe("ToolSearch", () => {
     }
     const matched = await call({ query: "LIST ORDERS", category: "orders" })
     expect(matched.isError).toBe(false)
-    expect(matched.output).toContain("Matched 1 tools, now callable:")
+    expect(matched.output).toContain("Matched 2 tools, now callable:")
     expect(matched.output).toContain("- orders_list (orders, read): List orders.")
-    expect(activated.at(-1)?.map((entry) => entry.name)).toEqual(["orders_list"])
+    expect(activated.at(-1)?.map((entry) => entry.name)).toEqual(["orders_list", "orders_cancel"])
 
     const know = await call({ category: "finance", limit: 1 })
     expect(know.isError).toBe(false)
@@ -86,6 +86,53 @@ describe("ToolSearch", () => {
     expect(none.isError).toBe(false)
     expect(none.output).toContain("No tools matched")
     expect(none.output).toContain("Available categories: finance, orders.")
+  })
+})
+
+describe("ToolSearch recall", () => {
+  const catalog = [
+    tool("orders_list", "List customer orders.", { category: "orders" }),
+    tool("orders_cancel", "Cancel an order before it ships.", { category: "orders" }),
+    tool("orders_create", "Create a new order.", { category: "orders" }),
+    tool("billing_refundPayment", "Refund a payment to the customer.", { category: "finance" }),
+    tool("billing_list_invoices", "List invoices and their payment status.", { category: "finance" }),
+    tool("calendar_book_meeting", "Schedule a meeting with attendees.", { category: "calendar" }),
+    tool("mail_send", "Send an email message.", { category: "mail" }),
+    tool("kho_kiem_tra_ton", "Kiểm tra số lượng hàng tồn kho.", { category: "kho" }),
+    tool("nhan_su_nghi_phep", "Gửi đơn xin nghỉ phép cho quản lý.", { category: "nhân sự" }),
+    tool("van_chuyen_tra_cuu", "Tra cứu trạng thái giao hàng theo mã vận đơn.", { category: "vận chuyển" }),
+  ]
+  const search = async (query: string) => {
+    const activated: string[] = []
+    const registry = Tool.registry([
+      ToolSearch.create(catalog, (tools) => activated.push(...tools.map((entry) => entry.name))),
+    ])
+    const prepared = registry.prepare(ToolSearch.NAME, JSON.stringify({ query }))
+    if ("error" in prepared) throw new Error(prepared.error)
+    await registry.execute(prepared, { runID: "run", callID: "call", step: 1 })
+    return activated
+  }
+
+  test.each([
+    ["how do I cancel my order?", "orders_cancel"],
+    ["I want to give the customer their money back with a refund", "billing_refundPayment"],
+    ["please schedule a meeting tomorrow", "calendar_book_meeting"],
+    ["send an email to the team", "mail_send"],
+    ["show unpaid invoices", "billing_list_invoices"],
+    ["refundPayment", "billing_refundPayment"],
+    ["Tôi muốn kiểm tra hàng tồn kho", "kho_kiem_tra_ton"],
+    ["kiem tra ton kho", "kho_kiem_tra_ton"],
+    ["giúp tôi xin nghỉ phép ngày mai", "nhan_su_nghi_phep"],
+    ["đơn hàng của tôi đang giao đến đâu, tra cứu giúp", "van_chuyen_tra_cuu"],
+    ["TRA CỨU VẬN ĐƠN".normalize("NFD"), "van_chuyen_tra_cuu"],
+  ])("ranks the intended tool first for '%s'", async (query, expected) => {
+    expect((await search(query))[0]).toBe(expected)
+  })
+
+  test("returns partial matches in ranked order and leaves weak ones out", async () => {
+    expect(await search("cancel order yesterday")).toEqual(["orders_cancel", "orders_create", "orders_list"])
+    expect(await search("create a new order")).toEqual(["orders_create"])
+    expect(await search("weather forecast")).toEqual([])
   })
 })
 
