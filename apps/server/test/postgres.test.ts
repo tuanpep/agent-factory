@@ -415,6 +415,8 @@ test.skipIf(!url)(
         model: ScriptedModel.create([]).model,
       })
       builder = application.builder
+      // The fixture's MCP server is on loopback, which egress refuses until an operator approves the host.
+      await builder.settings.update({ ...builder.settings.get(), egress: { approvedInternalHosts: ["127.0.0.1"] } })
       server = Server.listen(application, { port: 0 })
       const token = await tokenFor(server.url.origin, ADMIN.email, ADMIN.password)
       const client = Client.create({ baseUrl: server.url.origin, token })
