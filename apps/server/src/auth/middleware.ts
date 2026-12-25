@@ -35,6 +35,8 @@ export type AuthEnv = {
     actor: Auth.Actor
     authMethod: "bearer" | "cookie" | "pat" | "agentKey"
     credentialHash: string
+    /** Whether the credential authenticated within the step-up window. */
+    recent: boolean
     sessionTokenHash?: string
     tokenScopes?: Auth.Scope[]
     agentKey?: AgentKeyActor
@@ -114,6 +116,13 @@ export function actorOf(c: Context): Auth.Actor {
   const actor = (c as unknown as Context<AuthEnv>).get("actor")
   if (!actor) throw new Error("The authenticated actor is missing")
   return actor
+}
+
+/** Refuses when the credential is not recent, for a route that needs step-up only for some inputs. */
+export function stepUp(c: Context): Response | undefined {
+  return (c as unknown as Context<AuthEnv>).get("recent")
+    ? undefined
+    : Http.error("reauth_required", "Confirm your identity to continue")
 }
 
 /** The agent-scoped API key that authenticated this request, when there is one. */
@@ -217,9 +226,9 @@ export function authenticate(options: {
     }
     const credential =
       resolved.method === "pat" ? resolved.token : resolved.method === "agentKey" ? undefined : resolved.session
+    const recent = !!credential && isRecent(options.identity, credential)
     if (route.policy === "recent" || route.policy === "admin-recent") {
-      if (!credential || !isRecent(options.identity, credential))
-        return Http.error("reauth_required", "Confirm your identity to continue")
+      if (!recent) return Http.error("reauth_required", "Confirm your identity to continue")
     }
     if (enrollmentRequired(options.identity, resolved.account) && !ENROLLMENT_ROUTES.has(route.key))
       return Http.error("mfa_enrollment_required", "Enroll MFA to continue")
@@ -231,6 +240,7 @@ export function authenticate(options: {
       role: resolved.account.role,
     })
     context.set("authMethod", resolved.method)
+    context.set("recent", recent)
     if (credential) context.set("credentialHash", credential.tokenHash)
     if (resolved.method === "pat") context.set("tokenScopes", resolved.token.scopes)
     else if (resolved.method === "agentKey") context.set("agentKey", resolved.agentKey)

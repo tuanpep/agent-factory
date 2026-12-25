@@ -197,7 +197,7 @@ test("re-wrapping over HTTP needs an admin, returns counts only and is audited",
   expect((await fetch(`${ctx.url}/api/keyring`)).status).toBe(401)
 })
 
-test("connection changes need a recent sign-in", async () => {
+test("after the step-up window a shared connection needs a fresh sign-in and a personal one does not", async () => {
   const ctx = await setup()
   const jar = cookieJar(ctx.url)
   const signedIn = await jar.request("/api/auth/login", {
@@ -208,9 +208,16 @@ test("connection changes need a recent sign-in", async () => {
   const now = Date.now()
   const clock = spyOn(Date, "now").mockImplementation(() => now + 11 * 60_000)
   cleanup.push(() => clock.mockRestore())
-  const response = await jar.request("/api/connections/con_missing", { method: "DELETE", origin: ctx.url })
-  expect(response.status).toBe(401)
-  expect(await response.text()).toContain("reauth_required")
+  const create = (scope: "shared" | "personal") =>
+    jar.request("/api/connections", {
+      body: { toolboxID: "tbx_00000000-0000-7000-8000-000000000001", authSchemeID: "key", scope, secret: "ORDERS_TOKEN" },
+      origin: ctx.url,
+    })
+  const shared = await create("shared")
+  expect(shared.status).toBe(401)
+  expect(await shared.text()).toContain("reauth_required")
+  const personal = await create("personal")
+  expect(await personal.text()).not.toContain("reauth_required")
 })
 
 test("the request log leaves out queries", () => {

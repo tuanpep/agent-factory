@@ -1641,7 +1641,7 @@ MFA enforcement and step-up use route policy levels and platform settings. With 
 passkey receive `403 mfa_enrollment_required` on protected routes until they enroll; only `GET /api/auth/me`, logout
 and enrollment routes remain available. Routes marked `recent` require the session to have authenticated within the
 last 10 minutes; `admin-recent` also requires the admin role. Sensitive routes (password, MFA and passkey management,
-identity unlink, secret, connection and keyring changes, user management and settings updates) are `recent` or
+identity unlink, secret, shared connection and keyring changes, user management and settings updates) are `recent` or
 `admin-recent` and answer `401 reauth_required` otherwise. `POST /api/auth/reauth` re-confirms the current password and, when TOTP is enrolled, a fresh
 TOTP or recovery code, refreshing the session's recent window; passkey and SSO accounts confirm by signing in again.
 

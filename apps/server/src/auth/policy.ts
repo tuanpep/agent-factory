@@ -90,12 +90,13 @@ export const MATRIX: Record<string, Policy> = {
   "knowledge.documentText": "authenticated",
   "knowledge.removeDocument": "authenticated",
 
+  // Shared connections also need a recent sign-in; the handler checks, as the policy cannot see the scope.
   "connection.list": "authenticated",
-  "connection.create": "recent",
+  "connection.create": "authenticated",
   "connection.get": "authenticated",
-  "connection.update": "recent",
-  "connection.remove": "recent",
-  "connection.oauthStart": "recent",
+  "connection.update": "authenticated",
+  "connection.remove": "authenticated",
+  "connection.oauthStart": "authenticated",
   "connection.oauthCallback": "public",
 
   "agentMemory.list": "authenticated",
