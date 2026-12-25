@@ -648,7 +648,8 @@ function tracesEndpoint(base: string) {
   return /\/v1\/traces$/.test(trimmed) ? trimmed : `${trimmed}/v1/traces`
 }
 
-function parseHeaders(raw: string | undefined) {
+/** The `key=value,key=value` form of the OTLP headers variables. */
+export function parseHeaders(raw: string | undefined) {
   const headers: Record<string, string> = {}
   for (const pair of raw?.split(",") ?? []) {
     const entry = pair.trim()
