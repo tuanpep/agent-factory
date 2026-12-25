@@ -51,3 +51,21 @@ Set v1, keyword ranking, 1200-character chunks with 150 overlap, 2026-12-25.
 | multi-passage | 4 | 0.375 | 0.875 | 0.875 | 1.000 | 0.875 | 0.841 |
 | cross-language | 2 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
 | no-diacritics | 3 | 0.667 | 0.667 | 0.667 | 0.667 | 0.667 | 0.667 |
+
+## BM25 keyword ranking
+
+The same set and chunking with BM25 scoring (k1 1.2, b 0.75), 2026-12-25. Compare with the baseline above: overall MRR and
+nDCG improved, while Vietnamese recall@1 and overall recall@10 fell; en-16 and en-17 (paraphrase) rank lower than before.
+
+| group | questions | recall@1 | recall@3 | recall@5 | recall@10 | MRR@10 | nDCG@10 |
+|---|--:|--:|--:|--:|--:|--:|--:|
+| all | 51 | 0.686 | 0.853 | 0.882 | 0.902 | 0.795 | 0.817 |
+| en | 25 | 0.720 | 0.840 | 0.840 | 0.880 | 0.806 | 0.824 |
+| vi | 26 | 0.654 | 0.865 | 0.923 | 0.923 | 0.785 | 0.811 |
+| direct | 9 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| rare-word | 15 | 0.733 | 1.000 | 1.000 | 1.000 | 0.856 | 0.893 |
+| distractor | 11 | 0.818 | 1.000 | 1.000 | 1.000 | 0.909 | 0.933 |
+| paraphrase | 7 | 0.286 | 0.429 | 0.571 | 0.714 | 0.389 | 0.466 |
+| multi-passage | 4 | 0.500 | 0.875 | 1.000 | 1.000 | 1.000 | 0.943 |
+| cross-language | 2 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 |
+| no-diacritics | 3 | 0.667 | 0.667 | 0.667 | 0.667 | 0.667 | 0.667 |

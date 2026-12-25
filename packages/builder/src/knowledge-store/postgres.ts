@@ -59,6 +59,12 @@ const STEPS = [
     ALTER TABLE knowledge_chunk
       ADD COLUMN tokens TEXT[] NOT NULL GENERATED ALWAYS AS (knowledge_tokens(text)) STORED;
     CREATE INDEX knowledge_chunk_tokens ON knowledge_chunk USING gin (tokens);`,
+  // BM25 needs every passage's length on each search. The covering index reads the lengths of the searched bases
+  // without their text.
+  `ALTER TABLE knowledge_chunk
+      ADD COLUMN token_count INTEGER NOT NULL GENERATED ALWAYS AS (cardinality(knowledge_tokens(text))) STORED;
+    DROP INDEX knowledge_chunk_base;
+    CREATE INDEX knowledge_chunk_base ON knowledge_chunk (knowledge_base_id) INCLUDE (token_count);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "knowledge", steps: STEPS }
@@ -274,16 +280,37 @@ export function connect(sql: SQL): Store {
         SELECT jsonb_array_elements_text(${JSON.stringify(baseIDs)}::text::jsonb))`
       const rows: ChunkRow[] = await sql`WITH
         wanted AS MATERIALIZED (SELECT knowledge_tokens(${query}) AS words),
-        keyword AS (
-          SELECT c.document_id, c.chunk_index, match.score,
-            row_number() OVER (ORDER BY match.score DESC, c.document_id, c.chunk_index) AS position
+        corpus AS (
+          SELECT count(*)::float8 AS passages, sum(c.token_count)::float8 / count(*)::float8 AS average
           FROM knowledge_chunk c
-          CROSS JOIN LATERAL (
-            SELECT (count(DISTINCT word) * 1000 + count(*))::float8 AS score
-            FROM unnest(c.tokens) AS word
-            WHERE word = ANY((SELECT words FROM wanted)::text[])
-          ) match
-          WHERE ${inScope} AND c.tokens && (SELECT words FROM wanted)
+          WHERE ${inScope}
+        ),
+        matched AS MATERIALIZED (
+          SELECT c.document_id, c.chunk_index, c.token_count, word, count(*)::float8 AS occurrences
+          FROM knowledge_chunk c
+          CROSS JOIN LATERAL unnest(c.tokens) AS word
+          WHERE ${inScope} AND c.tokens && (SELECT words FROM wanted) AND word = ANY((SELECT words FROM wanted)::text[])
+          GROUP BY c.document_id, c.chunk_index, c.token_count, word
+        ),
+        rarity AS (
+          SELECT word, ln(1 + (corpus.passages - count(*) + 0.5::float8) / (count(*) + 0.5::float8)) AS weight
+          FROM matched CROSS JOIN corpus
+          GROUP BY word, corpus.passages
+        ),
+        keyword AS (
+          SELECT document_id, chunk_index, score,
+            row_number() OVER (ORDER BY score DESC, document_id, chunk_index) AS position
+          FROM (
+            SELECT document_id, chunk_index, sum(term ORDER BY term) AS score
+            FROM (
+              SELECT m.document_id, m.chunk_index,
+                r.weight * ((m.occurrences * (${KnowledgeIndex.BM25_K1}::float8 + 1)) / (m.occurrences
+                  + ${KnowledgeIndex.BM25_K1}::float8 * (1 - ${KnowledgeIndex.BM25_B}::float8
+                    + (${KnowledgeIndex.BM25_B}::float8 * m.token_count) / corpus.average))) AS term
+              FROM matched m JOIN rarity r USING (word) CROSS JOIN corpus
+            ) terms
+            GROUP BY document_id, chunk_index
+          ) scored
         ),
         semantic AS (
           SELECT document_id, chunk_index,
