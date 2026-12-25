@@ -98,6 +98,11 @@ export interface Options {
   settings?: (agent?: Agent.Info) => Behavior
   /** How often a waiting call reads its wait again, for replies another process accepted. Defaults to a second. */
   waitPollMs?: number
+  /**
+   * How often the store is read for what a lost signal would have told: cancel requests for runs going on here, and
+   * new events of runs followed here that go on elsewhere. Defaults to a second.
+   */
+  followPollMs?: number
   /** This engine's ID, recorded on each run it owns. Defaults to a new `proc_` ID. */
   owner?: string
   /** How long the owner's lease lasts: runs of an owner that has not called `heartbeat` for this long are orphans. */
@@ -310,6 +315,10 @@ export type Answer =
   | { kind: "invalid"; error: string }
   | { kind: "missing" }
 
+/** How long live-only events are gathered before they are passed to other processes, and how long one may be. */
+const RELAY_MS = 50
+const RELAY_CHARS = 1000
+
 /** The title of a session until its first task names it. */
 export const DEFAULT_TITLE = "New session"
 
@@ -378,7 +387,8 @@ export class StaleDraftError extends Error {
  * live from any point.
  */
 export function create(options: Options) {
-  const listeners = new Map<string, Set<Listener>>()
+  /** Who follows each run, whichever process runs it, with the last stored `seq` each was given. */
+  const followers = new Map<string, Set<{ listener: Listener; seq: number }>>()
   const everyRun = new Set<Listener>()
   const active = new Map<
     string,
@@ -447,9 +457,118 @@ export function create(options: Options) {
   const spentBy = (runID: string) =>
     TokenUsage.add(ownSpend.get(runID) ?? TokenUsage.empty(), childUsage.get(runID) ?? TokenUsage.empty())
 
+  /** Gives a follower of the run what it has not had yet. */
+  function forward(event: Event.Streamed) {
+    followers.get(event.runID)?.forEach((follower) => {
+      if ("seq" in event) {
+        if (event.seq <= follower.seq) return
+        follower.seq = event.seq
+      }
+      follower.listener(event)
+    })
+    if (event.type === "run.finished") followers.delete(event.runID)
+  }
+
   function notify(event: Event.Streamed) {
-    listeners.get(event.runID)?.forEach((listener) => listener(event))
+    forward(event)
     everyRun.forEach((listener) => listener(event))
+  }
+
+  /** Reads what another process stored since each follower's last event. Call it in the run's queue. */
+  async function catchUp(runID: string) {
+    const set = followers.get(runID)
+    if (!set?.size) return
+    const after = Math.min(...[...set].map((follower) => follower.seq))
+    ;(await options.store.events(runID, after)).forEach(forward)
+  }
+
+  /** Tells of an event this process just stored. */
+  async function tell(event: Event.Info) {
+    // Another process may have run this until now: whatever it stored that nobody here was told goes first.
+    if ([...(followers.get(event.runID) ?? [])].some((follower) => follower.seq < event.seq - 1))
+      await catchUp(event.runID)
+    notify(event)
+  }
+
+  // What others ask of the runs going on here, and what they do to the runs followed here.
+  let pollTimer: ReturnType<typeof setTimeout> | undefined
+  let closed = false
+  const watching = options.store
+    .watch((signal) => {
+      if (closed) return
+      if (signal.kind === "resync") return void poll()
+      if (signal.kind === "cancel") return void abortRequested([signal.runID])
+      queue(signal.runID, async () => {
+        if (active.has(signal.runID)) return
+        if (signal.kind === "event") return catchUp(signal.runID)
+        if (signal.from !== owner)
+          signal.events.forEach((event) => forward({ ...event, runID: signal.runID } as Event.Ephemeral))
+      }).catch((cause: unknown) => console.error(cause))
+    })
+    .catch((cause: unknown) => {
+      console.error("Could not listen for other processes; reading the store on a timer instead.", cause)
+      return async () => {}
+    })
+
+  async function abortRequested(runIDs: string[]) {
+    const here = runIDs.filter((runID) => active.has(runID) && !active.get(runID)!.controller.signal.aborted)
+    if (!here.length) return
+    await options.store
+      .cancelRequested(here)
+      .then((found) => found.forEach(cancel))
+      .catch((cause: unknown) => console.error("Could not look for cancel requests.", cause))
+  }
+
+  async function poll() {
+    await abortRequested([...active.keys()])
+    await Promise.all(
+      [...followers.keys()]
+        .filter((runID) => !active.has(runID))
+        .map((runID) => queue(runID, () => catchUp(runID)).catch((cause: unknown) => console.error(cause))),
+    )
+  }
+
+  /** Polls while there is a run going on or followed here. */
+  function schedulePoll() {
+    if (closed || pollTimer !== undefined || (!active.size && !followers.size)) return
+    pollTimer = setTimeout(() => {
+      void poll().finally(() => {
+        pollTimer = undefined
+        schedulePoll()
+      })
+    }, options.followPollMs ?? 1000)
+  }
+
+  // Live-only events waiting to be passed to other processes, a batch at a time to spare the store.
+  const relaying = new Map<string, { events: Event.EphemeralInput[]; timer: ReturnType<typeof setTimeout> }>()
+
+  /** Call it in the run's queue. */
+  async function flushRelay(runID: string) {
+    const batch = relaying.get(runID)
+    if (!batch) return
+    relaying.delete(runID)
+    clearTimeout(batch.timer)
+    for (const event of batch.events)
+      await options.store
+        .relay({ kind: "live", runID, from: owner, events: [event] })
+        .catch((cause: unknown) => console.error(`Could not pass on live events of run ${runID}.`, cause))
+  }
+
+  /** Call it in the run's queue. */
+  function relay(runID: string, event: Event.EphemeralInput) {
+    const batch = relaying.get(runID) ?? {
+      events: [],
+      timer: setTimeout(() => {
+        queue(runID, () => flushRelay(runID)).catch((cause: unknown) => console.error(cause))
+      }, RELAY_MS),
+    }
+    relaying.set(runID, batch)
+    // Deltas of one step are joined, in pieces small enough for a signal.
+    const last = batch.events.at(-1)
+    if (last?.step === event.step && last.delta.length + event.delta.length <= RELAY_CHARS) last.delta += event.delta
+    else
+      for (let at = 0; at < event.delta.length; at += RELAY_CHARS)
+        batch.events.push({ ...event, delta: event.delta.slice(at, at + RELAY_CHARS) })
   }
 
   /** Live-only: pushed to listeners, never stored. Queued, so it keeps its place among the stored events. */
@@ -458,13 +577,20 @@ export function create(options: Options) {
     if (!mapped) return
     const events = Array.isArray(mapped) ? mapped : [mapped]
     if (!events.length) return
-    queue(runID, () => events.forEach((event) => notify({ ...event, runID } as Event.Ephemeral))).catch(
-      (cause: unknown) => console.error(cause),
-    )
+    queue(runID, () =>
+      events.forEach((event) => {
+        notify({ ...event, runID } as Event.Ephemeral)
+        relay(runID, event)
+      }),
+    ).catch((cause: unknown) => console.error(cause))
   }
 
   function publish(runID: string, input: Event.Input) {
-    return queue(runID, async () => notify(await options.store.append(runID, input, owner)))
+    return queue(runID, async () => {
+      // Before the event, so another process gets them in the order they happened.
+      await flushRelay(runID)
+      await tell(await options.store.append(runID, input, owner))
+    })
   }
 
   /** Records the outcome, then tells listeners. The run stops being live in the same task as its last event. */
@@ -478,14 +604,19 @@ export function create(options: Options) {
       const held = options.flushEphemeral?.(runID)
       if (held) {
         const events = Array.isArray(held) ? held : [held]
-        events.forEach((event) => notify({ ...event, runID } as Event.Ephemeral))
+        events.forEach((event) => {
+          notify({ ...event, runID } as Event.Ephemeral)
+          relay(runID, event)
+        })
       }
+      await flushRelay(runID)
       const event = await options.store.finish(runID, owner, outcome)
       active.delete(runID)
       unrecorded.delete(runID)
-      if (event) notify(event)
+      if (event) await tell(event)
+      // Its followers stay: they follow it where it goes on now.
       else console.error(`Run ${runID} was taken over by another process; its outcome here is dropped.`)
-      listeners.delete(runID)
+      return event
     })
   }
 
@@ -663,7 +794,8 @@ export function create(options: Options) {
     // The parent may have been cancelled while the child was being stored.
     if (call.signal?.aborted) stop()
     call.signal?.addEventListener("abort", stop, { once: true })
-    const outcome = await done
+    // A delegated run is always a new one, started here.
+    const outcome = await done!
     call.signal?.removeEventListener("abort", stop)
     // Charged and given back in one step, so a waiting sibling never sees the budget twice.
     childUsage.set(call.runID, TokenUsage.add(childUsage.get(call.runID) ?? TokenUsage.empty(), outcome.usage))
@@ -942,11 +1074,12 @@ export function create(options: Options) {
       // A queued message is not stored, so it cannot carry a request identity.
       if (input.request) throw stillRunning()
       const running = active.get(previous.id)
-      if (!running || running.finishing || !running.done) throw stillRunning()
+      if (running && (running.finishing || !running.done)) throw stillRunning()
       if (!isPlainText(input)) throw new QueuedInputError()
       // A message for a running session waits for the loop to append it before the next step.
-      running.queued.push(task)
-      return { info: previous, done: running.done }
+      if (running) running.queued.push(task)
+      else if (!(await options.store.sendMessage(previous.id, task, await liveSince()))) throw stillRunning()
+      return { info: previous, done: running?.done }
     }
     // The previous run's final messages carry the whole conversation so far; the new run brings its own system prompt.
     const history = mode?.handoff
@@ -1492,7 +1625,22 @@ export function create(options: Options) {
           },
           publishEphemeral: (event) => publishEphemeral(info.id, event),
           publish: (event) => publish(info.id, event),
-          takeQueued: () => queued.splice(0),
+          takeQueued: async () => {
+            // A run that handed its conversation over leaves what is sent to it for its successor.
+            const from = successors.has(info.id)
+              ? []
+              : [info.id, ...[...successors].flatMap(([parent, child]) => (child === info.id ? [parent] : []))]
+            const stored = await Promise.all(
+              from.map((runID) =>
+                options.store.takeMessages(runID, owner).catch((cause: unknown) => {
+                  console.error(`Could not read the messages sent to run ${runID}.`, cause)
+                  return []
+                }),
+              ),
+            )
+            // Read last, so a message sent here meanwhile is not left behind.
+            return [...queued.splice(0), ...stored.flat()]
+          },
           ...(resume ? { storedWaits: () => options.store.waits({ runID: info.id }) } : {}),
           closeWait: (id) => options.store.decideWait(id, { status: "cancelled" }, now(), owner),
           hold: (input, binding) =>
@@ -1546,7 +1694,7 @@ export function create(options: Options) {
         // Children finish before their parent's tool call returns, so their usage is complete here.
         // An accepted cancel wins over whatever the loop decided, up to here: `close` commits the outcome.
         const total = {
-          ...(controller.signal.aborted && outcome.status !== "aborted" ? cancelled(outcome) : outcome),
+          ...(controller.signal.aborted && outcome.status !== "aborted" ? Store.cancelled(outcome) : outcome),
           usage: TokenUsage.add(outcome.usage, childUsage.get(info.id) ?? TokenUsage.empty()),
         }
         ;[
@@ -1572,14 +1720,19 @@ export function create(options: Options) {
         // Before the last event is out, so whoever hears the run ended may start another.
         freeSlot?.()
         if (parent) children.get(parent.runID)?.delete(info.id)
-        await close(info.id, total).catch((cause: unknown) => {
+        const event = await close(info.id, total).catch((cause: unknown) => {
           console.error(`Could not record the end of run ${info.id}; trying again later.`, cause)
           unrecorded.set(info.id, total)
           active.delete(info.id)
+          return undefined
         })
-        return total
+        // Another process's cancel may have arrived too late to stop the loop: the store recorded it.
+        return event?.type === "run.finished" && event.status === "aborted" && total.status !== "aborted"
+          ? Store.cancelled(total)
+          : total
       })
     active.set(info.id, { controller, queued, done })
+    schedulePoll()
     return done
   }
 
@@ -1675,7 +1828,10 @@ export function create(options: Options) {
     const linked = parentID === null || (parentActive() && (await parentAwaitsChild(parentID, runID)))
     // Draft definitions are not retained, so a draft run cannot be restored and is closed instead.
     const draft = info.snapshot?.target.kind === "draft"
+    // Another process was asked to cancel it and ended first.
+    const cancelRequested = (await options.store.cancelRequested([runID])).length > 0
     const resumable =
+      !cancelRequested &&
       !draft &&
       recovery.resume &&
       !exhausted &&
@@ -1765,7 +1921,7 @@ export function create(options: Options) {
       return { kind: "resumed", done }
     }
     const closing: Closing =
-      parentInfo?.status === "aborted"
+      cancelRequested || parentInfo?.status === "aborted"
         ? CANCELLED_RUN
         : {
             ...PROCESS_ENDED,
@@ -1861,8 +2017,12 @@ export function create(options: Options) {
 
   /** The owner of a running run whose lease has expired. */
   async function staleOwner(runID: string): Promise<string | undefined> {
-    const leaseMs = snapshot(options).leaseMs ?? options.leaseMs ?? 30_000
-    return (await options.store.orphans(now() - leaseMs)).find((entry) => entry.runID === runID)?.owner
+    return (await options.store.orphans(await liveSince())).find((entry) => entry.runID === runID)?.owner
+  }
+
+  /** A lease renewed since then is still held. */
+  async function liveSince() {
+    return now() - (snapshot(options).leaseMs ?? options.leaseMs ?? 30_000)
   }
 
   function cancel(runID: string) {
@@ -1885,6 +2045,29 @@ export function create(options: Options) {
     const info = await options.store.get(runID)
     if (!info || !(await options.store.adopt(runID, stale, owner))) return cancel(runID)
     await closeAdopted(info, CANCELLED_RUN)
+    return true
+  }
+
+  /**
+   * Cancels a run whichever process has it: `cancel` here, `cancelOrphan` when its process is gone, and otherwise the
+   * process that holds it is asked through the store. False when the run has ended.
+   */
+  async function cancelAnywhere(runID: string): Promise<boolean> {
+    if (active.has(runID)) return cancel(runID)
+    return (await cancelOrphan(runID)) || options.store.requestCancel(runID, await liveSince())
+  }
+
+  /** `send`, or through the store to the process that runs it. */
+  async function sendAnywhere(runID: string, message: string) {
+    const target = successors.get(runID) || runID
+    return active.has(target) ? send(target, message) : options.store.sendMessage(target, message, await liveSince())
+  }
+
+  /** Queues a follow-up message for a run going on here. False when it is not running here. */
+  function send(runID: string, message: string) {
+    const run = active.get(successors.get(runID) || runID)
+    if (!run || run.finishing) return false
+    run.queued.push(message)
     return true
   }
 
@@ -2074,8 +2257,19 @@ export function create(options: Options) {
     getWait,
     answer,
     connected,
-    /** Stops watching stored waits without deciding them, so the next process can continue them. */
-    close: () => waits.detach(),
+    /**
+     * Stops watching stored waits without deciding them, so the next process can continue them, and stops listening
+     * for other processes.
+     */
+    async close() {
+      waits.detach()
+      closed = true
+      clearTimeout(pollTimer)
+      relaying.forEach((batch) => clearTimeout(batch.timer))
+      await (
+        await watching
+      )()
+    },
     writes: (runID: string) => options.store.writes(runID),
     reviewWrite,
     get model() {
@@ -2137,25 +2331,37 @@ export function create(options: Options) {
       const stop = () => active.get(info.id)?.controller.abort()
       if (input.signal?.aborted) stop()
       input.signal?.addEventListener("abort", stop, { once: true })
+      // Only a message that joined a run of another process has nothing to wait for here.
+      if (!done) throw stillRunning()
       const outcome = await done
       return { runID: info.id, ...outcome }
     },
 
     /**
-     * Replays stored events after `after`, then follows live ones. Resolves, once the replay is done, to an
-     * unsubscribe function.
+     * Replays stored events after `after`, then follows live ones, whichever process runs it. Resolves, once the
+     * replay is done, to an unsubscribe function.
      */
     async subscribe(runID: string, after: number, listener: Listener): Promise<() => void> {
       // The long part is read while the run goes on; only what came meanwhile is read in its queue, which holds it up.
+      // Listening before reading what is there, so nothing stored from now on goes unheard.
+      await watching
       const past = await options.store.events(runID, after)
       past.forEach(listener)
       return queue(runID, async () => {
+        // Read before the events: a run that ends in between has its last event among them.
+        const running = live(runID) || (await options.store.get(runID))?.status === "running"
         const missed = await options.store.events(runID, past.at(-1)?.seq ?? after)
         missed.forEach(listener)
-        if (!live(runID)) return () => {}
-        const set = listeners.get(runID) ?? new Set()
-        listeners.set(runID, set.add(listener))
-        return () => void set.delete(listener)
+        const last = missed.at(-1) ?? past.at(-1)
+        if (!running || last?.type === "run.finished") return () => {}
+        const follower = { listener, seq: last?.seq ?? after }
+        const set = followers.get(runID) ?? new Set()
+        followers.set(runID, set.add(follower))
+        schedulePoll()
+        return () => {
+          set.delete(follower)
+          if (!set.size && followers.get(runID) === set) followers.delete(runID)
+        }
       })
     },
 
@@ -2168,17 +2374,17 @@ export function create(options: Options) {
     /** True until the run's last event is out. */
     isActive: live,
 
+    /** True while someone here follows the run and its last event is not out. */
+    isFollowing: (runID: string) => followers.has(runID),
+
     /** Cancels a run going on in this process, and its children. */
     cancel,
     cancelOrphan,
+    cancelAnywhere,
 
-    /** Queues a follow-up message for a running run to append before its next step. False when it is not running. */
-    send(runID: string, message: string) {
-      const run = active.get(successors.get(runID) || runID)
-      if (!run || run.finishing) return false
-      run.queued.push(message)
-      return true
-    },
+    /** Queues a follow-up message for a running run to append before its next step. */
+    send,
+    sendAnywhere,
 
     /** Renews this engine's lease. Apps call it every few seconds, well within `leaseMs`. */
     heartbeat,
@@ -2241,11 +2447,6 @@ function isPlainText(input: StartInput) {
     !input.attachments?.length &&
     !input.files?.length
   )
-}
-
-/** The same work recorded as cancelled: no result, warnings or presentation is claimed for it. */
-function cancelled({ output: _, warnings: __, presentation: ___, ...outcome }: Store.Outcome): Store.Outcome {
-  return { ...outcome, status: "aborted", stopReason: "cancelled", answer: "The run was cancelled." }
 }
 
 function toolPins(agent: Agent.Info) {

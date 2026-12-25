@@ -165,7 +165,12 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 - Limits: tokens and cost are checked after a reply that asks for tools, before they run; quotas also before each
   model call; steps and the loop guard after a step's tools ran. A final answer is never stopped by a budget.
 - A message for a session with a running run joins it only as plain text; otherwise `QueuedInputError`.
-- `subscribe` replays stored events after `after`, then follows live ones until `run.finished`.
+- `subscribe` replays stored events after `after`, then follows live ones until `run.finished`, whichever process runs
+  it.
+- Processes on one store: only the owner acts on a run. `cancelAnywhere` and `sendAnywhere` store a request
+  (`requestCancel`, `sendMessage`) that the owner reads; `finish` records an accepted cancel as `aborted` whatever the
+  outcome says. A store signal (`watch`) is only a hint and may be lost, so every fact a signal carries is also read on
+  a timer (`followPollMs`) or before the next step. Live-only events passed on (`relay`) are lossy.
 - `recover({ resume })` renews the lease, then finds runs still `running` whose owner's lease is older than
   `leaseMs`. With `resume`, a run that has a checkpoint is adopted and continued; `maxSteps` counts its earlier steps.
   Runs without a checkpoint, subagent runs whose parent no longer waits for them and runs already resumed

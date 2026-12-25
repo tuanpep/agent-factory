@@ -136,7 +136,7 @@ export interface Options {
   /** Awaited, so nothing happens before the record of what led to it is stored. */
   publish: (input: Event.Input) => unknown
   /** Follow-up messages queued for this run since the last step; taken and appended before the next step. */
-  takeQueued?: () => string[]
+  takeQueued?: () => string[] | Promise<string[]>
   /** Declared output contract: structured result schema and/or expected workspace files. */
   output?: Agent.Info["output"]
   /** Rules the answer must meet before it is published. Unset, it is published once it is valid. */
@@ -898,7 +898,7 @@ function describeRequired(file: DeclaredFile) {
  * them before the next model call.
  */
 async function appendQueued(options: Options, state: State): Promise<{ appended: boolean; blocked?: string }> {
-  const queued = options.takeQueued?.() ?? []
+  const queued = (await options.takeQueued?.()) ?? []
   if (!queued.length) return { appended: false }
   let appended = false
   for (const content of queued) {
