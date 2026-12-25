@@ -368,6 +368,8 @@ export function status(
   knowledgeBaseID: Knowledge.Info["id"],
   documents: readonly Knowledge.Document[],
   embedding: { model: string; pending: ReadonlySet<string> } | undefined,
+  /** An OCR service is configured, so documents have background work even without an embedding model. */
+  ocr = false,
 ): Knowledge.IndexStatus {
   return {
     knowledgeBaseID,
@@ -380,14 +382,17 @@ export function status(
       ...(document.revision === undefined ? {} : { revision: document.revision }),
       chunks: document.chunks,
       uploadedAt: document.uploadedAt,
-      embedding: !embedding
-        ? "off"
-        : document.indexing === "running"
-          ? "indexing"
-          : !embedding.pending.has(document.id)
-            ? "indexed"
-            : (document.indexing ?? "pending"),
-      ...(embedding && document.indexingError !== undefined ? { error: document.indexingError } : {}),
+      embedding:
+        document.indexing && (embedding || ocr)
+          ? document.indexing === "running"
+            ? "indexing"
+            : "failed"
+          : !embedding
+            ? "off"
+            : embedding.pending.has(document.id)
+              ? "pending"
+              : "indexed",
+      ...((embedding || ocr) && document.indexingError !== undefined ? { error: document.indexingError } : {}),
     })),
   }
 }

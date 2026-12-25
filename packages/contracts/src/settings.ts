@@ -76,6 +76,16 @@ export const RunLimits = z.object({
 export type RunLimits = z.infer<typeof RunLimits>
 
 /** Persisted platform behavior settings, managed through the admin settings API. Secrets are never stored here. */
+/** The endpoint of an optional service the platform calls. */
+const ServiceUrl = z
+  .string()
+  .url()
+  .refine((value) => {
+    if (!URL.canParse(value)) return false
+    const url = new URL(value)
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password
+  }, "Use an http(s) URL without credentials")
+
 export const Info = z.object({
   /** Step limit for agents that do not set their own. */
   maxSteps: z.number().int().positive().default(10),
@@ -213,20 +223,27 @@ export const Info = z.object({
       reranker: z
         .object({
           /** Full endpoint that takes the Cohere and Jina `/rerank` request. An internal host needs egress approval. */
-          url: z
-            .string()
-            .url()
-            .refine((value) => {
-              if (!URL.canParse(value)) return false
-              const url = new URL(value)
-              return /^https?:$/.test(url.protocol) && !url.username && !url.password
-            }, "Use an http(s) URL without credentials"),
+          url: ServiceUrl,
           model: z.string().trim().min(1).max(200).optional(),
           /** Names an admin-owned encrypted secret holding the API key; the value is never stored here. */
           apiKeyRef: Secret.Name.optional(),
           timeoutMs: z.number().int().min(100).max(10_000).default(2000),
           /** How many passages the search hands to the reranker. */
           candidates: z.number().int().min(2).max(50).default(20),
+        })
+        .optional(),
+      /**
+       * A docling-serve service that reads scanned PDFs and keeps PDF tables as tables; unset (the default) leaves
+       * scanned PDFs refused and tables as plain text. Uploaded PDFs are sent to it, in the background.
+       */
+      ocr: z
+        .object({
+          /** Full convert endpoint, ending in `/v1/convert/source`. An internal host needs egress approval. */
+          url: ServiceUrl,
+          /** Names an admin-owned encrypted secret holding the API key; the value is never stored here. */
+          apiKeyRef: Secret.Name.optional(),
+          /** docling-serve itself stops waiting after `DOCLING_SERVE_MAX_SYNC_WAIT` seconds, 120 unless raised. */
+          timeoutMs: z.number().int().min(1000).max(600_000).default(120_000),
         })
         .optional(),
     })

@@ -129,8 +129,17 @@ user, while only their owner and admins may change them. Admins may manage every
 - `POST /api/knowledge/:knowledgeBaseID/documents` uploads a document as a raw body with its URI-encoded name in
   `X-File-Name` (the same upload style as skill files). The original bytes are kept in the private file store for
   download, and its text is extracted with the same PDF, Office, OpenDocument, RTF, HTML, EPUB and plain-text
-  extractor; scanned images with no text layer are refused. Documents are limited to `Knowledge.MAX_DOCUMENT_BYTES`
-  (25 MiB) and names are unique per base.
+  extractor; scanned images with no text layer are refused unless OCR is configured (below). Documents are limited to
+  `Knowledge.MAX_DOCUMENT_BYTES` (25 MiB) and names are unique per base.
+- OCR and table extraction are optional and off by default. Set
+  `knowledge.ocr = { url, apiKeyRef?, timeoutMs? }` in platform settings to a
+  [docling-serve](https://github.com/docling-project/docling-serve) `/v1/convert/source` endpoint; `apiKeyRef` names an
+  admin-owned secret, and an internal host such as the compose service `docling` (profile `ocr`) must be listed in
+  `egress.approvedInternalHosts`. PDF uploads are then sent to it in the background: scanned PDFs are accepted (with no
+  passages until it has read them), and a PDF with a text layer is searchable at once and has its passages replaced by
+  the service's Markdown, tables kept. When it fails, the text-layer passages stay and the document says `failed` with
+  the reason, until a retry or reindex reads it. Reindex also queues PDFs uploaded before OCR was configured. Image
+  files are not accepted, and other formats are not sent.
 - Extraction stores the full text in the file store and splits it into overlapping chunks of about 1,200 characters
   (preferring paragraph, line and word boundaries) in PostgreSQL through the `knowledge` store scope. Deleting a
   document or base removes its chunks and stored blobs. Deleting a base that an agent references is refused.

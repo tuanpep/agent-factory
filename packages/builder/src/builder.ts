@@ -1203,6 +1203,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     embedding: () => state.settings.knowledge.embedding,
     context: () => state.settings.knowledge.context,
     reranker: () => state.settings.knowledge.reranker,
+    ocr: () => state.settings.knowledge.ocr,
     approvedInternalHosts,
     resolveSecret: resolveGuardrailSecret,
     provider: (id) => {
