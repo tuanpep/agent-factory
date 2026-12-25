@@ -19,6 +19,7 @@ import { Guardrail } from "./guardrail"
 import { Evaluation } from "./evaluation"
 import { Health } from "./health"
 import { Integration } from "./integration"
+import { Keyring } from "./keyring"
 import { Knowledge } from "./knowledge"
 import { Manifest } from "./manifest"
 import { Marketplace } from "./marketplace"
@@ -225,6 +226,16 @@ export const routes = {
     list: { method: "GET", path: "/api/secrets", response: z.array(Secret.Metadata) },
     put: { method: "PUT", path: "/api/secrets/:name", body: Secret.PutInput, response: Secret.Metadata },
     remove: { method: "DELETE", path: "/api/secrets/:name" },
+  },
+  /** Which keys protect stored secrets, and moving them to the active key. Counts only, never values. */
+  keyring: {
+    status: { method: "GET", path: "/api/keyring", response: Keyring.Status },
+    rewrap: {
+      method: "POST",
+      path: "/api/keyring/rewrap",
+      body: Keyring.RewrapInput,
+      response: Keyring.RewrapResult,
+    },
   },
   connection: {
     list: { method: "GET", path: "/api/connections", response: z.array(Connection.Metadata) },

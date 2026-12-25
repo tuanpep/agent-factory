@@ -60,6 +60,9 @@ export const MATRIX: Record<string, Policy> = {
   "secret.put": "recent",
   "secret.remove": "recent",
 
+  "keyring.status": "admin-recent",
+  "keyring.rewrap": "admin-recent",
+
   "memory.list": "authenticated",
   "memory.approve": "authenticated",
   "memory.discard": "authenticated",

@@ -194,6 +194,12 @@ export function create(options: Options = {}) {
       remove: async (name: string) => void (await send(Api.routes.secret.remove, { params: { name } })),
     },
 
+    keyring: {
+      status: async () => read(await send(Api.routes.keyring.status), Api.routes.keyring.status.response),
+      rewrap: async (input: z.input<typeof Api.routes.keyring.rewrap.body> = {}) =>
+        read(await send(Api.routes.keyring.rewrap, { body: input }), Api.routes.keyring.rewrap.response),
+    },
+
     memory: {
       list: async (query: Memory.ListQuery = {}) =>
         read(await send(Api.routes.memory.list, { query: defined(query) }), Api.routes.memory.list.response),

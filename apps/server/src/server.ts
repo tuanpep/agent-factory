@@ -17,6 +17,7 @@ import type { Mailer } from "@xone/builder/mailer"
 import { RateLimit } from "@xone/builder/rate-limit"
 import { ConnectionStore } from "@xone/builder/connection-store"
 import { ProviderStore } from "@xone/builder/provider-store"
+import type { Rewrap } from "@xone/builder/rewrap"
 import { SecretBox } from "@xone/builder/secret-box"
 import { SecretStore } from "@xone/builder/secret-store"
 import { Artifact } from "@xone/contracts/artifact"
@@ -48,6 +49,7 @@ import { registryHandlers } from "./handlers/registry"
 import { runHandlers } from "./handlers/run"
 import { scoreHandlers } from "./handlers/score"
 import { searchHandlers } from "./handlers/search"
+import { keyringHandlers } from "./handlers/keyring"
 import { secretHandlers } from "./handlers/secret"
 import { sessionHandlers } from "./handlers/session"
 import { settingsHandlers } from "./handlers/settings"
@@ -93,6 +95,8 @@ type Application = {
   resolveSecret: (name: string, pinned?: string) => Promise<string | undefined>
   /** Active admins who have a secret of that name. */
   holders: (name: string) => Promise<string[]>
+  /** Everything that keeps sealed values, for re-wrapping. */
+  sealedStores: Rewrap.Stores
   secretBox?: SecretBox.Box
   audit: AuditStore.Store
   rateLimit: RateLimit.Store
@@ -168,6 +172,7 @@ export async function compose(
   // Keep the role and name caches current as users are created, renamed, promoted, demoted or deleted. Every signed-in
   // request reads its account here, so a change made by another server is picked up too.
   const liveIdentity: IdentityStore.Store = {
+    replaceMfaSecret: (userID, field, expected, next) => identity.replaceMfaSecret(userID, field, expected, next),
     listUsers: () => identity.listUsers(),
     user: async (id) => {
       const account = await identity.user(id)
@@ -293,6 +298,7 @@ export async function compose(
     identity: liveIdentity,
     resolveSecret,
     holders,
+    sealedStores: { secrets: secretStore, providers, connections, identity, channels: channelStore },
     secretBox,
     audit,
     rateLimit,
@@ -313,6 +319,7 @@ export function create(
     identity,
     resolveSecret,
     holders,
+    sealedStores,
     secretBox,
     audit,
     rateLimit,
@@ -381,6 +388,7 @@ export function create(
       )
       .route("/", runAsHandlers(identity))
       .route("/", secretHandlers(app, { secretUses }))
+      .route("/", keyringHandlers(app, { stores: sealedStores, box: secretBox, audit }))
       .route("/", memoryHandlers(app))
       .route("/", knowledgeHandlers(app))
       .route("/", agentHandlers(app, identity))
