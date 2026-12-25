@@ -16,7 +16,7 @@ export function searchHandlers(app: Builder.Info, artifacts: Artifacts.Service) 
     const needle = term.toLowerCase()
     const actor = Middleware.actorOf(c)
     const admin = Access.isAdmin(actor)
-    const runIDs = admin ? undefined : (await app.engine.store.listByUser(actor.id)).map((run) => run.id)
+    const runIDs = admin ? undefined : await app.engine.store.runIDsByUser(actor.id)
     const [sessions, files] = await Promise.all([
       app.engine.listSessions({ ...(term ? { q: term } : {}), limit, offset: 0 }, admin ? undefined : actor.id),
       artifacts.search({

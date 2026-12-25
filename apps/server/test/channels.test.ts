@@ -257,7 +257,7 @@ async function setup(adapter: keyof typeof adapters, options: Options = {}) {
     return { asked: asked!, wait: wait!, actionID }
   }
 
-  const sessionOf = async (client: Client.Client) => (await client.run.list())[0]!.sessionID!
+  const sessionOf = async (client: Client.Client) => (await client.run.list()).items[0]!.sessionID!
 
   return {
     ...{ url, app, application, admin, alice, bob, tickets, channel, binding, agent, stores, channelStore },
@@ -285,13 +285,15 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       expect((await ctx.post(ctx.message("E1", "hello"))).status).toBe("duplicate")
       // The same event ID for something else starts nothing either.
       expect((await ctx.post(ctx.message("E1", "other words"))).status).toBe("ignored")
-      expect(await ctx.alice.client.run.list()).toHaveLength(1)
+      expect((await ctx.alice.client.run.list()).items).toHaveLength(1)
 
       await ctx.post(ctx.message("E2", "again"))
       const messages = await ctx.received(2)
       const sessionID = await ctx.sessionOf(ctx.alice.client)
-      expect(await ctx.alice.client.run.list()).toHaveLength(2)
-      expect(new Set((await ctx.alice.client.run.list()).map((run) => run.sessionID))).toEqual(new Set([sessionID]))
+      expect((await ctx.alice.client.run.list()).items).toHaveLength(2)
+      expect(new Set((await ctx.alice.client.run.list()).items.map((run) => run.sessionID))).toEqual(
+        new Set([sessionID]),
+      )
       expect((await ctx.alice.client.session.list()).items).toHaveLength(1)
       expect(messages.map((entry) => [entry.threadID, entry.text, entry.link])).toEqual([
         ["T1", "You said: hello", `${CHAT}/?chat=${sessionID}`],
@@ -321,7 +323,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       expect((await ctx.post(ctx.message("E1", "hello"))).status).toBe("duplicate")
       await ctx.received(1)
 
-      expect(await ctx.alice.client.run.list()).toHaveLength(1)
+      expect((await ctx.alice.client.run.list()).items).toHaveLength(1)
       expect(ctx.channel.messages.map((entry) => entry.text)).toEqual(["You said: hello"])
     })
 
@@ -342,7 +344,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       // The event ID was not used up by any of them.
       expect((await ctx.post(event)).status).toBe("accepted")
       await ctx.received(1)
-      expect(await ctx.alice.client.run.list()).toHaveLength(1)
+      expect((await ctx.alice.client.run.list()).items).toHaveLength(1)
     })
 
     test("an unmapped sender gets nothing, and neither does another user in someone's thread", async () => {
@@ -351,7 +353,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       const stranger = ctx.message("E1", "hello", { senderID: "U-eve" })
       expect((await ctx.post(stranger)).status).toBe("ignored")
       await ctx.work.tick()
-      expect(await ctx.admin.client.run.list()).toHaveLength(0)
+      expect((await ctx.admin.client.run.list()).items).toHaveLength(0)
       expect(ctx.channel.requests).toEqual([])
       // Mapping the sender later does not revive the message.
       await ctx.admin.client.channel.addSender(ctx.binding.id, { senderID: "U-eve", userID: ctx.bob.account.id })
@@ -361,7 +363,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       await ctx.received(1)
       expect((await ctx.post(ctx.message("E3", "me too", { senderID: "U-bob" }))).status).toBe("ignored")
       await ctx.work.tick()
-      expect(await ctx.admin.client.run.list()).toHaveLength(1)
+      expect((await ctx.admin.client.run.list()).items).toHaveLength(1)
       expect(ctx.channel.messages).toHaveLength(1)
     })
 
@@ -447,7 +449,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       const [wait] = await ctx.alice.client.wait.list()
       expect(wait).toMatchObject({ status: "pending" })
       expect(ctx.tickets.writes).toEqual([])
-      expect(await ctx.alice.client.run.list()).toHaveLength(1)
+      expect((await ctx.alice.client.run.list()).items).toHaveLength(1)
 
       await ctx.alice.client.wait.reply(wait!.id, { action: "once" })
       // The held message then runs in the same conversation.
@@ -465,7 +467,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       await ctx.admin.client.agent.publish(ctx.agent.id)
       await ctx.post(ctx.message("E1", "hello"))
       const [reply] = await ctx.received(1)
-      const [run] = await ctx.alice.client.run.list()
+      const [run] = (await ctx.alice.client.run.list()).items
       expect(run).toMatchObject({ status: "completed", stopReason: "criteria_unmet" })
       expect(reply!.text.startsWith(`${Channels.UNVERIFIED}\n\nYou said:`)).toBe(true)
     })
@@ -553,7 +555,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       expect(await ctx.alice.client.wait.list()).toEqual([wait])
 
       await ctx.alice.client.wait.reply(wait.id, { action: "once" })
-      await waitFor(async () => (await ctx.alice.client.run.list())[0]!.status === "completed")
+      await waitFor(async () => (await ctx.alice.client.run.list()).items[0]!.status === "completed")
       const followUp = await ctx.alice.client.run.create({ sessionID, task: "and now?" })
       await waitFor(async () => (await ctx.alice.client.run.get(followUp.id)).status === "completed")
       ctx.clock.offset = MINUTE

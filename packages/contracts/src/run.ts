@@ -341,3 +341,26 @@ export const Info = z.object({
   usage: TokenUsage.Info,
 })
 export type Info = z.infer<typeof Info>
+
+/** Filters and cursor for the run list, newest first. String fields are URL query values. */
+export const ListQuery = z.object({
+  /** `nextCursor` of the page before: only runs older than it are listed. */
+  cursor: z
+    .string()
+    .max(200)
+    .regex(/^[\w-]+$/, "Use the nextCursor of the page before")
+    .optional(),
+  /** 50 when left out. */
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  agentID: z.string().min(1).max(200).optional(),
+  status: z.union([z.literal("running"), Status]).optional(),
+  /** Leaves delegated (subagent) runs out. */
+  topLevel: z.enum(["true"]).optional(),
+  /** Only runs that belong to no session. */
+  sessionless: z.enum(["true"]).optional(),
+})
+export type ListQuery = z.infer<typeof ListQuery>
+
+/** One page of runs. `nextCursor` is null on the last page. */
+export const Page = z.object({ items: z.array(Info), nextCursor: z.string().nullable() })
+export type Page = z.infer<typeof Page>

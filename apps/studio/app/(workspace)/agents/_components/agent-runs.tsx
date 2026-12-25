@@ -13,17 +13,15 @@ import { useResource } from "@/app/_lib/use-request";
 import { formatHistoryDate } from "../_lib/history";
 
 const SHOWN = 10;
-const loadRuns = () => client.run.list();
 
 /** The newest runs of this agent among the ones the viewer may see. */
 export function AgentRuns({ agentID }: { agentID: string }) {
   const t = useTranslations("Agents.runs");
   const locale = useLocale();
-  const runs = useResource("run.list", loadRuns);
-  const rows = (runs.data ?? [])
-    .filter((run) => run.agentID === agentID)
-    .toSorted((left, right) => right.createdAt.localeCompare(left.createdAt))
-    .slice(0, SHOWN);
+  const runs = useResource(`run.list:agent:${agentID}`, () =>
+    client.run.list({ agentID, limit: SHOWN }),
+  );
+  const rows = runs.data?.items ?? [];
   const columns: DataTableColumn<Run.Info>[] = [
     {
       key: "task",

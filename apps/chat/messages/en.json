@@ -193,6 +193,7 @@
     "workspaceError": "Couldn’t load the workspace",
     "conversationError": "Couldn’t load this conversation",
     "loadingChat": "Loading…",
+    "olderRuns": "Load older runs",
     "noStandaloneRuns": "No recent standalone runs",
     "noAgents": "No agents yet",
     "configureAgent": "Create an agent in Studio, then reload Chat.",

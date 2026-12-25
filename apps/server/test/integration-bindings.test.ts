@@ -271,7 +271,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       const second = await ctx.start(clerk.key, "same", { task: "hello" })
 
       expect([first.status, second.status]).toEqual([201, 201])
-      const runs = await clerk.client.run.list()
+      const runs = (await clerk.client.run.list()).items
       expect(runs).toHaveLength(2)
       expect(runs.every((run) => run.request === undefined && run.parts !== undefined)).toBe(true)
       expect((await ctx.admin.client.integration.list(clerk.id)).length).toBe(0)
@@ -295,7 +295,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       const conflict = await ctx.start(clerk.key, "order-1", { task: "take something else" })
       expect(conflict.status).toBe(409)
       expect(JSON.stringify(await conflict.json())).not.toContain(runs[0]!.id)
-      expect(await clerk.client.run.list()).toHaveLength(1)
+      expect((await clerk.client.run.list()).items).toHaveLength(1)
       expect((await ctx.start(clerk.key, "bad id!", { task: "x" })).status).toBe(400)
     })
 
@@ -321,7 +321,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       for (const client of [other, two.client]) {
         expect(await status(client.run.get(mine.id))).toBe(404)
         expect(await status(client.run.artifacts(mine.id))).toBe(404)
-        expect(await client.run.list()).toEqual([])
+        expect((await client.run.list()).items).toEqual([])
       }
       const theirs = await other.integration.start("shared", { task: "other words" })
       expect(theirs.id).not.toBe(mine.id)
@@ -374,7 +374,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       for (const [index, body] of denied.entries())
         expect((await ctx.start(clerk.key, `denied-${index}`, body)).status).toBe(403)
       expect((await ctx.request(clerk.key, "/api/runs", { task: "x" })).status).toBe(400)
-      expect(await clerk.client.run.list()).toEqual([])
+      expect((await clerk.client.run.list()).items).toEqual([])
 
       const run = await clerk.client.integration.start("pinned", { task: "x", version: 1 })
       expect(await ended(clerk.client, "pinned")).toMatchObject({ runID: run.id, version: 1, bindingID: binding.id })
@@ -502,7 +502,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       // A new request ID for the same input starts nothing.
       const retried = await ctx.start(clerk.key, "t-2", { task: "ticket 7" })
       expect(retried.status).toBe(409)
-      expect(await clerk.client.run.list()).toHaveLength(1)
+      expect((await clerk.client.run.list()).items).toHaveLength(1)
       // Other input that leads to the identical write is admitted, but the write is not sent again.
       await clerk.client.integration.start("t-3", { task: "please file ticket 7" })
       const other = await ended(clerk.client, "t-3")

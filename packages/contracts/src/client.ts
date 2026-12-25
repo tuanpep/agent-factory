@@ -993,7 +993,9 @@ export function create(options: Options = {}) {
     },
 
     run: {
-      list: async () => read(await send(Api.routes.run.list), Api.routes.run.list.response),
+      /** One page, newest first. Pass `nextCursor` back as `cursor` for the older ones. */
+      list: async (query: Run.ListQuery = {}) =>
+        read(await send(Api.routes.run.list, { query: definedNumbers(query) }), Api.routes.run.list.response),
       get: async (runID: string) =>
         read(await send(Api.routes.run.get, { params: { runID } }), Api.routes.run.get.response),
       artifacts: async (runID: string, signal?: AbortSignal) =>

@@ -110,7 +110,7 @@ test("artifact previews and downloads preserve the conversation and draft", asyn
       case "/api/agents":
         return route.fulfill({ json: [agent] });
       case "/api/runs":
-        return route.fulfill({ json: [] });
+        return route.fulfill({ json: { items: [], nextCursor: null } });
       case "/api/sessions":
         return route.fulfill({ json: sessionPage([session]) });
       case `/api/sessions/${session.id}`:

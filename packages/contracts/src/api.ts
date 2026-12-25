@@ -1120,7 +1120,7 @@ export const routes = {
     },
   },
   run: {
-    list: { method: "GET", path: "/api/runs", response: z.array(Run.Info) },
+    list: { method: "GET", path: "/api/runs", query: Run.ListQuery, response: Run.Page },
     create: { method: "POST", path: "/api/runs", body: Run.CreateInput, response: Run.Info },
     get: { method: "GET", path: "/api/runs/:runID", response: Run.Info },
     artifacts: { method: "GET", path: "/api/runs/:runID/artifacts", response: z.array(Artifact.Info) },

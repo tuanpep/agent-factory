@@ -202,7 +202,7 @@ async function start(adapter: "memory" | "postgres") {
     const events = await runs.events(created.id)
     const api = {
       info,
-      list: await admin.client.run.list(),
+      list: (await admin.client.run.list()).items,
       session: await admin.client.session.get(session.id),
       artifacts: await admin.client.run.artifacts(created.id),
     }

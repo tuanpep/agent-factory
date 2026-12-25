@@ -442,6 +442,50 @@ for (const [name, make] of Object.entries(adapters)) {
       expect((await store.savedRules()).map((saved) => saved.id)).toEqual(["rul_2"])
     })
 
+    test("pages runs newest first behind a cursor, with filters that combine", async () => {
+      await using made = await make()
+      const store = made.store
+      const create = (id: string, extra: Partial<Parameters<typeof store.create>[0]> = {}) =>
+        store.create({ id, task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1", ...extra })
+      // A NUL or a backslash anywhere in a run must not stop its lookup fields being read.
+      await create("run_a", { userID: "usr_a", task: "nul \u0000, lone \ud800 and \\u0000 text \\" })
+      await create("run_b", { userID: "usr_b", agentID: "b" })
+      await create("run_c", { userID: "usr_a", parentRunID: "run_a", triggerID: "trg_1" })
+      await create("run_d", { userID: "usr_a", origin: { kind: "agent_key", keyID: "key_1" } })
+      await store.finish("run_a", "proc_1", {
+        status: "completed",
+        answer: "a \u0000 b",
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 2 },
+        messages: [],
+      })
+      const ids = async (query: Parameters<typeof store.listPage>[0]) =>
+        (await store.listPage(query)).items.map((run) => run.id)
+
+      const first = await store.listPage({ limit: 3 })
+      expect(first.items.map((run) => run.id)).toEqual(["run_d", "run_c", "run_b"])
+      expect(first.nextCursor).toBe("run_b")
+      // A run started between pages neither repeats nor shifts the next one.
+      await create("run_e", { userID: "usr_a" })
+      const rest = await store.listPage({ limit: 3, cursor: first.nextCursor! })
+      expect(rest.items.map((run) => run.id)).toEqual(["run_a"])
+      expect(rest.nextCursor).toBeNull()
+      expect((await store.listPage({ limit: 1, cursor: "run_b" })).nextCursor).toBeNull()
+
+      expect(await ids({ userID: "usr_a" })).toEqual(["run_e", "run_d", "run_c", "run_a"])
+      expect(await ids({ userID: "usr_a", topLevel: true, cursor: "run_e" })).toEqual(["run_d", "run_a"])
+      expect(await ids({ agentID: "b" })).toEqual(["run_b"])
+      expect(await ids({ agentKeyID: "key_1" })).toEqual(["run_d"])
+      expect(await ids({ userID: "usr_a", status: "completed" })).toEqual(["run_a"])
+      expect(await ids({ status: "running", sessionless: true, topLevel: true })).toEqual(["run_e", "run_d", "run_b"])
+      expect(await store.runIDsByUser("usr_a")).toEqual(["run_e", "run_d", "run_c", "run_a"])
+      expect(await store.runningForTrigger("trg_1")).toBe(1)
+      expect((await store.children("run_a")).map((run) => run.id)).toEqual(["run_c"])
+      expect(await store.costSince({ since: "2000-01-01T00:00:00.000Z", userID: "usr_a" })).toBe(2)
+    })
+
     test("lists newest first and finds running runs whose owner's lease is stale or missing", async () => {
       await using made = await make()
       const store = made.store

@@ -45,25 +45,25 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   return (
     new Hono()
       .get(Api.routes.run.list.path, async (c) => {
+        const parsed = Http.query(c.req.raw, Api.routes.run.list.query)
+        if ("response" in parsed) return parsed.response
         const actor = Middleware.actorOf(c)
         const key = Middleware.agentKeyOf(c)
-        if (key) {
-          const binding = await bindingOf(key, "status")
-          const own = (await engine.store.listByUser(actor.id)).filter((run) => keyRun(run, key))
-          const shown = binding
-            ? await Promise.all(
-                own.filter((run) => run.parentRunID === null).map((run) => app.integrations.project(run, binding)),
-              )
-            : own
-          return Http.json(await served(shown, actor))
-        }
-        const runs = Access.isAdmin(actor) ? await engine.store.list() : await engine.store.listByUser(actor.id)
-        return Http.json(
-          await served(
-            runs.filter((run) => visible(run, actor)),
-            actor,
-          ),
-        )
+        const binding = await bindingOf(key, "status")
+        const { topLevel, sessionless, ...filters } = parsed.data
+        const page = await engine.store.listPage({
+          ...filters,
+          sessionless: sessionless === "true",
+          // A bound key sees no delegated run.
+          topLevel: topLevel === "true" || binding !== undefined,
+          // Only an admin's own browser or token sees other people's runs, and legacy unowned ones.
+          ...(key || !Access.isAdmin(actor) ? { userID: actor.id } : {}),
+          ...(key ? { agentKeyID: key.id } : {}),
+        })
+        const shown = binding
+          ? await Promise.all(page.items.map((run) => app.integrations.project(run, binding)))
+          : page.items
+        return Http.json({ ...page, items: await served(shown, actor) })
       })
       /** Starts a run that lives on the server, and answers at once. */
       .post(Api.routes.run.create.path, async (c) => {

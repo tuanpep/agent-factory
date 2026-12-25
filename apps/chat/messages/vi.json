@@ -193,6 +193,7 @@
     "workspaceError": "Không tải được không gian làm việc",
     "conversationError": "Không tải được cuộc trò chuyện này",
     "loadingChat": "Đang tải…",
+    "olderRuns": "Tải lượt chạy cũ hơn",
     "noStandaloneRuns": "Không có lượt chạy độc lập gần đây",
     "noAgents": "Chưa có trợ lý",
     "configureAgent": "Tạo một trợ lý trong Studio rồi tải lại Chat.",

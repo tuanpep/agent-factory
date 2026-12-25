@@ -117,6 +117,30 @@ export interface ListSessionsQuery {
   offset?: number
 }
 
+/** One page of runs, newest first. Filters combine. */
+export interface RunPageQuery {
+  userID?: string
+  agentID?: string
+  /** Only runs started with this agent key. */
+  agentKeyID?: string
+  status?: Run.Info["status"]
+  /** Leaves delegated runs out. */
+  topLevel?: boolean
+  /** Only runs that belong to no session. */
+  sessionless?: boolean
+  /** A run ID: only runs created before it. */
+  cursor?: string
+  limit?: number
+}
+
+export const RUN_PAGE_LIMIT = 50
+
+/** Cuts `limit + 1` newest-first runs into a page and the cursor that continues it. */
+export function runPage(found: Run.Info[], limit: number): Run.Page {
+  const items = found.slice(0, limit)
+  return { items, nextCursor: found.length > limit ? items.at(-1)!.id : null }
+}
+
 export type WriteInput = Pick<Run.Write, "id" | "runID" | "step" | "callID" | "tool" | "arguments" | "repeatable"> & {
   /** Where identical writes hold each other back: the session, or else the run at the top of the delegation tree. */
   scope: string
@@ -218,8 +242,12 @@ export interface Store {
   getRuns(ids: string[]): Promise<Map<string, Run.Info>>
   /** Newest first. */
   list(limit?: number): Promise<Run.Info[]>
-  /** Every run started by this user, newest first, without the list page limit. */
+  /** Newest first by ID, at most `limit` (`RUN_PAGE_LIMIT`) of the runs matching the query. */
+  listPage(query?: RunPageQuery): Promise<Run.Page>
+  /** Every run started by this user, newest first. For totals; lists use `listPage`. */
   listByUser(userID: string): Promise<Run.Info[]>
+  /** The IDs of `listByUser`, without reading the runs. */
+  runIDsByUser(userID: string): Promise<string[]>
   /** How many runs a trigger currently has in flight, for per-trigger concurrency limits. */
   runningForTrigger(triggerID: string): Promise<number>
   /** Direct child runs this run delegated, oldest first. */
@@ -446,6 +474,29 @@ export function memory(): Store {
         .map((run) => run.info)
         .reverse()
         .slice(0, limit),
+    listPage: async (query = {}) => {
+      const limit = query.limit ?? RUN_PAGE_LIMIT
+      const found = [...runs.values()]
+        .map((run) => run.info)
+        .filter(
+          (info) =>
+            (query.userID === undefined || info.userID === query.userID) &&
+            (query.agentID === undefined || info.agentID === query.agentID) &&
+            (query.agentKeyID === undefined ||
+              (info.origin?.kind === "agent_key" && info.origin.keyID === query.agentKeyID)) &&
+            (query.status === undefined || info.status === query.status) &&
+            (!query.topLevel || info.parentRunID === null) &&
+            (!query.sessionless || info.sessionID === null) &&
+            (query.cursor === undefined || info.id < query.cursor),
+        )
+        .toSorted((a, b) => (a.id < b.id ? 1 : -1))
+      return runPage(found.slice(0, limit + 1), limit)
+    },
+    runIDsByUser: async (userID) =>
+      [...runs.values()]
+        .filter((run) => run.info.userID === userID)
+        .map((run) => run.info.id)
+        .reverse(),
     listByUser: async (userID) =>
       [...runs.values()]
         .filter((run) => run.info.userID === userID)
