@@ -4,6 +4,7 @@ import {
   Alert,
   Button,
   Group,
+  NumberInput,
   Paper,
   PasswordInput,
   Select,
@@ -41,6 +42,7 @@ import {
   validateSsoSettings,
   type SsoProviderDraft,
 } from "../_lib/sso-settings";
+import { validateRunLimits } from "../_lib/run-limits";
 
 function SsoSettingsForm({
   settings,
@@ -59,6 +61,12 @@ function SsoSettingsForm({
   );
   const [exportContent, setExportContent] = useState(
     settings.telemetry.exportContent,
+  );
+  const [perUser, setPerUser] = useState<number | string>(
+    settings.runLimits.perUser ?? "",
+  );
+  const [total, setTotal] = useState<number | string>(
+    settings.runLimits.total ?? "",
   );
   const { issues, pending } = form;
 
@@ -84,8 +92,12 @@ function SsoSettingsForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     const parsed = validateSsoSettings(drafts);
-    if ("issues" in parsed) {
-      form.invalid(parsed.issues);
+    const limits = validateRunLimits({ perUser, total });
+    if ("issues" in parsed || "issues" in limits) {
+      form.invalid({
+        ...("issues" in parsed ? parsed.issues : {}),
+        ...("issues" in limits ? limits.issues : {}),
+      });
       return;
     }
     const saved = await form.save(async () => {
@@ -104,6 +116,7 @@ function SsoSettingsForm({
         ...settings,
         sso: { providers: parsed.providers },
         telemetry: { exportContent },
+        runLimits: limits.runLimits,
       });
     });
     if (!saved) return;
@@ -342,6 +355,34 @@ function SsoSettingsForm({
             );
           })}
         </FormSection>
+        <FormSection id="run-limit-settings" title={t("runLimits.title")}>
+          <Text size="sm" c="dimmed">
+            {t("runLimits.hint")}
+          </Text>
+          {(
+            [
+              ["perUser", perUser, setPerUser],
+              ["total", total, setTotal],
+            ] as const
+          ).map(([key, value, set]) => (
+            <NumberInput
+              key={key}
+              id={fieldAnchorId(`runLimits.${key}`)}
+              label={t(`runLimits.${key}`)}
+              placeholder={t("runLimits.unlimited")}
+              min={1}
+              allowDecimal={false}
+              allowNegative={false}
+              value={value}
+              onChange={(next) => {
+                form.touched();
+                set(next);
+              }}
+              error={issueAt(issues, `runLimits.${key}`)}
+              disabled={pending}
+            />
+          ))}
+        </FormSection>
         <FormSection id="telemetry-settings" title={t("telemetry.title")}>
           <Switch
             label={t("telemetry.exportContent")}
@@ -360,7 +401,7 @@ function SsoSettingsForm({
   );
 }
 
-/** Admin platform settings: single sign-on providers with write-only client secrets, and telemetry content. */
+/** Admin platform settings: single sign-on providers with write-only client secrets, run limits and telemetry content. */
 export function SettingsPage() {
   const t = useTranslations("Settings");
   return (

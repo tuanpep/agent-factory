@@ -48,6 +48,7 @@ export interface Behavior {
   toolOutputMaxChars?: number
   repeatLimit?: number
   quotas?: SettingsContract.Info["quotas"]
+  runLimits?: SettingsContract.Info["runLimits"]
   leaseMs?: number
   maxResumes?: number
   titles?: boolean
@@ -92,6 +93,7 @@ export interface Options {
   toolOutputMaxChars?: number
   repeatLimit?: number
   quotas?: SettingsContract.Info["quotas"]
+  runLimits?: SettingsContract.Info["runLimits"]
   /** Live behavior provider; each new run and recovery snapshot current values for its agent. */
   settings?: (agent?: Agent.Info) => Behavior
   /** How often a waiting call reads its wait again, for replies another process accepted. Defaults to a second. */
@@ -216,6 +218,8 @@ type Launch = {
   recovery?: Recovery
   /** The run takes over its parent's conversation. */
   handoff?: boolean
+  /** Gives back the place a new run already holds under the run limits. */
+  freeSlot?: () => void
   /** The run does nothing until this resolves, and fails if it rejects. */
   after?: Promise<void>
 }
@@ -328,6 +332,22 @@ export class QueuedInputError extends ConflictError {
   }
 }
 
+/** As many runs as the platform allows are going on already. Nothing was stored or called. */
+export class RunLimitError extends Error {
+  override name = "RunLimitError"
+  constructor(
+    readonly scope: "user" | "total",
+    readonly limit: number,
+  ) {
+    const count = `${limit} ${limit === 1 ? "run" : "runs"} in progress, the most allowed at once`
+    super(
+      scope === "user"
+        ? `You already have ${count}. Wait for one to finish or cancel one, then try again.`
+        : `The server already has ${count}. Try again after one finishes.`,
+    )
+  }
+}
+
 /** The run's input does not satisfy the agent it resolved to. Nothing was stored or called. */
 export class InputError extends Error {
   override name = "InputError"
@@ -371,6 +391,25 @@ export function create(options: Options) {
   // Runs that ended while the store was failing: their outcome is recorded by a later `recover`.
   const unrecorded = new Map<string, Store.Outcome>()
   const live = (runID: string) => active.has(runID) || unrecorded.has(runID)
+  // One entry per top-level run being stored or going on here. A delegated run works in its parent's place, so a
+  // parent never waits for a place its own child needs.
+  const slots = new Set<{ userID?: string }>()
+  const occupy = (userID: string | undefined) => {
+    const slot = { userID }
+    slots.add(slot)
+    return () => void slots.delete(slot)
+  }
+  /** Checks the limits and takes a place in one step, so starts that race cannot both take the last one. */
+  function takeSlot(userID: string | undefined, limits: Behavior["runLimits"]) {
+    if (
+      limits?.perUser !== undefined &&
+      userID !== undefined &&
+      [...slots].filter((slot) => slot.userID === userID).length >= limits.perUser
+    )
+      throw new RunLimitError("user", limits.perUser)
+    if (limits?.total !== undefined && slots.size >= limits.total) throw new RunLimitError("total", limits.total)
+    return occupy(userID)
+  }
   // Orphans being taken over: adopted, perhaps, but not yet going on here.
   const taking = new Map<string, Promise<Taken>>()
   // Delegation bookkeeping, kept while a run is active.
@@ -935,11 +974,20 @@ export function create(options: Options) {
     const collapsed = task.replace(/\s+/g, " ").trim()
     const fallback =
       session?.title === DEFAULT_TITLE && collapsed !== "" ? collapsed.slice(0, Title.MAX_LENGTH) : undefined
-    const info = session
-      ? await options.store.continueSession({ ...run, sessionID: session.id }, session.lastRunID, fallback)
-      : await options.store.create(run)
+    const freeSlot = parent ? undefined : takeSlot(userID, own.runLimits)
+    const info = await (
+      session
+        ? options.store.continueSession({ ...run, sessionID: session.id }, session.lastRunID, fallback)
+        : options.store.create(run)
+    ).catch((cause: unknown) => {
+      freeSlot?.()
+      throw cause
+    })
     // Another request continued the session since it was read.
-    if (!info) throw stillRunning()
+    if (!info) {
+      freeSlot?.()
+      throw stillRunning()
+    }
     // A task that cannot fit the window stops before any model call, the title's included.
     const roomy =
       !settings.context ||
@@ -963,6 +1011,7 @@ export function create(options: Options) {
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       ...(input.tainted ? { tainted: true } : {}),
       settings,
+      ...(freeSlot ? { freeSlot } : {}),
       ...(mode?.handoff ? { handoff: true } : {}),
       ...(announced ? { after: announced.promise } : {}),
     })
@@ -1160,8 +1209,23 @@ export function create(options: Options) {
   function launch(
     info: Run.Info,
     compiled: Agent.Info,
-    { tools, parent, history, attachments, tainted, resume, delegated, settings, recovery, handoff, after }: Launch,
+    {
+      tools,
+      parent,
+      history,
+      attachments,
+      tainted,
+      resume,
+      delegated,
+      settings,
+      recovery,
+      handoff,
+      after,
+      freeSlot: held,
+    }: Launch,
   ) {
+    // A resumed run was accepted before, so it takes its place without being checked.
+    const freeSlot = held ?? (parent ? undefined : occupy(info.userID))
     // A child taken over after a restart shares its parent's budget again, and gets no more than it was given before.
     const { maxSteps: _, ...given } = info.snapshot?.limits ?? { maxSteps: 0, ...compiled.budget }
     const shared =
@@ -1422,6 +1486,8 @@ export function create(options: Options) {
           correcting,
         ].forEach((map) => map.delete(info.id))
         pool.clear(info.id)
+        // Before the last event is out, so whoever hears the run ended may start another.
+        freeSlot?.()
         if (parent) children.get(parent.runID)?.delete(info.id)
         await close(info.id, total).catch((cause: unknown) => {
           console.error(`Could not record the end of run ${info.id}; trying again later.`, cause)
@@ -2146,6 +2212,7 @@ function snapshot(options: Options, agent?: Agent.Info): Behavior {
     toolOutputMaxChars: options.toolOutputMaxChars,
     repeatLimit: options.repeatLimit,
     quotas: options.quotas,
+    runLimits: options.runLimits,
     leaseMs: options.leaseMs,
     maxResumes: options.maxResumes,
     titles: options.titles,

@@ -62,6 +62,19 @@ export const Quotas = z
   .prefault({})
 export type Quotas = z.infer<typeof Quotas>
 
+/**
+ * The most runs one server process works on at once. A new run over a limit is refused (`429 rate_limited`), and a
+ * channel message waits. Delegated runs share their parent's place, and a run resumed after a restart is never refused
+ * but does take a place. Unset: no limit.
+ */
+export const RunLimits = z.object({
+  /** Runs of one user. */
+  perUser: z.number().int().positive().optional(),
+  /** Runs of everyone together. */
+  total: z.number().int().positive().optional(),
+})
+export type RunLimits = z.infer<typeof RunLimits>
+
 /** Persisted platform behavior settings, managed through the admin settings API. Secrets are never stored here. */
 export const Info = z.object({
   /** Step limit for agents that do not set their own. */
@@ -208,6 +221,7 @@ export const Info = z.object({
     .prefault({}),
   /** Optional daily/monthly cost quotas per signed-in user and per agent, in US dollars. */
   quotas: Quotas,
+  runLimits: RunLimits.prefault({}),
   /** Live scoring behavior. `budget` limits model-judge scorer cost per UTC day, in US dollars. */
   scoring: z
     .object({
