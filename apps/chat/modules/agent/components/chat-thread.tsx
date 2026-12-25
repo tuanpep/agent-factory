@@ -26,6 +26,7 @@ export function ChatThread({
   session,
   byID,
   stopFor,
+  onBranch,
   onOpenActivity,
 }: {
   threadKey: string;
@@ -35,6 +36,7 @@ export function ChatThread({
   session: ReturnType<typeof useAgentRuns>["sessions"][number] | undefined;
   byID: ReadonlyMap<string, RunView>;
   stopFor: (runID: string) => RunStop;
+  onBranch: (runID: string, task?: string) => Promise<void>;
   onOpenActivity: (id: string) => void;
 }) {
   const t = useTranslations("Agent");
@@ -160,6 +162,12 @@ export function ChatThread({
           onRetryArtifacts={() => state.refreshArtifacts(run.runID)}
           onOpenActivity={() => onOpenActivity(run.runID)}
           onFollowUp={followUp}
+          // A handed-off agent's turn holds no message of the person's.
+          onBranch={
+            history || busy || run.parentRunID
+              ? undefined
+              : (task) => onBranch(run.runID, task)
+          }
         />
       ))}
     </Transcript>

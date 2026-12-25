@@ -3480,6 +3480,13 @@
   "Settings": {
     "title": "Settings",
     "intro": "Configure single sign-on for Studio and Chat, and what telemetry exports.",
+    "runLimits": {
+      "title": "Concurrent runs",
+      "hint": "How many runs may be in progress at once on one server. A new run over a limit is refused; messages from channels wait. Leave a field empty for no limit.",
+      "perUser": "Per user",
+      "total": "All users together",
+      "unlimited": "No limit"
+    },
     "telemetry": {
       "title": "Telemetry",
       "exportContent": "Export content",

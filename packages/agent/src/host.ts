@@ -66,6 +66,8 @@ export interface Settings {
   approvedSwitch?: boolean
   /** Optional per-user and per-agent cost quotas, in US dollars. */
   quotas?: SettingsContract.Info["quotas"]
+  /** How many runs may go on at once. */
+  runLimits?: SettingsContract.Info["runLimits"]
 }
 
 /** The model-selection fields a settings callback reads. An `Agent.Info` satisfies it. */
@@ -202,6 +204,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
         toolOutputMaxChars: settings.toolOutputMaxChars,
         repeatLimit: settings.repeatLimit,
         quotas: settings.quotas,
+        runLimits: settings.runLimits,
         leaseMs: settings.recovery.leaseSeconds * 1000,
         maxResumes: settings.recovery.maxResumes,
         // A model passed in is a test's script, and a title call would take a reply meant for a run.

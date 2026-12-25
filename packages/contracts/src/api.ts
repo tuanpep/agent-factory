@@ -1219,6 +1219,16 @@ export const routes = {
     update: { method: "PATCH", path: "/api/sessions/:sessionID", body: Session.UpdateInput, response: Session.Info },
     remove: { method: "DELETE", path: "/api/sessions/:sessionID" },
     /**
+     * Regenerates an answer or sends an edited message: a new session holding the turns before `runID` starts a run.
+     * The source session is kept. Writes made by the replaced turns need approval before the branch repeats them.
+     */
+    branch: {
+      method: "POST",
+      path: "/api/sessions/:sessionID/branches",
+      body: Session.BranchInput,
+      response: z.object({ session: Session.Info, run: Run.Info }),
+    },
+    /**
      * Uploads a file into the session workspace (raw body, `X-File-Name` header, at most
      * `Artifact.MAX_UPLOAD_BYTES`). Run attachments refer to the returned artifact ID.
      */

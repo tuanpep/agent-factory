@@ -98,3 +98,28 @@ it("saves a reranker only once it is turned on", async () => {
     ),
   );
 });
+
+it("saves the run limits, an empty field as no limit", async () => {
+  const settings = {
+    ...Settings.Info.parse({ runLimits: { perUser: 2 } }),
+    revision: 1,
+  };
+  mocks.get.mockResolvedValue(settings);
+  mocks.update.mockResolvedValue(settings);
+  render(<SettingsPage />);
+
+  const perUser = await screen.findByRole("textbox", { name: "Per user" });
+  expect(perUser).toHaveValue("2");
+  fireEvent.change(perUser, { target: { value: "" } });
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "All users together" }),
+    { target: { value: "8" } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+  await waitFor(() =>
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({ runLimits: { total: 8 } }),
+    ),
+  );
+});

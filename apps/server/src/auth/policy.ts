@@ -309,6 +309,7 @@ export const MATRIX: Record<string, Policy> = {
   "session.update": "authenticated",
   "session.remove": "authenticated",
   "session.upload": "authenticated",
+  "session.branch": "authenticated",
 
   "wait.list": "authenticated",
   "wait.get": "authenticated",
