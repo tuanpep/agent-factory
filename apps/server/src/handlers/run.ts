@@ -206,6 +206,7 @@ function refusal(cause: unknown) {
   if (cause instanceof Access.NotPublishedError) return conflict("agentID", cause.message)
   if (cause instanceof Integrations.RequestConflictError) return conflict("requestID", cause.message)
   if (cause instanceof Access.SessionNotFoundError) return Http.error("not_found", cause.message)
+  if (cause instanceof Engine.RunLimitError) return Http.error("rate_limited", cause.message)
   // The caller's to fix: bad input, a session's agent mismatch, a previous run still going, or anything but plain text
   // sent to one (`Engine.QueuedInputError`, a `ConflictError`).
   if (

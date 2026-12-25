@@ -3453,6 +3453,13 @@
   "Settings": {
     "intro": "Cấu hình đăng nhập một lần cho Studio và Chat, và nội dung mà dữ liệu đo từ xa xuất ra.",
     "title": "Cài đặt",
+    "runLimits": {
+      "title": "Lượt chạy đồng thời",
+      "hint": "Số lượt chạy được thực hiện cùng lúc trên một máy chủ. Lượt chạy mới vượt giới hạn sẽ bị từ chối; tin nhắn từ kênh sẽ chờ. Để trống nếu không giới hạn.",
+      "perUser": "Mỗi người dùng",
+      "total": "Tất cả người dùng",
+      "unlimited": "Không giới hạn"
+    },
     "telemetry": {
       "title": "Dữ liệu đo từ xa",
       "exportContent": "Xuất nội dung",

@@ -2795,6 +2795,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
               return { error: "bad_request", message: message(cause) }
             if (cause instanceof Integrations.RequestConflictError)
               return { error: "conflict", message: message(cause) }
+            if (cause instanceof Engine.RunLimitError) return { error: "rate_limited", message: cause.message }
             throw cause
           }
           const caller: RunCaller = { transport: "webhook", triggerID, runAs: trigger.runAs }
@@ -3617,6 +3618,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
         const base = {
           ...state.settings,
           ...(agent as ReleasedAgent | undefined)?.release,
+          // Test cases run one at a time on their own engine, outside the platform's run limits.
+          runLimits: {},
           ...(isolation.permissionTimeoutSeconds === undefined
             ? {}
             : { permissionTimeoutSeconds: isolation.permissionTimeoutSeconds }),

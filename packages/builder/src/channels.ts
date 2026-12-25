@@ -192,8 +192,13 @@ export function create(options: Options) {
       await dispatched(event, run.id)
       return true
     } catch (cause) {
-      // Another process got there first, or the session is busy: look again later.
-      if (cause instanceof Store.DuplicateRequestError || cause instanceof Engine.ConflictError) return false
+      // Another process got there first, or the session is busy or too many runs are going on: look again later.
+      if (
+        cause instanceof Store.DuplicateRequestError ||
+        cause instanceof Engine.ConflictError ||
+        cause instanceof Engine.RunLimitError
+      )
+        return false
       if (
         cause instanceof Access.ForbiddenError ||
         cause instanceof Access.NotPublishedError ||
