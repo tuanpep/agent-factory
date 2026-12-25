@@ -13,12 +13,18 @@ bun run dev                                                     # server :3001, 
 
 Behavior lives in persisted platform settings managed through the admin API (`GET /api/settings`, `PUT /api/settings`):
 step limit, compaction, tool output cap, loop guard, retries, workspace source, permission rules, registry env allowlist
-and autoPromote, egress approvals, recovery, session lifetimes, rate limits, SSO providers and MFA enforcement. Model
+and autoPromote, egress approvals, telemetry content export, recovery, session lifetimes, rate limits, SSO providers and MFA enforcement. Model
 providers and their write-only API keys are managed in Studio (`GET/PUT /api/providers`); each agent selects the
 provider it uses. Bootstrap secrets live in `.env`; per-user secrets, connection tokens and client secrets, and provider
 API keys are encrypted in PostgreSQL (`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE`, see
 [Authentication, roles and secrets](#authentication-roles-and-secrets) and [Connections and OAuth](#connections-and-oauth)).
 OAuth setup also needs `XONE_PUBLIC_ORIGIN`.
+
+With `XONE_OTEL_ENDPOINT` (or the standard `OTEL_EXPORTER_OTLP_ENDPOINT`) set in `.env`, the server exports run traces
+over OTLP/HTTP. By default they carry only metadata: agent, model, tool names, token counts, status and scores. An admin
+turns on `telemetry.exportContent` (Studio Settings, or `PUT /api/settings`) to also send tasks, answers, tool arguments
+and results, error messages and evaluation explanations. Upgrading installs that already export telemetry stop sending
+content until they turn it on.
 
 ## Docker
 

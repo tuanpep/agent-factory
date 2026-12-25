@@ -1,16 +1,20 @@
 import { Settings } from "@xone/contracts/settings";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { SettingsPage } from "./settings-page";
 
-const mocks = vi.hoisted(() => ({ get: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), update: vi.fn() }));
 
 vi.mock("@/app/_lib/client", () => ({
   client: {
-    settings: { get: (...args: unknown[]) => mocks.get(...args) },
+    settings: {
+      get: (...args: unknown[]) => mocks.get(...args),
+      update: (...args: unknown[]) => mocks.update(...args),
+    },
+    secret: { list: () => Promise.resolve([]) },
     registry: { list: () => Promise.resolve([]) },
     provider: { list: () => Promise.resolve([]) },
   },
@@ -19,6 +23,7 @@ vi.mock("@/app/_lib/client", () => ({
 beforeEach(() => {
   clearClientCache();
   mocks.get.mockReset();
+  mocks.update.mockReset();
 });
 
 it("warns when stored settings still allow every tool by wildcard", async () => {
@@ -40,4 +45,25 @@ it("does not warn for the fail-closed default", async () => {
 
   expect(await screen.findByText("Sign-in providers")).toBeInTheDocument();
   expect(screen.queryByText("Stored permissions allow every tool")).toBeNull();
+});
+
+it("saves the telemetry content setting, off by default", async () => {
+  const settings = { ...Settings.Info.parse({}), revision: 3 };
+  mocks.get.mockResolvedValue(settings);
+  mocks.update.mockResolvedValue(settings);
+  render(<SettingsPage />);
+
+  const toggle = await screen.findByRole("switch", { name: /^Export content/ });
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+  await waitFor(() =>
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        revision: 3,
+        telemetry: { exportContent: true },
+      }),
+    ),
+  );
 });

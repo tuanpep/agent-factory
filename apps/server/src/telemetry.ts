@@ -5,13 +5,16 @@ import { createHash } from "node:crypto"
 import type { Event } from "@xone/contracts/event"
 import type { Provider } from "@xone/contracts/provider"
 import type { Score } from "@xone/contracts/score"
+import type { Settings } from "@xone/contracts/settings"
 import type { TokenUsage } from "@xone/contracts/token-usage"
 
 /**
  * Optional OTLP/HTTP (JSON) exporter for run events. A run is one trace, each model step is a `chat` child span and
  * each tool call is an `execute_tool` child span under an `invoke_agent` run span. Spans carry `gen_ai.*` attributes
  * from the OpenTelemetry GenAI semantic conventions. Events arrive from the engine after the builder has redacted
- * known secrets; `redact` is applied again at this boundary before anything leaves the process.
+ * known secrets; `redact` is applied again at this boundary before anything leaves the process. Content (the task,
+ * answers, tool arguments and results, status messages, evaluation explanations) leaves only while the platform
+ * setting `telemetry.exportContent` is on.
  */
 
 export interface Source {
@@ -28,6 +31,11 @@ export interface ScoreSource {
 /** Looks up the Studio provider an event names by ID, to report which vendor answered. */
 export interface ProviderSource {
   get(id: string): Pick<Provider.Info, "kind" | "baseUrl"> | undefined
+}
+
+/** The live platform settings, read at each export so a change applies without a restart. */
+export interface SettingsSource {
+  current(): Pick<Settings.Info, "telemetry">
 }
 
 export interface Options {
@@ -77,7 +85,7 @@ export function fromEnv(env: Record<string, string | undefined>): Options | unde
 export function start(
   source: Source,
   options?: Options,
-  sources: { scores?: ScoreSource; providers?: ProviderSource } = {},
+  sources: { scores?: ScoreSource; providers?: ProviderSource; settings?: SettingsSource } = {},
 ): Control {
   const endpoint = options?.endpoint.trim()
   if (!options || !endpoint) return disabled()
@@ -111,6 +119,10 @@ export function start(
     }
     await response.text().catch(() => "")
   }
+
+  /** No settings source means no content: the default has to be the private one. */
+  const payloadOf = (spans: readonly Span[]) =>
+    buildPayload(spans, serviceName, redact, sources.settings?.current().telemetry.exportContent ?? false)
 
   const track = (task: Promise<void>) => {
     const tracked = task.catch((cause: unknown) => console.error("Telemetry export failed:", messageOf(cause)))
@@ -322,7 +334,7 @@ export function start(
     const ready = state.info ?? Promise.resolve()
     track(
       ready
-        .then(() => deliver(buildPayload(state.spans, serviceName, redact)))
+        .then(() => deliver(payloadOf(state.spans)))
         .catch((cause: unknown) => console.error("Telemetry export failed:", messageOf(cause))),
     )
   }
@@ -367,7 +379,7 @@ export function start(
       events: [{ at, name: "gen_ai.evaluation.result", attributes }],
       status: { code: STATUS_OK },
     }
-    track(deliver(buildPayload([span], serviceName, redact)))
+    track(deliver(payloadOf([span])))
   }
 
   const unsubscribe = source.subscribeAll(listener)
@@ -479,6 +491,15 @@ const PROVIDER_HOSTS = new Map([
   ["generativelanguage.googleapis.com", "gcp.gemini"],
 ])
 
+/** Attributes that carry what people, models and tools said. A new one of this sort belongs here. */
+const CONTENT_ATTRIBUTES = new Set([
+  "gen_ai.input.messages",
+  "gen_ai.output.messages",
+  "gen_ai.tool.call.arguments",
+  "gen_ai.tool.call.result",
+  "gen_ai.evaluation.explanation",
+])
+
 const KIND_INTERNAL = 1
 const KIND_CLIENT = 3
 const STATUS_UNSET = 0
@@ -493,7 +514,7 @@ function disabled(): Control {
   }
 }
 
-function buildPayload(spans: readonly Span[], serviceName: string, redact: Redactor): OtlpPayload {
+function buildPayload(spans: readonly Span[], serviceName: string, redact: Redactor, content: boolean): OtlpPayload {
   return {
     resourceSpans: [
       {
@@ -501,7 +522,7 @@ function buildPayload(spans: readonly Span[], serviceName: string, redact: Redac
         scopeSpans: [
           {
             scope: { name: "@xone/server", version: "0.1.0" },
-            spans: spans.map((span) => otlpSpan(span, redact)),
+            spans: spans.map((span) => otlpSpan(span, redact, content)),
           },
         ],
       },
@@ -509,7 +530,11 @@ function buildPayload(spans: readonly Span[], serviceName: string, redact: Redac
   }
 }
 
-function otlpSpan(span: Span, redact: Redactor): OtlpSpan {
+function otlpSpan(span: Span, redact: Redactor, content: boolean): OtlpSpan {
+  const attributes = (values: Map<string, AttributeValue>) =>
+    [...values]
+      .filter(([key]) => content || !CONTENT_ATTRIBUTES.has(key))
+      .map(([key, value]) => otlpAttribute(key, value, redact))
   return {
     traceId: span.traceId,
     spanId: span.spanId,
@@ -518,19 +543,19 @@ function otlpSpan(span: Span, redact: Redactor): OtlpSpan {
     kind: span.kind,
     startTimeUnixNano: nano(span.start),
     endTimeUnixNano: nano(span.end ?? span.start),
-    attributes: [...span.attributes].map(([key, value]) => otlpAttribute(key, value, redact)),
+    attributes: attributes(span.attributes),
     ...(span.events?.length
       ? {
           events: span.events.map((event) => ({
             timeUnixNano: nano(event.at),
             name: redact(event.name),
-            attributes: [...event.attributes].map(([key, value]) => otlpAttribute(key, value, redact)),
+            attributes: attributes(event.attributes),
           })),
         }
       : {}),
     status: {
       code: span.status.code,
-      ...(span.status.message ? { message: truncate(redact(span.status.message), 1024) } : {}),
+      ...(content && span.status.message ? { message: truncate(redact(span.status.message), 1024) } : {}),
     },
   }
 }

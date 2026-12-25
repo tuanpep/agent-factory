@@ -3379,8 +3379,13 @@
     }
   },
   "Settings": {
-    "intro": "Cấu hình đăng nhập một lần cho Studio và Chat.",
+    "intro": "Cấu hình đăng nhập một lần cho Studio và Chat, và nội dung mà dữ liệu đo từ xa xuất ra.",
     "title": "Cài đặt",
+    "telemetry": {
+      "title": "Dữ liệu đo từ xa",
+      "exportContent": "Xuất nội dung",
+      "exportContentHint": "Gửi tác vụ, câu trả lời, đối số và kết quả công cụ, thông báo lỗi và giải thích đánh giá đến bộ thu dữ liệu đo từ xa. Khi tắt, chỉ gửi siêu dữ liệu của lượt chạy. Chỉ có tác dụng khi máy chủ đã cấu hình bộ thu."
+    },
     "sso": {
       "title": "Nhà cung cấp đăng nhập",
       "empty": "Chưa cấu hình nhà cung cấp SSO nào.",

@@ -3,6 +3,7 @@ import { expect, test } from "bun:test"
 import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
 import type { Score } from "@xone/contracts/score"
+import { Settings } from "@xone/contracts/settings"
 
 import { Telemetry } from "../src/telemetry"
 
@@ -44,6 +45,7 @@ test("exports a score as a gen_ai.evaluation.result event on the run's trace", a
     },
     { endpoint: "http://collector.example/v1/traces", fetch: fetchMock },
     {
+      settings: { current: () => Settings.Info.parse({ telemetry: { exportContent: true } }) },
       scores: {
         subscribe(listener) {
           scoreListeners.add(listener)
@@ -151,7 +153,10 @@ test("reports the provider that answered and its cached tokens", async () => {
         return new Response("{}", { status: 200 })
       }) as typeof fetch,
     },
-    { providers: { get: (id) => providers[id] } },
+    {
+      providers: { get: (id) => providers[id] },
+      settings: { current: () => Settings.Info.parse({ telemetry: { exportContent: true } }) },
+    },
   )
 
   const runID = Id.create("run")
@@ -205,4 +210,105 @@ test("reports the provider that answered and its cached tokens", async () => {
   expect(JSON.parse(String(attribute(spans[0]!.attributes, "gen_ai.input.messages")?.stringValue))).toEqual([
     { role: "user", parts: [{ type: "text", content: "Say done" }] },
   ])
+})
+
+test("sends no content unless the platform setting allows it", async () => {
+  const runListeners = new Set<(event: Event.Streamed) => void>()
+  const scoreListeners = new Set<(score: Score.Info) => void>()
+  const bodies: string[] = []
+  let settings = Settings.Info.parse({})
+  const control = Telemetry.start(
+    {
+      subscribeAll(listener) {
+        runListeners.add(listener)
+        return () => runListeners.delete(listener)
+      },
+    },
+    {
+      endpoint: "http://collector.example/v1/traces",
+      fetch: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(String(init?.body))
+        return new Response("{}", { status: 200 })
+      }) as typeof fetch,
+    },
+    {
+      settings: { current: () => settings },
+      scores: {
+        subscribe(listener) {
+          scoreListeners.add(listener)
+          return () => scoreListeners.delete(listener)
+        },
+      },
+    },
+  )
+  const content = [
+    "private-task",
+    "private-reply",
+    "private-arguments",
+    "private-result",
+    "private-failure",
+    "private-answer",
+    "private-explanation",
+  ]
+  const emit = (event: Event.Info) => runListeners.forEach((listener) => listener(event))
+  const run = async () => {
+    bodies.length = 0
+    const runID = Id.create("run")
+    const time = "2026-01-01T00:00:01.000Z"
+    const base = { runID, time }
+    emit({ ...base, seq: 1, type: "run.started", task: "private-task", agent: "assistant", model: "scripted" })
+    emit({ ...base, seq: 2, type: "step.finished", step: 1, text: "private-reply", finishReason: "stop", usage: null })
+    emit({ ...base, seq: 3, type: "tool.called", step: 1, callID: "a", tool: "look", arguments: "private-arguments" })
+    emit({
+      ...base,
+      seq: 4,
+      type: "tool.finished",
+      step: 1,
+      callID: "a",
+      tool: "look",
+      output: "private-result",
+      isError: true,
+      durationMs: 1,
+    })
+    emit({ ...base, seq: 5, type: "run.failed", message: "private-failure" })
+    emit({
+      ...base,
+      seq: 6,
+      type: "run.finished",
+      status: "failed",
+      answer: "private-answer",
+      steps: 1,
+      toolCalls: 1,
+      toolErrors: 1,
+      usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
+    })
+    await control.flush()
+    scoreListeners.forEach((listener) =>
+      listener({
+        id: Id.create("score"),
+        runID,
+        agentID: Id.create("agent"),
+        agentVersion: 1,
+        scorerID: "answer",
+        value: 0,
+        reason: "private-explanation",
+        source: "scorer",
+        createdAt: time,
+      }),
+    )
+    await control.flush()
+    expect(bodies).toHaveLength(2)
+    return bodies.join("")
+  }
+
+  const closed = await run()
+  expect(content.filter((text) => closed.includes(text))).toEqual([])
+  expect(closed).toContain("gen_ai.tool.name")
+  expect(closed).toContain("gen_ai.evaluation.score.value")
+
+  settings = Settings.Info.parse({ telemetry: { exportContent: true } })
+  const open = await run()
+  expect(content.filter((text) => !open.includes(text))).toEqual([])
+
+  await control.close()
 })

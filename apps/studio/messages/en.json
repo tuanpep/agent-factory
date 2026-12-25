@@ -3378,7 +3378,12 @@
   },
   "Settings": {
     "title": "Settings",
-    "intro": "Configure single sign-on for Studio and Chat.",
+    "intro": "Configure single sign-on for Studio and Chat, and what telemetry exports.",
+    "telemetry": {
+      "title": "Telemetry",
+      "exportContent": "Export content",
+      "exportContentHint": "Sends tasks, answers, tool arguments and results, error messages and evaluation explanations to the telemetry collector. When off, only run metadata is sent. Applies only when the server has a collector configured."
+    },
     "sso": {
       "title": "Sign-in providers",
       "empty": "No SSO providers configured.",
