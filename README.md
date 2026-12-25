@@ -1604,8 +1604,10 @@ is not stored in settings: `clientSecretRef` names an admin-owned encrypted secr
 `XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. `GET /api/auth/sso/providers` returns provider IDs and names, plus
 `brand` `google` or `github` when that is the configured provider. `POST /api/auth/sso/start` requires an allowed
 `Origin`, derives the callback URI from it (`${origin}/api/auth/sso/callback`), and starts authorization code + PKCE
-(S256). OIDC also uses discovery, state and nonce; GitHub uses state and PKCE, then reads the GitHub user id and a
-verified email. The pending transaction expires after 10 minutes and is single-use, bound to a short-lived `HttpOnly`,
+(S256). OIDC also uses discovery, state and nonce, and exchanges the code with `client_secret_post` when the provider
+advertises that method (Google does) or `client_secret_basic` otherwise. GitHub uses state and PKCE, then reads the
+GitHub user id and a verified email, ignoring `users.noreply.github.com` relay addresses. The pending transaction
+expires after 10 minutes and is single-use, bound to a short-lived `HttpOnly`,
 `SameSite=Lax` `xone_sso` cookie scoped to `/api/auth/sso`. `GET /api/auth/sso/callback` is a top-level redirect from
 the identity provider, so it needs no `Origin`; it verifies the state and correlation cookie, then links the account.
 External identities are unique on provider + subject. Linking to an existing email requires a verified email and an
