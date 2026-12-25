@@ -1085,6 +1085,12 @@ day (`cost_unknown`). This is stored with the record before the call is sent, so
 Samples are scored one at a time in each server process, so several processes may each have one call in flight and pass
 the budget by it. Attempts that the model adapter retries within one call are not counted separately.
 
+`POST /api/agents/:agentID/scores/runs` (`{ scorerID, runIDs, maxCost }`, at most 20 runs) runs one of the agent's
+current scorers over chosen finished runs, ignoring its sample rate. The caller maintains the agent, and only runs the
+caller may manage are read; others answer `not_found`. A run the scorer already scored is left as it is. A judge needs
+the agent's model provider with a price for the model. Before each call its upper estimate is checked against what is
+left of `maxCost` and of `scoring.budget`; a call with no reported cost counts at that estimate.
+
 ## Toolboxes and versions
 
 A toolbox draft is edited in Studio or through the API and published as immutable versions. Each published version
@@ -1377,6 +1383,7 @@ field is the agent's name at the time, for display.
 | `GET /api/agents/:agentID/evaluations`                         | Sampled evaluation counts and coverage by release (own runs for non-admins).                                                                                                                              |
 | `GET /api/agents/:agentID/score-labels`                        | Human labels on the agent's scores (own runs for non-admins).                                                                                                                                             |
 | `PUT /api/runs/:runID/scores/:scoreID/label`                   | Label a scorer's score `pass` or `fail`, on a run the caller may manage.                                                                                                                                  |
+| `POST /api/agents/:agentID/scores/runs`                        | Maintainer or admin: run a scorer over chosen past runs within a cost limit.                                                                                                                              |
 | `GET /api/runs/:runID/evaluations`                             | A run's sampled evaluation records (run owner or admin).                                                                                                                                                  |
 | `GET`/`PUT /api/evaluation-consent`                            | The signed-in user's own consent to sampled evaluation.                                                                                                                                                   |
 | `GET /api/auth/me`                                             | Current signed-in user (`Auth.User`), or `401` when signed out.                                                                                                                                                       |
@@ -1453,6 +1460,7 @@ field is the agent's name at the time, for display.
 | `GET /api/agents/:agentID/versions/:from/diff/:to`             | Field-level changes between two agent versions.                                                                                                                                                                       |
 | `GET /api/agents/:agentID/tests`                               | Saved agent test cases for one agent.                                                                                                                                                                                 |
 | `POST /api/agents/:agentID/tests`                              | Admin: create a saved test case (`AgentTest.CaseInput`, see above). Answers `201`.                                                                                                                                    |
+| `POST /api/agents/:agentID/tests/generate`                     | Admin: draft up to 10 cases from the prompt and readable knowledge (`{ count }`). Saves nothing.                                                                                                                      |
 | `GET /api/agents/:agentID/tests/:testID`                       | One saved agent test case.                                                                                                                                                                                            |
 | `PUT /api/agents/:agentID/tests/:testID`                       | Admin: replace a saved test case.                                                                                                                                                                                     |
 | `DELETE /api/agents/:agentID/tests/:testID`                    | Admin: remove a saved test case.                                                                                                                                                                                      |

@@ -537,7 +537,15 @@ export function AgentEditor({
           ),
         ],
         operate: [
-          section("runs", t("runs.title"), <AgentRuns agentID={id} />),
+          section(
+            "runs",
+            t("runs.title"),
+            <AgentRuns
+              agentID={id}
+              scorers={detail.spec.scoring?.scorers}
+              canScore={!readOnly}
+            />,
+          ),
           ...(admin
             ? [
                 section(

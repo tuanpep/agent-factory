@@ -530,6 +530,13 @@ export const routes = {
     specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
     /** Scores recorded for this agent's runs, oldest first. Non-admins see runs they may manage. */
     scores: { method: "GET", path: "/api/agents/:agentID/scores", response: z.array(Score.Info) },
+    /** Run a configured scorer over chosen past runs, within a cost limit. Maintainers and admins. */
+    scoreRuns: {
+      method: "POST",
+      path: "/api/agents/:agentID/scores/runs",
+      body: Score.RunsInput,
+      response: Score.RunsResult,
+    },
     /** Human labels on this agent's scores. Non-admins see labels on runs they may manage. */
     scoreLabels: { method: "GET", path: "/api/agents/:agentID/score-labels", response: z.array(Score.Label) },
     evaluations: { method: "GET", path: "/api/agents/:agentID/evaluations", response: z.array(Evaluation.Report) },
@@ -549,6 +556,13 @@ export const routes = {
     },
   },
   agentTest: {
+    /** Draft cases from the agent's prompt and knowledge. Nothing is saved. */
+    generate: {
+      method: "POST",
+      path: "/api/agents/:agentID/tests/generate",
+      body: AgentTest.GenerateInput,
+      response: AgentTest.Drafts,
+    },
     list: { method: "GET", path: "/api/agents/:agentID/tests", response: z.array(AgentTest.Case) },
     create: {
       method: "POST",

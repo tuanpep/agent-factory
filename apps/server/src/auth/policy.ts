@@ -136,10 +136,12 @@ export const MATRIX: Record<string, Policy> = {
   "agent.rebaseChange": "authenticated",
   "agent.scores": "authenticated",
   "agent.scoreLabels": "authenticated",
+  "agent.scoreRuns": "authenticated",
   "agent.evaluations": "authenticated",
 
   "agentTest.list": "authenticated",
   "agentTest.create": "admin",
+  "agentTest.generate": "admin",
   "agentTest.get": "authenticated",
   "agentTest.update": "admin",
   "agentTest.remove": "admin",

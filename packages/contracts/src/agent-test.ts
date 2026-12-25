@@ -212,6 +212,24 @@ export const PartOverride = z.object({
 })
 export type PartOverride = z.infer<typeof PartOverride>
 
+/** The most draft cases one request may generate. */
+export const MAX_DRAFTS = 10
+
+export const GenerateInput = z.strictObject({
+  count: z.number().int().min(1).max(MAX_DRAFTS).default(5),
+})
+export type GenerateInput = z.input<typeof GenerateInput>
+
+/** Draft cases a model wrote. None is saved: an author reviews each one and creates it. */
+export const Drafts = z.object({
+  drafts: z.array(CaseInput),
+  /** The knowledge documents the model read excerpts of. */
+  documents: z.array(z.string()),
+  /** US dollars the request cost, when known. */
+  cost: z.number().nonnegative().optional(),
+})
+export type Drafts = z.infer<typeof Drafts>
+
 /** Which agent snapshot to compile, plus optional part version overrides. */
 export const Candidate = z.object({
   agent: z.union([
