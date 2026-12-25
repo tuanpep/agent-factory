@@ -12,6 +12,7 @@ import { PostgresAuditStore } from "@xone/builder/audit-store/postgres"
 import type { Builder } from "@xone/builder/builder"
 import { PostgresChannelStore } from "@xone/builder/channel-store/postgres"
 import { S3FileStore } from "@xone/builder/file-store/s3"
+import { PostgresConnectionStore } from "@xone/builder/connection-store/postgres"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
 import { PostgresKnowledgeStore } from "@xone/builder/knowledge-store/postgres"
 import { Mailer } from "@xone/builder/mailer"
@@ -53,6 +54,7 @@ const adapters = [
   PostgresAgentTestStore,
   PostgresKnowledgeStore,
   PostgresChannelStore,
+  PostgresConnectionStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -78,6 +80,7 @@ const [
   agentTestAdapter,
   knowledgeAdapter,
   channelAdapter,
+  connectionAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -95,6 +98,7 @@ const scores = scoreAdapter.connect(sql)
 const agentTests = agentTestAdapter.connect(sql)
 const knowledgeStore = knowledgeAdapter.connect(sql)
 const channelStore = channelAdapter.connect(sql)
+const connections = connectionAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -134,6 +138,7 @@ const application = await Server.compose(config, {
   agentTests,
   knowledgeStore,
   channelStore,
+  connections,
   files,
   artifacts,
   env: process.env,
