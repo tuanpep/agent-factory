@@ -426,7 +426,7 @@ describe("completion rules", () => {
     const app = setup(store, cited)
     const info = await run(app.boot([ticket, { text: DRAFT }, { text: DRAFT }]), store)
 
-    expect((await store.lastCheckpoint(info.id))?.format).toBe(Loop.CHECKPOINT_FORMAT)
+    expect((await store.lastCheckpoint(info.id))?.format).toBe(2)
   })
 })
 

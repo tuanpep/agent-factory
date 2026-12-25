@@ -201,7 +201,16 @@ export interface StartedCall {
  * The newest checkpoint version this process continues. Raise it when an older process could not continue one
  * correctly: it then leaves the run for a newer one.
  */
-export const CHECKPOINT_FORMAT = 2
+export const CHECKPOINT_FORMAT = 3
+
+/** How many times one answer or tool request that reached the output limit is asked for again. */
+export const MAX_CONTINUATIONS = 2
+export const CUT_OFF_WARNING = "The answer was cut off by the output limit and is incomplete."
+const CUT_OFF = "The reply reached the output limit before anything could be finished."
+const CONTINUE_ANSWER =
+  "Your previous reply was cut off by the output limit. Continue exactly where it stopped. Do not repeat or introduce anything."
+const RESEND_CALL =
+  "Your previous reply was cut off by the output limit, so none of its tool calls ran. Send them again with shorter arguments, or in smaller parts."
 
 export interface Checkpoint {
   /** `CHECKPOINT_FORMAT` of the process that stored it. Absent on ones stored before it was recorded. */
@@ -243,6 +252,11 @@ export interface Checkpoint {
   outputFiles?: NonNullable<Tool.Prepared["outputFile"]>[]
   /** What the agent's completion rules have done. A process that does not know it would skip them. */
   completion?: Rules.Progress
+  /**
+   * Replies that reached the output limit, and the parts of the answer they held. `open` means the next reply continues
+   * them; `incomplete` that the run gave up. A process that does not know it would report only the last part.
+   */
+  cut?: { replies: number; parts: string[]; open?: true; incomplete?: true }
 }
 
 type Submission = { findings: Guard.Finding[]; records?: Transform.Entry[] } & (
@@ -521,6 +535,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       outputFiles,
       hidden: _hidden,
       context: _context,
+      cut: _cut,
       completion,
       ...record
     } = state
@@ -578,20 +593,27 @@ export async function execute(options: Options): Promise<Store.Outcome> {
    * write a missing file, to correct the answer, or to answer a message that arrived while it was being checked.
    */
   const conclude = async (presentation: Presentation.Info | undefined): Promise<Store.Outcome | undefined> => {
-    const shown = shownAnswer(options, state, presentation)
+    // The parts were checked one by one; what they make together is checked as one answer.
+    const joined = state.cut?.parts.length ? await joinedAnswer(options, state.cut.parts) : undefined
+    if (joined?.blocked !== undefined) return stop("blocked", joined.blocked)
+    const shown = shownAnswer(options, joined?.answer ?? lastText(state.messages), presentation)
     const finished = await checkCompletion(options, state, shown.presentation)
     if (finished.kind === "continue") {
       delete state.completion?.candidate
       return undefined
     }
+    const incomplete = state.cut?.incomplete === true
+    const { kind: _, ...checked } = finished
+    const valid = incomplete ? { ...checked, warnings: [...(checked.warnings ?? []), CUT_OFF_WARNING] } : checked
+    const complete = (answer: string) =>
+      incomplete ? end("completed", "output_limit", answer, valid) : stop("completed", answer, valid)
     const rules = options.completion
-    if (!rules) return stop("completed", shown.answer, finished)
+    if (!rules) return complete(shown.answer)
     const progress = state.completion!
     progress.candidate = {
       step: state.steps,
       ...(finished.presentation ? { presentation: finished.presentation } : {}),
     }
-    const { kind: _, ...valid } = finished
     const answer = shown.answer
     if (progress.verdict?.step !== state.steps) {
       const verdict = await evaluate(options, state, rules, {
@@ -611,7 +633,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     const followUp = await appendQueued(options, state)
     if (followUp.blocked !== undefined) return stop("blocked", followUp.blocked)
     if (followUp.appended) return undefined
-    if (verdict.outcome === "met") return stop("completed", answer, valid)
+    if (verdict.outcome === "met") return complete(answer)
     const draft = { ...valid, answer, verdict }
     if (verdict.next === "publish") {
       const unspent = verdict.outcome === "unmet" && !progress.correction
@@ -642,7 +664,8 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     // Also covers the start of the run (step 0): no model call starts once a quota is already over.
     const quota = await overQuota(options, state)
     if (quota) return uncorrected(quota.message) ?? end("budget_exceeded", quota.limit, quota.message)
-    const queued = await appendQueued(options, state)
+    // A message that arrives while a cut-off reply is being continued waits for the whole answer.
+    const queued = state.cut?.open ? { appended: false } : await appendQueued(options, state)
     if (queued.blocked !== undefined) return stop("blocked", queued.blocked)
     state.steps++
     const outcome = await step(options, state, memory)
@@ -660,6 +683,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       continue
     }
     if (outcome.kind === "handoff") return handoff(outcome)
+    if (outcome.kind === "truncated") return uncorrected(CUT_OFF) ?? end("failed", "output_limit", CUT_OFF)
     if (outcome.kind === "refused") return uncorrected(outcome.answer) ?? end("failed", "refusal", outcome.answer)
     // The nudge for a missing file is best effort: a decision already accepted is not lost when that step fails.
     if (
@@ -1334,7 +1358,7 @@ function clearStarted(state: State, step: number, callID: string) {
 
 function snapshot(state: State): Checkpoint {
   // Only a run with completion rules needs a process that knows them.
-  return { ...structuredClone(state), format: state.completion ? CHECKPOINT_FORMAT : 1 }
+  return { ...structuredClone(state), format: state.cut ? CHECKPOINT_FORMAT : state.completion ? 2 : 1 }
 }
 
 type State = Checkpoint & { tainted: boolean }
@@ -1357,6 +1381,7 @@ type StepOutcome =
   | { kind: "blocked"; answer: string }
   | { kind: "continue" }
   | { kind: "looped" }
+  | { kind: "truncated" }
   | { kind: "refused"; answer: string }
   | { kind: "failed"; message: string; failure: Run.Failure }
   | { kind: "overflow"; message: string }
@@ -1385,9 +1410,11 @@ async function step(options: Options, state: State, memory: Memory): Promise<Ste
 }
 
 async function advance(options: Options, state: State, memory: Memory): Promise<StepOutcome> {
-  const { response, pending, presentation, blocked, refused } = await generate(options, state, memory)
+  if (!state.cut?.open) delete state.cut
+  const { response, pending, presentation, blocked, refused, cut } = await generate(options, state, memory)
   if (blocked !== undefined) return { kind: "blocked", answer: blocked }
   if (refused !== undefined) return { kind: "refused", answer: refused }
+  if (cut) return cutOff(options, state, cut, presentation)
   const calls = Model.toolCalls(response.message)
   // The budget only stops more work: a final answer always completes the run.
   if (calls.length === 0) {
@@ -1430,6 +1457,49 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
           : `The model did not submit a valid structured result: ${state.lastSubmissionError ?? "validation failed"}`,
     }
   return guard(options, state, memory, calls)
+}
+
+/**
+ * A reply that reached the output limit is never taken as finished. It is asked to continue a bounded number of times,
+ * and what there is of the answer is then recorded as incomplete. Its tool calls are dropped unrun, since the last may
+ * hold only part of its arguments.
+ */
+async function cutOff(
+  options: Options,
+  state: State,
+  cut: { calls: boolean; continues: boolean },
+  presentation: Presentation.Info | undefined,
+): Promise<StepOutcome> {
+  const owed = Boolean(options.output?.schema) && state.result === undefined
+  const answered = Boolean(state.cut!.parts.join("").trim())
+  if (cut.continues) {
+    const exceeded = (await overBudget(options, state)) ?? (await overQuota(options, state))
+    if (!exceeded) {
+      state.messages.push({
+        role: "user",
+        content: owed
+          ? `Your previous reply was cut off by the output limit. Call '${Output.SUBMIT_RESULT}' with a shorter result.`
+          : cut.calls
+            ? RESEND_CALL
+            : CONTINUE_ANSWER,
+      })
+      return { kind: "continue" }
+    }
+    // Text already written is an answer to keep; without any there is nothing but the limit to report.
+    if (!answered) return exceeded
+  }
+  delete state.cut!.open
+  state.cut!.incomplete = true
+  return state.result !== undefined || (!owed && answered) ? candidate(state, presentation) : { kind: "truncated" }
+}
+
+/** The whole answer of a continued reply, through every output guard. */
+async function joinedAnswer(options: Options, parts: readonly string[]): Promise<{ answer: string; blocked?: string }> {
+  const guards = (options.guards ?? []).filter((guard) => guard.stages.includes("output"))
+  const outcome = await evaluateGuards(options, guards, "output", parts.join(""))
+  await announceFindings(options, outcome.findings)
+  if (stopped(outcome.action)) return { answer: "", blocked: blockedMessage(outcome) }
+  return { answer: Redact.text(outcome.content, policyOf(options).secrets()) }
 }
 
 /** Marks the reply as the answer to check, so a restart checks it instead of asking the model again. */
@@ -1529,6 +1599,8 @@ async function generate(
   presentation?: Presentation.Info
   blocked?: string
   refused?: string
+  /** Set when the reply reached the output limit: whether it asked for tools, and whether it is to be continued. */
+  cut?: { calls: boolean; continues: boolean }
 }> {
   const visual = state.visual?.kind === "single" && state.visual.fallback ? state.visual : undefined
   const notice = visual
@@ -1745,13 +1817,20 @@ async function generate(
     if (state.context) state.context.measured = memory.measured
   }
   const { message } = response
-  const calls = Model.toolCalls(message)
   const refusal =
     response.refusal ??
     (response.finishReason === "refusal" || response.finishReason === "content_filter"
       ? (message.content ?? "")
       : undefined)
   const refused = refusal !== undefined
+  const truncated = !refused && response.finishReason === "length"
+  // None of a cut-off reply's calls is kept or run: any may hold only part of its arguments.
+  const calls = truncated ? [] : Model.toolCalls(message)
+  const asked = truncated && Model.toolCalls(message).length > 0
+  // Part of an answer: cut off itself, or the end of one that was.
+  const fragment = truncated || state.cut?.open === true
+  const replies = (state.cut?.replies ?? 0) + (truncated ? 1 : 0)
+  const continues = truncated && replies <= MAX_CONTINUATIONS && state.steps < options.maxSteps
   const control = !refused && message.content === Presentation.USE
   const final = refused || calls.length === 0
   const selected = control && final && response.finishReason === "stop" ? visual : undefined
@@ -1768,10 +1847,13 @@ async function generate(
   const streamedText = parts.join("")
   const reasoning =
     !projected &&
+    // Reasoning alone is nothing to continue from.
+    !(truncated && !message.content) &&
     message.extraContent &&
     !(await Screen.sensitive(policyOf(options), message.extraContent, contextOf(options)))
       ? message.extraContent
       : undefined
+  let part = false
   /** Stores the reply as it may be seen, never as it came: calls, text and provider reasoning are all screened. */
   const record = async (text: string | null, recorded: Model.ToolCall[], step: string | null = text) => {
     state.messages.push({
@@ -1785,6 +1867,7 @@ async function generate(
       step: state.steps,
       text: step,
       finishReason: refused ? "refusal" : response.finishReason,
+      ...(part && continues && step !== null ? { continues: true as const } : {}),
       usage,
       model: response.model ?? model.id,
       ...((response.provider ?? model.provider) ? { provider: response.provider ?? model.provider } : {}),
@@ -1803,7 +1886,8 @@ async function generate(
   const answering = final && !refused
   const text = content === null ? null : streamed && !refused ? streamedText : content
   const guards = (streamed && !refused ? remainingOutputGuards : outputGuards).filter(
-    (guard) => answering || !guard.answerOnly,
+    // A guard on the answer as a whole judges the joined parts, not one of them.
+    (guard) => (answering && !fragment) || !guard.answerOnly,
   )
   let checked = text
   let action: Guard.Outcome["action"] = "allow"
@@ -1830,11 +1914,23 @@ async function generate(
   const unsubmitted = owed && final && (projected || /^\s*(\{|\[|```)/.test(checked ?? ""))
   if (unsubmitted) {
     await record(NOT_SUBMITTED, [], null)
-    return { response, pending: [] }
+    if (truncated) state.cut = { replies, parts: [], ...(continues ? { open: true as const } : {}) }
+    return { response, pending: [], ...(truncated ? { cut: { calls: asked, continues } } : {}) }
   }
   if (projected) checked = null
+  // The text of an answer, kept to be joined with what follows. A run that owes a result has no such text.
+  part = fragment && !asked && !owed && calls.length === 0
+  if (fragment) {
+    const parts = part ? [...(state.cut?.parts ?? []), checked ?? ""] : []
+    if (truncated) state.cut = { replies, parts, ...(continues ? { open: true as const } : {}) }
+    else if (calls.length) delete state.cut
+    else state.cut = { replies: state.cut!.replies, parts }
+  }
   // The answer, or in a correction anything that may restate it: only `run.finished` shows it.
-  const withheld = ruled && (correcting || final || calls.some((call) => call.name === Output.SUBMIT_RESULT))
+  const withheld =
+    (ruled && (correcting || final || calls.some((call) => call.name === Output.SUBMIT_RESULT))) ||
+    // Not shown before the guards on the whole answer have seen it.
+    (fragment && outputGuards.some((guard) => guard.answerOnly))
   if (buffering && !control && !projected && !withheld) {
     if (checked === text) for (const delta of buffered) publishDelta(delta)
     else if (checked) publishDelta(checked)
@@ -1850,7 +1946,12 @@ async function generate(
     ),
     withheld ? null : checked,
   )
-  return { response, pending, presentation: action === "allow" ? selected?.presentation : undefined }
+  return {
+    response,
+    pending,
+    presentation: action === "allow" ? selected?.presentation : undefined,
+    ...(truncated ? { cut: { calls: asked, continues } } : {}),
+  }
 }
 
 /** The conversation as the agent's context trimmers leave it, each shortened text checked again. */
@@ -3074,10 +3175,9 @@ function lastText(messages: Model.Message[]) {
 /** Tool presentations already replaced the reply with their fallback. Otherwise a presenter may store OpenUI Lang. */
 function shownAnswer(
   options: Options,
-  state: State,
+  raw: string,
   presentation: Presentation.Info | undefined,
 ): { answer: string; presentation?: Presentation.Info } {
-  const raw = lastText(state.messages)
   if (presentation || !options.presentAnswer) return { answer: raw, ...(presentation ? { presentation } : {}) }
   try {
     const shown = options.presentAnswer(raw)

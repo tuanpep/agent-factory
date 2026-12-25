@@ -55,6 +55,8 @@ export const Info = z.discriminatedUnion("type", [
       .string()
       .nullable()
       .transform((reason) => Run.normalizeFinishReason(reason)),
+    /** The reply reached the output limit and the next step carries its text on: both are parts of one answer. */
+    continues: z.literal(true).optional(),
     usage: TokenUsage.Info.nullable(),
     /** The model that answered this step: a fallback when the selected one could not. Older events lack it. */
     model: z.string().optional(),

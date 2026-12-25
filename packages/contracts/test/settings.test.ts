@@ -10,7 +10,7 @@ describe("Settings contracts", () => {
     expect(settings).toMatchObject({
       maxSteps: 10,
       maxStepsCeiling: 100,
-      maxTokens: 2048,
+      maxTokens: 8192,
       maxTokensCeiling: 1_000_000,
       workspace: "workspace",
       artifactWrites: false,

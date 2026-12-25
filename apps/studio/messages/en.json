@@ -611,7 +611,8 @@
           "context": "The required content did not fit the model's context window.",
           "error": "An error stopped the run.",
           "criteria_unmet": "The answer does not meet the agent's completion rules.",
-          "criteria_unverified": "The answer could not be checked against the agent's completion rules."
+          "criteria_unverified": "The answer could not be checked against the agent's completion rules.",
+          "output_limit": "The answer was cut off by the output limit and is incomplete."
         },
         "statuses": {
           "completed": "The run finished.",

@@ -610,7 +610,8 @@
           "context": "Nội dung bắt buộc không vừa cửa sổ ngữ cảnh của mô hình.",
           "error": "Một lỗi đã dừng lượt chạy.",
           "criteria_unmet": "Câu trả lời không đáp ứng quy tắc hoàn thành của trợ lý.",
-          "criteria_unverified": "Không thể kiểm tra câu trả lời theo quy tắc hoàn thành của trợ lý."
+          "criteria_unverified": "Không thể kiểm tra câu trả lời theo quy tắc hoàn thành của trợ lý.",
+          "output_limit": "Câu trả lời bị cắt do giới hạn đầu ra nên chưa đầy đủ."
         },
         "statuses": {
           "completed": "Lượt chạy đã kết thúc.",
