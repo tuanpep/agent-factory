@@ -2,6 +2,8 @@ export * as AnthropicModel from "./anthropic"
 
 import Anthropic from "@anthropic-ai/sdk"
 
+import { Run } from "@xone/contracts/run"
+
 import { Model } from "../model"
 
 export interface Options {
@@ -196,6 +198,7 @@ function fromMessage(message: Anthropic.Message): Model.Response {
     block.type === "tool_use" ? [{ id: block.id, name: block.name, arguments: JSON.stringify(block.input ?? {}) }] : [],
   )
   const thinking = message.content.flatMap(thinkingBlock)
+  const finishReason = Run.normalizeFinishReason(message.stop_reason)
   return {
     message: {
       role: "assistant",
@@ -203,9 +206,9 @@ function fromMessage(message: Anthropic.Message): Model.Response {
       ...(calls.length ? { toolCalls: calls } : {}),
       ...(thinking.length ? { extraContent: { thinking } } : {}),
     },
-    finishReason: message.stop_reason ?? null,
+    finishReason,
     usage: fromUsage(message.usage),
-    ...(message.stop_reason === "refusal" ? { refusal: text } : {}),
+    ...(finishReason === "refusal" || finishReason === "content_filter" ? { refusal: text } : {}),
   }
 }
 
@@ -290,16 +293,16 @@ function startBlock(block: Anthropic.ContentBlock): StreamBlock {
 function streamState() {
   const blocks = new Map<number, StreamBlock>()
   const usage: WireUsage = {}
-  let finishReason: string | null = null
+  let finishReason: Run.FinishReason | null = null
   return {
     event(event: Anthropic.RawMessageStreamEvent, onDelta: (delta: string) => void) {
       if (event.type === "message_start") {
-        finishReason = event.message.stop_reason ?? finishReason
+        finishReason = Run.normalizeFinishReason(event.message.stop_reason) ?? finishReason
         mergeUsage(usage, event.message.usage)
         return
       }
       if (event.type === "message_delta") {
-        finishReason = event.delta.stop_reason ?? finishReason
+        finishReason = Run.normalizeFinishReason(event.delta.stop_reason) ?? finishReason
         mergeUsage(usage, event.usage)
         return
       }
@@ -341,7 +344,7 @@ function streamState() {
         },
         finishReason,
         usage: Object.keys(usage).length ? fromUsage(usage) : null,
-        ...(finishReason === "refusal" ? { refusal: text } : {}),
+        ...(finishReason === "refusal" || finishReason === "content_filter" ? { refusal: text } : {}),
       }
     },
   }

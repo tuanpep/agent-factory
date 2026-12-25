@@ -52,6 +52,34 @@ export const StopReason = z.enum([
 export type StopReason = z.infer<typeof StopReason>
 
 /**
+ * Why a model stopped one reply, normalized across providers. `stop` finished its reply, `tool_calls` asked for tools,
+ * `length` reached a token limit, `content_filter` or `refusal` declined, and `other` is a reason this version does not
+ * know.
+ */
+export const FinishReason = z.enum(["stop", "tool_calls", "length", "content_filter", "refusal", "other"])
+export type FinishReason = z.infer<typeof FinishReason>
+
+const FINISH_REASONS = new Map<string, FinishReason>([
+  ["stop", "stop"],
+  ["stop_sequence", "stop"],
+  ["end_turn", "stop"],
+  ["tool_calls", "tool_calls"],
+  ["function_call", "tool_calls"],
+  ["tool_use", "tool_calls"],
+  ["length", "length"],
+  ["max_tokens", "length"],
+  ["model_context_window_exceeded", "length"],
+  ["content_filter", "content_filter"],
+  ["refusal", "refusal"],
+])
+
+/** Turns a provider's or old event's finish word into the shared one; absent stays null. */
+export function normalizeFinishReason(reason: string | null | undefined): FinishReason | null {
+  if (!reason) return null
+  return FINISH_REASONS.get(reason) ?? "other"
+}
+
+/**
  * What an error that ended a run came from, in fixed words only: the message itself may quote the request. Other
  * failures, such as a refusal, are told apart by their `stopReason`.
  */

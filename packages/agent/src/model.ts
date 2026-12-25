@@ -1,5 +1,7 @@
 export * as Model from "./model"
 
+import type { Run } from "@xone/contracts/run"
+
 /** Provider-neutral shapes. Each adapter in `model/` converts to and from its provider's wire format. */
 export interface ToolCall {
   id: string
@@ -144,7 +146,7 @@ export interface Request {
 
 export interface Response {
   message: AssistantMessage
-  finishReason: string | null
+  finishReason: Run.FinishReason | null
   usage: Usage | null
   /** The model that answered, when a fallback adapter can have switched. Absent means the requested model. */
   model?: string

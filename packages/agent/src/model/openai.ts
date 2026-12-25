@@ -2,6 +2,8 @@ export * as OpenAIModel from "./openai"
 
 import OpenAI from "openai"
 
+import { Run } from "@xone/contracts/run"
+
 import { Model } from "../model"
 
 export interface Options {
@@ -47,10 +49,11 @@ export function create(options: Options): Model.Info {
         })
       const choice = response.choices[0]
       if (!choice) throw new Model.Error("provider", "The model returned no choices")
-      const refusal = refusalOf(choice.message.refusal, choice.finish_reason)
+      const finishReason = Run.normalizeFinishReason(choice.finish_reason)
+      const refusal = refusalOf(choice.message.refusal, finishReason)
       return {
         message: fromWire(choice.message),
-        finishReason: choice.finish_reason ?? null,
+        finishReason,
         usage: response.usage ? fromUsage(response.usage) : null,
         ...(refusal === undefined ? {} : { refusal }),
       }
@@ -61,7 +64,10 @@ export function create(options: Options): Model.Info {
       const refused: string[] = []
       const calls: { id: string; name: string; arguments: string; extraContent?: Record<string, unknown> }[] = []
       const extra: Record<string, unknown> = {}
-      const state: { finishReason: string | null; usage: Model.Usage | null } = { finishReason: null, usage: null }
+      const state: { finishReason: Run.FinishReason | null; usage: Model.Usage | null } = {
+        finishReason: null,
+        usage: null,
+      }
       await (async () => {
         const chunks = await client.chat.completions.create(
           {
@@ -78,7 +84,7 @@ export function create(options: Options): Model.Info {
           if (chunk.usage) state.usage = fromUsage(chunk.usage)
           const choice = chunk.choices[0]
           if (!choice) continue
-          state.finishReason = choice.finish_reason ?? state.finishReason
+          state.finishReason = Run.normalizeFinishReason(choice.finish_reason) ?? state.finishReason
           if (began(choice.delta)) request.onOutput?.()
           if (choice.delta.content) {
             content.push(choice.delta.content)
@@ -157,7 +163,7 @@ function began(delta: object) {
 }
 
 /** A refusal comes as its own field, or as the provider's content filter withholding the reply. */
-function refusalOf(refusal: string | null | undefined, finishReason: string | null) {
+function refusalOf(refusal: string | null | undefined, finishReason: Run.FinishReason | null) {
   if (refusal) return refusal
   return finishReason === "content_filter" ? "" : undefined
 }
