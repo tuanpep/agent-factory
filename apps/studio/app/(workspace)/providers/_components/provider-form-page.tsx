@@ -80,6 +80,9 @@ function ProviderForm({
   const [pricing, setPricing] = useState(
     editing?.pricing ? JSON.stringify(editing.pricing, null, 2) : "",
   );
+  const [capabilities, setCapabilities] = useState(
+    editing?.capabilities ? JSON.stringify(editing.capabilities, null, 2) : "",
+  );
   const [apiKey, setApiKey] = useState("");
   const [issues, setIssues] = useState<Issues>({});
   const [error, setError] = useState<MappedError>();
@@ -106,7 +109,16 @@ function ProviderForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(undefined);
-    const form = { name, kind, models, baseUrl, apiKey, pricing };
+    const form = {
+      name,
+      kind,
+      models,
+      baseUrl,
+      apiKey,
+      pricing,
+      // Blank clears stored records, so it is sent only when there are some.
+      ...(capabilities.trim() || editing?.capabilities ? { capabilities } : {}),
+    };
     if (editing) {
       const found = updateProviderInput(form, revision ?? editing.revision);
       if ("issues" in found) {
@@ -229,6 +241,17 @@ function ProviderForm({
               value={pricing}
               onChange={setPricing}
               error={issueAt(issues, "pricing")}
+              minRows={4}
+              disabled={pending}
+            />
+            <JsonField
+              id={fieldAnchorId("capabilities")}
+              label={t("fields.capabilities")}
+              description={t("capabilitiesHint")}
+              placeholder={t("capabilitiesPlaceholder")}
+              value={capabilities}
+              onChange={setCapabilities}
+              error={issueAt(issues, "capabilities")}
               minRows={4}
               disabled={pending}
             />

@@ -1,5 +1,6 @@
 export * as ProviderSwitch from "./provider-switch"
 
+import { ModelCapabilities } from "@xone/agent/model/capabilities"
 import type { Model } from "@xone/agent/model"
 import type { SwitchGate } from "@xone/agent/switch-gate"
 import type { AgentSpec } from "@xone/contracts/agent-spec"
@@ -131,7 +132,8 @@ export function refusal(
   if (attaches(request) && !pair.supports.attachments) return "attachments_unsupported"
   const price = provider.pricing?.[pinned.model]
   const estimate = Math.ceil(JSON.stringify([request.messages, request.tools ?? []]).length / 4)
-  if (price?.contextTokens !== undefined && estimate + input.maxTokens > price.contextTokens) return "context_too_small"
+  const context = ModelCapabilities.of(provider, pinned.model).contextTokens
+  if (context !== undefined && estimate + input.maxTokens > context) return "context_too_small"
   if (remaining?.tokens !== undefined && estimate + input.maxTokens > remaining.tokens) return "budget"
   if (remaining?.cost === undefined) return undefined
   // Money fails closed: without a price nothing shows the call fits.

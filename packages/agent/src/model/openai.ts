@@ -2,9 +2,11 @@ export * as OpenAIModel from "./openai"
 
 import OpenAI from "openai"
 
+import type { Provider } from "@xone/contracts/provider"
 import { Run } from "@xone/contracts/run"
 
 import { Model } from "../model"
+import { ModelCapabilities } from "./capabilities"
 
 export interface Options {
   apiKey: string
@@ -14,22 +16,24 @@ export interface Options {
   maxTokens: number
   /** Retries done by the SDK itself. Default 0: wrap the model in `RetryModel.wrap` instead. */
   maxRetries?: number
-  /** Whether the model accepts image and file content parts. Defaults to a name check. */
-  vision?: boolean
-}
-
-/** Whether a provider model name is known to accept image and file inputs. Unknown names are treated as vision. */
-export function supportsVision(model: string): boolean {
-  const id = model.toLowerCase()
-  if (/(^|[-_/])(embedding|whisper|tts|moderation|text-|davinci|babbage|curie|ada)([-_/]|$)/.test(id)) return false
-  if (/gpt-3\.5|gpt-4($|-(0|3|5|1|2|preview))|o1-(mini|preview)/.test(id)) return false
-  return true
+  /** The model's capability record. Defaults to the safe one for an unknown model. */
+  capabilities?: Provider.Capabilities
+  /** Reasoning effort, sent only when the record lists it. */
+  effort?: Provider.Effort
 }
 
 /** The real model: an OpenAI-compatible Chat Completions endpoint. */
 export function create(options: Options): Model.Info {
   const client = new OpenAI({ apiKey: options.apiKey, baseURL: options.baseURL, maxRetries: options.maxRetries ?? 0 })
-  const vision = options.vision ?? supportsVision(options.model)
+  const capabilities = options.capabilities ?? ModelCapabilities.resolve("openai-compatible", options.model)
+  const vision = capabilities.vision
+  const limits = {
+    max_completion_tokens: Math.min(options.maxTokens, capabilities.maxOutputTokens ?? options.maxTokens),
+    ...(options.effort && capabilities.efforts.includes(options.effort)
+      ? // The SDK's effort type can lag behind what a provider accepts.
+        { reasoning_effort: options.effort as OpenAI.ReasoningEffort }
+      : {}),
+  }
   return {
     id: options.model,
     async generate(request) {
@@ -39,7 +43,7 @@ export function create(options: Options): Model.Info {
           {
             model: options.model,
             messages,
-            max_completion_tokens: options.maxTokens,
+            ...limits,
             ...(request.tools?.length ? { tools: request.tools.map(toolToWire) } : {}),
           },
           { signal: request.signal },
@@ -73,7 +77,7 @@ export function create(options: Options): Model.Info {
           {
             model: options.model,
             messages,
-            max_completion_tokens: options.maxTokens,
+            ...limits,
             stream: true,
             stream_options: { include_usage: true },
             ...(request.tools?.length ? { tools: request.tools.map(toolToWire) } : {}),
