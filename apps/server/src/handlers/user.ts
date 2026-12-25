@@ -61,6 +61,10 @@ export async function mailLink(
     )
 }
 
+function secretInUse(uses: readonly string[]) {
+  return `The platform uses this admin's stored secrets for ${uses.join(", ")}. Point those at another admin's secret first`
+}
+
 export function userHandlers(
   identity: IdentityStore.Store,
   options: {
@@ -68,6 +72,10 @@ export function userHandlers(
     mailer?: Mailer.Port
     publicUrl?: string
     purgeMemory?: (userID: string) => Promise<number>
+    /** What depends on this admin's stored secrets. */
+    secretUses?: (userID: string) => Promise<string[]>
+    /** Deletes the user's stored secrets and personal connections. */
+    purgeSecrets?: (userID: string, actor: Auth.Actor) => Promise<void>
   } = {},
 ) {
   const audit = options.audit ?? AuditStore.memory()
@@ -138,6 +146,8 @@ export function userHandlers(
         )
         if (!otherAdmins.length)
           return Http.error("bad_request", "The last admin account cannot be disabled or demoted")
+        const uses = (await options.secretUses?.(account.id)) ?? []
+        if (uses.length) return Http.error("bad_request", secretInUse(uses))
       }
       if (disabling) await identity.updateUserAndRevokeSessions(next)
       else await identity.updateUser(next)
@@ -184,9 +194,24 @@ export function userHandlers(
           (user) => user.id !== account.id && user.role === "admin" && !user.disabled,
         )
         if (!otherAdmins.length) return Http.error("bad_request", "The last admin account cannot be deleted")
+        const uses = (await options.secretUses?.(account.id)) ?? []
+        if (uses.length) return Http.error("bad_request", secretInUse(uses))
       }
+      // Signed out first, so nothing the user still has open can store a secret after the purge.
+      await identity.updateUserAndRevokeSessions({ ...account, disabled: true, updatedAt: new Date().toISOString() })
+      await options.purgeSecrets?.(account.id, actor)
       await options.purgeMemory?.(account.id)
       await identity.deleteUser(account.id)
+      const meta = AuditStore.requestMeta(c.req.raw, c.env)
+      await audit.append({
+        type: "user.deleted",
+        actor: actor.id,
+        subject: account.id,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        outcome: "ok",
+        reason: account.role,
+      })
       return Http.empty()
     })
     .post(Api.routes.user.resetLink.path, async (c) => {

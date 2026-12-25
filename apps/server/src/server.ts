@@ -15,6 +15,8 @@ import { Channels } from "@xone/builder/channels"
 import { IdentityStore } from "@xone/builder/identity-store"
 import type { Mailer } from "@xone/builder/mailer"
 import { RateLimit } from "@xone/builder/rate-limit"
+import { ConnectionStore } from "@xone/builder/connection-store"
+import { ProviderStore } from "@xone/builder/provider-store"
 import { SecretBox } from "@xone/builder/secret-box"
 import { SecretStore } from "@xone/builder/secret-store"
 import { Artifact } from "@xone/contracts/artifact"
@@ -30,6 +32,7 @@ import { secureHeaders } from "hono/secure-headers"
 
 import { Middleware } from "./auth/middleware"
 import { Policy } from "./auth/policy"
+import { SecretUses } from "./auth/secret-uses"
 import { Bootstrap } from "./bootstrap"
 import { agentHandlers } from "./handlers/agent"
 import { artifactHandlers } from "./handlers/artifact"
@@ -87,7 +90,9 @@ type Application = {
   builder: Builder.Info
   artifacts: Artifacts.Service
   identity: IdentityStore.Store
-  resolveSecret: (name: string) => Promise<string | undefined>
+  resolveSecret: (name: string, pinned?: string) => Promise<string | undefined>
+  /** Active admins who have a secret of that name. */
+  holders: (name: string) => Promise<string[]>
   secretBox?: SecretBox.Box
   audit: AuditStore.Store
   rateLimit: RateLimit.Store
@@ -126,16 +131,25 @@ export async function compose(
 ): Promise<Application> {
   const secretStore = configuredSecretStore ?? SecretStore.memory()
   const secretBox = secretKeyring ? await SecretBox.create(secretKeyring) : undefined
-  // Server-level secret references (such as OIDC client secrets) resolve from an active admin's sealed secret.
-  const resolveSecret = async (name: string) => {
-    const admins = (await identity.listUsers()).filter((account) => account.role === "admin" && !account.disabled)
-    for (const admin of admins) {
-      const record = await secretStore.get(admin.id, name)
-      if (!record) continue
-      if (!secretBox) throw new Error("Secret storage is not configured: the server needs a secret keyring")
-      return secretBox.open(admin.id, name, record.sealed, "user-secret")
-    }
-    return undefined
+  const providers = options.providers ?? ProviderStore.memory()
+  const connections = options.connections ?? options.connectionStore ?? ConnectionStore.memory()
+  const activeAdmins = async () =>
+    (await identity.listUsers()).filter((account) => account.role === "admin" && !account.disabled)
+  const holders = async (name: string) => {
+    const admins = await activeAdmins()
+    const held = await Promise.all(admins.map((admin) => secretStore.get(admin.id, name)))
+    return admins.filter((_, index) => held[index] !== undefined).map((admin) => admin.id)
+  }
+  // Server-level secret references (such as OIDC client secrets) resolve from the pinned admin's sealed secret, or
+  // from the first active admin who has one when nobody is pinned.
+  const resolveSecret = async (name: string, pinned?: string) => {
+    const ownerID = (await holders(name)).find((id) => pinned === undefined || id === pinned)
+    const record = ownerID === undefined ? undefined : await secretStore.get(ownerID, name)
+    if (!record) return undefined
+    if (!secretBox) throw new Error("Secret storage is not configured: the server needs a secret keyring")
+    if (record.lastUsedAt === undefined || Date.now() - Date.parse(record.lastUsedAt) >= 3_600_000)
+      await secretStore.touch(record.ownerID, name, new Date().toISOString())
+    return secretBox.open(record.ownerID, name, record.sealed, "user-secret")
   }
   const initial = await options.registry.settings()
   const holder: { builder?: Builder.Info } = {}
@@ -235,9 +249,11 @@ export async function compose(
   const builderOptions: BuilderOptions = {
     ...options,
     audit,
+    providers,
+    connections,
     secretStore,
     secretKeyring,
-    resolveSecret,
+    resolveSecret: (name) => resolveSecret(name),
     rateLimit,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
     isAdminOwner,
@@ -276,6 +292,7 @@ export async function compose(
     artifacts,
     identity: liveIdentity,
     resolveSecret,
+    holders,
     secretBox,
     audit,
     rateLimit,
@@ -295,6 +312,7 @@ export function create(
     artifacts,
     identity,
     resolveSecret,
+    holders,
     secretBox,
     audit,
     rateLimit,
@@ -307,6 +325,7 @@ export function create(
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
   const cookieSecure = options.cookieSecure ?? Bootstrap.defaultCookieSecure(allowedHosts)
   const sessionSettings = () => app.settings.current().session
+  const secretUses = (userID: string, name?: string) => SecretUses.of(app, holders, userID, name)
   return (
     new Hono()
       .use(async (c, next) =>
@@ -356,10 +375,12 @@ export function create(
           mailer,
           publicUrl,
           purgeMemory: (userID) => app.memory.purgeUser(userID),
+          secretUses,
+          purgeSecrets: (userID, actor) => app.secrets.purgeOwner(userID, actor),
         }),
       )
       .route("/", runAsHandlers(identity))
-      .route("/", secretHandlers(app))
+      .route("/", secretHandlers(app, { secretUses }))
       .route("/", memoryHandlers(app))
       .route("/", knowledgeHandlers(app))
       .route("/", agentHandlers(app, identity))
@@ -377,7 +398,7 @@ export function create(
       .route("/", waitHandlers(app))
       .route("/", writeHandlers(app))
       .route("/", registryHandlers(app, identity))
-      .route("/", settingsHandlers(app))
+      .route("/", settingsHandlers(app, { holders }))
       .route("/", usageHandlers(app))
       .route("/", marketplaceHandlers(app, identity))
       .route("/", toolboxHandlers(app, identity))

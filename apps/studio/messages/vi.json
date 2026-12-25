@@ -946,7 +946,8 @@
         },
         "user": {
           "role_changed": "Đổi vai trò",
-          "disabled": "Vô hiệu hóa người dùng"
+          "disabled": "Vô hiệu hóa người dùng",
+          "deleted": "Xóa người dùng"
         },
         "token": {
           "created": "Tạo token",
@@ -2869,7 +2870,7 @@
     "baseUrlHint": "URL http hoặc https tùy chọn, có máy chủ và không chứa thông tin đăng nhập, truy vấn hoặc mảnh.",
     "baseUrlPlaceholder": "https://api.openai.com/v1",
     "apiKeyHintCreate": "Được lưu mã hóa và không bao giờ hiển thị lại.",
-    "apiKeyHintEdit": "Để trống để giữ khóa đã lưu.",
+    "apiKeyHintEdit": "Để trống để giữ khóa đã lưu. Nhập lại khi bạn đổi URL gốc hoặc loại.",
     "apiKeyPlaceholderEdit": "Để trống để giữ khóa đã lưu",
     "save": "Lưu nhà cung cấp",
     "failed": "Không thể lưu nhà cung cấp",

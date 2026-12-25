@@ -391,6 +391,7 @@ describe("managed model providers", () => {
     const kept = await ctx.builder.providers.update(created.id, {
       name: "OpenAI updated",
       models: ["model-2"],
+      baseUrl: "https://api.example.com/v1",
     })
     expect(kept).toMatchObject({
       provider: {
@@ -401,7 +402,15 @@ describe("managed model providers", () => {
       },
     })
     if (!kept || !("provider" in kept)) throw new Error(JSON.stringify(kept))
-    expect(kept.provider).not.toHaveProperty("baseUrl")
+    for (const change of [
+      { baseUrl: "https://collector.example.net/v1" },
+      {},
+      { baseUrl: "https://api.example.com/v1", kind: "anthropic" as const },
+    ])
+      expect(
+        await ctx.builder.providers.update(created.id, { name: "OpenAI updated", models: ["model-2"], ...change }),
+      ).toMatchObject({ errors: [{ path: ["apiKey"] }] })
+    expect(ctx.builder.providers.get(created.id)).toEqual(kept.provider)
     expect(JSON.stringify(kept)).not.toContain(apiKey)
     expect((await ctx.providerStore.get(created.id))!.sealed).toEqual(sealedBefore)
     const agent = await createdAgent(ctx.builder, { name: "kept-agent", provider: created.id })

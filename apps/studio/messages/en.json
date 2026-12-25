@@ -946,7 +946,8 @@
         },
         "user": {
           "role_changed": "Role changed",
-          "disabled": "User disabled"
+          "disabled": "User disabled",
+          "deleted": "User deleted"
         },
         "token": {
           "created": "Token created",
@@ -2867,7 +2868,7 @@
     "baseUrlHint": "Optional http or https URL with a host and no credentials, query or fragment.",
     "baseUrlPlaceholder": "https://api.openai.com/v1",
     "apiKeyHintCreate": "Stored encrypted and never shown again.",
-    "apiKeyHintEdit": "Leave blank to keep the stored key.",
+    "apiKeyHintEdit": "Leave blank to keep the stored key. Enter it again when you change the base URL or kind.",
     "apiKeyPlaceholderEdit": "Leave blank to keep stored key",
     "save": "Save provider",
     "failed": "Could not save the provider",

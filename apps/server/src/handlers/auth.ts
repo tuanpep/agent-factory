@@ -105,7 +105,7 @@ export interface Options {
   allowedHosts?: readonly string[]
   settings?: () => Settings.Info
   /** Resolves an admin-owned encrypted secret reference through the server keyring. */
-  resolveSecret?: (name: string) => Promise<string | undefined>
+  resolveSecret?: (name: string, pinned?: string) => Promise<string | undefined>
   /** Seals and opens MFA TOTP secrets with the server keyring. */
   secretBox?: SecretBox.Box
   /** Live session lifetimes from platform settings; defaults to the schema defaults. */
@@ -367,7 +367,9 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     if (!transaction) return Http.error("unauthorized", "SSO sign-in request is invalid or expired")
     const provider = providerByID(transaction.providerID)
     if (!provider) return Http.error("unauthorized", "SSO sign-in request is invalid or expired")
-    const clientSecret = await resolveSecret(provider.clientSecretRef).catch(() => undefined)
+    const clientSecret = await resolveSecret(provider.clientSecretRef, provider.clientSecretOwner).catch(
+      () => undefined,
+    )
     if (!clientSecret) return Http.error("internal", "SSO provider client secret is not available")
     const claims = await completeSso(provider, clientSecret, transaction.redirectUri, parameters, transaction).catch(
       () => undefined,

@@ -880,6 +880,12 @@ export interface Info extends Host.Info {
       actor?: Auth.Actor,
     ): Promise<{ secret: Secret.Metadata } | { errors: Toolbox.FieldError[] } | { conflict: Conflict<Secret.Metadata> }>
     remove(ownerID: string, name: string, actor?: Auth.Actor): Promise<boolean>
+    /** Reads secrets, provider keys and connections from storage again, after they were re-wrapped. */
+    reload(): Promise<void>
+    /** Secrets the platform itself uses by name: signing secrets of webhooks and credentials of HTTP guardrails. */
+    platformRefs(): { name: string; usedBy: string }[]
+    /** Deletes every secret and personal connection of one user, and what this process still holds of them. */
+    purgeOwner(ownerID: string, actor?: Auth.Actor): Promise<void>
   }
   /** Personal and shared auth connections, OAuth authorization-code attempts and org client registrations. */
   connections: {
@@ -1622,8 +1628,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const timestamp = String(Math.floor(Date.now() / 1000))
       await Promise.allSettled(
         targets.map(async (target) => {
-          const secretName =
-            target.secretRef ?? target.secret ?? target.secretName ?? target.signingSecretRef ?? target.signingSecret
+          const secretName = webhookSecretName(target)
           if (!secretName) return
           const secret = await resolveWebhookSecret(secretName)
           if (!secret) return
@@ -2815,6 +2820,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
             )
           )
             return { errors: [{ path: ["name"], message: `A model provider named '${data.name}' already exists` }] }
+          const kind = data.kind ?? previous.info.kind
+          if (data.apiKey === undefined && (data.baseUrl !== previous.info.baseUrl || kind !== previous.info.kind))
+            return {
+              errors: [
+                {
+                  path: ["apiKey"],
+                  message: "Enter the API key again: the stored key is only for the previous base URL and kind",
+                },
+              ],
+            }
           let sealed = previous.sealed
           if (data.apiKey !== undefined) {
             if (!secretBox)
@@ -2832,7 +2847,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const info: Provider.Info = {
             id: previous.info.id,
             name: data.name,
-            kind: data.kind ?? previous.info.kind,
+            kind,
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
@@ -3746,6 +3761,24 @@ export async function create(config: Config.Resolved, options: Options): Promise
       },
       put: (ownerID, name, value, revision, actor) => serialize(() => putSecret(ownerID, name, value, revision, actor)),
       remove: (ownerID, name, actor) => serialize(() => removeSecret(ownerID, name, actor)),
+      reload: () =>
+        serialize(async () => {
+          await refreshConnections()
+          await refreshProviders()
+          refresh()
+        }),
+      platformRefs: () => [
+        ...(state.settings.webhooks?.targets ?? []).flatMap((target) => {
+          const name = webhookSecretName(target)
+          return name ? [{ name, usedBy: `webhook '${target.id ?? target.url}'` }] : []
+        }),
+        ...[...items.values()].flatMap((item) =>
+          item.kind === "guardrail" && item.spec.type === "http" && item.spec.credential
+            ? [{ name: item.spec.credential.secret, usedBy: `guardrail '${item.name}'` }]
+            : [],
+        ),
+      ],
+      purgeOwner: (ownerID, actor) => serialize(() => purgeOwner(ownerID, actor)),
     },
     connections: {
       list: (actor) => listConnections(actor),
@@ -8054,6 +8087,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return removed
   }
 
+  async function purgeOwner(ownerID: string, actor?: Auth.Actor) {
+    for (const [state, pending] of oauthPending) if (pending.userID === ownerID) oauthPending.delete(state)
+    for (const record of await secretStore.list(ownerID)) await removeSecret(ownerID, record.name, actor)
+    for (const record of await connectionStore.list({ scope: "personal", ownerID }))
+      await deleteConnection(record, actor?.id ?? null)
+    await refreshConnections()
+  }
+
   function publishedOperations(version: ToolboxStore.VersionRecord): string[] {
     const source = version.spec.sources[0]
     if (!source) return []
@@ -9148,21 +9189,12 @@ export async function create(config: Config.Resolved, options: Options): Promise
                 "clientSecret",
                 input.clientSecret,
               )
-        let clientSecretPlain = input.clientSecret
-        if (clientSecretPlain === undefined && clientIDChanged && sealedClientSecret) {
-          try {
-            clientSecretPlain = await ConnectionStore.open(secretBox, record, "clientSecret", sealedClientSecret)
-          } catch (cause) {
-            return {
-              errors: [
-                {
-                  path: ["clientSecret"],
-                  message: `The OAuth client secret could not be decrypted: ${message(cause)}`,
-                },
-              ],
-            }
+        const clientSecretPlain = input.clientSecret
+        // The stored secret belongs to the previous client and token endpoint; the draft may name another one now.
+        if (clientIDChanged && clientSecretPlain === undefined)
+          return {
+            errors: [{ path: ["clientSecret"], message: "Enter the client secret again when the client ID changes" }],
           }
-        }
         next.clientID = clientID
         next.sealed = { ...next.sealed, clientSecret: sealedClientSecret }
         if (clientIDChanged) {
@@ -13134,6 +13166,10 @@ function watchConnectionWrites(store: ConnectionStore.Store, listener: Connectio
   store.update = async (record, expectedRevision) => notify(await update.call(store, record, expectedRevision))
   store.remove = async (id) => notify(await remove.call(store, id))
   return () => listeners.delete(listener)
+}
+
+function webhookSecretName(target: Webhook.Target) {
+  return target.secretRef ?? target.secret ?? target.secretName ?? target.signingSecretRef ?? target.signingSecret
 }
 
 function message(cause: unknown) {

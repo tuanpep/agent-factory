@@ -896,6 +896,13 @@ test("client-credentials shared connections exchange and refresh tokens; persona
   api.setTokenHandler(() =>
     Response.json({ access_token: "cc-access-updated", token_type: "Bearer", expires_in: 3600, scope: "orders.read" }),
   )
+  // The stored secret is never sent for another client: it has to be entered again.
+  const sent = requests.length
+  await expect(ctx.admin.connection.update(shared.id, { clientID: "other-client-id" })).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("client secret again"),
+  })
+  expect(requests).toHaveLength(sent)
   const updated = await ctx.admin.connection.update(shared.id, { clientSecret: "cc-client-secret-updated" })
   expect(updated).toMatchObject({ status: "authorized" })
   expect(JSON.stringify(updated)).not.toContain("cc-access-updated")

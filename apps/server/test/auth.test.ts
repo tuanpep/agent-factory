@@ -1069,6 +1069,7 @@ test("admin manages model providers, agents can select them and API keys stay wr
 
   const updated = await ctx.admin.client.provider.update(created.id, {
     name: "OpenAI updated",
+    apiKey,
     models: ["provider-model-2"],
     revision: created.revision,
   })
