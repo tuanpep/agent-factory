@@ -23,7 +23,7 @@ import { Session } from "../src/auth/session"
 import { Server } from "../src/server"
 import { Totp } from "../src/auth/totp"
 import { ADMIN, adminSession, cookieJar, seedUser, userSession } from "./lib/client"
-import { startIdp } from "./lib/oidc-idp"
+import { startIdp, type IdpOptions } from "./lib/oidc-idp"
 
 const cleanup: (() => unknown)[] = []
 afterEach(async () => {
@@ -36,7 +36,7 @@ const CLIENT_SECRET = "client-secret-value-123"
 
 type ProviderOverrides = Partial<Settings.SsoProvider>
 
-async function setup(options: { secret?: string | null } = {}) {
+async function setup(options: { secret?: string | null; idp?: Partial<IdpOptions> } = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-sso-server-"))
   const config = await Config.load({ directory })
   const files = FileStore.memory()
@@ -58,7 +58,14 @@ async function setup(options: { secret?: string | null } = {}) {
   })
   const app = application.builder
   const server = Server.listen(application, { port: 0 })
-  const idp = startIdp({ clientID: "client-1", clientSecret: CLIENT_SECRET })
+  const clientSecret = options.idp?.clientSecret ?? CLIENT_SECRET
+  const idp = startIdp({
+    clientID: options.idp?.clientID ?? "client-1",
+    clientSecret,
+    authMethods: options.idp?.authMethods,
+    literalBasic: options.idp?.literalBasic,
+    includeIss: options.idp?.includeIss,
+  })
   cleanup.push(
     () => server.stop(true),
     () => app.close(),
@@ -68,7 +75,7 @@ async function setup(options: { secret?: string | null } = {}) {
   const url = server.url.origin
   const admin = await adminSession(url, identity)
   if (options.secret !== null)
-    await admin.client.secret.put("OIDC_CLIENT_SECRET", { value: options.secret ?? CLIENT_SECRET })
+    await admin.client.secret.put("OIDC_CLIENT_SECRET", { value: options.secret ?? clientSecret })
   async function configure(overrides: ProviderOverrides = {}) {
     const current = await admin.client.settings.get()
     return admin.client.settings.update({
@@ -502,4 +509,55 @@ test("sso: lists linked identities and refuses unlinking the last sign-in method
   expect(await passwordClient.auth.identities()).toHaveLength(1)
   await passwordClient.auth.unlinkIdentity("acme", "sub-pass")
   expect(await passwordClient.auth.identities()).toEqual([])
+})
+
+test("sso: Google-shaped client IDs and secrets succeed when the provider supports client_secret_post", async () => {
+  const clientID = "1234567890-abc_def.apps.googleusercontent.com"
+  const clientSecret = "GOCSPX-secret_value.with-chars"
+  const ctx = await setup({
+    idp: {
+      clientID,
+      clientSecret,
+      authMethods: ["client_secret_post", "client_secret_basic"],
+      literalBasic: true,
+      includeIss: true,
+    },
+  })
+  await ctx.configure({ clientID })
+  const started = await begin(ctx)
+  const authorized = ctx.idp.authorize(started.authorizationUrl, {
+    subject: "sub-google",
+    email: "google@example.test",
+    emailVerified: true,
+    name: "Google User",
+  })
+  expect(new URL(authorized.callbackUrl).searchParams.get("iss")).toBe(ctx.idp.issuer)
+  const result = await callback(ctx, authorized.callbackUrl, started.cookie)
+  expect(result.response.status).toBe(302)
+  expect(result.token).toBeTruthy()
+  expect(await me(ctx, result.token!)).toMatchObject({ email: "google@example.test", name: "Google User" })
+  const call = ctx.idp.tokenCalls()[0]
+  expect(call?.authorization).toBeNull()
+  expect(call?.body.get("client_id")).toBe(clientID)
+  expect(call?.body.get("client_secret")).toBe(clientSecret)
+})
+
+test("sso: falls back to client_secret_basic when discovery does not advertise client_secret_post", async () => {
+  const ctx = await setup({
+    idp: { authMethods: ["client_secret_basic"] },
+  })
+  await ctx.configure()
+  const started = await begin(ctx)
+  const authorized = ctx.idp.authorize(started.authorizationUrl, {
+    subject: "sub-basic",
+    email: "basic@example.test",
+    emailVerified: true,
+    name: "Basic User",
+  })
+  const result = await callback(ctx, authorized.callbackUrl, started.cookie)
+  expect(result.response.status).toBe(302)
+  expect(result.token).toBeTruthy()
+  const call = ctx.idp.tokenCalls()[0]
+  expect(call?.authorization?.startsWith("Basic ")).toBe(true)
+  expect(call?.body.get("client_secret")).toBeNull()
 })

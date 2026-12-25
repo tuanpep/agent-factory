@@ -8,6 +8,9 @@ export const TRANSACTION_TTL_MS = 10 * 60 * 1000
 const GITHUB = "https://github.com"
 const GITHUB_API = "https://api.github.com"
 const USER_AGENT = "Yellow Duck"
+/** GitHub's private commit address. It is verified, but no mailbox receives mail there. */
+const RELAY_DOMAIN = "@users.noreply.github.com"
+const EMAIL_PAGE_SIZE = "100"
 
 export interface Provider {
   issuer: string
@@ -92,9 +95,20 @@ async function githubJson(url: string, accessToken: string) {
       "User-Agent": USER_AGENT,
       "X-GitHub-Api-Version": "2022-11-28",
     },
+    redirect: "manual",
   })
   if (!response.ok) throw new Error("GitHub user lookup failed")
   return response.json() as Promise<unknown>
+}
+
+function emailsUrl(base: string) {
+  const url = new URL(base)
+  url.searchParams.set("per_page", EMAIL_PAGE_SIZE)
+  return url.href
+}
+
+function isRelayEmail(email: string) {
+  return email.trim().toLowerCase().endsWith(RELAY_DOMAIN)
 }
 
 function verifiedEmail(emails: unknown): string | undefined {
@@ -102,11 +116,30 @@ function verifiedEmail(emails: unknown): string | undefined {
   const verified = emails.filter((entry): entry is GithubEmail => {
     if (!entry || typeof entry !== "object") return false
     const item = entry as GithubEmail
-    return item.verified === true && typeof item.email === "string" && item.email.includes("@")
+    return (
+      item.verified === true && typeof item.email === "string" && item.email.includes("@") && !isRelayEmail(item.email)
+    )
   })
   const primary = verified.find((entry) => entry.primary === true)
   const chosen = primary ?? verified[0]
   return typeof chosen?.email === "string" ? chosen.email : undefined
+}
+
+/** GitHub defaults to form-urlencoded; `Accept: application/json` asks for JSON. Accept either. */
+async function tokenPayload(response: Response): Promise<{ access_token?: unknown; error?: unknown }> {
+  const text = await response.text()
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+      return parsed as { access_token?: unknown; error?: unknown }
+  } catch {
+    // Fall through to the form-urlencoded body GitHub returns when Accept is ignored.
+  }
+  const form = new URLSearchParams(text)
+  return {
+    access_token: form.get("access_token") ?? undefined,
+    error: form.get("error") ?? undefined,
+  }
 }
 
 /** Builds the GitHub authorization-code + PKCE (S256) redirect. GitHub OAuth has no nonce or ID token. */
@@ -155,13 +188,15 @@ export async function complete(
       "User-Agent": USER_AGENT,
     },
     body,
+    redirect: "manual",
   })
-  if (!tokenResponse.ok) throw new Error("GitHub token exchange failed")
-  const tokens = (await tokenResponse.json()) as { access_token?: unknown; error?: unknown }
-  if (typeof tokens.access_token !== "string" || tokens.error) throw new Error("GitHub token exchange failed")
+  const tokens = await tokenPayload(tokenResponse)
+  // GitHub returns HTTP 200 with an `error` field for refused grants, including bad client credentials.
+  if (!tokenResponse.ok || typeof tokens.access_token !== "string" || tokens.error)
+    throw new Error("GitHub token exchange failed")
   const user = (await githubJson(target.user, tokens.access_token)) as GithubUser
   if (typeof user.id !== "number" && typeof user.id !== "string") throw new Error("GitHub returned no user id")
-  const emails = await githubJson(target.emails, tokens.access_token)
+  const emails = await githubJson(emailsUrl(target.emails), tokens.access_token)
   const email = verifiedEmail(emails)
   if (!email) throw new Error("GitHub returned no verified email")
   const login = typeof user.login === "string" ? user.login : undefined
