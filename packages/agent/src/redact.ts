@@ -12,6 +12,8 @@ function ordered(secrets: readonly string[]): string[] {
   for (const secret of secrets) {
     if (!secret) continue
     variants.add(secret)
+    // As it reads inside a JSON string, where quotes, backslashes and newlines are escaped.
+    variants.add(JSON.stringify(secret).slice(1, -1))
     variants.add(encodeURIComponent(secret))
     variants.add(new URLSearchParams([["v", secret]]).toString().slice(2))
   }
@@ -22,12 +24,12 @@ function replace(text: string, variants: readonly string[]): string {
   return variants.reduce((result, secret) => result.replaceAll(secret, "***"), text)
 }
 
-/** Replaces every known secret value in `text`, including its URL-encoded forms, with `***`. */
+/** Replaces every known secret value in `text`, including its URL- and JSON-encoded forms, with `***`. */
 export function text(text: string, secrets: readonly string[]): string {
   return replace(text, ordered(secrets))
 }
 
-/** True when `text` contains any known secret value or one of its URL-encoded forms. */
+/** True when `text` contains any known secret value or one of its encoded forms. */
 export function contains(text: string, secrets: readonly string[]): boolean {
   return ordered(secrets).some((secret) => text.includes(secret))
 }
