@@ -322,22 +322,13 @@ function requestOnce(input: {
       cleanup()
       resolve(response)
     }
-    const lookup = (
-      _hostname: string,
-      options: { all?: boolean },
-      callback: (error: Error | null, address: unknown, family?: number) => void,
-    ) => {
-      const list = input.pinned.addresses.map((entry) => ({ address: entry.address, family: entry.family }))
-      if (options?.all) callback(null, list)
-      else callback(null, list[0]!.address, list[0]!.family)
-    }
     const request = client.request(
       input.url,
       {
         method: input.method,
         agent: false,
         headers: { host: input.url.host, ...input.headers },
-        lookup: lookup as http.RequestOptions["lookup"],
+        lookup: pinnedLookup(input.pinned),
       },
       (response) => {
         const status = response.statusCode ?? 0
@@ -394,6 +385,20 @@ function requestOnce(input: {
     if (input.body !== undefined) request.write(input.body)
     request.end()
   })
+}
+
+/** DNS lookup that connects only to the addresses `Egress.inspect` already classified. */
+export function pinnedLookup(pinned: Egress.Pinned): http.RequestOptions["lookup"] {
+  const lookup = (
+    _hostname: string,
+    options: { all?: boolean },
+    callback: (error: Error | null, address: unknown, family?: number) => void,
+  ) => {
+    const list = pinned.addresses.map((entry) => ({ address: entry.address, family: entry.family }))
+    if (options?.all) callback(null, list)
+    else callback(null, list[0]!.address, list[0]!.family)
+  }
+  return lookup as http.RequestOptions["lookup"]
 }
 
 /** The largest index at or below `at` that starts a UTF-8 character (continuation bytes are 10xxxxxx). */

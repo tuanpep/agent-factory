@@ -1580,6 +1580,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     options.env ?? {},
     () => state.settings.registry.allowEnv,
     () => redactionValues(),
+    approvedInternalHosts,
   )
   await reconnectToolboxMcp()
   const compiled = new Map<string, CompiledInfo>()
@@ -3639,7 +3640,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
           }
           state.settings = entry.value
           state.settingsRevision = entry.revision
-          if (!sameAllowEnv(previous.registry.allowEnv, entry.value.registry.allowEnv)) {
+          if (
+            !sameList(previous.registry.allowEnv, entry.value.registry.allowEnv) ||
+            !sameList(previous.egress.approvedInternalHosts, entry.value.egress.approvedInternalHosts)
+          ) {
             await reconnectToolboxMcp()
           }
           refresh()
@@ -9666,6 +9670,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
           ["sources", 0, "transport", "headers"],
           `Environment variable ${name} is not allowed; enable it in settings registry.allowEnv`,
         )
+      if (!allowedEndpoint(source.transport.url, approvedInternalHosts()))
+        fail(
+          ["sources", 0, "transport", "url"],
+          "Use a public http or https URL, or ask the operator to approve the internal host",
+        )
     }
     const seen = new Set<string>()
     source.tools?.forEach((name, index) => {
@@ -9688,20 +9697,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (errors.length) return errors
     const endpointErrors: Toolbox.FieldError[] = []
     const approved = approvedInternalHosts()
-    const endpointAllowed = (value: string) => {
-      try {
-        const url = new URL(value)
-        const host = url.hostname
-          .replace(/^\[|\]$/g, "")
-          .replace(/\.$/, "")
-          .toLowerCase()
-        const allowedInternal = approved.some((pattern) => Egress.matches(pattern, host))
-        if (host === "localhost" || host.endsWith(".localhost")) return allowedInternal
-        return !(isIP(host) !== 0 && Egress.blocked(host)) || allowedInternal
-      } catch {
-        return false
-      }
-    }
+    const endpointAllowed = (value: string) => allowedEndpoint(value, approved)
     ;(spec.auth ?? []).forEach((scheme, index) => {
       if (scheme.type !== "oauth2") return
       if (scheme.authorizationUrl && !endpointAllowed(scheme.authorizationUrl))
@@ -12913,7 +12909,7 @@ function bumpSemver(semver: Toolbox.SemVer, bump: Toolbox.Bump): Toolbox.SemVer 
   if (bump === "minor") return `${major}.${minor + 1}.0`
   return `${major}.${minor}.${patch + 1}`
 }
-function sameAllowEnv(a: readonly string[], b: readonly string[]) {
+function sameList(a: readonly string[], b: readonly string[]) {
   const left = new Set(a)
   const right = new Set(b)
   return left.size === right.size && [...left].every((name) => right.has(name))
@@ -12968,6 +12964,23 @@ function watchConnectionWrites(store: ConnectionStore.Store, listener: Connectio
 
 function message(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause)
+}
+
+/** Whether a URL is a public http(s) destination or an internal host the operator explicitly approved. */
+function allowedEndpoint(value: string, approved: readonly string[]) {
+  try {
+    const url = new URL(value)
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false
+    const host = url.hostname
+      .replace(/^\[|\]$/g, "")
+      .replace(/\.$/, "")
+      .toLowerCase()
+    const allowedInternal = approved.some((pattern) => Egress.matches(pattern, host))
+    if (host === "localhost" || host.endsWith(".localhost")) return allowedInternal
+    return !(isIP(host) !== 0 && Egress.blocked(host)) || allowedInternal
+  } catch {
+    return false
+  }
 }
 
 function isActor(value: unknown): value is Auth.Actor {
