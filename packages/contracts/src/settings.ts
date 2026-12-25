@@ -225,8 +225,19 @@ export const Info = z.object({
     .object({
       /** Model name used for extraction instead of the finished agent's model. */
       extractionModel: z.string().trim().min(1).max(200).optional(),
-      /** Embedding model name reserved for semantic memory retrieval. */
-      embedding: z.string().trim().min(1).max(200).optional(),
+      /**
+       * Provider and embedding model for hybrid recall over memory; unset keeps recall lexical. A bare model name, as
+       * once reserved here, names no provider and reads as unset.
+       */
+      embedding: z.preprocess(
+        (value) => (typeof value === "string" ? undefined : value),
+        z
+          .object({
+            provider: Id.Provider,
+            model: z.string().trim().min(1).max(200),
+          })
+          .optional(),
+      ),
       /** Days after which extracted memories are invalidated; unset keeps them until removed. */
       retentionDays: z.number().int().positive().optional(),
       /** Maximum active entries kept in one namespace; older extras are invalidated. */

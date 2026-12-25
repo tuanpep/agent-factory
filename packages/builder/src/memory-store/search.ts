@@ -1,5 +1,7 @@
 export * as Search from "./search"
 
+import { KnowledgeIndex } from "../knowledge-index"
+
 /** Common English function words ignored by both PostgreSQL's text search and the in-memory ranker. */
 const STOP_WORDS = new Set([
   "a",
@@ -108,4 +110,29 @@ export function score(text: string, wanted: readonly string[]): number | undefin
     occurrences += count
   }
   return matched ? matched * 1000 + occurrences : undefined
+}
+
+/** A vector that can be compared: not empty, not zero and finite. */
+export const usable = (vector: readonly number[]) =>
+  vector.every(Number.isFinite) && vector.some((value) => value !== 0)
+
+/**
+ * Hybrid order of two rankings of the same entries by reciprocal rank fusion, as knowledge search fuses them; ties
+ * go to the newest entry.
+ */
+export function fuse<T extends { id: string; updatedAt: string }>(keyword: readonly T[], vector: readonly T[]): T[] {
+  const scores = new Map<string, { entry: T; score: number }>()
+  for (const ranking of [keyword, vector])
+    ranking.forEach((entry, position) => {
+      const score = (scores.get(entry.id)?.score ?? 0) + 1 / (KnowledgeIndex.RRF_K + position + 1)
+      scores.set(entry.id, { entry, score })
+    })
+  return [...scores.values()]
+    .toSorted(
+      (left, right) =>
+        right.score - left.score ||
+        right.entry.updatedAt.localeCompare(left.entry.updatedAt) ||
+        right.entry.id.localeCompare(left.entry.id),
+    )
+    .map((scored) => scored.entry)
 }
