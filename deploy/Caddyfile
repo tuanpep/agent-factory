@@ -1,5 +1,5 @@
 # Internal HTTP listener behind the standalone edge proxy, which terminates
-# HTTPS for chat.windifi.com / studio.windifi.com and forwards by host name.
+# HTTPS for chat.yellowduckco.com / studio.yellowduckco.com and forwards by host name.
 {
 	auto_https off
 }
@@ -25,10 +25,10 @@
 	}
 }
 
-http://{$CHAT_HOST:chat.windifi.com} {
+http://{$CHAT_HOST:chat.yellowduckco.com} {
 	import site chat:3000
 }
 
-http://{$STUDIO_HOST:studio.windifi.com} {
+http://{$STUDIO_HOST:studio.yellowduckco.com} {
 	import site studio:3000
 }
