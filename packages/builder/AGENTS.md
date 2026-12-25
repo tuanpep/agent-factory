@@ -87,6 +87,9 @@ live registry, and wires the engine to it. Any save or settings update recompile
 `bun test` uses the memory store. Set `XONE_TEST_DATABASE_URL` (a server with pgvector) to also run the store tests
 against PostgreSQL.
 
+Uploads store passages without vectors and `knowledge-bases.ts` embeds them afterwards, outside the write queue. The
+document's `indexing` state is what survives a restart. `test/knowledge.load.ts` measures the exact vector scan.
+
 `knowledge-store/postgres.ts` ranks in SQL what `KnowledgeIndex.rank` ranks in memory: change both together; the parity
 test in `test/knowledge.test.ts` compares them.
 

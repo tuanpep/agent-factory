@@ -53,6 +53,13 @@ export const Document = z.object({
   revision: z.string().optional(),
   /** How the passages were built. Reindex rebuilds documents where it differs from what uploads get now. */
   indexVersion: z.string().optional(),
+  /**
+   * Set while the vectors of this document are being made in the background (`running`) or after that failed
+   * (`failed`, which a retry starts again). Keywords find its passages either way. Absent when nothing is outstanding.
+   */
+  indexing: z.enum(["running", "failed"]).optional(),
+  /** Why the last attempt failed. */
+  indexingError: z.string().optional(),
 })
 export type Document = z.infer<typeof Document>
 
@@ -158,8 +165,13 @@ export const IndexStatus = z.object({
       revision: z.string().optional(),
       chunks: z.number().int().nonnegative(),
       uploadedAt: z.string(),
-      /** `pending` documents have no vectors for the configured model: only keywords find them until a reindex. */
-      embedding: z.enum(["indexed", "pending", "off"]),
+      /**
+       * Only keywords find a document until it is `indexed`: `indexing` vectors are being made, `failed` ones can be
+       * retried and `pending` ones wait for a reindex.
+       */
+      embedding: z.enum(["indexed", "indexing", "failed", "pending", "off"]),
+      /** Why a `failed` document has no vectors. */
+      error: z.string().optional(),
     }),
   ),
 })

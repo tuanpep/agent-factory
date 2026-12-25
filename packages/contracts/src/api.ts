@@ -365,7 +365,10 @@ export const routes = {
       path: "/api/knowledge/:knowledgeBaseID/documents",
       response: z.array(Knowledge.Document),
     },
-    /** Uploads a document (raw body, `X-File-Name` header, at most `Knowledge.MAX_DOCUMENT_BYTES`); its text is extracted and indexed. */
+    /**
+     * Uploads a document (raw body, `X-File-Name` header, at most `Knowledge.MAX_DOCUMENT_BYTES`); its text is extracted
+     * and searchable by keyword on return. Vectors follow in the background: see `Knowledge.Document.indexing`.
+     */
     upload: { method: "POST", path: "/api/knowledge/:knowledgeBaseID/documents", response: Knowledge.Document },
     /** Copies one ready artifact the caller can read into a knowledge base as a new indexed document. */
     promote: {
@@ -383,6 +386,12 @@ export const routes = {
       response: Knowledge.DocumentText,
     },
     removeDocument: { method: "DELETE", path: "/api/knowledge/:knowledgeBaseID/documents/:documentID" },
+    /** Owner or admin: makes the vectors of one document again in the background, after that failed or never ran. */
+    retryIndexing: {
+      method: "POST",
+      path: "/api/knowledge/:knowledgeBaseID/documents/:documentID/retry",
+      response: Knowledge.Document,
+    },
   },
   agent: {
     list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },

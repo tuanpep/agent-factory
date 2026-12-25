@@ -138,12 +138,15 @@ user, while only their owner and admins may change them. Admins may manage every
   optionally narrowed by `knowledgeBaseID` and `limit` (up to 20). Keyword matching tokenizes words case-insensitively
   and ranks passages with BM25: words that are rare in the searched bases weigh more, and long passages are discounted.
   Set `knowledge.embedding = { provider, model }` in platform settings (`PUT /api/settings`) to an OpenAI-compatible
-  embeddings model; document uploads then store one vector per chunk, and default `mode=hybrid` fuses the keyword and
+  embeddings model; uploaded documents then get one vector per chunk, and default `mode=hybrid` fuses the keyword and
   cosine-similarity rankings with reciprocal rank fusion. Pass `mode=keyword` to ignore vectors. Without an embedding
   model (or when embeddings are unavailable) search stays keyword-only.
 - `POST /api/knowledge/:knowledgeBaseID/reindex` (owner or admin) embeds chunks that lack vectors for the active
-  embedding model, such as documents uploaded before embeddings were configured or after the model changes. Embedding
-  a new upload fails with a clear error if the configured model cannot be reached; searches fall back to keywords.
+  embedding model, such as documents uploaded before embeddings were configured or after the model changes.
+- Uploads return once the text is stored and searchable by keyword. Vectors are made afterwards, one document at a
+  time, and the document says `indexing: "running"` meanwhile. When the model cannot be reached it says `failed` with
+  `indexingError`; `POST /api/knowledge/:knowledgeBaseID/documents/:documentID/retry` (owner or admin) or a reindex
+  tries again. A restarted server takes up the documents it had not finished.
 - Agents attach bases with `knowledgeBases: [ "<knowledgeBaseID>" ]` in their spec. A native toolbox can offer the
   core `knowledge_search` tool (hybrid keyword and vector search for passages and document IDs; optional
   `knowledgeBase` name and `limit`) and
@@ -1409,6 +1412,7 @@ field is the agent's name at the time, for display.
 | `GET /api/knowledge/preview`                                         | What a run of the caller would retrieve. Query `q`, optional comma-separated `knowledgeBaseIDs`, `limit`. Bases the run could not read come back `unavailable`. |
 | `GET /api/knowledge/:knowledgeBaseID/index`                          | Index status of a readable base: documents, revisions, passages and whether vectors exist. |
 | `POST /api/knowledge/:knowledgeBaseID/reindex`                       | Owner or admin: embed chunks missing vectors for the configured embedding model (`Knowledge.ReindexResult`).                                                                                                                             |
+| `POST /api/knowledge/:knowledgeBaseID/documents/:documentID/retry`   | Owner or admin: index a document again after it failed (`Knowledge.Document`).                                                                                                                                                           |
 | `GET /api/knowledge/:knowledgeBaseID`                                | One knowledge base, or `404` when it is not readable.                                                                                                                                                                                    |
 | `PUT /api/knowledge/:knowledgeBaseID`                                | Owner or admin: rename, describe or change visibility.                                                                                                                                                                                   |
 | `DELETE /api/knowledge/:knowledgeBaseID`                             | Owner or admin: remove a base and its documents. Refused while an agent references it.                                                                                                                                                   |

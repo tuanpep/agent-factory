@@ -287,6 +287,11 @@ export function create(options: Options = {}) {
         ),
       removeDocument: async (knowledgeBaseID: string, documentID: string) =>
         void (await send(Api.routes.knowledge.removeDocument, { params: { knowledgeBaseID, documentID } })),
+      retryIndexing: async (knowledgeBaseID: string, documentID: string) =>
+        read(
+          await send(Api.routes.knowledge.retryIndexing, { params: { knowledgeBaseID, documentID } }),
+          Api.routes.knowledge.retryIndexing.response,
+        ),
       search: async (query: { q: string; knowledgeBaseID?: string; limit?: number; mode?: Knowledge.SearchMode }) =>
         read(
           await send(Api.routes.knowledge.search, { query: definedNumbers(query) }),
