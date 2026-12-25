@@ -26,6 +26,7 @@ bun run xone prompt diff prompts/system-rules.md
 bun run xone policy pull spend-approval --version 1 --out spend-approval.yaml
 bun run xone agent push agents/travel-planner.yaml --locked
 bun run xone promote agent travel-planner --changelog "Release travel planner"
+bun run xone agent test travel-planner --gate --json
 ```
 
 `bun run xone` from the repo root runs `apps/cli/src/main.ts`; from `apps/cli` use `bun run start -- ...` or put the
@@ -92,6 +93,19 @@ when `--out` is a path (or the zip bytes when it ends in `.zip`), prompt writes 
 names the kind) publishes the current server draft through the admin update route with an optional
 `--changelog <text>`. It needs the same admin rights as Studio, so a contributor token is refused with 403. Names
 resolve case-insensitively and are refused when more than one matches; `--id` targets an ID directly.
+
+## Agent tests
+
+`xone agent test <name-or-id>` runs the agent's saved test cases against its newest published version (or
+`--version <n>`, or `--draft`) and prints one line per case, with the pass rate of repeated trials and the turns of a
+conversation, then the totals. `--model agent` uses the agent's configured model instead of the scripted one.
+
+`--gate` checks the agent's release policy for `--label` (default `production`): the server compares the version with
+what the label points to, stores the report, and any blocker fails the command. It needs a published version and a
+policy. `--json` prints `{ agentID, target, model, passed, summary, gate, cases }`.
+
+It exits 0 only when every case passed and the gate, if asked for, was met. No saved cases, or `--gate` without a
+policy, exit 1. Running tests needs an admin token.
 
 ## Notes
 

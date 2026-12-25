@@ -4,6 +4,7 @@ import path from "node:path"
 
 import { Client } from "@xone/contracts/client"
 import { Id } from "@xone/contracts/id"
+import type { AgentTest } from "@xone/contracts/agent-test"
 import type { Registry } from "@xone/contracts/registry"
 import type { Toolbox } from "@xone/contracts/toolbox"
 import type { ToolboxReview } from "@xone/contracts/toolbox-review"
@@ -14,6 +15,7 @@ import { Errors } from "./errors"
 import { Formats } from "./formats"
 import { Manifest } from "./manifest"
 import { TestCase } from "./test-case"
+import { TestReport } from "./test-report"
 import { Transport } from "./transport"
 import { Validate } from "./validate"
 
@@ -41,6 +43,10 @@ Manifest commands for skill, prompt, policy and agent:
                        [--out <file-or-folder>] [--lock]
   xone <kind> promote <name-or-id> [--id <item-id>] [--changelog <text>] [--json]
   xone promote <kind> <name-or-id> [--id <item-id>] [--changelog <text>] [--json]
+
+Agent tests:
+  xone agent test <name-or-id> [--id <agent-id>] [--version <n>|--draft] [--model scripted|agent]
+                  [--gate] [--label <label>] [--json]
 
 Options:
   --url <url>   Server origin (default: XONE_SERVER_URL, or http://localhost:XONE_PORT, or :3001)
@@ -300,12 +306,100 @@ async function kindCommand(kind: Formats.Kind, args: string[], io: Io, url?: str
   const command = args[0]
   if (!command) throw new Errors.Usage(`Expected 'xone ${kind} <command>'`)
   const rest = args.slice(1)
+  if (command === "test" && kind === "agent") return await testAgent(rest, io, url)
   if (command === "validate") return await validateKind(kind, rest, io)
   if (command === "diff") return await diffKind(kind, rest, io, url)
   if (command === "push") return await pushKind(kind, rest, io, url)
   if (command === "pull") return await pullKind(kind, rest, io, url)
   if (command === "promote") return await promoteKind(kind, rest, io, url)
   throw new Errors.Usage(`Unknown ${kind} command '${command}'`)
+}
+
+/** Runs every saved test case of one agent version. With `--gate`, the server's release comparison runs them. */
+async function testAgent(args: string[], io: Io, url?: string) {
+  const options = parseOptions(args, {
+    flags: ["draft", "gate", "json"],
+    values: ["id", "version", "model", "label"],
+  })
+  if (options.positionals.length > 1) throw new Errors.Usage("agent test takes one agent name or ID")
+  const reference = options.positionals[0]
+  if (reference && options.values.id) throw new Errors.Usage("Pass the agent once, either positionally or with --id")
+  if (!reference && !options.values.id) throw new Errors.Usage("agent test needs an agent ID or name")
+  const version = positive(options.values.version, "--version")
+  const draft = options.flags.has("draft")
+  const gated = options.flags.has("gate")
+  const model = options.values.model ?? "scripted"
+  if (model !== "scripted" && model !== "agent") throw new Errors.Usage("--model must be scripted or agent")
+  if (draft && version !== undefined) throw new Errors.Usage("Pass --version or --draft, not both")
+  if (draft && gated) throw new Errors.Usage("--gate compares published versions; it cannot be used with --draft")
+  if (options.values.label !== undefined && !gated) throw new Errors.Usage("--label is only used with --gate")
+  const connection = await Connection.connect({ env: io.env, url })
+  const { id } = await resolveTarget(connection, "agent", { id: options.values.id, name: reference })
+  const target: AgentTest.Candidate["agent"] = draft
+    ? { draft: true }
+    : { version: version ?? (await newestAgentVersion(connection, id)) }
+  const { entries, gate } =
+    gated && "version" in target
+      ? await compareAgent(connection, id, { version: target.version, label: options.values.label, model })
+      : { entries: await runAgentCases(connection, id, target, model), gate: null }
+  const passed = entries.every((entry) => entry.status === "passed") && !gate?.blockers.length
+  if (options.flags.has("json"))
+    io.stdout(
+      `${JSON.stringify(
+        { agentID: id, target, model, passed, summary: TestReport.counts(entries), gate, cases: entries },
+        null,
+        2,
+      )}\n`,
+    )
+  else io.stdout(TestReport.format(entries, gate))
+  return passed ? 0 : 1
+}
+
+async function newestAgentVersion(connection: Connection.Options, id: string) {
+  const latest = (await connection.client.agent.versions(id)).at(-1)
+  if (!latest) throw new Errors.Cli("The agent has no published version; pass --draft to test its draft.")
+  return latest.version
+}
+
+async function runAgentCases(
+  connection: Connection.Options,
+  id: string,
+  agent: AgentTest.Candidate["agent"],
+  model: AgentTest.Model,
+) {
+  const cases = await connection.client.agentTest.list(id)
+  if (!cases.length) throw new Errors.Cli("The agent has no saved test cases.")
+  const entries: TestReport.Entry[] = []
+  // One at a time: the server queues the test runs of an agent.
+  for (const testCase of cases) {
+    const run = await connection.client.agentTest.run(id, { caseID: testCase.id, candidate: { agent }, model })
+    entries.push(TestReport.entry(testCase.id, testCase.name, run))
+  }
+  return entries
+}
+
+async function compareAgent(
+  connection: Connection.Options,
+  id: string,
+  input: { version: number; label?: string; model: AgentTest.Model },
+) {
+  if (!(await connection.client.agent.releasePolicy(id)).policy)
+    throw new Errors.Cli("The agent has no release policy, so there is no gate to check.")
+  const report = await connection.client.agent.compareReleases(id, input)
+  if (!report.cases.length) throw new Errors.Cli("The agent has no saved test cases.")
+  const entries: TestReport.Entry[] = []
+  for (const compared of report.cases) {
+    const run = compared.candidate && (await connection.client.agentTest.getRun(id, compared.candidate.runID))
+    entries.push(TestReport.entry(compared.caseID, compared.name || compared.caseID, run))
+  }
+  const gate: TestReport.Gate = {
+    label: report.label,
+    reportID: report.id,
+    baseline: report.baseline,
+    summary: report.summary,
+    blockers: report.blockers,
+  }
+  return { entries, gate }
 }
 
 async function validateKind(kind: Formats.Kind, args: string[], io: Io) {
