@@ -37,7 +37,7 @@ vi.mock("@/app/_lib/client", () => ({
       update: vi.fn(),
       remove: vi.fn(),
     },
-    registry: { list: (...args: unknown[]) => mocks.registry(...args) },
+    registry: { items: (...args: unknown[]) => mocks.registry(...args) },
     toolbox: { list: (...args: unknown[]) => mocks.toolboxes(...args) },
     provider: { list: (...args: unknown[]) => mocks.providers(...args) },
   },
@@ -154,6 +154,7 @@ it("loads the create editor for admins", async () => {
     screen.getByRole("button", { name: "Create agent" }),
   ).toBeInTheDocument();
   expect(mocks.specs).toHaveBeenCalled();
+  expect(mocks.registry).toHaveBeenCalledTimes(1);
   expect(mocks.list).not.toHaveBeenCalled();
 });
 
