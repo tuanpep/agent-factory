@@ -48,7 +48,7 @@ const UNATTENDED =
   "This run was started from the MCP endpoint, where no person can approve tools or answer questions. Continue without this."
 
 interface SessionState {
-  /** Whether this MCP session opted in to continue one Xone session across follow-up calls. */
+  /** Whether this MCP session opted in to continue one Yellow Duck session across follow-up calls. */
   followUp: boolean
   xoneSessionID?: string
   creatingSession?: Promise<string>
@@ -75,7 +75,7 @@ type Elicitor = (params: ElicitRequestFormParams, signal?: AbortSignal) => Promi
 
 /**
  * The streamable HTTP MCP endpoint. It serves each caller the agents they may run as `ask_<agent>` tools, starts
- * one run per tool call and answers with the run's outcome. With `?session=true` one MCP session maps to one Xone
+ * one run per tool call and answers with the run's outcome. With `?session=true` one MCP session maps to one Yellow Duck
  * session for follow-up calls; a client declaring elicitation answers asks and questions through `elicitation/create`;
  * a call with MCP `task` returns a pollable task backed by the run.
  */
@@ -437,7 +437,7 @@ function supportsFormElicitation(capabilities: ClientCapabilities | undefined): 
   return elicitation.form !== undefined || elicitation.url === undefined
 }
 
-/** The Xone session mapped to this MCP session, created on the first call when the mapping is enabled. */
+/** The Yellow Duck session mapped to this MCP session, created on the first call when the mapping is enabled. */
 function sessionFor(app: Builder.Info, spec: AgentSpec.Info, actor: Auth.Actor, state: SessionState): Promise<string> {
   if (state.xoneSessionID) return Promise.resolve(state.xoneSessionID)
   if (!state.creatingSession) {
@@ -454,7 +454,7 @@ function sessionFor(app: Builder.Info, spec: AgentSpec.Info, actor: Auth.Actor, 
   return state.creatingSession
 }
 
-/** Starts the run, continuing the mapped Xone session when the MCP session opted in. */
+/** Starts the run, continuing the mapped Yellow Duck session when the MCP session opted in. */
 async function startRun(
   app: Builder.Info,
   spec: AgentSpec.Info,
@@ -482,7 +482,7 @@ async function startRun(
   try {
     return { runID: await start(sessionID) }
   } catch (cause) {
-    // The mapped Xone session may have been deleted: start a fresh one for the same MCP session.
+    // The mapped Yellow Duck session may have been deleted: start a fresh one for the same MCP session.
     const gone = cause instanceof Access.SessionNotFoundError || cause instanceof Engine.UnknownError
     if (sessionID === undefined || !gone) return refused(cause)
     state.xoneSessionID = undefined

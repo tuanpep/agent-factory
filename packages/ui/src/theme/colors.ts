@@ -10,13 +10,14 @@ const tuple = (ramp: readonly string[]) =>
 
 /** The shared colors and variant resolver, without type or spacing. */
 export const colorTheme = createTheme({
-  primaryColor: "blue",
+  primaryColor: "brand",
   primaryShade: ANTD_PRIMARY_SHADE,
   autoContrast: true,
   variantColorResolver: antdVariantColorResolver,
   colors: {
     /** Brand-tinted dark neutrals, used by Mantine internals in the dark scheme. */
     dark: tuple(neutralDark),
+    brand: tuple(antdPalettes.brand),
     blue: tuple(antdPalettes.blue),
     cyan: tuple(antdPalettes.cyan),
     grape: tuple(antdPalettes.grape),

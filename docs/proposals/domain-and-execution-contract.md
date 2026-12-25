@@ -1,4 +1,4 @@
-# Xone domain model and execution contract
+# Yellow Duck domain model and execution contract
 
 **Proposed for review · 2026-12-23 · Code snapshot `8b0e9ec`**
 

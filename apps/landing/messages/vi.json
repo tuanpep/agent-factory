@@ -1,0 +1,166 @@
+{
+  "Meta": {
+    "title": "Yellow Duck: nhà máy sản xuất trợ lý AI",
+    "description": "Thiết kế, kiểm thử, phát hành và vận hành trợ lý AI trên một dây chuyền, ngay trên máy chủ của bạn. Con người duyệt những bước quan trọng.",
+    "preview": "Yellow Duck: nhà máy sản xuất trợ lý AI"
+  },
+  "NotFound": {
+    "title": "Không tìm thấy trang",
+    "body": "Địa chỉ này không khớp với trang nào ở đây.",
+    "home": "Về trang chủ"
+  },
+  "Landing": {
+    "skip": "Bỏ qua để đến nội dung",
+    "openChat": "Mở Chat",
+    "openStudio": "Mở Studio",
+    "nav": {
+      "label": "Chính",
+      "menu": "Menu",
+      "how": "Cách hoạt động",
+      "specs": "Thông số",
+      "selfHost": "Tự cài đặt",
+      "questions": "Câu hỏi",
+      "docs": "Tài liệu"
+    },
+    "hero": {
+      "title": "Nhà máy sản xuất trợ lý AI",
+      "body": "Thiết kế, kiểm thử, phát hành rồi đưa trợ lý vào làm việc, tất cả trên một dây chuyền. Yellow Duck chạy trên máy chủ của bạn, nên cả nhà máy là của bạn.",
+      "start": "Cài đặt",
+      "source": "Xem mã nguồn trên GitHub",
+      "pause": "Tạm dừng hoạt ảnh"
+    },
+    "line": {
+      "title": "Mọi trợ lý đi qua cùng một dây chuyền",
+      "body": "Từ ý tưởng đầu tiên đến công việc hằng ngày qua năm trạm, có bước kiểm tra trước khi phát hành.",
+      "design": {
+        "title": "Thiết kế",
+        "body": "Viết hướng dẫn, chọn mô hình và kết nối công cụ. Không cần viết mã."
+      },
+      "test": {
+        "title": "Kiểm thử",
+        "body": "Lưu công việc thực tế thành ca kiểm thử, rồi chạy lại với từng phiên bản mới."
+      },
+      "release": {
+        "title": "Phát hành",
+        "body": "Chặn phiên bản không đạt kiểm thử. Quay lại phiên bản cũ bất cứ khi nào cần."
+      },
+      "run": {
+        "title": "Vận hành",
+        "body": "Khởi chạy trợ lý từ Chat, theo lịch, qua webhook hoặc từ phần mềm của bạn."
+      },
+      "inspect": {
+        "title": "Kiểm tra",
+        "body": "Xem lại mọi lượt chạy: công cụ đã dùng và ai đã duyệt từng bước."
+      }
+    },
+    "control": {
+      "title": "Bạn giữ nút dừng",
+      "body": "Đặt quy tắc cho từng công cụ. Khi đến bước bạn đánh dấu “hỏi”, trợ lý dừng lại và chờ con người.",
+      "allow": {
+        "title": "Cho phép",
+        "body": "Bước an toàn tự chạy, như tra cứu đơn hàng."
+      },
+      "ask": {
+        "title": "Hỏi",
+        "body": "Bước rủi ro chờ người đồng ý, như hoàn tiền."
+      },
+      "deny": {
+        "title": "Từ chối",
+        "body": "Có bước không bao giờ chạy, như xóa khách hàng."
+      }
+    },
+    "reuse": {
+      "title": "Làm một lần. Dùng lại cho mọi trợ lý.",
+      "parts": {
+        "title": "Linh kiện dùng chung",
+        "body": "Công cụ, prompt, kỹ năng và tri thức nằm trong một thư viện. Kết nối hệ thống một lần, mọi trợ lý đều dùng được."
+      },
+      "teams": {
+        "title": "Trợ lý biết giao việc",
+        "body": "Một trợ lý có thể giao một phần công việc cho trợ lý khác, nên mỗi trợ lý luôn gọn và giỏi một việc."
+      },
+      "models": {
+        "title": "Đổi mô hình bất cứ lúc nào",
+        "body": "Đổi mô hình hoặc nhà cung cấp mà không phải làm lại trợ lý, và đặt phương án dự phòng khi một bên gặp sự cố."
+      }
+    },
+    "specs": {
+      "title": "Hoạt động với những gì",
+      "models": {
+        "title": "Mô hình",
+        "body": "Anthropic và mọi nhà cung cấp có API tương thích OpenAI, kể cả mô hình bạn tự chạy."
+      },
+      "tools": {
+        "title": "Công cụ",
+        "body": "API HTTP, máy chủ MCP và các công cụ có sẵn cho tệp, yêu cầu web, bộ nhớ và thời gian."
+      },
+      "starts": {
+        "title": "Cách bắt đầu lượt chạy",
+        "body": "Từ Chat, theo lịch, qua webhook, API HTTP hoặc một ứng dụng MCP khác."
+      },
+      "knowledge": {
+        "title": "Tri thức",
+        "body": "Kho tài liệu để trợ lý tìm kiếm và bộ nhớ được giữ giữa các cuộc trò chuyện."
+      },
+      "releases": {
+        "title": "Phát hành",
+        "body": "Phiên bản trợ lý có đánh số, ca kiểm thử được lưu và khả năng quay lại phiên bản cũ."
+      },
+      "limits": {
+        "title": "Giới hạn",
+        "body": "Giới hạn số bước, token và chi phí cho từng trợ lý."
+      },
+      "access": {
+        "title": "Đăng nhập",
+        "body": "Mật khẩu, khóa truy cập, xác minh hai bước và đăng nhập một lần, với vai trò riêng cho quản trị viên và người dùng khác."
+      },
+      "storage": {
+        "title": "Lưu trữ",
+        "body": "PostgreSQL cho lượt chạy và trợ lý. Kho lưu trữ tương thích S3 cho tệp."
+      }
+    },
+    "selfHost": {
+      "title": "Chạy trên máy chủ của bạn",
+      "body": "Docker Compose khởi chạy mọi thứ, gồm cả PostgreSQL và kho lưu tệp. Trước lệnh cuối cùng, hãy mở .env để đặt tài khoản quản trị đầu tiên và khóa mã hóa.",
+      "docker": "Bạn cần Docker có Compose, cùng khóa API của một nhà cung cấp mô hình hoặc mô hình của riêng bạn.",
+      "admin": "Studio mở ở cổng 3002. Đăng nhập tại đó, rồi thêm nhà cung cấp mô hình và trợ lý đầu tiên.",
+      "chat": "Chat mở ở cổng 3000, nơi mọi người giao việc cho trợ lý.",
+      "docs": "Đọc hướng dẫn cài đặt",
+      "terminal": "Dòng lệnh"
+    },
+    "copy": {
+      "copy": "Sao chép",
+      "copied": "Đã sao chép",
+      "failed": "Không thể sao chép. Hãy chọn văn bản."
+    },
+    "questions": {
+      "title": "Câu hỏi",
+      "timeout": {
+        "title": "Nếu không ai trả lời yêu cầu duyệt thì sao?",
+        "body": "Khi hết thời gian chờ, yêu cầu được coi là bị từ chối và bước đó không chạy. Thời gian chờ là 10 phút, trừ khi quản trị viên thay đổi."
+      },
+      "data": {
+        "title": "Dữ liệu của chúng tôi đi đâu?",
+        "body": "Lượt chạy, tệp và thiết lập nằm trong cơ sở dữ liệu và kho lưu trữ của bạn. Văn bản mà trợ lý xử lý được gửi đến nhà cung cấp mô hình bạn chọn, và công cụ gửi dữ liệu đến các dịch vụ bạn kết nối. Để giữ mọi thứ trong nội bộ, hãy dùng mô hình bạn tự vận hành."
+      },
+      "restart": {
+        "title": "Nếu máy chủ khởi động lại giữa lượt chạy thì sao?",
+        "body": "Theo mặc định, lượt chạy tiếp tục từ điểm lưu gần nhất. Lượt chạy không thể tiếp tục an toàn sẽ được đánh dấu là bị gián đoạn."
+      },
+      "code": {
+        "title": "Tôi có cần viết mã để tạo trợ lý không?",
+        "body": "Không. Bạn viết hướng dẫn, chọn mô hình và công cụ trong Studio. Để kết nối hệ thống của mình, bạn mô tả API HTTP hoặc trỏ đến một máy chủ MCP."
+      },
+      "hosted": {
+        "title": "Có phiên bản được vận hành sẵn không?",
+        "body": "Không. Bạn tự chạy Yellow Duck."
+      }
+    },
+    "footer": {
+      "label": "Liên kết",
+      "source": "Mã nguồn",
+      "issues": "Báo lỗi",
+      "language": "Ngôn ngữ"
+    }
+  }
+}

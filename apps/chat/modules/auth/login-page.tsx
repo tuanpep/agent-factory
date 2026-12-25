@@ -10,9 +10,11 @@ import {
   Loader,
   PasswordInput,
   Stack,
+  Text,
   TextInput,
   Title,
 } from "@mantine/core";
+import { DuckMark } from "@xone/ui/components/duck-mark";
 import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -34,6 +36,7 @@ type Pending = "credentials" | "mfa" | "passkey" | null;
 
 export function LoginPage() {
   const t = useTranslations("Auth");
+  const app = useTranslations("App");
   const router = useRouter();
   const searchParams = useSearchParams();
   const next = safeNext(searchParams.get("next"));
@@ -171,6 +174,10 @@ export function LoginPage() {
   return (
     <Center mih="100vh" px="md">
       <Card withBorder padding="lg" w="100%" maw={380}>
+        <Group gap="sm" mb="lg">
+          <DuckMark />
+          <Text fw={600}>{app("name")}</Text>
+        </Group>
         {challenge ? (
           <form onSubmit={verifyMfa} noValidate>
             <Stack gap="md">

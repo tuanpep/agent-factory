@@ -22,9 +22,11 @@ describe("encodeQr", () => {
   });
 
   it("grows to larger versions and rejects payloads past version 10", () => {
-    const small = encodeQr("otpauth://totp/Xone:a@b.c?secret=ABCD&issuer=Xone");
+    const small = encodeQr(
+      "otpauth://totp/Yellow%20Duck:a@b.c?secret=ABCD&issuer=Yellow%20Duck",
+    );
     const medium = encodeQr(
-      `otpauth://totp/Xone:a@b.c?secret=${"A".repeat(64)}&issuer=Xone`,
+      `otpauth://totp/Yellow%20Duck:a@b.c?secret=${"A".repeat(64)}&issuer=Yellow%20Duck`,
     );
     expect(small.version).toBeLessThanOrEqual(5);
     expect(medium.version).toBeGreaterThan(small.version);

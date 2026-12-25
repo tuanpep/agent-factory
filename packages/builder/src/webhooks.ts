@@ -31,7 +31,7 @@ export function headers(
     [Webhook.TIMESTAMP_HEADER]: timestamp,
     [Webhook.SIGNATURE_HEADER]: signature,
   }
-  // Generic aliases keep simple consumers working without knowing the Xone names.
+  // Generic aliases keep simple consumers working without knowing the X-Xone names.
   base["X-Webhook-Event"] = event
   base["X-Webhook-Timestamp"] = timestamp
   base["X-Webhook-Signature"] = signature

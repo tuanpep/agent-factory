@@ -1,13 +1,13 @@
 # Decision: cloud tool model and default agent tools
 
 Status: decision note (2026-12-17), checked against the working tree that removed code-defined tool packs. It records
-what Xone keeps from a study of the OpenCode harness and what it rejects. The topology and tool list below are the
+what Yellow Duck keeps from a study of the OpenCode harness and what it rejects. The topology and tool list below are the
 decision-time snapshot; use the [toolbox schema](../../packages/contracts/src/toolbox.ts) for current sources and tool names.
 The code cleanup beside the original decision removed the orphaned weather card left by the removed packs.
 
 ## Decision
 
-- Xone has no in-process plugin or npm package loader. Tools are data: core native tools selected by a `native` toolbox
+- Yellow Duck has no in-process plugin or npm package loader. Tools are data: core native tools selected by a `native` toolbox
   source, restricted HTTP operations by an `api` toolbox source, and registry MCP servers referenced by an agent.
 - The Studio catalog of published toolbox versions and registry MCP servers is the only "marketplace". An agent pins
   the toolbox version and optional tool names it uses; nothing installs or updates at runtime, and an operator
@@ -28,10 +28,10 @@ by default. Its plugin permissions default to allow-all, and it has no plugin ma
 
 None of those assumptions fit a multi-tenant web-serve product. Arbitrary code in the server process would end the
 trust boundary, auto-update would drift a run from its reviewed behavior, and host shell or file tools have no meaning
-inside a container. Xone already replaces them with data-only toolboxes, pinned versions, review and rollback,
+inside a container. Yellow Duck already replaces them with data-only toolboxes, pinned versions, review and rollback,
 operator-only internal egress, host-bound secret references and a permission ceiling.
 
-| OpenCode                                           | Xone                                                                          |
+| OpenCode                                           | Yellow Duck                                                                          |
 | -------------------------------------------------- | ----------------------------------------------------------------------------- |
 | Built-in tool plugins registered by the `pre` list | `packages/tools` core modules behind a `native` toolbox source                |
 | npm, Git and local plugin packages                 | No equivalent: Studio `api` toolboxes and registry MCP servers                |

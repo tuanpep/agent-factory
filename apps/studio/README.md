@@ -1,6 +1,6 @@
 # @xone/studio
 
-Xone Studio: the configuration and administration console for building agents and the parts they share. Next.js 16 +
+Yellow Duck Studio: the configuration and administration console for building agents and the parts they share. Next.js 16 +
 Mantine UI; depends only on `@xone/contracts` and `@xone/ui`.
 
 `bun run dev` from the repo root starts it on http://127.0.0.1:3002 together with Chat and the agent server.

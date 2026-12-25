@@ -1,8 +1,8 @@
-# Agent Playground project profile
+# Yellow Duck project profile
 
 Snapshot: 2026-12-15, commit `61d758d`, clean source tree before this profile. [confirmed: git 61d758d; run git status --short before profiling, 2026-12-15]
 
-**Agent Playground is a configurable agent platform:** Xone Studio is where people define agents and shared tools or policies; Xone Chat is where people give agents tasks, follow progress and approve actions. The intended customers and actual deployments are not established in the repository. [confirmed: README.md:1-4; apps/studio/modules/agents/agent-editor.tsx:61-105; apps/chat/modules/agent/lib/use-agent-runs.ts:115-200] [unknown: Q-001 Q-005]
+**Yellow Duck is a configurable agent platform:** Yellow Duck Studio is where people define agents and shared tools or policies; Yellow Duck Chat is where people give agents tasks, follow progress and approve actions. The intended customers and actual deployments are not established in the repository. [confirmed: README.md:1-4; apps/studio/modules/agents/agent-editor.tsx:61-105; apps/chat/modules/agent/lib/use-agent-runs.ts:115-200] [unknown: Q-001 Q-005]
 
 - **How it works:** The server starts runs independently of HTTP requests, stores progress in PostgreSQL and streams it to Chat. It can recover eligible runs from checkpoints. Skill attachments are stored separately as objects. [confirmed: apps/server/src/handlers/run.ts:13-39; apps/server/src/main.ts:21-47; packages/agent/src/engine.ts:445-480; packages/builder/src/builder.ts:198-219]
 - **Getting started:** A fresh install has no agents; create a runnable agent in Studio before submitting a task in Chat. [confirmed: README.md:65-68; packages/builder/src/builder.ts:95-113; packages/agent/src/engine.ts:239-246]

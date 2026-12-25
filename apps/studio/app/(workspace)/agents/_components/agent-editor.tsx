@@ -648,7 +648,7 @@ export function AgentEditor({
       onConfirm={applyReload}
       title={t("reloadTitle")}
       confirmLabel={t("reload")}
-      color="blue"
+      color="brand"
     >
       {t("reloadHint")}
     </ConfirmModal>
@@ -1142,7 +1142,7 @@ export function AgentEditor({
             ? t("workbench.publishLive")
             : t("workbench.publish", { version: nextVersion })
         }
-        color="blue"
+        color="brand"
         pending={releaseAction.pending}
       >
         <Stack gap="sm">
@@ -1174,7 +1174,7 @@ export function AgentEditor({
         onConfirm={makeLive}
         title={t("workbench.makeLive", { version: state.latest ?? 0 })}
         confirmLabel={t("workbench.makeLive", { version: state.latest ?? 0 })}
-        color="blue"
+        color="brand"
         pending={releaseAction.pending}
       >
         <Stack gap="sm">

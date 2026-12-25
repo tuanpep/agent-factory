@@ -211,7 +211,7 @@ test("registers multiple passkeys, lists metadata without secrets, audits, and c
   const laptop = authenticatorFor(ctx)
   const first = await registerPasskey(ctx, token, laptop, "Laptop", ["internal"])
   expect(first.options.rp.id).toBe("127.0.0.1")
-  expect(first.options.rp.name).toBe("Xone")
+  expect(first.options.rp.name).toBe("Yellow Duck")
   expect(first.options.user.name).toBe("passkeys@example.test")
   expect(first.passkey).toMatchObject({
     credentialID: laptop.credentialID,

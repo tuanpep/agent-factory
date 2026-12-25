@@ -64,7 +64,7 @@ function checkSkillFiles(files: SkillFile[], ctx: z.RefinementCtx) {
 
 const SkillFiles = z.array(SkillFile).superRefine(checkSkillFiles)
 
-/** Optional Agent Skills frontmatter keys outside the Xone mapping, accepted and dropped on parse. */
+/** Optional Agent Skills frontmatter keys outside the Yellow Duck mapping, accepted and dropped on parse. */
 const FrontmatterExtras = {
   license: z.unknown().optional(),
   compatibility: z.unknown().optional(),

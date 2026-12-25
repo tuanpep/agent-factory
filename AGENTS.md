@@ -1,13 +1,17 @@
-# Agent playground
+# Yellow Duck
 
 Bun + Turborepo monorepo. Layout, run lifecycle and HTTP API: README.md. Per-package rules: `packages/<name>/AGENTS.md`,
-`apps/server/AGENTS.md`, `apps/chat/AGENTS.md`, `apps/studio/AGENTS.md`.
+`apps/server/AGENTS.md`, `apps/chat/AGENTS.md`, `apps/studio/AGENTS.md`, `apps/landing/AGENTS.md`.
+
+The product is **Yellow Duck** (Yellow Duck Chat, Yellow Duck Studio). `xone` stays only in technical identifiers that
+deployments and integrations depend on: `@xone/*` packages, `XONE_*` variables, cookies, `xone_pat_` tokens, `X-Xone-*`
+headers, the `xone` CLI, and image and volume names. Never show it to people as the product name.
 
 ## Rules
 
 - Dependencies point one way: `contracts <- agent <- tools <- builder <- apps`.
   `apps/chat` and `apps/studio`
-  see only `@xone/contracts` and `@xone/ui`, which imports nothing internal. `@xone/agent` never imports `tools` or
+  see only `@xone/contracts` and `@xone/ui`, which imports nothing internal; `apps/landing` sees only `@xone/ui`. `@xone/agent` never imports `tools` or
   `builder`. `@xone/contracts` imports nothing internal.
   `tools` knows nothing about any product: it holds core built-in tools behind a native toolbox source; all product
   and service tools are Studio toolboxes (HTTP API operations or registry MCP servers).

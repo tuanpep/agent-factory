@@ -617,7 +617,7 @@ test("notifications/cancelled cancels the run", async () => {
   stopWatching()
 })
 
-test("an MCP session opted into a Xone session continues the conversation on follow-up calls", async () => {
+test("an MCP session opted into a Yellow Duck session continues the conversation on follow-up calls", async () => {
   const ctx = await setup([{ text: "First answer." }, { text: "Second answer." }])
   const session = await connect(ctx, ctx.token, { query: "session=true" })
   const first = await call(ctx, ctx.token, session, "ask_runner", { task: "first" })

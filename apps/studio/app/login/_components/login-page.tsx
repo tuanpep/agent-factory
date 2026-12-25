@@ -11,10 +11,10 @@ import {
   Stack,
   Text,
   TextInput,
-  ThemeIcon,
   Title,
 } from "@mantine/core";
-import { IconKey, IconTopologyStar3 } from "@tabler/icons-react";
+import { IconKey } from "@tabler/icons-react";
+import { DuckMark } from "@xone/ui/components/duck-mark";
 import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -177,9 +177,7 @@ export function LoginPage() {
       <Center className={classes.content}>
         <Stack w="100%" maw={360} gap="xl" className={classes.form}>
           <Group gap="sm">
-            <ThemeIcon size={28} variant="light" aria-hidden>
-              <IconTopologyStar3 size={18} />
-            </ThemeIcon>
+            <DuckMark />
             <Text size="md" fw={600}>
               {tApp("name")}
             </Text>
@@ -297,9 +295,7 @@ export function LoginPage() {
       </Center>
       <aside className={classes.aside}>
         <Stack gap="lg" maw={460}>
-          <ThemeIcon size={48} variant="light" aria-hidden>
-            <IconTopologyStar3 size={28} />
-          </ThemeIcon>
+          <DuckMark size={96} />
           <Title order={2}>{t("studioPrinciples")}</Title>
         </Stack>
       </aside>

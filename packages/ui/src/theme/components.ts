@@ -194,7 +194,7 @@ export const themeComponents = createTheme({
     }),
     Tabs: Tabs.extend({
       defaultProps: {
-        color: "blue",
+        color: "brand",
         radius: 0,
         variant: "default",
         activateTabWithKeyboard: true,

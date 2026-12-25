@@ -98,7 +98,7 @@ test("console mailer logs only that a mail was sent and never the link", async (
   const mailer = Mailer.console({ log: (line) => lines.push(line) })
   await mailer.send({
     to: "person@example.test",
-    subject: "Reset your Xone password",
+    subject: "Reset your Yellow Duck password",
     text: "Reset your password: http://example.test/reset-password?token=raw-secret-token",
   })
   expect(lines).toEqual(["mail sent"])
@@ -114,7 +114,7 @@ test("smtp mailer delivers headers and dot-stuffed body through EHLO, AUTH, MAIL
       port: server.port,
       user: "smtp-user",
       password: "smtp-secret",
-      from: "Xone <no-reply@example.test>",
+      from: "Yellow Duck <no-reply@example.test>",
     })
     await mailer.send({
       to: "person@example.test",

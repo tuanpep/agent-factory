@@ -1,4 +1,4 @@
-# Design: Xone Studio design language (configuration console)
+# Design: Yellow Duck Studio design language (configuration console)
 
 Status: approved (2026-12-19). Source of truth for the Studio UI language and template pass. Complements
 [Studio forms UX](studio-forms-ux.md) (field behaviour).

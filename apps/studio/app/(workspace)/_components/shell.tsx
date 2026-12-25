@@ -16,7 +16,6 @@ import {
   ScrollArea,
   Stack,
   Text,
-  ThemeIcon,
   Tooltip,
   useMantineTheme,
 } from "@mantine/core";
@@ -28,10 +27,10 @@ import {
   IconSearch,
   IconSelector,
   IconSettings,
-  IconTopologyStar3,
   IconUserCog,
 } from "@tabler/icons-react";
 import { AppHeader } from "@xone/ui/components/app-header";
+import { DuckMark } from "@xone/ui/components/duck-mark";
 import { SettingsDialog } from "@xone/ui/components/settings-dialog";
 import type { Auth } from "@xone/contracts/auth";
 import { useTranslations } from "next-intl";
@@ -372,15 +371,9 @@ export function Shell({ children }: { children: ReactNode }) {
               >
                 {active ? tNav(active.label) : t("accountSettings")}
               </Text>
-              <ThemeIcon
-                size={28}
-                radius="sm"
-                variant="light"
-                visibleFrom="sm"
-                aria-hidden
-              >
-                <IconTopologyStar3 size={18} />
-              </ThemeIcon>
+              <Box visibleFrom="sm" lh={0}>
+                <DuckMark />
+              </Box>
             </>
           }
           context={

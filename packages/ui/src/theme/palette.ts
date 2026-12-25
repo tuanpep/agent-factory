@@ -7,8 +7,11 @@
 import { generate, presetPalettes } from "@ant-design/colors";
 import { FastColor } from "@ant-design/fast-color";
 
-/** Brand primary: actions, links, focus and selection. */
-export const BRAND_SEED = "#3e57d0";
+/** Brand primary, duck yellow: actions, links, focus and selection. */
+export const BRAND_SEED = "#ffc91f";
+
+/** Pond blue for neutral information and work in progress, never for actions. */
+export const INFO_SEED = "#1f7fb8";
 
 /** Status seeds, chosen to sit with the brand and keep white labels readable. */
 export const SUCCESS_SEED = "#24b36b";
@@ -20,6 +23,9 @@ export const LIGHT_SURFACE = "#ffffff";
 
 /** Minimum contrast for labels on filled controls (WCAG AA, normal text). */
 export const MIN_TEXT_CONTRAST = 4.5;
+
+/** Minimum contrast for borders, indicators and focus rings (WCAG 1.4.11). */
+export const MIN_STROKE_CONTRAST = 3;
 
 /**
  * Target for colored text (links, status labels, badge text). The console
@@ -88,7 +94,8 @@ const ramp = (colors: readonly string[]): Ramp => [...colors];
 
 /** Mantine color names mapped to generated or preset ramps (10 steps, seed at 5). */
 export const generatedPalettes = {
-  blue: ramp(generate(BRAND_SEED)),
+  brand: ramp(generate(BRAND_SEED)),
+  blue: ramp(generate(INFO_SEED)),
   green: ramp(generate(SUCCESS_SEED)),
   red: ramp(generate(ERROR_SEED)),
   orange: ramp(generate(WARNING_SEED)),
@@ -135,7 +142,9 @@ const firstIndex = (
  *   surface, for links and colored text. Checking the surface only keeps
  *   these saturated instead of washing them out to pastels;
  * - `darkTintText`: the same on a 24% tint of the filled color (the dark
- *   light variant, such as badges), held to `DARK_TINT_CONTRAST`.
+ *   light variant, such as badges), held to `DARK_TINT_CONTRAST`;
+ * - `stroke`: the seed (5) or darker, until a line reaches
+ *   `MIN_STROKE_CONTRAST` on white. A bright brand needs this to stay visible.
  */
 export const paletteRoles = (palette: Ramp) => {
   const filled = firstIndex(
@@ -169,5 +178,10 @@ export const paletteRoles = (palette: Ramp) => {
       contrastRatio(color, darkTint) >= DARK_TINT_CONTRAST,
     -1,
   );
-  return { filled, text, darkText, darkTintText };
+  const stroke = firstIndex(
+    palette,
+    5,
+    (color) => contrastRatio(color, LIGHT_SURFACE) >= MIN_STROKE_CONTRAST,
+  );
+  return { filled, text, darkText, darkTintText, stroke };
 };

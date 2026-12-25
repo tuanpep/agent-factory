@@ -123,6 +123,22 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # The public page. It has no session and never calls the server.
+  landing:
+    build:
+      context: .
+      target: site
+      args:
+        APP: landing
+    image: xone-landing
+    environment:
+      XONE_CHAT_URL: ${XONE_CHAT_URL:-http://localhost:3000}
+      XONE_STUDIO_URL: ${XONE_STUDIO_URL:-http://localhost:3002}
+      XONE_LANDING_URL: ${XONE_LANDING_URL:-}
+    ports:
+      - "127.0.0.1:${XONE_LANDING_PORT:-3003}:3000"
+    restart: unless-stopped
+
 volumes:
   xone-pg:
   xone-files:

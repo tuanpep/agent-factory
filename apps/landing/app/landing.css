@@ -1,0 +1,60 @@
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 24px;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  color: #1f1a0e;
+  background: #fff;
+  font:
+    400 17px/1.6 "Be Vietnam Pro",
+    system-ui,
+    sans-serif;
+  overflow-x: clip;
+}
+
+:focus-visible {
+  outline: 3px solid #17637a;
+  outline-offset: 3px;
+}
+
+.status {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 16px;
+  max-width: 560px;
+  min-height: 80svh;
+  margin-inline: auto;
+  padding: 24px;
+}
+
+.status :is(h1, p) {
+  margin: 0;
+}
+
+.status :is(a, button) {
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 6px;
+  color: #1f1a0e;
+  background: #ffc91f;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

@@ -1,6 +1,6 @@
 # @xone/chat
 
-Xone Chat: the site where people give agents tasks. Next.js 16 + Mantine UI; depends only on `@xone/contracts` and
+Yellow Duck Chat: the site where people give agents tasks. Next.js 16 + Mantine UI; depends only on `@xone/contracts` and
 `@xone/ui`.
 
 Run `bun install` and `bun run dev` from the repo root: that starts this app on http://localhost:3000 and the agent

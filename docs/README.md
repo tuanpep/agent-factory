@@ -21,7 +21,7 @@ Other starting points: [Project profile](profile/README.md) (historical snapshot
 | [Studio hardening](proposals/studio-hardening.md) | Findings revalidated by source; remaining hardening proposals | 2026-12-20 · `bfd14e7` → `560ec13` |
 | [Cloud tool model](proposals/cloud-tool-model.md) | Decision: data-defined tools, no in-process plugins, opt-in defaults | 2026-12-17 |
 | [Phase 4 auth and security](proposals/phase4-auth-security.md) | Historical security baseline: accounts, ownership, secrets and audit | 2026-12-17 · `9d58a41` (added) |
-| [Phase 5 custom code](proposals/phase5-custom-code-decision.md) | Decision: no custom-code source or Xone-owned sandbox | 2026-12-17 |
+| [Phase 5 custom code](proposals/phase5-custom-code-decision.md) | Decision: no custom-code source or Yellow Duck-owned sandbox | 2026-12-17 |
 | [Toolbox v2](proposals/toolbox-v2.md) | Historical proposal and open questions: versions, manifests, auth and contribution | 2026-12-19 |
 | [Toolbox v2 auth security](proposals/toolbox-v2-auth-security.md) | Design decision: connections, OAuth and per-user auth | 2026-12-19 |
 | [Registry v2](proposals/registry-v2.md) | Historical proposal plus decisions: releases, pins, manifests and checks | 2026-12-19 |

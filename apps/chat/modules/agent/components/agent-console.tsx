@@ -20,6 +20,7 @@ import {
   IconLayoutSidebarLeftCollapse,
   IconX,
 } from "@tabler/icons-react";
+import { DuckMark } from "@xone/ui/components/duck-mark";
 import { SettingsDialog } from "@xone/ui/components/settings-dialog";
 import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
@@ -280,9 +281,15 @@ export function AgentConsole() {
         >
           <Group
             className={classes["sidebar-header"]}
-            justify="flex-end"
+            justify="space-between"
             wrap="nowrap"
           >
+            <Group gap="xs" wrap="nowrap" miw={0}>
+              <DuckMark size={24} />
+              <Text fw={600} size="sm" truncate>
+                {app("name")}
+              </Text>
+            </Group>
             <ActionIcon
               variant="subtle"
               color="gray"

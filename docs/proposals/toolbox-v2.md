@@ -49,7 +49,7 @@ review-before-publish for contributors, prefix immutability.
 | --- | --- | --- |
 | **MCP tools spec** (2025-11-25, 2026-07-28) | `inputSchema` + `outputSchema`, `title`, annotations `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint` (untrusted unless the server is trusted) | Operation fields line up with MCP so one definition can be served as MCP and read from MCP |
 | **MCP Registry `server.json`** | A manifest with `name`, `version`, `packages[]` and `remotes[]`; semver recommended, version ranges forbidden in published entries, the server version is the release number | Manifest shape: one file, one version for the whole toolbox |
-| **MCP Server Cards** (SEP-2127) + `server/discover` | Pre-connection discovery document describing a server | Later: publish a card for each toolbox when Xone serves toolboxes as MCP |
+| **MCP Server Cards** (SEP-2127) + `server/discover` | Pre-connection discovery document describing a server | Later: publish a card for each toolbox when Yellow Duck serves toolboxes as MCP |
 | **OpenAPI 3.x + Overlay 1.0** | Overlays are repeatable, non-destructive edits to a spec: rename, hide, rewrite descriptions without forking the spec | Keep the OpenAPI document linked; store our curation as an overlay so re-sync works |
 | **Arazzo 1.x** | Declarative multi-step API workflows; argued as the right granularity for agents (intent instead of raw endpoints) | Later: composite tools without custom code |
 | **Speakeasy Gram / Stainless MCP generation** | Toolsets curated from OpenAPI with `x-` extensions controlling names, descriptions and which operations become tools | `x-xone-*` overlay keys, curation over generation |
@@ -220,7 +220,7 @@ Replace "only the owner edits" with a pull-request flow on top of the existing d
 - Saving no longer supersedes the review silently: the review is bound to a revision of the change request and shows
   "changed since review".
 - **Fork** creates a new toolbox (new prefix) from any visible version, for when a team needs a variant.
-- **Visibility**: `private` (maintainers), `org` (anyone can use and propose), later `public` if Xone ever has a shared
+- **Visibility**: `private` (maintainers), `org` (anyone can use and propose), later `public` if Yellow Duck ever has a shared
   catalog.
 
 ### 4.6 Tests and lint as part of a version
@@ -265,13 +265,13 @@ tests:
 - A small CLI over the existing `Client` (`xone toolbox validate | diff | push | pull | test`) lets teams keep
   manifests in a git repo and push them from CI with a bearer token. The database stays the store; git is optional.
 
-### 4.8 Later: composite tools and Xone as an MCP server
+### 4.8 Later: composite tools and Yellow Duck as an MCP server
 
 - **Composite tools** (Arazzo-shaped): a declarative sequence of operations from the same toolbox with input/output
   mapping and success criteria, compiled into one tool. No code, so it fits the phase 5 decision. Only after the
   pieces above ship and a real use case asks for it. Design: [composite-tools.md](composite-tools.md).
 - **Serve toolboxes over MCP**: because operation fields match MCP, a published toolbox version can be exposed as a
-  Streamable HTTP MCP endpoint with a Server Card, so other agent products can use Xone-managed tools under the same
+  Streamable HTTP MCP endpoint with a Server Card, so other agent products can use Yellow Duck-managed tools under the same
   permission, approval and audit rules.
 
 ## 5. API sketch
