@@ -108,6 +108,9 @@ const FIELD_LABELS: Record<string, string> = {
   url: "URL",
   value: "Value",
   version: "Version",
+  effort: "Reasoning effort",
+  thinkingBudget: "Thinking budget",
+  maxOutputTokens: "Output limit",
 };
 
 /** Known field segments that have a localized label in the message catalogs. */

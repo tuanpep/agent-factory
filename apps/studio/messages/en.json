@@ -303,6 +303,9 @@
       "sections": "Sections"
     },
     "fields": {
+      "effort": "Reasoning effort",
+      "thinkingBudget": "Thinking budget",
+      "maxOutputTokens": "Output limit",
       "action": "Action",
       "allowHosts": "Allowed hosts",
       "apiKey": "API key",
@@ -1322,6 +1325,21 @@
     "model": "Model",
     "modelHint": "Unset uses the provider’s first model.",
     "modelPlaceholder": "Provider default ({name})",
+    "effort": "Reasoning effort",
+    "effortHint": "How hard the model works on a reply.",
+    "modelDefault": "Model default",
+    "efforts": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "xhigh": "Extra high",
+      "max": "Maximum"
+    },
+    "thinkingBudget": "Thinking budget (tokens)",
+    "thinkingBudgetHint": "Tokens the model may spend thinking before it replies.",
+    "thinkingOff": "Thinking off",
+    "maxOutputTokens": "Output limit (tokens)",
+    "maxOutputTokensHint": "Most tokens of one reply, reasoning included.",
     "fallbacks": "Fallback models",
     "fallbacksHint": "Tried in order when the selected model’s retries run out.",
     "fallbacksEmpty": "No fallback models.",

@@ -118,7 +118,11 @@ export const Info = z.object({
 export type Info = z.infer<typeof Info>
 
 /** A stored provider with its optimistic revision for compare-and-set updates. */
-export const Detail = Info.extend({ revision: z.number().int().positive() })
+export const Detail = Info.extend({
+  revision: z.number().int().positive(),
+  /** What each listed model supports, built-in and recorded capabilities combined. Reads only. */
+  resolved: z.record(z.string(), Capabilities).optional(),
+})
 export type Detail = z.infer<typeof Detail>
 
 /** Create or replace a provider's display settings and model list. */
