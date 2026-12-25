@@ -67,6 +67,17 @@ it("saves an untouched stored agent unchanged, including ordered references and 
   expect(toInput(toDraft(spec))).toEqual({ input });
 });
 
+it("round-trips the OpenUI answers switch", () => {
+  const spec = AgentSpec.Info.parse({
+    id: AGENT_ID,
+    name: "forms",
+    openui: true,
+  });
+  const { id: _, ...input } = spec;
+  expect(toDraft(spec).openui).toBe(true);
+  expect(toInput(toDraft(spec))).toEqual({ input });
+});
+
 it("round-trips per-scheme auth modes including the shared fallback form", () => {
   const spec = AgentSpec.Info.parse({
     id: AGENT_ID,

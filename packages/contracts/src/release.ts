@@ -16,7 +16,7 @@ import { Transform } from "./transform"
  */
 
 /** The manifest format. Raise it when the same inputs would compile to different behavior. */
-export const COMPILER = 1
+export const COMPILER = 2
 
 /** One immutable registry version the release uses, with the head fields a model can see. */
 export const Part = z.strictObject({

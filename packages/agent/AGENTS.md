@@ -75,6 +75,8 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   unexpected.
 - A trusted tool can supply a presentation and text fallback. The loop attaches it only when a single usable result
   remains and the model selects it with the exact control reply; history and events record the fallback, not the control reply.
+- A registry may set `presentAnswer` on an agent. When no tool presentation remains, the loop asks it to turn the
+  finished reply into a presentation and Markdown fallback. An invalid result keeps the model text.
 - Permission: register the pending request before publishing `permission.asked`, because a listener may reply
   synchronously inside `publish`.
 - Cancel must release pending permissions (`permission.release(runID)`), or the loop waits on a reply that never

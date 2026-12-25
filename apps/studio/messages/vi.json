@@ -1270,6 +1270,8 @@
     "noPromptBlocks": "Chưa có khối lời nhắc. Thêm một khối từ Thư viện.",
     "removePrompt": "Xóa khối lời nhắc {name}",
     "prompt": "Lời nhắc của trợ lý",
+    "openui": "Câu trả lời OpenUI",
+    "openuiHint": "Cho phép trợ lý này trả lời bằng biểu mẫu và bảng điều khiển đã tạo. Câu trả lời thông thường vẫn là Markdown.",
     "toolsHint": "Máy chủ MCP và bộ công cụ đã xuất bản mà trợ lý này có thể dùng.",
     "addTool": "Thêm công cụ",
     "toolsEmpty": "Chưa có công cụ — thêm máy chủ MCP hoặc bộ công cụ đã xuất bản.",

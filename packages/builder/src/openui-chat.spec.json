@@ -1,0 +1,393 @@
+{
+  "root": "Stack",
+  "components": {
+    "Stack": {
+      "signature": "Stack(children: (Title | Text | Stat | Table | Form | Card)[])",
+      "description": "The root layout. children stack vertically."
+    },
+    "Card": {
+      "signature": "Card(children: (Title | Text | Stat | Table | Form)[], title?: string)",
+      "description": "A bordered group with an optional title."
+    },
+    "Title": {
+      "signature": "Title(text: string)",
+      "description": "A short heading."
+    },
+    "Text": {
+      "signature": "Text(text: string)",
+      "description": "A paragraph of plain text."
+    },
+    "Stat": {
+      "signature": "Stat(label: string, value: string, hint?: string)",
+      "description": "A labeled snapshot metric whose value is already known."
+    },
+    "Table": {
+      "signature": "Table(columns: string[], rows: string[][])",
+      "description": "A read-only table. columns and each row are strings."
+    },
+    "Form": {
+      "signature": "Form(name: string, fields: (Input | Select)[], buttons: Button[])",
+      "description": "Collects field values. fields and buttons are child components."
+    },
+    "Input": {
+      "signature": "Input(name: string, label: string, placeholder?: string, type?: \"text\" | \"email\" | \"number\", value?: string)",
+      "description": "A text field. name is the form key sent back on submit."
+    },
+    "Select": {
+      "signature": "Select(name: string, label: string, options: string[], value?: string)",
+      "description": "A single-choice field. options are the visible labels and values."
+    },
+    "Button": {
+      "signature": "Button(label: string, action?: ActionExpression, variant?: \"primary\" | \"secondary\")",
+      "description": "A button. Use @ToAssistant to send the form or a follow-up."
+    }
+  },
+  "componentGroups": [
+    {
+      "name": "Layout",
+      "components": ["Stack", "Card", "Title", "Text"]
+    },
+    {
+      "name": "Dashboard",
+      "components": ["Stat", "Table"],
+      "notes": ["Put snapshot values in the program. Do not use Query or Mutation."]
+    },
+    {
+      "name": "Forms",
+      "components": ["Form", "Input", "Select", "Button"],
+      "notes": [
+        "Form(name, fields, buttons). Each field is its own statement.",
+        "Submit with Button(label, @ToAssistant(message))."
+      ]
+    }
+  ],
+  "schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "Stack": {
+        "$ref": "#/$defs/Stack"
+      },
+      "Card": {
+        "$ref": "#/$defs/Card"
+      },
+      "Title": {
+        "$ref": "#/$defs/Title"
+      },
+      "Text": {
+        "$ref": "#/$defs/Text"
+      },
+      "Stat": {
+        "$ref": "#/$defs/Stat"
+      },
+      "Table": {
+        "$ref": "#/$defs/Table"
+      },
+      "Form": {
+        "$ref": "#/$defs/Form"
+      },
+      "Input": {
+        "$ref": "#/$defs/Input"
+      },
+      "Select": {
+        "$ref": "#/$defs/Select"
+      },
+      "Button": {
+        "$ref": "#/$defs/Button"
+      }
+    },
+    "required": ["Stack", "Card", "Title", "Text", "Stat", "Table", "Form", "Input", "Select", "Button"],
+    "additionalProperties": false,
+    "$defs": {
+      "Stack": {
+        "type": "object",
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Title"
+                },
+                {
+                  "$ref": "#/$defs/Text"
+                },
+                {
+                  "$ref": "#/$defs/Stat"
+                },
+                {
+                  "$ref": "#/$defs/Table"
+                },
+                {
+                  "$ref": "#/$defs/Form"
+                },
+                {
+                  "$ref": "#/$defs/Card"
+                }
+              ]
+            }
+          }
+        },
+        "required": ["children"],
+        "additionalProperties": false,
+        "description": "The root layout. children stack vertically."
+      },
+      "Title": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false,
+        "description": "A short heading."
+      },
+      "Text": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": ["text"],
+        "additionalProperties": false,
+        "description": "A paragraph of plain text."
+      },
+      "Stat": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1
+          },
+          "hint": {
+            "type": "string"
+          }
+        },
+        "required": ["label", "value"],
+        "additionalProperties": false,
+        "description": "A labeled snapshot metric whose value is already known."
+      },
+      "Table": {
+        "type": "object",
+        "properties": {
+          "columns": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "rows": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": ["columns", "rows"],
+        "additionalProperties": false,
+        "description": "A read-only table. columns and each row are strings."
+      },
+      "Form": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "fields": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Input"
+                },
+                {
+                  "$ref": "#/$defs/Select"
+                }
+              ]
+            }
+          },
+          "buttons": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Button"
+            }
+          }
+        },
+        "required": ["name", "fields", "buttons"],
+        "additionalProperties": false,
+        "description": "Collects field values. fields and buttons are child components."
+      },
+      "Input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "placeholder": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["text", "email", "number"]
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": ["name", "label"],
+        "additionalProperties": false,
+        "description": "A text field. name is the form key sent back on submit."
+      },
+      "Select": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "options": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": ["name", "label", "options"],
+        "additionalProperties": false,
+        "description": "A single-choice field. options are the visible labels and values."
+      },
+      "Button": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "action": {
+            "$ref": "#/$defs/ActionExpression"
+          },
+          "variant": {
+            "type": "string",
+            "enum": ["primary", "secondary"]
+          }
+        },
+        "required": ["label"],
+        "additionalProperties": false,
+        "description": "A button. Use @ToAssistant to send the form or a follow-up."
+      },
+      "ActionExpression": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "open_url"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": ["type", "url"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "continue_conversation"
+              },
+              "context": {
+                "type": "string"
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "params": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "required": ["type"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "Card": {
+        "type": "object",
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Title"
+                },
+                {
+                  "$ref": "#/$defs/Text"
+                },
+                {
+                  "$ref": "#/$defs/Stat"
+                },
+                {
+                  "$ref": "#/$defs/Table"
+                },
+                {
+                  "$ref": "#/$defs/Form"
+                }
+              ]
+            }
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": ["children"],
+        "additionalProperties": false,
+        "description": "A bordered group with an optional title."
+      }
+    }
+  }
+}

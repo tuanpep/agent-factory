@@ -3,11 +3,12 @@
 import { Stack, Text } from "@mantine/core";
 import dynamic from "next/dynamic";
 
+import { DASHBOARD_SAMPLE } from "../lib/openui-library";
 import { AgentAnswer } from "./agent-answer";
 
 const OpenUIAnswer = dynamic(
   async () => {
-    // 1.3.0 auto-loads an inspector from a CDN in dev unless this flag is set
+    // 1.4.2 auto-loads an inspector from a CDN in dev unless this flag is set
     // before the package's browser entry is evaluated.
     Reflect.set(globalThis, Symbol.for("openui.devtools.autoMount"), true);
     return (await import("./openui-answer")).OpenUIAnswer;
@@ -34,7 +35,11 @@ export function OpenUIPreview({
 
   return (
     <OpenUIAnswer
-      malformed={sample === "malformed"}
+      document={
+        sample === "malformed"
+          ? DASHBOARD_SAMPLE.slice(0, -1)
+          : DASHBOARD_SAMPLE
+      }
       fallback={
         <Stack gap="xs">
           <Text size="sm" c="dimmed">

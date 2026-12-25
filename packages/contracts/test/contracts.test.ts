@@ -65,7 +65,7 @@ describe("Event.Info", () => {
     }
     const future = { format: "openui", library: "future", version: 2, document: "unknown syntax" }
     expect(Event.Info.parse({ ...terminal, presentation: future })).toMatchObject({ presentation: future })
-    for (const presentation of [undefined, "not an envelope", { ...future, document: "x".repeat(8193) }]) {
+    for (const presentation of [undefined, "not an envelope", { ...future, document: "x".repeat(32_769) }]) {
       const parsed = Event.Info.parse({ ...terminal, presentation })
       if (parsed.type !== "run.finished") throw new Error("Not a terminal event")
       expect(parsed.answer).toBe("Plain fallback")
