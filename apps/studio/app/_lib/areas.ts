@@ -7,6 +7,7 @@ export type AreaTab = { href: string; label: string; adminOnly?: boolean };
 export const AREAS = {
   tools: [
     { href: "/toolboxes", label: "toolboxes" },
+    { href: "/marketplace", label: "marketplace" },
     { href: "/catalog", label: "catalog" },
   ],
   models: [

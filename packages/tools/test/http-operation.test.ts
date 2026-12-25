@@ -734,6 +734,7 @@ describe("HttpOperation", () => {
         isError: false,
       })
       expect(ctx.seen.at(-1)?.url).toContain(`localhost:${ctx.server.port}/orders/42`)
+      expect(ctx.seen.at(-1)?.headers["user-agent"]).toBe("YellowDuck")
     } finally {
       ctx.server.stop(true)
     }

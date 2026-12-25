@@ -16,7 +16,9 @@ const RESERVED_HEADERS = new Set([
   "upgrade",
   "idempotency-key",
 ])
-const CONTROLLED_HEADERS = new Set([...RESERVED_HEADERS, "accept", "content-type"])
+const CONTROLLED_HEADERS = new Set([...RESERVED_HEADERS, "accept", "content-type", "user-agent"])
+/** Identifying client header. GitHub and similar APIs refuse requests that omit it. */
+const USER_AGENT = "YellowDuck"
 const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/
 const RETRYABLE_STATUS = new Set([500, 502, 503, 504])
 const BODY_METHODS = new Set(["POST", "PUT", "PATCH"])
@@ -896,7 +898,7 @@ function mapImplicitRequest(
   validateBasePath(url, basePath)
   const body =
     BODY_METHODS.has(operation.method) && remaining.length ? JSON.stringify(Object.fromEntries(remaining)) : undefined
-  const headers: Record<string, string> = { accept: "application/json" }
+  const headers: Record<string, string> = { accept: "application/json", "user-agent": USER_AGENT }
   if (body !== undefined) headers["content-type"] = "application/json"
   return {
     url,
@@ -965,7 +967,7 @@ function mapBoundRequest(
   for (const [key, value] of Object.entries(operation.fixed.query)) url.searchParams.set(key, value)
   validateBasePath(url, basePath)
 
-  const headers: Record<string, string> = { accept: "application/json" }
+  const headers: Record<string, string> = { accept: "application/json", "user-agent": USER_AGENT }
   for (const entry of headerValues) {
     const lower = entry.name.toLowerCase()
     if (CONTROLLED_HEADERS.has(lower)) throw new Tool.Error(`Header '${entry.name}' is controlled by the client.`)

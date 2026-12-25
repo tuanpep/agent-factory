@@ -612,6 +612,16 @@ export function create(options: Options = {}) {
       categories: async () => read(await send(Api.routes.catalog.categories), Api.routes.catalog.categories.response),
     },
 
+    marketplace: {
+      list: async () => read(await send(Api.routes.marketplace.list), Api.routes.marketplace.list.response),
+      get: async (entryID: string) =>
+        read(await send(Api.routes.marketplace.get, { params: { entryID } }), Api.routes.marketplace.get.response),
+      add: async (entryID: string) =>
+        read(await send(Api.routes.marketplace.add, { params: { entryID } }), Api.routes.marketplace.add.response),
+      custom: async (input: z.input<typeof Api.routes.marketplace.custom.body>) =>
+        read(await send(Api.routes.marketplace.custom, { body: input }), Api.routes.marketplace.custom.response),
+    },
+
     toolbox: {
       list: async () => read(await send(Api.routes.toolbox.list), Api.routes.toolbox.list.response),
       create: async (input: z.input<typeof Api.routes.toolbox.create.body>) =>
