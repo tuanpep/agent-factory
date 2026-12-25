@@ -10,8 +10,10 @@ import { ModelCapabilities } from "./capabilities"
 
 export interface Options {
   apiKey: string
-  /** Any Chat Completions endpoint: OpenAI, Azure, Ollama, OpenRouter... */
+  /** Any OpenAI-compatible endpoint: OpenAI, Azure, Ollama, OpenRouter... */
   baseURL?: string
+  /** The wire API to call. Default Chat Completions, which compatible gateways serve. */
+  api?: Provider.Api
   model: string
   maxTokens: number
   /** Retries done by the SDK itself. Default 0: wrap the model in `RetryModel.wrap` instead. */
@@ -22,11 +24,12 @@ export interface Options {
   effort?: Provider.Effort
 }
 
-/** The real model: an OpenAI-compatible Chat Completions endpoint. */
+/** The real model: an OpenAI-compatible endpoint, on Chat Completions or the Responses API. */
 export function create(options: Options): Model.Info {
   const client = new OpenAI({ apiKey: options.apiKey, baseURL: options.baseURL, maxRetries: options.maxRetries ?? 0 })
   const capabilities = options.capabilities ?? ModelCapabilities.resolve("openai-compatible", options.model)
   const vision = capabilities.vision
+  if (options.api === "responses") return responses(client, options, capabilities)
   const limits = {
     max_completion_tokens: Math.min(options.maxTokens, capabilities.maxOutputTokens ?? options.maxTokens),
     ...(options.effort && capabilities.efforts.includes(options.effort)
@@ -129,6 +132,207 @@ export function create(options: Options): Model.Info {
   }
 }
 
+/**
+ * The Responses API, stateless: `store: false`, so nothing is kept at the provider and each call carries the whole
+ * conversation, encrypted reasoning items included.
+ */
+function responses(client: OpenAI, options: Options, capabilities: Provider.Capabilities): Model.Info {
+  // Encrypted reasoning can only be read by the model and endpoint that wrote it.
+  const origin = `${options.baseURL ?? ""}|${options.model}`
+  const params = async (request: Model.Request): Promise<OpenAI.Responses.ResponseCreateParamsNonStreaming> => ({
+    model: options.model,
+    input: (await Promise.all(request.messages.map((item) => toItems(item, request, capabilities.vision, origin)))).flat(),
+    store: false,
+    include: ["reasoning.encrypted_content"],
+    max_output_tokens: Math.min(options.maxTokens, capabilities.maxOutputTokens ?? options.maxTokens),
+    ...(options.effort && capabilities.efforts.includes(options.effort)
+      ? { reasoning: { effort: options.effort as OpenAI.ReasoningEffort } }
+      : {}),
+    // Responses is strict unless told otherwise; an unmarked tool stays non-strict, as on Chat Completions.
+    ...(request.tools?.length
+      ? {
+          tools: request.tools.map(({ name, description, parameters, strict }) => ({
+            type: "function" as const,
+            name,
+            description,
+            parameters,
+            strict: strict ?? false,
+          })),
+        }
+      : {}),
+  })
+  return {
+    id: options.model,
+    async generate(request) {
+      const body = await params(request)
+      const response = await client.responses
+        .create(body, { signal: request.signal })
+        .catch((cause: unknown) => {
+          throw toModelError(cause)
+        })
+      return fromResponse(response, response.output, origin)
+    },
+    async stream(request, onDelta) {
+      const body = await params(request)
+      const done: OpenAI.Responses.ResponseOutputItem[] = []
+      return (async () => {
+        const events = await client.responses.create({ ...body, stream: true }, { signal: request.signal })
+        for await (const event of events) {
+          if (event.type === "response.output_item.added") request.onOutput?.()
+          if (event.type === "response.output_item.done") done[event.output_index] = event.item
+          if (event.type === "response.output_text.delta") onDelta(event.delta)
+          if (event.type === "error") throw responseError(event.code, event.message)
+          if (
+            event.type === "response.completed" ||
+            event.type === "response.incomplete" ||
+            event.type === "response.failed"
+          ) {
+            // A finished item carries the whole encrypted reasoning; an unfinished one is only in the final reply.
+            const final = event.response.output ?? []
+            const output = final.length ? final.map((item, index) => done[index] ?? item) : done.filter(Boolean)
+            return fromResponse(event.response, output, origin)
+          }
+        }
+        // The SDK ends an aborted stream quietly.
+        if (request.signal?.aborted) throw new Model.Error("aborted", "The request was cancelled")
+        throw new Model.Error("network", "The model stream ended before the reply finished")
+      })().catch((cause: unknown) => {
+        throw cause instanceof Model.Error ? cause : toModelError(cause)
+      })
+    },
+  }
+}
+
+/** Where a reply's reasoning items are kept in `extraContent`. Never sent on Chat Completions. */
+const RESPONSES_FIELD = "openai_responses"
+
+interface Replay {
+  origin: string
+  /** Each reasoning item with what came after it: a call's ID, or the reply text. */
+  reasoning: { next: string; item: OpenAI.Responses.ResponseReasoningItem }[]
+  phase?: "commentary" | "final_answer"
+}
+
+async function toItems(
+  message: Model.Message,
+  request: Model.Request,
+  vision: boolean,
+  origin: string,
+): Promise<OpenAI.Responses.ResponseInputItem[]> {
+  if (message.role === "system") return [{ role: "system", content: message.content }]
+  if (message.role === "tool")
+    return [{ type: "function_call_output", call_id: message.callID, output: message.content }]
+  if (message.role === "user")
+    return [
+      {
+        role: "user",
+        content:
+          typeof message.content === "string" ? message.content : await partsToInput(message.content, request, vision),
+      },
+    ]
+  // Only this adapter writes the field.
+  const replay = message.extraContent?.[RESPONSES_FIELD] as Replay | undefined
+  // A reasoning item is valid only ahead of what it led to, so one whose follower is gone is left out.
+  const before = (next: string) =>
+    replay?.origin === origin ? replay.reasoning.flatMap((entry) => (entry.next === next ? [entry.item] : [])) : []
+  return [
+    ...(message.content
+      ? [
+          ...before("message"),
+          { role: "assistant" as const, content: message.content, ...(replay?.phase ? { phase: replay.phase } : {}) },
+        ]
+      : []),
+    ...(message.toolCalls ?? []).flatMap((call): OpenAI.Responses.ResponseInputItem[] => [
+      ...before(call.id),
+      { type: "function_call", call_id: call.id, name: call.name, arguments: call.arguments },
+    ]),
+  ]
+}
+
+async function partsToInput(
+  parts: Model.Part[],
+  request: Model.Request,
+  vision: boolean,
+): Promise<OpenAI.Responses.ResponseInputContent[]> {
+  return Promise.all(
+    parts.map(async (part): Promise<OpenAI.Responses.ResponseInputContent> => {
+      if (part.type === "text") return { type: "input_text", text: part.text }
+      const attachment = await readAttachment(request, part.artifactID)
+      if (!vision)
+        return { type: "input_text", text: extractedText(attachment, part.type === "image" ? "Image" : "File") }
+      if (part.type === "image") return { type: "input_image", image_url: dataURL(attachment), detail: "auto" }
+      return { type: "input_file", filename: attachment.filename, file_data: dataURL(attachment) }
+    }),
+  )
+}
+
+function fromResponse(
+  response: OpenAI.Responses.Response,
+  output: OpenAI.Responses.ResponseOutputItem[] | undefined,
+  origin: string,
+): Model.Response {
+  if (response.status === "failed") throw responseError(response.error?.code, response.error?.message)
+  if (!output) throw new Model.Error("provider", "The model returned no output")
+  const messages = output.filter((item) => item.type === "message")
+  const parts = messages.flatMap((item) => item.content)
+  const text = parts.flatMap((part) => (part.type === "output_text" ? [part.text] : [])).join("")
+  const refused = parts.flatMap((part) => (part.type === "refusal" ? [part.refusal] : [])).join("")
+  const calls = output.flatMap((item) =>
+    item.type === "function_call" ? [{ id: item.call_id, name: item.name, arguments: item.arguments }] : [],
+  )
+  const reasoning = output.flatMap((item, index) => {
+    // Without its encrypted content an unstored item cannot be replayed.
+    if (item.type !== "reasoning" || !item.encrypted_content) return []
+    const follower = output.slice(index + 1).find((next) => next.type === "message" || next.type === "function_call")
+    if (!follower) return []
+    const { type, id, summary, content, encrypted_content } = item
+    return [
+      {
+        next: follower.type === "function_call" ? follower.call_id : "message",
+        item: { type, id, summary, encrypted_content, ...(content ? { content } : {}) },
+      },
+    ]
+  })
+  const phase = messages.at(-1)?.phase
+  const replay: Replay = { origin, reasoning, ...(phase ? { phase } : {}) }
+  const reason = response.incomplete_details?.reason
+  const finishReason: Run.FinishReason | null =
+    response.status === "incomplete"
+      ? Run.normalizeFinishReason(reason === "max_output_tokens" ? "length" : (reason ?? "other"))
+      : response.status === "completed"
+        ? calls.length
+          ? "tool_calls"
+          : "stop"
+        : null
+  const refusal = refusalOf(refused, finishReason)
+  return {
+    message: {
+      role: "assistant",
+      content: text || (calls.length ? null : ""),
+      ...(calls.length ? { toolCalls: calls } : {}),
+      ...(reasoning.length || phase ? { extraContent: { [RESPONSES_FIELD]: replay } } : {}),
+    },
+    finishReason,
+    usage: response.usage
+      ? fromUsage({
+          prompt_tokens: response.usage.input_tokens,
+          completion_tokens: response.usage.output_tokens,
+          total_tokens: response.usage.total_tokens,
+          prompt_tokens_details: response.usage.input_tokens_details,
+        })
+      : null,
+    ...(refusal === undefined ? {} : { refusal }),
+  }
+}
+
+/** A failure reported inside a reply or a stream, where there is no HTTP status to go by. */
+function responseError(code: string | null | undefined, message: string | undefined) {
+  const text = message ?? "The model request failed"
+  if (code === "rate_limit_exceeded") return new Model.Error("rate_limit", "The provider is rate limiting")
+  if (code === "invalid_prompt" || code?.includes("image")) return new Model.Error("bad_request", text)
+  return new Model.Error("provider", text)
+}
+
 export interface EmbedderOptions {
   apiKey: string
   /** Any OpenAI-compatible embeddings endpoint: OpenAI, Ollama, OpenRouter... */
@@ -173,7 +377,7 @@ function refusalOf(refusal: string | null | undefined, finishReason: Run.FinishR
 }
 
 const EXTRA_FIELDS = ["extra_content", "reasoning_content", "reasoning", "reasoning_details"] as const
-const RESERVED_FIELDS = new Set(["role", "content", "tool_calls", "tool_call_id", "name"])
+const RESERVED_FIELDS = new Set(["role", "content", "tool_calls", "tool_call_id", "name", "openai_responses"])
 
 async function toWire(
   message: Model.Message,
@@ -213,9 +417,7 @@ async function partsToWire(
   return Promise.all(
     parts.map(async (part): Promise<OpenAI.Chat.ChatCompletionContentPart> => {
       if (part.type === "text") return { type: "text", text: part.text }
-      const attachment = await request.attachments?.read(part.artifactID)
-      if (!attachment)
-        throw new Model.Error("bad_request", `Attachment '${part.artifactID}' is unavailable in this workspace.`)
+      const attachment = await readAttachment(request, part.artifactID)
       if (part.type === "image") {
         if (vision) return { type: "image_url", image_url: { url: dataURL(attachment) } }
         return { type: "text", text: extractedText(attachment, "Image") }
@@ -224,6 +426,13 @@ async function partsToWire(
       return { type: "text", text: extractedText(attachment, "File") }
     }),
   )
+}
+
+async function readAttachment(request: Model.Request, artifactID: string) {
+  const attachment = await request.attachments?.read(artifactID)
+  if (!attachment)
+    throw new Model.Error("bad_request", `Attachment '${artifactID}' is unavailable in this workspace.`)
+  return attachment
 }
 
 function dataURL(attachment: Model.Attachment) {

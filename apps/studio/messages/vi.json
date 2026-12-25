@@ -2862,11 +2862,17 @@
     "fields": {
       "name": "Tên",
       "kind": "Loại nhà cung cấp",
+      "api": "API của OpenAI",
       "models": "Mô hình",
       "baseUrl": "URL cơ sở",
       "pricing": "Giá mô hình",
       "capabilities": "Khả năng của mô hình (JSON, tùy chọn)",
       "apiKey": "Khóa API"
+    },
+    "apiHint": "Chat Completions hoạt động với OpenAI và các gateway tương thích. Chọn Responses cho endpoint có hỗ trợ, chẳng hạn OpenAI, để dùng mức độ suy luận cùng với công cụ. Lựa chọn này không lưu dữ liệu ở nhà cung cấp.",
+    "apis": {
+      "chat-completions": "Chat Completions",
+      "responses": "Responses"
     },
     "kindHint": "Giao thức mà nhà cung cấp này sử dụng. Tương thích OpenAI bao gồm OpenAI, Azure, Ollama, OpenRouter và hầu hết cổng kết nối; Anthropic dùng Messages API gốc.",
     "kinds": {
