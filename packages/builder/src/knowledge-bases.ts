@@ -602,6 +602,14 @@ export async function create(deps: Input) {
   }
 
   return {
+    /** Reads the stored bases; the returned function swaps them in. */
+    async prepareReload() {
+      const bases = await store.listBases()
+      return () => {
+        records.clear()
+        for (const base of bases) records.set(base.id, base)
+      }
+    },
     records,
     canRead,
     toolStore,

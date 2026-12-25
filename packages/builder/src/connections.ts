@@ -56,6 +56,8 @@ export interface Input {
   versionsOf: (id: string) => ToolboxStore.VersionRecord[]
   /** The Builder's write queue. */
   serialize: <T>(task: () => Promise<T>) => Promise<T>
+  /** Records that a stored connection changed. */
+  changed: () => Promise<void>
 }
 
 type ConnectionListener = () => Promise<void>
@@ -86,7 +88,7 @@ function watchConnectionWrites(store: ConnectionStore.Store, listener: Connectio
 
 export async function create(deps: Input) {
   const { options, secretBox, effectiveEnvFallback, secrets, sessionScoped, runSecrets, approvedInternalHosts } = deps
-  const { activeHead, publishedOf, draftOf, versionsOf, serialize } = deps
+  const { activeHead, publishedOf, draftOf, versionsOf, serialize, changed } = deps
 
   const connectionStore = options.connections ?? options.connectionStore ?? ConnectionStore.memory()
   const connectionRecords = new Map<string, ConnectionStore.Record>()
@@ -119,7 +121,10 @@ export async function create(deps: Input) {
     for (const [id, revision] of revisions) connectionRevisions.set(id, revision)
     for (const [id, token] of tokens) connectionTokens.set(id, token)
   }
-  const unwatchConnections = watchConnectionWrites(connectionStore, refreshConnections)
+  const unwatchConnections = watchConnectionWrites(connectionStore, async () => {
+    await refreshConnections()
+    await changed()
+  })
   await refreshConnections()
 
   function connectionValue(

@@ -78,6 +78,8 @@ import { AgentTestStore } from "./agent-test-store"
 import { AgentTestTrials } from "./agent-test-trials"
 import { AgentSuggestions } from "./agent-suggestion"
 import { CaseDrafts } from "./case-drafts"
+import { ChangeStore } from "./change-store"
+import { Definitions } from "./domains/definitions"
 import { AgentStore } from "./agent-store"
 import { AgentPreviewEstimate } from "./agent-preview"
 import type { Artifacts } from "./artifacts"
@@ -172,6 +174,8 @@ export interface Options {
   rateLimit?: RateLimit.Store
   /** Saved agent test cases and their run records. Defaults to memory. */
   agentTests?: AgentTestStore.Store
+  /** Where definition changes are recorded, so processes sharing the stores see each other's. Defaults to memory. */
+  changes?: ChangeStore.Store
   /** Secret reference resolver. Defaults to the names in `env`, the app's environment. */
   secrets?: Secrets.Resolver
   /** Server-level secret references (admin-owned sealed secrets), such as guardrail HTTP credentials. */
@@ -231,6 +235,66 @@ export interface Options {
 
 type FieldError = AgentSpecContract.FieldError
 /** What a preview routes with: the inputs and origin of the run it describes, and a region or role to try instead. */
+/** Wraps each store of definitions held in memory so that writing through it is recorded. */
+function trackWrites(options: Options, changed: () => Promise<void>) {
+  return {
+    ...options,
+    agents: ChangeStore.tracked(
+      options.agents,
+      ["create", "update", "saveDraft", "remove", "publish", "promote", "saveMaintainers", "saveChangeRequest"],
+      changed,
+    ),
+    registry: ChangeStore.tracked(
+      options.registry,
+      [
+        "create",
+        "update",
+        "remove",
+        "publish",
+        "promote",
+        "deprecate",
+        "saveMaintainers",
+        "saveChangeRequest",
+        "saveLabelGate",
+        "setCeiling",
+        "setPreferences",
+        "setSettings",
+      ],
+      changed,
+    ),
+    toolboxes: ChangeStore.tracked(
+      options.toolboxes ?? ToolboxStore.memory(),
+      [
+        "create",
+        "save",
+        "publish",
+        "updateVersion",
+        "remove",
+        "saveMaintainers",
+        "saveChangeRequest",
+        "addTest",
+        "saveReview",
+      ],
+      changed,
+    ),
+    providers: ChangeStore.tracked(
+      options.providers ?? ProviderStore.memory(),
+      ["create", "update", "remove"],
+      changed,
+    ),
+    secretStore: ChangeStore.tracked(
+      options.secretStore ?? SecretStore.memory(),
+      ["create", "update", "remove"],
+      changed,
+    ),
+    knowledgeStore: ChangeStore.tracked(
+      options.knowledgeStore ?? KnowledgeStore.memory(),
+      ["createBase", "updateBase", "removeBase"],
+      changed,
+    ),
+  }
+}
+
 export interface RoutingPreview {
   inputs?: Record<string, unknown>
   origin?: Run.Origin
@@ -1065,12 +1129,17 @@ export interface Info extends Host.Info {
   auditConfig(query?: Audit.ConfigQuery): Promise<Audit.ConfigExport>
   catalogTools(query?: Catalog.Query): Catalog.Tool[]
   catalogCategories(): Catalog.CategoryCount[]
+  /**
+   * Brings memory up to date with what other processes stored; `force` reloads even when no change was recorded. True
+   * when it reloaded. Apps call it on a timer.
+   */
+  sync(options?: { force?: boolean }): Promise<boolean>
   /** Closes live MCP connections and stores. */
   close(): Promise<void>
 }
 
-export async function create(config: Config.Resolved, options: Options): Promise<Info> {
-  const auditStore = options.audit ?? AuditStore.memory()
+export async function create(config: Config.Resolved, input: Options): Promise<Info> {
+  const auditStore = input.audit ?? AuditStore.memory()
   const recordConfig = (
     type: Audit.ConfigType,
     actor: string | null,
@@ -1078,73 +1147,27 @@ export async function create(config: Config.Resolved, options: Options): Promise
     version: number | null,
     hash: string | null,
   ) => auditStore.appendConfig({ type, actor, target, version, hash })
-  const agentEntries = await options.agents.entries()
-  const specs = new Map(agentEntries.map((entry) => [entry.value.id, entry.value]))
-  const specRevisions = new Map(agentEntries.map((entry) => [entry.value.id, entry.revision]))
-  const itemEntries = await options.registry.entries()
+  const changes = input.changes ?? ChangeStore.memory()
+  /** The newest stored stamp that memory is known to cover. Read before loading, so a later write shows again. */
+  let seen = await changes.stamp()
+  /** Tells other processes to reload. The write is already committed, so a failure here does not fail it. */
+  const changed = async () => {
+    const next = await changes.mark().catch((cause: unknown) => {
+      console.error("Could not record a definition change; other processes see it at their next full reload.", cause)
+    })
+    // Only this process wrote since it last looked, and it updates its own memory.
+    if (next === seen + 1) seen = next
+  }
+  const options = trackWrites(input, changed)
+  const agentMaps = await Definitions.agents(options.agents)
+  const { specs, specRevisions, agentMaintainers, agentVersionRecords, agentLabels, agentRouting, agentChanges } =
+    agentMaps
+  const registryMaps = await Definitions.registry(options.registry)
+  const { items, itemRevisions, itemMaintainers, itemHistory, itemVersions, deprecatedVersions } = registryMaps
+  const { registryChanges, labelGates } = registryMaps
+  const routingRandom = options.random ?? Math.random
   const withItemRevision = (item: Registry.Item, revision: number): Registry.Item =>
     ({ ...item, revision }) as Registry.Item
-  const items = new Map(itemEntries.map((entry) => [entry.value.id, withItemRevision(entry.value, entry.revision)]))
-  const itemRevisions = new Map(itemEntries.map((entry) => [entry.value.id, entry.revision]))
-  const agentMaintainers = new Map<string, string[]>()
-  const itemMaintainers = new Map<string, string[]>()
-  await Promise.all(
-    itemEntries.map(async (entry) => {
-      itemMaintainers.set(entry.value.id, await options.registry.maintainers(entry.value.id))
-    }),
-  )
-  const agentVersionRecords = new Map<string, AgentStore.VersionRecord[]>()
-  const agentLabels = new Map<string, Record<string, number>>()
-  const agentRouting = new Map<string, Record<string, number>>()
-  const routingRandom = options.random ?? Math.random
-  await Promise.all(
-    agentEntries.map(async (entry) => {
-      const id = entry.value.id
-      const [versions, labels, maintainers, routing] = await Promise.all([
-        options.agents.versions(id),
-        options.agents.labels(id),
-        options.agents.maintainers(id),
-        options.agents.routing(id),
-      ])
-      agentVersionRecords.set(id, versions)
-      agentLabels.set(id, labels)
-      agentMaintainers.set(id, maintainers)
-      agentRouting.set(id, routing)
-    }),
-  )
-  const registryChanges = new Map<string, RegistryStore.ChangeRequestRecord>()
-  for (const change of await options.registry.changeRequests()) registryChanges.set(change.id, change)
-  const agentChanges = new Map<string, AgentStore.ChangeRequestRecord>()
-  for (const change of await options.agents.changeRequests()) agentChanges.set(change.id, change)
-  const itemHistory = new Map(
-    (
-      await Promise.all(
-        itemEntries.map(async (entry) => {
-          const versions = await options.registry.versions(entry.value.id)
-          return [entry.value.id, new Map(versions.map((record) => [record.version, record]))] as const
-        }),
-      )
-    ).filter((entry): entry is readonly [string, Map<number, RegistryStore.VersionRecord>] => entry !== undefined),
-  )
-  const itemVersions = new Map(
-    [...itemHistory].flatMap(([id, versions]) => {
-      const latest = Math.max(0, ...versions.keys())
-      return latest > 0 ? [[id, latest] as const] : []
-    }),
-  )
-  /** Keys `${itemID}:${version}` for published versions marked deprecated (when the store carries that flag). */
-  const deprecatedVersions = new Map<string, true>()
-  await Promise.all(
-    itemEntries.map(async (entry) => {
-      for (const version of await options.registry.versions(entry.value.id)) {
-        const record = version as { deprecated?: boolean; deprecatedAt?: string | null }
-        if (record.deprecated || record.deprecatedAt)
-          deprecatedVersions.set(`${entry.value.id}:${version.version}`, true)
-      }
-    }),
-  )
-  /** Promotion gates keyed by `${itemID}\0${label}`. Missing means `{ requireTests: false }`. */
-  const labelGates = new Map<string, Registry.LabelGate>()
 
   const configState = await options.registry.state()
   const state: {
@@ -1193,7 +1216,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return head && effectiveEnvFallback(head.ownerID, head.envFallback) ? [record.secret] : []
     }),
   ]
-  const secretStore = options.secretStore ?? SecretStore.memory()
+  const secretStore = options.secretStore
   // Every write goes through this: the API, the agent's memory tool and background extraction.
   const semanticMemory = MemorySemantic.create({
     store: options.memoryStore ?? MemoryStore.memory(),
@@ -1221,7 +1244,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return run?.parentRunID ? turnStartedAt(run.parentRunID) : run?.createdAt
   }
   const knowledge = await KnowledgeBases.create({
-    store: options.knowledgeStore ?? KnowledgeStore.memory(),
+    store: options.knowledgeStore,
     files: options.files,
     runs: options.runs,
     artifacts: options.artifacts,
@@ -1254,7 +1277,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const knowledgeCanRead = knowledge.canRead
   const readableKnowledge = Access.canRetrieveKnowledge
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
-  const providerStore = options.providers ?? ProviderStore.memory()
+  const providerStore = options.providers
   const triggerStore = options.triggers ?? TriggerStore.memory()
   const integrations = Integrations.create({
     store: triggerStore,
@@ -1278,26 +1301,27 @@ export async function create(config: Config.Resolved, options: Options): Promise
   /** Values resolved for HTTP guardrail credentials, kept for redacting records, events and test results. */
   const guardrailSecrets = new Map<string, string>()
   const webhookSecrets = new Map<string, string>()
-  const rememberProvider = async (record: ProviderStore.Record) => {
-    providerRecords.set(record.info.id, record)
-    providerKeys.delete(record.info.id)
-    providerKeyErrors.delete(record.info.id)
-    if (!secretBox) {
-      providerKeyErrors.set(
-        record.info.id,
-        `The API key for model provider '${record.info.name}' cannot be decrypted: no secret keyring is configured`,
-      )
-      return
-    }
-    try {
-      providerKeys.set(record.info.id, await secretBox.open(record.info.id, "API_KEY", record.sealed))
-    } catch (cause) {
-      providerKeyErrors.set(
-        record.info.id,
-        `The API key for model provider '${record.info.name}' could not be decrypted: ${message(cause)}`,
-      )
-    }
+  /** Decrypts a provider's key without touching the cache, so a reload never leaves it half filled. */
+  const openProvider = async (record: ProviderStore.Record): Promise<{ key: string } | { error: string }> => {
+    const name = record.info.name
+    if (!secretBox)
+      return { error: `The API key for model provider '${name}' cannot be decrypted: no secret keyring is configured` }
+    return secretBox.open(record.info.id, "API_KEY", record.sealed).then(
+      (key) => ({ key }),
+      (cause: unknown) => ({
+        error: `The API key for model provider '${name}' could not be decrypted: ${message(cause)}`,
+      }),
+    )
   }
+  const keepProvider = (record: ProviderStore.Record, opened: Awaited<ReturnType<typeof openProvider>>) => {
+    const id = record.info.id
+    providerRecords.set(id, record)
+    providerKeys.delete(id)
+    providerKeyErrors.delete(id)
+    if ("key" in opened) providerKeys.set(id, opened.key)
+    else providerKeyErrors.set(id, opened.error)
+  }
+  const rememberProvider = async (record: ProviderStore.Record) => keepProvider(record, await openProvider(record))
   for (const entry of await providerStore.entries()) {
     providerRevisions.set(entry.value.info.id, entry.revision)
     await rememberProvider(entry.value)
@@ -1308,28 +1332,26 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const secretRevisions = new Map<string, number>()
   const secretCreated = new Map<string, string>()
   const secretKey = (ownerID: string, name: string) => `${ownerID}:${name}`
-  const rememberSecret = async (entry: Revision.Entry<SecretStore.Record>, plaintext: string | undefined) => {
+  const openSecret = async (record: SecretStore.Record): Promise<{ value: string } | { error: string }> => {
+    if (!secretBox) return { error: `Secret '${record.name}' cannot be decrypted: no secret keyring is configured` }
+    return secretBox.open(record.ownerID, record.name, record.sealed).then(
+      (value) => ({ value }),
+      (cause: unknown) => ({ error: message(cause) }),
+    )
+  }
+  const keepSecret = (entry: Revision.Entry<SecretStore.Record>, opened: Awaited<ReturnType<typeof openSecret>>) => {
     const record = entry.value
     const key = secretKey(record.ownerID, record.name)
     secretRevisions.set(key, entry.revision)
     secretCreated.set(key, record.createdAt)
     secretMetadata.set(key, { ownerID: record.ownerID, name: record.name, updatedAt: record.updatedAt })
     secretErrors.delete(key)
-    if (plaintext !== undefined) {
-      secretPlaintexts.set(key, plaintext)
-      return
-    }
     secretPlaintexts.delete(key)
-    if (!secretBox) {
-      secretErrors.set(key, `Secret '${record.name}' cannot be decrypted: no secret keyring is configured`)
-      return
-    }
-    try {
-      secretPlaintexts.set(key, await secretBox.open(record.ownerID, record.name, record.sealed))
-    } catch (cause) {
-      secretErrors.set(key, message(cause))
-    }
+    if ("value" in opened) secretPlaintexts.set(key, opened.value)
+    else secretErrors.set(key, opened.error)
   }
+  const rememberSecret = async (entry: Revision.Entry<SecretStore.Record>, plaintext: string | undefined) =>
+    keepSecret(entry, plaintext === undefined ? await openSecret(entry.value) : { value: plaintext })
   for (const entry of await secretStore.entries()) {
     await rememberSecret(entry, undefined)
   }
@@ -1372,6 +1394,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     draftOf: (head) => toolboxes.draftOf(head),
     versionsOf: (id) => toolboxes.versionsOf(id),
     serialize,
+    changed,
   })
   const { connectionRecords, refreshConnections, unwatchConnections, pickConnection, connectionState } = connections
   /** Resolves one webhook target's signing secret from the server resolver, then the environment. */
@@ -1505,6 +1528,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const compileKey = (id: string, version: number | "draft") => `${id}:${version}`
   // Writes run one at a time, so a name check and its insert cannot interleave with another's.
   let writing: Promise<unknown> = Promise.resolve()
+  let closed = false
   await migrateSkillFiles()
   refresh()
 
@@ -3295,6 +3319,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!parsedLabel.ok) return { errors: [{ path: ["label"], message: parsedLabel.message }] }
           const parsed = Registry.LabelGate.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          await options.registry.saveLabelGate({ itemID: id, label: parsedLabel.label, gate: parsed.data })
           labelGates.set(gateKey(id, parsedLabel.label), parsed.data)
           return parsed.data
         }),
@@ -3581,10 +3606,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           }
           state.settings = entry.value
           state.settingsRevision = entry.revision
-          if (
-            !sameList(previous.registry.allowEnv, entry.value.registry.allowEnv) ||
-            !sameList(previous.egress.approvedInternalHosts, entry.value.egress.approvedInternalHosts)
-          ) {
+          if (mcpSettingsChanged(previous, entry.value)) {
             await reconnectToolboxMcp()
           }
           refresh()
@@ -3638,7 +3660,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
     auditToolboxLifecycle: toolboxes.auditToolboxLifecycle,
     auditAuth: (query = {}) => AuditReport.auth(auditStore, query),
     auditConfig: (query = {}) => AuditReport.config(auditStore, query),
+    sync: (options = {}) => {
+      const next = writing.then(() => catchUp(options.force))
+      writing = next.catch(() => undefined)
+      return next
+    },
     close: async () => {
+      closed = true
+      // A reload in progress finishes first, so it cannot reconnect what is closed below.
+      await writing
       unwatchConnections()
       knowledge.stop()
       semanticMemory.stop()
@@ -8846,8 +8876,67 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return errors
   }
 
+  /** Reads every definition again, then swaps them all in at once. */
+  async function reload() {
+    const [nextAgents, nextRegistry, nextConfig, providerEntries, secretEntries] = await Promise.all([
+      Definitions.agents(options.agents),
+      Definitions.registry(options.registry),
+      options.registry.state(),
+      providerStore.entries(),
+      secretStore.entries(),
+    ])
+    const openedProviders = await Promise.all(providerEntries.map((entry) => openProvider(entry.value)))
+    const openedSecrets = await Promise.all(secretEntries.map((entry) => openSecret(entry.value)))
+    await refreshConnections()
+    const applyKnowledge = await knowledge.prepareReload()
+    const applyToolboxes = await toolboxes.prepareReload()
+
+    const previous = state.settings
+    Definitions.adopt(agentMaps, nextAgents)
+    Definitions.adopt(registryMaps, nextRegistry)
+    state.ceiling = nextConfig.ceiling.value
+    state.ceilingRevision = nextConfig.ceiling.revision
+    state.settings = nextConfig.settings.value
+    state.settingsRevision = nextConfig.settings.revision
+    state.preferences = nextConfig.preferences.value
+    state.preferencesRevision = nextConfig.preferences.revision
+    for (const map of [providerRecords, providerRevisions, providerKeys, providerKeyErrors]) map.clear()
+    providerEntries.forEach((entry, index) => {
+      providerRevisions.set(entry.value.info.id, entry.revision)
+      keepProvider(entry.value, openedProviders[index]!)
+    })
+    for (const map of [secretPlaintexts, secretErrors, secretMetadata, secretRevisions, secretCreated]) map.clear()
+    secretEntries.forEach((entry, index) => keepSecret(entry, openedSecrets[index]!))
+    applyKnowledge()
+    applyToolboxes()
+    if (mcpSettingsChanged(previous, state.settings)) await reconnectToolboxMcp()
+    refresh()
+    semanticMemory.resume()
+  }
+
+  /** Reloads when another process changed a definition, or regardless with `force`. Runs between writes. */
+  async function catchUp(force = false): Promise<boolean> {
+    if (closed) return false
+    const stamp = await changes.stamp()
+    if (!force && stamp === seen) return false
+    await reload()
+    seen = stamp
+    return true
+  }
+
+  function mcpSettingsChanged(before: Settings.Info, after: Settings.Info) {
+    return (
+      !sameList(before.registry.allowEnv, after.registry.allowEnv) ||
+      !sameList(before.egress.approvedInternalHosts, after.egress.approvedInternalHosts)
+    )
+  }
+
+  /** Every write starts from what is stored now, so its name, use and revision checks see other processes' changes. */
   function serialize<T>(task: () => Promise<T>): Promise<T> {
-    const next = writing.then(task)
+    const next = writing.then(async () => {
+      await catchUp()
+      return task()
+    })
     writing = next.catch(() => undefined)
     return next
   }

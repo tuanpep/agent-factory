@@ -252,12 +252,13 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
   updates, so two editors in one process conflict instead of overwriting each other; connections still compare-and-swap
   against the revision the server loaded. A stale change makes the write fail with the typed `409 conflict` body
   (`fields` with path `["revision"]` and the latest `current` state); the losing builder reloads that value into memory
-  before returning, so a retry uses the reloaded state. Deletes remain last-writer-wins. MCP source connections, legacy MCP review
-  definitions and in-process write serialization are still per-process: a concurrent legacy registry change from another
-  server is picked up when a conflict reloads that item, but live MCP connections are not hot-reloaded across processes,
-  so restart or re-save the toolbox (or legacy registry item) after concurrent MCP changes. Model provider names are
-  checked in the builder rather than by a database
-  unique index, so simultaneous creates of the same name on two servers can still both succeed.
+  before returning, so a retry uses the reloaded state. Deletes remain last-writer-wins.
+- Servers sharing a database see each other's changes to agents, registry items and label gates, toolboxes, model
+  providers, secrets, knowledge bases and settings within about two seconds, plus the time to reload. Each write bumps a
+  counter every server checks on that interval and before its own writes; each also reloads in full every 60 seconds in
+  case a bump was lost. A toolbox's new MCP source is connected during the reload. Write serialization is still
+  per-process: model provider names are checked in the builder rather than by a database unique index, so simultaneous
+  creates of the same name on two servers can still both succeed.
 - PostgreSQL unique-constraint races (SQLSTATE `23505`) on account email, agent name, registry item name and toolbox
   name map to the typed 409 conflict envelope through one server helper; the ordinary duplicate checks stay friendly.
   The server's HTTP error mapper owns this translation instead of duplicating catches in handlers.
