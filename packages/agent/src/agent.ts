@@ -7,6 +7,7 @@ import type { Inputs } from "@xone/contracts/inputs"
 import type { Memory } from "@xone/contracts/memory"
 import type { Permission } from "@xone/contracts/permission"
 import type { Run } from "@xone/contracts/run"
+import type { Presentation } from "@xone/contracts/presentation"
 import type { Transform } from "@xone/contracts/transform"
 import type { Toolbox } from "@xone/contracts/toolbox"
 
@@ -75,6 +76,11 @@ export interface Info {
   transforms?: readonly Transform.Info[]
   /** What an answer of this agent's runs must meet before it is published. Unset when the policy is off. */
   completion?: Completion.Rules
+  /**
+   * Turns a finished model reply into a stored presentation and a Markdown fallback. Undefined keeps the reply as
+   * the text answer. Set by registries for agents that opt in.
+   */
+  presentAnswer?: (answer: string) => { presentation: Presentation.Info; answer: string } | undefined
   /**
    * Picks this run's prompt and model from facts about it, returning the given agent with only those replaced. It
    * throws when the selection is not approved. Set by registries for agents that declare routing.

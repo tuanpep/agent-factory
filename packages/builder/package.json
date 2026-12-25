@@ -14,6 +14,7 @@
     "typecheck:tsc": "tsc --noEmit"
   },
   "dependencies": {
+    "@openuidev/lang-core": "1.4.2",
     "@xone/agent": "workspace:*",
     "@xone/contracts": "workspace:*",
     "@xone/tools": "workspace:*",

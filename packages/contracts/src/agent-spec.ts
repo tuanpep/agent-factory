@@ -283,6 +283,11 @@ export const Info = z.object({
   providerSwitch: ProviderSwitch.Choice.optional(),
   /** Rules the answer must meet before it is published. Unset: it is published once it is valid. */
   completion: Completion.Policy.optional(),
+  /**
+   * When true, the agent may answer generated input forms and snapshot dashboards in Chat's OpenUI library.
+   * Ordinary answers stay Markdown. Unset keeps Markdown-only answers.
+   */
+  openui: z.boolean().optional(),
 })
 export type Info = z.infer<typeof Info>
 

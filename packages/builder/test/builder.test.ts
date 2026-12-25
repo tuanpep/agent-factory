@@ -15,6 +15,7 @@ import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
 import type { Permission } from "@xone/contracts/permission"
 import { Registry } from "@xone/contracts/registry"
+import { Release } from "@xone/contracts/release"
 import type { Run } from "@xone/contracts/run"
 import { Settings } from "@xone/contracts/settings"
 
@@ -1270,7 +1271,7 @@ describe("version history", () => {
         changelog: "Initial",
         author: persona.id,
         createdAt: expect.any(String),
-        release: { compiler: 1, digest: expect.any(String), revision: 1 },
+        release: { compiler: Release.COMPILER, digest: expect.any(String), revision: 1 },
       },
     ])
     expect(await ctx.builder.agents.version(worker.id, 1)).toEqual({ ...versions[0]!, spec: worker })

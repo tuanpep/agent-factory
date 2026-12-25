@@ -20,6 +20,7 @@ import { OpenAIModel } from "@xone/agent/model/openai"
 import { RetryModel } from "@xone/agent/model/retry"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
+import { Prompts } from "@xone/agent/prompts"
 import { Queue } from "@xone/agent/queue"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
@@ -88,6 +89,7 @@ import { ManifestExport } from "./manifest-export"
 import { ManifestImport } from "./manifest-import"
 import { McpServers } from "./mcp-servers"
 import { OAuth } from "./oauth"
+import { OpenUI } from "./openui"
 import { MemoryPolicy } from "./memory-policy"
 import { MemoryStore } from "./memory-store"
 import { RegistryStore } from "./registry-store"
@@ -6861,9 +6863,16 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ]
     const warnings = [...result.warnings, ...(resolution?.warnings ?? [])]
     const choice = spec.providerSwitch
+    const openui = spec.openui
+      ? {
+          prompt: `${result.agent.prompt.trim() ? result.agent.prompt : Prompts.DEFAULT_SYSTEM}\n\n${OpenUI.PROMPT}`,
+          presentAnswer: OpenUI.present,
+        }
+      : {}
     return {
       agent: {
         ...result.agent,
+        ...openui,
         ...(guards.length ? { guards } : {}),
         ...(completion ? { completion } : {}),
         ...(parts.length ? { parts } : {}),

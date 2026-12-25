@@ -80,9 +80,9 @@ test.describe("OpenUI development preview", () => {
       ),
     ).toBeVisible();
     await expect(openui.getByText("Showing Markdown instead.")).toHaveCount(0);
-    await expect(
-      page.getByText("root = SummaryCard", { exact: false }),
-    ).toHaveCount(0);
+    await expect(page.getByText("root = Stack", { exact: false })).toHaveCount(
+      0,
+    );
 
     const desktopMarkdown = await markdown.boundingBox();
     const desktopOpenUI = await openui.boundingBox();

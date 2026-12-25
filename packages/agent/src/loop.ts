@@ -154,6 +154,8 @@ export interface Options {
   transforms?: readonly TransformContract.Info[]
   /** Known secret values redacted by the default memory-write guard when a memory is saved. */
   knownSecrets?: () => readonly string[]
+  /** Turns a finished reply into a presentation and Markdown fallback. Unset keeps the reply as the text answer. */
+  presentAnswer?: Agent.Info["presentAnswer"]
   /** Start already tainted, for input from an untrusted source such as a webhook body. */
   tainted?: boolean
   signal?: AbortSignal
@@ -576,20 +578,21 @@ export async function execute(options: Options): Promise<Store.Outcome> {
    * write a missing file, to correct the answer, or to answer a message that arrived while it was being checked.
    */
   const conclude = async (presentation: Presentation.Info | undefined): Promise<Store.Outcome | undefined> => {
-    const finished = await checkCompletion(options, state, presentation)
+    const shown = shownAnswer(options, state, presentation)
+    const finished = await checkCompletion(options, state, shown.presentation)
     if (finished.kind === "continue") {
       delete state.completion?.candidate
       return undefined
     }
     const rules = options.completion
-    if (!rules) return stop("completed", lastText(state.messages), finished)
+    if (!rules) return stop("completed", shown.answer, finished)
     const progress = state.completion!
     progress.candidate = {
       step: state.steps,
       ...(finished.presentation ? { presentation: finished.presentation } : {}),
     }
     const { kind: _, ...valid } = finished
-    const answer = lastText(state.messages)
+    const answer = shown.answer
     if (progress.verdict?.step !== state.steps) {
       const verdict = await evaluate(options, state, rules, {
         task,
@@ -3062,6 +3065,24 @@ function lastText(messages: Model.Message[]) {
     if (message?.role === "assistant") return message.content ?? ""
   }
   return ""
+}
+
+/** Tool presentations already replaced the reply with their fallback. Otherwise a presenter may store OpenUI Lang. */
+function shownAnswer(
+  options: Options,
+  state: State,
+  presentation: Presentation.Info | undefined,
+): { answer: string; presentation?: Presentation.Info } {
+  const raw = lastText(state.messages)
+  if (presentation || !options.presentAnswer) return { answer: raw, ...(presentation ? { presentation } : {}) }
+  try {
+    const shown = options.presentAnswer(raw)
+    if (!shown?.answer.trim()) return { answer: raw }
+    const parsed = Presentation.Info.safeParse(shown.presentation)
+    return parsed.success ? { answer: shown.answer, presentation: parsed.data } : { answer: raw }
+  } catch {
+    return { answer: raw }
+  }
 }
 
 /** Adds citations not already recorded for the same document passage, keeping first-seen order. */

@@ -11,6 +11,7 @@ import {
   Select,
   SimpleGrid,
   Stack,
+  Switch,
   Text,
   TextInput,
   Textarea,
@@ -217,6 +218,16 @@ export function PromptSection({
         value={draft.prompt ?? ""}
         onChange={(prompt) => onChange({ prompt })}
         error={issues.prompt}
+        disabled={disabled}
+      />
+      <Switch
+        id={fieldAnchorId("openui")}
+        label={t("openui")}
+        description={t("openuiHint")}
+        checked={draft.openui === true}
+        onChange={(event) =>
+          onChange({ openui: event.currentTarget.checked || undefined })
+        }
         disabled={disabled}
       />
     </FormSection>

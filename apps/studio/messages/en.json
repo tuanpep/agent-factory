@@ -1270,6 +1270,8 @@
     "noPromptBlocks": "No prompt blocks yet. Add one from the registry.",
     "removePrompt": "Remove prompt block {name}",
     "prompt": "Agent prompt",
+    "openui": "OpenUI answers",
+    "openuiHint": "Let this agent reply with generated forms and snapshot dashboards. Ordinary answers stay Markdown.",
     "toolsHint": "Published toolboxes this agent can use.",
     "addTool": "Add tool",
     "toolsEmpty": "No tools yet — add a published toolbox.",
