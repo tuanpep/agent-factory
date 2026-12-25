@@ -885,6 +885,8 @@ export interface Info extends Host.Info {
     reload(): Promise<void>
     /** Secrets the platform itself uses by name: signing secrets of webhooks and credentials of HTTP guardrails. */
     platformRefs(): { name: string; usedBy: string }[]
+    /** Shared connections and published toolboxes that read one user's stored secrets. */
+    ownerUses(ownerID: string): Promise<string[]>
     /** Deletes every secret and personal connection of one user, and what this process still holds of them. */
     purgeOwner(ownerID: string, actor?: Auth.Actor): Promise<void>
   }
@@ -3780,6 +3782,23 @@ export async function create(config: Config.Resolved, options: Options): Promise
             : [],
         ),
       ],
+      ownerUses: async (ownerID) => {
+        const connections = (await connectionStore.list({ scope: "shared" })).flatMap((record) =>
+          record.secret && record.secretOwnerID === ownerID
+            ? [`shared connection '${record.id}' (${record.secret})`]
+            : [],
+        )
+        const toolboxes = [...toolboxHeads.values()]
+          .filter((head) => !head.deletedAt && head.ownerID === ownerID)
+          .flatMap((head) => {
+            const spec = versionsOf(head.id).find((entry) => entry.version === head.publishedVersion)?.spec
+            return (spec?.sources ?? [])
+              .flatMap((source) => (source.type === "api" || source.type === "openapi" ? source.credentials : []))
+              .filter((credential) => secrets.has(ownerID, credential.secret, false))
+              .map((credential) => `toolbox '${head.name}' (${credential.secret})`)
+          })
+        return [...connections, ...new Set(toolboxes)]
+      },
       purgeOwner: (ownerID, actor) => serialize(() => purgeOwner(ownerID, actor)),
     },
     connections: {

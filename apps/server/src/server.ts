@@ -383,6 +383,7 @@ export function create(
           publicUrl,
           purgeMemory: (userID) => app.memory.purgeUser(userID),
           secretUses,
+          ownedSecretUses: (userID) => app.secrets.ownerUses(userID),
           purgeSecrets: (userID, actor) => app.secrets.purgeOwner(userID, actor),
         }),
       )

@@ -13,6 +13,7 @@ import { FileStore } from "@xone/builder/file-store"
 import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
+import { Toolbox } from "@xone/contracts/toolbox"
 
 import { Server } from "../src/server"
 import { adminSession, cookieJar, userSession } from "./lib/client"
@@ -65,6 +66,72 @@ test("deleting a user deletes their stored secrets and records who did it", asyn
   const deleted = await ctx.admin.client.audit.auth({ type: "user.deleted" })
   expect(deleted.items).toMatchObject([{ actor: ctx.admin.account.id, subject: ada.account.id, outcome: "ok" }])
   expect(JSON.stringify(deleted)).not.toContain("ada-private-value")
+})
+
+test("an admin whose secret a shared connection or published toolbox uses cannot be deleted", async () => {
+  const ctx = await setup()
+  const second = await userSession(ctx.url, ctx.identity, { email: "second@example.test", role: "admin" })
+  const actor = {
+    id: second.account.id,
+    email: second.account.email,
+    name: second.account.name,
+    role: "admin" as const,
+  }
+  await second.client.secret.put("ORDERS_TOKEN", { value: "second-admin-orders" })
+  const app = ctx.application.builder
+  const created = await app.toolboxes.create(
+    Toolbox.Input.parse({
+      name: "orders",
+      description: "Read orders.",
+      category: "travel",
+      prefix: "orders",
+      enabled: true,
+      auth: [{ id: "orders_key", type: "bearer", hosts: ["api.example.test"], scheme: "https" }],
+      sources: [
+        {
+          type: "api",
+          id: "api",
+          name: "API",
+          baseUrl: "https://api.example.test",
+          credentials: [],
+          allowHosts: ["api.example.test"],
+          limits: { rateLimitPerMinute: 0, timeoutMs: 3000 },
+          operations: [
+            {
+              name: "get",
+              description: "Get.",
+              method: "GET",
+              path: "/orders",
+              parameters: { type: "object", additionalProperties: false, properties: {} },
+              fixed: { query: {} },
+              response: { select: ["id"], maxBytes: 2000 },
+              risk: "read",
+            },
+          ],
+        },
+      ],
+    }),
+    actor,
+  )
+  if (!("detail" in created)) throw new Error(JSON.stringify(created))
+  const connection = await app.connections.create(
+    { toolboxID: created.detail.id, authSchemeID: "orders_key", scope: "shared", secret: "ORDERS_TOKEN" },
+    actor,
+  )
+  if (!("connection" in connection)) throw new Error(JSON.stringify(connection))
+
+  const user = ctx.admin.client.user
+  await expect(user.remove(second.account.id)).rejects.toMatchObject({
+    status: 400,
+    message: expect.stringContaining("shared connection"),
+  })
+  await user.update(second.account.id, { disabled: true })
+  await expect(user.remove(second.account.id)).rejects.toMatchObject({ status: 400 })
+  expect(await ctx.secretStore.list(second.account.id)).toHaveLength(1)
+
+  await app.connections.remove(connection.connection.id, actor)
+  await user.remove(second.account.id)
+  expect(await ctx.secretStore.list(second.account.id)).toEqual([])
 })
 
 test("a sign-in provider keeps its admin's client secret, and that admin and secret cannot be removed", async () => {

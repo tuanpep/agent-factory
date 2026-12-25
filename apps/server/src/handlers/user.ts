@@ -74,6 +74,8 @@ export function userHandlers(
     purgeMemory?: (userID: string) => Promise<number>
     /** What depends on this admin's stored secrets. */
     secretUses?: (userID: string) => Promise<string[]>
+    /** Shared connections and published toolboxes that read this user's stored secrets. */
+    ownedSecretUses?: (userID: string) => Promise<string[]>
     /** Deletes the user's stored secrets and personal connections. */
     purgeSecrets?: (userID: string, actor: Auth.Actor) => Promise<void>
   } = {},
@@ -194,7 +196,13 @@ export function userHandlers(
           (user) => user.id !== account.id && user.role === "admin" && !user.disabled,
         )
         if (!otherAdmins.length) return Http.error("bad_request", "The last admin account cannot be deleted")
-        const uses = (await options.secretUses?.(account.id)) ?? []
+      }
+      // Deleting purges the secrets, which disabling does not, so a disabled admin is checked too.
+      if (account.role === "admin") {
+        const uses = [
+          ...((await options.secretUses?.(account.id)) ?? []),
+          ...((await options.ownedSecretUses?.(account.id)) ?? []),
+        ]
         if (uses.length) return Http.error("bad_request", secretInUse(uses))
       }
       // Signed out first, so nothing the user still has open can store a secret after the purge.
