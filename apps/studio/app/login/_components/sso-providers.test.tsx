@@ -36,10 +36,10 @@ it("lists configured providers and starts sign-in", async () => {
   render(<SsoProviders navigate={navigate} />);
 
   const acme = await screen.findByRole("button", {
-    name: "Sign in with Acme",
+    name: "Continue with Acme",
   });
   expect(
-    screen.getByRole("button", { name: "Sign in with Okta" }),
+    screen.getByRole("button", { name: "Continue with Okta" }),
   ).toBeInTheDocument();
 
   fireEvent.click(acme);
@@ -58,13 +58,29 @@ it("renders nothing when no provider is configured", async () => {
   expect(screen.queryByRole("button")).toBeNull();
 });
 
+it("uses Google and GitHub labels when the provider is branded", async () => {
+  mocks.providers.mockResolvedValue([
+    { id: "okta", name: "Okta" },
+    { id: "github", name: "GitHub", brand: "github" },
+    { id: "google", name: "Google", brand: "google" },
+  ]);
+  render(<SsoProviders />);
+
+  const buttons = await screen.findAllByRole("button");
+  expect(buttons.map((button) => button.textContent)).toEqual([
+    "Continue with Google",
+    "Continue with GitHub",
+    "Continue with Okta",
+  ]);
+});
+
 it("reports when sign-in could not start", async () => {
   mocks.providers.mockResolvedValue([{ id: "acme", name: "Acme" }]);
   mocks.start.mockRejectedValue(new Error("offline"));
   render(<SsoProviders />);
 
   fireEvent.click(
-    await screen.findByRole("button", { name: "Sign in with Acme" }),
+    await screen.findByRole("button", { name: "Continue with Acme" }),
   );
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Couldn’t start single sign-on. Try again.",

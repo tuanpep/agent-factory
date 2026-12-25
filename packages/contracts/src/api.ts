@@ -155,7 +155,7 @@ export const routes = {
       body: Auth.PasskeyMfaVerifyInput,
       response: Auth.MfaVerifyResult,
     },
-    /** Public provider names only. */
+    /** Public provider names, plus a Google or GitHub brand when that is the configured provider. */
     ssoProviders: { method: "GET", path: "/api/auth/sso/providers", response: z.array(Auth.SsoProvider) },
     /** Public; requires an allowed Origin like login and builds the redirect URI from it. */
     ssoStart: {

@@ -69,6 +69,37 @@ describe("Settings contracts", () => {
     expect(Settings.Info.safeParse({ maxTokensCeiling: 1.5 }).success).toBe(false)
   })
 
+  test("SSO providers default to OIDC and accept GitHub", () => {
+    const oidc = Settings.SsoProvider.parse({
+      id: "okta",
+      name: "Okta",
+      issuer: "https://id.example.test",
+      clientID: "client-1",
+      clientSecretRef: "OIDC_CLIENT_SECRET",
+    })
+    expect(oidc.kind).toBe("oidc")
+    expect(
+      Settings.SsoProvider.parse({
+        id: "github",
+        name: "GitHub",
+        kind: "github",
+        issuer: "https://github.com",
+        clientID: "github-client",
+        clientSecretRef: "GITHUB_CLIENT_SECRET",
+      }).kind,
+    ).toBe("github")
+    expect(
+      Settings.SsoProvider.safeParse({
+        id: "github",
+        name: "GitHub",
+        kind: "github",
+        issuer: "https://example.test",
+        clientID: "github-client",
+        clientSecretRef: "GITHUB_CLIENT_SECRET",
+      }).success,
+    ).toBe(false)
+  })
+
   test("admin settings routes get and replace the whole persisted document", () => {
     expect(Api.routes.settings.get).toMatchObject({
       method: "GET",

@@ -2,9 +2,8 @@
 
 import {
   Alert,
+  Anchor,
   Button,
-  Center,
-  Divider,
   Group,
   Loader,
   PasswordInput,
@@ -14,7 +13,7 @@ import {
   Title,
 } from "@mantine/core";
 import { IconKey } from "@tabler/icons-react";
-import { DuckMark } from "@xone/ui/components/duck-mark";
+import { AuthPage } from "@xone/ui/components/auth-page";
 import { useTranslations } from "next-intl";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
@@ -25,14 +24,15 @@ import {
   mfaChallengeOf,
   safeNext,
   validateLogin,
+  validateLoginEmail,
   validateMfaVerify,
 } from "@/app/_lib/auth";
 import { errorMessage } from "@/app/_lib/errors";
 import * as WebAuthn from "@/app/_lib/webauthn";
 import { SsoProviders } from "./sso-providers";
-import classes from "./login-page.module.css";
 
 type Pending = "credentials" | "mfa" | "passkey" | null;
+type Step = "email" | "password";
 
 export function LoginPage() {
   const t = useTranslations("Auth");
@@ -43,6 +43,7 @@ export function LoginPage() {
   const next = safeNext(searchParams.get("next"));
   const challengeParam = mfaChallengeOf(searchParams.get("mfaChallenge"));
   const [checking, setChecking] = useState(true);
+  const [step, setStep] = useState<Step>("email");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [issues, setIssues] = useState<Issues>({});
@@ -78,6 +79,17 @@ export function LoginPage() {
 
   function finish() {
     router.replace(next);
+  }
+
+  function continueWithEmail(event: FormEvent) {
+    event.preventDefault();
+    const found = validateLoginEmail(email);
+    setIssues("issues" in found ? found.issues : {});
+    if ("issues" in found) return;
+    setEmail(found.email);
+    setPassword("");
+    setFailure(undefined);
+    setStep("password");
   }
 
   async function submit(event: FormEvent) {
@@ -159,146 +171,164 @@ export function LoginPage() {
     setCode("");
     setCodeIssue(false);
     setFailure(undefined);
+    setStep("email");
+    setPassword("");
     router.replace(
       next === "/" ? "/login" : `/login?next=${encodeURIComponent(next)}`,
     );
   }
 
+  function changeEmail() {
+    setStep("email");
+    setPassword("");
+    setIssues({});
+    setFailure(undefined);
+  }
+
   if (checking) {
     return (
-      <Center mih="100vh">
+      <AuthPage name={tApp("name")}>
         <Loader aria-label={tCommon("loading")} />
-      </Center>
+      </AuthPage>
     );
   }
 
   return (
-    <main className={classes.layout}>
-      <Center className={classes.content}>
-        <Stack w="100%" maw={360} gap="xl" className={classes.form}>
-          <Group gap="sm">
-            <DuckMark />
-            <Text size="md" fw={600}>
-              {tApp("name")}
-            </Text>
-          </Group>
-          {challenge ? (
-            <form onSubmit={verifyMfa} noValidate>
-              <Stack gap="md">
-                <Title order={1} size="h3">
-                  {t("mfa.title")}
-                </Title>
-                {failure && (
-                  <Alert color="red" role="alert">
-                    {failure}
-                  </Alert>
-                )}
-                <TextInput
-                  label={t("mfa.code")}
-                  autoComplete="one-time-code"
-                  value={code}
-                  onChange={(event) => {
-                    setCode(event.currentTarget.value);
-                    setCodeIssue(false);
-                  }}
-                  error={codeIssue ? t("required") : undefined}
-                  required
-                />
-                <Button type="submit" loading={pending === "mfa"}>
-                  {t("mfa.verify")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="default"
-                  loading={pending === "passkey"}
-                  onClick={() => void passkeyMfa()}
-                >
-                  {t("passkey.use")}
-                </Button>
-                <Group justify="center">
-                  <Button
-                    type="button"
-                    variant="subtle"
-                    size="xs"
-                    disabled={pending !== null}
-                    onClick={backToCredentials}
-                  >
-                    {t("mfa.back")}
-                  </Button>
-                </Group>
-              </Stack>
-            </form>
-          ) : (
-            <>
-              <Stack gap={4}>
-                <Title order={1}>{t("title")}</Title>
-                <Text size="sm" c="dimmed">
-                  {t("subtitle")}
-                </Text>
-              </Stack>
-              {failure && (
-                <Alert color="red" role="alert">
-                  {failure}
-                </Alert>
-              )}
-              <Stack gap="sm">
-                <Button
-                  type="button"
-                  variant="default"
-                  size="md"
-                  leftSection={<IconKey size={16} aria-hidden />}
-                  loading={pending === "passkey"}
-                  onClick={() => void passkeySignIn()}
-                >
-                  {t("passkey.signIn")}
-                </Button>
-                <SsoProviders divider={false} />
-              </Stack>
-              <Divider label={t("emailDivider")} labelPosition="center" />
-              <form onSubmit={submit} noValidate>
-                <Stack gap="md">
-                  <TextInput
-                    label={t("email")}
-                    size="md"
-                    type="email"
-                    autoComplete="username"
-                    value={email}
-                    onChange={(event) => setEmail(event.currentTarget.value)}
-                    error={issues.email}
-                    required
-                  />
-                  <PasswordInput
-                    label={t("password")}
-                    size="md"
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(event) => setPassword(event.currentTarget.value)}
-                    error={issues.password}
-                    required
-                  />
-                  <Button
-                    type="submit"
-                    variant="filled"
-                    size="md"
-                    loading={pending === "credentials"}
-                  >
-                    {t("submit")}
-                  </Button>
-                </Stack>
-              </form>
-              <Text c="dimmed" size="xs">
-                {t("help")}
-              </Text>
-            </>
+    <AuthPage name={tApp("name")}>
+      {challenge ? (
+        <form onSubmit={verifyMfa} noValidate>
+          <Stack gap="md">
+            <Title order={1} size="h3">
+              {t("mfa.title")}
+            </Title>
+            {failure && (
+              <Alert color="red" role="alert">
+                {failure}
+              </Alert>
+            )}
+            <TextInput
+              label={t("mfa.code")}
+              autoComplete="one-time-code"
+              value={code}
+              onChange={(event) => {
+                setCode(event.currentTarget.value);
+                setCodeIssue(false);
+              }}
+              error={codeIssue ? t("required") : undefined}
+              required
+            />
+            <Button type="submit" loading={pending === "mfa"}>
+              {t("mfa.verify")}
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              loading={pending === "passkey"}
+              onClick={() => void passkeyMfa()}
+            >
+              {t("passkey.use")}
+            </Button>
+            <Group justify="center">
+              <Button
+                type="button"
+                variant="subtle"
+                size="xs"
+                disabled={pending !== null}
+                onClick={backToCredentials}
+              >
+                {t("mfa.back")}
+              </Button>
+            </Group>
+          </Stack>
+        </form>
+      ) : step === "email" ? (
+        <Stack gap="md">
+          <Title order={1} size="h3">
+            {t("title")}
+          </Title>
+          {failure && (
+            <Alert color="red" role="alert">
+              {failure}
+            </Alert>
           )}
+          <form onSubmit={continueWithEmail} noValidate>
+            <Stack gap="md">
+              <TextInput
+                label={t("email")}
+                type="email"
+                autoComplete="username"
+                autoFocus
+                value={email}
+                onChange={(event) => setEmail(event.currentTarget.value)}
+                error={issues.email}
+                required
+              />
+              <Button type="submit" variant="filled" size="md">
+                {t("continue")}
+              </Button>
+            </Stack>
+          </form>
+          <SsoProviders />
+          <Button
+            type="button"
+            variant="default"
+            leftSection={<IconKey size={16} aria-hidden />}
+            loading={pending === "passkey"}
+            onClick={() => void passkeySignIn()}
+          >
+            {t("passkey.signIn")}
+          </Button>
         </Stack>
-      </Center>
-      <aside className={classes.aside}>
-        <Stack gap="lg" maw={460}>
-          <DuckMark size={96} />
-          <Title order={2}>{t("studioPrinciples")}</Title>
-        </Stack>
-      </aside>
-    </main>
+      ) : (
+        <form onSubmit={submit} noValidate>
+          <Stack gap="md">
+            <Title order={1} size="h3">
+              {t("title")}
+            </Title>
+            {failure && (
+              <Alert color="red" role="alert">
+                {failure}
+              </Alert>
+            )}
+            <Group justify="space-between" align="center" gap="sm">
+              <Text size="sm">{email}</Text>
+              <Anchor
+                component="button"
+                type="button"
+                size="xs"
+                onClick={changeEmail}
+              >
+                {t("changeEmail")}
+              </Anchor>
+            </Group>
+            <input
+              type="text"
+              name="username"
+              autoComplete="username"
+              value={email}
+              readOnly
+              hidden
+            />
+            <PasswordInput
+              label={t("password")}
+              autoComplete="current-password"
+              autoFocus
+              value={password}
+              onChange={(event) => setPassword(event.currentTarget.value)}
+              error={issues.password}
+              required
+            />
+            <Button
+              type="submit"
+              variant="filled"
+              size="md"
+              loading={pending === "credentials"}
+            >
+              {t("submit")}
+            </Button>
+          </Stack>
+        </form>
+      )}
+    </AuthPage>
   );
 }

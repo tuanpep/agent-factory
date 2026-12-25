@@ -33,6 +33,7 @@ describe("validateSsoSettings", () => {
           issuer: "https://id.example.test",
           clientID: "client-1",
           clientSecretRef: "OIDC_CLIENT_SECRET",
+          kind: "oidc",
           allowedEmailDomains: ["example.test"],
           defaultRole: "contributor",
           autoProvision: false,
@@ -74,6 +75,7 @@ describe("validateSsoSettings", () => {
       allowedEmailDomains: ["example.test"],
       defaultRole: "contributor",
       autoProvision: false,
+      kind: "oidc",
     });
     expect(draft.clientSecret).toBe("");
   });

@@ -8,6 +8,7 @@ import {
   responseErrorCode,
   safeNext,
   validateLogin,
+  validateLoginEmail,
   validateMfaVerify,
   validateReauth,
 } from "./auth";
@@ -95,4 +96,11 @@ it("validates login fields with the contracts schema", () => {
     expect(invalid.issues).toHaveProperty("email");
     expect(invalid.issues).toHaveProperty("password");
   }
+});
+
+it("requires an email before the password step", () => {
+  expect(validateLoginEmail("  a@example.test ")).toEqual({
+    email: "a@example.test",
+  });
+  expect(validateLoginEmail(" ")).toEqual({ issues: { email: "Required" } });
 });

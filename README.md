@@ -1369,8 +1369,8 @@ field is the agent's name at the time, for display.
 | `POST /api/auth/passkeys/signin`                                     | Public: verify a passkey assertion and create a session.                                                                                                                                                                                 |
 | `POST /api/auth/passkeys/mfa/options`                                | Public: start a passkey assertion for a pending MFA challenge.                                                                                                                                                                           |
 | `POST /api/auth/passkeys/mfa/verify`                                 | Public: satisfy a pending MFA challenge with a passkey assertion.                                                                                                                                                                        |
-| `GET /api/auth/sso/providers`                                        | Public: configured SSO provider names and IDs only.                                                                                                                                                                                      |
-| `POST /api/auth/sso/start`                                           | Public; allowed `Origin` required; starts OIDC authorization code + PKCE and returns the authorization URL.                                                                                                                              |
+| `GET /api/auth/sso/providers`                                        | Public: configured SSO provider names and IDs, plus a Google or GitHub brand when applicable.                                                                                                                                            |
+| `POST /api/auth/sso/start`                                           | Public; allowed `Origin` required; starts OIDC or GitHub authorization code + PKCE and returns the authorization URL.                                                                                                                    |
 | `GET /api/auth/sso/callback`                                         | Public; identity-provider redirect; validates state/nonce, links the account and sets the session or an MFA challenge.                                                                                                                   |
 | `GET /api/auth/identities`                                           | External identities linked to the signed-in account.                                                                                                                                                                                     |
 | `DELETE /api/auth/identities`                                        | Unlink an external identity; refused when it would remove the last sign-in method.                                                                                                                                                       |
@@ -1594,22 +1594,25 @@ addresses, subject, body or links), and `XONE_MAILER=smtp` uses `XONE_SMTP_HOST`
 `XONE_SMTP_SECURE` and `XONE_MAIL_FROM`. With `XONE_MAILER` unset the server sends no mail and admin invite/reset-link
 routes still return the copyable link. `XONE_PUBLIC_URL` sets the link origin; otherwise the request origin is used.
 
-### Single sign-on (OIDC)
+### Single sign-on (OIDC and GitHub)
 
-OIDC providers are configured in platform settings under `sso.providers`; each provider has an `id`, `name`, `issuer`,
-`clientID`, `clientSecretRef`, `allowedEmailDomains`, `defaultRole` and `autoProvision` (default off). The client secret
+Sign-in providers are configured in platform settings under `sso.providers`; each provider has an `id`, `name`, `kind`
+(`oidc` by default, or `github`), `issuer`, `clientID`, `clientSecretRef`, `allowedEmailDomains`, `defaultRole` and
+`autoProvision` (default off). Google is an OIDC provider with issuer `https://accounts.google.com`. GitHub uses
+`kind: "github"` and issuer `https://github.com` because GitHub OAuth does not issue ID tokens. The client secret
 is not stored in settings: `clientSecretRef` names an admin-owned encrypted secret resolved through the
-`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. `GET /api/auth/sso/providers` returns provider IDs and names only.
-`POST /api/auth/sso/start` requires an allowed `Origin`, derives the callback URI from it
-(`${origin}/api/auth/sso/callback`), discovers the issuer, and starts authorization code + PKCE (S256) with state and
-nonce. The pending transaction expires after 10 minutes and is single-use, bound to a short-lived `HttpOnly`,
+`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. `GET /api/auth/sso/providers` returns provider IDs and names, plus
+`brand` `google` or `github` when that is the configured provider. `POST /api/auth/sso/start` requires an allowed
+`Origin`, derives the callback URI from it (`${origin}/api/auth/sso/callback`), and starts authorization code + PKCE
+(S256). OIDC also uses discovery, state and nonce; GitHub uses state and PKCE, then reads the GitHub user id and a
+verified email. The pending transaction expires after 10 minutes and is single-use, bound to a short-lived `HttpOnly`,
 `SameSite=Lax` `xone_sso` cookie scoped to `/api/auth/sso`. `GET /api/auth/sso/callback` is a top-level redirect from
-the identity provider, so it needs no `Origin`; it verifies the state, correlation cookie, code, issuer, audience and
-nonce, then links the account. External identities are unique on provider + subject. Linking to an existing email
-requires `email_verified: true` and an email domain allowed by the provider; unknown verified emails are provisioned
-only when `autoProvision` is on, with `defaultRole`. Disabled accounts are refused. Accounts with MFA enrolled receive
-a pending MFA challenge instead of a session. Linked identities are listed at `GET /api/auth/identities` and removed at
-`DELETE /api/auth/identities`, which is refused when it would remove the account's last sign-in method.
+the identity provider, so it needs no `Origin`; it verifies the state and correlation cookie, then links the account.
+External identities are unique on provider + subject. Linking to an existing email requires a verified email and an
+email domain allowed by the provider; unknown verified emails are provisioned only when `autoProvision` is on, with
+`defaultRole`. Disabled accounts are refused. Accounts with MFA enrolled receive a pending MFA challenge instead of a
+session. Linked identities are listed at `GET /api/auth/identities` and removed at `DELETE /api/auth/identities`, which
+is refused when it would remove the account's last sign-in method.
 
 ### MFA and passkeys
 
@@ -1682,7 +1685,7 @@ recent admin authentication), never files:
 - `session`: `idleTimeoutSeconds` (default 86400) and `absoluteTimeoutSeconds` (default 604800).
 - `rateLimit`: `email` and `ip` each with `maxFailures`, `windowSeconds` and `blockSeconds` (defaults 5/600/600 and
   20/600/600).
-- `sso.providers`: the OIDC provider list described above; secrets stay in admin-owned encrypted secrets, referenced by
+- `sso.providers`: the sign-in provider list described above; secrets stay in admin-owned encrypted secrets, referenced by
   name.
 - `mfa`: `requireForAdmins` (false), `requireForEveryone` (false) and `graceDays` (7).
 

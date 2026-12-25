@@ -7,13 +7,17 @@
     "title": "Đăng nhập",
     "email": "Email",
     "password": "Mật khẩu",
+    "continue": "Tiếp tục",
+    "changeEmail": "Dùng email khác",
     "submit": "Đăng nhập",
     "loading": "Đang tải",
     "required": "Bắt buộc",
     "invalid": "Không thể đăng nhập. Kiểm tra email và mật khẩu.",
     "sso": {
       "divider": "hoặc",
-      "button": "Đăng nhập với {name}",
+      "google": "Tiếp tục với Google",
+      "github": "Tiếp tục với GitHub",
+      "button": "Tiếp tục với {name}",
       "failed": "Không thể bắt đầu đăng nhập SSO. Hãy thử lại."
     },
     "mfa": {

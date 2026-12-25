@@ -232,6 +232,13 @@ export function shouldRedirectToLogin(input: {
   return true;
 }
 
+export function validateLoginEmail(
+  email: string,
+): { email: string } | { issues: LoginIssues } {
+  const trimmed = email.trim();
+  return trimmed ? { email: trimmed } : { issues: { email: "required" } };
+}
+
 export function validateLogin(form: {
   email: string;
   password: string;
