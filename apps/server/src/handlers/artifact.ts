@@ -20,7 +20,7 @@ export function artifactHandlers(
       const since = timeSince(query.data.time)
       const actor = Middleware.actorOf(c)
       const admin = Access.isAdmin(actor)
-      const runIDs = admin ? undefined : (await app.engine.store.listByUser(actor.id)).map((run) => run.id)
+      const runIDs = admin ? undefined : await app.engine.store.runIDsByUser(actor.id)
       const result = await artifacts
         .search({
           ...(query.data.q ? { q: query.data.q } : {}),

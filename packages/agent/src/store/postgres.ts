@@ -15,6 +15,12 @@ import { Database } from "./database"
 import { Migrations } from "./migrations"
 
 /**
+ * `run.info` as generated columns can parse it: reading a field fails on a NUL or lone surrogate escape anywhere in the
+ * document. Escaped backslashes are dropped first, so only real escapes match. No looked-up field holds either.
+ */
+const INFO = String.raw`(regexp_replace(replace(info::text, '\\', ''), '\\u(0000|[dD][89a-fA-F][0-9a-fA-F]{2})', '', 'g')::json)`
+
+/**
  * Model and tool text is JSON, not JSONB: JSONB refuses `\u0000`, which a fetched page or a file can hold. IDs sort by
  * creation, and only byte order (`COLLATE "C"`) keeps that whatever the database's locale.
  */
@@ -103,6 +109,29 @@ const STEPS = [
      PRIMARY KEY (caller, request_id)
    );
    CREATE INDEX run_request_digest ON run_request (caller, digest, run_id);`,
+  // Lookup fields as columns, so lists page over an index instead of reading `info`.
+  `ALTER TABLE run
+     ADD COLUMN user_id TEXT COLLATE "C" GENERATED ALWAYS AS (${INFO}->>'userID') STORED,
+     ADD COLUMN agent_id TEXT COLLATE "C" GENERATED ALWAYS AS (${INFO}->>'agentID') STORED,
+     ADD COLUMN parent_run_id TEXT COLLATE "C" GENERATED ALWAYS AS (${INFO}->>'parentRunID') STORED,
+     ADD COLUMN trigger_id TEXT COLLATE "C" GENERATED ALWAYS AS (${INFO}->>'triggerID') STORED,
+     ADD COLUMN key_id TEXT COLLATE "C" GENERATED ALWAYS AS (
+       CASE WHEN ${INFO}->'origin'->>'kind' = 'agent_key' THEN ${INFO}->'origin'->>'keyID' END
+     ) STORED,
+     ADD COLUMN spent_at TEXT COLLATE "C" GENERATED ALWAYS AS (
+       COALESCE(${INFO}->>'finishedAt', ${INFO}->>'createdAt')
+     ) STORED;
+   CREATE INDEX run_user ON run (user_id, id);
+   CREATE INDEX run_user_status ON run (user_id, status, id);
+   CREATE INDEX run_status ON run (status, id);
+   CREATE INDEX run_agent ON run (agent_id, id);
+   CREATE INDEX run_history ON run (id) WHERE session_id IS NULL AND parent_run_id IS NULL;
+   CREATE INDEX run_user_history ON run (user_id, id) WHERE session_id IS NULL AND parent_run_id IS NULL;
+   CREATE INDEX run_key ON run (key_id, id) WHERE key_id IS NOT NULL;
+   CREATE INDEX run_parent ON run (parent_run_id, id) WHERE parent_run_id IS NOT NULL;
+   CREATE INDEX run_trigger ON run (trigger_id) WHERE status = 'running' AND trigger_id IS NOT NULL;
+   CREATE INDEX run_user_spent ON run (user_id, spent_at);
+   CREATE INDEX run_agent_spent ON run (agent_id, spent_at);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "run", steps: STEPS }
@@ -203,35 +232,67 @@ export function connect(sql: SQL): Store.Store {
       const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run ORDER BY id DESC LIMIT ${limit}`
       return rows.map(readInfo)
     },
+    async listPage(query = {}) {
+      const limit = query.limit ?? Store.RUN_PAGE_LIMIT
+      // Only the filters asked for go into the statement, so the planner can pick the index that serves them.
+      const values: (string | number)[] = []
+      const bind = (value: string | number) => `$${values.push(value)}`
+      const where = [
+        query.userID !== undefined && `user_id = ${bind(query.userID)}`,
+        query.agentID !== undefined && `agent_id = ${bind(query.agentID)}`,
+        query.agentKeyID !== undefined && `key_id = ${bind(query.agentKeyID)}`,
+        query.status !== undefined && `status = ${bind(query.status)}`,
+        query.topLevel && "parent_run_id IS NULL",
+        query.sessionless && "session_id IS NULL",
+        query.cursor !== undefined && `id < ${bind(query.cursor)}`,
+      ].filter(Boolean)
+      const rows: InfoRow[] = await sql.unsafe(
+        `SELECT info::text AS info FROM run ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+          ORDER BY id DESC LIMIT ${bind(limit + 1)}`,
+        values,
+      )
+      return Store.runPage(rows.map(readInfo), limit)
+    },
     async listByUser(userID) {
       const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run
-        WHERE info->>'userID' = ${userID} ORDER BY id DESC`
+        WHERE user_id = ${userID} ORDER BY id DESC`
       return rows.map(readInfo)
+    },
+    async runIDsByUser(userID) {
+      const rows: { id: string }[] = await sql`SELECT id FROM run WHERE user_id = ${userID} ORDER BY id DESC`
+      return rows.map((row) => row.id)
     },
     async runningForTrigger(triggerID) {
       const rows: { count: number | string }[] = await sql`SELECT count(*)::int AS count FROM run
-        WHERE status = 'running' AND info->>'triggerID' = ${triggerID}`
+        WHERE status = 'running' AND trigger_id = ${triggerID}`
       return Number(rows[0]?.count ?? 0)
     },
     async children(parentRunID) {
       const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run
-        WHERE info->>'parentRunID' = ${parentRunID} ORDER BY id`
+        WHERE parent_run_id = ${parentRunID} ORDER BY id`
       return rows.map(readInfo)
     },
     async costSince(query) {
       const excluded = query.excludeRunID ?? null
       const user = query.userID ?? null
       const agent = query.agentID ?? null
-      const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run
-        WHERE (${excluded}::text IS NULL OR id <> ${excluded}::text)
-          AND (${user}::text IS NULL OR info->>'userID' = ${user}::text)
-          AND (${agent}::text IS NULL OR info->>'agentID' = ${agent}::text)
-          AND COALESCE(info->>'finishedAt', info->>'createdAt') >= ${query.since}`
+      const values: string[] = []
+      const bind = (value: string) => `$${values.push(value)}`
+      const where = [
+        `spent_at >= ${bind(query.since)}`,
+        excluded !== null && `id <> ${bind(excluded)}`,
+        user !== null && `user_id = ${bind(user)}`,
+        agent !== null && `agent_id = ${bind(agent)}`,
+      ].filter(Boolean)
+      const rows: InfoRow[] = await sql.unsafe(
+        `SELECT info::text AS info FROM run WHERE ${where.join(" AND ")}`,
+        values,
+      )
       const matched = rows.map(readInfo)
       if (!matched.length) return 0
       const ids = JSON.stringify(matched.map((run) => run.id))
       const childRows: InfoRow[] = await sql`SELECT info::text AS info FROM run
-        WHERE info->>'parentRunID' IN (SELECT jsonb_array_elements_text(${ids}::text::jsonb))`
+        WHERE parent_run_id IN (SELECT jsonb_array_elements_text(${ids}::text::jsonb))`
       // Children of matched runs may also be matched themselves, so keep one copy before reading folded usage.
       const all = new Map(matched.map((run) => [run.id, run]))
       for (const row of childRows) {

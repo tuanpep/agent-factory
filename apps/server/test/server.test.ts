@@ -323,7 +323,7 @@ test("a run starts at once, streams, and a permission reply lets the write happe
   })
   await expect(ctx.client.run.download("run_other", artifact!.id)).rejects.toMatchObject({ status: 404 })
   expect(await ctx.client.run.get(run.id)).toMatchObject({ status: "completed", steps: 2 })
-  expect((await ctx.client.run.list()).map((item) => item.id)).toEqual([run.id])
+  expect((await ctx.client.run.list()).items.map((item) => item.id)).toEqual([run.id])
 })
 
 test("ask_user waits for an answer posted to the run input route", async () => {
@@ -862,7 +862,7 @@ test("only the run's user or an admin may read its run, session, events, artifac
   expect(a.session.userID).toBe(alice.account.id)
   expect(a.run.userID).toBe(alice.account.id)
 
-  expect((await alice.client.run.list()).map((run) => run.id)).toEqual([a.run.id])
+  expect((await alice.client.run.list()).items.map((run) => run.id)).toEqual([a.run.id])
   expect((await alice.client.session.list()).items.map((session) => session.id)).toEqual([a.session.id])
   expect((await alice.client.artifact.list()).items.map((item) => item.id)).toEqual([a.artifact.id])
   expect((await alice.client.search.query({ q: "r.md" })).files.map((item) => item.id)).toEqual([a.artifact.id])
@@ -876,7 +876,7 @@ test("only the run's user or an admin may read its run, session, events, artifac
   expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "completed" })
   expect(await (await alice.client.run.download(a.run.id, a.artifact.id)).text()).toBe("# hi")
 
-  expect((await bob.client.run.list()).map((run) => run.id)).toEqual([b.run.id])
+  expect((await bob.client.run.list()).items.map((run) => run.id)).toEqual([b.run.id])
   await expect(bob.client.run.get(a.run.id)).rejects.toMatchObject({ status: 404 })
   await expect(bob.client.run.events(a.run.id, { onEvent: () => {} })).rejects.toMatchObject({ status: 404 })
   await expect(bob.client.run.artifacts(a.run.id)).rejects.toMatchObject({ status: 404 })
@@ -892,7 +892,15 @@ test("only the run's user or an admin may read its run, session, events, artifac
   expect((await bob.client.search.query({ q: "r.md" })).files.map((item) => item.id)).toEqual([b.artifact.id])
   expect((await bob.client.search.query({ q: "Alice report" })).conversations).toEqual([])
 
-  expect((await ctx.client.run.list()).map((run) => run.id).sort()).toEqual([a.run.id, b.run.id].sort())
+  expect((await ctx.client.run.list()).items.map((run) => run.id).sort()).toEqual([a.run.id, b.run.id].sort())
+  const newest = await ctx.client.run.list({ limit: 1 })
+  expect(newest.items.map((run) => run.id)).toEqual([b.run.id])
+  const older = await ctx.client.run.list({ limit: 1, cursor: newest.nextCursor! })
+  expect(older.items.map((run) => run.id)).toEqual([a.run.id])
+  expect(older.nextCursor).toBeNull()
+  // A cursor never widens what a caller may see.
+  expect((await bob.client.run.list({ cursor: newest.nextCursor! })).items).toEqual([])
+  await expect(bob.client.run.list({ cursor: "not a cursor" })).rejects.toMatchObject({ status: 400 })
   expect((await ctx.client.session.list()).items.map((session) => session.id).sort()).toEqual(
     [a.session.id, b.session.id].sort(),
   )
@@ -1054,7 +1062,7 @@ test("legacy runs and sessions without an owner are admin-only", async () => {
     messages: [],
   })
 
-  expect(await alice.client.run.list()).toEqual([])
+  expect((await alice.client.run.list()).items).toEqual([])
   await expect(alice.client.run.get("run_legacy")).rejects.toMatchObject({ status: 404 })
   await expect(alice.client.run.events("run_legacy", { onEvent: () => {} })).rejects.toMatchObject({ status: 404 })
   await expect(alice.client.run.artifacts("run_legacy")).rejects.toMatchObject({ status: 404 })
@@ -1075,7 +1083,7 @@ test("legacy runs and sessions without an owner are admin-only", async () => {
   expect((await alice.client.search.query({ q: "legacy" })).conversations).toEqual([])
   expect((await alice.client.artifact.list()).total).toBe(0)
 
-  expect((await ctx.client.run.list()).map((run) => run.id)).toEqual(["run_legacy"])
+  expect((await ctx.client.run.list()).items.map((run) => run.id)).toEqual(["run_legacy"])
   expect((await ctx.client.run.get("run_legacy")).id).toBe("run_legacy")
   expect((await ctx.client.session.list()).items.map((session) => session.id)).toEqual(["session_legacy"])
   expect((await ctx.client.session.get("session_legacy")).session.id).toBe("session_legacy")

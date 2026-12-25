@@ -131,6 +131,7 @@
   "Overview": {
     "title": "Home",
     "triage": {
+      "partial": "From the newest {count} runs only",
       "title": "Needs attention",
       "filters": "Filter attention items",
       "all": "All",
@@ -564,6 +565,7 @@
   "Audit": {
     "title": "Audit export",
     "runs": {
+      "older": "Load older runs",
       "title": "Runs",
       "status": "Status",
       "any": "Any status",

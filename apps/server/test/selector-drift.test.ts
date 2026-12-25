@@ -114,7 +114,7 @@ type World = Awaited<ReturnType<typeof world>>
 
 /** Sends one launch and records everything observable about what it did. */
 async function launch(ctx: World, request: Omit<Run.CreateInput, "agentID">) {
-  const before = (await ctx.client.run.list()).length
+  const before = (await ctx.client.run.list()).items.length
   const response = await ctx.client.run.create({ agentID: ctx.agentID, ...request }).then(
     (run) => ({ status: 201, run, message: "" }),
     (cause: { status: number; message: string }) => ({ status: cause.status, run: undefined, message: cause.message }),
@@ -130,7 +130,7 @@ async function launch(ctx: World, request: Omit<Run.CreateInput, "agentID">) {
   return {
     status: response.status,
     message: response.message,
-    newRuns: (await ctx.client.run.list()).length - before,
+    newRuns: (await ctx.client.run.list()).items.length - before,
     /** The definition the model was given. */
     marker: [PUBLISHED, DRAFT].find((marker) => system?.content?.includes(marker)),
     /** The agent version stored on the run. A draft run stores none, so its draft revision cannot be observed. */

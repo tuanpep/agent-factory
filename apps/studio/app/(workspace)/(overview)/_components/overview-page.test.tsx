@@ -32,7 +32,9 @@ vi.mock("@/app/_lib/client", () => ({
     registry: { list: (...args: unknown[]) => mocks.registry(...args) },
     catalog: { tools: (...args: unknown[]) => mocks.catalog(...args) },
     review: { queue: (...args: unknown[]) => mocks.queue(...args) },
-    run: { list: () => mocks.runs() },
+    run: {
+      list: async () => ({ items: await mocks.runs(), nextCursor: null }),
+    },
   },
 }));
 

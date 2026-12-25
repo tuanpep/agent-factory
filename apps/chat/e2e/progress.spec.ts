@@ -117,7 +117,8 @@ test("one status line follows the reply from sending to the answer", async ({
       await delivered;
       return route.fulfill({ json: run });
     }
-    if (path === "/api/runs") return route.fulfill({ json: [] });
+    if (path === "/api/runs")
+      return route.fulfill({ json: { items: [], nextCursor: null } });
     return route.fulfill({ status: 404 });
   });
 

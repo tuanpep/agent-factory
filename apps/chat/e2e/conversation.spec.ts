@@ -156,7 +156,7 @@ async function fixture(
     if (path === `/api/sessions/${session.id}`)
       return route.fulfill({ json: { session, runs: sent ? [run] : [] } });
     if (path === "/api/runs" && request.method() === "GET")
-      return route.fulfill({ json: [] });
+      return route.fulfill({ json: { items: [], nextCursor: null } });
     if (path === "/api/runs" && request.method() === "POST") {
       const payload = request.postDataJSON();
       runRequests.push(payload);
@@ -351,7 +351,8 @@ test("master search files tab lists and downloads generated files", async ({
           files: [{ ...artifact, runID: run.id, agent: agent.name }],
         },
       });
-    if (path === "/api/runs") return route.fulfill({ json: [run] });
+    if (path === "/api/runs")
+      return route.fulfill({ json: { items: [run], nextCursor: null } });
     if (path === `/api/runs/${run.id}/artifacts`)
       return route.fulfill({ json: [artifact] });
     if (path === `/api/runs/${run.id}/artifacts/${artifact.id}/download`)
@@ -522,8 +523,10 @@ test("composer Stop shares the request with the turn, retries failures, and pres
 
 test("standalone run history retains inline Stop", async ({ page }) => {
   await fixture(page);
-  await page.route("**/api/runs", (route) =>
-    route.fulfill({ json: [{ ...run, sessionID: null }] }),
+  await page.route(/\/api\/runs(\?|$)/, (route) =>
+    route.fulfill({
+      json: { items: [{ ...run, sessionID: null }], nextCursor: null },
+    }),
   );
   let stops = 0;
   await page.route(`**/api/runs/${run.id}/cancel`, (route) => {
@@ -933,7 +936,7 @@ test("a completed answer stays available while Activity cannot load", async ({
           },
         });
       }
-      return route.fulfill({ json: [] });
+      return route.fulfill({ json: { items: [], nextCursor: null } });
     }
     return route.abort();
   });
@@ -1064,7 +1067,7 @@ test("a delegated approval appears after the first child lookup fails", async ({
       case `/api/sessions/${session.id}`:
         return route.fulfill({ json: { session, runs: [run] } });
       case "/api/runs":
-        return route.fulfill({ json: [run] });
+        return route.fulfill({ json: { items: [run], nextCursor: null } });
       case `/api/runs/${child.id}`:
         return ++lookups === 1 ? route.abort() : route.fulfill({ json: child });
       case `/api/runs/${child.id}/events`:

@@ -1,36 +1,66 @@
 "use client";
 
-import { NavLink, Select, Stack } from "@mantine/core";
+import { Button, NavLink, Select, Stack, Text } from "@mantine/core";
+import { Run } from "@xone/contracts/run";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useRunStatusLabel } from "@xone/ui/components/run-status";
 import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { EmptyState } from "@/app/_components/empty-state";
 import { LoadState } from "@/app/_components/load-state";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
-import { useResource } from "@/app/_lib/use-request";
+import { useAction, useResource } from "@/app/_lib/use-request";
 import { RunAuditPanel } from "./run-audit-panel";
 import classes from "./runs-page.module.css";
 
-const loadRuns = () => client.run.list();
+const STATUSES = ["running", ...Run.Status.options] as const;
+type Status = (typeof STATUSES)[number];
 
 export function RunsPage() {
   const t = useTranslations("Audit.runs");
   const statusLabel = useRunStatusLabel();
   const format = useFormatter();
   const params = useSearchParams();
-  const [status, setStatus] = useState<string | null>(null);
-  const resource = useResource("run.list", loadRuns);
-  const all = resource.data ?? [];
-  const visible = all
-    .filter((run) => status === null || run.status === status)
-    .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const selected =
-    visible.find((run) => run.id === params.get("run")) ?? visible[0];
+  const [status, setStatus] = useState<Status | null>(null);
+  const loadRuns = useCallback(
+    () => client.run.list(status ? { status } : {}),
+    [status],
+  );
+  const resource = useResource(`run.list:${status ?? "any"}`, loadRuns);
+  // Pages after the first belong to the status they were loaded under.
+  const [older, setOlder] = useState<Run.Page & { status: Status | null }>();
+  const more = older?.status === status ? older : undefined;
+  const paging = useAction();
+  const visible = [...(resource.data?.items ?? []), ...(more?.items ?? [])];
+  const cursor = more ? more.nextCursor : resource.data?.nextCursor;
+  async function loadOlder(from: string) {
+    const loaded = await paging.run(() =>
+      client.run.list({ ...(status ? { status } : {}), cursor: from }),
+    );
+    if (!loaded) return;
+    setOlder({
+      status,
+      items: [...(more?.items ?? []), ...loaded.value.items],
+      nextCursor: loaded.value.nextCursor,
+    });
+  }
+  // A linked run may be older than the pages loaded.
+  const wanted = params.get("run");
+  const listed = visible.find((run) => run.id === wanted);
+  const missing = wanted && resource.data && !listed ? wanted : null;
+  const linked = useResource(
+    missing ? `run.get:${missing}` : "run.get:none",
+    () => (missing ? client.run.get(missing) : Promise.resolve(null)),
+  );
+  const found =
+    missing && (status === null || linked.data?.status === status)
+      ? linked.data
+      : undefined;
+  const selected = listed ?? found ?? visible[0];
   return (
     <Stack gap="lg">
       <PageHeader title={t("title")} />
@@ -39,8 +69,8 @@ export function RunsPage() {
         placeholder={t("any")}
         clearable
         value={status}
-        onChange={setStatus}
-        data={[...new Set(all.map((run) => run.status))].map((value) => ({
+        onChange={(value) => setStatus(value as Status | null)}
+        data={STATUSES.map((value) => ({
           value,
           label: statusLabel(value),
         }))}
@@ -76,6 +106,22 @@ export function RunsPage() {
                 className="studio-touch"
               />
             ))}
+            {cursor && (
+              <Button
+                variant="subtle"
+                fullWidth
+                className="studio-touch"
+                loading={paging.pending}
+                onClick={() => void loadOlder(cursor)}
+              >
+                {t("older")}
+              </Button>
+            )}
+            {paging.error && (
+              <Text c="red" size="sm" role="alert" px="sm">
+                {paging.error}
+              </Text>
+            )}
           </nav>
           <RunAuditPanel
             key={selected.id}

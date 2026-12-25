@@ -24,6 +24,8 @@ import { SEARCH_DEBOUNCE_MS } from "./use-debounced-value";
 import { fromInfo, type RunView } from "./run-state";
 
 const RETRY_MS = 1000;
+/** What run history lists. */
+const standalone = { topLevel: "true", sessionless: "true" } as const;
 /** Delay after a run ends to pick up the title its concurrent model call may still be writing. */
 const TITLE_REFRESH_MS = 1500;
 
@@ -57,6 +59,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
   const [error, setError] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [historyCursor, setHistoryCursor] = useState<string | null>(null);
   const [conversation, setConversation] = useState<{
     id: string;
     loading: boolean;
@@ -520,16 +523,9 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
           if (current()) setLoading(false);
         }),
       client.run
-        .list()
-        .then((infos) => {
-          if (current())
-            show(
-              infos
-                .filter(
-                  (info) => !info.parentRunID && info.status === "running",
-                )
-                .reverse(),
-            );
+        .list({ status: "running", topLevel: "true", limit: 100 })
+        .then((page) => {
+          if (current()) show(page.items.toReversed());
         })
         .catch(report),
       refreshSessions().catch(report),
@@ -544,16 +540,31 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
 
   const loadHistory = useCallback(async () => {
     try {
-      const infos = await client.run.list();
+      const page = await client.run.list(standalone);
       if (!mounted.current) return;
-      show(
-        infos.filter((info) => !info.parentRunID && !info.sessionID).reverse(),
-      );
+      show(page.items.toReversed());
+      setHistoryCursor(page.nextCursor);
       setHistoryLoaded(true);
     } catch (cause) {
       if (mounted.current) setHistoryError(errorMessage(cause));
     }
   }, [show]);
+
+  const loadMoreHistory = useCallback(async () => {
+    if (!historyCursor) return;
+    setHistoryError(null);
+    try {
+      const page = await client.run.list({
+        ...standalone,
+        cursor: historyCursor,
+      });
+      if (!mounted.current) return;
+      show(page.items.toReversed());
+      setHistoryCursor(page.nextCursor);
+    } catch (cause) {
+      if (mounted.current) setHistoryError(errorMessage(cause));
+    }
+  }, [historyCursor, show]);
 
   const loadConversation = useCallback(async () => {
     const version = ++conversationVersion.current;
@@ -700,7 +711,10 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
   );
   const answer = useCallback(
     (runID: string, requestID: string, text: string) =>
-      settledOr(requestID, client.run.input(runID, { requestID, answer: text })),
+      settledOr(
+        requestID,
+        client.run.input(runID, { requestID, answer: text }),
+      ),
     [],
   );
   const loadRules = useCallback(async () => {
@@ -741,6 +755,8 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     sessionsLoading,
     error,
     historyError,
+    hasMoreHistory: historyCursor !== null,
+    loadMoreHistory,
     historyLoading: history && !historyLoaded && !historyError,
     reloadHistory: () => {
       setHistoryError(null);

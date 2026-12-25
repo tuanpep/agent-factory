@@ -131,6 +131,7 @@
   "Overview": {
     "title": "Trang chủ",
     "triage": {
+      "partial": "Chỉ tính trên {count} lượt chạy mới nhất",
       "title": "Cần xử lý",
       "filters": "Lọc mục cần xử lý",
       "all": "Tất cả",
@@ -563,6 +564,7 @@
   },
   "Audit": {
     "runs": {
+      "older": "Tải lượt chạy cũ hơn",
       "title": "Lượt chạy",
       "status": "Trạng thái",
       "any": "Mọi trạng thái",

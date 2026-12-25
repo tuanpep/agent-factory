@@ -134,7 +134,7 @@ async function world() {
   }
   /** Everything a preview must leave untouched. */
   const activity = async () => ({
-    runs: (await admin.client.run.list()).length,
+    runs: (await admin.client.run.list()).items.length,
     sessions: (await admin.client.session.list()).items.length,
     model: scripted.requests.length,
     api: calls.length,

@@ -142,6 +142,11 @@ export function ChatThread({
             </Stack>
           )
         ))}
+      {history && state.hasMoreHistory && (
+        <Button variant="subtle" onClick={() => void state.loadMoreHistory()}>
+          {t("olderRuns")}
+        </Button>
+      )}
       {turns.map((run) => (
         <RunCard
           key={run.runID}

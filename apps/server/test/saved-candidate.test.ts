@@ -479,7 +479,7 @@ for (const kind of ["memory", "postgres"] as const) {
         status: 409,
         message: expect.stringContaining("expectedDraftRevision"),
       })
-      expect(await ctx.client.run.list()).toEqual([])
+      expect((await ctx.client.run.list()).items).toEqual([])
       expect(ctx.models.calls).toEqual([])
       await expect(create(ctx, { ...reference, expectedDraftRevision: 1 })).rejects.toMatchObject({ status: 400 })
     })
@@ -534,7 +534,7 @@ for (const kind of ["memory", "postgres"] as const) {
         await expect(create(ctx, { ...request, sessionID: session.id })).rejects.toBeDefined()
       await expect(create(ctx, { ...reference, version: 9 })).rejects.toMatchObject({ status: 400 })
 
-      expect(await ctx.client.run.list()).toEqual([])
+      expect((await ctx.client.run.list()).items).toEqual([])
       expect((await ctx.engine.getSession(session.id))?.lastRunID).toBeNull()
       expect(await ctx.shared.runs.orphans(Number.MAX_SAFE_INTEGER)).toEqual([])
       expect(ctx.models.calls).toEqual([])
