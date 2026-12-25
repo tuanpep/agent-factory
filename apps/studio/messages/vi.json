@@ -2847,6 +2847,7 @@
       "models": "Mô hình",
       "baseUrl": "URL cơ sở",
       "pricing": "Giá mô hình",
+      "capabilities": "Khả năng của mô hình (JSON, tùy chọn)",
       "apiKey": "Khóa API"
     },
     "kindHint": "Giao thức mà nhà cung cấp này sử dụng. Tương thích OpenAI bao gồm OpenAI, Azure, Ollama, OpenRouter và hầu hết cổng kết nối; Anthropic dùng Messages API gốc.",
@@ -2855,6 +2856,8 @@
       "anthropic": "Anthropic"
     },
     "pricingHint": "Đối tượng JSON tùy chọn theo tên mô hình, với giá USD trên một triệu token: inputPerMTok, outputPerMTok, cachedPerMTok và cacheWritePerMTok tùy chọn.",
+    "capabilitiesHint": "Theo từng mô hình: thinking (\"none\", \"adaptive\" hoặc \"budget\"), efforts, vision, contextTokens và maxOutputTokens. Trường để trống dùng giá trị có sẵn cho các mô hình Claude đã biết. Mô hình tương thích OpenAI chưa biết sẽ không nhận hình ảnh hay tệp cho đến khi bạn đặt vision là true.",
+    "capabilitiesPlaceholder": "'{\"model-id\": {\"vision\": true, \"contextTokens\": 128000}}'",
     "pricingPlaceholder": "Nhập giá mô hình dạng JSON",
     "modelsHint": "Thêm ít nhất một mô hình. Mô hình đầu tiên là mặc định.",
     "modelsPlaceholder": "Nhập tên mô hình và nhấn Enter",

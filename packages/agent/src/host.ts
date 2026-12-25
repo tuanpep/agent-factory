@@ -11,6 +11,7 @@ import { Engine } from "./engine"
 import type { Guard } from "./guard"
 import type { Store } from "./store"
 import { AnthropicModel } from "./model/anthropic"
+import { ModelCapabilities } from "./model/capabilities"
 import { OpenAIModel } from "./model/openai"
 import { RetryModel } from "./model/retry"
 import { FallbackModel } from "./model/fallback"
@@ -35,6 +36,8 @@ export interface ModelSettings {
   providerID?: string
   /** Optional price for this model, in US dollars per million tokens. */
   price?: Price
+  /** The model's capability record. Unset means what is built in for its ID, else safe defaults. */
+  capabilities?: ProviderContract.Capabilities
 }
 
 /** Platform behavior needed by the engine; the builder supplies a live persisted view. */
@@ -124,6 +127,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
       baseURL: entry.baseURL,
       model: entry.model,
       maxTokens: settings.maxTokens,
+      capabilities: capabilitiesOf(entry),
     }
     const base = entry.kind === "anthropic" ? AnthropicModel.create(shared) : OpenAIModel.create(shared)
     const priced = entry.price ? withPrice(base, entry.price) : base
@@ -201,10 +205,18 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
  * fallbacks. Undefined when none is recorded.
  */
 function windowOf(settings: Settings) {
-  const sizes = [settings.provider, ...(settings.fallbacks ?? [])].flatMap((entry) =>
-    entry?.price?.contextTokens === undefined ? [] : [entry.price.contextTokens],
+  const records = [settings.provider, ...(settings.fallbacks ?? [])].flatMap((entry) =>
+    entry ? [capabilitiesOf(entry)] : [],
   )
-  return sizes.length ? { windowTokens: Math.min(...sizes), responseTokens: settings.maxTokens } : undefined
+  const sizes = records.flatMap((record) => (record.contextTokens === undefined ? [] : [record.contextTokens]))
+  if (!sizes.length) return undefined
+  // No reply can be longer than the largest output limit among the models that may answer.
+  const output = Math.max(...records.map((record) => record.maxOutputTokens ?? settings.maxTokens))
+  return { windowTokens: Math.min(...sizes), responseTokens: Math.min(settings.maxTokens, output) }
+}
+
+function capabilitiesOf(entry: ModelSettings) {
+  return entry.capabilities ?? ModelCapabilities.resolve(entry.kind, entry.model, undefined, entry.price?.contextTokens)
 }
 
 /** Adds the model's configured price as `usage.cost` when the adapter did not report one. */

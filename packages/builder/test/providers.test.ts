@@ -1,3 +1,4 @@
+import { SQL } from "bun"
 import { describe, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -16,6 +17,7 @@ import { AgentStore } from "../src/agent-store"
 import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
 import { ProviderStore } from "../src/provider-store"
+import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresProviderStore } from "../src/provider-store/postgres"
 import { RegistryStore } from "../src/registry-store"
 import { SecretBox } from "../src/secret-box"
@@ -241,6 +243,29 @@ describe("provider store contract", () => {
       },
     ],
   ]
+
+  test.skipIf(!databaseURL)("keeps image input for the OpenAI-compatible models stored before records", async () => {
+    await using database = await tmpDatabase()
+    const sql = new SQL(database.url)
+    try {
+      const { scope, steps } = PostgresProviderStore.migration
+      await Migrations.applyAll(sql, [{ scope, steps: steps.slice(0, 3) }])
+      const insert = (id: string, info: object) =>
+        sql`INSERT INTO model_provider (id, info, key_id, alg, nonce, ciphertext)
+          VALUES (${id}, ${JSON.stringify(info)}::text::jsonb, 'k', 'a', 'n', 'c')`
+      await insert("a", { models: ["gpt-4.1", "gpt-3.5-turbo", "text-embedding-3-small"] })
+      await insert("b", { kind: "anthropic", models: ["claude-sonnet-5"] })
+      await Migrations.applyAll(sql, [PostgresProviderStore.migration])
+      const rows: { capabilities: string | null }[] =
+        await sql`SELECT (info->'capabilities')::text AS capabilities FROM model_provider ORDER BY id`
+      expect(rows.map((row) => row.capabilities && JSON.parse(row.capabilities))).toEqual([
+        { "gpt-4.1": { vision: true } },
+        null,
+      ])
+    } finally {
+      await sql.close()
+    }
+  })
 
   for (const [name, skip, open] of adapters) {
     describe.skipIf(skip)(`provider store: ${name}`, () => {
@@ -485,6 +510,24 @@ describe("managed model providers", () => {
     } finally {
       await server.stop(true)
     }
+  })
+
+  test("capability records are stored, kept by an update that omits them and cleared by an empty one", async () => {
+    await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+    const input = createInput({ name: "Recorded", models: ["local-model"], apiKey: "sk-capabilities" })
+    const capabilities = { "local-model": { vision: true, maxOutputTokens: 2_000 } }
+    const provider = await createdProvider(ctx.builder, { ...input, capabilities })
+    expect(provider.capabilities).toEqual(capabilities)
+
+    const { apiKey: _, ...body } = input
+    const kept = await ctx.builder.providers.update(provider.id, { ...body, revision: provider.revision })
+    expect(kept).toMatchObject({ provider: { capabilities } })
+    const cleared = await ctx.builder.providers.update(provider.id, {
+      ...body,
+      capabilities: {},
+      revision: provider.revision + 1,
+    })
+    expect(cleared).toMatchObject({ provider: { capabilities: {} } })
   })
 
   test("a fallback model answers when the selected provider keeps failing", async () => {

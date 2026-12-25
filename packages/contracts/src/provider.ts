@@ -58,6 +58,47 @@ export type Price = z.infer<typeof Price>
 /** Model prices keyed by model name; models without an entry are largely unpriced (cost 0). */
 const pricing = z.record(z.string().trim().min(1), Price)
 
+/** How hard a model may be asked to work on a reply, lowest first. */
+export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"])
+export type Effort = z.infer<typeof Effort>
+
+/**
+ * How a model takes extended thinking: not at all, deciding for itself how much (`adaptive`), or with a token budget
+ * the caller sets (`budget`).
+ */
+export const ThinkingStyle = z.enum(["none", "adaptive", "budget"])
+export type ThinkingStyle = z.infer<typeof ThinkingStyle>
+
+const capability = {
+  thinking: ThinkingStyle,
+  /** Effort levels the model accepts; empty when it takes none. */
+  efforts: z.array(Effort).refine((values) => new Set(values).size === values.length, "List each effort level once"),
+  /** Whether the model accepts images and files as they are; otherwise it gets their extracted text. */
+  vision: z.boolean(),
+  /** Prompt tokens the model can take. */
+  contextTokens: z.number().int().positive(),
+  /** Most tokens one reply may have; larger requests are lowered to it. */
+  maxOutputTokens: z.number().int().positive(),
+}
+
+/** What is known about one model. A limit that is unset is unknown. */
+export const Capabilities = z.strictObject({
+  ...capability,
+  thinking: capability.thinking.default("none"),
+  efforts: capability.efforts.default([]),
+  vision: capability.vision.default(false),
+  contextTokens: capability.contextTokens.optional(),
+  maxOutputTokens: capability.maxOutputTokens.optional(),
+})
+export type Capabilities = z.infer<typeof Capabilities>
+
+/** What an admin records about one model, over what is built in. Unset fields keep the built-in value. */
+export const CapabilityOverride = z.strictObject(capability).partial()
+export type CapabilityOverride = z.infer<typeof CapabilityOverride>
+
+/** Recorded capabilities keyed by model name. */
+const capabilities = z.record(z.string().trim().min(1), CapabilityOverride)
+
 /** A Studio-managed model provider; one endpoint and key shared by its models. The API key is write-only. */
 export const Info = z.object({
   id: Id.Provider,
@@ -69,6 +110,8 @@ export const Info = z.object({
   baseUrl: baseUrl.optional(),
   /** Optional per-model token prices used for cost tracking and budgets. */
   pricing: pricing.optional(),
+  /** Per-model capability records. */
+  capabilities: capabilities.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -86,6 +129,8 @@ export const Input = z.object({
   models,
   baseUrl: baseUrl.optional(),
   pricing: pricing.optional(),
+  /** Omitted keeps the stored records; `{}` removes them. */
+  capabilities: capabilities.optional(),
 })
 export type Input = z.infer<typeof Input>
 

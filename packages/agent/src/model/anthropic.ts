@@ -2,9 +2,11 @@ export * as AnthropicModel from "./anthropic"
 
 import Anthropic from "@anthropic-ai/sdk"
 
+import type { Provider } from "@xone/contracts/provider"
 import { Run } from "@xone/contracts/run"
 
 import { Model } from "../model"
+import { ModelCapabilities } from "./capabilities"
 
 export interface Options {
   apiKey: string
@@ -14,8 +16,15 @@ export interface Options {
   maxTokens: number
   /** Retries done by the SDK itself. Default 0: wrap the model in `RetryModel.wrap` instead. */
   maxRetries?: number
-  /** Extended-thinking budget in tokens. Thinking is off when unset. */
+  /**
+   * Asks for extended thinking; the number is the token budget of a model that takes one. Unset leaves the model's
+   * default, and a model without thinking is never asked.
+   */
   thinking?: number
+  /** Reasoning effort, sent only when the record lists it. */
+  effort?: Provider.Effort
+  /** The model's capability record. Defaults to what is built in for its ID. */
+  capabilities?: Provider.Capabilities
 }
 
 const CACHE = { type: "ephemeral" } as const
@@ -32,7 +41,8 @@ function apiRoot(baseURL?: string): string | undefined {
 }
 
 /** The real model: a native Anthropic Messages endpoint with prompt caching. */
-export function create(options: Options): Model.Info {
+export function create(input: Options): Model.Info {
+  const options = { ...input, capabilities: input.capabilities ?? ModelCapabilities.resolve("anthropic", input.model) }
   const client = new Anthropic({
     apiKey: options.apiKey,
     baseURL: apiRoot(options.baseURL),
@@ -76,7 +86,7 @@ export function create(options: Options): Model.Info {
  */
 async function toParams(
   request: Model.Request,
-  options: Options,
+  options: Options & { capabilities: Provider.Capabilities },
 ): Promise<{ params: Anthropic.MessageCreateParamsNonStreaming; prefix: string }> {
   const system = request.messages
     .flatMap((message) => (message.role === "system" ? [message.content] : []))
@@ -89,7 +99,8 @@ async function toParams(
   for (const message of request.messages) {
     if (message.role === "system") continue
     const role = message.role === "assistant" ? "assistant" : "user"
-    const blocks = await toBlocks(message, request, role === "assistant" ? through() : "")
+    const prefix = role === "assistant" ? through() : ""
+    const blocks = await toBlocks(message, request, prefix, options.capabilities.vision)
     if (!blocks.length) continue
     const last = messages.at(-1)
     if (last?.role === role) last.content = [...asBlocks(last.content), ...blocks]
@@ -112,13 +123,21 @@ async function toParams(
   if (lastTool) lastTool.cache_control = CACHE
   const params: Anthropic.MessageCreateParamsNonStreaming = {
     model: options.model,
-    max_tokens: options.maxTokens,
+    max_tokens: Math.min(options.maxTokens, options.capabilities.maxOutputTokens ?? options.maxTokens),
     messages,
     ...(system ? { system: [{ type: "text", text: system, cache_control: CACHE }] } : {}),
     ...(tools.length ? { tools } : {}),
-    ...(options.thinking === undefined ? {} : { thinking: { type: "enabled", budget_tokens: options.thinking } }),
+    ...thinkingParam(options.capabilities.thinking, options.thinking),
+    ...(options.effort && options.capabilities.efforts.includes(options.effort)
+      ? { output_config: { effort: options.effort } }
+      : {}),
   }
   return { params, prefix }
+}
+
+function thinkingParam(style: Provider.ThinkingStyle, budget?: number): { thinking?: Anthropic.ThinkingConfigParam } {
+  if (budget === undefined || style === "none") return {}
+  return { thinking: style === "adaptive" ? { type: "adaptive" } : { type: "enabled", budget_tokens: budget } }
 }
 
 function fingerprint(previous: string, value: unknown): string {
@@ -142,12 +161,13 @@ async function toBlocks(
   message: Model.Message,
   request: Model.Request,
   prefix: string,
+  vision: boolean,
 ): Promise<Anthropic.ContentBlockParam[]> {
   if (message.role === "system") return []
   if (message.role === "tool") return [{ type: "tool_result", tool_use_id: message.callID, content: message.content }]
   if (message.role === "user") {
     if (typeof message.content === "string") return message.content ? [{ type: "text", text: message.content }] : []
-    return Promise.all(message.content.map((part) => partToWire(part, request)))
+    return Promise.all(message.content.map((part) => partToWire(part, request, vision)))
   }
   const blocks = thinkingBack(prefix, message.extraContent)
   if (message.content) blocks.push({ type: "text", text: message.content })
@@ -181,13 +201,17 @@ function parseArguments(arguments_: string): unknown {
   }
 }
 
-async function partToWire(part: Model.Part, request: Model.Request): Promise<Anthropic.ContentBlockParam> {
+async function partToWire(
+  part: Model.Part,
+  request: Model.Request,
+  vision: boolean,
+): Promise<Anthropic.ContentBlockParam> {
   if (part.type === "text") return { type: "text", text: part.text }
   const attachment = await request.attachments?.read(part.artifactID)
   if (!attachment)
     throw new Model.Error("bad_request", `Attachment '${part.artifactID}' is unavailable in this workspace.`)
   const data = Buffer.from(attachment.bytes).toString("base64")
-  if (part.type === "image" && IMAGE_TYPES.has(attachment.mediaType))
+  if (vision && part.type === "image" && IMAGE_TYPES.has(attachment.mediaType))
     return {
       type: "image",
       source: {
@@ -196,7 +220,7 @@ async function partToWire(part: Model.Part, request: Model.Request): Promise<Ant
         data,
       },
     }
-  if (part.type === "file" && attachment.mediaType === "application/pdf")
+  if (vision && part.type === "file" && attachment.mediaType === "application/pdf")
     return {
       type: "document",
       source: { type: "base64", media_type: "application/pdf", data },

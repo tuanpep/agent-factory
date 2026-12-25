@@ -14,6 +14,7 @@ import { Engine } from "@xone/agent/engine"
 import { Guard } from "@xone/agent/guard"
 import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
+import { ModelCapabilities } from "@xone/agent/model/capabilities"
 import { Input } from "@xone/agent/input"
 import type { Model } from "@xone/agent/model"
 import { OpenAIModel } from "@xone/agent/model/openai"
@@ -1667,6 +1668,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             kind: record.info.kind,
             providerID: fallback.provider,
             model: fallback.model,
+            capabilities: ModelCapabilities.of(record.info, fallback.model),
             apiKey,
             ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
             ...(price ? { price } : {}),
@@ -1685,6 +1687,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           kind: record.info.kind,
           providerID: agent.provider,
           model,
+          capabilities: ModelCapabilities.of(record.info, model),
           apiKey,
           ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
           ...(price ? { price } : {}),
@@ -2355,6 +2358,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
+            ...(data.capabilities === undefined ? {} : { capabilities: data.capabilities }),
             createdAt: now,
             updatedAt: now,
           }
@@ -2411,6 +2415,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
+            capabilities: data.capabilities ?? previous.info.capabilities,
             createdAt: previous.info.createdAt,
             updatedAt: new Date().toISOString(),
           }
@@ -3853,6 +3858,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           provider: {
             kind: record.info.kind,
             model,
+            capabilities: ModelCapabilities.of(record.info, model),
             apiKey,
             ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
             ...(price ? { price } : {}),
@@ -6157,6 +6163,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       record.info.baseUrl,
       state.settings.maxTokens,
       state.settings.retry,
+      record.info.capabilities?.[modelName],
     ])
     const cached = classifierModels.get(key)
     if (cached) return cached
@@ -6164,6 +6171,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       apiKey,
       model: modelName,
       maxTokens: state.settings.maxTokens,
+      capabilities: ModelCapabilities.of(record.info, modelName),
       ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
     })
     const built = RetryModel.wrap(base, state.settings.retry)
@@ -6480,6 +6488,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
             name: record.info.name,
             models: record.info.models,
             ...(record.info.pricing ? { pricing: record.info.pricing } : {}),
+            capabilities: Object.fromEntries(
+              record.info.models.map((model) => [model, ModelCapabilities.of(record.info, model)]),
+            ),
           }
         },
       },
@@ -11759,7 +11770,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const tools = await describeTools(agent, spec, rules)
     await describeChildren(agent, rules)
 
-    const windowTokens = record?.info.pricing?.[model]?.contextTokens
+    const windowTokens = record && ModelCapabilities.of(record.info, model).contextTokens
     return finish({
       agentID: id,
       revision: agent.target?.kind === "draft" ? agent.target.revision : revision,

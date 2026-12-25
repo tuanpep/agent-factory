@@ -56,11 +56,14 @@ export interface Catalog {
   toolboxVersions?(id: string): ToolboxVersions | { error: string }
   /** The extracted text of a file attached to a skill. Called when the model reads it, not when compiling. */
   readFile(skillID: string, fileID: string): Promise<string>
-  /** A Studio-managed model provider, for `provider`: its display name, models and per-model prices. */
-  provider?(
-    id: string,
-  ):
-    | { name: string; models: string[]; pricing?: Record<string, { contextTokens?: number }> }
+  /** A Studio-managed model provider, for `provider`: its display name, models, per-model prices and capabilities. */
+  provider?(id: string):
+    | {
+        name: string
+        models: string[]
+        pricing?: Record<string, { contextTokens?: number }>
+        capabilities?: Record<string, { contextTokens?: number }>
+      }
     | { error: string }
     | undefined
 }
@@ -342,7 +345,9 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   if (spec.fallbacks.length && providerOf) {
     const primary = providerInfo && !("error" in providerInfo) ? providerInfo : undefined
     const primaryModel = primary ? (spec.model ?? primary.models[0]) : undefined
-    const primaryContext = primary && primaryModel ? primary.pricing?.[primaryModel]?.contextTokens : undefined
+    const contextOf = (info: NonNullable<typeof primary>, model: string) =>
+      info.capabilities?.[model]?.contextTokens ?? info.pricing?.[model]?.contextTokens
+    const primaryContext = primary && primaryModel ? contextOf(primary, primaryModel) : undefined
     spec.fallbacks.forEach((fallback, index) => {
       const found = providerOf(fallback.provider)
       if (!found) {
@@ -369,7 +374,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
           path: ["fallbacks", index, "model"],
           message: `Fallback model '${fallback.model}' has no price configured; its cost counts as 0`,
         })
-      const context = price?.contextTokens
+      const context = contextOf(found, fallback.model)
       if (context !== undefined && primaryContext !== undefined && context < primaryContext / 2)
         warnings.push({
           path: ["fallbacks", index, "model"],
