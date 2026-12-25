@@ -54,7 +54,7 @@ export interface Settings {
   permissionTimeoutSeconds: number
   /** Unattended ask policy; omitted defaults to reject with feedback. */
   unattended?: SettingsContract.Info["unattended"]
-  compaction: { triggerTokens: number; keepRecent: number }
+  compaction: { triggerTokens?: number; keepRecent: number }
   toolOutputMaxChars: number
   repeatLimit: number
   recovery: { leaseSeconds: number; maxResumes: number }

@@ -15,6 +15,7 @@ import { Guard } from "@xone/agent/guard"
 import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
 import { AnthropicModel } from "@xone/agent/model/anthropic"
+import { Compaction } from "@xone/agent/compaction"
 import { ModelCapabilities } from "@xone/agent/model/capabilities"
 import { Input } from "@xone/agent/input"
 import type { Model } from "@xone/agent/model"
@@ -7004,7 +7005,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       maxStepsCeiling: settings.maxStepsCeiling,
       maxTokens: settings.maxTokens,
       maxTokensCeiling: settings.maxTokensCeiling,
-      compaction: { triggerTokens: settings.compaction.triggerTokens, keepRecent: settings.compaction.keepRecent },
+      compaction: settings.compaction,
       toolOutputMaxChars: settings.toolOutputMaxChars,
       repeatLimit: settings.repeatLimit,
     })
@@ -11886,7 +11887,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
       },
       context: {
         ...AgentPreviewEstimate.context(agent),
-        ...(base.compaction ? { compactionTriggerTokens: base.compaction.triggerTokens } : {}),
+        ...(base.compaction
+          ? {
+              compactionTriggerTokens: Compaction.triggerFor(
+                base.compaction.triggerTokens,
+                windowTokens === undefined ? undefined : windowTokens - (agent.maxOutputTokens ?? base.maxTokens),
+              ),
+            }
+          : {}),
         ...(windowTokens === undefined ? {} : { windowTokens }),
       },
     })

@@ -31,6 +31,8 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   `context`, so a resumed run chooses alike. It trims the request only, never `state.messages`, and never sends a tool
   call without its result. The record holds references and sizes, never content; a new source of content in a request
   must be accounted there.
+- Without a `compaction.triggerTokens` setting the trigger follows the context window (`Compaction.triggerFor`). A
+  summary without the `Prompts.SUMMARY_SECTIONS` headings never replaces history.
 - `repeatLimit` identical tool-call steps in a row get one nudge; twice that ends the run as `looped`.
 - An approval covers one call: its request ID is held in memory with the run, call, operation, target, arguments and
   attempt. An edit that changes the parsed arguments grants nothing; the edited call passes every check again and gets

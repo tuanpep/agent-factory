@@ -865,9 +865,11 @@ before. Sizes are estimates, about four characters a token, and an image counts 
 
 Room is reserved first for the mandatory content: the instructions, the tool definitions, the current task and later
 messages, the latest step's tool calls, and `maxTokens` for the reply. If that does not fit, the run ends as `failed`
-with stop reason `context` before any model call. Compaction runs as usual, sooner when the window is smaller than
-`compaction.triggerTokens`, and keeps the current task word for word. What is left is filled in this order, so the
-last is left out first:
+with stop reason `context` before any model call. Compaction starts at `compaction.triggerTokens` when the setting is
+set, sooner if the window is smaller, and otherwise at 70% of the window less the room for the reply (24000 tokens
+when no window is recorded). It keeps the current task word for word. The summary must have the sections Goal,
+Decisions, Open work and Identifiers, or the history is kept. What is left is filled in this order, so the last is left
+out first:
 
 1. the latest tool results (skills, then knowledge, then others)
 2. files attached to the task
