@@ -37,6 +37,8 @@ export interface Info {
   presentation?: Presentation.Info
   /** The model's text for the step in progress, from live deltas; replaced by `step.finished`. */
   typing: { step: number; text: string } | null
+  /** The text of earlier parts of an answer that reached the output limit and is being continued. */
+  partial?: string
   status: Run.Info["status"]
   /** The recorded reason the run ended. */
   stopReason?: Run.StopReason
@@ -518,15 +520,15 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
         ],
       }
     }
-    case "step.finished":
+    case "step.finished": {
+      const text = (run.partial ?? "") + (event.text ?? "")
       return {
         ...next,
+        partial: event.continues ? text : undefined,
         // The step's recorded text replaces its live deltas, which a reconnect may have left incomplete. An answer
         // stays on screen until run.finished carries it.
         typing:
-          run.status === "running" && event.finishReason !== "tool_calls" && event.text
-            ? { step: event.step, text: event.text }
-            : null,
+          run.status === "running" && event.finishReason !== "tool_calls" && text ? { step: event.step, text } : null,
         steps: event.step,
         // Text beside tool calls is the model's plan. Text without them is the answer, which run.finished carries.
         trace:
@@ -542,6 +544,7 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
               ]
             : next.trace,
       }
+    }
     case "tool.called":
       return {
         ...next,
@@ -929,6 +932,7 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
           }
         }),
         typing: null,
+        partial: undefined,
         status: event.status,
         ...(event.stopReason ? { stopReason: event.stopReason } : {}),
         // The failure message is already in `error`; do not show it again as the answer.
@@ -953,7 +957,7 @@ function applyLive<T extends Info>(run: T, event: Event.Ephemeral): T {
     ...run,
     typing: {
       step: event.step,
-      text: (run.typing?.step === event.step ? run.typing.text : "") + event.delta,
+      text: (run.typing?.step === event.step ? run.typing.text : (run.partial ?? "")) + event.delta,
     },
   }
 }

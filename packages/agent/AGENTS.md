@@ -70,6 +70,9 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 - Retrying the same target (`RetryModel`) is not switching providers (`FallbackModel`). An adapter calls
   `Model.Request.onOutput` as soon as a streamed reply begins, tool requests and reasoning included; after that no
   other model is asked. A switch without `Model.Request.switching` (title, judge) never happens for an approved chain.
+- A reply that reaches the output limit is never a finished one (`cutOff` in `loop.ts`): none of its tool calls is
+  kept or run, it is continued at most `MAX_CONTINUATIONS` times, and then recorded with stop reason `output_limit`.
+  Its parts pass the `output` guards one by one and again joined; `answerOnly` guards judge only the joined answer.
 - A model refusal ends the run `failed` with stop reason `refusal`; adapters set `Model.Response.refusal`.
 - Tool failures never throw to the loop. `Tool.Error` messages go to the model; any other throw is reported as
   unexpected.

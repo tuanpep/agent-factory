@@ -792,9 +792,12 @@ the same way would, with the caller's region and role; `?inputs=` (a JSON object
 
 A finished run and its `run.finished` event carry `stopReason`, which says which limit or event stopped the run
 (`tokens`, `cost` and `quota` share the status `budget_exceeded`). It is about the run only, never the business result
-in `output`. A model that declines to answer ends the run as `failed` with the reason `refusal`. `tool.finished`
-carries `notRun` when a call never ran. `criteria_unmet` and
-`criteria_unverified` end a `completed` run whose answer did not pass the agent's [completion rules](#completion-rules). `Client.run.events` delivers each stored event once and in order, and fetches
+in `output`. A model that declines to answer ends the run as `failed` with the reason `refusal`. A reply that reaches
+the output limit (`finishReason` `length`) is continued up to twice, its tool calls unrun; `step.finished.continues`
+marks text the next step carries on. When that is not enough, the run ends with the reason `output_limit`: `completed`
+with a warning when part of an answer exists, else `failed`. `tool.finished` carries `notRun` when a call never ran.
+`criteria_unmet` and `criteria_unverified` end a `completed` run whose answer did not pass the agent's [completion
+rules](#completion-rules). `Client.run.events` delivers each stored event once and in order, and fetches
 any it missed. `context` means the mandatory content did not fit the model's context window, so nothing was sent.
 
 A run that an error ended also records `failure` on `run.finished`: its `kind` (`model`, `result`, `resume` or

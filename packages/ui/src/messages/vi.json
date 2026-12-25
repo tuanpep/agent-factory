@@ -84,7 +84,8 @@
       "refusal": "Mô hình từ chối trả lời",
       "context": "Đã dừng: nội dung bắt buộc không vừa ngữ cảnh của mô hình",
       "criteria_unmet": "Đã xong: chưa đạt tiêu chí hoàn thành",
-      "criteria_unverified": "Đã xong: chưa kiểm tra được tiêu chí hoàn thành"
+      "criteria_unverified": "Đã xong: chưa kiểm tra được tiêu chí hoàn thành",
+      "output_limit": "Bị cắt: đã đạt giới hạn đầu ra"
     },
     "waiting": {
       "approval": "Đang chờ phê duyệt",

@@ -133,7 +133,8 @@ function succeeded(run: Run.Info) {
   return (
     run.status === "completed" &&
     run.stopReason !== "criteria_unmet" &&
-    run.stopReason !== "criteria_unverified"
+    run.stopReason !== "criteria_unverified" &&
+    run.stopReason !== "output_limit"
   );
 }
 

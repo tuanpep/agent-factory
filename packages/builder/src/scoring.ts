@@ -88,9 +88,11 @@ export function evaluateAssertion(
   }
 }
 
-/** A run that finished with an answer its completion rules did not accept. */
+/** A run that finished with an answer its completion rules did not accept, or one cut off by the output limit. */
 export function flagged(run: Pick<Run.Info, "stopReason">) {
-  return run.stopReason === "criteria_unmet" || run.stopReason === "criteria_unverified"
+  return (
+    run.stopReason === "criteria_unmet" || run.stopReason === "criteria_unverified" || run.stopReason === "output_limit"
+  )
 }
 
 /** A completed run with a non-empty final answer is valid output. */

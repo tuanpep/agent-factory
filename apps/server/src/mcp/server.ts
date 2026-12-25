@@ -384,7 +384,10 @@ async function boundCall(
   return {
     content: [{ type: "text", text: run?.answer || `The run is ${status.status}.` }],
     structuredContent: { ...status },
-    ...(status.status === "completed" && !status.unresolved && !status.stopReason?.startsWith("criteria_")
+    ...(status.status === "completed" &&
+    !status.unresolved &&
+    !status.stopReason?.startsWith("criteria_") &&
+    status.stopReason !== "output_limit"
       ? {}
       : { isError: true }),
   }
@@ -704,8 +707,11 @@ async function finishRun(
   const status = info?.status === "running" ? (signal?.aborted ? "aborted" : "interrupted") : (info?.status ?? "failed")
   const answer = info?.answer ?? ""
   const artifactsOfRun = await artifacts.listWorkspace(runID).catch(() => [])
-  // An answer the agent's completion rules did not accept is not handed to the caller as a success.
-  const flagged = info?.stopReason === "criteria_unmet" || info?.stopReason === "criteria_unverified"
+  // An answer that was cut off, or that completion rules did not accept, is not handed to the caller as a success.
+  const flagged =
+    info?.stopReason === "criteria_unmet" ||
+    info?.stopReason === "criteria_unverified" ||
+    info?.stopReason === "output_limit"
   const content: CallToolResult["content"] = [
     { type: "text", text: answer || `The run ended as ${status}.` },
     ...(flagged ? (info.warnings ?? []).map((warning) => ({ type: "text" as const, text: warning })) : []),

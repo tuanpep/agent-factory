@@ -642,7 +642,7 @@ export function create(options: Options) {
     if (result.status !== "completed") {
       throw new Tool.Error(`Subagent '${child.agent}' ended as ${result.status}: ${result.answer}`)
     }
-    return result.answer
+    return delegatedAnswer(result)
   }
 
   /** The inputs a `task` call passes on: only fields the child declares, checked against its schema. */
@@ -673,6 +673,10 @@ export function create(options: Options) {
     return output === undefined
       ? { status: "failed", stopReason: "error", answer: "It finished without a validated result." }
       : { ...final, answer: JSON.stringify(output), structured: true }
+  }
+
+  function delegatedAnswer({ stopReason, answer }: Loop.Handoff) {
+    return stopReason === "output_limit" ? `${answer}\n[${Loop.CUT_OFF_WARNING}]` : answer
   }
 
   function markHandoff(runID: string, callID: string, outcome: Loop.Handoff) {
@@ -731,7 +735,7 @@ export function create(options: Options) {
     if (result.status !== "completed") {
       return Tool.failure(`Subagent '${started.agent}' ended as ${result.status}: ${result.answer}`)
     }
-    return { output: result.answer, isError: false }
+    return { output: delegatedAnswer(result), isError: false }
   }
 
   function isHandoffCall(call: Model.ToolCall): boolean {

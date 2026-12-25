@@ -171,7 +171,8 @@ export function OverviewPage() {
       rows: runSummary.failed.map((run) => {
         const reason =
           run.stopReason === "criteria_unmet" ||
-          run.stopReason === "criteria_unverified"
+          run.stopReason === "criteria_unverified" ||
+          run.stopReason === "output_limit"
             ? stop(run.stopReason)
             : t(`triage.status.${run.status}`);
         const detail = `${reason} · ${format.dateTime(new Date(run.at), { dateStyle: "short", timeStyle: "short" })}`;

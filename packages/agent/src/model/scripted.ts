@@ -1,5 +1,7 @@
 export * as ScriptedModel from "./scripted"
 
+import type { Run } from "@xone/contracts/run"
+
 import { Model } from "../model"
 
 export type Reply =
@@ -10,6 +12,8 @@ export type Reply =
       extraContent?: Record<string, unknown>
       /** The model declines to answer, saying this. */
       refusal?: string
+      /** Why the reply ended. By default `tool_calls` when it has calls, else `stop`. */
+      finishReason?: Run.FinishReason
       error?: undefined
     }
   | {
@@ -61,7 +65,7 @@ export function create(script: Reply[]) {
         ...(toolCalls ? { toolCalls } : {}),
         ...(reply.extraContent ? { extraContent: reply.extraContent } : {}),
       },
-      finishReason: toolCalls ? "tool_calls" : "stop",
+      finishReason: reply.finishReason ?? (toolCalls ? "tool_calls" : "stop"),
       ...(reply.refusal === undefined ? {} : { refusal: reply.refusal }),
       usage: reply.usage ?? { input: 10, output: 5, total: 15 },
     }

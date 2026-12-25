@@ -48,6 +48,8 @@ export const StopReason = z.enum([
   "criteria_unmet",
   /** The run finished with an answer whose completion rules could not be checked. */
   "criteria_unverified",
+  /** A reply reached the output limit and could not be continued: the answer is incomplete or missing. */
+  "output_limit",
 ])
 export type StopReason = z.infer<typeof StopReason>
 
