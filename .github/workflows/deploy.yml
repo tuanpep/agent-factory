@@ -50,6 +50,9 @@ jobs:
           - name: studio
             target: site
             app: studio
+          - name: landing
+            target: site
+            app: landing
     steps:
       - uses: actions/checkout@v4
         with:
@@ -158,7 +161,10 @@ jobs:
 
           compose "$NEW_TAG" config -q
           compose "$NEW_TAG" pull --quiet
-          if compose "$NEW_TAG" up -d --remove-orphans --wait --wait-timeout 240 && healthy; then
+          # rsync replaces the Caddyfile with a new file, which a running container's bind mount does not see.
+          reload_proxy() { compose "$1" up -d --no-deps --force-recreate caddy; }
+
+          if compose "$NEW_TAG" up -d --remove-orphans --wait --wait-timeout 240 && reload_proxy "$NEW_TAG" && healthy; then
             [ "$PREV_TAG" = "$NEW_TAG" ] || printf '%s\n' "$PREV_TAG" > .previous_sha
             printf '%s\n' "$NEW_TAG" > .deployed_sha
             echo "$NEW_TAG $(date -u +%FT%TZ)" >> .deploy_history
@@ -172,6 +178,9 @@ jobs:
           compose "$NEW_TAG" logs --tail=80 || true
           if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$NEW_TAG" ]; then
             echo "rolling back to $PREV_TAG"
+            # Releases from before the landing page have no image of it; reuse the new one so the rest can start.
+            landing="$(grep -o 'ghcr.io/[^:]*-landing' docker-compose.prod.yml)"
+            docker image inspect "$landing:$PREV_TAG" >/dev/null 2>&1 || docker tag "$landing:$NEW_TAG" "$landing:$PREV_TAG" || true
             compose "$PREV_TAG" up -d --remove-orphans --wait --wait-timeout 240 || true
             healthy || echo "rollback target is unhealthy too"
           fi

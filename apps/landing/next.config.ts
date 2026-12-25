@@ -25,7 +25,7 @@ const nextConfig: NextConfig = {
           /** Browsers honor HSTS only over HTTPS and ignore it over HTTP. */
           {
             key: "Strict-Transport-Security",
-            value: "max-age=63072000; includeSubDomains",
+            value: "max-age=63072000",
           },
           {
             key: "Permissions-Policy",
