@@ -16,6 +16,20 @@ jobs:
   check:
     name: Check and test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: xone
+          POSTGRES_PASSWORD: xone
+          POSTGRES_DB: xone
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U xone -d xone"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -26,6 +40,8 @@ jobs:
       - name: Typecheck, lint and auth dependency pins
         run: bun run check
       - name: Test
+        env:
+          XONE_TEST_DATABASE_URL: postgres://xone:xone@127.0.0.1:5432/xone
         run: bun run test
 
   osv-scanner:

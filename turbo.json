@@ -23,6 +23,7 @@
     },
     "test": {
       "dependsOn": ["transit"],
+      "env": ["XONE_TEST_DATABASE_URL"],
       "outputs": []
     },
     "lint": {},
