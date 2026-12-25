@@ -1094,6 +1094,12 @@ export function create(options: Options = {}) {
           Api.routes.session.update.response,
         ),
       remove: async (sessionID: string) => void (await send(Api.routes.session.remove, { params: { sessionID } })),
+      /** Starts a new branch of the session at one of its turns, and keeps the session. */
+      branch: async (sessionID: string, input: Session.BranchInput) =>
+        read(
+          await send(Api.routes.session.branch, { params: { sessionID }, body: input }),
+          Api.routes.session.branch.response,
+        ),
       /** Uploads a file into the session workspace; use the returned artifact ID as a run attachment. */
       upload: async (sessionID: string, file: Blob, name: string) =>
         read(

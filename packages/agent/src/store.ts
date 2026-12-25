@@ -25,6 +25,8 @@ export class SessionActiveError extends Error {
 /** A stored session also keeps the resolved policy pins its first run started with. */
 export interface SessionRecord extends Session.Info {
   policyPins?: Run.PartPin[]
+  /** Tools that wrote in turns a branch replaced: its runs ask a person before writing with them. */
+  confirmTools?: string[]
 }
 
 export type SessionPage = Omit<Session.Page, "items"> & { items: SessionRecord[] }
@@ -46,6 +48,8 @@ export interface CreateInput {
   task: string
   /** Validated declared run input values, kept for callers and display. */
   inputs?: Record<string, unknown>
+  /** Session workspace files sent with the task. */
+  attachments?: string[]
   agentID: string
   /** The agent's name now, kept for display after a rename. */
   agent: string
@@ -278,6 +282,8 @@ export interface Store {
     policyPins?: Run.PartPin[]
     title: string
     userID?: string
+    branchedFrom?: Session.BranchedFrom
+    confirmTools?: string[]
   }): Promise<SessionRecord>
   getSession(sessionID: string): Promise<SessionRecord | undefined>
   updateSession(sessionID: string, input: Session.UpdateInput): Promise<SessionRecord | undefined>
@@ -703,6 +709,7 @@ export function initial(input: CreateInput): Run.Info {
     ...(input.origin ? { origin: input.origin } : {}),
     ...(input.request ? { request: { caller: input.request.caller, id: input.request.id } } : {}),
     ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
+    ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     ...(input.pins?.length ? { pins: input.pins } : {}),
     ...(input.parts?.length ? { parts: input.parts } : {}),
     ...(input.snapshot ? { snapshot: input.snapshot } : {}),

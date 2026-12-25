@@ -687,6 +687,24 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     [sessionID, show, refreshSessions],
   );
 
+  /** Regenerates a turn, or sends it again edited, in a new branch. Answers with the branch's session ID. */
+  const branch = useCallback(
+    async (runID: string, task?: string) => {
+      if (!sessionID) throw new Error("Only a chat can be branched");
+      const made = await client.session.branch(sessionID, {
+        runID,
+        ...(task === undefined ? {} : { task }),
+      });
+      if (mounted.current) {
+        setCurrentSession(made.session);
+        setSessions((current) => [made.session, ...current]);
+      }
+      show([made.run]);
+      void refreshSessions().catch(() => undefined);
+      return made.session.id;
+    },
+    [sessionID, show, refreshSessions],
+  );
   const open = useCallback(
     async (runID: string) => {
       const info = await client.run.get(runID);
@@ -787,6 +805,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     updatePreferences,
     refreshArtifacts,
     start,
+    branch,
     cancel,
     reply,
     answer,

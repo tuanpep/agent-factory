@@ -132,6 +132,8 @@ const STEPS = [
    CREATE INDEX run_trigger ON run (trigger_id) WHERE status = 'running' AND trigger_id IS NOT NULL;
    CREATE INDEX run_user_spent ON run (user_id, spent_at);
    CREATE INDEX run_agent_spent ON run (agent_id, spent_at);`,
+  // Where a branched session came from, and the tools it asks about before writing with them again.
+  `ALTER TABLE session ADD COLUMN branch JSON;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "run", steps: STEPS }
@@ -331,17 +333,22 @@ export function connect(sql: SQL): Store.Store {
     },
     async createSession(input) {
       const rows: SessionRow[] = await sql`INSERT INTO session
-        (id, agent_id, agent, agent_version, policy_pins, title, user_id)
+        (id, agent_id, agent, agent_version, policy_pins, title, user_id, branch)
         VALUES (${input.id}, ${input.agentID}, ${input.agent}, ${input.agentVersion ?? null}::integer,
           ${input.policyPins === undefined ? null : json(input.policyPins)}::text::json,
-          ${printable(input.title)}, ${input.userID ?? null})
-        RETURNING id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, user_id, title, pinned,
-          archived, created_at, updated_at, last_run_id`
+          ${printable(input.title)}, ${input.userID ?? null},
+          ${
+            input.branchedFrom
+              ? json({ branchedFrom: input.branchedFrom, confirmTools: input.confirmTools ?? [] })
+              : null
+          }::text::json)
+        RETURNING id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, branch::text AS branch, user_id, title, pinned,
+          archived, created_at, updated_at, last_run_id, branch::text AS branch`
       return readSession(rows[0]!)
     },
     async getSession(sessionID) {
       const rows: SessionRow[] = await sql`SELECT id, agent_id, agent, agent_version,
-        policy_pins::text AS policy_pins, user_id, title, pinned, archived, created_at, updated_at, last_run_id
+        policy_pins::text AS policy_pins, branch::text AS branch, user_id, title, pinned, archived, created_at, updated_at, last_run_id
         FROM session WHERE id = ${sessionID}`
       return rows[0] && readSession(rows[0])
     },
@@ -352,7 +359,7 @@ export function connect(sql: SQL): Store.Store {
         archived = COALESCE(${input.archived ?? null}::boolean, archived),
         updated_at = clock_timestamp()
         WHERE id = ${sessionID}
-        RETURNING id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, user_id, title, pinned,
+        RETURNING id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, branch::text AS branch, user_id, title, pinned,
           archived, created_at, updated_at, last_run_id`
       return rows[0] && readSession(rows[0])
     },
@@ -393,7 +400,9 @@ export function connect(sql: SQL): Store.Store {
         sql<{ active: number; archived: number }[]>`SELECT
           count(*) FILTER (WHERE NOT archived)::int AS active,
           count(*) FILTER (WHERE archived)::int AS archived FROM session WHERE ${owned()}`,
-        sql<SessionRow[]>`SELECT id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, user_id, title,
+        sql<
+          SessionRow[]
+        >`SELECT id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, branch::text AS branch, user_id, title,
           pinned, archived, created_at, updated_at, last_run_id FROM session WHERE ${where()}
           ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`,
       ])
@@ -658,9 +667,14 @@ function readSession(row: SessionRow) {
     updatedAt: new Date(row.updated_at).toISOString(),
     lastRunID: row.last_run_id,
   })
-  return row.policy_pins === null
-    ? info
-    : { ...info, policyPins: Run.PartPin.array().parse(JSON.parse(row.policy_pins)) }
+  const branch = row.branch ? (JSON.parse(row.branch) as { branchedFrom: unknown; confirmTools: string[] }) : undefined
+  return {
+    ...info,
+    ...(row.policy_pins === null ? {} : { policyPins: Run.PartPin.array().parse(JSON.parse(row.policy_pins)) }),
+    ...(branch
+      ? { branchedFrom: Session.BranchedFrom.parse(branch.branchedFrom), confirmTools: branch.confirmTools }
+      : {}),
+  }
 }
 
 interface InfoRow {
@@ -679,6 +693,7 @@ interface SessionRow {
   agent: string
   agent_version: number | null
   policy_pins: string | null
+  branch: string | null
   user_id: string | null
   title: string
   pinned: boolean

@@ -99,11 +99,14 @@ export function AgentConsole() {
       ? t("runHistory")
       : (session?.title ?? t("newChat"));
   const byID = new Map(state.runs.map((run) => [run.runID, run]));
+  // A branch also shows the turns it was made from.
+  const inherited = new Set(session?.branchedFrom?.inheritedRunIDs);
   const turns = state.runs
     .filter((run) =>
       history
         ? !run.parentRunID && !run.sessionID
-        : sessionID !== null && run.sessionID === sessionID,
+        : sessionID !== null &&
+          (run.sessionID === sessionID || inherited.has(run.runID)),
     )
     .sort((a, b) => a.runID.localeCompare(b.runID));
   const approvalSessions = new Set<string>();
@@ -353,6 +356,19 @@ export function AgentConsole() {
                     )}
                   </Text>
                 )}
+                {session?.branchedFrom && (
+                  <Anchor
+                    component="button"
+                    type="button"
+                    size="xs"
+                    flex="none"
+                    onClick={() =>
+                      navigate(`/?chat=${session.branchedFrom!.sessionID}`)
+                    }
+                  >
+                    {t("originalChat")}
+                  </Anchor>
+                )}
               </Group>
             )}
           </Group>
@@ -370,6 +386,10 @@ export function AgentConsole() {
               stopFor={(runID) =>
                 stopControls(runID, history || runID !== activeRun?.runID)
               }
+              onBranch={async (runID, task) => {
+                const id = await state.branch(runID, task);
+                navigate(`/?chat=${id}`);
+              }}
               onOpenActivity={(id) => {
                 setActivity({ key, ids: [id] });
               }}
