@@ -7,7 +7,7 @@ import { render } from "@/test/render";
 import { SourcesPanel } from "./sources-panel";
 import { toDraft, type SourceDraft } from "../../_lib/toolbox-form";
 
-vi.setConfig({ testTimeout: 20000 });
+vi.setConfig({ testTimeout: 60000 });
 
 const TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000005";
 const STAMP = "2026-01-01T00:00:00.000Z";

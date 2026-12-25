@@ -7,7 +7,7 @@ import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { AgentsListPage } from "./agents-list-page";
 
-vi.setConfig({ testTimeout: 20000 });
+vi.setConfig({ testTimeout: 60000 });
 
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),

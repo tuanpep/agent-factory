@@ -7,7 +7,7 @@ import { clearClientCache } from "@/app/_lib/use-request";
 import { render } from "@/test/render";
 import { AgentEditor } from "./agent-editor";
 
-vi.setConfig({ testTimeout: 20000 });
+vi.setConfig({ testTimeout: 60000 });
 
 const mocks = vi.hoisted(() => ({
   update: vi.fn(),

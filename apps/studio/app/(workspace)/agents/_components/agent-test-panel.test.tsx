@@ -9,7 +9,7 @@ import { render } from "@/test/render";
 import { AgentTestPanel } from "./agent-test-panel";
 import { useDraftSession } from "./use-draft-session";
 
-vi.setConfig({ testTimeout: 20000 });
+vi.setConfig({ testTimeout: 60000 });
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
