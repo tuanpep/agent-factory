@@ -127,3 +127,82 @@ test("exports a score as a gen_ai.evaluation.result event on the run's trace", a
   await control.flush()
   expect(payloads).toHaveLength(2)
 })
+
+test("reports the provider that answered and its cached tokens", async () => {
+  const listeners = new Set<(event: Event.Streamed) => void>()
+  const payloads: Payload[] = []
+  const providers: Record<string, { kind: "anthropic" | "openai-compatible"; baseUrl?: string }> = {
+    claude: { kind: "anthropic" },
+    openai: { kind: "openai-compatible" },
+    azure: { kind: "openai-compatible", baseUrl: "https://example.openai.azure.com/openai/v1" },
+    groq: { kind: "openai-compatible", baseUrl: "https://api.groq.com/openai/v1" },
+  }
+  const control = Telemetry.start(
+    {
+      subscribeAll(listener) {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    },
+    {
+      endpoint: "http://collector.example/v1/traces",
+      fetch: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        payloads.push(JSON.parse(String(init?.body)) as Payload)
+        return new Response("{}", { status: 200 })
+      }) as typeof fetch,
+    },
+    { providers: { get: (id) => providers[id] } },
+  )
+
+  const runID = Id.create("run")
+  const time = "2026-01-01T00:00:01.000Z"
+  const emit = (event: Event.Info) => listeners.forEach((listener) => listener(event))
+  const usage = { input: 100, output: 5, total: 105, cached: 40, cost: 0 }
+  emit({ runID, seq: 1, time, type: "run.started", task: "Say done", agent: "assistant", model: "a-model" })
+  ;["claude", "openai", "azure", "groq", undefined].forEach((provider, index) =>
+    emit({
+      runID,
+      seq: index + 2,
+      time,
+      type: "step.finished",
+      step: index + 1,
+      text: "Done",
+      finishReason: "tool_calls",
+      usage: index === 1 ? { ...usage, cached: 0 } : usage,
+      ...(provider ? { provider } : {}),
+    }),
+  )
+  emit({
+    runID,
+    seq: 7,
+    time,
+    type: "run.finished",
+    status: "completed",
+    answer: "Done",
+    steps: 5,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage,
+  })
+  await control.close()
+
+  const spans = payloads[0]!.resourceSpans[0]!.scopeSpans[0]!.spans
+  const chats = spans.filter((span) => span.name === "chat")
+  expect(chats.map((span) => attribute(span.attributes, "gen_ai.provider.name")?.stringValue)).toEqual([
+    "anthropic",
+    "openai",
+    "azure.ai.openai",
+    "groq",
+    undefined,
+  ])
+  expect(attribute(chats[0]!.attributes, "gen_ai.usage.input_tokens")).toEqual({ intValue: "100" })
+  expect(attribute(chats[0]!.attributes, "gen_ai.usage.cache_read.input_tokens")).toEqual({ intValue: "40" })
+  expect(attribute(chats[1]!.attributes, "gen_ai.usage.cache_read.input_tokens")).toBeUndefined()
+  expect(attribute(spans[0]!.attributes, "gen_ai.usage.cache_read.input_tokens")).toEqual({ intValue: "40" })
+  expect(JSON.parse(String(attribute(chats[0]!.attributes, "gen_ai.output.messages")?.stringValue))).toEqual([
+    { role: "assistant", parts: [{ type: "text", content: "Done" }], finish_reason: "tool_call" },
+  ])
+  expect(JSON.parse(String(attribute(spans[0]!.attributes, "gen_ai.input.messages")?.stringValue))).toEqual([
+    { role: "user", parts: [{ type: "text", content: "Say done" }] },
+  ])
+})
