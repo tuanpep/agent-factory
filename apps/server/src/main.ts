@@ -208,7 +208,8 @@ const sweep = async () => {
   if (later?.incompatible?.length)
     console.log(`Left ${later.incompatible.length} run(s) for a worker that can continue them.`)
   await runCron()
-  await runMemoryExtraction()
+  // Not awaited: slow model calls must not delay the next recovery or cron check.
+  void runMemoryExtraction()
   if (stopped) return
   sweepTimer = setTimeout(() => void sweep(), Math.max(1, (app.settings.current().recovery.leaseSeconds * 1000) / 3))
 }
@@ -252,12 +253,14 @@ const shutdown = () => {
   if (sweepTimer !== undefined) clearTimeout(sweepTimer)
   clearInterval(artifactSweep)
   if (channelTimer !== undefined) clearTimeout(channelTimer)
+  // Cancelled now, not after the drain, so no new model call starts while requests finish.
+  const extractionClosed = memoryExtraction.close()
   void Shutdown.stop({
     server,
     close: async () => {
       await application.channels.close()
       await telemetry.close()
-      await memoryExtraction.close()
+      await extractionClosed
       await app.close()
       await sql.close()
     },

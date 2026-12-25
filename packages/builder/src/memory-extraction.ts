@@ -47,8 +47,12 @@ export interface Options {
 }
 
 export interface Extractor {
-  /** Claims and processes recent finished runs; returns how many jobs ran and failed. */
+  /**
+   * Claims and processes recent finished runs; returns how many jobs ran and failed. Passes never overlap: a call
+   * made while one is running, or after `close`, does nothing and returns zeros.
+   */
   runDue(): Promise<{ processed: number; failed: number }>
+  /** Cancels the model call in flight and waits for the pass to end. Its job stays claimed until it goes stale. */
   close(): Promise<void>
 }
 
@@ -85,6 +89,8 @@ export function create(options: Options): Extractor {
   const clock = options.now ?? (() => new Date())
   const staleMs = options.staleMs ?? (() => options.settings().recovery.leaseSeconds * 1000 * 2)
   const log = options.log ?? ((message: string) => console.error(message))
+  const closing = new AbortController()
+  let current: Promise<unknown> | undefined
 
   const processRun = async (run: Run.Info, settings: SettingsContract.Info) => {
     if (run.parentRunID) return
@@ -110,7 +116,11 @@ export function create(options: Options): Extractor {
     // Earlier turns in a session's history may still carry what was deleted or corrected, so read only this turn.
     const content = runContent(run, state.revokedAt ? [{ role: "user", content: run.task }] : messages)
     if (!content.userMessages.length && !content.compactionSummary && !content.finalAnswer) return
-    const model = options.modelFor({ agent, run })
+    const resolved = options.modelFor({ agent, run })
+    const model: Model.Info = {
+      ...resolved,
+      generate: (request) => resolved.generate({ ...request, signal: closing.signal }),
+    }
     const candidates = await extractCandidates(model, extraction.topics, content)
     const source: Memory.Source = {
       by: "extractor",
@@ -158,31 +168,46 @@ export function create(options: Options): Extractor {
     await maintainNamespace(options.memories, namespace, settings, clock)
   }
 
+  const pass = async () => {
+    const settings = options.settings()
+    const runs = await options.runs.list(options.scanLimit ?? 500)
+    let processed = 0
+    let failed = 0
+    for (const run of runs) {
+      if (closing.signal.aborted) break
+      if (run.status === "running" || ERROR_STATUSES.has(run.status as Run.Status)) continue
+      const now = clock()
+      const staleBefore = new Date(now.getTime() - Math.max(1, staleMs()))
+      if (!(await jobs.claim(run.id, owner, now, staleBefore))) continue
+      try {
+        await processRun(run, settings)
+        await jobs.complete(run.id, clock())
+        processed++
+      } catch (cause) {
+        // Cut off by shutdown, not broken: a failed job is never retried, a stale claim is.
+        if (closing.signal.aborted) break
+        const message = cause instanceof Error ? cause.message : String(cause)
+        await jobs.fail(run.id, message, clock())
+        log(`Memory extraction for run '${run.id}' failed: ${message}`)
+        failed++
+      }
+    }
+    return { processed, failed }
+  }
+
   return {
     async runDue() {
-      const settings = options.settings()
-      const runs = await options.runs.list(options.scanLimit ?? 500)
-      let processed = 0
-      let failed = 0
-      for (const run of runs) {
-        if (run.status === "running" || ERROR_STATUSES.has(run.status as Run.Status)) continue
-        const now = clock()
-        const staleBefore = new Date(now.getTime() - Math.max(1, staleMs()))
-        if (!(await jobs.claim(run.id, owner, now, staleBefore))) continue
-        try {
-          await processRun(run, settings)
-          await jobs.complete(run.id, clock())
-          processed++
-        } catch (cause) {
-          const message = cause instanceof Error ? cause.message : String(cause)
-          await jobs.fail(run.id, message, clock())
-          log(`Memory extraction for run '${run.id}' failed: ${message}`)
-          failed++
-        }
-      }
-      return { processed, failed }
+      if (current || closing.signal.aborted) return { processed: 0, failed: 0 }
+      const running = pass().finally(() => {
+        current = undefined
+      })
+      current = running
+      return running
     },
     async close() {
+      closing.abort()
+      // The caller of runDue owns its errors.
+      await current?.catch(() => {})
       await jobs.close()
     },
   }
