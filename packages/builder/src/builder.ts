@@ -1533,6 +1533,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
       return event
     },
+    sendMessage: async (runID, message, liveSince) =>
+      options.runs.sendMessage(runID, Redact.text(message, await runSecretValues(runID)), liveSince),
+    relay: (signal) => options.runs.relay(signal),
     checkpoint: async (runID, snapshot, owner) => {
       const values = await runSecretValues(runID)
       const safe = Redact.value(snapshot, values) as Parameters<Store.Store["checkpoint"]>[1]
@@ -3415,7 +3418,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       knowledge.stop()
       semanticMemory.stop()
       // Waiting calls stop here and stay stored, for the next process to continue.
-      host.engine.close()
+      await host.engine.close()
       await mcp.closeAll()
       await agentTestStore.close()
     },

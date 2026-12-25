@@ -11,6 +11,8 @@ import type { Loop } from "../loop"
 import type { Model } from "../model"
 import { Store } from "../store"
 import { Wait as Waits } from "../wait"
+import { z } from "zod"
+
 import { Database } from "./database"
 import { Migrations } from "./migrations"
 
@@ -134,7 +136,19 @@ const STEPS = [
    CREATE INDEX run_agent_spent ON run (agent_id, spent_at);`,
   // Where a branched session came from, and the tools it asks about before writing with them again.
   `ALTER TABLE session ADD COLUMN branch JSON;`,
+  // What another process asks of a run's owner, kept until the owner acts on it.
+  `ALTER TABLE run ADD COLUMN cancel_requested BOOLEAN NOT NULL DEFAULT FALSE;
+   CREATE TABLE run_message (
+     position BIGINT GENERATED ALWAYS AS IDENTITY,
+     run_id   TEXT COLLATE "C" NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+     content  JSON NOT NULL,
+     PRIMARY KEY (run_id, position)
+   );`,
 ]
+
+/** The `NOTIFY` channel of run signals. Payloads must stay under PostgreSQL's 8000 bytes. */
+const CHANNEL = "xone_run"
+const PAYLOAD_LIMIT = 7999
 
 export const migration: Migrations.Plan = { scope: "run", steps: STEPS }
 
@@ -201,8 +215,8 @@ export function connect(sql: SQL): Store.Store {
     append: (runID, input, owner) => insertEvent(sql, runID, input, true, owner),
     finish: (runID, owner, outcome) =>
       sql.begin(async (tx) => {
-        const rows: { owner: string; status: string; info: string }[] =
-          await tx`SELECT owner, status, info::text AS info FROM run WHERE id = ${runID} FOR UPDATE`
+        const rows: { owner: string; status: string; info: string; cancel_requested: boolean }[] =
+          await tx`SELECT owner, status, info::text AS info, cancel_requested FROM run WHERE id = ${runID} FOR UPDATE`
         const row = rows[0]
         if (!row) throw new Error(`Unknown run ${runID}`)
         if (row.owner !== owner) return undefined
@@ -211,14 +225,16 @@ export function connect(sql: SQL): Store.Store {
             WHERE run_id = ${runID} AND type = 'run.finished' ORDER BY seq DESC LIMIT 1`
           return last[0] && readEvent(runID, last[0])
         }
-        const info = Store.finished(readInfo(row), outcome)
+        const final = row.cancel_requested ? Store.cancelled(outcome) : outcome
+        const info = Store.finished(readInfo(row), final)
         await tx`UPDATE run
-          SET status = ${info.status}, info = ${json(info)}::text::json, messages = ${json(outcome.messages)}::text::json
+          SET status = ${info.status}, info = ${json(info)}::text::json, messages = ${json(final.messages)}::text::json
           WHERE id = ${runID}`
+        await tx`DELETE FROM run_message WHERE run_id = ${runID}`
         // A finished run waits for nothing.
         for (const wait of await runWaits(tx, runID, "pending"))
           await putWait(tx, Store.decided(wait, false, { status: "cancelled" }, Date.now()).wait)
-        return insertEvent(tx, runID, Store.finishedEvent(outcome))
+        return insertEvent(tx, runID, Store.finishedEvent(final))
       }),
     async get(runID) {
       const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run WHERE id = ${runID}`
@@ -330,6 +346,53 @@ export function connect(sql: SQL): Store.Store {
       const rows: unknown[] = await sql`UPDATE run SET owner = ${to}, adopted = TRUE
           WHERE id = ${runID} AND owner = ${from} AND status = 'running' RETURNING id`
       return rows.length === 1
+    },
+    requestCancel: (runID, liveSince) =>
+      sql.begin(async (tx) => {
+        if (!(await lockAttended(tx, runID, liveSince))) return false
+        await tx`UPDATE run SET cancel_requested = TRUE WHERE id = ${runID}`
+        await tx`SELECT pg_notify(${CHANNEL}, ${json({ kind: "cancel", runID })}::text)::text`
+        return true
+      }),
+    async cancelRequested(runIDs) {
+      if (!runIDs.length) return []
+      const rows: { id: string }[] = await sql`SELECT id FROM run WHERE status = 'running' AND cancel_requested
+        AND id IN (SELECT jsonb_array_elements_text(${JSON.stringify(runIDs)}::text::jsonb))`
+      return rows.map((row) => row.id)
+    },
+    sendMessage: (runID, message, liveSince) =>
+      sql.begin(async (tx) => {
+        // The row lock makes a racing `finish` either wait for this message or be seen.
+        const run = await lockAttended(tx, runID, liveSince)
+        if (!run || run.cancel_requested) return false
+        await tx`INSERT INTO run_message (run_id, content) VALUES (${runID}, ${json(message)}::text::json)`
+        return true
+      }),
+    async takeMessages(runID, owner) {
+      const rows: { position: string | number; content: string }[] = await sql`DELETE FROM run_message
+        WHERE run_id = ${runID}
+          AND EXISTS (SELECT 1 FROM run WHERE id = ${runID} AND owner = ${owner} AND status = 'running')
+        RETURNING position, content::text AS content`
+      return rows
+        .toSorted((a, b) => Number(a.position) - Number(b.position))
+        .map((row) => JSON.parse(row.content) as string)
+    },
+    async watch(listener) {
+      const subscription = await sql.listen(
+        CHANNEL,
+        (payload) => {
+          const signal = readSignal(payload)
+          if (signal) listener(signal)
+        },
+        // Runs again after a reconnect, when anything sent meanwhile is gone.
+        () => listener({ kind: "resync" }),
+      )
+      return () => subscription.unlisten()
+    },
+    async relay(signal) {
+      const payload = json(signal)
+      // Live-only events are lossy anyway: what does not fit is not sent.
+      if (Buffer.byteLength(payload) <= PAYLOAD_LIMIT) await sql.notify(CHANNEL, payload)
     },
     async createSession(input) {
       const rows: SessionRow[] = await sql`INSERT INTO session
@@ -573,6 +636,34 @@ async function lockRun(sql: SQL, runID: string, owner: string) {
   return rows.length === 1
 }
 
+/** Locks the run's row when it is running and its owner's lease was renewed since `liveSince`. */
+async function lockAttended(sql: SQL, runID: string, liveSince: number) {
+  const rows: { cancel_requested: boolean }[] = await sql`SELECT run.cancel_requested FROM run
+    JOIN process ON process.owner = run.owner
+    WHERE run.id = ${runID} AND run.status = 'running' AND process.seen_at >= ${String(liveSince)}::text::bigint
+    FOR UPDATE OF run`
+  return rows[0]
+}
+
+const Signal = z.union([
+  z.object({ kind: z.enum(["event", "cancel"]), runID: z.string() }),
+  z.object({
+    kind: z.literal("live"),
+    runID: z.string(),
+    from: z.string(),
+    events: z.array(z.object({ type: z.literal("text.delta"), step: z.number().int(), delta: z.string() })),
+  }),
+])
+
+/** Anyone with access to the database can notify, so a payload that is not a signal is ignored. */
+function readSignal(payload: string): Store.Signal | undefined {
+  try {
+    return Signal.parse(JSON.parse(payload))
+  } catch {
+    return undefined
+  }
+}
+
 async function ownedWrite(sql: SQL, id: string, owner: string) {
   const rows: { run_id: string; scope: string }[] = await sql`SELECT run_id, scope FROM run_write WHERE id = ${id}`
   const row = rows[0]
@@ -626,7 +717,8 @@ async function insertEvent(
     )
     INSERT INTO run_event (run_id, seq, type, time, data)
     SELECT ${runID}::text, next.last_seq, ${input.type}::text, ${time}::text, ${json(input)}::text::json FROM next
-    RETURNING run_event.seq::int AS seq`
+    RETURNING run_event.seq::int AS seq,
+      pg_notify(${CHANNEL}, json_build_object('kind', 'event', 'runID', run_id)::text)::text AS notified`
   if (!rows[0]) {
     const found: { owner: string }[] = await sql`SELECT owner FROM run WHERE id = ${runID}`
     if (owner !== undefined && found[0] && found[0].owner !== owner) throw new Waits.Superseded()

@@ -143,7 +143,7 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         const run = await engine.store.get(c.req.param("runID"))
         const allowed = run && Access.canManage(run.userID ?? null, Middleware.actorOf(c))
         // A run whose process died is cancelled too, before any sweep has continued it.
-        if (!allowed || !(engine.cancel(run.id) || (await engine.cancelOrphan(run.id))))
+        if (!allowed || !(await engine.cancelAnywhere(run.id)))
           return Http.error("not_found", "No running run with that ID")
         return Http.empty()
       })
@@ -155,7 +155,7 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         if ("response" in input) return input.response
         const data = input.data
         if ("message" in data)
-          return engine.send(run.id, data.message)
+          return (await engine.sendAnywhere(run.id, data.message))
             ? Http.empty()
             : Http.error("not_found", "No running run with that ID")
         const responder = responderOf(Middleware.actorOf(c))
@@ -193,7 +193,8 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         .catch(() => ended.resolve())
     })
     // A finished run replayed from after its end has nothing more to send, and a client may have left meanwhile.
-    if (!engine.isActive(runID) || disconnected.aborted) void sending.then(() => ended.resolve())
+    if ((!engine.isActive(runID) && !engine.isFollowing(runID)) || disconnected.aborted)
+      void sending.then(() => ended.resolve())
     await ended.promise
     unsubscribe()
   }

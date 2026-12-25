@@ -1,0 +1,190 @@
+import { describe, expect, test } from "bun:test"
+
+import type { Event } from "@xone/contracts/event"
+
+import { Agent } from "../src/agent"
+import { Engine } from "../src/engine"
+import type { Model } from "../src/model"
+import { Store } from "../src/store"
+import { PostgresStore } from "../src/store/postgres"
+import { tmpDatabase, url } from "./lib/postgres"
+
+if (!url) console.log("Skipping the PostgreSQL multi-process tests: XONE_TEST_DATABASE_URL is not set")
+
+/** `open` connects one more process to the same data. */
+const adapters = {
+  memory: async () => {
+    const store = Store.memory()
+    return { open: async () => store, [Symbol.asyncDispose]: async () => {} }
+  },
+  postgres: async () => {
+    const database = await tmpDatabase()
+    const opened: Store.Store[] = []
+    return {
+      async open() {
+        const store = await PostgresStore.open(database.url)
+        opened.push(store)
+        return store
+      },
+      async [Symbol.asyncDispose]() {
+        await Promise.all(opened.map((store) => store.close()))
+        await database[Symbol.asyncDispose]()
+      },
+    }
+  },
+}
+
+const created = { task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" }
+const outcome: Store.Outcome = {
+  status: "completed",
+  answer: "done",
+  steps: 1,
+  toolCalls: 0,
+  toolErrors: 0,
+  usage: { input: 1, output: 1, total: 2, cached: 0, cost: 0 },
+  messages: [],
+}
+
+async function until(check: () => boolean) {
+  const deadline = Date.now() + 10_000
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("Timed out")
+    await Bun.sleep(5)
+  }
+}
+
+/** An engine whose model answers only when its request is aborted or `release` is called. */
+function engine(store: Store.Store, options: Partial<Engine.Options> = {}) {
+  const released = Promise.withResolvers<void>()
+  const requests: Model.Request[] = []
+  const model: Model.Info = {
+    id: "held",
+    async generate(request) {
+      requests.push({ ...request, messages: structuredClone(request.messages), signal: undefined })
+      const aborted = Promise.withResolvers<never>()
+      request.signal?.addEventListener("abort", () => aborted.reject(new Error("aborted")), { once: true })
+      await Promise.race([released.promise, aborted.promise])
+      return {
+        message: { role: "assistant", content: "done" },
+        finishReason: "stop",
+        usage: { input: 1, output: 1, total: 2 },
+      }
+    },
+  }
+  const made = Engine.create({
+    model,
+    agents: Agent.registry([Agent.define({ name: "a", description: "a", prompt: "p", tools: [] })]),
+    store,
+    ruleset: { "*": "allow" },
+    permissionTimeoutMs: 60_000,
+    followPollMs: 20,
+    ...options,
+  })
+  return Object.assign(made, { requests, release: () => released.resolve() })
+}
+
+for (const [name, make] of Object.entries(adapters)) {
+  describe.skipIf(name === "postgres" && !url)(`Run requests from other processes (${name})`, () => {
+    test("are kept only while the owner holds its lease, and a cancel outlasts the outcome", async () => {
+      await using db = await make()
+      const store = await db.open()
+      await store.create({ ...created, id: "run_a" })
+      // The owner never renewed a lease.
+      expect(await store.requestCancel("run_a", 0)).toBe(false)
+      expect(await store.sendMessage("run_a", "hello", 0)).toBe(false)
+
+      await store.heartbeat("proc_1", 1_000)
+      expect(await store.requestCancel("run_a", 2_000)).toBe(false)
+      expect(await store.sendMessage("run_a", "one\u0000", 1_000)).toBe(true)
+      expect(await store.sendMessage("run_a", "two", 1_000)).toBe(true)
+      expect(await store.takeMessages("run_a", "proc_2")).toEqual([])
+      expect(await store.takeMessages("run_a", "proc_1")).toEqual(["one\u0000", "two"])
+      expect(await store.takeMessages("run_a", "proc_1")).toEqual([])
+
+      expect(await store.cancelRequested(["run_a"])).toEqual([])
+      expect(await store.requestCancel("run_a", 1_000)).toBe(true)
+      expect(await store.cancelRequested(["run_a", "run_missing"])).toEqual(["run_a"])
+      expect(await store.sendMessage("run_a", "late", 1_000)).toBe(false)
+      expect(await store.finish("run_a", "proc_1", outcome)).toMatchObject({ status: "aborted" })
+      expect(await store.get("run_a")).toMatchObject({ status: "aborted", stopReason: "cancelled" })
+      expect(await store.cancelRequested(["run_a"])).toEqual([])
+      expect(await store.requestCancel("run_a", 0)).toBe(false)
+    })
+
+    test("watchers of another process hear of stored events, cancels and live text", async () => {
+      await using db = await make()
+      const store = await db.open()
+      const other = await db.open()
+      const heard: Store.Signal[] = []
+      const stop = await other.watch((signal) => void (signal.kind !== "resync" && heard.push(signal)))
+      await store.create({ ...created, id: "run_a" })
+      await store.heartbeat("proc_1", 1_000)
+      await store.append("run_a", { type: "run.started", task: "t", agent: "a", model: "m" })
+      const live = { kind: "live" as const, runID: "run_a", from: "proc_1" }
+      await store.relay({ ...live, events: [{ type: "text.delta", step: 1, delta: "hi" }] })
+      await store.requestCancel("run_a", 1_000)
+
+      await until(() => heard.length === 3)
+      expect(heard).toEqual([
+        { kind: "event", runID: "run_a" },
+        { ...live, events: [{ type: "text.delta", step: 1, delta: "hi" }] },
+        { kind: "cancel", runID: "run_a" },
+      ])
+      await stop()
+    })
+
+    for (const lost of [false, true]) {
+      test(`an engine follows, messages and cancels another's run${lost ? " with every signal lost" : ""}`, async () => {
+        await using db = await make()
+        const deaf = (store: Store.Store): Store.Store =>
+          lost ? { ...store, watch: async () => async () => {}, relay: async () => {} } : store
+        const first = engine(deaf(await db.open()))
+        const second = engine(deaf(await db.open()))
+        const run = await first.start({ task: "go" })
+        await until(() => first.requests.length === 1)
+        const seen: Event.Streamed[] = []
+        const stop = await second.subscribe(run.id, 0, (event) => void seen.push(event))
+        expect(second.isFollowing(run.id)).toBe(true)
+
+        expect(second.send(run.id, "no")).toBe(false)
+        expect(await second.sendAnywhere(run.id, "more")).toBe(true)
+        expect(await second.cancelAnywhere(run.id)).toBe(true)
+
+        await until(() => seen.some((event) => event.type === "run.finished"))
+        expect(seen.at(-1)).toMatchObject({ type: "run.finished", status: "aborted" })
+        expect(seen.map((event) => ("seq" in event ? event.seq : 0))).toEqual(seen.map((_, index) => index + 1))
+        expect(second.isFollowing(run.id)).toBe(false)
+        expect(await second.cancelAnywhere(run.id)).toBe(false)
+        expect(await second.sendAnywhere(run.id, "late")).toBe(false)
+        stop()
+        await first.close()
+        await second.close()
+      })
+    }
+
+    test("a cancel accepted for a process that then died closes the run instead of resuming it", async () => {
+      await using db = await make()
+      const time = { now: 1_000_000 }
+      const options = { now: () => time.now, leaseMs: 1_000 }
+      const store = await db.open()
+      // The first process stops listening and never looks, as one that hangs.
+      const first = engine(
+        { ...store, watch: async () => async () => {}, cancelRequested: async () => [] },
+        { ...options, followPollMs: 60_000 },
+      )
+      const second = engine(await db.open(), options)
+      const run = await first.start({ task: "go" })
+      await until(() => first.requests.length === 1)
+
+      expect(await second.cancelAnywhere(run.id)).toBe(true)
+      time.now += 5_000
+      expect(await second.recover({ resume: true })).toEqual({ resumed: [], interrupted: [run.id] })
+      expect(await store.get(run.id)).toMatchObject({ status: "aborted", stopReason: "cancelled" })
+      expect(second.requests).toEqual([])
+      first.release()
+      await until(() => !first.isActive(run.id))
+      await first.close()
+      await second.close()
+    })
+  })
+}
