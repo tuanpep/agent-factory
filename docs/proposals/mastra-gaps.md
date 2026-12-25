@@ -65,7 +65,7 @@ cost rules a direct `POST /api/runs` call already gets.
 
 - `Run.OriginKind` gains `"mcp"` (`{ kind: "mcp", tokenID? , keyID? }`). Every MCP call is unattended from the
   platform's view, so `unattended.onAsk` applies to permission asks, exactly as for webhooks and agent keys.
-- Each `tools/call` starts a new session in phase 1. Mapping an MCP session to one Xone session (so a follow-up call
+- Each `tools/call` starts a new session in phase 1. Mapping an MCP session to one Yellow Duck session (so a follow-up call
   continues the conversation) is phase 2. It needs an opt-in `sessionID` output field, because MCP clients do not
   expect tools to carry state.
 - **Long runs.** If the client sends a `progressToken`, the adapter forwards `step.finished` and `tool.called` as

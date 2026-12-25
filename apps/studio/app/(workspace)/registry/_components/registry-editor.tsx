@@ -787,7 +787,7 @@ export function RegistryEditor({
         onConfirm={applyReload}
         title={t("reloadTitle")}
         confirmLabel={t("reload")}
-        color="blue"
+        color="brand"
       >
         {t("reloadHint")}
       </ConfirmModal>

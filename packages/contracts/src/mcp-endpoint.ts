@@ -22,7 +22,7 @@ export const Query = z.object({
    */
   label: z.string().trim().min(1).max(64).default("production"),
   /**
-   * Opt in to mapping this MCP session to one Xone session: the first `ask_<agent>` call creates it and later
+   * Opt in to mapping this MCP session to one Yellow Duck session: the first `ask_<agent>` call creates it and later
    * calls in the same MCP session continue that conversation. Accepts `true`/`1` to enable.
    */
   session: z
@@ -114,7 +114,7 @@ export const RunResult = z.object({
   warnings: z.array(z.string()).optional(),
   answer: z.string(),
   presentation: Presentation.Info.optional(),
-  /** The Xone session when the MCP session is mapped to one. */
+  /** The Yellow Duck session when the MCP session is mapped to one. */
   sessionID: z.string().optional(),
 })
 export type RunResult = z.infer<typeof RunResult>

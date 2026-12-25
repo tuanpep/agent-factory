@@ -1,8 +1,8 @@
-# Xone Agent Factory — Platform Blueprint
+# Yellow Duck — Platform Blueprint
 
 **Design proposal · 2026-12-23 · Code snapshot `8b0e9ec`**
 
-**Redesign Xone from first principles while keeping the existing engine.** Xone should be a production platform for
+**Redesign Yellow Duck from first principles while keeping the existing engine.** Yellow Duck should be a production platform for
 building, testing, releasing, running and governing AI agents. Start with one guarantee: the agent revision a builder
 tests must be the revision the platform validates and executes.
 
@@ -12,7 +12,7 @@ target design, not measured results or features guaranteed to exist today.
 
 ## 1. Product vision
 
-What must be true for an organization to trust Xone with its business operations?
+What must be true for an organization to trust Yellow Duck with its business operations?
 
 | Pillar | Responsibility | Success condition |
 |---|---|---|
@@ -96,7 +96,7 @@ Organization / workspace (proposed scope)
 ```
 
 Decide who owns shared resources and how scopes isolate them before expanding access. This hierarchy is a design
-option, not a claim that Xone already implements organization and workspace tenancy.
+option, not a claim that Yellow Duck already implements organization and workspace tenancy.
 
 | Concept | Definition |
 |---|---|
@@ -621,7 +621,7 @@ including candidate identity, permissions, storage, client behavior and migratio
 |---|---|
 | Product | Production agent lifecycle platform |
 | Architecture | Modular monolith with explicit logical planes |
-| Runtime | Extend the existing Xone engine |
+| Runtime | Extend the existing Yellow Duck engine |
 | Agent definition | Declarative, versioned data |
 | Execution | One admission contract and immutable resolved candidates |
 | Authorization | Recheck current authority at sensitive boundaries |

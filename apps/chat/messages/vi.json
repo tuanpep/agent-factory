@@ -1,6 +1,6 @@
 {
   "App": {
-    "name": "Xone Chat",
+    "name": "Yellow Duck Chat",
     "description": "Trợ lý đa năng: đọc tệp đầu vào trong thư mục làm việc và có thể lưu tệp tải xuống sau khi được duyệt."
   },
   "Auth": {

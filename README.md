@@ -1,6 +1,6 @@
-# Agent playground
+# Yellow Duck
 
-A generic agent engine with an HTTP server and two sites: **Xone Chat**, where people give agents tasks, and **Xone
+A generic agent engine with an HTTP server and two sites: **Yellow Duck Chat**, where people give agents tasks, and **Yellow Duck
 Studio**, where they build them. Agents work with their session's files in object storage, an optional read-only
 `workspace/` folder, the web and the time.
 
@@ -8,7 +8,7 @@ Studio**, where they build them. Agents work with their session's files in objec
 cp .env.example .env
 bun install
 docker compose up -d postgres minio minio-init                  # runs, agents and skill files are stored here
-bun run dev                                                     # server :3001, Chat :3000, Studio :3002
+bun run dev                                                     # server :3001, Chat :3000, Studio :3002, landing page :3003
 ```
 
 Behavior lives in persisted platform settings managed through the admin API (`GET /api/settings`, `PUT /api/settings`):
@@ -24,11 +24,11 @@ OAuth setup also needs `XONE_PUBLIC_ORIGIN`.
 
 ```bash
 cp .env.example .env
-docker compose up --build                                       # Chat :3000, Studio :3002, server :3001
+docker compose up --build                                       # Chat :3000, Studio :3002, landing page :3003, server :3001
 ```
 
-One [Dockerfile](Dockerfile) builds three images. `server` runs `apps/server` on Bun from TypeScript source with
-production dependencies only. `chat` and `studio` are Next.js standalone builds run by Node. The browser calls
+One [Dockerfile](Dockerfile) builds four images. `server` runs `apps/server` on Bun from TypeScript source with
+production dependencies only. `chat`, `studio` and `landing` are Next.js standalone builds run by Node. The browser calls
 `/api/*` on the site, which forwards it to `http://server:3001` over the compose network; that URL is fixed at build time
 (`XONE_SERVER_URL` build argument).
 
@@ -254,8 +254,9 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
 
 | Path                 | What it is                                                                                                    |
 | -------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `apps/chat`          | Xone Chat: give agents tasks and approve what they do. Forwards only the calls it makes.                      |
-| `apps/studio`        | Xone Studio: configuration and admin console for building agents and shared parts.                            |
+| `apps/chat`          | Yellow Duck Chat: give agents tasks and approve what they do. Forwards only the calls it makes.               |
+| `apps/studio`        | Yellow Duck Studio: configuration and admin console for building agents and shared parts.                     |
+| `apps/landing`       | Public landing page. No session and no API calls; links to Chat and Studio.                                   |
 | `apps/server`        | Bun + Hono HTTP + SSE server. Agent API; recovers orphaned runs at startup.                                   |
 | `apps/cli`           | `xone toolbox` and `xone skill\|prompt\|policy\|agent validate \| diff \| push \| pull \| promote`: manifest CLI over the contracts `Client`. |
 | `packages/contracts` | Browser-safe Zod schemas, the route table (`Api`), a typed `Client`, SSE framing, IDs.                        |
@@ -1483,7 +1484,7 @@ field is the agent's name at the time, for display.
 | `POST /api/runs/:runID/writes/:writeID/review`                 | Record once whether an unknown write was applied: `{ outcome, reference?, url? }`.                                                                                                                                    |
 | `GET /api/runs/:runID/audit`                                   | The run and its delegated runs, explained without inputs or payloads. Its user or an admin only. |
 | `GET /api/runs/:runID/audit/export`                            | The same as a JSON attachment; access is decided again on each export. |
-| `POST/GET/DELETE /api/mcp`                                     | Streamable HTTP MCP endpoint: `ask_<agent>` tools for the agents the bearer token may run. Bearer tokens only; `?label=` defaults to `production`, `?session=true` maps the MCP session to one Xone session.          |
+| `POST/GET/DELETE /api/mcp`                                     | Streamable HTTP MCP endpoint: `ask_<agent>` tools for the agents the bearer token may run. Bearer tokens only; `?label=` defaults to `production`, `?session=true` maps the MCP session to one Yellow Duck session.          |
 | `GET /api/sessions`                                            | One page of sessions, pinned first then newest. Query `q`, `agentIDs` (comma-separated), `time`, `archived`, `limit`, `offset`. Answers `{ items, total, counts }`.                                                   |
 | `GET /api/search`                                              | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                                                                  |
 | `POST /api/sessions`                                           | Start a session. Body `{ agentID?, label?, version?, title? }`; resolves `production` by default and pins the agent and policy versions. Answers `201`.                                                               |
@@ -1617,7 +1618,7 @@ digits, 30-second steps with ±1 step tolerance and replay protection; the secre
 the last accepted step is stored with the account. Enrollment returns the secret and `otpauth` URI once and requires
 the keyring; confirming a code returns ten single-use recovery codes once (stored only as SHA-256 hashes). Disabling
 MFA requires a fresh TOTP or unused recovery code. Passkeys are WebAuthn credentials with single-use server-side
-challenges that last five minutes; the RP name is `Xone`, user verification is required, and the RP ID and expected
+challenges that last five minutes; the RP name is `Yellow Duck`, user verification is required, and the RP ID and expected
 origins come from `XONE_ALLOWED_HOSTS` through app config (never from the request). Loopback hosts use `http`, other
 hosts must use `https`, and each allowed host alias gets its own RP ID. Public key material and counters stay on the
 server; metadata is listed and removed through `/api/auth/passkeys`. A passkey is both a passwordless sign-in method
@@ -1930,9 +1931,9 @@ run's text plus one `resource_link` per output artifact, and `structuredContent`
 answer, presentation and, for a mapped session, the session ID. A run that does not complete answers with `isError`.
 The task is labelled as untrusted input.
 
-By default each call starts a run with no Xone session, and a permission `ask`, question or connection request is
+By default each call starts a run with no Yellow Duck session, and a permission `ask`, question or connection request is
 refused at once because no person is present. Add `?session=true` (or `?session=1`) to the endpoint URL to opt in to
-mapping one MCP session to one Xone session: the first `ask_<agent>` call creates it, and later calls in the same MCP
+mapping one MCP session to one Yellow Duck session: the first `ask_<agent>` call creates it, and later calls in the same MCP
 session continue that conversation (the same agent must be used). When the client declares form elicitation in its
 `initialize` capabilities, `permission.asked` and `input.requested` are sent as MCP `elicitation/create` form requests
 instead of refusals; the answers go through the same permission and input paths as HTTP, so the event log keeps its

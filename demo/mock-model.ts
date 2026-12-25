@@ -1,4 +1,4 @@
-// Deterministic OpenAI-compatible Chat Completions server for the Xone demo.
+// Deterministic OpenAI-compatible Chat Completions server for the Yellow Duck demo.
 // It calls get_current_time or write_file when the demo agent offers them, then answers from the tool result.
 // No network or API key is needed: point a Studio model provider at http://127.0.0.1:${DEMO_MODEL_PORT}/v1.
 
@@ -74,7 +74,7 @@ function decide(body: RequestBody): Reply {
 
   const last = messages.at(-1)
   if (last?.role === "tool") return answerFromTool(messages, last)
-  if (last?.role !== "user") return { text: "This is the Xone demo assistant." }
+  if (last?.role !== "user") return { text: "This is the Yellow Duck demo assistant." }
 
   const prompt = textOf(last.content)
   if (/\b(write|save|note|file)\b/i.test(prompt)) {
@@ -86,7 +86,7 @@ function decide(body: RequestBody): Reply {
           name: writeTool,
           arguments: {
             filename,
-            content: `# Demo note\n\nWritten by the Xone demo assistant.\n\nRequest: ${prompt}\n`,
+            content: `# Demo note\n\nWritten by the Yellow Duck demo assistant.\n\nRequest: ${prompt}\n`,
           },
         },
       }
@@ -99,7 +99,7 @@ function decide(body: RequestBody): Reply {
   }
 
   return {
-    text: 'This is the Xone demo assistant. Ask **What time is it?** or **Write a demo note to demo-note.md**.',
+    text: 'This is the Yellow Duck demo assistant. Ask **What time is it?** or **Write a demo note to demo-note.md**.',
   }
 }
 

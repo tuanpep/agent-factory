@@ -1,6 +1,6 @@
 {
   "App": {
-    "name": "Xone Chat",
+    "name": "Yellow Duck Chat",
     "description": "General agent: reads local workspace inputs and can save downloadable files with approval."
   },
   "Auth": {

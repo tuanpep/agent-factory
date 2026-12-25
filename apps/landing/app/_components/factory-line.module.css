@@ -1,0 +1,22 @@
+/* The belt is drawn on the same 6px pixel as the robot, and runs on into the next station. */
+.station {
+  --pixel: 6px;
+
+  padding-block-end: calc(var(--pixel) * 4);
+  background:
+    linear-gradient(#1f1a0e, #1f1a0e) 0 100% / 100% var(--pixel) no-repeat,
+    repeating-linear-gradient(
+        90deg,
+        #8c8370 0 calc(var(--pixel) * 2),
+        #1f1a0e 0 calc(var(--pixel) * 4)
+      )
+      0 calc(100% - var(--pixel)) / 100% calc(var(--pixel) * 2) no-repeat,
+    linear-gradient(#1f1a0e, #1f1a0e) 0 calc(100% - var(--pixel) * 3) / 100%
+      var(--pixel) no-repeat;
+}
+
+.station svg {
+  display: block;
+  width: calc(var(--pixel) * 28);
+  height: calc(var(--pixel) * 16);
+}

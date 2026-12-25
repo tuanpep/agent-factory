@@ -38,10 +38,12 @@ const shade = (name: AntdPaletteName, index: number) =>
   antdPalettes[name][index] ?? BRAND_SEED;
 const role = (
   name: AntdPaletteName,
-  key: "filled" | "text" | "darkText" | "darkTintText",
+  key: "filled" | "text" | "darkText" | "darkTintText" | "stroke",
 ) => shade(name, antdPaletteRoles[name][key]);
 
 export const ANTD_COLOR_PRIMARY = BRAND_SEED;
+/** Brand lines on the light surface: focus borders, tab ink, nav indicators. */
+export const ANTD_COLOR_PRIMARY_STROKE = role("brand", "stroke");
 /** Success, error and warning text on the light surface. */
 export const ANTD_COLOR_SUCCESS = role("green", "text");
 export const ANTD_COLOR_ERROR = role("red", "text");
@@ -56,10 +58,12 @@ const d = (index: number) => neutralDark[index] ?? "#000000";
  */
 export const lightColors = {
   colorPrimary: BRAND_SEED,
-  colorLink: role("blue", "text"),
+  /** The brand as a line. The fill color is too bright to see on white. */
+  colorPrimaryStroke: ANTD_COLOR_PRIMARY_STROKE,
+  colorLink: role("brand", "text"),
   /** Primary text on hover and press, such as default buttons. */
-  colorPrimaryTextHover: shade("blue", 6),
-  colorPrimaryTextActive: shade("blue", 7),
+  colorPrimaryTextHover: role("brand", "text"),
+  colorPrimaryTextActive: role("brand", "text"),
   /** Body text: one step off black, which is gentler on white over long reads. */
   colorText: n(8),
   colorTextSecondary: n(6),
@@ -74,8 +78,8 @@ export const lightColors = {
   colorBorder: n(3),
   /** Dividers, card and table borders. */
   colorBorderSecondary: n(1),
-  colorBorderHover: BRAND_SEED,
-  colorBorderActive: shade("blue", 7),
+  colorBorderHover: ANTD_COLOR_PRIMARY_STROKE,
+  colorBorderActive: role("brand", "text"),
   /** Unchecked checkboxes and radios: 3:1 against the surface. */
   colorStrokeAccessible: n(6),
   /** Row and nav hover. */
@@ -101,10 +105,10 @@ export const lightColors = {
   colorWarning: ANTD_COLOR_WARNING,
   controlItemBgHover: withAlpha(n(7), 0.05),
   /** Selected option fill. */
-  controlItemBgActive: shade("blue", 0),
-  controlItemBgActiveHover: shade("blue", 1),
+  controlItemBgActive: shade("brand", 0),
+  controlItemBgActiveHover: shade("brand", 1),
   /** Focus ring around the primary border. */
-  controlOutline: withAlpha(BRAND_SEED, 0.22),
+  controlOutline: withAlpha(BRAND_SEED, 0.4),
   boxShadowTertiary:
     "0 1px 2px rgba(17, 19, 26, 0.08), 0 1px 3px rgba(17, 19, 26, 0.06)",
   /** Dropdowns, menus and popovers. */
@@ -124,9 +128,10 @@ export type SchemeColorKey = keyof SchemeColors;
  */
 export const darkColors: SchemeColors = {
   colorPrimary: BRAND_SEED,
-  colorLink: role("blue", "darkText"),
-  colorPrimaryTextHover: shade("blue", 3),
-  colorPrimaryTextActive: shade("blue", 2),
+  colorPrimaryStroke: BRAND_SEED,
+  colorLink: role("brand", "darkText"),
+  colorPrimaryTextHover: shade("brand", 3),
+  colorPrimaryTextActive: shade("brand", 2),
   colorText: d(0),
   colorTextSecondary: d(2),
   colorTextTertiary: d(2),
@@ -137,8 +142,8 @@ export const darkColors: SchemeColors = {
   colorTextDisabled: d(3),
   colorBorder: d(5),
   colorBorderSecondary: d(6),
-  colorBorderHover: shade("blue", 4),
-  colorBorderActive: shade("blue", 3),
+  colorBorderHover: shade("brand", 4),
+  colorBorderActive: shade("brand", 3),
   colorStrokeAccessible: d(2),
   colorFillHover: composite(withAlpha(d(0), 0.04), DARK_SURFACE),
   colorFillSelected: d(6),
@@ -154,9 +159,9 @@ export const darkColors: SchemeColors = {
   colorError: role("red", "darkText"),
   colorWarning: role("orange", "darkText"),
   controlItemBgHover: withAlpha(d(0), 0.05),
-  controlItemBgActive: withAlpha(shade("blue", 4), 0.18),
-  controlItemBgActiveHover: withAlpha(shade("blue", 4), 0.26),
-  controlOutline: withAlpha(shade("blue", 4), 0.4),
+  controlItemBgActive: withAlpha(shade("brand", 4), 0.18),
+  controlItemBgActiveHover: withAlpha(shade("brand", 4), 0.26),
+  controlOutline: withAlpha(shade("brand", 4), 0.4),
   boxShadowTertiary:
     "0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.3)",
   boxShadowSecondary:
@@ -276,8 +281,8 @@ export const antdComponentTokens = {
     fontWeight: 600,
   },
   Input: {
-    /** Focus turns the whole border brand blue and adds a soft ring. */
-    activeBorderColor: V.colorPrimary,
+    /** Focus turns the whole border brand amber and adds a soft ring. */
+    activeBorderColor: V.colorPrimaryStroke,
     activeShadow: `0 0 0 ${antdScalars.controlOutlineWidth}px ${V.controlOutline}`,
     hoverBorderColor: V.colorBorderHover,
     paddingInline: antdScalars.paddingXS - 1,
@@ -296,7 +301,7 @@ export const antdComponentTokens = {
     itemHoverColor: V.colorText,
     itemSelectedColor: V.colorText,
     /** Underline under the selected tab; hovered tabs show a neutral one. */
-    inkBarColor: V.colorPrimary,
+    inkBarColor: V.colorPrimaryStroke,
     inkBarHoverColor: V.colorBorderHover,
     inkBarHeight: 3,
     /** A small gap keeps each tab's underline separate from its neighbors. */
@@ -308,7 +313,7 @@ export const antdComponentTokens = {
     hoverBg: V.colorFillHover,
     selectedBg: V.colorFillSelected,
     selectedColor: V.colorText,
-    indicatorColor: V.colorPrimary,
+    indicatorColor: V.colorPrimaryStroke,
     indicatorWidth: 3,
   },
   Card: {
@@ -319,7 +324,7 @@ export const antdComponentTokens = {
     trackBg: V.colorBgInset,
     trackPadding: 2,
     itemSelectedBg: ANTD_COLOR_PRIMARY,
-    itemSelectedColor: "#ffffff",
+    itemSelectedColor: "#000000",
     itemColor: V.colorTextSecondary,
     /** Block padding so the control matches `controlHeight` (2 + p + 20 + p + 2). */
     itemPaddingBlock: `calc((${S.controlHeight} - 24px) / 2)`,

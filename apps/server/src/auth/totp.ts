@@ -16,7 +16,7 @@ export function generateSecret(bytes = 20) {
   return base32Encode(randomBytes(bytes))
 }
 
-export function otpauthUri(secret: string, account: string, issuer = "Xone") {
+export function otpauthUri(secret: string, account: string, issuer = "Yellow Duck") {
   const label = `${encodeURIComponent(issuer)}:${encodeURIComponent(account)}`
   const params = new URLSearchParams({
     secret,
@@ -25,7 +25,8 @@ export function otpauthUri(secret: string, account: string, issuer = "Xone") {
     digits: String(DIGITS),
     period: String(PERIOD_SECONDS),
   })
-  return `otpauth://totp/${label}?${params.toString()}`
+  // Authenticator apps show a "+" literally, so spaces are written as %20.
+  return `otpauth://totp/${label}?${params.toString().replaceAll("+", "%20")}`
 }
 
 export function stepAt(now = Date.now()) {

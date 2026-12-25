@@ -1,0 +1,166 @@
+{
+  "Meta": {
+    "title": "Yellow Duck: the factory for AI agents",
+    "description": "Design, test, release and run AI agents on one production line, on servers you own. People approve the steps that matter.",
+    "preview": "Yellow Duck: the factory for AI agents"
+  },
+  "NotFound": {
+    "title": "Page not found",
+    "body": "This address doesn’t match any page here.",
+    "home": "Go to the home page"
+  },
+  "Landing": {
+    "skip": "Skip to content",
+    "openChat": "Open Chat",
+    "openStudio": "Open Studio",
+    "nav": {
+      "label": "Main",
+      "menu": "Menu",
+      "how": "How it works",
+      "specs": "Specs",
+      "selfHost": "Self-host",
+      "questions": "Questions",
+      "docs": "Docs"
+    },
+    "hero": {
+      "title": "The factory for AI agents",
+      "body": "Design an agent, test it, release it and put it to work, all on one production line. Yellow Duck runs on your own servers, so the whole factory is yours.",
+      "start": "Set it up",
+      "source": "View source on GitHub",
+      "pause": "Pause animation"
+    },
+    "line": {
+      "title": "Every agent comes off the same line",
+      "body": "From first idea to daily work in five stops, with a check before anything goes live.",
+      "design": {
+        "title": "Design",
+        "body": "Write instructions, pick a model and connect tools. No code needed."
+      },
+      "test": {
+        "title": "Test",
+        "body": "Save real tasks as test cases, then run them against each new version."
+      },
+      "release": {
+        "title": "Release",
+        "body": "Block versions that fail their tests. Roll back to an earlier one whenever you need to."
+      },
+      "run": {
+        "title": "Run",
+        "body": "Start agents from chat, a schedule, a webhook or your own software."
+      },
+      "inspect": {
+        "title": "Inspect",
+        "body": "Look back at any run: the tools it used and who approved each step."
+      }
+    },
+    "control": {
+      "title": "You hold the stop button",
+      "body": "Give each tool a rule. When an agent reaches a step you marked “ask”, it stops and waits for a person.",
+      "allow": {
+        "title": "Allow",
+        "body": "Safe steps run on their own, like looking up an order."
+      },
+      "ask": {
+        "title": "Ask",
+        "body": "Risky steps wait for a yes, like sending a refund."
+      },
+      "deny": {
+        "title": "Deny",
+        "body": "Some steps never run, like deleting a customer."
+      }
+    },
+    "reuse": {
+      "title": "Build the first one. Reuse it for the rest.",
+      "parts": {
+        "title": "Shared parts",
+        "body": "Tools, prompts, skills and knowledge live in one library. Connect a system once and every agent can use it."
+      },
+      "teams": {
+        "title": "Agents that delegate",
+        "body": "An agent can hand part of a job to another agent, so each one stays small and good at one thing."
+      },
+      "models": {
+        "title": "Any model, any time",
+        "body": "Switch models or providers without rebuilding the agent, and set a backup for when one is down."
+      }
+    },
+    "specs": {
+      "title": "What it works with",
+      "models": {
+        "title": "Models",
+        "body": "Anthropic, and any provider with an OpenAI-compatible API, including models you run yourself."
+      },
+      "tools": {
+        "title": "Tools",
+        "body": "HTTP APIs, MCP servers, and built-in tools for files, web requests, memory and time."
+      },
+      "starts": {
+        "title": "Ways to start a run",
+        "body": "Chat, a schedule, a webhook, the HTTP API or another MCP client."
+      },
+      "knowledge": {
+        "title": "Knowledge",
+        "body": "Document collections agents can search, and memory that carries over between chats."
+      },
+      "releases": {
+        "title": "Releases",
+        "body": "Numbered agent versions, saved test cases, and rollback to an earlier version."
+      },
+      "limits": {
+        "title": "Limits",
+        "body": "Step, token and cost limits for each agent."
+      },
+      "access": {
+        "title": "Sign-in",
+        "body": "Passwords, passkeys, two-step verification and single sign-on, with separate roles for admins and other users."
+      },
+      "storage": {
+        "title": "Storage",
+        "body": "PostgreSQL for runs and agents. S3-compatible storage for files."
+      }
+    },
+    "selfHost": {
+      "title": "Run it on your own servers",
+      "body": "Docker Compose starts everything, including PostgreSQL and file storage. Before the last command, open .env and set the first admin account and an encryption key.",
+      "docker": "You need Docker with Compose, and an API key for a model provider or a model of your own.",
+      "admin": "Studio opens on port 3002. Sign in there, then add your model provider and first agent.",
+      "chat": "Chat opens on port 3000, where people give the agent work.",
+      "docs": "Read the setup guide",
+      "terminal": "Terminal"
+    },
+    "copy": {
+      "copy": "Copy",
+      "copied": "Copied",
+      "failed": "Couldn’t copy. Select the text instead."
+    },
+    "questions": {
+      "title": "Questions",
+      "timeout": {
+        "title": "What happens if nobody answers an approval?",
+        "body": "The request counts as declined after a time limit, and the step doesn’t run. The limit is 10 minutes unless an admin changes it."
+      },
+      "data": {
+        "title": "Where does our data go?",
+        "body": "Runs, files and settings stay in your own database and storage. The text an agent works with is sent to the model provider you choose, and tools send data to the services you connect. To keep everything in-house, use a model you host yourself."
+      },
+      "restart": {
+        "title": "What if the server restarts during a run?",
+        "body": "By default, the run continues from its last saved checkpoint. Runs that can’t continue safely are marked as interrupted."
+      },
+      "code": {
+        "title": "Do I need to write code to build an agent?",
+        "body": "No. You write instructions and pick a model and tools in Studio. To connect your own system, you describe its HTTP API or point to an MCP server."
+      },
+      "hosted": {
+        "title": "Is there a hosted version?",
+        "body": "No. You run Yellow Duck yourself."
+      }
+    },
+    "footer": {
+      "label": "Links",
+      "source": "Source code",
+      "issues": "Report a problem",
+      "language": "Language"
+    }
+  }
+}

@@ -19,6 +19,6 @@ it("formats Vietnamese home strings", () => {
   });
   expect(t("Shell.nav.agent")).toBe("Trợ lý");
   expect(t("Shell.settings")).toBe(sharedVi.Shell.settings);
-  expect(t("App.name")).toBe("Xone Chat");
+  expect(t("App.name")).toBe("Yellow Duck Chat");
   expect(Object.keys(mergeMessages(sharedEn, en).App)).toContain("language");
 });

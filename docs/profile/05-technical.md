@@ -4,8 +4,8 @@ The apps own HTTP and UI wiring; the contracts, execution loop, tools and config
 
 ```mermaid
 flowchart LR
-  Chat[Xone Chat] --> API[HTTP and event stream]
-  Studio[Xone Studio] --> API
+  Chat[Yellow Duck Chat] --> API[HTTP and event stream]
+  Studio[Yellow Duck Studio] --> API
   API --> Builder[Builder and live agent registry]
   API --> Engine[Run engine]
   Builder --> Engine

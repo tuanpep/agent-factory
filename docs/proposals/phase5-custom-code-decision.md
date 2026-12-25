@@ -1,12 +1,12 @@
 # Phase 5: custom-code operation decision
 
-Status: decision recorded 2026-12-17. No isolated external execution provider is approved, and no Xone-owned sandbox
+Status: decision recorded 2026-12-17. No isolated external execution provider is approved, and no Yellow Duck-owned sandbox
 or custom-code toolbox source is added. This is the documented rejection allowed by phase 5 because no real use case
 requires custom code.
 
 ## Decision
 
-Do not add a custom-code operation source or build a Xone-owned sandbox now.
+Do not add a custom-code operation source or build a Yellow Duck-owned sandbox now.
 A safe sandbox is a separate security project, not a small extension of HTTP tool
 configuration, and custom code remains an external MCP or later isolated execution integration.
 
@@ -14,7 +14,7 @@ No product use case, owner or workload in the repository needs code execution th
 native core tools or MCP servers cannot express. Adding a provider without an approved use case would introduce a
 second execution boundary, credential surface and network egress path without a consumer.
 
-Custom code today goes through external MCP servers, which already run outside Xone and compile into `Tool.Info`
+Custom code today goes through external MCP servers, which already run outside Yellow Duck and compile into `Tool.Info`
 instances, so they use the existing parse → permission → execute ordering, approval policy, redaction and audit
 requirements. The current [toolbox contract](../../packages/contracts/src/toolbox.ts) also includes OpenAPI and MCP
 sources; it does not define a `code`, `custom-code` or `sandbox` source. Contract and builder tests cover the custom-code boundary.
@@ -23,10 +23,10 @@ sources; it does not define a `code`, `custom-code` or `sandbox` source. Contrac
 
 | Option | Assessment |
 | --- | --- |
-| Xone-owned sandbox (local process, container or microVM) | Rejected. Isolation, image lifecycle, patching and escape prevention make it a separate security project; phase 1 lists arbitrary code execution as a non-goal. |
+| Yellow Duck-owned sandbox (local process, container or microVM) | Rejected. Isolation, image lifecycle, patching and escape prevention make it a separate security project; phase 1 lists arbitrary code execution as a non-goal. |
 | Hosted code-execution provider (for example E2B, Modal Sandboxes, Cloudflare Sandbox SDK, Fly Machines, AWS Lambda or Daytona) | Not approved. None has a real use case or owner now; each adds third-party data processing, egress and billing, and needs a security review of its isolation and credential handling. |
-| External MCP server | Approved path today. Operators configure an MCP server through the existing registry and toolbox model; it runs outside Xone and executes through the shared `Tool.Info` port with the existing permission, approval, redaction and audit rules. |
-| Code execution inside the Xone server process | Rejected. It would end the server's trust boundary and bypass isolation. |
+| External MCP server | Approved path today. Operators configure an MCP server through the existing registry and toolbox model; it runs outside Yellow Duck and executes through the shared `Tool.Info` port with the existing permission, approval, redaction and audit rules. |
+| Code execution inside the Yellow Duck server process | Rejected. It would end the server's trust boundary and bypass isolation. |
 
 ## Requirements if a provider is proposed later
 

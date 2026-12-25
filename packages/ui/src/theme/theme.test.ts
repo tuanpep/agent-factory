@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import {
   ANTD_COLOR_ERROR,
   ANTD_COLOR_PRIMARY,
+  ANTD_COLOR_PRIMARY_STROKE,
   ANTD_COLOR_SUCCESS,
   ANTD_PRIMARY_SHADE,
   antdColorVars,
@@ -76,12 +77,12 @@ const contrast = (text: string, background: string, surface: string) => {
 };
 
 test("uses compact AI-console tokens", () => {
-  expect(resolved.primaryColor).toBe("blue");
+  expect(resolved.primaryColor).toBe("brand");
   expect(resolved.primaryShade).toBe(ANTD_PRIMARY_SHADE);
   expect(resolved.defaultRadius).toBe("md");
   expect(resolved.autoContrast).toBe(true);
   expect(resolved.fontFamily).toContain("-apple-system");
-  expect(resolved.colors.blue[ANTD_PRIMARY_SHADE]).toBe(ANTD_COLOR_PRIMARY);
+  expect(resolved.colors.brand[ANTD_PRIMARY_SHADE]).toBe(ANTD_COLOR_PRIMARY);
   expect(resolved.colors.green).toContain(ANTD_COLOR_SUCCESS);
   expect(resolved.colors.red).toContain(ANTD_COLOR_ERROR);
   expect(resolved.colors.dark[8]).toBe(darkColors.colorBgContainer);
@@ -133,7 +134,7 @@ test("styles line tabs like Ant", () => {
   expect(theme.components?.Tabs?.defaultProps).toMatchObject({
     variant: "default",
     radius: 0,
-    color: "blue",
+    color: "brand",
   });
 
   expect(variables.variables["--antd-tab-gap"]).toBe("4px");
@@ -141,7 +142,9 @@ test("styles line tabs like Ant", () => {
   expect(resolveVar("var(--antd-tab-color)", "light")).toBe(
     lightColors.colorTextSecondary,
   );
-  expect(resolveVar("var(--antd-tab-ink)", "light")).toBe(ANTD_COLOR_PRIMARY);
+  expect(resolveVar("var(--antd-tab-ink)", "light")).toBe(
+    ANTD_COLOR_PRIMARY_STROKE,
+  );
   expect(variables.variables["--antd-tab-ink-height"]).toBe("3px");
 });
 
@@ -173,6 +176,13 @@ describe.each(["light", "dark"] as const)("%s scheme", (scheme) => {
     }
     expect(contrast(colors.colorLink, body, body)).toBeGreaterThan(4.5);
     expect(contrast(colors.colorError, body, body)).toBeGreaterThan(4.5);
+  });
+
+  test("keeps brand lines and focus at 3:1 or more", () => {
+    const body = colors.colorBgContainer;
+    for (const line of [colors.colorPrimaryStroke, colors.colorBorderHover]) {
+      expect(contrast(line, body, body)).toBeGreaterThanOrEqual(3);
+    }
   });
 
   test.each(Object.keys(antdPaletteRoles))(
@@ -236,13 +246,13 @@ test("links follow the scheme's anchor color", () => {
 
 test("resolves filled variants to palette steps", () => {
   const primary = resolved.variantColorResolver({
-    color: "blue",
+    color: "brand",
     theme: resolved,
     variant: "filled",
   });
 
   expect(resolveVar(primary.background, "light")).toBe(ANTD_COLOR_PRIMARY);
-  expect(resolveVar(primary.hover, "light")).toBe(antdPalettes.blue[6]);
+  expect(resolveVar(primary.hover, "light")).toBe(antdPalettes.brand[6]);
   expect(resolveVar(primary.background, "dark")).toBe(ANTD_COLOR_PRIMARY);
 });
 

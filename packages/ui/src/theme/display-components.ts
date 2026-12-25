@@ -36,7 +36,9 @@ export const displayComponents = {
   ThemeIcon: ThemeIcon.extend({
     defaultProps: { size: antdScalars.controlHeightSM + 4, variant: "light" },
   }),
-  Loader: Loader.extend({ defaultProps: { size: "sm" } }),
+  Loader: Loader.extend({
+    defaultProps: { size: "sm", color: antdColorVars.colorPrimaryStroke },
+  }),
   Divider: Divider.extend({
     defaultProps: { color: antdColorVars.colorBorderSecondary },
   }),

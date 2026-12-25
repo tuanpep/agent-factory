@@ -57,7 +57,7 @@ export const MANIFEST_LABELS: PathLabelOptions = {
     noRemember: "Never remembered tools",
     permission: "Permissions",
     rules: "Rules",
-    xoneId: "Xone ID",
+    xoneId: "Yellow Duck ID",
   },
 };
 

@@ -27,7 +27,7 @@ describe("WebAuthn option conversion", () => {
   it("decodes registration challenge, user id and exclusions", () => {
     const options = creationOptions({
       challenge: toBase64Url(bytes(1, 2, 3)),
-      rp: { id: "localhost", name: "Xone" },
+      rp: { id: "localhost", name: "Yellow Duck" },
       user: {
         id: toBase64Url(bytes(9, 8, 7)),
         name: "user@example.test",

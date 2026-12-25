@@ -184,7 +184,7 @@ function UpdatePinModal({
       }}
       title={t("title", { name: itemName })}
       confirmLabel={t("confirm")}
-      color="blue"
+      color="brand"
       pending={loading}
     >
       <Stack gap="md">

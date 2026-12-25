@@ -52,7 +52,7 @@ export async function mailLink(
   input: { to: string; kind: IdentityStore.TokenKind; link: string },
 ) {
   if (!mailer) return
-  const subject = input.kind === "invite" ? "You have been invited to Xone" : "Reset your Xone password"
+  const subject = input.kind === "invite" ? "You have been invited to Yellow Duck" : "Reset your Yellow Duck password"
   const action = input.kind === "invite" ? "Accept your invitation" : "Reset your password"
   await mailer
     .send({ to: input.to, subject, text: `${action}: ${input.link}` })

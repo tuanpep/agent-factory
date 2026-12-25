@@ -99,7 +99,7 @@ test("totp: accepts ±1 step, rejects reused codes, and builds recovery codes th
   const secret = Totp.generateSecret()
   expect(secret).toMatch(/^[A-Z2-7]{32}$/)
   const uri = Totp.otpauthUri(secret, "mfa@example.test")
-  expect(uri).toStartWith("otpauth://totp/Xone:mfa%40example.test?")
+  expect(uri).toStartWith("otpauth://totp/Yellow%20Duck:mfa%40example.test?")
   expect(uri).toContain(`secret=${secret}`)
   expect(uri).toContain("algorithm=SHA1")
   expect(uri).toContain("digits=6")

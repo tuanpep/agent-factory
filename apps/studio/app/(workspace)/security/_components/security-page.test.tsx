@@ -92,7 +92,7 @@ it("enrolls an authenticator with a QR code and downloads recovery codes", async
   mocks.mfaEnroll.mockResolvedValue({
     secret: "JBSWY3DPEHPK3PXP",
     otpauthUri:
-      "otpauth://totp/Xone:alice@example.test?secret=JBSWY3DPEHPK3PXP&issuer=Xone",
+      "otpauth://totp/Yellow%20Duck:alice@example.test?secret=JBSWY3DPEHPK3PXP&issuer=Yellow%20Duck",
   });
   mocks.mfaConfirm.mockResolvedValue({
     recoveryCodes: ["aaaa-bbbb", "cccc-dddd"],

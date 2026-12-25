@@ -16,10 +16,10 @@
 }
 
 :root[data-mantine-color-scheme="light"] {
-  --studio-field-border: #8c8f9b;
-  --antd-color-bg-layout: #f8f8f9;
-  --antd-color-border-secondary: #f0f0f2;
-  --mantine-color-text: #18181b;
+  --studio-field-border: #918d80;
+  --antd-color-bg-layout: #faf9f6;
+  --antd-color-border-secondary: #f1efe9;
+  --mantine-color-text: #1c1a14;
 }
 
 :root[data-mantine-color-scheme="dark"] {

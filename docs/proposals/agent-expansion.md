@@ -1,6 +1,6 @@
 # Agent expansion: one run contract from Studio to production
 
-**Recommendation: extend Xone's existing engine rather than embedding Mastra or building a second runner.** First
+**Recommendation: extend Yellow Duck's existing engine rather than embedding Mastra or building a second runner.** First
 make sure Studio, input validation and execution use the same agent revision. Then let builders author structured
 results and exercise files, approvals and warnings in Studio exactly as users experience them in Chat. These changes
 unlock existing runtime capabilities without first building a workflow designer, new model adapters or a judge.
@@ -9,13 +9,13 @@ This is research, not delivery approval. Parity means a builder can configure, t
 outcome, not that a tenant can upload TypeScript. The checklist comes from the live
 [Expand your agent](https://mastra.ai/docs/agents/overview#expand-your-agent) table. Implementation evidence is a
 separate static snapshot: [Mastra core](https://github.com/mastra-ai/mastra/tree/47f290f9cacecf5c29977091d0acf4dd1651a5dd/packages/core/src)
-at `47f290f` and Xone at `8b0e9ec`. No runtime reproduction is claimed. Missing means not found in the reviewed
+at `47f290f` and Yellow Duck at `8b0e9ec`. No runtime reproduction is claimed. Missing means not found in the reviewed
 contracts and wiring. This supplements the [platform review](platform-gap-review.md) and [Mastra gaps](mastra-gaps.md),
 not their historical status tables or issue tracking.
 
 ## Where expansion happens
 
-| Phase | Mastra | Xone counterpart |
+| Phase | Mastra | Yellow Duck counterpart |
 |---|---|---|
 | Define and register | [Mastra.addAgent](https://github.com/mastra-ai/mastra/blob/47f290f9cacecf5c29977091d0acf4dd1651a5dd/packages/core/src/mastra/index.ts#L3194) wires shared services; `getAgentById` retrieves the agent. | [Builder](../../packages/builder/src/builder.ts#L4390) resolves catalogs and selectors; [AgentSpec.compile](../../packages/agent/src/agent-spec.ts#L189) turns versioned data into instructions, visible/deferred tools, I/O and policy. [Host.create](../../packages/agent/src/host.ts#L82) supplies model clients and engine. |
 | Prepare | [Agent](https://github.com/mastra-ai/mastra/blob/47f290f9cacecf5c29977091d0acf4dd1651a5dd/packages/core/src/agent/agent.ts#L10372) `generate` and `stream` share plain execution. [createPrepareStreamWorkflow](https://github.com/mastra-ai/mastra/blob/47f290f9cacecf5c29977091d0acf4dd1651a5dd/packages/core/src/agent/workflows/prepare-stream/index.ts#L77) prepares tools and memory in parallel, joins results and can stop on an input tripwire. | [Engine.begin and launch](../../packages/agent/src/engine.ts#L542) select session and agent, snapshot settings, acquire a lease, assemble history, scoped recall, permissions, budgets and tools. `start` returns early; `run` waits. |
@@ -25,9 +25,9 @@ not their historical status tables or issue tracking.
 ## The eleven goals in scope
 
 Mastra symbols below refer to `agent/agent.ts` in the linked core snapshot unless a different source is linked.
-The three Xone columns describe current behavior; the last column is proposed.
+The three Yellow Duck columns describe current behavior; the last column is proposed.
 
-| Goal / Mastra mechanism | Xone runtime | Contract / API | Studio / Chat | Next decision |
+| Goal / Mastra mechanism | Yellow Duck runtime | Contract / API | Studio / Chat | Next decision |
 |---|---|---|---|---|
 | Call external APIs or services — `convertTools`, [executeToolCall](https://github.com/mastra-ai/mastra/blob/47f290f9cacecf5c29977091d0acf4dd1651a5dd/packages/core/src/loop/shared/steps/execute-tool-core.ts#L44) | Native, HTTP/OpenAPI and registry MCP; scoped [discovery](../../packages/agent/src/tool/search.ts) | [Toolbox refs](../../packages/contracts/src/agent-spec.ts#L14), subsets, shared/user auth | [Tool fields](../../apps/studio/app/(workspace)/agents/_components/tool-fields.tsx) expose discovery and auth | Keep toolboxes; preview resolved operations, effects and required connections. |
 | Keep context and preferences — [MessageHistory](https://github.com/mastra-ai/mastra/blob/47f290f9cacecf5c29977091d0acf4dd1651a5dd/packages/core/src/processors/memory/message-history.ts#L208), `WorkingMemory`, `SemanticRecall` | Session history plus [scoped lexical recall](../../packages/builder/src/memory-store.ts#L243), pins and opt-in extraction | [Memory](../../packages/contracts/src/memory.ts) review, purge, export | Settings and [personal controls](../../apps/chat/modules/agent/components/memory-panel.tsx) | Add typed preferences first; measure recall before adding embeddings. |

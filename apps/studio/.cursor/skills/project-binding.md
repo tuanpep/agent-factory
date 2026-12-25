@@ -39,7 +39,7 @@ The binding wins over generic kit defaults. These deviations are intentional (se
 | Env module               | `app/env.ts` (reads repo-root `.env`)                                                                                                                                                                                                                                                  |
 | Import alias             | `@/`                                                                                                                                                                                                                                                                                   |
 | Do not add               | `src/`, `pages/`, root `components/`, `hooks/`, `services/`, `middleware.ts` on Next.js 16+ (proxy lives in `proxy.ts`), `modules/`, cross-feature imports into another feature's `_components`/`_lib`, enterprise `api/`/`data/`/`domain/`/`ui` slice folders                         |
-| Product                  | Xone Studio configuration/admin console on `fe-next` placement. Design language: `docs/proposals/studio-design-language.md`. |
+| Product                  | Yellow Duck Studio configuration/admin console on `fe-next` placement. Design language: `docs/proposals/studio-design-language.md`. |
 
 ## Commands
 

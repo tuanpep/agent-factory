@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/package.json",
-  "name": "agent-playground",
-  "description": "Agent playground: a generic agent engine with a server, a chat site and a builder site",
+  "name": "yellow-duck",
+  "description": "Yellow Duck: a generic agent engine with a server, a chat site and a builder site",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.5",
@@ -10,6 +10,7 @@
     "dev:server": "bun run --cwd apps/server dev",
     "dev:chat": "bun run --cwd apps/chat dev",
     "dev:studio": "bun run --cwd apps/studio dev",
+    "dev:landing": "bun run --cwd apps/landing dev",
     "demo:model": "bun run demo/mock-model.ts",
     "demo:seed": "bun run demo/seed.ts",
     "xone": "bun run apps/cli/src/main.ts",

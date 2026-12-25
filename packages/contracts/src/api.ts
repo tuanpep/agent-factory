@@ -1145,7 +1145,7 @@ export const routes = {
   /**
    * The streamable HTTP MCP endpoint: JSON-RPC over POST, the server's SSE stream over GET and the session end
    * over DELETE. Bearer tokens only; the bodies are MCP messages, not the API's JSON shapes. `?session=true`
-   * maps the MCP session to one Xone session for follow-up calls.
+   * maps the MCP session to one Yellow Duck session for follow-up calls.
    */
   mcp: {
     post: { method: "POST", path: "/api/mcp", query: McpEndpoint.Query },

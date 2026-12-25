@@ -189,6 +189,11 @@ body {
   }
 }
 
+/* Mantine draws focus rings in the fill color, which is too bright to see on white. */
+:is(.mantine-focus-auto:focus-visible, .mantine-focus-always:focus) {
+  outline-color: var(--antd-color-primary-stroke);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mantine-Button-root {
     transition: none;

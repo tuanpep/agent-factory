@@ -32,7 +32,7 @@ export const MANIFEST_LABELS: PathLabelOptions = {
     provider: "Model provider",
     subagents: "Subagents",
     tools: "Tools",
-    xoneId: "Xone ID",
+    xoneId: "Yellow Duck ID",
   },
 };
 

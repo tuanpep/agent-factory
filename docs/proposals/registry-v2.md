@@ -279,7 +279,7 @@ metadata:
 | `name`                     | head `name`                             | Required; matches the registry name regex; the import key.                                                                            |
 | `description`              | head `description`, version snapshot    | Required by Agent Skills; snapshotted in the version because the model reads it to decide when to load the skill (4.1).                |
 | `metadata.version`         | exported version number                 | Decimal string (`"3"`) because Agent Skills metadata values are strings; omitted when exporting the draft; ignored on import.          |
-| `metadata.category`        | head `category`                         | Defaults to `common` when absent on import, so external Agent Skills folders need no Xone metadata.                                   |
+| `metadata.category`        | head `category`                         | Defaults to `common` when absent on import, so external Agent Skills folders need no Yellow Duck metadata.                                   |
 | `metadata.xone-id`         | head `id`                               | Export provenance only; never an import key (see Identity).                                                                           |
 | Markdown body              | version `spec.body`                     | Everything after the closing frontmatter `---`, preserved byte-for-byte.                                                               |
 | files beside `SKILL.md`    | version `spec.files`                    | Original file `name` and bytes, flat beside `SKILL.md`; duplicate names case-insensitively refused; `SKILL.md` itself is reserved.    |

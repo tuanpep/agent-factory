@@ -13,7 +13,7 @@ import { Hosts } from "@xone/contracts/hosts"
 
 /** WebAuthn challenges stay valid for five minutes and are consumed on first use. */
 export const CHALLENGE_TTL_MS = 5 * 60_000
-export const RP_NAME = "Xone"
+export const RP_NAME = "Yellow Duck"
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"])
 
