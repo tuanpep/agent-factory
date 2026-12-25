@@ -31,6 +31,8 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   `context`, so a resumed run chooses alike. It trims the request only, never `state.messages`, and never sends a tool
   call without its result. The record holds references and sizes, never content; a new source of content in a request
   must be accounted there.
+- Without a `compaction.triggerTokens` setting the trigger follows the context window (`Compaction.triggerFor`). A
+  summary without the `Prompts.SUMMARY_SECTIONS` headings never replaces history.
 - `repeatLimit` identical tool-call steps in a row get one nudge; twice that ends the run as `looped`.
 - An approval covers one call: its request ID is held in memory with the run, call, operation, target, arguments and
   attempt. An edit that changes the parsed arguments grants nothing; the edited call passes every check again and gets
@@ -81,6 +83,8 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 - A reply that reaches the output limit is never a finished one (`cutOff` in `loop.ts`): none of its tool calls is
   kept or run, it is continued at most `MAX_CONTINUATIONS` times, and then recorded with stop reason `output_limit`.
   Its parts pass the `output` guards one by one and again joined; `answerOnly` guards judge only the joined answer.
+  Every other model call (compaction summary, title, judges, classifier guardrail, memory extraction) checks for
+  `length` too and treats such a reply as no reply; a new call does the same.
 - A model refusal ends the run `failed` with stop reason `refusal`; adapters set `Model.Response.refusal`.
 - Tool failures never throw to the loop. `Tool.Error` messages go to the model; any other throw is reported as
   unexpected.

@@ -74,10 +74,13 @@ export const Info = z.object({
   maxTokens: z.number().int().positive().default(8192),
   /** Hard ceiling for any agent's run token budget; compile clamps larger values with a warning. */
   maxTokensCeiling: z.number().int().positive().default(1_000_000),
-  /** Summarize older steps once the estimated prompt size passes `triggerTokens`. Keeps `keepRecent` messages. */
+  /**
+   * Summarize older steps once the estimated prompt size passes `triggerTokens`. Keeps `keepRecent` messages. Unset,
+   * the trigger follows the model's recorded context window, or is 24000 when none is recorded.
+   */
   compaction: z
     .object({
-      triggerTokens: z.number().int().positive().default(24000),
+      triggerTokens: z.number().int().positive().optional(),
       keepRecent: z.number().int().positive().default(8),
     })
     .prefault({}),

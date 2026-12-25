@@ -15,6 +15,7 @@ import { Guard } from "@xone/agent/guard"
 import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
 import { AnthropicModel } from "@xone/agent/model/anthropic"
+import { Compaction } from "@xone/agent/compaction"
 import { ModelCapabilities } from "@xone/agent/model/capabilities"
 import { Input } from "@xone/agent/input"
 import type { Model } from "@xone/agent/model"
@@ -1802,6 +1803,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
         })
         if (!response) continue
         judgeSpend = { ...judgeSpend, cost: judgeSpend.cost + (response.usage?.cost ?? 0) }
+        // A cut-off verdict is no verdict: it is not scored.
+        if (response.finishReason === "length") {
+          console.error(`Judge scorer '${scorer.id}' reply for run ${runID} was cut off at the output limit.`)
+          continue
+        }
         const verdict = Scoring.parseVerdict(response.message.content ?? "")
         outcome = verdict ?? { value: 0, reason: "Judge returned an unreadable verdict" }
       } else if (check.type === "output_valid") {
@@ -7027,7 +7033,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       maxStepsCeiling: settings.maxStepsCeiling,
       maxTokens: settings.maxTokens,
       maxTokensCeiling: settings.maxTokensCeiling,
-      compaction: { triggerTokens: settings.compaction.triggerTokens, keepRecent: settings.compaction.keepRecent },
+      compaction: settings.compaction,
       toolOutputMaxChars: settings.toolOutputMaxChars,
       repeatLimit: settings.repeatLimit,
     })
@@ -11909,7 +11915,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
       },
       context: {
         ...AgentPreviewEstimate.context(agent),
-        ...(base.compaction ? { compactionTriggerTokens: base.compaction.triggerTokens } : {}),
+        ...(base.compaction
+          ? {
+              compactionTriggerTokens: Compaction.triggerFor(
+                base.compaction.triggerTokens,
+                windowTokens === undefined ? undefined : windowTokens - (agent.maxOutputTokens ?? base.maxTokens),
+              ),
+            }
+          : {}),
         ...(windowTokens === undefined ? {} : { windowTokens }),
       },
     })

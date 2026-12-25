@@ -336,6 +336,7 @@ async function judge(
         { role: "user", content: judgeSubject(assertion, outcome, events, context) },
       ],
     })
+    if (response.finishReason === "length") throw new Error("The judge reply was cut off at the output limit.")
     const reply = parseJudgeReply(response.message.content?.trim() ?? "")
     const passed = reply.score >= assertion.threshold
     const reason = reply.reason?.trim()

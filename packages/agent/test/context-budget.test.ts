@@ -237,7 +237,8 @@ describe("context budget", () => {
   })
 
   test("a small window compacts with the existing compaction and keeps the current task", async () => {
-    const summary = "## Goal\n- add up the receipts\n## Facts found\n- SUMMARY-5 total 42.50 EUR"
+    const summary =
+      "## Goal\n- add up\n## Decisions\n- none\n## Open work\n- none\n## Identifiers\n- SUMMARY-5 total 42.50 EUR"
     const world = boot(
       [
         say("Noted. " + filler("earlier-answer", 200)),

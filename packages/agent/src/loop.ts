@@ -88,8 +88,11 @@ export interface Options {
   writes?: Writes
   /** Safety net: the model decides when it is done, this decides when it must stop. */
   maxSteps: number
-  /** Compact the history once the last request used more than `triggerTokens` input tokens. Off when unset. */
-  compaction?: { triggerTokens: number; keepRecent: number }
+  /**
+   * Compact the history once the last request used more than `triggerTokens` input tokens. Off when unset; without
+   * `triggerTokens`, the trigger follows the model's context window (`Compaction.triggerFor`).
+   */
+  compaction?: { triggerTokens?: number; keepRecent: number }
   /**
    * The model's context window. When set, each request is chosen to fit it (see `ContextSelect`), the choice is
    * recorded, and the run stops before a call whose mandatory content cannot fit. Unset sends everything.
@@ -830,7 +833,8 @@ async function evaluate(
   state.usage = TokenUsage.add(state.usage, spent ?? { ...TokenUsage.empty(), cost })
   const called = { model: response?.model ?? model.id, ...(spent ? { usage: spent } : {}) }
   if (!response) return { ...unavailable(timeout.aborted ? "timeout" : "judge_error"), ...called }
-  const verdict = judge.verdict(response.message.content ?? "")
+  // A cut-off verdict may still parse, but it is not what the judge would have said.
+  const verdict = response.finishReason === "length" ? undefined : judge.verdict(response.message.content ?? "")
   if (!verdict) return { ...unavailable("unreadable_verdict"), ...called }
   return {
     ...base,
@@ -1656,13 +1660,14 @@ async function generate(
   }
   if (options.compaction) {
     const room = budget ? budget.windowTokens - budget.responseTokens : undefined
+    const trigger = Compaction.triggerFor(options.compaction.triggerTokens, room)
     const compacted = await Compaction.compact(state.messages, options.model, {
       ...options.compaction,
       // A window smaller than the trigger compacts sooner. A measured size already counts the tool definitions.
       ...(room === undefined
-        ? {}
+        ? { triggerTokens: trigger }
         : {
-            triggerTokens: Math.min(options.compaction.triggerTokens, room - (memory.measured ? 0 : tools)),
+            triggerTokens: Math.min(trigger, room - (memory.measured ? 0 : tools)),
             keep: state.context!.task,
             maxRequestTokens: room,
           }),

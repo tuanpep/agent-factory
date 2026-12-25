@@ -13,7 +13,8 @@ import { Prompts } from "../src/prompts"
 import { Store } from "../src/store"
 import { Tool } from "../src/tool"
 
-const GOOD = "## Goal\n- convert the receipts\n## Facts found\n- total 42.50 EUR on 2026-01-02"
+const GOOD =
+  "## Goal\n- add up\n## Decisions\n- none\n## Open work\n- none\n## Identifiers\n- total 42.50 EUR on 2026-01-02"
 const big = "x".repeat(400)
 const thinking = (signature: string) => ({
   thinking: [{ type: "thinking", thinking: "plan", signature }],

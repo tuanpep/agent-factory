@@ -256,6 +256,8 @@ async function extractCandidates(
       { role: "user", content: JSON.stringify(content) },
     ],
   })
+  // Thrown so the job is recorded as failed: part of a list would look like all of it.
+  if (response.finishReason === "length") throw new Error("The model reply was cut off at the output limit.")
   const parsed = CandidateReply.safeParse(parseJson(response.message.content ?? ""))
   if (!parsed.success) return []
   const entries = Array.isArray(parsed.data) ? parsed.data : parsed.data.candidates
@@ -430,7 +432,7 @@ async function applyCandidate(
     ],
   })
   const parsed = Decision.safeParse(parseJson(response.message.content ?? ""))
-  if (!parsed.success) {
+  if (response.finishReason === "length" || !parsed.success) {
     log(`Memory extraction ignored an unreadable consolidation decision for run '${source.runID ?? "unknown"}'.`)
     return
   }

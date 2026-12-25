@@ -215,7 +215,8 @@ export function create(options: Options) {
     // Consent or scope may have gone while the model was answering: what it said is then not kept.
     const gone = await refusal(run, policy)
     if (gone !== undefined) return { ...unavailable(gone), ...spent }
-    const verdict = Scoring.parseVerdict(response.message.content ?? "")
+    const verdict =
+      response.finishReason === "length" ? undefined : Scoring.parseVerdict(response.message.content ?? "")
     return { ...(verdict ? scored(verdict) : unavailable("unreadable_verdict")), ...spent }
   }
 
