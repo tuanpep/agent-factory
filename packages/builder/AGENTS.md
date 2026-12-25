@@ -70,6 +70,18 @@ live registry, and wires the engine to it. Any save or settings update recompile
   A new channel adapter implements `ChannelPort.Port` in `channel/`; it must be able to look a delivery up, and it
   reports `NotSent` only when the channel certainly took nothing. A channel action never carries admin rights.
 
+## Domain modules
+
+`builder.ts` wires domains; a domain's logic lives in its own module. `knowledge-bases.ts` is the pattern:
+
+- `create(deps)` returns the domain's part of `Builder.Info` plus only what compiling and previews read from it.
+  `builder.ts` mounts the former and passes the latter on.
+- Everything from outside is a field of the `Input` interface: stores, options, and functions for state the Builder
+  owns (settings, providers, who uses an item, the write queue, recompiling). The module never reaches into the
+  Builder's maps, and functions are read at call time so changes apply without rebuilding it.
+- State the domain owns (its compile cache, embedder cache) is created inside `create`.
+- Import `Builder` only as a type, so there is no runtime cycle.
+
 ## Tests
 
 `bun test` uses the memory store. Set `XONE_TEST_DATABASE_URL` (a server with pgvector) to also run the store tests

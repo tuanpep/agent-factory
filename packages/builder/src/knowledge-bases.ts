@@ -1,0 +1,420 @@
+export * as KnowledgeBases from "./knowledge-bases"
+
+import type { Model } from "@xone/agent/model"
+import { OpenAIModel } from "@xone/agent/model/openai"
+import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import type { Auth } from "@xone/contracts/auth"
+import { Id } from "@xone/contracts/id"
+import { Knowledge } from "@xone/contracts/knowledge"
+import type { Settings } from "@xone/contracts/settings"
+import type { Native } from "@xone/tools/native"
+
+import { Access } from "./access"
+import type { Artifacts } from "./artifacts"
+import type { Builder } from "./builder"
+import { Extract } from "./extract"
+import type { FileStore } from "./file-store"
+import { KnowledgeFiles } from "./knowledge-files"
+import { KnowledgeIndex } from "./knowledge-index"
+import type { KnowledgeStore } from "./knowledge-store"
+
+/** Everything knowledge needs from the Builder. Functions are read at call time, so settings and providers stay live. */
+export interface Input {
+  store: KnowledgeStore.Store
+  files: FileStore.Store
+  runs: Builder.Options["runs"]
+  artifacts?: Artifacts.Service
+  /** In place of the configured embedding model, for tests. */
+  embedder?: Model.Embedder
+  embedding: () => Settings.Info["knowledge"]["embedding"]
+  /** A model provider with a usable API key. */
+  provider: (id: string) => { baseUrl?: string; apiKey: string } | undefined
+  /** Why this base cannot be removed, when agents or releases still use it. */
+  removalBlocked: (id: string) => { errors: AgentSpecContract.FieldError[] } | undefined
+  /** The Builder's write queue, shared so knowledge writes never interleave with other writes. */
+  serialize: <T>(task: () => Promise<T>) => Promise<T>
+  /** Recompiles agents after a base is saved or removed. */
+  refresh: () => void
+  zodErrors: (issues: readonly { path: PropertyKey[]; message: string }[]) => AgentSpecContract.FieldError[]
+}
+
+export async function create(deps: Input) {
+  const { store } = deps
+  /** Compile cache of the stored bases: agents compile and the knowledge tool resolves access from it. */
+  const records = new Map<string, Knowledge.Info>()
+  for (const base of await store.listBases()) records.set(base.id, base)
+  const canRead = (base: Knowledge.Info, actor?: Auth.Actor) => !actor || Access.canReadKnowledge(base, actor)
+  const requireManage = (base: Knowledge.Info, actor: Auth.Actor) => {
+    if (!Access.canManage(base.ownerID, actor))
+      throw new Access.ForbiddenError("Only the knowledge base owner or an admin may change it")
+  }
+  async function ingest(
+    base: Knowledge.Info,
+    upload: Builder.Upload & { extractAs?: string },
+  ): Promise<Builder.SavedKnowledgeDocument> {
+    if (upload.bytes.byteLength > Knowledge.MAX_DOCUMENT_BYTES)
+      return {
+        errors: [{ path: ["file"], message: `The document is larger than ${Knowledge.MAX_DOCUMENT_BYTES} bytes` }],
+      }
+    const documents = await store.listDocuments(base.id)
+    if (documents.some((document) => document.name.toLowerCase() === upload.name.toLowerCase()))
+      return {
+        errors: [{ path: ["name"], message: `The knowledge base already has a document named '${upload.name}'` }],
+      }
+    const extracted = await Extract.text(upload.bytes, upload.extractAs ?? upload.name).catch(
+      (cause: unknown) => cause as Error,
+    )
+    if (extracted instanceof Error) return { errors: [{ path: ["file"], message: extracted.message }] }
+    const chunks = KnowledgeIndex.chunk(extracted)
+    const embedder = configuredEmbedder()
+    const embedding = embedder
+      ? await embedPassages(embedder, chunks).catch((cause: unknown) => cause as Error)
+      : undefined
+    if (embedding instanceof Error)
+      return {
+        errors: [{ path: ["file"], message: `Could not embed the document: ${embedding.message}` }],
+      }
+    const document: Knowledge.Document = {
+      id: Id.create("knowledgeDocument"),
+      knowledgeBaseID: base.id,
+      name: upload.name,
+      contentType: upload.contentType,
+      sizeBytes: upload.bytes.byteLength,
+      chars: extracted.length,
+      chunks: chunks.length,
+      uploadedAt: new Date().toISOString(),
+      revision: KnowledgeIndex.revision(upload.bytes),
+    }
+    await KnowledgeFiles.put(deps.files, document, upload.bytes, extracted)
+    try {
+      await store.addDocument(document, chunks, embedding)
+    } catch (cause) {
+      await deps.files.remove(KnowledgeFiles.keys(document))
+      throw cause
+    }
+    const updated = await store.getBase(base.id)
+    if (updated) records.set(base.id, updated)
+    return { document }
+  }
+  const toolStore: NonNullable<Native.Options["knowledge"]> = {
+    async list({ baseIDs, userID }) {
+      return baseIDs.flatMap((id) => {
+        const base = records.get(id)
+        return base && Access.canRetrieveKnowledge(base, userID)
+          ? [{ id: base.id, name: base.name, description: base.description }]
+          : []
+      })
+    },
+    async search({ baseIDs, userID, query, limit }) {
+      const allowed = baseIDs.filter((id) => {
+        const base = records.get(id)
+        return base !== undefined && Access.canRetrieveKnowledge(base, userID)
+      })
+      if (!allowed.length) return []
+      return search(allowed, query, limit)
+    },
+    async read({ baseIDs, userID, documentID }) {
+      const document = await store.getDocument(documentID)
+      if (!document || !baseIDs.includes(document.knowledgeBaseID)) return undefined
+      const base = records.get(document.knowledgeBaseID)
+      if (!base || !Access.canRetrieveKnowledge(base, userID)) return undefined
+      return { document, knowledgeBaseName: base.name, chunks: await store.documentChunks(documentID) }
+    },
+  }
+  const embedders = new Map<string, Model.Embedder>()
+  const configuredEmbedder = (): Model.Embedder | undefined => {
+    if (deps.embedder) return deps.embedder
+    const setting = deps.embedding()
+    if (!setting) return undefined
+    const provider = deps.provider(setting.provider)
+    if (!provider) return undefined
+    const { apiKey, baseUrl } = provider
+    const key = JSON.stringify([setting.provider, setting.model, baseUrl ?? null, apiKey])
+    const cached = embedders.get(key)
+    if (cached) return cached
+    const adapter = OpenAIModel.createEmbedder({
+      apiKey,
+      ...(baseUrl === undefined ? {} : { baseURL: baseUrl }),
+      model: setting.model,
+    })
+    const built: Model.Embedder = {
+      id: `${setting.provider}/${setting.model}`,
+      embed: (texts) => adapter.embed(texts),
+    }
+    embedders.set(key, built)
+    return built
+  }
+  const embedPassages = async (
+    embedder: Model.Embedder,
+    texts: readonly string[],
+  ): Promise<KnowledgeStore.ChunkEmbedding> => {
+    const vectors = await embedder.embed(texts)
+    if (vectors.length !== texts.length || vectors.some((vector) => !vector.length))
+      throw new Error(`The embedding model returned ${vectors.length} vectors for ${texts.length} passages`)
+    return { model: embedder.id, vectors }
+  }
+  const embedQuery = async (embedder: Model.Embedder, query: string): Promise<number[] | undefined> => {
+    const vector = await embedder
+      .embed([query])
+      .then((vectors) => vectors[0])
+      .catch(() => undefined)
+    return vector?.length ? vector : undefined
+  }
+  const search = async (
+    baseIDs: readonly string[],
+    query: string,
+    limit: number,
+    mode: Knowledge.SearchMode = "hybrid",
+  ): Promise<Knowledge.Hit[]> => {
+    if (!baseIDs.length) return []
+    if (mode === "hybrid") {
+      const embedder = configuredEmbedder()
+      if (embedder) {
+        const vector = await embedQuery(embedder, query)
+        if (vector)
+          return store.search({
+            baseIDs,
+            query,
+            limit,
+            queryVector: vector,
+            embeddingModel: embedder.id,
+          })
+      }
+    }
+    return store.search({ baseIDs, query, limit })
+  }
+  const api: Builder.Info["knowledge"] = {
+    list: async (actor) => (await store.listBases()).filter((base) => canRead(base, actor)),
+    get: async (id, actor) => {
+      const base = await store.getBase(id)
+      return base && canRead(base, actor) ? base : undefined
+    },
+    create: (input, actor) =>
+      deps.serialize(async () => {
+        const parsed = Knowledge.Input.safeParse(input)
+        if (!parsed.success) return { errors: deps.zodErrors(parsed.error.issues) }
+        const data = parsed.data
+        if ([...records.values()].some((base) => base.name.toLowerCase() === data.name.toLowerCase()))
+          return { errors: [{ path: ["name"], message: `A knowledge base named '${data.name}' already exists` }] }
+        const now = new Date().toISOString()
+        const base: Knowledge.Info = {
+          id: Id.create("knowledgeBase"),
+          name: data.name,
+          description: data.description,
+          visibility: data.visibility,
+          ownerID: actor.id,
+          documentCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        }
+        const saved = await store.createBase(base)
+        records.set(saved.id, saved)
+        deps.refresh()
+        return { base: structuredClone(saved) }
+      }),
+    update: (id, input, actor) =>
+      deps.serialize(async () => {
+        const current = await store.getBase(id)
+        if (!current) return undefined
+        requireManage(current, actor)
+        const parsed = Knowledge.Input.safeParse(input)
+        if (!parsed.success) return { errors: deps.zodErrors(parsed.error.issues) }
+        const data = parsed.data
+        if ([...records.values()].some((base) => base.id !== id && base.name.toLowerCase() === data.name.toLowerCase()))
+          return { errors: [{ path: ["name"], message: `A knowledge base named '${data.name}' already exists` }] }
+        const saved = await store.updateBase({
+          ...current,
+          name: data.name,
+          description: data.description,
+          visibility: data.visibility,
+          updatedAt: new Date().toISOString(),
+        })
+        records.set(saved.id, saved)
+        deps.refresh()
+        return { base: structuredClone(saved) }
+      }),
+    remove: (id, actor) =>
+      deps.serialize(async () => {
+        const base = await store.getBase(id)
+        if (!base) return false
+        requireManage(base, actor)
+        const blocked = deps.removalBlocked(id)
+        if (blocked) return blocked
+        const documents = await store.listDocuments(id)
+        await store.removeBase(id)
+        await deps.files.remove(documents.flatMap((document) => KnowledgeFiles.keys(document)))
+        records.delete(id)
+        deps.refresh()
+        return true
+      }),
+    documents: async (id, actor) => {
+      const base = await store.getBase(id)
+      if (!base || !canRead(base, actor)) return undefined
+      return store.listDocuments(id)
+    },
+    upload: (id, upload, actor) =>
+      deps.serialize(async () => {
+        const base = await store.getBase(id)
+        if (!base) return undefined
+        requireManage(base, actor)
+        return ingest(base, upload)
+      }),
+    promote: (id, input, actor) =>
+      deps.serialize(async () => {
+        const base = await store.getBase(id)
+        if (!base) return undefined
+        requireManage(base, actor)
+        const parsed = Knowledge.PromoteInput.safeParse(input)
+        if (!parsed.success) return { errors: deps.zodErrors(parsed.error.issues) }
+        if (!deps.artifacts)
+          return { errors: [{ path: ["artifactID"], message: "Artifact promotion is not configured" }] }
+        const found = await deps.artifacts.lookup(parsed.data.artifactID)
+        if (!found) return undefined
+        const run = await deps.runs.get(found.runID)
+        if (!run || !Access.canManage(run.userID ?? null, actor)) return undefined
+        const downloaded = await deps.artifacts.downloadByID(parsed.data.artifactID)
+        if (!downloaded) return undefined
+        const bytes = new Uint8Array(await downloaded.blob.arrayBuffer())
+        return ingest(base, {
+          name: parsed.data.name ?? downloaded.info.filename,
+          contentType: downloaded.info.mediaType,
+          bytes,
+          extractAs: downloaded.info.filename,
+        })
+      }),
+    download: async (id, documentID, actor) => {
+      const base = await store.getBase(id)
+      if (!base || !canRead(base, actor)) return undefined
+      const document = await store.getDocument(documentID)
+      if (!document || document.knowledgeBaseID !== id) return undefined
+      const blob = await deps.files.get(KnowledgeFiles.keys(document)[0])
+      return blob ? { document, blob } : undefined
+    },
+    documentText: async (id, documentID, actor) => {
+      const base = await store.getBase(id)
+      if (!base || !canRead(base, actor)) return undefined
+      const document = await store.getDocument(documentID)
+      if (!document || document.knowledgeBaseID !== id) return undefined
+      return KnowledgeFiles.text(deps.files, document)
+    },
+    removeDocument: (id, documentID, actor) =>
+      deps.serialize(async () => {
+        const base = await store.getBase(id)
+        if (!base) return false
+        requireManage(base, actor)
+        const document = await store.getDocument(documentID)
+        if (!document || document.knowledgeBaseID !== id) return false
+        const removed = await store.removeDocument(id, documentID)
+        if (!removed) return false
+        await deps.files.remove(KnowledgeFiles.keys(document))
+        const updated = await store.getBase(id)
+        if (updated) records.set(id, updated)
+        return true
+      }),
+    search: async (query, actor) => {
+      const scoped = query.knowledgeBaseID ? [await store.getBase(query.knowledgeBaseID)] : await store.listBases()
+      const allowed = scoped
+        .filter((base): base is Knowledge.Info => base !== undefined && canRead(base, actor))
+        .map((base) => base.id)
+      if (!allowed.length) return []
+      return search(allowed, query.q, query.limit ?? 5, query.mode)
+    },
+    preview: async (query, actor) => {
+      const requested =
+        query.knowledgeBaseIDs ??
+        (await store.listBases()).filter((base) => canRead(base, actor)).map((base) => base.id)
+      // The same two calls the knowledge tool makes for a run of this user, so preview and execution cannot differ.
+      const available = await toolStore.list({ baseIDs: requested, userID: actor.id })
+      const searched = new Set(available.map((base) => base.id))
+      const hits = searched.size
+        ? await toolStore.search({
+            baseIDs: [...searched],
+            userID: actor.id,
+            query: query.q,
+            limit: query.limit ?? 5,
+          })
+        : []
+      return {
+        hits,
+        sources: requested.map((id) => {
+          const base = records.get(id)
+          return {
+            knowledgeBaseID: id as Knowledge.Info["id"],
+            ...(base && canRead(base, actor) ? { name: base.name } : {}),
+            status: searched.has(id) ? ("searched" as const) : ("unavailable" as const),
+          }
+        }),
+      }
+    },
+    index: async (id, actor) => {
+      const base = await store.getBase(id)
+      if (!base || !canRead(base, actor)) return undefined
+      const embedder = configuredEmbedder()
+      const pending = embedder ? await store.pendingEmbeddings(embedder.id, id) : []
+      return KnowledgeIndex.status(
+        base.id,
+        await store.listDocuments(id),
+        embedder && { model: embedder.id, pending: new Set(pending.map((document) => document.id)) },
+      )
+    },
+    resolveCitations: async (citations, actor) => {
+      // Read from the store, not the compile cache, and once per ID: a run often cites one document many times.
+      const bases = once((id) => store.getBase(id))
+      const documents = once((id) => store.getDocument(id))
+      return Promise.all(
+        citations.map(async (citation) => {
+          const { knowledgeBaseID, documentID } = citation
+          const base = await bases(knowledgeBaseID)
+          if (!base || !canRead(base, actor)) return KnowledgeIndex.unavailable(citation)
+          return KnowledgeIndex.holds(citation, await documents(documentID))
+            ? citation
+            : KnowledgeIndex.unavailable(citation)
+        }),
+      )
+    },
+    reindex: (id, actor) =>
+      deps.serialize(async () => {
+        const base = await store.getBase(id)
+        if (!base) return undefined
+        requireManage(base, actor)
+        const embedder = configuredEmbedder()
+        if (!embedder)
+          return {
+            errors: [
+              {
+                path: ["embedding"],
+                message: "No embedding model is configured; set knowledge.embedding in platform settings",
+              },
+            ],
+          }
+        const pending = await store.pendingEmbeddings(embedder.id, id)
+        let chunks = 0
+        for (const document of pending) {
+          const textChunks = await store.documentChunks(document.id)
+          if (!textChunks.length) continue
+          const embedding = await embedPassages(embedder, textChunks).catch((cause: unknown) => cause as Error)
+          if (embedding instanceof Error)
+            return {
+              errors: [
+                { path: ["embedding"], message: `Could not embed document '${document.name}': ${embedding.message}` },
+              ],
+            }
+          await store.setEmbedding(document.id, embedding)
+          chunks += textChunks.length
+        }
+        return { result: { model: embedder.id, documents: pending.length, chunks } }
+      }),
+  }
+
+  return { records, canRead, toolStore, api }
+}
+
+/** Calls `load` once per key. */
+function once<T>(load: (key: string) => Promise<T>): (key: string) => Promise<T> {
+  const loaded = new Map<string, Promise<T>>()
+  return (key) => {
+    const found = loaded.get(key) ?? load(key)
+    loaded.set(key, found)
+    return found
+  }
+}
