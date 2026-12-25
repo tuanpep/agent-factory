@@ -24,6 +24,15 @@ export function scoreHandlers(app: Builder.Info) {
           }),
         )
       })
+      /** The builder requires a maintainer of the agent and reads only runs the caller may manage. */
+      .post(Api.routes.agent.scoreRuns.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.scoreRuns.body)
+        if ("response" in input) return input.response
+        const result = await app.scores.scoreRuns(c.req.param("agentID"), input.data, Middleware.actorOf(c))
+        if (!result) return Http.error("not_found", "No agent with that ID")
+        if ("errors" in result) return Http.invalid(result.errors)
+        return Http.json(result)
+      })
       .get(Api.routes.agent.scoreLabels.path, async (c) => {
         const agentID = c.req.param("agentID")
         if (!app.agents.get(agentID)) return Http.error("not_found", "No agent with that ID")

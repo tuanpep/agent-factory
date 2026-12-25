@@ -75,6 +75,7 @@ import { AgentTestConversation } from "./agent-test-conversation"
 import { AgentTestIsolation } from "./agent-test-isolation"
 import { AgentTestStore } from "./agent-test-store"
 import { AgentTestTrials } from "./agent-test-trials"
+import { CaseDrafts } from "./case-drafts"
 import { AgentStore } from "./agent-store"
 import { AgentPreviewEstimate } from "./agent-preview"
 import type { Artifacts } from "./artifacts"
@@ -107,6 +108,7 @@ import { ProviderSwitch } from "./provider-switch"
 import { ReleaseGate } from "./release-gate"
 import { RunAudit } from "./run-audit"
 import { Completion } from "./completion"
+import { PastScoring } from "./past-scoring"
 import { Sampling } from "./sampling"
 import { Revision } from "./revision"
 import { ScoreStore } from "./score-store"
@@ -616,6 +618,12 @@ export interface Info extends Host.Info {
    */
   agentTests: {
     /** Undefined when there is no such agent. */
+    /** Draft cases from the agent's prompt and the knowledge the actor's runs could read. Saves nothing. */
+    generate(
+      agentID: string,
+      input: AgentTest.GenerateInput,
+      actor?: Auth.Actor,
+    ): Promise<AgentTest.Drafts | { errors: FieldError[] } | undefined>
     list(agentID: string): Promise<AgentTest.Case[] | undefined>
     get(agentID: string, caseID: string): Promise<AgentTest.Case | undefined>
     create(agentID: string, input: AgentTest.CaseInput): Promise<AgentTest.Case | { errors: FieldError[] } | undefined>
@@ -1019,6 +1027,15 @@ export interface Info extends Host.Info {
   scores: {
     listByAgent(agentID: string): Promise<Score.Info[]>
     listByRun(runID: string): Promise<Score.Info[]>
+    /**
+     * Runs a configured scorer over chosen past runs. The actor must maintain the agent, and only runs the actor may
+     * manage are read. Undefined when there is no such agent.
+     */
+    scoreRuns(
+      agentID: string,
+      input: Score.RunsInput,
+      actor?: Auth.Actor,
+    ): Promise<Score.RunsResult | { errors: FieldError[] } | undefined>
     /** Records the owner's thumbs-up/down feedback on a finished run as a user score. Undefined when missing. */
     feedback(runID: string, input: Score.FeedbackInput): Promise<Score.Info | undefined>
     labelsByAgent(agentID: string): Promise<Score.Label[]>
@@ -1758,7 +1775,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const spec = record?.spec ?? specs.get(run.agentID)
     const scorers = spec?.scoring?.scorers ?? []
     if (!spec || !scorers.length) return
-    const agentVersion = agentVersionFor(run)
     const events = await options.runs.events(runID)
     const messages = await options.runs.messages(runID)
     const existing = new Set(
@@ -1792,19 +1808,133 @@ export async function create(config: Config.Resolved, options: Options): Promise
       } else {
         outcome = Scoring.evaluateAssertion(check, run, events)
       }
-      const score = Score.Info.parse({
+      await recordScorerScore(run, scorer.id, outcome, secrets)
+    }
+  }
+
+  function recordScorerScore(run: Run.Info, scorerID: string, outcome: Scoring.Outcome, secrets: readonly string[]) {
+    return recordScore(
+      Score.Info.parse({
         id: Id.create("score"),
-        runID,
+        runID: run.id,
         agentID: run.agentID,
-        agentVersion,
-        scorerID: scorer.id,
+        agentVersion: agentVersionFor(run),
+        scorerID,
         value: outcome.value,
         reason: Scoring.redactReason(outcome.reason, secrets),
         source: "scorer",
         createdAt: new Date().toISOString(),
-      })
-      await recordScore(score)
-    }
+      }),
+    )
+  }
+
+  /** Only the named provider and model, and their price, so no fallback with another price can answer. */
+  function pricedJudge(provider: string | undefined, model: string | undefined): Sampling.Judge | undefined {
+    // A named provider that cannot be used must not silently become another one.
+    const record = provider === undefined || !providerKeys.has(provider) ? undefined : providerRecords.get(provider)
+    const name = model ?? record?.info.models[0]
+    if (!provider || !record || !name) return undefined
+    const price = record.info.pricing?.[name]
+    return { model: host.modelFor({ provider }, name), ...(price ? { price } : {}) }
+  }
+
+  /** Requests that spend on past runs go one at a time, so two never pass the daily budget together. */
+  const pastScoringQueue = Queue.create()
+
+  async function scorePastRuns(
+    agentID: string,
+    raw: Score.RunsInput,
+    actor?: Auth.Actor,
+  ): Promise<Score.RunsResult | { errors: FieldError[] } | undefined> {
+    const spec = specs.get(agentID)
+    if (!spec) return undefined
+    if (actor) requireAgentMaintainer(agentID, actor)
+    const parsed = Score.RunsInput.safeParse(raw)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const input = parsed.data
+    const scorer = spec.scoring?.scorers.find((entry) => entry.id === input.scorerID)
+    if (!scorer) return { errors: [{ path: ["scorerID"], message: `The agent has no scorer '${input.scorerID}'` }] }
+    const judge =
+      scorer.check.type === "judge" ? pricedJudge(spec.provider, scorer.check.model ?? spec.model) : undefined
+    const price = judge?.price
+    // A cost limit cannot hold a call whose price is unknown.
+    if (scorer.check.type === "judge" && !price)
+      return {
+        errors: [
+          { path: ["scorerID"], message: "A judge needs a model provider on the agent with a price for its model" },
+        ],
+      }
+    return pastScoringQueue("past", () =>
+      PastScoring.score(
+        {
+          runs: options.runs,
+          scores: (runID) => scoreStore.listByRun(runID),
+          queue: scoringQueue,
+          secrets: runSecretValues,
+          record: recordScorerScore,
+          budget: judgeBudgetRemaining,
+          spend: (cost) => {
+            // Rolls the day over before adding.
+            judgeBudgetRemaining()
+            judgeSpend = { ...judgeSpend, cost: judgeSpend.cost + cost }
+          },
+          maxTokens: () => state.settings.maxTokens,
+        },
+        {
+          agentID,
+          scorer,
+          runIDs: input.runIDs,
+          maxCost: input.maxCost,
+          ...(judge && price ? { judge: { model: judge.model, price } } : {}),
+          allowed: (run) => !actor || Access.canManage(run.userID ?? null, actor),
+        },
+      ),
+    )
+  }
+
+  async function generateCases(
+    agentID: string,
+    raw: AgentTest.GenerateInput,
+    actor?: Auth.Actor,
+  ): Promise<AgentTest.Drafts | { errors: FieldError[] } | undefined> {
+    const spec = specs.get(agentID)
+    if (!spec) return undefined
+    if (actor) requireAgentMaintainer(agentID, actor)
+    const parsed = AgentTest.GenerateInput.safeParse(raw)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const { count } = parsed.data
+    const agent = registry.get(agentID)
+    const secrets = redactionValues()
+    const excerpts = (await knowledge.excerpts(spec.knowledgeBases ?? [], actor?.id, CaseDrafts.EXCERPT_CHARS)).map(
+      (excerpt) => ({ ...excerpt, text: redactText(excerpt.text, secrets) }),
+    )
+    const documents = [...new Set(excerpts.map((excerpt) => excerpt.document))]
+    const tools = agent ? host.engine.toolNames(agent) : []
+    const messages = CaseDrafts.messages(
+      {
+        description: redactText(spec.description ?? "", secrets),
+        prompt: redactText(agent?.prompt ?? spec.prompt ?? "", secrets),
+        tools,
+        excerpts,
+      },
+      count,
+    )
+    const response = await host
+      .modelFor(spec)
+      .generate({ messages, outputSchema: CaseDrafts.SCHEMA, signal: AbortSignal.timeout(120_000) })
+      .catch((cause: unknown) => ({ failed: redactText(message(cause), redactionValues()) }))
+    if ("failed" in response) return { errors: [{ path: ["model"], message: response.failed }] }
+    const judge = spec.provider !== undefined && providerKeys.has(spec.provider) ? spec.provider : undefined
+    const drafts = CaseDrafts.parse(redactText(response.message.content ?? "", redactionValues()), {
+      count,
+      tools,
+      documents,
+      ...(judge ? { judge } : {}),
+    })
+    if (!drafts.length)
+      return { errors: [{ path: ["model"], message: "The model returned no usable test case. Try again." }] }
+    const cost = response.usage?.cost
+    return AgentTest.Drafts.parse({ drafts, documents, ...(cost === undefined ? {} : { cost }) })
   }
 
   const sampling = Sampling.create({
@@ -1815,17 +1945,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       (await options.agents.version(run.agentID, agentVersionFor(run)))?.spec ?? specs.get(run.agentID),
     version: agentVersionFor,
     judge: (spec, policy) => {
-      const provider = policy.provider ?? spec?.provider
-      // A named provider that cannot be used must not silently become another one.
-      const record = provider === undefined || !providerKeys.has(provider) ? undefined : providerRecords.get(provider)
       const name =
         (policy.check.type === "judge" ? policy.check.model : undefined) ??
-        (policy.provider === undefined ? spec?.model : undefined) ??
-        record?.info.models[0]
-      if (!provider || !record || !name) return undefined
-      const price = record.info.pricing?.[name]
-      // Only the provider and model, so no fallback with another price can answer.
-      return { model: host.modelFor({ provider }, name), ...(price ? { price } : {}) }
+        (policy.provider === undefined ? spec?.model : undefined)
+      return pricedJudge(policy.provider ?? spec?.provider, name)
     },
     secrets: runSecretValues,
     ...(options.activeUser
@@ -1893,6 +2016,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       listByAgent: (agentID) => scoreStore.listByAgent(agentID),
       listByRun: (runID) => scoreStore.listByRun(runID),
       labelsByAgent: (agentID) => scoreStore.labelsByAgent(agentID),
+      scoreRuns: scorePastRuns,
       label: async (runID, scoreID, userID, input) => {
         const score = (await scoreStore.listByRun(runID)).find((entry) => entry.id === scoreID)
         if (score?.source !== "scorer") return undefined
@@ -1945,6 +2069,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     evaluations: sampling,
     agentTests: {
+      generate: generateCases,
       list: async (agentID) => (specs.has(agentID) ? agentTestStore.listCases(agentID) : undefined),
       get: (agentID, caseID) => agentTestStore.getCase(agentID, caseID),
       create: (agentID, input) =>

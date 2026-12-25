@@ -1502,6 +1502,16 @@
     },
     "tests": {
       "title": "Các trường hợp kiểm thử",
+      "generate": {
+        "review": "Xem lại",
+        "save": "Lưu ca kiểm thử",
+        "discard": "Bỏ",
+        "unsaved": "Bản nháp, chưa lưu",
+        "count": "Số bản nháp",
+        "action": "Tạo bản nháp",
+        "description": "Mô hình viết các ca kiểm thử nháp từ chỉ dẫn và tri thức của trợ lý này. Bản nháp không có tác dụng cho đến khi bạn xem lại và lưu.",
+        "documents": "Đã đọc trích đoạn từ: {names}"
+      },
       "description": "Các tác vụ và khẳng định đã lưu. Chạy chúng với bản nháp hiện tại hoặc một phiên bản đã xuất bản mà không xuất bản.",
       "empty": "Chưa có trường hợp kiểm thử nào.",
       "add": "Thêm trường hợp",
@@ -1988,6 +1998,25 @@
     },
     "runs": {
       "title": "Lượt chạy gần đây",
+      "scoring": {
+        "select": "Chọn",
+        "selectRun": "Chọn lượt chạy: {task}",
+        "scorer": "Bộ chấm điểm",
+        "maxCost": "Giới hạn chi phí (USD)",
+        "action": "Chấm các lượt đã chọn ({count})",
+        "noScorers": "Thêm bộ chấm điểm cho trợ lý này để chấm các lượt chạy cũ.",
+        "spent": "Đã chi ${value}",
+        "result": "{task}: {status}",
+        "statuses": {
+          "scored": "Đã chấm",
+          "already_scored": "Đã chấm trước đó",
+          "not_found": "Không truy cập được",
+          "unfinished": "Chưa hoàn thành",
+          "over_limit": "Chưa chấm: vượt giới hạn chi phí",
+          "over_budget": "Chưa chấm: hết ngân sách chấm trong ngày",
+          "failed": "Mô hình chấm không trả về kết quả"
+        }
+      },
       "description": "Các lượt chạy mới nhất của trợ lý này mà bạn xem được.",
       "task": "Nhiệm vụ",
       "status": "Trạng thái",

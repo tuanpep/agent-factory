@@ -21,6 +21,7 @@ import { useCallback, useState } from "react";
 
 import { FormSection } from "@/app/_components/form-section";
 import { LoadState } from "@/app/_components/load-state";
+import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { useResource } from "@/app/_lib/use-request";
 import {
@@ -386,17 +387,7 @@ function CaseCard({
   });
   const [model, setModel] = useState<AgentTest.Model>("scripted");
 
-  const messages = {
-    nameRequired: t("issues.nameRequired"),
-    taskRequired: t("issues.taskRequired"),
-    assertionsInvalid: t("issues.assertionsInvalid"),
-    conversationInvalid: t("issues.conversationInvalid"),
-    scriptInvalid: t("issues.scriptInvalid"),
-    datasetInvalid: t("issues.datasetInvalid"),
-    approvalsInvalid: t("issues.approvalsInvalid"),
-    trialsInvalid: t("issues.trialsInvalid"),
-    passRateInvalid: t("issues.passRateInvalid"),
-  };
+  const messages = caseMessages(t);
 
   async function act(work: () => Promise<void>) {
     setPending(true);
@@ -620,6 +611,218 @@ function CaseCard({
   );
 }
 
+const caseMessages = (t: (key: string) => string) => ({
+  nameRequired: t("issues.nameRequired"),
+  taskRequired: t("issues.taskRequired"),
+  assertionsInvalid: t("issues.assertionsInvalid"),
+  conversationInvalid: t("issues.conversationInvalid"),
+  scriptInvalid: t("issues.scriptInvalid"),
+  datasetInvalid: t("issues.datasetInvalid"),
+  approvalsInvalid: t("issues.approvalsInvalid"),
+  trialsInvalid: t("issues.trialsInvalid"),
+  passRateInvalid: t("issues.passRateInvalid"),
+});
+
+/** One generated draft. It can only be saved from the open editor, so the author sees all of it first. */
+function DraftCard({
+  agentID,
+  generated,
+  onSaved,
+  onDiscard,
+}: {
+  agentID: string;
+  generated: AgentTest.CaseInput;
+  onSaved: () => void;
+  onDiscard: () => void;
+}) {
+  const t = useTranslations("Agents.tests");
+  const [draft, setDraft] = useState<CaseDraft>(() => draftFromCase(generated));
+  const [reviewing, setReviewing] = useState(false);
+  const [issues, setIssues] = useState<CaseDraftIssues>({});
+  const [error, setError] = useState<string>();
+  const [pending, setPending] = useState(false);
+
+  async function save() {
+    const found = toCaseInput(draft, caseMessages(t));
+    if ("issues" in found) {
+      setIssues(found.issues);
+      return;
+    }
+    setIssues({});
+    setPending(true);
+    setError(undefined);
+    try {
+      await createAgentTestCase(agentID, found.input);
+      onSaved();
+    } catch (cause) {
+      setError(errorMessage(cause));
+      setPending(false);
+    }
+  }
+
+  return (
+    <Card withBorder padding="sm" radius="sm">
+      <Stack gap="sm">
+        <Group gap="xs">
+          <Badge variant="light" color="yellow">
+            {t("generate.unsaved")}
+          </Badge>
+          <Text size="sm" fw={600}>
+            {draft.name}
+          </Text>
+        </Group>
+        {reviewing ? (
+          <CaseEditor
+            draft={draft}
+            issues={issues}
+            disabled={pending}
+            onChange={(next) => {
+              setDraft(next);
+              setIssues({});
+            }}
+          />
+        ) : (
+          <Text size="xs" c="dimmed" lineClamp={2}>
+            {draft.task}
+          </Text>
+        )}
+        <Group gap="xs">
+          {reviewing ? (
+            <Button
+              type="button"
+              size="xs"
+              loading={pending}
+              disabled={pending}
+              onClick={() => void save()}
+            >
+              {t("generate.save")}
+            </Button>
+          ) : (
+            <Button type="button" size="xs" onClick={() => setReviewing(true)}>
+              {t("generate.review")}
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="xs"
+            variant="subtle"
+            color="red"
+            disabled={pending}
+            onClick={onDiscard}
+          >
+            {t("generate.discard")}
+          </Button>
+        </Group>
+        {error && (
+          <Alert color="red" role="alert">
+            {error}
+          </Alert>
+        )}
+      </Stack>
+    </Card>
+  );
+}
+
+/** Asks a model for draft cases. They stay on this screen until the author saves each one. */
+function DraftCases({
+  agentID,
+  onSaved,
+}: {
+  agentID: string;
+  onSaved: () => void;
+}) {
+  const t = useTranslations("Agents.tests.generate");
+  const [count, setCount] = useState<number | string>(5);
+  const [drafts, setDrafts] = useState<
+    { key: number; input: AgentTest.CaseInput }[]
+  >([]);
+  const [documents, setDocuments] = useState<string[]>();
+  const [error, setError] = useState<string>();
+  const [pending, setPending] = useState(false);
+
+  async function generate() {
+    setPending(true);
+    setError(undefined);
+    try {
+      const result = await client.agentTest.generate(agentID, {
+        count: Number(count) || 5,
+      });
+      setDocuments(result.documents);
+      setDrafts((current) => {
+        const next = Math.max(0, ...current.map((draft) => draft.key + 1));
+        return [
+          ...current,
+          ...result.drafts.map((input, index) => ({
+            key: next + index,
+            input,
+          })),
+        ];
+      });
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const drop = (key: number) =>
+    setDrafts((current) => current.filter((draft) => draft.key !== key));
+
+  return (
+    <Stack gap="sm">
+      <Text size="sm" c="dimmed">
+        {t("description")}
+      </Text>
+      <Group align="flex-end" gap="xs">
+        <NumberInput
+          size="xs"
+          w={120}
+          label={t("count")}
+          value={count}
+          onChange={setCount}
+          min={1}
+          max={10}
+          allowDecimal={false}
+          allowNegative={false}
+          clampBehavior="strict"
+        />
+        <Button
+          type="button"
+          size="xs"
+          variant="default"
+          loading={pending}
+          disabled={pending}
+          onClick={() => void generate()}
+        >
+          {t("action")}
+        </Button>
+      </Group>
+      {error && (
+        <Alert color="red" role="alert">
+          {error}
+        </Alert>
+      )}
+      {documents && documents.length > 0 && (
+        <Text size="xs" c="dimmed">
+          {t("documents", { names: documents.join(", ") })}
+        </Text>
+      )}
+      {drafts.map((draft) => (
+        <DraftCard
+          key={draft.key}
+          agentID={agentID}
+          generated={draft.input}
+          onSaved={() => {
+            drop(draft.key);
+            onSaved();
+          }}
+          onDiscard={() => drop(draft.key)}
+        />
+      ))}
+    </Stack>
+  );
+}
+
 /** Saved agent test cases: edit, run against draft or a version, results per assertion. */
 export function AgentTestsPanel({
   agentID,
@@ -664,17 +867,7 @@ export function AgentTestsPanel({
     );
   }
 
-  const messages = {
-    nameRequired: t("issues.nameRequired"),
-    taskRequired: t("issues.taskRequired"),
-    assertionsInvalid: t("issues.assertionsInvalid"),
-    conversationInvalid: t("issues.conversationInvalid"),
-    scriptInvalid: t("issues.scriptInvalid"),
-    datasetInvalid: t("issues.datasetInvalid"),
-    approvalsInvalid: t("issues.approvalsInvalid"),
-    trialsInvalid: t("issues.trialsInvalid"),
-    passRateInvalid: t("issues.passRateInvalid"),
-  };
+  const messages = caseMessages(t);
 
   async function create() {
     const found = toCaseInput(draft, messages);
@@ -779,6 +972,9 @@ export function AgentTestsPanel({
             >
               {t("add")}
             </Button>
+          )}
+          {!readOnly && (
+            <DraftCases agentID={agentID} onSaved={() => cases.reload()} />
           )}
         </Stack>
       </FormSection>

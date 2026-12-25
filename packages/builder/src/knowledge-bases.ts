@@ -606,6 +606,35 @@ export async function create(deps: Input) {
     canRead,
     toolStore,
     api,
+    /**
+     * Passages of the bases a run of this user could retrieve from, up to `maxChars`, taken in turns from each
+     * document so that one long document does not fill them all.
+     */
+    async excerpts(ids: readonly string[], userID: string | undefined, maxChars: number) {
+      const readable = ids.flatMap((id) => {
+        const base = records.get(id)
+        return base && Access.canRetrieveKnowledge(base, userID) ? [base] : []
+      })
+      const documents = (await Promise.all(readable.map((base) => store.listDocuments(base.id)))).flat()
+      const passages = await Promise.all(
+        documents.map(async (document) => ({
+          document: document.name,
+          passages: await store.documentPassages(document.id),
+        })),
+      )
+      const found: { document: string; text: string }[] = []
+      let used = 0
+      const longest = Math.max(0, ...passages.map((entry) => entry.passages.length))
+      for (let index = 0; index < longest; index++) {
+        for (const entry of passages) {
+          const text = entry.passages[index]?.text
+          if (text === undefined || used + text.length > maxChars) continue
+          used += text.length
+          found.push({ document: entry.document, text })
+        }
+      }
+      return found
+    },
     /** Takes up documents a stopped process left unfinished. Call once providers and settings are loaded. */
     resume: async () => {
       for (const document of await store.runningDocuments()) enqueue(document.id)

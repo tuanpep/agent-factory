@@ -136,6 +136,7 @@ it.each([
       fields: "x",
       digest: "x",
       scorer: "x",
+      task: "x",
       // Scorer agreement.
       percent: 1,
       agreed: 1,
