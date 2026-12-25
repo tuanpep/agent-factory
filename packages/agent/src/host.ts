@@ -29,6 +29,8 @@ type Price = {
 export interface ModelSettings {
   /** Wire protocol; OpenAI-compatible when unset. */
   kind?: ProviderContract.Kind
+  /** The wire API of an OpenAI-compatible endpoint; unset is Chat Completions. */
+  api?: ProviderContract.Api
   model: string
   apiKey: string
   baseURL?: string
@@ -150,7 +152,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     const base =
       entry.kind === "anthropic"
         ? AnthropicModel.create({ ...shared, thinking: settings.thinkingBudget })
-        : OpenAIModel.create(shared)
+        : OpenAIModel.create({ ...shared, api: entry.api })
     const priced = entry.price ? withPrice(base, entry.price) : base
     return RetryModel.wrap(entry.providerID ? { ...priced, provider: entry.providerID } : priced, settings.retry)
   }

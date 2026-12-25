@@ -1668,6 +1668,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return [
           {
             kind: record.info.kind,
+            api: record.info.api,
             providerID: fallback.provider,
             model: fallback.model,
             capabilities: ModelCapabilities.of(record.info, fallback.model),
@@ -1687,6 +1688,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ...base,
         provider: {
           kind: record.info.kind,
+          api: record.info.api,
           providerID: agent.provider,
           model,
           capabilities: ModelCapabilities.of(record.info, model),
@@ -2371,6 +2373,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             id,
             name: data.name,
             kind: data.kind ?? "openai-compatible",
+            ...(data.api === undefined || data.kind === "anthropic" ? {} : { api: data.api }),
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
@@ -2430,10 +2433,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
               }
             sealed = await secretBox.seal(id, "API_KEY", data.apiKey)
           }
+          const kind = data.kind ?? previous.info.kind
+          const api = kind === "anthropic" ? undefined : (data.api ?? previous.info.api)
           const info: Provider.Info = {
             id: previous.info.id,
             name: data.name,
-            kind: data.kind ?? previous.info.kind,
+            kind,
+            ...(api === undefined ? {} : { api }),
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
@@ -3885,6 +3891,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           ...base,
           provider: {
             kind: record.info.kind,
+            api: record.info.api,
             model,
             capabilities: ModelCapabilities.of(record.info, model),
             apiKey,
@@ -6193,6 +6200,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       apiKey,
       modelName,
       record.info.baseUrl,
+      record.info.api,
       state.settings.maxTokens,
       state.settings.retry,
       record.info.capabilities?.[modelName],
@@ -6204,6 +6212,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       model: modelName,
       maxTokens: state.settings.maxTokens,
       capabilities: ModelCapabilities.of(record.info, modelName),
+      api: record.info.api,
       ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
     })
     const built = RetryModel.wrap(base, state.settings.retry)

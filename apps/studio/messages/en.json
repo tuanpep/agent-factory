@@ -2860,11 +2860,17 @@
     "fields": {
       "name": "Name",
       "kind": "Provider kind",
+      "api": "OpenAI API",
       "models": "Models",
       "baseUrl": "Base URL",
       "pricing": "Model prices",
       "capabilities": "Model capabilities (JSON, optional)",
       "apiKey": "API key"
+    },
+    "apiHint": "Chat Completions works with OpenAI and compatible gateways. Choose Responses for endpoints that serve it, such as OpenAI, to use reasoning effort together with tools. Nothing is stored at the provider by this choice.",
+    "apis": {
+      "chat-completions": "Chat Completions",
+      "responses": "Responses"
     },
     "kindHint": "The wire protocol this provider speaks. OpenAI-compatible covers OpenAI, Azure, Ollama, OpenRouter and most gateways; Anthropic uses the native Messages API.",
     "kinds": {

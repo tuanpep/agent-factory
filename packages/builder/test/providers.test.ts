@@ -769,4 +769,48 @@ describe("managed model providers", () => {
       await server.stop(true)
     }
   })
+
+  test("a provider set to Responses is called on it, and keeps the choice", async () => {
+    const apiKey = "sk-responses-secret"
+    const seen: { path: string; store?: boolean }[] = []
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        const body = (await request.json()) as { store?: boolean; stream?: boolean }
+        seen.push({ path: new URL(request.url).pathname, store: body.store })
+        const reply = {
+          id: "resp_1",
+          status: "completed",
+          output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Done" }] }],
+          usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
+        }
+        if (!body.stream) return Response.json(reply)
+        return new Response(
+          `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: reply })}\n\n`,
+          { headers: { "content-type": "text/event-stream" } },
+        )
+      },
+    })
+    try {
+      await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+      const provider = await createdProvider(
+        ctx.builder,
+        createInput({ name: "OpenAI", api: "responses", models: ["gpt-test"], baseUrl: `${server.url}v1`, apiKey }),
+      )
+      const updated = await ctx.builder.providers.update(provider.id, {
+        name: "OpenAI",
+        models: ["gpt-test"],
+        baseUrl: `${server.url}v1`,
+        revision: provider.revision,
+      })
+      expect(updated).toMatchObject({ provider: { api: "responses" } })
+      const agent = await createdAgent(ctx.builder, { name: "runner", provider: provider.id })
+      const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
+      expect(run).toMatchObject({ status: "completed", answer: "Done" })
+      expect(seen).toEqual([{ path: "/v1/responses", store: false }])
+    } finally {
+      await server.stop(true)
+    }
+  })
 })

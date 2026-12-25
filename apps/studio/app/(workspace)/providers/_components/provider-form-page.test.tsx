@@ -183,3 +183,21 @@ it("shows not-found when the provider is missing", async () => {
     screen.getByRole("link", { name: "Back to providers" }),
   ).toHaveAttribute("href", "/providers");
 });
+
+it("lets an OpenAI-compatible provider choose the Responses API", async () => {
+  mocks.get.mockResolvedValue(openai);
+  mocks.update.mockResolvedValue({ ...openai, api: "responses" });
+  render(<ProviderEditPage id={PROVIDER_ID} />);
+  await screen.findByRole("heading", { name: "OpenAI" });
+
+  fireEvent.click(screen.getByRole("combobox", { name: /^OpenAI API/ }));
+  fireEvent.click(await screen.findByText("Responses"));
+  fireEvent.click(screen.getByRole("button", { name: "Save provider" }));
+
+  await waitFor(() =>
+    expect(mocks.update).toHaveBeenCalledWith(
+      PROVIDER_ID,
+      expect.objectContaining({ api: "responses" }),
+    ),
+  );
+});
