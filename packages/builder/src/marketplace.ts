@@ -2,6 +2,63 @@ export * as MarketplaceCatalog from "./marketplace"
 
 import { Marketplace } from "@xone/contracts/marketplace"
 import { Toolbox } from "@xone/contracts/toolbox"
+import type { Auth } from "@xone/contracts/auth"
+
+import type { Builder } from "./builder"
+import { zodErrors } from "./domains/shared"
+import type { Toolboxes } from "./toolboxes"
+
+/** Everything adding from the marketplace needs: toolboxes are saved through their own module. */
+export interface Input {
+  toolboxes: Pick<
+    Awaited<ReturnType<typeof Toolboxes.create>>,
+    "toolboxHeads" | "canReadHead" | "detailOf" | "saveToolbox"
+  >
+  /** The Builder's write queue. */
+  serialize: <T>(task: () => Promise<T>) => Promise<T>
+}
+
+export function create(deps: Input) {
+  const { serialize } = deps
+  const { toolboxHeads, canReadHead, detailOf, saveToolbox } = deps.toolboxes
+  const marketplace: Builder.Info["marketplace"] = {
+    list: () => list(),
+    get: (id) => get(id),
+    add: (id, actor) => serialize(() => addMarketplace(id, actor)),
+    custom: (input, actor) => serialize(() => createCustomConnection(input, actor)),
+  }
+
+  async function addMarketplace(id: string, actor: Auth.Actor): Promise<Builder.SavedMarketplace | undefined> {
+    const spec = specOf(id)
+    if (!spec) return undefined
+    const existing = [...toolboxHeads.values()].find(
+      (head) => !head.deletedAt && head.name.toLowerCase() === spec.name.toLowerCase(),
+    )
+    if (existing) {
+      if (!canReadHead(existing, actor))
+        return { errors: [{ path: ["name"], message: `A toolbox named '${spec.name}' already exists` }] }
+      return { created: false, detail: detailOf(existing) }
+    }
+    const saved = await saveToolbox(spec, undefined, actor)
+    if ("detail" in saved) return { created: true, detail: saved.detail }
+    return saved
+  }
+
+  async function createCustomConnection(
+    rawInput: Marketplace.CustomInput,
+    actor: Auth.Actor,
+  ): Promise<Builder.SavedMarketplace> {
+    const parsed = Marketplace.CustomInput.safeParse(rawInput)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const spec = customSpec(parsed.data)
+    if ("errors" in spec) return spec
+    const saved = await saveToolbox(spec, undefined, actor)
+    if ("detail" in saved) return { created: true, detail: saved.detail }
+    return saved
+  }
+
+  return { marketplace }
+}
 
 const GITHUB: Marketplace.Entry = Marketplace.Entry.parse({
   id: "github",
