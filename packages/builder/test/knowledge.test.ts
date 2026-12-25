@@ -196,6 +196,30 @@ describe("knowledge store contract", () => {
         }
       })
 
+      test("weighs rare words more and does not let a long passage win by length", async () => {
+        const { store, dispose } = await open()
+        try {
+          const rules = await store.createBase(base("Rules"))
+          const add = async (file: string, text: string) => {
+            const document = documentInfo(rules.id, file, [text])
+            await store.addDocument(document, [text])
+            return document.id
+          }
+          const common = await add("common.txt", "The travel policy of the company is the travel policy.")
+          const rare = await add("rare.txt", "Code ZX42 applies.")
+          for (let team = 0; team < 8; team++) await add(`team-${team}.txt`, `The travel policy covers team ${team}.`)
+          const long = await add("long.txt", `Parking rules. ${"Unrelated filler words here. ".repeat(40)}`)
+          const short = await add("short.txt", "Parking rules.")
+          const search = async (query: string) =>
+            (await store.search({ baseIDs: [rules.id], query, limit: 5 })).map((hit) => hit.documentID)
+          expect((await search("the travel policy ZX42"))[0]).toBe(rare)
+          expect(await search("the travel policy ZX42")).toContain(common)
+          expect(await search("parking")).toEqual([short, long])
+        } finally {
+          await dispose()
+        }
+      })
+
       test("embeds chunks, ranks vector matches and tracks pending embeddings per model", async () => {
         const { store, dispose } = await open()
         try {
@@ -297,16 +321,16 @@ test("hybrid ranking fuses keyword and vector ranks and falls back to keyword wi
     },
   ]
   const keyword = KnowledgeIndex.rank(candidates, "travel", 5)
-  expect(keyword.map((hit) => hit.documentID)).toEqual(["knd_a", "knd_c"])
-  expect(keyword[0]!.score).toBe(1001)
+  // Each holds the word once, so the shorter passage scores higher.
+  expect(keyword.map((hit) => hit.documentID)).toEqual(["knd_c", "knd_a"])
+  expect(keyword[0]!.score).toBeGreaterThan(keyword[1]!.score)
   const hybrid = KnowledgeIndex.rank(candidates, "travel", 5, { vector: [1, 0] })
-  expect(hybrid.map((hit) => hit.documentID)).toEqual(["knd_a", "knd_b", "knd_c"])
-  expect(hybrid[0]!.score).toBeCloseTo(2 / 61)
-  expect(hybrid[1]!.score).toBeCloseTo(1 / 62)
+  expect(hybrid.map((hit) => hit.documentID)).toEqual(["knd_a", "knd_c", "knd_b"])
+  expect(hybrid[0]!.score).toBeCloseTo(1 / 61 + 1 / 62)
+  expect(hybrid[1]!.score).toBeCloseTo(1 / 61)
   expect(hybrid[2]!.score).toBeCloseTo(1 / 62)
   // A vector with a different dimension compares with no candidate, so keyword scores stay untouched.
-  const fallback = KnowledgeIndex.rank(candidates, "travel", 5, { vector: [1, 0, 0] })
-  expect(fallback.map((hit) => hit.score)).toEqual([1001, 1001])
+  expect(KnowledgeIndex.rank(candidates, "travel", 5, { vector: [1, 0, 0] })).toEqual(keyword)
 })
 
 test("chunking splits long text with overlap and keeps every passage searchable", () => {
@@ -820,6 +844,7 @@ describe.skipIf(!process.env.XONE_TEST_DATABASE_URL)("knowledge search in Postgr
           ],
         ],
         ["short.txt", ["Another unrelated passage."], [[1, 0]]],
+        ["long.txt", [`Travel rules. ${"The office and the hotel are open. ".repeat(30)}`, "!?"], undefined],
         // One word as long as a chunk, in three bytes a letter: more than the index takes whole.
         ["cjk.txt", [Array.from({ length: 1200 }, (_, i) => String.fromCodePoint(0x4e00 + i)).join("")], undefined],
       ]
@@ -840,6 +865,7 @@ describe.skipIf(!process.env.XONE_TEST_DATABASE_URL)("knowledge search in Postgr
         "hotel travel travel",
         "chính sách đà nẵng",
         "per diem 3 5 cost center",
+        "the travel and hotel rules of the office",
         "nothing",
         "!?",
       ]

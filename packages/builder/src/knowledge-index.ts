@@ -47,6 +47,9 @@ export const MIN_SIMILARITY = 0.2
 /** Default relative contributions of keyword and vector rank in hybrid search. */
 export const KEYWORD_WEIGHT = 1
 export const VECTOR_WEIGHT = 1
+/** BM25 term-frequency saturation and length normalization, at their customary values. */
+export const BM25_K1 = 1.2
+export const BM25_B = 0.75
 
 export interface Candidate {
   knowledgeBaseID: string
@@ -87,8 +90,10 @@ export function cosine(left: readonly number[], right: readonly number[]): numbe
 }
 
 /**
- * The ranking of knowledge search. The memory adapter runs it and the PostgreSQL adapter does the same in SQL. Keyword matches score by how many distinct query words they
- * contain, then by total occurrences. With a query vector, hybrid search fuses the keyword and cosine-similarity
+ * The ranking of knowledge search. The memory adapter runs it and the PostgreSQL adapter does the same in SQL. Keyword
+ * matches score by BM25 over the distinct query words: rarer words weigh more, repeats add less each time and longer
+ * passages are discounted. Word rarity and average length are those of `candidates`, so they must be every passage
+ * in the searched bases and nothing else. With a query vector, hybrid search fuses the keyword and cosine-similarity
  * rankings with reciprocal rank fusion; passages with no keyword match need at least `minSimilarity` cosine
  * similarity. Deterministic tie-break by document ID and chunk index.
  */
@@ -131,20 +136,29 @@ interface Scored {
 
 function keywordMatches(candidates: readonly Candidate[], wanted: readonly string[]): Scored[] {
   if (!wanted.length) return []
-  const hits: Scored[] = []
-  candidates.forEach((candidate, index) => {
+  const passages = candidates.map((candidate) => {
     const words = tokenize(candidate.text)
     const counts = new Map<string, number>()
     for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1)
-    let matched = 0
-    let occurrences = 0
-    for (const token of wanted) {
-      const count = counts.get(token) ?? 0
-      if (!count) continue
-      matched++
-      occurrences += count
-    }
-    if (matched) hits.push({ index, score: matched * 1000 + occurrences })
+    return { length: words.length, counts }
+  })
+  const average = passages.reduce((total, passage) => total + passage.length, 0) / passages.length
+  const rarity = new Map(
+    wanted.map((word) => {
+      const found = passages.filter((passage) => passage.counts.has(word)).length
+      return [word, Math.log(1 + (passages.length - found + 0.5) / (found + 0.5))]
+    }),
+  )
+  const hits: Scored[] = []
+  passages.forEach(({ length, counts }, index) => {
+    const terms = wanted.flatMap((word) => {
+      const count = counts.get(word)
+      if (!count) return []
+      const saturation = count + BM25_K1 * (1 - BM25_B + (BM25_B * length) / average)
+      return [rarity.get(word)! * ((count * (BM25_K1 + 1)) / saturation)]
+    })
+    // Smallest first, as in SQL: a floating-point sum depends on its order and both adapters must get the same one.
+    if (terms.length) hits.push({ index, score: terms.toSorted((a, b) => a - b).reduce((sum, term) => sum + term, 0) })
   })
   return hits.toSorted((left, right) => compareScored(candidates, left, right))
 }

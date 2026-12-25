@@ -126,8 +126,8 @@ user, while only their owner and admins may change them. Admins may manage every
   document or base removes its chunks and stored blobs. Deleting a base that an agent references is refused.
 - `GET /api/knowledge/search?q=...` (and `knowledge.search` on the client) runs search over the readable bases,
   optionally narrowed by `knowledgeBaseID` and `limit` (up to 20). Keyword matching tokenizes words case-insensitively
-  and ranks passages by how many distinct query words they contain, then by total occurrences. Set
-  `knowledge.embedding = { provider, model }` in platform settings (`PUT /api/settings`) to an OpenAI-compatible
+  and ranks passages with BM25: words that are rare in the searched bases weigh more, and long passages are discounted.
+  Set `knowledge.embedding = { provider, model }` in platform settings (`PUT /api/settings`) to an OpenAI-compatible
   embeddings model; document uploads then store one vector per chunk, and default `mode=hybrid` fuses the keyword and
   cosine-similarity rankings with reciprocal rank fusion. Pass `mode=keyword` to ignore vectors. Without an embedding
   model (or when embeddings are unavailable) search stays keyword-only.
