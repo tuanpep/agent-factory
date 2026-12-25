@@ -18,6 +18,7 @@ import { AgentTestStore } from "../src/agent-test-store"
 import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
 import { RegistryStore } from "../src/registry-store"
+import { ReleaseGate } from "../src/release-gate"
 import { SecretBox } from "../src/secret-box"
 import { SecretStore } from "../src/secret-store"
 import { ToolboxStore } from "../src/toolbox-store"
@@ -580,5 +581,80 @@ describe("agent test runs against a candidate", () => {
       assertions: [{ type: "finished_ok" }],
     } as AgentTest.CaseInput)
     expect(bad).toMatchObject({ errors: expect.any(Array) })
+  })
+})
+
+describe("repeated trials", () => {
+  async function repeated(replies: string[], input: Partial<AgentTest.CaseInput>) {
+    const ctx = await setup(replies.map((text) => ({ text })))
+    const agent = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "repeater", prompt: "Answer." }))
+    if (!("spec" in agent)) throw new Error(JSON.stringify(agent))
+    const created = await ctx.builder.agentTests.create(agent.spec.id, {
+      name: "repeat",
+      task: "Say yes",
+      assertions: [{ type: "answer_contains", text: "yes" }],
+      ...input,
+    })
+    if (!created || "errors" in created) throw new Error(JSON.stringify(created))
+    const run = await ctx.builder.agentTests.run(agent.spec.id, {
+      caseID: created.id,
+      candidate: { agent: { draft: true } },
+      model: "scripted",
+    })
+    if (!run || "errors" in run) throw new Error(JSON.stringify(run))
+    return { ctx, agent: agent.spec, testCase: created, run }
+  }
+
+  test("passes by pass rate, records every trial and sums what they took", async () => {
+    const { ctx, agent, run } = await repeated(["yes", "no", "yes"], { trials: 3, passRate: 0.6 })
+    await using _ = ctx
+    expect(run.status).toBe("passed")
+    expect(run.repetition?.passRate).toBeCloseTo(2 / 3)
+    expect(run.repetition?.trials.map((trial) => trial.status)).toEqual(["passed", "failed", "passed"])
+    expect(run.results).toMatchObject([{ index: 0, passed: false }])
+    expect(run.results[0]!.message).toStartWith("Held in 2 of 3 trials")
+    expect(run.usage!.tokens).toBe(run.repetition!.trials.reduce((all, trial) => all + trial.usage!.tokens, 0))
+    expect(run.repetition?.spread?.tokens.max).toBeGreaterThanOrEqual(run.repetition!.spread!.tokens.min)
+    expect(ReleaseGate.side(run)).toMatchObject({ status: "passed", failures: ["2 of 3 trials passed"] })
+    expect(await ctx.builder.agentTests.getRun(agent.id, run.id)).toEqual(run)
+  })
+
+  test("requires every trial without a pass rate", async () => {
+    const { ctx, run } = await repeated(["yes", "no"], { trials: 2 })
+    await using _ = ctx
+    expect(run.status).toBe("failed")
+    expect(ReleaseGate.side(run).failures[0]).toBe("1 of 2 trials passed")
+  })
+
+  test("holds spend limits against all trials together and stops once one is used up", async () => {
+    const one = await repeated(["yes"], {})
+    await using first = one.ctx
+    const tokens = one.run.usage!.tokens
+    expect(tokens).toBeGreaterThan(0)
+    expect(first).toBeDefined()
+    const { ctx, run } = await repeated(["yes", "yes", "yes", "yes"], {
+      trials: 4,
+      passRate: 0.25,
+      assertions: [{ type: "spend", maxTokens: Math.floor(tokens * 1.5) }],
+    })
+    await using _ = ctx
+    expect(run.status).toBe("failed")
+    expect(run.repetition).toMatchObject({ requested: 4, passRate: 1 })
+    expect(run.repetition?.trials).toHaveLength(2)
+    expect(run.results).toMatchObject([{ index: 0, passed: false }])
+    expect(ReleaseGate.side(run).tokens).toBeUndefined()
+  })
+
+  test("an update without trials runs the case once again, and trials change the case hash", async () => {
+    const { ctx, agent, testCase } = await repeated(["yes", "yes"], { trials: 2 })
+    await using _ = ctx
+    const updated = await ctx.builder.agentTests.update(agent.id, testCase.id, {
+      name: testCase.name,
+      task: testCase.task,
+      assertions: testCase.assertions,
+    })
+    if (!updated || "errors" in updated) throw new Error(JSON.stringify(updated))
+    expect(updated.trials).toBeUndefined()
+    expect(ReleaseGate.caseHash(updated)).not.toBe(ReleaseGate.caseHash(testCase))
   })
 })

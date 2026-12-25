@@ -1543,7 +1543,26 @@
         "assertionsInvalid": "Nhập mảng JSON các khẳng định hợp lệ.",
         "scriptInvalid": "Nhập mảng JSON các câu trả lời hợp lệ.",
         "datasetInvalid": "Nhập đối tượng JSON có fixtures và guardrails hợp lệ.",
-        "approvalsInvalid": "Nhập mảng JSON các phản hồi phê duyệt hợp lệ."
+        "approvalsInvalid": "Nhập mảng JSON các phản hồi phê duyệt hợp lệ.",
+        "trialsInvalid": "Nhập số nguyên từ 1 đến 20.",
+        "passRateInvalid": "Nhập tỷ lệ phần trăm lớn hơn 0 và không quá 100."
+      },
+      "trials": "Số lần thử",
+      "trialsHint": "Số lần một lượt chạy thử lặp lại trường hợp, tối đa 20. Giới hạn chi phí áp dụng cho tổng tất cả các lần thử.",
+      "passRate": "Tỷ lệ đạt yêu cầu",
+      "passRateHint": "Tỷ lệ lần thử phải đạt, áp dụng cho lượt chạy thử và cổng phát hành.",
+      "repetition": {
+        "passRate": "Tỷ lệ đạt {value}% ({used}/{total} lần thử, yêu cầu {max}%)",
+        "stopped": "Đã dừng sau {used}/{total} lần thử: đã dùng hết giới hạn chi phí.",
+        "trials": "Các lần thử",
+        "trial": "{number}: {status}",
+        "spread": "Độ phân tán mỗi lần thử",
+        "min": "Thấp nhất",
+        "mean": "Trung bình",
+        "max": "Cao nhất",
+        "latency": "Độ trễ (ms)",
+        "tokens": "Token",
+        "cost": "Chi phí ($)"
       }
     },
     "memory": {

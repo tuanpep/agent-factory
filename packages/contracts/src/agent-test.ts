@@ -118,6 +118,9 @@ export type ScriptReply = z.infer<typeof ScriptReply>
 export const ApprovalStep = z.strictObject({ tool: toolName, reply: z.enum(["once", "reject", "timeout"]) })
 export type ApprovalStep = z.infer<typeof ApprovalStep>
 
+/** The most times one test run may repeat its case. */
+export const MAX_TRIALS = 20
+
 const name = z.string().trim().min(1).max(120)
 const task = z.string().trim().min(1).max(4000)
 
@@ -134,6 +137,10 @@ export const CaseInput = z.object({
    * Cases without them approve every request.
    */
   approvals: z.array(ApprovalStep).max(100).optional(),
+  /** How many times a test run runs the case. Unset runs it once. Spend assertions cover all trials together. */
+  trials: z.number().int().min(1).max(MAX_TRIALS).optional(),
+  /** Fraction of trials that must pass for the case to pass, also in gates. Unset requires every trial. */
+  passRate: z.number().gt(0).max(1).optional(),
 })
 export type CaseInput = z.input<typeof CaseInput>
 
@@ -218,6 +225,40 @@ export const Identity = z.object({
 })
 export type Identity = z.infer<typeof Identity>
 
+/** What one run of the agent took. `cost` is absent when the model has no configured price. */
+export const Usage = z.object({
+  latencyMs: z.number().nonnegative(),
+  tokens: z.number().int().nonnegative(),
+  cost: z.number().nonnegative().optional(),
+})
+export type Usage = z.infer<typeof Usage>
+
+/** One of the repeated runs of a case. Spend assertions are judged over all trials, so they are not listed here. */
+export const Trial = z.object({
+  status: z.enum(["passed", "failed", "error"]),
+  results: z.array(AssertionResult).default([]),
+  usage: Usage.optional(),
+  unmatched: z.array(z.string()).optional(),
+  error: z.string().optional(),
+})
+export type Trial = z.infer<typeof Trial>
+
+export const Spread = z.object({ min: z.number(), mean: z.number(), max: z.number() })
+export type Spread = z.infer<typeof Spread>
+
+/** The trials of a case that runs more than once. */
+export const Repetition = z.object({
+  /** Fewer trials than this ran when a spend limit was used up. */
+  requested: z.number().int().positive(),
+  requiredPassRate: z.number().gt(0).max(1),
+  /** Passed trials as a fraction of those that ran. */
+  passRate: z.number().min(0).max(1),
+  trials: z.array(Trial),
+  /** Variation between trials, over those that recorded usage. */
+  spread: z.object({ latencyMs: Spread, tokens: Spread, cost: Spread.optional() }).optional(),
+})
+export type Repetition = z.infer<typeof Repetition>
+
 /** One execution of a saved case against a candidate. */
 export const Run = z.object({
   id: Id.AgentTestRun,
@@ -233,14 +274,10 @@ export const Run = z.object({
   fixtureRevision: z.object({ revision: z.number().int().positive(), hash: z.string() }).optional(),
   /** Calls and approval requests nothing in the case answered. All were denied; none reached a service. */
   unmatched: z.array(z.string()).optional(),
-  /** What the run took. `cost` is absent when the model has no configured price. */
-  usage: z
-    .object({
-      latencyMs: z.number().nonnegative(),
-      tokens: z.number().int().nonnegative(),
-      cost: z.number().nonnegative().optional(),
-    })
-    .optional(),
+  /** What the run took, all trials together. */
+  usage: Usage.optional(),
+  /** Set when the case runs more than once. `results` then says for each assertion whether it held in every trial. */
+  repetition: Repetition.optional(),
   status: RunStatus,
   results: z.array(AssertionResult).default([]),
   /** Present when status is `error`. */
