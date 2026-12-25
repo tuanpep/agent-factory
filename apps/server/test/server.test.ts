@@ -3278,3 +3278,22 @@ test("a stale memory edit is a conflict, and deleting everything keeps the opt-o
   expect(await alice.client.memory.preferences()).toEqual({ optedOut: true })
   expect((await bob.client.memory.list()).map((entry) => entry.text)).toEqual(["Bob fact"])
 })
+
+test("branching a session copies its files, keeps the source, and is limited to its owner", async () => {
+  const ctx = await setup([{ text: "read" }, { text: "read again" }])
+  const session = await ctx.client.session.create({})
+  const file = await ctx.client.session.upload(session.id, new Blob(["a,b\n"], { type: "text/csv" }), "data.csv")
+  const first = await ctx.client.run.create({ task: "Check", sessionID: session.id, attachments: [file.id] })
+  await ctx.client.run.events(first.id, { onEvent: () => {} })
+
+  const branch = await ctx.client.session.branch(session.id, { runID: first.id, task: "Check again" })
+  await ctx.client.run.events(branch.run.id, { onEvent: () => {} })
+  expect(branch.session.branchedFrom).toMatchObject({ sessionID: session.id, runID: first.id })
+  expect(branch.run).toMatchObject({ sessionID: branch.session.id, task: "Check again" })
+  expect(branch.run.attachments).toHaveLength(1)
+  expect(branch.run.attachments![0]).not.toBe(file.id)
+  expect((await ctx.client.session.get(session.id)).runs.map((run) => run.id)).toEqual([first.id])
+  await expect(ctx.client.session.branch(session.id, { runID: branch.run.id })).rejects.toMatchObject({
+    status: 404,
+  })
+})

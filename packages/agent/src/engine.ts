@@ -187,6 +187,8 @@ export interface StartInput {
   request?: Store.RequestInput
   /** Artifact IDs uploaded to the session workspace to include as content parts in the task message. */
   attachments?: readonly string[]
+  /** A branch's first run: the history's attachment IDs, mapped to their copies in the branch's workspace. */
+  copiedAttachments?: ReadonlyMap<string, string>
   /** Start tainted because the task came from an untrusted source such as a webhook body. */
   tainted?: boolean
   /** With `draft`: refuse the run unless the saved draft is still at this revision. */
@@ -216,6 +218,8 @@ type Launch = {
   delegated?: { usage: TokenUsage.Info; children: Set<string>; started: number }
   settings: Behavior
   recovery?: Recovery
+  /** Tools the run asks a person about before writing with them. A child run inherits its parent's. */
+  confirmTools?: readonly string[]
   /** The run takes over its parent's conversation. */
   handoff?: boolean
   /** Gives back the place a new run already holds under the run limits. */
@@ -419,6 +423,8 @@ export function create(options: Options) {
   const rulesets = new Map<string, PermissionContract.Ruleset>()
   /** Where each live run's writes hold each other back: its session, or the run that started the delegation. */
   const scopes = new Map<string, string>()
+  /** The tools each live run of a branch must ask about before writing. See `Store.SessionRecord.confirmTools`. */
+  const confirms = new Map<string, readonly string[]>()
   /** The completion rules each live run publishes under, and the runs whose writes are refused for a correction. */
   const completions = new Map<string, Completion.Rules>()
   const correcting = new Set<string>()
@@ -947,7 +953,7 @@ export function create(options: Options) {
       ? await handoffConversation(input.parentRunID)
       : previous
         ? ((await conversation(previous.id)) ?? [])
-        : []
+        : await inheritedConversation(session?.branchedFrom, input.copiedAttachments)
     // Hold a lease before owning a run, so no other process takes it for an orphan.
     await heartbeat()
     const pins = toolPins(agent)
@@ -966,6 +972,7 @@ export function create(options: Options) {
       ...(origin ? { origin } : {}),
       ...(input.request ? { request: input.request } : {}),
       ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
+      ...(input.attachments?.length ? { attachments: [...input.attachments] } : {}),
       ...(pins.length ? { pins } : {}),
       ...(parts.length ? { parts } : {}),
       ...(snapshotted ? { snapshot: snapshotted } : {}),
@@ -1008,6 +1015,7 @@ export function create(options: Options) {
       tools,
       parent,
       history,
+      ...(session?.confirmTools ? { confirmTools: session.confirmTools } : {}),
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       ...(input.tainted ? { tainted: true } : {}),
       settings,
@@ -1096,6 +1104,90 @@ export function create(options: Options) {
   async function conversation(runID: string) {
     const messages = (await options.store.messages(runID)) ?? (await options.store.lastCheckpoint(runID))?.messages
     return messages?.filter((message) => message.role !== "system")
+  }
+
+  /** The conversation a branch starts from: the one its last inherited turn ended with. */
+  async function inheritedConversation(
+    from: Session.BranchedFrom | undefined,
+    copied: ReadonlyMap<string, string> | undefined,
+  ) {
+    const last = from?.inheritedRunIDs.at(-1)
+    const messages = (last ? await conversation(last) : undefined) ?? []
+    return messages.map((message) =>
+      message.role === "user" && typeof message.content !== "string"
+        ? {
+            ...message,
+            content: message.content.map((part) =>
+              part.type === "text" ? part : { ...part, artifactID: copied?.get(part.artifactID) ?? part.artifactID },
+            ),
+          }
+        : message,
+    )
+  }
+
+  /**
+   * A new session that holds the turns before `runID`, for running that turn again or with another message. The source
+   * is left as it was. `attachments` are the source workspace files the branch needs copies of.
+   */
+  async function branchSession(sessionID: string, runID: string, userID?: string) {
+    const source = await options.store.getSession(sessionID)
+    if (!source) throw new UnknownError(`Unknown session '${sessionID}'`)
+    const own = await options.store.runs(sessionID)
+    const turnIDs = [...(source.branchedFrom?.inheritedRunIDs ?? []), ...own.map((run) => run.id)]
+    const index = turnIDs.indexOf(runID)
+    const found = await options.store.getRuns(turnIDs)
+    const turn = found.get(runID)
+    // A handoff child's task is the delegating agent's, not a message anyone sent.
+    if (index === -1 || !turn || turn.parentRunID !== null) throw new UnknownError("No such turn in this session")
+    if (own.some((run) => run.status === "running")) throw stillRunning()
+    const target = turn.snapshot?.target
+    if (target?.kind === "draft") throw new ConflictError("A draft test run cannot be branched")
+    const inheritedRunIDs = turnIDs.slice(0, index)
+    const previous = inheritedRunIDs.at(-1)
+    if (previous && !found.has(previous))
+      throw new ConflictError("The conversation before this turn was deleted, so it cannot be branched")
+    const history = previous ? ((await conversation(previous)) ?? []) : []
+    const attachments = new Set([
+      ...history.flatMap((message) =>
+        message.role === "user" && typeof message.content !== "string"
+          ? message.content.flatMap((part) => (part.type === "text" ? [] : [part.artifactID]))
+          : [],
+      ),
+      ...(turn.attachments ?? []),
+    ])
+    const confirmTools = new Set([...(source.confirmTools ?? []), ...(await writtenTools(turnIDs.slice(index)))])
+    const pins =
+      target?.kind === "version"
+        ? { agentVersion: target.version, policyPins: turn.parts?.filter((part) => part.kind === "policy") }
+        : turn.agentID === source.agentID
+          ? { agentVersion: source.agentVersion, policyPins: source.policyPins }
+          : {}
+    const session = await options.store.createSession({
+      id: Id.create("session"),
+      agentID: turn.agentID,
+      agent: turn.agent,
+      title: source.title,
+      ...(userID ? { userID } : {}),
+      ...(pins.agentVersion === undefined ? {} : { agentVersion: pins.agentVersion }),
+      ...(pins.policyPins?.length ? { policyPins: pins.policyPins } : {}),
+      branchedFrom: { sessionID, runID, inheritedRunIDs },
+      ...(confirmTools.size ? { confirmTools: [...confirmTools] } : {}),
+    })
+    return { session, turn, attachments: [...attachments] }
+  }
+
+  /** The tools whose writes these runs, or the runs they delegated to, may have carried out. */
+  async function writtenTools(runIDs: readonly string[]): Promise<string[]> {
+    const nested = await Promise.all(
+      runIDs.map(async (runID) => {
+        const [writes, children] = await Promise.all([options.store.writes(runID), options.store.children(runID)])
+        const tools = writes
+          .filter((write) => write.state === "succeeded" || Store.held(write))
+          .map((write) => write.tool)
+        return [...tools, ...(await writtenTools(children.map((child) => child.id)))]
+      }),
+    )
+    return nested.flat()
   }
 
   /** A handoff child continues the parent's conversation without the pending handoff tool call. */
@@ -1206,26 +1298,11 @@ export function create(options: Options) {
   }
 
   /** Runs the loop for a stored run and closes it when the loop ends. */
-  function launch(
-    info: Run.Info,
-    compiled: Agent.Info,
-    {
-      tools,
-      parent,
-      history,
-      attachments,
-      tainted,
-      resume,
-      delegated,
-      settings,
-      recovery,
-      handoff,
-      after,
-      freeSlot: held,
-    }: Launch,
-  ) {
+  function launch(info: Run.Info, compiled: Agent.Info, launched: Launch) {
+    const { tools, parent, history, attachments, tainted, resume, delegated, settings, recovery, handoff, after } =
+      launched
     // A resumed run was accepted before, so it takes its place without being checked.
-    const freeSlot = held ?? (parent ? undefined : occupy(info.userID))
+    const freeSlot = launched.freeSlot ?? (parent ? undefined : occupy(info.userID))
     // A child taken over after a restart shares its parent's budget again, and gets no more than it was given before.
     const { maxSteps: _, ...given } = info.snapshot?.limits ?? { maxSteps: 0, ...compiled.budget }
     const shared =
@@ -1248,6 +1325,8 @@ export function create(options: Options) {
     // its next run.
     const scope = (parent && scopes.get(parent.runID)) ?? info.sessionID ?? info.request?.caller ?? info.id
     scopes.set(info.id, scope)
+    const confirm = (parent && confirms.get(parent.runID)) ?? launched.confirmTools ?? []
+    confirms.set(info.id, confirm)
     currentRules.set(info.id, () => rulesNow(agent, settings.ruleset, parent?.runID))
     runSettings.set(info.id, settings)
     depths.set(info.id, parent ? parent.depth + 1 : 0)
@@ -1371,7 +1450,11 @@ export function create(options: Options) {
           ),
           authority: (approvedBy) => authorityOf(info, approvedBy),
           writes: {
-            request: (input) => options.store.requestWrite(owner, { ...input, runID: info.id, scope }),
+            request: async (input) => {
+              const claim = await options.store.requestWrite(owner, { ...input, runID: info.id, scope })
+              // A branch replaced turns that wrote with this tool, so a person decides before it writes again.
+              return claim?.kind === "ready" && confirm.includes(input.tool) ? { ...claim, related: true } : claim
+            },
             move: (id, from, to, detail) => options.store.moveWrite(owner, id, from, to, detail),
             dispatch: (id) => options.store.dispatchWrite(owner, id),
             list: () => options.store.writes(info.id),
@@ -1664,7 +1747,9 @@ export function create(options: Options) {
               depth: depths.get(parentID) ?? 0,
             }
       const inherited = parentID === null ? undefined : runSettings.get(parentID)
+      const confirmTools = info.sessionID ? (await options.store.getSession(info.sessionID))?.confirmTools : undefined
       const done = launch(info, agent, {
+        ...(confirmTools ? { confirmTools } : {}),
         tools: toolsFor(agent),
         ...(parent ? { parent } : {}),
         resume: checkpoint,
@@ -2004,6 +2089,7 @@ export function create(options: Options) {
     connection,
     start,
     createSession,
+    branchSession,
     getSession: (sessionID: string) => options.store.getSession(sessionID),
     listSessions: (query: Session.ListQuery = {}, userID?: string) => {
       const since = sessionSince(query.time)

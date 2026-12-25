@@ -68,6 +68,7 @@ const allowed = [
   session.update,
   session.remove,
   session.upload,
+  session.branch,
   settings.preferences,
   settings.updatePreferences,
   permission.reply,

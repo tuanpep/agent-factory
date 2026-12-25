@@ -200,7 +200,7 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
 }
 
 /** The answer to a refused start. Anything unexpected, and `ForbiddenError`, is left to the server's error handler. */
-function refusal(cause: unknown) {
+export function refusal(cause: unknown) {
   if (cause instanceof Engine.StaleDraftError) return conflict("expectedDraftRevision", cause.message)
   if (cause instanceof Access.SelectorConflictError) return conflict(cause.field, cause.message)
   if (cause instanceof Access.NotPublishedError) return conflict("agentID", cause.message)

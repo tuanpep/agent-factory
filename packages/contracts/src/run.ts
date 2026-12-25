@@ -294,6 +294,8 @@ export const Info = z.object({
   task: z.string(),
   /** The declared input values the run started with, when it passed any. */
   inputs: z.record(z.string(), z.unknown()).optional(),
+  /** Session workspace files sent with the task, when there were any. Absent on runs stored before it was recorded. */
+  attachments: z.array(z.string()).optional(),
   /** The agent that ran it. Survives renames. */
   agentID: z.string(),
   /** The agent's name when the run started, for display. */
