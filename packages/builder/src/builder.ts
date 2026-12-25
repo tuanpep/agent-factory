@@ -1640,6 +1640,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
     finish: async (runID, owner, outcome) => {
       const values = await runSecretValues(runID)
       const event = await options.runs.finish(runID, owner, Redact.value(outcome, values) as Store.Outcome)
+      // The live stream was flushed before this, so nothing needs the run's plaintext values any more.
+      runSecrets.delete(runID)
       if (event) {
         scheduleScoring(runID)
         sampling.completed(runID)
@@ -8282,7 +8284,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     const run = await options.runs.get(runID)
     const values = await secretValuesForPins(run?.pins, run?.userID ?? null)
-    runSecrets.set(runID, values)
+    if (run?.status === "running") runSecrets.set(runID, values)
     return values
   }
 
