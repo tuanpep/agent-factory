@@ -45,6 +45,34 @@ const ANTHROPIC = new Map<string, Known>([
   ["claude-haiku-4-5", budgeted],
 ])
 
+/** Models that take a `system` message inside the conversation (mid-conversation-system-messages, read 2026-12-25). */
+const MID_CONVERSATION_SYSTEM = new Set([
+  "claude-fable-5-2",
+  "claude-mythos-5-2",
+  "claude-fable-5-1",
+  "claude-mythos-5-1",
+  "claude-fable-5",
+  "claude-mythos-5",
+  "claude-opus-5-6",
+  "claude-opus-5-5",
+  "claude-opus-5",
+  "claude-opus-4-8",
+  "claude-sonnet-5-6",
+  "claude-sonnet-5-5",
+  "claude-haiku-5-5",
+])
+
+/**
+ * What an Anthropic model can do to take an addition without changing the earlier prefix, by exact ID. Every listed
+ * model expands `tool_reference` blocks of deferred tools (tool-search-tool, read 2026-12-25).
+ */
+export function appendOnly(model: string): { systemMessages: boolean; toolReferences: boolean } {
+  return {
+    systemMessages: MID_CONVERSATION_SYSTEM.has(model),
+    toolReferences: ANTHROPIC.has(model) || model === "claude-haiku-4-5-20251001",
+  }
+}
+
 /**
  * The capability record of one model: what was recorded for it, over what is built in for its ID, over safe defaults.
  * An unknown model gets no thinking and no effort levels. Every Anthropic-protocol model takes images; an unknown

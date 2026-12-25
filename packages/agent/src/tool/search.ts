@@ -27,7 +27,7 @@ const STOPWORDS = new Set(
  * The `tool_search` tool: finds hidden toolbox tools by keywords or category, best match first, and activates the matches, without
  * loading every definition into the model request.
  */
-export function create(deferred: Tool.Info[], activate: (tools: Tool.Info[]) => void): Tool.Info {
+export function create(deferred: Tool.Info[], activate: (tools: Tool.Info[], callID: string) => void): Tool.Info {
   return Tool.define({
     name: NAME,
     readOnly: true,
@@ -45,7 +45,7 @@ export function create(deferred: Tool.Info[], activate: (tools: Tool.Info[]) => 
       category: z.string().nullish().describe("Exact tool category to filter by."),
       limit: z.number().int().min(1).max(MAX_LIMIT).nullish().describe("Maximum tools to activate. Defaults to 8."),
     }),
-    async execute(input) {
+    async execute(input, context) {
       const query = input.query?.trim().toLowerCase() ?? ""
       const terms = termsOf(input.query ?? "")
       const category = input.category?.trim() || undefined
@@ -59,7 +59,7 @@ export function create(deferred: Tool.Info[], activate: (tools: Tool.Info[]) => 
       const selected = matches.slice(0, input.limit ?? DEFAULT_LIMIT)
       if (!selected.length)
         return `No tools matched '${query || category}'. Available categories: ${categories.length ? categories.join(", ") : "none"}.`
-      activate(selected)
+      activate(selected, context.callID)
       const lines = selected.map(
         (tool) => `- ${tool.name} (${tool.category ?? "none"}, ${tool.risk ?? "unknown"}): ${tool.description}`,
       )

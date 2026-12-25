@@ -508,13 +508,7 @@ export function create(options: Options) {
 
   /** The agent's tools, plus `tool_search` for deferred tools and `task` when it may delegate. */
   function toolsFor(agent: Agent.Info): Tool.Registry {
-    let activate: (tools: Tool.Info[]) => void = () => undefined
-    const base = Tool.registry(
-      agent.deferred?.length
-        ? [...agent.tools, ToolSearch.create(agent.deferred, (tools) => activate(tools))]
-        : agent.tools,
-    )
-    activate = (tools) => base.add(tools)
+    const base = agent.deferred?.length ? deferredRegistry(agent.tools, agent.deferred) : Tool.registry(agent.tools)
     // A target the parent cannot resolve is left out, so naming it is refused as invalid arguments.
     const roster = (agent.subagents ?? []).flatMap((id) => childOf(agent, id) ?? [])
     if (!roster.length) return base
@@ -2163,6 +2157,39 @@ function isUnattendedOrigin(origin: Run.Origin | undefined): boolean {
   return origin?.kind === "cron" || origin?.kind === "webhook" || origin?.kind === "agent_key"
 }
 
+/**
+ * The registry of an agent with hidden tools. Every hidden definition is listed, marked `deferred`, in a fixed order,
+ * so loading one changes nothing ahead of the conversation; a call reaches only those `tool_search` has loaded.
+ */
+function deferredRegistry(tools: Tool.Info[], deferred: Tool.Info[]): Tool.Registry {
+  const offered = new Set(tools.map((tool) => tool.name))
+  const hidden = Tool.registry(deferred.filter((tool) => !offered.has(tool.name)))
+    .definitions()
+    .map((definition) => ({ ...definition, deferred: true }))
+  const names = new Set(hidden.map((definition) => definition.name))
+  const loaded = new Map<string, string[]>()
+  const base: Tool.Registry = Tool.registry([
+    ...tools,
+    ToolSearch.create(deferred, (found, callID) => {
+      base.add(found)
+      loaded.set(
+        callID,
+        found.map((tool) => tool.name),
+      )
+    }),
+  ])
+  return {
+    ...base,
+    definitions: () => [...base.definitions().filter((definition) => !names.has(definition.name)), ...hidden],
+    load: (wanted) => base.add(deferred.filter((tool) => wanted.includes(tool.name))),
+    takeLoaded(callID) {
+      const found = loaded.get(callID)
+      loaded.delete(callID)
+      return found
+    },
+  }
+}
+
 /** The registry with one more tool that is not part of the engine's pool. */
 function withTask(base: Tool.Registry, task: Tool.Info): Tool.Registry {
   const extra = Tool.registry([task])
@@ -2171,6 +2198,8 @@ function withTask(base: Tool.Registry, task: Tool.Info): Tool.Registry {
     names: () => [...base.names(), task.name],
     definitions: () => [...base.definitions(), ...extra.definitions()],
     add: (tools) => base.add(tools),
+    load: (names) => base.load?.(names),
+    takeLoaded: (callID) => base.takeLoaded?.(callID),
     lookup: (name) => (mine(name) ? extra : base).lookup(name),
     prepare: (name, raw, context) => (mine(name) ? extra : base).prepare(name, raw, context),
     execute: (prepared, context) => (mine(prepared.tool.name) ? extra : base).execute(prepared, context),

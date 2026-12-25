@@ -195,6 +195,10 @@ export interface Registry {
   definitions(): Model.ToolDefinition[]
   /** Adds tools whose names are not already present, for the next model step. */
   add(tools: Info[]): void
+  /** Makes deferred tools callable again, for a conversation that loaded them earlier. */
+  load?(names: string[]): void
+  /** The deferred tools a call loaded, once. */
+  takeLoaded?(callID: string): string[] | undefined
   /** The tool definition by name, without parsing arguments, for audit metadata on parse failure or cancellation. */
   lookup(name: string): Info | undefined
   /** Finds the tool and parses the arguments, so permission is checked before anything runs. */

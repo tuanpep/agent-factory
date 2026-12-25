@@ -6,6 +6,7 @@ import type { Provider } from "@xone/contracts/provider"
 import { Run } from "@xone/contracts/run"
 
 import { Model } from "../model"
+import { Prompts } from "../prompts"
 import { ModelCapabilities } from "./capabilities"
 
 export interface Options {
@@ -92,31 +93,63 @@ export function create(input: Options): Model.Info {
  * thinking block whose `system`, `tools` or earlier messages changed since it was produced, so each block carries the
  * fingerprint of its request and is sent back only while the same prefix still precedes it. Compaction, context
  * selection, trimming and changed instructions or tools all end that.
+ *
+ * Additions are appended where the model allows it. A deferred tool is sent from the start with `defer_loading`, out
+ * of the prefix, and the result that loads it refers to it; other models get loaded tools at the end of the list.
+ * A later system message stays in its place; where it cannot, it is a marked text block of the user turn.
  */
 async function toParams(
   request: Model.Request,
   options: Options & { capabilities: Provider.Capabilities },
 ): Promise<{ params: Anthropic.MessageCreateParamsNonStreaming; prefix: string }> {
+  const appendOnly = ModelCapabilities.appendOnly(options.model)
+  const start = request.messages.findIndex((message) => message.role !== "system")
+  const conversation = start === -1 ? [] : request.messages.slice(start)
   const system = request.messages
+    .slice(0, start === -1 ? undefined : start)
     .flatMap((message) => (message.role === "system" ? [message.content] : []))
     .join("\n\n")
-  const tools = request.tools?.map(toolToWire) ?? []
+  const offered = appendOnly.toolReferences
+    ? (request.tools ?? [])
+    : Model.visibleTools(request.tools ?? [], request.messages)
+  const tools = offered.map((tool) => toolToWire(tool, appendOnly.toolReferences && tool.deferred === true))
+  const deferred = new Map(tools.flatMap((tool) => (tool.defer_loading ? [[tool.name, tool] as const] : [])))
   const messages: Anthropic.MessageParam[] = []
   // Covers all but the last wire message, which may still take more blocks.
-  let sealed = fingerprint("", { system, tools })
-  const through = () => (messages.length ? fingerprint(sealed, messages.at(-1)) : sealed)
-  for (const message of request.messages) {
-    if (message.role === "system") continue
-    const role = message.role === "assistant" ? "assistant" : "user"
-    const prefix = role === "assistant" ? through() : ""
-    const blocks = await toBlocks(message, request, prefix, options.capabilities.vision)
-    if (!blocks.length) continue
+  let sealed = fingerprint("", { system, tools: tools.filter((tool) => !tool.defer_loading) })
+  const through = () => {
+    const last = messages.at(-1)
+    if (!last) return sealed
+    // A referenced definition is part of the prompt from the reference on.
+    const referenced = referencedTools(last).flatMap((name) => deferred.get(name) ?? [])
+    return fingerprint(sealed, referenced.length ? [last, referenced] : last)
+  }
+  const append = (role: Anthropic.MessageParam["role"], blocks: Anthropic.ContentBlockParam[]) => {
+    if (!blocks.length) return
     const last = messages.at(-1)
     if (last?.role === role) last.content = [...asBlocks(last.content), ...blocks]
     else {
       sealed = through()
-      messages.push({ role, content: blocks })
+      messages.push({ role, content: blocks } as Anthropic.MessageParam)
     }
+  }
+  for (const [index, message] of conversation.entries()) {
+    if (message.role === "system") {
+      // The API takes one only after a user turn, and only at the end or ahead of a reply.
+      const next = conversation.slice(index + 1).find((later) => later.role !== "system")
+      const placed =
+        appendOnly.systemMessages &&
+        messages.at(-1)?.role !== "assistant" &&
+        messages.length > 0 &&
+        (!next || (next.role === "assistant" && Boolean(next.content || next.toolCalls?.length)))
+      append(placed ? "system" : "user", [
+        { type: "text", text: placed ? message.content : Prompts.systemNotice(message.content) },
+      ])
+      continue
+    }
+    const role = message.role === "assistant" ? "assistant" : "user"
+    const prefix = role === "assistant" ? through() : ""
+    append(role, await toBlocks(message, request, prefix, options.capabilities.vision, deferred))
   }
   // Taken before the cache markers, which are not content and move from request to request.
   const prefix = through()
@@ -128,7 +161,8 @@ async function toParams(
     if (target) target.cache_control = CACHE
     newest.content = blocks
   }
-  const lastTool = tools.at(-1)
+  // A deferred definition cannot carry a marker.
+  const lastTool = tools.findLast((tool) => !tool.defer_loading)
   if (lastTool) lastTool.cache_control = CACHE
   const maxTokens = Math.min(options.maxTokens, options.capabilities.maxOutputTokens ?? options.maxTokens)
   const effort = options.effort && options.capabilities.efforts.includes(options.effort) ? options.effort : undefined
@@ -161,6 +195,15 @@ function fingerprint(previous: string, value: unknown): string {
   return new Bun.CryptoHasher("sha256").update(previous).update(JSON.stringify(value)).digest("hex")
 }
 
+/** The tools a wire message's results refer to. */
+function referencedTools(message: Anthropic.MessageParam): string[] {
+  return asBlocks(message.content).flatMap((block) =>
+    block.type === "tool_result" && Array.isArray(block.content)
+      ? block.content.flatMap((part) => (part.type === "tool_reference" ? [part.tool_name] : []))
+      : [],
+  )
+}
+
 function asBlocks(content: Anthropic.MessageContentParam): Anthropic.ContentBlockParam[] {
   return typeof content === "string" ? [{ type: "text", text: content }] : content
 }
@@ -179,9 +222,22 @@ async function toBlocks(
   request: Model.Request,
   prefix: string,
   vision: boolean,
+  deferred: ReadonlyMap<string, unknown>,
 ): Promise<Anthropic.ContentBlockParam[]> {
   if (message.role === "system") return []
-  if (message.role === "tool") return [{ type: "tool_result", tool_use_id: message.callID, content: message.content }]
+  if (message.role === "tool") {
+    // References stand for the result's text: the definitions say what the text listed.
+    const references = (message.loadedTools ?? [])
+      .filter((name) => deferred.has(name))
+      .map((name) => ({ type: "tool_reference" as const, tool_name: name }))
+    return [
+      {
+        type: "tool_result",
+        tool_use_id: message.callID,
+        content: references.length ? references : message.content,
+      },
+    ]
+  }
   if (message.role === "user") {
     if (typeof message.content === "string") return message.content ? [{ type: "text", text: message.content }] : []
     return Promise.all(message.content.map((part) => partToWire(part, request, vision)))
@@ -252,13 +308,14 @@ function extractedText(attachment: Model.Attachment, kind: "Image" | "File") {
   return text ? `${label}\n${text}` : `${label}\nNo text could be extracted.`
 }
 
-function toolToWire(tool: Model.ToolDefinition): Anthropic.Tool {
+/** A deferred tool is not strict: every strict schema counts against a per-request limit, loaded or not. */
+function toolToWire(tool: Model.ToolDefinition, defer: boolean): Anthropic.Tool {
   const { name, description, parameters, strict } = tool
   return {
     name,
     description,
     input_schema: parameters as { type: "object"; [key: string]: unknown },
-    ...(strict ? { strict: true } : {}),
+    ...(defer ? { defer_loading: true } : strict ? { strict: true } : {}),
   }
 }
 

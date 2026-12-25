@@ -6,6 +6,7 @@ import type { Provider } from "@xone/contracts/provider"
 import { Run } from "@xone/contracts/run"
 
 import { Model } from "../model"
+import { Prompts } from "../prompts"
 import { ModelCapabilities } from "./capabilities"
 
 export interface Options {
@@ -40,14 +41,14 @@ export function create(options: Options): Model.Info {
   return {
     id: options.model,
     async generate(request) {
-      const messages = await Promise.all(request.messages.map((message) => toWire(message, request, vision)))
+      const messages = await chatMessages(request, vision)
       const response = await client.chat.completions
         .create(
           {
             model: options.model,
             messages,
             ...limits,
-            ...(request.tools?.length ? { tools: request.tools.map(toolToWire) } : {}),
+            ...chatTools(request),
           },
           { signal: request.signal },
         )
@@ -66,7 +67,7 @@ export function create(options: Options): Model.Info {
       }
     },
     async stream(request, onDelta) {
-      const messages = await Promise.all(request.messages.map((message) => toWire(message, request, vision)))
+      const messages = await chatMessages(request, vision)
       const content: string[] = []
       const refused: string[] = []
       const calls: { id: string; name: string; arguments: string; extraContent?: Record<string, unknown> }[] = []
@@ -83,7 +84,7 @@ export function create(options: Options): Model.Info {
             ...limits,
             stream: true,
             stream_options: { include_usage: true },
-            ...(request.tools?.length ? { tools: request.tools.map(toolToWire) } : {}),
+            ...chatTools(request),
           },
           { signal: request.signal },
         )
@@ -141,7 +142,9 @@ function responses(client: OpenAI, options: Options, capabilities: Provider.Capa
   const origin = `${options.baseURL ?? ""}|${options.model}`
   const params = async (request: Model.Request): Promise<OpenAI.Responses.ResponseCreateParamsNonStreaming> => ({
     model: options.model,
-    input: (await Promise.all(request.messages.map((item) => toItems(item, request, capabilities.vision, origin)))).flat(),
+    input: (
+      await Promise.all(request.messages.map((item) => toItems(item, request, capabilities.vision, origin)))
+    ).flat(),
     store: false,
     include: ["reasoning.encrypted_content"],
     max_output_tokens: Math.min(options.maxTokens, capabilities.maxOutputTokens ?? options.maxTokens),
@@ -151,13 +154,15 @@ function responses(client: OpenAI, options: Options, capabilities: Provider.Capa
     // Responses is strict unless told otherwise; an unmarked tool stays non-strict, as on Chat Completions.
     ...(request.tools?.length
       ? {
-          tools: request.tools.map(({ name, description, parameters, strict }) => ({
-            type: "function" as const,
-            name,
-            description,
-            parameters,
-            strict: strict ?? false,
-          })),
+          tools: Model.visibleTools(request.tools, request.messages).map(
+            ({ name, description, parameters, strict }) => ({
+              type: "function" as const,
+              name,
+              description,
+              parameters,
+              strict: strict ?? false,
+            }),
+          ),
         }
       : {}),
   })
@@ -165,11 +170,9 @@ function responses(client: OpenAI, options: Options, capabilities: Provider.Capa
     id: options.model,
     async generate(request) {
       const body = await params(request)
-      const response = await client.responses
-        .create(body, { signal: request.signal })
-        .catch((cause: unknown) => {
-          throw toModelError(cause)
-        })
+      const response = await client.responses.create(body, { signal: request.signal }).catch((cause: unknown) => {
+        throw toModelError(cause)
+      })
       return fromResponse(response, response.output, origin)
     },
     async stream(request, onDelta) {
@@ -379,6 +382,30 @@ function refusalOf(refusal: string | null | undefined, finishReason: Run.FinishR
 const EXTRA_FIELDS = ["extra_content", "reasoning_content", "reasoning", "reasoning_details"] as const
 const RESERVED_FIELDS = new Set(["role", "content", "tool_calls", "tool_call_id", "name", "openai_responses"])
 
+/**
+ * Compatible endpoints often take a system message only at the start, so a later one goes as a marked user turn, in
+ * its place.
+ */
+function chatMessages(request: Model.Request, vision: boolean) {
+  const start = request.messages.findIndex((message) => message.role !== "system")
+  return Promise.all(
+    request.messages.map((message, index) =>
+      toWire(
+        message.role === "system" && start !== -1 && index > start
+          ? { role: "user", content: Prompts.systemNotice(message.content) }
+          : message,
+        request,
+        vision,
+      ),
+    ),
+  )
+}
+
+/** Loaded tools go after the others: this API has no way here to add one without changing the list. */
+function chatTools(request: Model.Request) {
+  return request.tools?.length ? { tools: Model.visibleTools(request.tools, request.messages).map(toolToWire) } : {}
+}
+
 async function toWire(
   message: Model.Message,
   request: Model.Request,
@@ -430,8 +457,7 @@ async function partsToWire(
 
 async function readAttachment(request: Model.Request, artifactID: string) {
   const attachment = await request.attachments?.read(artifactID)
-  if (!attachment)
-    throw new Model.Error("bad_request", `Attachment '${artifactID}' is unavailable in this workspace.`)
+  if (!attachment) throw new Model.Error("bad_request", `Attachment '${artifactID}' is unavailable in this workspace.`)
   return attachment
 }
 

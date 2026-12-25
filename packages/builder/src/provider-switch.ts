@@ -1,7 +1,7 @@
 export * as ProviderSwitch from "./provider-switch"
 
 import { ModelCapabilities } from "@xone/agent/model/capabilities"
-import type { Model } from "@xone/agent/model"
+import { Model } from "@xone/agent/model"
 import type { SwitchGate } from "@xone/agent/switch-gate"
 import type { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Provider } from "@xone/contracts/provider"
@@ -127,11 +127,12 @@ export function refusal(
   const pair = platform && pairOf(platform, { provider: agent.provider, model: run.model }, pinned)
   if (!pair) return "pair_revoked"
   if (!platform?.threshold || !Contract.sufficient(pair.evidence, platform.threshold)) return "evidence_insufficient"
-  if (request.tools?.length && !pair.supports.tools) return "tools_unsupported"
-  if (request.tools?.some((tool) => tool.strict) && !pair.supports.strictSchemas) return "schema_unsupported"
+  const tools = Model.visibleTools(request.tools ?? [], request.messages)
+  if (tools.length && !pair.supports.tools) return "tools_unsupported"
+  if (tools.some((tool) => tool.strict) && !pair.supports.strictSchemas) return "schema_unsupported"
   if (attaches(request) && !pair.supports.attachments) return "attachments_unsupported"
   const price = provider.pricing?.[pinned.model]
-  const estimate = Math.ceil(JSON.stringify([request.messages, request.tools ?? []]).length / 4)
+  const estimate = Math.ceil(JSON.stringify([request.messages, tools]).length / 4)
   const context = ModelCapabilities.of(provider, pinned.model).contextTokens
   if (context !== undefined && estimate + input.maxTokens > context) return "context_too_small"
   if (remaining?.tokens !== undefined && estimate + input.maxTokens > remaining.tokens) return "budget"

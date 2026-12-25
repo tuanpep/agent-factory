@@ -179,7 +179,8 @@ async function admitted(
   return {
     run: await client.run.get(run.id),
     prompt: String(request.messages.find((message) => message.role === "system")?.content),
-    tools: request.tools!.map((definition) => definition.name),
+    // Deferred tools are listed from the start, marked; nothing has loaded one here.
+    tools: request.tools!.filter((definition) => !definition.deferred).map((definition) => definition.name),
   }
 }
 
