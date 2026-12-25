@@ -6,6 +6,9 @@ import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresStore } from "@xone/agent/store/postgres"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
+import { Artifacts } from "@xone/builder/artifacts"
+import { ArtifactStore } from "@xone/builder/artifact-store"
+import { FileStore } from "@xone/builder/file-store"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
@@ -67,6 +70,8 @@ async function twoServers(runStore: (store: Store.Store) => Store.Store) {
   await setup.close()
 
   const held = heldModel()
+  const files = FileStore.memory()
+  const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const start = async () => {
     const sql = Database.open(database.url)
     const identity = PostgresIdentityStore.connect(sql)
@@ -76,6 +81,8 @@ async function twoServers(runStore: (store: Store.Store) => Store.Store) {
       registry: PostgresRegistryStore.connect(sql),
       identity,
       secretStore: PostgresSecretStore.connect(sql),
+      files,
+      artifacts,
       model: held.model,
     })
     return { sql, identity, application, server: Server.listen(application, { port: 0 }) }
