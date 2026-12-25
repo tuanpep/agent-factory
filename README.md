@@ -1378,9 +1378,11 @@ field is the agent's name at the time, for display.
 | `POST /api/users/invite`                                       | Admin: create a passwordless account and return a one-time 48h invite link (`Auth.IssuedLink`). Answers `201`.                                                                                                        |
 | `PATCH /api/users/:userID`                                     | Admin: update name, role, region or disabled; disabling revokes sessions, personal access tokens and link tokens.                                                                                                             |
 | `POST /api/users/:userID/reset-link`                           | Admin: issue a one-time 48h password-reset link (`Auth.IssuedLink`).                                                                                                                                                  |
-| `GET /api/secrets`                                             | Own per-user secret metadata (`name`, `updatedAt`); never values.                                                                                                                                                     |
+| `GET /api/secrets`                                             | Own per-user secret metadata (`name`, `updatedAt`, `revision`, `lastUsedAt` to within an hour); never values.                                                                                                        |
 | `PUT /api/secrets/:name`                                       | Write-only upsert of an own secret (body `{ value }`); returns metadata.                                                                                                                                              |
-| `DELETE /api/secrets/:name`                                    | Remove an own secret.                                                                                                                                                                                                 |
+| `DELETE /api/secrets/:name`                                    | Remove an own secret, unless a sign-in provider, webhook or guardrail needs it.                                                                                                                                      |
+| `GET /api/keyring`                                             | Admin: count sealed values by kind, key ID and format. Requires recent authentication.                                                                                                                               |
+| `POST /api/keyring/rewrap`                                     | Admin: move sealed values to the active key (body `{ limit? }`); returns counts. Requires recent authentication.                                                                                                     |
 | `GET /api/knowledge`                                                 | Knowledge bases the caller may read.                                                                                                                                                                                                     |
 | `POST /api/knowledge`                                                | Create a knowledge base owned by the caller (`Knowledge.Input`). Answers `201`.                                                                                                                                                          |
 | `GET /api/knowledge/search`                                          | Hybrid or keyword search over readable bases. Query `q`, optional `knowledgeBaseID`, `limit` (max 20), `mode` (`hybrid` default or `keyword`).                                                                                           |
@@ -1601,7 +1603,8 @@ Sign-in providers are configured in platform settings under `sso.providers`; eac
 `autoProvision` (default off). Google is an OIDC provider with issuer `https://accounts.google.com`. GitHub uses
 `kind: "github"` and issuer `https://github.com` because GitHub OAuth does not issue ID tokens. The client secret
 is not stored in settings: `clientSecretRef` names an admin-owned encrypted secret resolved through the
-`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. `GET /api/auth/sso/providers` returns provider IDs and names, plus
+`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. Saving pins it to the admin whose secret it is
+(`clientSecretOwner`); that admin and secret cannot be removed until the provider uses another. `GET /api/auth/sso/providers` returns provider IDs and names, plus
 `brand` `google` or `github` when that is the configured provider. `POST /api/auth/sso/start` requires an allowed
 `Origin`, derives the callback URI from it (`${origin}/api/auth/sso/callback`), and starts authorization code + PKCE
 (S256). OIDC also uses discovery, state and nonce, and exchanges the code with `client_secret_post` when the provider
@@ -1638,8 +1641,8 @@ MFA enforcement and step-up use route policy levels and platform settings. With 
 passkey receive `403 mfa_enrollment_required` on protected routes until they enroll; only `GET /api/auth/me`, logout
 and enrollment routes remain available. Routes marked `recent` require the session to have authenticated within the
 last 10 minutes; `admin-recent` also requires the admin role. Sensitive routes (password, MFA and passkey management,
-identity unlink, secret changes, user management and settings updates) are `recent` or `admin-recent` and answer `401
-reauth_required` otherwise. `POST /api/auth/reauth` re-confirms the current password and, when TOTP is enrolled, a fresh
+identity unlink, secret, connection and keyring changes, user management and settings updates) are `recent` or
+`admin-recent` and answer `401 reauth_required` otherwise. `POST /api/auth/reauth` re-confirms the current password and, when TOTP is enrolled, a fresh
 TOTP or recovery code, refreshing the session's recent window; passkey and SSO accounts confirm by signing in again.
 
 ### Rate limits
@@ -1743,24 +1746,26 @@ with AES-256-GCM. The server reads a keyring from `XONE_SECRET_KEYS` (`id:base64
 `XONE_SECRET_KEY_ACTIVE`; if either is set it is validated strictly at startup, and if neither is set writes of
 secrets, provider keys and connections are refused while environment-backed admin/legacy toolboxes keep working. Secret
 names look like `ORDERS_TOKEN` (`A-Z`, digits and `_`, starting with a letter); values must be 8-8192 characters, not
-whitespace-only and free of control characters. Each secret is stored with its owner and name bound as authenticated
+whitespace-only and free of control characters. What a value is for, its owner and its name are bound as authenticated
 data; `GET /api/secrets` returns metadata only. Connection records use the same keyring: access tokens, refresh tokens
-and OAuth client secrets are sealed with per-record, per-field authenticated data, storing only key ID, algorithm, nonce
-and ciphertext; pending OAuth attempts likewise keep only the encrypted PKCE verifier in process memory. A missing
-active key fails existing OAuth connections closed, and there is no automatic re-wrap job. To rotate, add a new key and
-make it active, re-save connections and re-authorize OAuth connections so new writes use it, then remove the old key once
-no record references its key ID.
+and OAuth client secrets are sealed per record and field, storing only key ID, format, nonce and ciphertext; pending
+OAuth attempts likewise keep only the encrypted PKCE verifier in process memory. A missing key fails closed. A key that
+is not random is refused as the active one but may stay listed to read older values. `GET /api/keyring` counts stored
+values per key and `POST /api/keyring/rewrap` moves them to the active key. [Secrets](docs/security/secrets.md) has the
+rotation and key-compromise runbooks. An older release cannot read what this one writes, so upgrade all servers together.
 
 A toolbox resolves credentials against its version owner's secrets first; only admin-created or legacy ownerless toolboxes
 whose owner still holds the admin role may fall back to environment names, so contributors can never read an operator
-environment secret by naming it. Connections never resolve environment names for new credentials; migrated legacy
+environment secret by naming it. `XONE_*` names never resolve. Only the owner or an admin may add or change a
+credential; other maintainers can test only published ones. Connections never resolve environment names for new credentials; migrated legacy
 credentials keep their phase 4 behavior until re-saved. Redaction is scoped to the referenced credentials: toolbox
 reads/tests/versions use that owner/spec's resolved credentials, runs use the credentials and tokens of the toolbox
 versions pinned by that run (including resolved access tokens), sessions use environment fallback values, and audit
 export uses each call's pinned version, without rewriting object keys. Token values are added to the call's and run's
 redaction set before they can reach output, errors, events, previews, review notes or exports; connection and OAuth
 responses never return them. Encryption protects database files and backups without the keyring, not a compromised
-server process. Environment references remain for MCP source header `${env:NAME}` values allowed by `registry.allowEnv`.
+server process. Environment references remain for MCP source header `${env:NAME}` values allowed by `registry.allowEnv`,
+under the same owner rule.
 
 ## Supply chain security
 
@@ -1833,7 +1838,7 @@ callback query strings, and never returns OAuth values to the browser.
 OAuth client registrations are org-managed and admin-only. An admin creates the shared OAuth connection with `clientID`
 and write-only `clientSecret` (`POST /api/connections` with `scope: "shared"`). That connection is the client
 registration used by personal authorization-code connections for the scheme and must exist before users or admins can
-authorize. Changing its `clientID` clears the shared connection's stored tokens and updates its fingerprint, so
+authorize. Changing its `clientID` needs `clientSecret` again and clears the shared connection's stored tokens and updates its fingerprint, so
 authorization-code connections need re-authorization; rotating `clientSecret` takes effect on the next exchange or
 refresh.
 
@@ -1909,7 +1914,8 @@ tools `<prefix>_<tool>`.
 ```
 
 A header value may contain `${env:NAME}`, filled from the server's environment only for names listed in
-`registry.allowEnv` in platform settings (default none). A URL never takes `${env:NAME}`.
+`registry.allowEnv` in platform settings (default none), and only in a toolbox whose owner is an admin (or an older one
+with no owner). A URL never takes `${env:NAME}`.
 
 ```json
 { "registry": { "allowEnv": ["FLIGHTS_API_TOKEN"] } }

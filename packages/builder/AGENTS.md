@@ -22,6 +22,8 @@ live registry, and wires the engine to it. Any save or settings update recompile
 - `toolbox-store.ts` and `toolbox-store/postgres.ts` own versioned toolboxes in the current per-scope pattern:
   `toolbox` head, immutable `toolbox_version`, `tool_definition_snapshot` and `toolbox_test` in scope `toolbox`.
   The unified `config`/`config_version` store proposal remains a future cross-cutting migration.
+- `secret-box.ts` seals with a purpose, owner and name. A new sealed field also goes into `rewrap.ts`, or key rotation
+  misses it and removing the old key loses it.
 - `secrets.ts` holds Phase 1 environment-backed secret references and `values()` redaction; `hash.ts` owns canonical
   JSON and definition hashing. Platform behavior settings are persisted through the registry store's `setting` table
   as the fixed `settings` key.
@@ -40,7 +42,8 @@ live registry, and wires the engine to it. Any save or settings update recompile
   at once, not only after the sweep removes it; signed links never outlive it. `artifact-store.ts` owns the metadata port;
   `file-store/s3.ts` stores the bytes. Artifact cleanup never touches skill attachments or ready files.
 - An item in use (by an agent, or as the ceiling) cannot be deleted. An MCP server must connect before it is stored;
-  `${env:NAME}` in header values is filled from `env`, only for names in platform settings `registry.allowEnv` (never in a URL),
+  `${env:NAME}` in header values is filled from `env`, only for names in platform settings `registry.allowEnv`
+  and toolboxes whose owner is an admin (never in a URL),
   so secrets never reach the store. The registry never starts a command: a stored stdio server is recorded as an error.
 - Every write compiles first: a definition that cannot run is refused and stored nowhere.
 - `release.ts` and `Builder`'s `freeze`/`compileNode` own release manifests. A published version runs from its manifest:
