@@ -22,7 +22,10 @@ export const WITHHELD = JSON.stringify({ withheld: true })
 /** A shared run of this many characters means a reason is repeating the content it is about. */
 const QUOTE_LENGTH = 16
 
-/** Guards for one stage over plain text, with finding reasons made safe to publish. */
+/**
+ * Guards for one stage over plain text, with finding reasons made safe to publish. A line of a tool's output that is a
+ * JSON document, such as MCP structured content, is first seen string by string as in `json`.
+ */
 export async function text(
   policy: Policy,
   guards: readonly Guard.Guard[],
@@ -30,8 +33,18 @@ export async function text(
   content: string,
   context: Context,
 ): Promise<Guard.Outcome> {
-  const outcome = await Guard.evaluate(guards, { ...context, stage, content })
-  return { ...outcome, findings: await safe(policy, outcome.findings, content, context) }
+  const each = stage === "tool.output" ? guards.filter((guard) => guard.perValue) : []
+  const findings: Guard.Finding[] = []
+  const lines: string[] = []
+  let terminal: Guard.Outcome["action"] | undefined
+  for (const line of content.split("\n")) {
+    const parsed = !terminal && each.length && /^\s*[[{]/.test(line) ? parse(line) : undefined
+    const seen = parsed === undefined ? undefined : await values(each, stage, parsed, context)
+    findings.push(...(seen?.findings ?? []))
+    terminal ??= seen?.terminal
+    lines.push(seen?.document ?? line)
+  }
+  return whole(policy, guards, stage, content, context, { document: lines.join("\n"), findings, terminal })
 }
 
 /**
@@ -48,6 +61,12 @@ export async function json(
   const parsed = parse(raw)
   const each = guards.filter((guard) => guard.perValue)
   if (parsed === undefined || !each.length) return text(policy, guards, stage, raw, context)
+  const seen = await values(each, stage, parsed, context)
+  return whole(policy, guards, stage, raw, context, { ...seen, document: seen.document ?? raw })
+}
+
+/** The per-value guards over each string of a parsed document. `document` is set when one of them changed it. */
+async function values(each: readonly Guard.Guard[], stage: Guard.Stage, parsed: unknown, context: Context) {
   const findings: Guard.Finding[] = []
   let terminal: Guard.Outcome["action"] | undefined
   const value = await mapStrings(parsed, async (part) => {
@@ -58,13 +77,25 @@ export async function json(
     return outcome.content
   })
   const changed = JSON.stringify(value) !== JSON.stringify(parsed)
-  const document = changed ? JSON.stringify(value) : raw
-  const whole = terminal ? undefined : await Guard.evaluate(guards, { ...context, stage, content: document })
-  const all = unique([...findings, ...(whole?.findings ?? [])])
+  return { document: changed ? JSON.stringify(value) : undefined, findings, terminal }
+}
+
+/** Every guard over the whole document, after what the per-value pass found and changed. */
+async function whole(
+  policy: Policy,
+  guards: readonly Guard.Guard[],
+  stage: Guard.Stage,
+  raw: string,
+  context: Context,
+  seen: { document: string; findings: Guard.Finding[]; terminal?: Guard.Outcome["action"] },
+): Promise<Guard.Outcome> {
+  const { document, terminal } = seen
+  const outcome = terminal ? undefined : await Guard.evaluate(guards, { ...context, stage, content: document })
+  const all = [...seen.findings, ...(outcome?.findings ?? [])]
   return {
-    action: terminal ?? (whole!.action === "allow" && changed ? "redact" : whole!.action),
-    content: whole?.content ?? document,
-    findings: await safe(policy, all, raw, context),
+    action: terminal ?? (outcome!.action === "allow" && document !== raw ? "redact" : outcome!.action),
+    content: outcome?.content ?? document,
+    findings: await safe(policy, seen.findings.length ? unique(all) : all, raw, context),
   }
 }
 

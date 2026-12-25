@@ -143,7 +143,7 @@ function adapt(server: string, client: Client, remote: Remote, remoteServer: boo
                   : String(cause)
             throw new Tool.Error(`MCP tool '${name}' failed: ${reason}`, { unknown: true })
           })
-        const text = describe(result.content)
+        const text = withStructured(describe(result.content), result.content, result.structuredContent)
         if (result.isError) throw new Tool.Error(text || `MCP tool '${name}' reported an error.`)
         return text
       },
@@ -170,6 +170,27 @@ function normalize(value: unknown): unknown {
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([key, item]) => [key, normalize(item)])
   return Object.fromEntries(entries)
+}
+
+/**
+ * `structuredContent` as one line of JSON after the text, unless the text already holds it: servers are asked to repeat
+ * it there for older clients. It is part of the output, so it is screened and shortened like the text.
+ */
+function withStructured(text: string, content: unknown, structured: unknown) {
+  if (structured === undefined) return text
+  const json = JSON.stringify(structured)
+  const parts = Array.isArray(content) ? (content as { type?: string; text?: string }[]) : []
+  if (text.includes(json) || parts.some((part) => part.type === "text" && holds(part.text ?? "", structured)))
+    return text
+  return text ? `${text}\n${json}` : json
+}
+
+function holds(text: string, value: unknown) {
+  try {
+    return Bun.deepEquals(JSON.parse(text), value, true)
+  } catch {
+    return false
+  }
 }
 
 /** Text parts verbatim; anything else as a short marker, because the model cannot read raw bytes here. */
