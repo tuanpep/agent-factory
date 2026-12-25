@@ -103,6 +103,43 @@ describe("knowledge store contract", () => {
 
   for (const [name, skip, open] of adapters) {
     describe.skipIf(skip)(`knowledge store: ${name}`, () => {
+      test("tracks indexing and writes a large document's passages and vectors in batches", async () => {
+        const { store, dispose } = await open()
+        try {
+          const travel = await store.createBase(base("Travel", OWNER, "org"))
+          // Over one batch of rows, with half a surrogate pair as a split can leave.
+          const chunks = Array.from({ length: 450 }, (_, index) => `Passage ${index} \ud83e`)
+          const document = { ...documentInfo(travel.id, "large.txt", chunks), indexing: "running" as const }
+          await store.addDocument(document, chunks)
+          expect(await store.runningDocuments()).toEqual([document])
+
+          await store.setIndexing(document.id, { state: "failed", error: "unavailable" })
+          expect(await store.getDocument(document.id)).toMatchObject({
+            indexing: "failed",
+            indexingError: "unavailable",
+          })
+          expect(await store.runningDocuments()).toEqual([])
+
+          await store.setEmbedding(document.id, { model: "m", vectors: chunks.map((_, index) => [index, 1]) })
+          expect(await store.getDocument(document.id)).not.toHaveProperty("indexing")
+          expect(await store.getDocument(document.id)).not.toHaveProperty("indexingError")
+          expect(await store.pendingEmbeddings("m")).toEqual([])
+          expect(await store.documentChunks(document.id)).toHaveLength(450)
+          expect(
+            await store.search({
+              baseIDs: [travel.id],
+              query: "449",
+              limit: 1,
+              queryVector: [1, 0],
+              embeddingModel: "m",
+            }),
+          ).toMatchObject([{ chunkIndex: 449 }])
+          expect(await store.setIndexing(Id.create("knowledgeDocument"), { state: "running" })).toBe(false)
+        } finally {
+          await dispose()
+        }
+      })
+
       test("keeps a document's revision with its passages, and reads documents stored without one", async () => {
         const { store, dispose } = await open()
         try {
@@ -851,8 +888,9 @@ test("embeds knowledge documents for hybrid search, supports keyword-only mode a
   expect(await ctx.builder.knowledge.search({ q: "cat", mode: "keyword" }, adminActor)).toEqual([])
   expect(await ctx.builder.knowledge.search({ q: "feline" }, adminActor)).toMatchObject([{ documentID: animals.id }])
 
-  // New uploads embed immediately, and reindex skips documents already embedded by the active model.
+  // New uploads are embedded in the background, and reindex skips documents already embedded by the active model.
   const budget = await uploadDocument(ctx.builder, base.id, "budget.txt", "Quarterly money plan.", adminActor)
+  await ctx.builder.knowledge.settled()
   expect((await ctx.builder.knowledge.search({ q: "spending" }, adminActor))[0]).toMatchObject({
     documentID: budget.id,
   })
@@ -864,24 +902,69 @@ test("embeds knowledge documents for hybrid search, supports keyword-only mode a
   )
 })
 
-test("a failing embedding model refuses the upload without leaving a document behind", async () => {
+test("an upload returns before its vectors are made, and a failure can be retried", async () => {
+  const gate = Promise.withResolvers<void>()
+  let broken = true
   const embedder: Model.Embedder = {
-    id: "broken-embed",
-    async embed() {
-      throw new Error("embeddings unavailable")
+    id: "slow-embed",
+    async embed(texts) {
+      await gate.promise
+      if (broken) throw new Error("embeddings unavailable")
+      return texts.map(() => [1, 0])
     },
   }
   await using ctx = await setup([], { embedder })
-  const base = await createBase(ctx.builder, { name: "failing", description: "", visibility: "private" }, adminActor)
-  expect(
-    await ctx.builder.knowledge.upload(
-      base.id,
-      { name: "notes.txt", contentType: "text/plain", bytes: new TextEncoder().encode("Some notes.") },
-      adminActor,
-    ),
-  ).toEqual({ errors: [{ path: ["file"], message: "Could not embed the document: embeddings unavailable" }] })
-  expect(await ctx.builder.knowledge.documents(base.id, adminActor)).toEqual([])
-  expect((await ctx.builder.knowledge.get(base.id, adminActor))?.documentCount).toBe(0)
+  const base = await createBase(ctx.builder, { name: "slow", description: "", visibility: "org" }, adminActor)
+  const uploaded = await uploadDocument(ctx.builder, base.id, "notes.txt", "Some notes.", adminActor)
+  const state = async () => (await ctx.builder.knowledge.index(base.id, adminActor))!.documents[0]
+
+  expect(uploaded.indexing).toBe("running")
+  expect(await state()).toMatchObject({ embedding: "indexing" })
+  expect(await ctx.builder.knowledge.search({ q: "notes", mode: "keyword" }, adminActor)).toHaveLength(1)
+  // Other writes do not wait for the embedding model.
+  await createBase(ctx.builder, { name: "meanwhile", description: "", visibility: "org" }, adminActor)
+
+  gate.resolve()
+  await ctx.builder.knowledge.settled()
+  expect(await state()).toMatchObject({ embedding: "failed", error: "embeddings unavailable" })
+
+  await expect(ctx.builder.knowledge.retryIndexing(base.id, uploaded.id, other)).rejects.toThrow(
+    "Only the knowledge base owner or an admin may change it",
+  )
+  broken = false
+  expect(await ctx.builder.knowledge.retryIndexing(base.id, uploaded.id, adminActor)).toMatchObject({
+    document: { id: uploaded.id, indexing: "running" },
+  })
+  await ctx.builder.knowledge.settled()
+  expect(await state()).toMatchObject({ embedding: "indexed" })
+  expect(await state()).not.toHaveProperty("error")
+  expect(await ctx.knowledgeStore.getDocument(uploaded.id)).not.toHaveProperty("indexing")
+})
+
+test("embeds a large document in several requests, and a new process finishes what another left", async () => {
+  const knowledgeStore = KnowledgeStore.memory()
+  const stuck: Model.Embedder = { id: "test-embed", embed: () => new Promise<number[][]>(() => {}) }
+  await using first = await setup([], { knowledgeStore, embedder: stuck })
+  const base = await createBase(first.builder, { name: "large", description: "", visibility: "org" }, adminActor)
+  const uploaded = await uploadDocument(first.builder, base.id, "large.txt", "Long notes. ".repeat(12_000), adminActor)
+  expect(uploaded.chunks).toBeGreaterThan(96)
+
+  const requests: number[] = []
+  const embedder: Model.Embedder = {
+    id: "test-embed",
+    async embed(texts) {
+      requests.push(texts.length)
+      return texts.map(() => [1, 0])
+    },
+  }
+  await using second = await setup([], { knowledgeStore, embedder })
+  await second.builder.knowledge.settled()
+
+  expect(requests.length).toBeGreaterThan(1)
+  expect(Math.max(...requests)).toBe(96)
+  expect(requests.reduce((total, count) => total + count, 0)).toBe(uploaded.chunks)
+  expect(await knowledgeStore.getDocument(uploaded.id)).not.toHaveProperty("indexing")
+  expect(await knowledgeStore.pendingEmbeddings("test-embed")).toEqual([])
 })
 
 describe.skipIf(!process.env.XONE_TEST_DATABASE_URL)("knowledge search in PostgreSQL", () => {

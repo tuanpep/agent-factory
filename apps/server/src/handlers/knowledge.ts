@@ -111,6 +111,15 @@ export function knowledgeHandlers(app: Builder.Info) {
         )
         return text === undefined ? Http.error("not_found", "No document with that ID") : Http.json({ text })
       })
+      .post(Api.routes.knowledge.retryIndexing.path, async (c) => {
+        const retried = await knowledge.retryIndexing(
+          c.req.param("knowledgeBaseID"),
+          c.req.param("documentID"),
+          Middleware.actorOf(c),
+        )
+        if (!retried) return Http.error("not_found", "No document with that ID")
+        return "errors" in retried ? Http.error("bad_request", errorsText(retried.errors)) : Http.json(retried.document)
+      })
       .delete(Api.routes.knowledge.removeDocument.path, async (c) => {
         const removed = await knowledge.removeDocument(
           c.req.param("knowledgeBaseID"),

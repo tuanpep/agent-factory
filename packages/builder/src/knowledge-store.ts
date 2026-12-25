@@ -11,6 +11,8 @@ export interface ChunkEmbedding {
   vectors: readonly (readonly number[])[]
 }
 
+export type Indexing = { state: "running" } | { state: "failed"; error: string }
+
 /** A chunk to store: bare text, or a passage with its place in the document. */
 export type Chunk = string | KnowledgeIndex.Passage
 
@@ -49,8 +51,15 @@ export interface Store {
    * missing. `document.chunks` is the number of new chunks.
    */
   replaceChunks(document: Knowledge.Document, chunks: readonly Chunk[], embedding?: ChunkEmbedding): Promise<boolean>
-  /** Replaces or clears every stored chunk embedding of one document; false when the document is missing. */
+  /**
+   * Replaces or clears every stored chunk embedding of one document; false when the document is missing. Stored vectors
+   * also end its `indexing` state.
+   */
   setEmbedding(documentID: string, embedding: ChunkEmbedding | undefined): Promise<boolean>
+  /** Records that a document is being indexed or that it failed, or clears that; false when the document is missing. */
+  setIndexing(documentID: string, indexing: Indexing | undefined): Promise<boolean>
+  /** Every document whose indexing has not finished, oldest first: what a restarted process takes up again. */
+  runningDocuments(): Promise<Knowledge.Document[]>
   /** Documents with at least one chunk not embedded by `model`, optionally limited to one base. */
   pendingEmbeddings(model: string, knowledgeBaseID?: string): Promise<Knowledge.Document[]>
   /** Removes one document from this base with its chunks; false when it is not there. */
@@ -152,10 +161,31 @@ export function memory(): Store {
     async setEmbedding(documentID, embedding) {
       const found = documents.get(documentID)
       if (!found) return false
-      if (embedding) embeddings.set(documentID, validateEmbedding(found.chunks, embedding))
-      else embeddings.delete(documentID)
+      if (!embedding) {
+        embeddings.delete(documentID)
+        return true
+      }
+      embeddings.set(documentID, validateEmbedding(found.chunks, embedding))
+      const { indexing: _, indexingError: __, ...done } = found
+      documents.set(documentID, done)
       return true
     },
+    async setIndexing(documentID, indexing) {
+      const found = documents.get(documentID)
+      if (!found) return false
+      const { indexing: _, indexingError: __, ...rest } = found
+      documents.set(documentID, {
+        ...rest,
+        ...(indexing ? { indexing: indexing.state } : {}),
+        ...(indexing?.state === "failed" ? { indexingError: indexing.error } : {}),
+      })
+      return true
+    },
+    runningDocuments: async () =>
+      [...documents.values()]
+        .filter((document) => document.indexing === "running")
+        .toSorted((left, right) => left.uploadedAt.localeCompare(right.uploadedAt) || left.id.localeCompare(right.id))
+        .map(cloneDocument),
     async pendingEmbeddings(model, knowledgeBaseID) {
       return [...documents.values()]
         .filter(

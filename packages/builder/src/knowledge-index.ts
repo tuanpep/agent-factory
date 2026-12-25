@@ -380,7 +380,14 @@ export function status(
       ...(document.revision === undefined ? {} : { revision: document.revision }),
       chunks: document.chunks,
       uploadedAt: document.uploadedAt,
-      embedding: !embedding ? "off" : embedding.pending.has(document.id) ? "pending" : "indexed",
+      embedding: !embedding
+        ? "off"
+        : document.indexing === "running"
+          ? "indexing"
+          : !embedding.pending.has(document.id)
+            ? "indexed"
+            : (document.indexing ?? "pending"),
+      ...(embedding && document.indexingError !== undefined ? { error: document.indexingError } : {}),
     })),
   }
 }

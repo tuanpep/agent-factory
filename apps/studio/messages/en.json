@@ -3781,6 +3781,10 @@
     "hybrid": "Keyword and vector search · {model}",
     "keyword": "Keyword search only",
     "indexed": "Indexed",
+    "indexing": "Indexing",
+    "failed": "Indexing failed",
+    "retry": "Retry",
+    "retryDocument": "Retry indexing {name}",
     "pending": "Needs reindex",
     "off": "Off",
     "empty": "No documents."

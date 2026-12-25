@@ -3783,6 +3783,10 @@
     "hybrid": "Tìm theo từ khóa và vector · {model}",
     "keyword": "Chỉ tìm theo từ khóa",
     "indexed": "Đã lập chỉ mục",
+    "indexing": "Đang lập chỉ mục",
+    "failed": "Lập chỉ mục thất bại",
+    "retry": "Thử lại",
+    "retryDocument": "Thử lập chỉ mục lại cho {name}",
     "pending": "Cần lập lại chỉ mục",
     "off": "Tắt",
     "empty": "Chưa có tài liệu."

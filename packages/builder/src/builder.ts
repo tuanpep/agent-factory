@@ -859,6 +859,13 @@ export interface Info extends Host.Info {
     /** What can be ranked in a base the actor can read. */
     index(id: string, actor: Auth.Actor): Promise<Knowledge.IndexStatus | undefined>
     /**
+     * Owner or admin: queues the vectors of one document again after indexing failed or never ran. Undefined when the
+     * base or document does not exist.
+     */
+    retryIndexing(id: string, documentID: string, actor: Auth.Actor): Promise<SavedKnowledgeDocument | undefined>
+    /** Resolves once no background indexing is queued or running in this process. */
+    settled(): Promise<void>
+    /**
      * Stored citations as this actor may see them now: evidence they can no longer read, or that is gone, comes back
      * as an `unavailable` marker.
      */
@@ -1866,6 +1873,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return blob ? new Uint8Array(await blob.arrayBuffer()) : undefined
     },
   }
+
+  await knowledge.resume()
 
   const baseCreateSession = host.engine.createSession
   host.engine.createSession = async (input = {}, userID) => {
@@ -3699,6 +3708,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     auditConfig: (query = {}) => AuditReport.config(auditStore, query),
     close: async () => {
       unwatchConnections()
+      knowledge.stop()
       // Waiting calls stop here and stay stored, for the next process to continue.
       host.engine.close()
       await mcp.closeAll()
