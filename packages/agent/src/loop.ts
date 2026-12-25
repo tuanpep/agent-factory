@@ -1611,10 +1611,13 @@ async function generate(
     view.messages.every((message, index) => message === state.messages[index]) &&
     (!selection || selection.entries.every((entry) => entry.included))
   const sent = state.messages.length
-  const request: Model.Request = {
-    messages:
-      selection?.messages ??
+  const messages = Compaction.withoutStaleReasoning(
+    state.messages,
+    selection?.messages ??
       (notice === undefined ? view.messages : [{ role: "system", content: notice }, ...view.messages]),
+  )
+  const request: Model.Request = {
+    messages,
     tools: definitions,
     signal: options.signal,
     ...(options.attachments
@@ -1871,7 +1874,8 @@ async function trimmed(options: Options, state: State, memory: Memory) {
     await announceTransforms(options, result.records)
     throw new Refused(result.stopped.message)
   }
-  return result
+  // Shortened steps rewrite the prefix their provider reasoning was produced with.
+  return { ...result, messages: Compaction.withoutStaleReasoning(state.messages, result.messages) }
 }
 
 /** What the model may call: the run's tools, `ask_user` and, with an output schema, `submit_result`. */

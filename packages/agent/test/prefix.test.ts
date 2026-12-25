@@ -1,0 +1,284 @@
+import { describe, expect, test } from "bun:test"
+import { z } from "zod"
+
+import { Agent } from "../src/agent"
+import { Compaction } from "../src/compaction"
+import { ContextSelect } from "../src/context-select"
+import { Engine } from "../src/engine"
+import type { Model } from "../src/model"
+import { AnthropicModel } from "../src/model/anthropic"
+import { ScriptedModel } from "../src/model/scripted"
+import { Prompts } from "../src/prompts"
+import { Store } from "../src/store"
+import { Tool } from "../src/tool"
+
+const GOOD = "## Goal\n- convert the receipts\n## Facts found\n- total 42.50 EUR on 2026-01-02"
+const big = "x".repeat(400)
+const thinking = (signature: string) => ({
+  thinking: [{ type: "thinking", thinking: "plan", signature }],
+})
+
+describe("preserved thinking prefix checks", () => {
+  test("compaction drops thinking blocks whose history prefix it rewrites", async () => {
+    const messages: Model.Message[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "task" },
+      { role: "assistant", content: big, extraContent: thinking("sig-old") },
+      { role: "user", content: big },
+      { role: "assistant", content: "recent 2", extraContent: thinking("sig-kept") },
+      { role: "user", content: "recent 3" },
+    ]
+    const { model } = ScriptedModel.create([{ text: GOOD }])
+    const result = await Compaction.compact(messages, model, { triggerTokens: 100, keepRecent: 2 })
+    const kept = result?.messages.find((message) => message.role === "assistant")
+    expect(kept).toMatchObject({ role: "assistant", content: "recent 2" })
+    expect(kept?.extraContent).toBeUndefined()
+  })
+
+  test("context selection drops thinking blocks from kept turns after leaving an earlier one out", () => {
+    const filler = (name: string, count: number) => `${name} `.repeat(count)
+    const messages: Model.Message[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: filler("first-question", 100) },
+      {
+        role: "assistant",
+        content: filler("first-answer", 100),
+        extraContent: thinking("sig-1"),
+      },
+      { role: "user", content: filler("second-question", 20) },
+      {
+        role: "assistant",
+        content: filler("second-answer", 20),
+        extraContent: thinking("sig-2"),
+      },
+      { role: "user", content: "task" },
+    ]
+    const output = ContextSelect.select({
+      window: { windowTokens: 380, responseTokens: 100 },
+      messages,
+      task: 5,
+      tools: [],
+    })
+    expect(output.overflow).toBe(false)
+    const turns = output.entries.filter((entry) => entry.source.startsWith("turn:"))
+    expect(turns.find((entry) => entry.source === "turn:1")?.included).toBe(false)
+    expect(turns.find((entry) => entry.source === "turn:2")?.included).toBe(true)
+    const kept = output.messages.filter((message) => message.role === "assistant")
+    expect(kept).toHaveLength(1)
+    expect(kept[0]?.extraContent).toBeUndefined()
+  })
+
+  test("thinking is sent back only while system, tools and every earlier message are as they were", async () => {
+    const sent: Record<string, any>[] = []
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        sent.push((await req.json()) as Record<string, any>)
+        return Response.json({
+          id: "msg_prefix",
+          type: "message",
+          role: "assistant",
+          model: "claude-opus-5-6",
+          content: [
+            { type: "thinking", thinking: "plan", signature: `sig-${sent.length}` },
+            { type: "tool_use", id: `toolu_${sent.length}`, name: "look", input: {} },
+          ],
+          stop_reason: "tool_use",
+          stop_sequence: null,
+          usage: { input_tokens: 5, output_tokens: 3 },
+        })
+      },
+    })
+    try {
+      const model = AnthropicModel.create({ apiKey: "k", baseURL: `${server.url}v1`, model: "m", maxTokens: 64 })
+      const tools: Model.ToolDefinition[] = [{ name: "look", description: "d", parameters: { type: "object" } }]
+      const start: Model.Message[] = [
+        { role: "system", content: "system" },
+        { role: "user", content: "task" },
+      ]
+      const first = await model.generate({ messages: start, tools })
+      const second: Model.Message[] = [...start, first.message, { role: "tool", callID: "toolu_1", content: "one" }]
+      const reply = await model.generate({ messages: second, tools })
+      const third: Model.Message[] = [...second, reply.message, { role: "tool", callID: "toolu_2", content: "two" }]
+      const signatures = async (messages: Model.Message[], definitions = tools) => {
+        await model.generate({ messages, tools: definitions })
+        return sent
+          .at(-1)!
+          .messages.flatMap((message: { content: { type: string; signature?: string }[] }) =>
+            message.content.flatMap((block) => (block.type === "thinking" ? [block.signature] : [])),
+          )
+      }
+
+      expect(await signatures(third)).toEqual(["sig-1", "sig-2"])
+      // A cleared or omitted result spares the thinking before it.
+      const cleared = third.map((message) =>
+        message.role === "tool" && message.content === "one"
+          ? { ...message, content: Prompts.CLEARED_TOOL_RESULT }
+          : message,
+      )
+      expect(await signatures(cleared)).toEqual(["sig-1"])
+      expect(await signatures([{ role: "system", content: "notice" }, ...third])).toEqual([])
+      expect(await signatures(third, [{ ...tools[0]!, description: "changed" }])).toEqual([])
+      // Nothing says what an unmarked block was produced after.
+      const unmarked = third.map((message) =>
+        message.role === "assistant"
+          ? { ...message, extraContent: { thinking: [{ type: "thinking", thinking: "plan", signature: "old" }] } }
+          : message,
+      )
+      expect(await signatures(unmarked)).toEqual([])
+    } finally {
+      server.stop(true)
+    }
+  })
+
+  test("compaction keeps reasoning fields that are not bound to the prefix", async () => {
+    const google = { google: { thought_signature: "gemini" } }
+    const messages: Model.Message[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "task" },
+      { role: "assistant", content: big },
+      { role: "user", content: big },
+      {
+        role: "assistant",
+        content: null,
+        toolCalls: [{ id: "c1", name: "look", arguments: "{}", extraContent: google }],
+      },
+      { role: "tool", callID: "c1", content: "ok" },
+    ]
+    const { model } = ScriptedModel.create([{ text: GOOD }])
+    const result = await Compaction.compact(messages, model, { triggerTokens: 100, keepRecent: 2 })
+    expect(result?.removed).toBeGreaterThan(0)
+    expect(result?.messages.at(-2)).toEqual(messages.at(-2))
+  })
+
+  test("the Anthropic adapter's local prefix check sees no mismatches with or without compaction", async () => {
+    const drive = async (withCompaction: boolean) => {
+      const mismatches: unknown[] = []
+      let checked = 0
+      let runRequests = 0
+      const summary = "## Goal\n- look things up\n## Facts found\n- earlier lookups finished"
+      const reply = (content: unknown[], stopReason: string, model: string) => ({
+        id: "msg_prefix",
+        type: "message",
+        role: "assistant",
+        model,
+        content,
+        stop_reason: stopReason,
+        stop_sequence: null,
+        usage: { input_tokens: 5, output_tokens: 3 },
+      })
+      const withoutCache = (value: unknown): unknown => {
+        if (Array.isArray(value)) return value.map(withoutCache)
+        if (value && typeof value === "object")
+          return Object.fromEntries(
+            Object.entries(value)
+              .filter(([key]) => key !== "cache_control")
+              .map(([key, item]) => [key, withoutCache(item)]),
+          )
+        return value
+      }
+      const digest = (body: Record<string, any>, messages: readonly unknown[]) =>
+        new Bun.CryptoHasher("sha256")
+          .update(
+            JSON.stringify(
+              withoutCache({
+                system: body.system,
+                tools: body.tools,
+                messages,
+              }),
+            ),
+          )
+          .digest("hex")
+      const server = Bun.serve({
+        port: 0,
+        async fetch(req) {
+          const body = (await req.json()) as Record<string, any>
+          const system = (body.system ?? []).map((part: { text?: string }) => part.text ?? "").join("\n\n")
+          if (system === Prompts.COMPACTION)
+            return Response.json(reply([{ type: "text", text: summary }], "end_turn", body.model))
+          const prefix: unknown[] = []
+          const found: unknown[] = []
+          for (const message of body.messages ?? []) {
+            if (message.role === "assistant" && Array.isArray(message.content))
+              for (const block of message.content)
+                if (block?.type === "thinking" && ++checked && block.signature !== digest(body, prefix))
+                  found.push({
+                    at: prefix.length,
+                    expected: digest(body, prefix),
+                    signature: block.signature,
+                  })
+            prefix.push(message)
+          }
+          if (found.length) {
+            mismatches.push(...found)
+            return Response.json(
+              {
+                type: "error",
+                error: { type: "invalid_request_error", message: "thinking block prefix mismatch" },
+              },
+              { status: 400 },
+            )
+          }
+          const signature = digest(body, body.messages ?? [])
+          const plan = { type: "thinking", thinking: "plan", signature }
+          const index = runRequests
+          runRequests += 1
+          if (index >= 2) return Response.json(reply([plan, { type: "text", text: "Done." }], "end_turn", body.model))
+          return Response.json(
+            reply(
+              [plan, { type: "tool_use", id: `toolu_${index + 1}`, name: "look", input: {} }],
+              "tool_use",
+              body.model,
+            ),
+          )
+        },
+      })
+      const look = Tool.define({
+        name: "look",
+        description: "Look something up.",
+        input: z.object({}),
+        effect: "read",
+        execute: async () => "ok",
+      })
+      const model = AnthropicModel.create({
+        apiKey: "k",
+        baseURL: `${server.url}v1`,
+        model: "claude-opus-5-6",
+        maxTokens: 64,
+        maxRetries: 0,
+        thinking: 1024,
+      })
+      try {
+        const engine = Engine.create({
+          model: { id: model.id, generate: (request) => model.generate(request) },
+          ...(withCompaction ? { compaction: { triggerTokens: 1, keepRecent: 2 } } : {}),
+          agents: Agent.registry([
+            Agent.define({
+              name: "test",
+              description: "test",
+              prompt: "test",
+              tools: [look],
+              maxSteps: 8,
+            }),
+          ]),
+          store: Store.memory(),
+          ruleset: { "*": "allow" },
+          permissionTimeoutMs: 60_000,
+        })
+        const run = await engine.run({ task: "go" })
+        return { mismatches, checked, status: run.status }
+      } finally {
+        server.stop(true)
+      }
+    }
+
+    const baseline = await drive(false)
+    expect(baseline.mismatches).toEqual([])
+    expect(baseline.status).toBe("completed")
+    // Both earlier replies are sent back on the last request, the first of them twice: the test is not vacuous.
+    expect(baseline.checked).toBe(3)
+    const compacted = await drive(true)
+    expect(compacted.mismatches).toEqual([])
+    expect(compacted.status).toBe("completed")
+  })
+})

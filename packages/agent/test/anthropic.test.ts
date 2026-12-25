@@ -122,7 +122,9 @@ describe("AnthropicModel", () => {
     expect(response.message).toEqual({
       role: "assistant",
       content: "Let me look.",
-      extraContent: { thinking: [{ type: "thinking", thinking: "plan", signature: "sig-1" }] },
+      extraContent: {
+        thinking: [{ type: "thinking", thinking: "plan", signature: "sig-1", prefix: expect.any(String) }],
+      },
     })
     expect(seen.at(-1)?.key).toBe("Bearer sk-ant-test")
     expect(seen.at(-1)?.path).toBe("/v1/messages")
@@ -147,23 +149,28 @@ describe("AnthropicModel", () => {
   })
 
   test("maps cache breakpoints, merged turns and thinking blocks back onto the wire", async () => {
+    const asked: Model.Message[] = [
+      { role: "system", content: "SYS" },
+      { role: "user", content: "question" },
+    ]
+    const tools: Model.ToolDefinition[] = [
+      { name: "add", description: "d", parameters: { type: "object" } },
+      { name: "sub", description: "d", parameters: { type: "object" }, strict: true },
+    ]
+    const first = await model("thinking").generate({ messages: asked, tools })
     await model("chat").generate({
       messages: [
-        { role: "system", content: "SYS" },
-        { role: "user", content: "question" },
+        ...asked,
         {
           role: "assistant",
           content: null,
           toolCalls: [{ id: "c1", name: "add", arguments: '{"a":1}' }],
-          extraContent: { thinking: [{ type: "thinking", thinking: "plan", signature: "sig-1" }] },
+          extraContent: first.message.extraContent!,
         },
         { role: "tool", callID: "c1", content: "3" },
         { role: "tool", callID: "c2", content: "4" },
       ],
-      tools: [
-        { name: "add", description: "d", parameters: { type: "object" } },
-        { name: "sub", description: "d", parameters: { type: "object" }, strict: true },
-      ],
+      tools,
     })
     const body = seen.at(-1)!.body
     expect(body.system).toEqual([{ type: "text", text: "SYS", cache_control: { type: "ephemeral" } }])
@@ -266,7 +273,9 @@ describe("AnthropicModel", () => {
         role: "assistant",
         content: "Let me look.",
         toolCalls: [{ id: "toolu_1", name: "add", arguments: '{"a":1,"b":2}' }],
-        extraContent: { thinking: [{ type: "thinking", thinking: "plan", signature: "sig-1" }] },
+        extraContent: {
+          thinking: [{ type: "thinking", thinking: "plan", signature: "sig-1", prefix: expect.any(String) }],
+        },
       },
       finishReason: "tool_calls",
       usage: { input: 14, output: 3, total: 17, cached: 7, cacheWrite: 2 },
