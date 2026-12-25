@@ -10,6 +10,8 @@ export type CaseDraft = {
   task: string;
   /** JSON text of the assertions array. */
   assertionsText: string;
+  /** JSON text of the further turns or the simulated user; empty leaves the case at its task. */
+  conversationText: string;
   /** JSON text of the scripted replies, the dataset and the approval script; empty leaves them out. */
   scriptText: string;
   datasetText: string;
@@ -23,6 +25,7 @@ export type CaseDraftIssues = {
   name?: string;
   task?: string;
   assertions?: string;
+  conversation?: string;
   script?: string;
   dataset?: string;
   approvals?: string;
@@ -35,6 +38,7 @@ export function emptyCaseDraft(): CaseDraft {
     name: "",
     task: "",
     assertionsText: JSON.stringify([{ type: "finished_ok" }], null, 2),
+    conversationText: "",
     scriptText: "",
     // A new case states what answers its calls, so a call nothing answers fails it.
     datasetText: JSON.stringify({ fixtures: [], guardrails: [] }, null, 2),
@@ -49,6 +53,7 @@ export function draftFromCase(entry: AgentTest.Case): CaseDraft {
     name: entry.name,
     task: entry.task,
     assertionsText: JSON.stringify(entry.assertions, null, 2),
+    conversationText: jsonText(entry.conversation),
     scriptText: jsonText(entry.script),
     datasetText: jsonText(entry.dataset),
     approvalsText: jsonText(entry.approvals),
@@ -71,6 +76,7 @@ export function toCaseInput(
     nameRequired: string;
     taskRequired: string;
     assertionsInvalid: string;
+    conversationInvalid: string;
     scriptInvalid: string;
     datasetInvalid: string;
     approvalsInvalid: string;
@@ -82,6 +88,7 @@ export function toCaseInput(
     name: messages.nameRequired,
     task: messages.taskRequired,
     assertions: messages.assertionsInvalid,
+    conversation: messages.conversationInvalid,
     script: messages.scriptInvalid,
     dataset: messages.datasetInvalid,
     approvals: messages.approvalsInvalid,
@@ -90,6 +97,7 @@ export function toCaseInput(
   };
   const texts = {
     assertions: draft.assertionsText,
+    conversation: draft.conversationText,
     script: draft.scriptText,
     dataset: draft.datasetText,
     approvals: draft.approvalsText,

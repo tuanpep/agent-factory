@@ -9,6 +9,7 @@ import { Hash } from "./hash"
 export function caseHash(testCase: AgentTest.Case): string {
   return Hash.sha256({
     task: testCase.task,
+    ...(testCase.conversation ? { conversation: testCase.conversation } : {}),
     assertions: testCase.assertions,
     ...(testCase.script ? { script: testCase.script } : {}),
     ...(testCase.dataset ? { dataset: testCase.dataset } : {}),

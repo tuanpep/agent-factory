@@ -20,6 +20,7 @@ const messages = {
   nameRequired: "Enter a name.",
   taskRequired: "Enter a task.",
   assertionsInvalid: "Enter a JSON array of valid assertions.",
+  conversationInvalid: "Bad conversation.",
   scriptInvalid: "Bad script.",
   datasetInvalid: "Bad dataset.",
   approvalsInvalid: "Bad approvals.",
@@ -205,4 +206,16 @@ it("sends trials and a pass rate only when a case repeats", () => {
   expect(
     toCaseInput({ ...draft, trials: 3, passPercent: 0 }, messages),
   ).toEqual({ issues: { passRate: messages.passRateInvalid } });
+});
+
+it("reads a conversation as JSON and leaves it out when empty", () => {
+  const draft = { ...emptyCaseDraft(), name: "talk", task: "Hello" };
+  expect(toCaseInput(draft, messages)).not.toHaveProperty("input.conversation");
+  const conversationText = '{"type":"scripted","turns":["And then?"]}';
+  expect(toCaseInput({ ...draft, conversationText }, messages)).toMatchObject({
+    input: { conversation: { type: "scripted", turns: ["And then?"] } },
+  });
+  expect(toCaseInput({ ...draft, conversationText: "{}" }, messages)).toEqual({
+    issues: { conversation: messages.conversationInvalid },
+  });
 });

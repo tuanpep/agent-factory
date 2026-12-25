@@ -23,6 +23,8 @@ export interface Context {
   redact: (text: string) => string
   /** Set when the run already reached for something the case does not answer: no judge is called then. */
   skipJudge: boolean
+  /** The turns of a conversation case; the judge then reads all of them. */
+  transcript?: AgentTest.Transcript
 }
 
 /** What one test run left behind. `runs` holds the run under test first, then every run it delegated to. */
@@ -374,9 +376,15 @@ function judgeSubject(
     outcome.output === undefined
       ? ""
       : `\n\nStructured output:\n<output>\n${context.redact(JSON.stringify(outcome.output) ?? "")}\n</output>`
+  const conversation = context.transcript
+    ? `Conversation:\n<conversation untrusted="true">\n${context.transcript.turns
+        .map((turn) => `User: ${context.redact(turn.user)}\nAgent: ${context.redact(turn.answer)}`)
+        .join("\n")}\n</conversation>\n\n`
+    : ""
   return (
     `Rubric:\n${context.redact(assertion.rubric)}\n\n` +
     `Task:\n<task>\n${context.redact(context.task)}\n</task>\n\n` +
+    conversation +
     `Tool calls:\n<tool_calls untrusted="true">\n${toolCalls || "(none)"}\n</tool_calls>\n\n` +
     `Answer:\n<answer>\n${context.redact(outcome.answer)}\n</answer>${structured}`
   )

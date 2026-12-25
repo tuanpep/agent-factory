@@ -124,10 +124,53 @@ export const MAX_TRIALS = 20
 const name = z.string().trim().min(1).max(120)
 const task = z.string().trim().min(1).max(4000)
 
+/** The most messages one user sends in a conversation, the task included. */
+export const MAX_TURNS = 20
+
+/**
+ * What the user says after the task. `scripted` sends these messages in order. `simulated` lets a model of a Studio
+ * provider play a user with a goal, until it stops itself or the turn limit is reached.
+ */
+export const Conversation = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("scripted"),
+    turns: z
+      .array(task)
+      .min(1)
+      .max(MAX_TURNS - 1),
+  }),
+  z.strictObject({
+    type: z.literal("simulated"),
+    goal: z.string().trim().min(1).max(4000),
+    /** When the user ends the conversation. Unset: once the goal is reached or clearly cannot be. */
+    stop: z.string().trim().min(1).max(2000).optional(),
+    /** Messages the user may send, the task included. */
+    maxTurns: z.number().int().min(2).max(MAX_TURNS).default(5),
+    /** Studio-managed model provider that plays the user. */
+    provider: Id.Provider,
+    /** Model from the provider; unset uses the provider's first model. */
+    model: z.string().trim().min(1).max(200).optional(),
+  }),
+])
+export type Conversation = z.infer<typeof Conversation>
+
+/** What was said in one run of a conversation case. */
+export const Transcript = z.object({
+  turns: z.array(z.object({ user: z.string(), answer: z.string() })),
+  /**
+   * `script_end`: every scripted turn was sent. `user_stopped`: the simulated user ended it. `turn_limit`: it used its
+   * last turn. `agent_stopped`: a run did not complete. `unanswered`: a call nothing in the case answers was made.
+   */
+  ended: z.enum(["script_end", "user_stopped", "turn_limit", "agent_stopped", "unanswered"]),
+})
+export type Transcript = z.infer<typeof Transcript>
+
 /** Create or replace a saved test case. The ID and agent come from the path. */
 export const CaseInput = z.object({
   name,
   task,
+  /** Further turns after the task. Assertions then cover the whole conversation. */
+  conversation: Conversation.optional(),
   assertions: z.array(Assertion).min(1),
   /** Replies of the model in `scripted` runs. */
   script: z.array(ScriptReply).max(100).optional(),
@@ -240,6 +283,7 @@ export const Trial = z.object({
   usage: Usage.optional(),
   unmatched: z.array(z.string()).optional(),
   error: z.string().optional(),
+  transcript: Transcript.optional(),
 })
 export type Trial = z.infer<typeof Trial>
 
@@ -276,6 +320,8 @@ export const Run = z.object({
   unmatched: z.array(z.string()).optional(),
   /** What the run took, all trials together. */
   usage: Usage.optional(),
+  /** What was said, when a conversation case ran once. Repeated, each trial holds its own. */
+  transcript: Transcript.optional(),
   /** Set when the case runs more than once. `results` then says for each assertion whether it held in every trial. */
   repetition: Repetition.optional(),
   status: RunStatus,

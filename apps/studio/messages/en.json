@@ -1543,7 +1543,8 @@
         "datasetInvalid": "Enter a JSON object with valid fixtures and guardrails.",
         "approvalsInvalid": "Enter a JSON array of valid approval replies.",
         "trialsInvalid": "Enter a whole number from 1 to 20.",
-        "passRateInvalid": "Enter a percentage above 0 and at most 100."
+        "passRateInvalid": "Enter a percentage above 0 and at most 100.",
+        "conversationInvalid": "Enter a valid scripted or simulated conversation as a JSON object."
       },
       "trials": "Trials",
       "trialsHint": "How many times a test run repeats the case, up to 20. Spend limits cover all trials together.",
@@ -1561,6 +1562,23 @@
         "latency": "Latency (ms)",
         "tokens": "Tokens",
         "cost": "Cost ($)"
+      },
+      "conversation": "Conversation (JSON)",
+      "conversationHint": "Empty sends only the task. Scripted: '{'\"type\": \"scripted\", \"turns\": [\"…\"]'}'. Simulated user: '{'\"type\": \"simulated\", \"goal\": \"…\", \"stop\": \"…\", \"maxTurns\": 5, \"provider\": \"prv_…\"'}', model optional; it calls that provider in every test run. Answer checks look at the last reply; other checks and the judge cover the whole conversation.",
+      "conversationScripted": "Scripted conversation, {count} turns",
+      "conversationSimulated": "Simulated user, up to {count} turns. Goal: {text}",
+      "transcript": {
+        "title": "Conversation",
+        "trial": "Conversation of trial {number}",
+        "user": "User: {text}",
+        "agent": "Agent: {text}",
+        "ended": {
+          "script_end": "Every scripted turn was sent.",
+          "user_stopped": "The simulated user ended the conversation.",
+          "turn_limit": "The turn limit was reached.",
+          "agent_stopped": "A run did not complete, so the conversation stopped.",
+          "unanswered": "Stopped at a call nothing in the case answers."
+        }
       }
     },
     "memory": {

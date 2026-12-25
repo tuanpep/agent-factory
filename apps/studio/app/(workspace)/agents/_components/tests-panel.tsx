@@ -103,23 +103,28 @@ function CaseEditor({
         minRows={4}
         styles={monospace}
       />
-      {(["script", "dataset", "approvals"] as const).map((field) => (
-        <Textarea
-          key={field}
-          label={t(field)}
-          description={t(`${field}Hint`)}
-          value={draft[`${field}Text`]}
-          onChange={(event) =>
-            onChange({ ...draft, [`${field}Text`]: event.currentTarget.value })
-          }
-          error={issues[field]}
-          disabled={disabled}
-          autosize
-          minRows={2}
-          maxRows={16}
-          styles={monospace}
-        />
-      ))}
+      {(["conversation", "script", "dataset", "approvals"] as const).map(
+        (field) => (
+          <Textarea
+            key={field}
+            label={t(field)}
+            description={t(`${field}Hint`)}
+            value={draft[`${field}Text`]}
+            onChange={(event) =>
+              onChange({
+                ...draft,
+                [`${field}Text`]: event.currentTarget.value,
+              })
+            }
+            error={issues[field]}
+            disabled={disabled}
+            autosize
+            minRows={2}
+            maxRows={16}
+            styles={monospace}
+          />
+        ),
+      )}
       <Group grow align="flex-start">
         <NumberInput
           label={t("trials")}
@@ -153,6 +158,37 @@ function CaseEditor({
 }
 
 const percent = (rate: number) => Math.round(rate * 100);
+
+/** What the user and the agent said, and why the conversation ended. */
+function Transcript({
+  transcript,
+  title,
+}: {
+  transcript: AgentTest.Transcript;
+  title: string;
+}) {
+  const t = useTranslations("Agents.tests");
+  return (
+    <Stack gap={4}>
+      <Text size="sm" fw={600}>
+        {title}
+      </Text>
+      <Text size="xs" c="dimmed">
+        {t(`transcript.ended.${transcript.ended}`)}
+      </Text>
+      <List size="sm" spacing={4} aria-label={title}>
+        {transcript.turns.map((turn, index) => (
+          <List.Item key={index}>
+            <Text size="sm">{t("transcript.user", { text: turn.user })}</Text>
+            <Text size="sm" c="dimmed">
+              {t("transcript.agent", { text: turn.answer })}
+            </Text>
+          </List.Item>
+        ))}
+      </List>
+    </Stack>
+  );
+}
 
 /** Pass rate, spread and each trial of a case that ran more than once. */
 function Trials({ repetition }: { repetition: AgentTest.Repetition }) {
@@ -202,6 +238,16 @@ function Trials({ repetition }: { repetition: AgentTest.Repetition }) {
           </Badge>
         ))}
       </Group>
+      {trials.map(
+        (trial, index) =>
+          trial.transcript && (
+            <Transcript
+              key={index}
+              transcript={trial.transcript}
+              title={t("transcript.trial", { number: index + 1 })}
+            />
+          ),
+      )}
       {rows.length > 0 && (
         <Table aria-label={t("repetition.spread")}>
           <Table.Thead>
@@ -257,6 +303,9 @@ function RunResults({
         )}
       </Group>
       {run.repetition && <Trials repetition={run.repetition} />}
+      {run.transcript && (
+        <Transcript transcript={run.transcript} title={t("transcript.title")} />
+      )}
       {run.error && (
         <Alert color="red" role="alert">
           {run.error}
@@ -341,6 +390,7 @@ function CaseCard({
     nameRequired: t("issues.nameRequired"),
     taskRequired: t("issues.taskRequired"),
     assertionsInvalid: t("issues.assertionsInvalid"),
+    conversationInvalid: t("issues.conversationInvalid"),
     scriptInvalid: t("issues.scriptInvalid"),
     datasetInvalid: t("issues.datasetInvalid"),
     approvalsInvalid: t("issues.approvalsInvalid"),
@@ -489,6 +539,18 @@ function CaseCard({
           />
         ) : (
           <Stack gap="xs">
+            {entry.conversation && (
+              <Text size="xs" c="dimmed">
+                {entry.conversation.type === "scripted"
+                  ? t("conversationScripted", {
+                      count: entry.conversation.turns.length + 1,
+                    })
+                  : t("conversationSimulated", {
+                      text: entry.conversation.goal,
+                      count: entry.conversation.maxTurns,
+                    })}
+              </Text>
+            )}
             <Text size="xs" c="dimmed">
               {t("assertionsCount", { count: entry.assertions.length })}
             </Text>
@@ -606,6 +668,7 @@ export function AgentTestsPanel({
     nameRequired: t("issues.nameRequired"),
     taskRequired: t("issues.taskRequired"),
     assertionsInvalid: t("issues.assertionsInvalid"),
+    conversationInvalid: t("issues.conversationInvalid"),
     scriptInvalid: t("issues.scriptInvalid"),
     datasetInvalid: t("issues.datasetInvalid"),
     approvalsInvalid: t("issues.approvalsInvalid"),

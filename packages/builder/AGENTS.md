@@ -59,7 +59,9 @@ live registry, and wires the engine to it. Any save or settings update recompile
   movements are appended by the agent store's `promote` in the same write.
 - `agent-test-isolation.ts` binds what a test run may reach: only built-in file, memory, clock and skill tools run,
   over fresh stores; every other tool and service guardrail answers from the case's fixtures or is denied. A new tool
-  or a guardrail type that leaves the process must be covered there. `agent-test-assertions.ts` judges what was recorded.
+  or a guardrail type that leaves the process must be covered there. `agent-test-assertions.ts` judges what was recorded. `agent-test-conversation.ts`
+  sends the further turns of a case in one session behind the same walls; a simulated user is a Studio provider call,
+  like a judge, and its spend is not the agent's.
 
 - `integrations.ts` governs a bound agent key or trigger. `admitRun` applies it, so every entry point does; a new one
   starts through `integrations.start` and a new read path for agent keys goes through `integrations.authorize` and
