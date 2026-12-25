@@ -1590,6 +1590,16 @@
           "agent_stopped": "A run did not complete, so the conversation stopped.",
           "unanswered": "Stopped at a call nothing in the case answers."
         }
+      },
+      "generate": {
+        "review": "Review",
+        "save": "Save case",
+        "discard": "Discard",
+        "unsaved": "Draft, not saved",
+        "count": "Number of drafts",
+        "action": "Generate drafts",
+        "description": "A model writes draft cases from this agent's prompt and knowledge. A draft does nothing until you review and save it.",
+        "documents": "Read excerpts from: {names}"
       }
     },
     "memory": {
@@ -2001,6 +2011,25 @@
         "aborted": "Stopped",
         "failed": "Failed",
         "interrupted": "Interrupted"
+      },
+      "scoring": {
+        "select": "Select",
+        "selectRun": "Select run: {task}",
+        "scorer": "Scorer",
+        "maxCost": "Cost limit (USD)",
+        "action": "Score selected runs ({count})",
+        "noScorers": "Add a scorer to this agent to score past runs.",
+        "spent": "Spent ${value}",
+        "result": "{task}: {status}",
+        "statuses": {
+          "scored": "Scored",
+          "already_scored": "Already scored",
+          "not_found": "Not available",
+          "unfinished": "Not finished",
+          "over_limit": "Not scored: cost limit",
+          "over_budget": "Not scored: daily judge budget",
+          "failed": "Judge gave no verdict"
+        }
       }
     }
   },

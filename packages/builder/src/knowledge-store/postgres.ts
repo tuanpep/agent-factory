@@ -296,7 +296,7 @@ export function connect(sql: SQL): KnowledgeStore.Store {
       requireVectors(textChunks.length, embedding)
       return Database.transaction(sql, async (tx) => {
         const rows: unknown[] = await tx`UPDATE knowledge_document
-          SET chunk_count = ${textChunks.length}, index_version = ${document.indexVersion ?? null},
+          SET chunk_count = ${textChunks.length}, chars = ${document.chars}, index_version = ${document.indexVersion ?? null},
             indexing = ${document.indexing ?? null}, indexing_error = ${document.indexingError ?? null}
           WHERE id = ${document.id} RETURNING id`
         if (!rows.length) return false

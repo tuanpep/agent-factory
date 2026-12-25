@@ -12,6 +12,9 @@ export class Error extends globalThis.Error {
   override name = "ExtractError"
 }
 
+/** The document was read and holds no text, such as a scan without a text layer. */
+export class NoText extends Error {}
+
 /**
  * The text of an uploaded document, from its bytes and file name: Word, Excel, PowerPoint, PDF, OpenDocument, RTF,
  * HTML, EPUB and plain text formats. Scanned pages (images without a text layer) yield no text, and are refused.
@@ -30,7 +33,7 @@ export async function document(bytes: Uint8Array, name: string): Promise<{ text:
       ? new TextDecoder().decode(bytes)
       : await parse(bytes, extension, name)
   const trimmed = extracted.replace(/\r\n/g, "\n").trim()
-  if (!trimmed) throw new Error(`No text found in '${name}'. A scanned document needs a text layer first.`)
+  if (!trimmed) throw new NoText(`No text found in '${name}'. A scanned document needs a text layer first.`)
   return { text: trimmed, ...(pages ? { pages } : {}) }
 }
 

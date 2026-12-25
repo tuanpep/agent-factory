@@ -125,6 +125,10 @@ describe("knowledge store contract", () => {
           expect(await store.getDocument(document.id)).not.toHaveProperty("indexingError")
           expect(await store.pendingEmbeddings("m")).toEqual([])
           expect(await store.documentChunks(document.id)).toHaveLength(450)
+          // OCR replaces the passages of a document, and with them its text length.
+          await store.replaceChunks({ ...document, chars: 7, chunks: 450 }, chunks)
+          expect(await store.getDocument(document.id)).toMatchObject({ chars: 7 })
+          await store.setEmbedding(document.id, { model: "m", vectors: chunks.map((_, index) => [index, 1]) })
           expect(
             await store.search({
               baseIDs: [travel.id],

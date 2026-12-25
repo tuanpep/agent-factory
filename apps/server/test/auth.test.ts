@@ -263,6 +263,8 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["run.feedback"]).toBe("authenticated")
   expect(Policy.MATRIX["agentTest.list"]).toBe("authenticated")
   expect(Policy.MATRIX["agentTest.create"]).toBe("admin")
+  expect(Policy.MATRIX["agentTest.generate"]).toBe("admin")
+  expect(Policy.MATRIX["agent.scoreRuns"]).toBe("authenticated")
   expect(Policy.MATRIX["agentTest.update"]).toBe("admin")
   expect(Policy.MATRIX["agentTest.remove"]).toBe("admin")
   expect(Policy.MATRIX["agentTest.run"]).toBe("admin")

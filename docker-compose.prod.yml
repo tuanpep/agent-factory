@@ -75,6 +75,19 @@ services:
     mem_limit: 128m
     logging: *logging
 
+  # Optional OCR and table extraction for knowledge PDFs, off unless COMPOSE_PROFILES=ocr. It needs far more memory than
+  # the rest of the stack. Then set `knowledge.ocr.url` to http://docling:5001/v1/convert/source and add `docling` to
+  # `egress.approvedInternalHosts` in platform settings.
+  docling:
+    image: quay.io/docling-project/docling-serve-cpu:v1.43.0
+    profiles: [ocr]
+    restart: unless-stopped
+    environment:
+      DOCLING_SERVE_MAX_SYNC_WAIT: "600"
+    expose: ["5001"]
+    mem_limit: 4g
+    logging: *logging
+
   server:
     image: ghcr.io/tuanpep/agent-factory-server:${IMAGE_TAG:-latest}
     restart: unless-stopped

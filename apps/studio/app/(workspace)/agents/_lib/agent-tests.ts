@@ -48,7 +48,9 @@ export function emptyCaseDraft(): CaseDraft {
   };
 }
 
-export function draftFromCase(entry: AgentTest.Case): CaseDraft {
+export function draftFromCase(
+  entry: AgentTest.Case | AgentTest.CaseInput,
+): CaseDraft {
   return {
     name: entry.name,
     task: entry.task,

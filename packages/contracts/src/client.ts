@@ -427,6 +427,11 @@ export function create(options: Options = {}) {
       specs: async () => read(await send(Api.routes.agent.specs), Api.routes.agent.specs.response),
       scores: async (agentID: string) =>
         read(await send(Api.routes.agent.scores, { params: { agentID } }), Api.routes.agent.scores.response),
+      scoreRuns: async (agentID: string, input: Score.RunsInput) =>
+        read(
+          await send(Api.routes.agent.scoreRuns, { params: { agentID }, body: input }),
+          Api.routes.agent.scoreRuns.response,
+        ),
       scoreLabels: async (agentID: string) =>
         read(await send(Api.routes.agent.scoreLabels, { params: { agentID } }), Api.routes.agent.scoreLabels.response),
       releasePolicy: async (agentID: string) =>
@@ -484,6 +489,11 @@ export function create(options: Options = {}) {
     },
 
     agentTest: {
+      generate: async (agentID: string, input: z.input<typeof Api.routes.agentTest.generate.body>) =>
+        read(
+          await send(Api.routes.agentTest.generate, { params: { agentID }, body: input }),
+          Api.routes.agentTest.generate.response,
+        ),
       list: async (agentID: string) =>
         read(await send(Api.routes.agentTest.list, { params: { agentID } }), Api.routes.agentTest.list.response),
       create: async (agentID: string, input: z.input<typeof Api.routes.agentTest.create.body>) =>
