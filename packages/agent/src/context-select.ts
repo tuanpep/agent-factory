@@ -81,6 +81,14 @@ interface Candidate {
  * without room is replaced by a marker. The same input always gives the same selection.
  */
 export function select(input: Input): Output {
+  const chosen = choose(input)
+  if (!input.messages.some(Compaction.hasThinking) || sameConversation(input.messages, chosen.messages)) return chosen
+  // Selection rewrote the prefix, so provider reasoning bound to it cannot be sent back; choose again without it
+  // so the reported sizes match exactly what is sent.
+  return choose({ ...input, messages: Compaction.withoutReasoning(input.messages) })
+}
+
+function choose(input: Input): Output {
   const { messages } = input
   const system = messages[0]?.role === "system" ? messages[0].content : ""
   const preferences = input.preferences ?? []
@@ -349,6 +357,16 @@ export function select(input: Input): Output {
     overflow,
     required,
   }
+}
+
+function sameConversation(left: readonly Model.Message[], right: readonly Model.Message[]) {
+  return (
+    left.length === right.length &&
+    left.every((message, index) => {
+      const other = right[index]
+      return message === other || (other !== undefined && JSON.stringify(message) === JSON.stringify(other))
+    })
+  )
 }
 
 function resultCategory(tool: string | undefined): ContextBudget.Category {

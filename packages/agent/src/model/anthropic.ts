@@ -41,20 +41,20 @@ export function create(options: Options): Model.Info {
   return {
     id: options.model,
     async generate(request) {
-      const params = await toParams(request, options)
+      const { params, prefix } = await toParams(request, options)
       const response = await client.messages.create(params, { signal: request.signal }).catch((cause: unknown) => {
         throw toModelError(cause)
       })
-      return fromMessage(response)
+      return fromMessage(response, prefix)
     },
     async stream(request, onDelta) {
-      const params = await toParams(request, options)
+      const { params, prefix } = await toParams(request, options)
       const events = await client.messages
         .create({ ...params, stream: true }, { signal: request.signal })
         .catch((cause: unknown) => {
           throw toModelError(cause)
         })
-      const state = streamState()
+      const state = streamState(prefix)
       await (async () => {
         for await (const event of events) {
           if (event.type === "content_block_start" || event.type === "content_block_delta") request.onOutput?.()
@@ -68,21 +68,38 @@ export function create(options: Options): Model.Info {
   }
 }
 
-async function toParams(request: Model.Request, options: Options): Promise<Anthropic.MessageCreateParamsNonStreaming> {
-  const system: string[] = []
+/**
+ * The wire request, and the fingerprint of what a reply to it is bound to. Models with preserved thinking reject a
+ * thinking block whose `system`, `tools` or earlier messages changed since it was produced, so each block carries the
+ * fingerprint of its request and is sent back only while the same prefix still precedes it. Compaction, context
+ * selection, trimming and changed instructions or tools all end that.
+ */
+async function toParams(
+  request: Model.Request,
+  options: Options,
+): Promise<{ params: Anthropic.MessageCreateParamsNonStreaming; prefix: string }> {
+  const system = request.messages
+    .flatMap((message) => (message.role === "system" ? [message.content] : []))
+    .join("\n\n")
+  const tools = request.tools?.map(toolToWire) ?? []
   const messages: Anthropic.MessageParam[] = []
+  // Covers all but the last wire message, which may still take more blocks.
+  let sealed = fingerprint("", { system, tools })
+  const through = () => (messages.length ? fingerprint(sealed, messages.at(-1)) : sealed)
   for (const message of request.messages) {
-    if (message.role === "system") {
-      system.push(message.content)
-      continue
-    }
+    if (message.role === "system") continue
     const role = message.role === "assistant" ? "assistant" : "user"
-    const blocks = await toBlocks(message, request)
+    const blocks = await toBlocks(message, request, role === "assistant" ? through() : "")
     if (!blocks.length) continue
     const last = messages.at(-1)
     if (last?.role === role) last.content = [...asBlocks(last.content), ...blocks]
-    else messages.push({ role, content: blocks })
+    else {
+      sealed = through()
+      messages.push({ role, content: blocks })
+    }
   }
+  // Taken before the cache markers, which are not content and move from request to request.
+  const prefix = through()
   // Prompt caching works on prefixes: system and tools first, then everything up to the newest message.
   const newest = messages.at(-1)
   if (newest) {
@@ -91,15 +108,21 @@ async function toParams(request: Model.Request, options: Options): Promise<Anthr
     if (target) target.cache_control = CACHE
     newest.content = blocks
   }
-  const tools = request.tools?.map((tool, index) => toolToWire(tool, index === request.tools!.length - 1))
-  return {
+  const lastTool = tools.at(-1)
+  if (lastTool) lastTool.cache_control = CACHE
+  const params: Anthropic.MessageCreateParamsNonStreaming = {
     model: options.model,
     max_tokens: options.maxTokens,
     messages,
-    ...(system.length ? { system: [{ type: "text", text: system.join("\n\n"), cache_control: CACHE }] } : {}),
-    ...(tools?.length ? { tools } : {}),
+    ...(system ? { system: [{ type: "text", text: system, cache_control: CACHE }] } : {}),
+    ...(tools.length ? { tools } : {}),
     ...(options.thinking === undefined ? {} : { thinking: { type: "enabled", budget_tokens: options.thinking } }),
   }
+  return { params, prefix }
+}
+
+function fingerprint(previous: string, value: unknown): string {
+  return new Bun.CryptoHasher("sha256").update(previous).update(JSON.stringify(value)).digest("hex")
 }
 
 function asBlocks(content: Anthropic.MessageContentParam): Anthropic.ContentBlockParam[] {
@@ -115,26 +138,33 @@ function cacheable(block: Anthropic.ContentBlockParam): block is CacheableBlock 
   return block.type !== "thinking" && block.type !== "redacted_thinking"
 }
 
-async function toBlocks(message: Model.Message, request: Model.Request): Promise<Anthropic.ContentBlockParam[]> {
+async function toBlocks(
+  message: Model.Message,
+  request: Model.Request,
+  prefix: string,
+): Promise<Anthropic.ContentBlockParam[]> {
   if (message.role === "system") return []
   if (message.role === "tool") return [{ type: "tool_result", tool_use_id: message.callID, content: message.content }]
   if (message.role === "user") {
     if (typeof message.content === "string") return message.content ? [{ type: "text", text: message.content }] : []
     return Promise.all(message.content.map((part) => partToWire(part, request)))
   }
-  const blocks = thinkingBack(message.extraContent)
+  const blocks = thinkingBack(prefix, message.extraContent)
   if (message.content) blocks.push({ type: "text", text: message.content })
   for (const call of message.toolCalls ?? [])
     blocks.push({ type: "tool_use", id: call.id, name: call.name, input: parseArguments(call.arguments) })
   return blocks
 }
 
-/** The thinking blocks a previous reply carried in `extraContent`, in their original order. */
-function thinkingBack(extra?: Record<string, unknown>): Anthropic.ContentBlockParam[] {
+/**
+ * The thinking blocks a previous reply carried in `extraContent`, in their original order. Those produced after
+ * another prefix, or with none recorded, are left out: all of a reply's blocks share one, so none is split off.
+ */
+function thinkingBack(prefix: string, extra?: Record<string, unknown>): Anthropic.ContentBlockParam[] {
   const stored = extra?.thinking
   if (!Array.isArray(stored)) return []
   return stored.flatMap((block): Anthropic.ContentBlockParam[] => {
-    if (!isRecord(block)) return []
+    if (!isRecord(block) || block.prefix !== prefix) return []
     if (block.type === "thinking" && typeof block.thinking === "string" && typeof block.signature === "string")
       return [{ type: "thinking", thinking: block.thinking, signature: block.signature }]
     if (block.type === "redacted_thinking" && typeof block.data === "string")
@@ -181,23 +211,22 @@ function extractedText(attachment: Model.Attachment, kind: "Image" | "File") {
   return text ? `${label}\n${text}` : `${label}\nNo text could be extracted.`
 }
 
-function toolToWire(tool: Model.ToolDefinition, cache: boolean): Anthropic.ToolUnion {
+function toolToWire(tool: Model.ToolDefinition): Anthropic.Tool {
   const { name, description, parameters, strict } = tool
   return {
     name,
     description,
     input_schema: parameters as { type: "object"; [key: string]: unknown },
     ...(strict ? { strict: true } : {}),
-    ...(cache ? { cache_control: CACHE } : {}),
   }
 }
 
-function fromMessage(message: Anthropic.Message): Model.Response {
+function fromMessage(message: Anthropic.Message, prefix: string): Model.Response {
   const text = message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")
   const calls = message.content.flatMap((block) =>
     block.type === "tool_use" ? [{ id: block.id, name: block.name, arguments: JSON.stringify(block.input ?? {}) }] : [],
   )
-  const thinking = message.content.flatMap(thinkingBlock)
+  const thinking = message.content.flatMap(thinkingBlock).map((block) => ({ ...block, prefix }))
   const finishReason = Run.normalizeFinishReason(message.stop_reason)
   return {
     message: {
@@ -290,7 +319,7 @@ function startBlock(block: Anthropic.ContentBlock): StreamBlock {
 }
 
 /** Assembles the raw event stream into the same reply `generate` returns, reporting text deltas as they come. */
-function streamState() {
+function streamState(prefix: string) {
   const blocks = new Map<number, StreamBlock>()
   const usage: WireUsage = {}
   let finishReason: Run.FinishReason | null = null
@@ -331,8 +360,8 @@ function streamState() {
       )
       const thinking = ordered.flatMap((block): Record<string, unknown>[] => {
         if (block.type === "thinking" && block.signature)
-          return [{ type: "thinking", thinking: block.thinking, signature: block.signature }]
-        if (block.type === "redacted_thinking") return [{ type: "redacted_thinking", data: block.data }]
+          return [{ type: "thinking", thinking: block.thinking, signature: block.signature, prefix }]
+        if (block.type === "redacted_thinking") return [{ type: "redacted_thinking", data: block.data, prefix }]
         return []
       })
       return {

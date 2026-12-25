@@ -36,16 +36,16 @@ export async function compact(
   const inside = options.keep !== undefined && options.keep >= 2 && options.keep < cut
   const old = messages.slice(2, cut).filter((_, index) => index + 2 !== options.keep)
   const cleared = clearToolResults(messages, cut)
-  const changed = cleared !== messages
-  const adjusted = clearedMeasured(messages, cleared, options.measured)
-  const unsummarized = changed ? { removed: 0, messages: cleared, ...keptAt(options.keep) } : undefined
-  if (estimate(cleared, adjusted) <= options.triggerTokens)
-    return { removed: 0, messages: cleared, ...keptAt(options.keep) }
+  const kept = withoutStaleReasoning(messages, cleared)
+  const changed = kept !== messages
+  const adjusted = clearedMeasured(messages, kept, options.measured)
+  const unsummarized = changed ? { removed: 0, messages: kept, ...keptAt(options.keep) } : undefined
+  if (estimate(kept, adjusted) <= options.triggerTokens) return { removed: 0, messages: kept, ...keptAt(options.keep) }
   if (old.length < 2) return unsummarized
 
   const request: Model.Message[] = [
     { role: "system", content: Prompts.COMPACTION },
-    { role: "user", content: JSON.stringify(cleared.slice(2, cut).filter((_, index) => index + 2 !== options.keep)) },
+    { role: "user", content: JSON.stringify(kept.slice(2, cut).filter((_, index) => index + 2 !== options.keep)) },
   ]
   if (options.maxRequestTokens !== undefined && estimate(request) > options.maxRequestTokens) return unsummarized
   const summary = await model.generate({ messages: request, signal: options.signal })
@@ -54,14 +54,64 @@ export async function compact(
 
   return {
     removed: old.length,
-    messages: [
-      ...cleared.slice(0, 2),
+    messages: withoutStaleReasoning(messages, [
+      ...kept.slice(0, 2),
       { role: "user", content: `${SUMMARY_PREFIX}\n${text}` } satisfies Model.Message,
-      ...(inside ? [cleared[options.keep!]!] : []),
-      ...cleared.slice(cut),
-    ],
+      ...(inside ? [kept[options.keep!]!] : []),
+      ...kept.slice(cut),
+    ]),
     ...keptAt(options.keep === undefined || options.keep < 2 ? options.keep : inside ? 3 : options.keep - cut + 3),
   }
+}
+
+/**
+ * Drops Claude thinking blocks from every assistant message. Call it when no original prefix is intact enough to keep any of them.
+ */
+export function withoutReasoning(messages: readonly Model.Message[]): Model.Message[] {
+  const next = messages.map((message) => (message.role === "assistant" ? dropReasoning(message) : message))
+  return next.some((message, index) => message !== messages[index]) ? next : (messages as Model.Message[])
+}
+
+/**
+ * Claude thinking on an assistant reply belongs to the exact conversation prefix that produced it. Once a
+ * rewrite moves or changes anything before a message, echoing it back fails the provider's prefix checks,
+ * so drop it from every assistant message whose original prefix no longer precedes it unchanged.
+ */
+export function withoutStaleReasoning(
+  original: readonly Model.Message[],
+  messages: readonly Model.Message[],
+): Model.Message[] {
+  const origins = new Map(original.map((message, index) => [message, index] as const))
+  let changed = false
+  const next = messages.map((message, position) => {
+    if (message.role !== "assistant") return message
+    const origin = origins.get(message)
+    const intact =
+      origin === position &&
+      messages.slice(0, position).every((earlier, index) => sameMessage(earlier, original[index]!))
+    if (intact) return message
+    const stripped = dropReasoning(message)
+    if (stripped !== message) changed = true
+    return stripped
+  })
+  return changed ? next : (messages as Model.Message[])
+}
+
+/** Whether a reply carries Claude thinking, which is bound to the conversation before it. */
+export function hasThinking(message: Model.Message): message is Model.AssistantMessage {
+  return message.role === "assistant" && message.extraContent?.thinking !== undefined
+}
+
+/** Gemini thought signatures and other providers' fields are not prefix-bound, and some are required: they stay. */
+function dropReasoning(message: Model.AssistantMessage): Model.AssistantMessage {
+  if (!hasThinking(message)) return message
+  const { extraContent, ...reply } = message
+  const { thinking: _, ...rest } = extraContent!
+  return Object.keys(rest).length ? { ...reply, extraContent: rest } : reply
+}
+
+function sameMessage(left: Model.Message, right: Model.Message) {
+  return left === right || JSON.stringify(left) === JSON.stringify(right)
 }
 
 function keptAt(kept: number | undefined) {
