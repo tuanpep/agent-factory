@@ -1032,6 +1032,15 @@
         "secret": {
           "set": "Lưu bí mật",
           "removed": "Xóa bí mật"
+        },
+        "connection": {
+          "created": "Tạo kết nối",
+          "updated": "Cập nhật kết nối",
+          "authorized": "Cấp quyền kết nối",
+          "removed": "Xóa kết nối"
+        },
+        "keyring": {
+          "rewrapped": "Áp dụng khóa mã hóa cho bí mật đã lưu"
         }
       }
     }

@@ -60,6 +60,7 @@ export const AuthType = z.enum([
   "user.role_changed",
   "user.region_changed",
   "user.disabled",
+  "user.deleted",
   "token.created",
   "token.revoked",
   "auth.rate_limited",
@@ -142,6 +143,11 @@ export const ConfigType = z.enum([
   "config.ceiling.updated",
   "config.secret.set",
   "config.secret.removed",
+  "config.connection.created",
+  "config.connection.updated",
+  "config.connection.authorized",
+  "config.connection.removed",
+  "config.keyring.rewrapped",
 ])
 export type ConfigType = z.infer<typeof ConfigType>
 

@@ -3820,6 +3820,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const removed = { ...head, deletedAt: now, updatedAt: now }
           await toolboxStore.remove(removed)
           toolboxHeads.set(id, removed)
+          for (const record of await connectionStore.list({ toolboxID: id })) await deleteConnection(record, actor.id)
+          await refreshConnections()
           await closeToolboxMcp(id)
           refresh()
           return true
@@ -9100,6 +9102,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
     await connectionStore.create(record)
     await refreshConnections()
+    await recordConnection("config.connection.created", record, actor.id)
     return { connection: connectionMetadata(record) }
   }
 
@@ -9218,13 +9221,31 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     }
     await refreshConnections()
+    await recordConnection("config.connection.updated", next, actor.id)
     return { connection: connectionMetadata(next) }
+  }
+
+  /** Which connection changed and how it is set up, never a token, client secret or digest of one. */
+  function recordConnection(
+    type: Extract<Audit.ConfigType, `config.connection.${string}`>,
+    record: ConnectionStore.Record,
+    actorID: string | null,
+  ) {
+    const { id, toolboxID, authSchemeID, scope, ownerID, clientID, secret, disabled } = record
+    const state = { id, toolboxID, authSchemeID, scope, ownerID, clientID, secret, disabled }
+    return recordConfig(type, actorID, id, null, Hash.sha256(state))
+  }
+
+  async function deleteConnection(record: ConnectionStore.Record, actorID: string | null) {
+    const removed = await connectionStore.remove(record.id)
+    if (removed) await recordConnection("config.connection.removed", record, actorID)
+    return removed
   }
 
   async function removeConnection(id: string, actor: Auth.Actor): Promise<boolean> {
     const record = await connectionStore.get(id)
     if (!record || !Access.canManage(record.ownerID, actor)) return false
-    const removed = await connectionStore.remove(id)
+    const removed = await deleteConnection(record, actor.id)
     if (removed) await refreshConnections()
     return removed
   }
@@ -9371,6 +9392,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const pending: PendingOAuth = {
       stateHash,
       userID: targetOwnerID,
+      actorID: actor.id,
       toolboxID: input.toolboxID,
       authSchemeID: input.authSchemeID,
       scope: input.scope,
@@ -9525,6 +9547,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return { ok: false }
     }
     await refreshConnections()
+    await recordConnection("config.connection.authorized", next, pending.actorID)
     return { ok: true, connection: connectionMetadata(next) }
   }
 
@@ -13072,6 +13095,8 @@ function inUse(path: FieldError["path"], label: string, users: { name: string }[
 interface PendingOAuth {
   stateHash: string
   userID: string | null
+  /** Who started the attempt, for audit. */
+  actorID: string
   toolboxID: string
   authSchemeID: string
   scope: Connection.Scope

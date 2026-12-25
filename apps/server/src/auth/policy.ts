@@ -88,11 +88,11 @@ export const MATRIX: Record<string, Policy> = {
   "knowledge.removeDocument": "authenticated",
 
   "connection.list": "authenticated",
-  "connection.create": "authenticated",
+  "connection.create": "recent",
   "connection.get": "authenticated",
-  "connection.update": "authenticated",
-  "connection.remove": "authenticated",
-  "connection.oauthStart": "authenticated",
+  "connection.update": "recent",
+  "connection.remove": "recent",
+  "connection.oauthStart": "recent",
   "connection.oauthCallback": "public",
 
   "agentMemory.list": "authenticated",

@@ -1032,6 +1032,15 @@
         "secret": {
           "set": "Secret saved",
           "removed": "Secret removed"
+        },
+        "connection": {
+          "created": "Connection created",
+          "updated": "Connection updated",
+          "authorized": "Connection authorized",
+          "removed": "Connection removed"
+        },
+        "keyring": {
+          "rewrapped": "Encryption key applied to stored secrets"
         }
       }
     }
