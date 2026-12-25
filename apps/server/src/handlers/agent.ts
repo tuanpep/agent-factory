@@ -21,6 +21,17 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         if ("response" in input) return input.response
         return respond(await app.agents.create(input.data, Middleware.actorOf(c)), 201)
       })
+      .post(Api.routes.agent.suggest.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.suggest.body)
+        if ("response" in input) return input.response
+        const result = await app.agents.suggest(input.data, Middleware.actorOf(c))
+        return "errors" in result ? Http.invalid(result.errors) : Http.json(result)
+      })
+      .post(Api.routes.agent.createDraft.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.createDraft.body)
+        if ("response" in input) return input.response
+        return respond(await app.agents.createDraft(input.data, Middleware.actorOf(c)), 201)
+      })
       .get(Api.routes.agent.get.path, async (c) => {
         const found = app.agents.get(c.req.param("agentID"), Middleware.actorOf(c))
         return found ? Http.json(namedDetail(found, await lookupNames())) : missing()

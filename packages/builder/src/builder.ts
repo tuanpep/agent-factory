@@ -28,6 +28,7 @@ import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentPreview } from "@xone/contracts/agent-preview"
+import { AgentSuggestion as AgentSuggestionContract } from "@xone/contracts/agent-suggestion"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { AgentRelease } from "@xone/contracts/agent-release"
 import { AgentTest } from "@xone/contracts/agent-test"
@@ -75,6 +76,7 @@ import { AgentTestConversation } from "./agent-test-conversation"
 import { AgentTestIsolation } from "./agent-test-isolation"
 import { AgentTestStore } from "./agent-test-store"
 import { AgentTestTrials } from "./agent-test-trials"
+import { AgentSuggestions } from "./agent-suggestion"
 import { CaseDrafts } from "./case-drafts"
 import { AgentStore } from "./agent-store"
 import { AgentPreviewEstimate } from "./agent-preview"
@@ -404,6 +406,13 @@ export interface Info extends Host.Info {
     /** Every stored agent, broken ones included, by name. */
     list(): (AgentSpecContract.Detail & { warnings?: FieldError[] })[]
     create(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
+    /** Proposes a spec, tools and test cases from a description, limited to what the actor can use. Saves nothing. */
+    suggest(
+      input: AgentSuggestionContract.Input,
+      actor?: Auth.Actor,
+    ): Promise<AgentSuggestionContract.Info | { errors: FieldError[] }>
+    /** Saves an agent with no published version. Refuses toolboxes and knowledge bases the actor cannot use. */
+    createDraft(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
     /** Undefined when there is no such agent. */
     update(
       id: string,
@@ -1940,6 +1949,94 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return AgentTest.Drafts.parse({ drafts, documents, ...(cost === undefined ? {} : { cost }) })
   }
 
+  /** Published toolboxes and knowledge bases an agent of this author could use, as a suggestion may name them. */
+  function usableResources(actor?: Auth.Actor) {
+    const tools = toolboxes.toolboxes.list(actor).flatMap((summary): AgentSuggestions.Toolbox[] => {
+      if (!summary.enabled || summary.build === null || summary.yankedAt) return []
+      const found = toolboxCatalog(summary.id, summary.build)
+      if ("error" in found) return []
+      const operations = found.tools.flatMap((tool) => {
+        const operation = found.operations[tool.name]
+        const risk = tool.risk ?? (tool.readOnly ? ("read" as const) : ("write" as const))
+        return operation ? [{ operation, tool: tool.name, description: tool.description, risk }] : []
+      })
+      return operations.length
+        ? [{ toolbox: summary.id, name: summary.name, version: summary.semver ?? summary.build, operations }]
+        : []
+    })
+    const bases = [...knowledgeRecords.values()]
+      .filter((base) => !actor || readableKnowledge(base, actor.id))
+      .map((base) => ({ id: base.id, name: base.name, description: base.description }))
+      .toSorted((a, b) => a.name.localeCompare(b.name))
+    return { toolboxes: tools, knowledgeBases: bases }
+  }
+
+  async function suggestAgent(
+    raw: AgentSuggestionContract.Input,
+    actor?: Auth.Actor,
+  ): Promise<AgentSuggestionContract.Info | { errors: FieldError[] }> {
+    await refreshConnections()
+    const parsed = AgentSuggestionContract.Input.safeParse(raw)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const { provider } = parsed.data
+    if (provider !== undefined && !providerKeys.has(provider))
+      return { errors: [{ path: ["provider"], message: "That model provider cannot be used" }] }
+    const secrets = redactionValues()
+    const usable = usableResources(actor)
+    const material = {
+      description: redactText(parsed.data.description, secrets),
+      toolboxes: usable.toolboxes.map((box) => ({
+        ...box,
+        operations: box.operations.map((entry) => ({
+          ...entry,
+          description: redactText(entry.description, secrets),
+        })),
+      })),
+      knowledgeBases: usable.knowledgeBases.map((base) => ({
+        ...base,
+        description: redactText(base.description, secrets),
+      })),
+    }
+    const response = await host
+      .modelFor(provider === undefined ? {} : { provider })
+      .generate({
+        messages: AgentSuggestions.messages(material),
+        outputSchema: AgentSuggestions.SCHEMA,
+        signal: AbortSignal.timeout(120_000),
+      })
+      .catch((cause: unknown) => ({ failed: redactText(message(cause), redactionValues()) }))
+    if ("failed" in response) return { errors: [{ path: ["model"], message: response.failed }] }
+    const suggestion = AgentSuggestions.parse(redactText(response.message.content ?? "", redactionValues()), {
+      ...material,
+      taken: [...specs.values()].map((spec) => spec.name),
+      ...(provider === undefined ? {} : { judge: provider }),
+    })
+    if (!suggestion) return { errors: [{ path: ["model"], message: "The model returned no usable draft. Try again." }] }
+    const cost = response.usage?.cost
+    return { ...suggestion, ...(cost === undefined ? {} : { cost }) }
+  }
+
+  /** Saves a new agent without publishing it, refusing toolboxes and knowledge bases the author cannot use. */
+  async function createDraftAgent(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved> {
+    const errors = !actor
+      ? []
+      : [
+          ...input.tools.flatMap((ref, index) => {
+            const head = "toolbox" in ref ? toolboxHeads.get(ref.toolbox) : undefined
+            return head && !canReadHead(head, actor)
+              ? [{ path: ["tools", index], message: `Unknown toolbox '${head.id}'` }]
+              : []
+          }),
+          ...(input.knowledgeBases ?? []).flatMap((id, index) => {
+            const base = knowledgeRecords.get(id)
+            return base && readableKnowledge(base, actor.id)
+              ? []
+              : [{ path: ["knowledgeBases", index], message: `Unknown knowledge base '${id}'` }]
+          }),
+        ]
+    return errors.length ? { errors } : saveAgent(input, undefined, actor, { publish: false })
+  }
+
   const sampling = Sampling.create({
     store: scoreStore,
     runs: options.runs,
@@ -2338,6 +2435,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           })
           .toSorted((a, b) => a.spec.name.localeCompare(b.spec.name)),
       create: (input, actor) => serialize(() => saveAgent(input, undefined, actor)),
+      suggest: suggestAgent,
+      createDraft: (input, actor) => serialize(() => createDraftAgent(input, actor)),
       update: (id, input, actor) =>
         serialize(async () => {
           if (!specs.has(id)) return undefined
