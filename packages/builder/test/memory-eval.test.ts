@@ -21,7 +21,7 @@ import { RegistryStore } from "../src/registry-store"
 import { publishNative } from "./lib/native"
 
 /** Scripted replies make the plumbing deterministic; a real provider Model.Info can be passed for quality runs. */
-async function setup(runModel: ScriptedModel.Reply[] | Model.Info = []) {
+async function setup(runModel: ScriptedModel.Reply[] | Model.Info = [], memoryEmbedder?: Model.Embedder) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-memory-eval-"))
   const config = await Config.load({ directory })
   const base: Model.Info = Array.isArray(runModel) ? ScriptedModel.create(runModel).model : runModel
@@ -41,6 +41,7 @@ async function setup(runModel: ScriptedModel.Reply[] | Model.Info = []) {
     files: FileStore.memory(),
     runs,
     memoryStore,
+    ...(memoryEmbedder ? { memoryEmbedder } : {}),
     native: { workspaceDir: path.join(directory, "workspace") },
     model,
   })
@@ -378,4 +379,40 @@ describe("multi-session memory eval cases", () => {
     expect(a.userID).not.toBe(b.userID)
     expect(await ctx.memoryStore.list(b.namespace, { status: "all" })).toEqual([])
   })
+})
+
+describe("recall with and without an embedding model", () => {
+  /** A deterministic stand-in for meaning: one dimension per topic, matched by words that share none of them. */
+  const topics = [/dog|puppy|pet/i, /flight|plane|seat|aisle/i, /coffee|espresso|drink/i]
+  const embedder: Model.Embedder = {
+    id: "eval-embed",
+    embed: async (texts) => texts.map((text) => topics.map((topic) => (topic.test(text) ? 1 : 0))),
+  }
+  const facts = [
+    "Has a puppy named Biscuit",
+    "Takes espresso without sugar",
+    "Lives near the harbor",
+    "Works in accounting",
+    "Plays chess on Sundays",
+    "Speaks some Portuguese",
+    "Cycles to the office",
+  ]
+
+  for (const [name, semantic, found] of [
+    ["lexical", undefined, false],
+    ["hybrid", embedder, true],
+  ] as const)
+    test(`${name} recall of a fact that shares no word with the task`, async () => {
+      await using ctx = await setup([{ text: "ok" }], semantic)
+      const spec = await createAgent(ctx, { name: `paraphrase-${name}`, tools: false })
+      const userID = Id.create("user")
+      // The wanted fact is the oldest, so the newest-facts fallback cannot reach it.
+      for (const text of facts) {
+        await ctx.builder.memoryStore.save(`user:${userID}/agent:${spec.id}`, text, { source: { by: "user" } })
+        await Bun.sleep(2)
+      }
+      await ctx.builder.memory.settled()
+      await ctx.builder.engine.run({ task: "Suggest a toy for my dog", userID, agentID: spec.id })
+      expect(String(ctx.requests[0]?.messages[0]?.content).includes("Biscuit")).toBe(found)
+    })
 })

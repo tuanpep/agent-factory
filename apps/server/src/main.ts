@@ -10,8 +10,10 @@ import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
 import { PostgresAuditStore } from "@xone/builder/audit-store/postgres"
 import type { Builder } from "@xone/builder/builder"
+import { PostgresChangeStore } from "@xone/builder/change-store/postgres"
 import { PostgresChannelStore } from "@xone/builder/channel-store/postgres"
 import { S3FileStore } from "@xone/builder/file-store/s3"
+import { PostgresConnectionStore } from "@xone/builder/connection-store/postgres"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
 import { PostgresKnowledgeStore } from "@xone/builder/knowledge-store/postgres"
 import { Mailer } from "@xone/builder/mailer"
@@ -26,7 +28,9 @@ import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
 import { PostgresTriggerStore } from "@xone/builder/trigger-store/postgres"
 import { Hosts } from "@xone/contracts/hosts"
 import { Bootstrap } from "./bootstrap"
+import { DefinitionSync } from "./definition-sync"
 import { Lease } from "./lease"
+import { Metrics } from "./metrics"
 import { Server } from "./server"
 import { Shutdown } from "./shutdown"
 import { Telemetry } from "./telemetry"
@@ -53,6 +57,8 @@ const adapters = [
   PostgresAgentTestStore,
   PostgresKnowledgeStore,
   PostgresChannelStore,
+  PostgresChangeStore,
+  PostgresConnectionStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -78,6 +84,8 @@ const [
   agentTestAdapter,
   knowledgeAdapter,
   channelAdapter,
+  changeAdapter,
+  connectionAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -95,6 +103,8 @@ const scores = scoreAdapter.connect(sql)
 const agentTests = agentTestAdapter.connect(sql)
 const knowledgeStore = knowledgeAdapter.connect(sql)
 const channelStore = channelAdapter.connect(sql)
+const changes = changeAdapter.connect(sql)
+const connections = connectionAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -134,6 +144,8 @@ const application = await Server.compose(config, {
   agentTests,
   knowledgeStore,
   channelStore,
+  changes,
+  connections,
   files,
   artifacts,
   env: process.env,
@@ -143,9 +155,17 @@ const application = await Server.compose(config, {
 // Subscribe before recovering orphaned runs so resumed and interrupted runs are traced too. No endpoint, no exporter.
 const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(process.env), {
   scores: application.builder.scores,
+  providers: application.builder.providers,
+  settings: application.builder.settings,
 })
 const app = application.builder
 activeApp = app
+// Subscribed before recovery too, so the runs it closes are counted. The queues are shared by every process.
+const metrics = Metrics.start(app.engine, Metrics.fromEnv(process.env), {
+  channel_events: async () => (await channelStore.openEvents()).filter((event) => event.state === "received").length,
+  channel_deliveries: async () => (await channelStore.due(new Date().toISOString())).length,
+  pending_waits: async () => (await runs.waits({ status: "pending" })).length,
+})
 const memoryExtraction = MemoryExtraction.create({
   runs: app.engine.store,
   memories: app.memoryStore,
@@ -170,8 +190,15 @@ const artifactSweep = setInterval(() => void artifacts.sweep(), Artifacts.SWEEP_
 // Runs whose process died continue from their last checkpoint; those without one are closed as interrupted.
 // A process that just died still holds its lease, so its runs are picked up by a later sweep.
 const recovered = await app.engine.recover({ resume: app.settings.current().recovery.resume })
+metrics.recovered(recovered)
 // The lease is renewed on its own timer, not by the sweep below, using the live settings lease length.
-const stopLease = Lease.keep(app.engine, () => app.settings.current().recovery.leaseSeconds * 1000)
+const stopLease = Lease.keep(
+  app.engine,
+  () => app.settings.current().recovery.leaseSeconds * 1000,
+  metrics.leaseRenewalFailed,
+)
+// Agents, registry items, toolboxes and settings another process changed are picked up here.
+const stopDefinitionSync = DefinitionSync.keep(app.sync)
 let stopped = false
 let sweepTimer: ReturnType<typeof setTimeout> | undefined
 // Due cron triggers are claimed by compare-and-swap inside the same periodic loop as orphan recovery.
@@ -200,6 +227,7 @@ const sweep = async () => {
     return undefined
   })
   if (later) {
+    metrics.recovered(later)
     if (later.resumed.length) console.log(`Resumed ${later.resumed.length} run(s) from a dead process.`)
     if (later.interrupted.length)
       console.log(`Marked ${later.interrupted.length} run(s) from a dead process as interrupted.`)
@@ -207,7 +235,8 @@ const sweep = async () => {
   if (later?.incompatible?.length)
     console.log(`Left ${later.incompatible.length} run(s) for a worker that can continue them.`)
   await runCron()
-  await runMemoryExtraction()
+  // Not awaited: slow model calls must not delay the next recovery or cron check.
+  void runMemoryExtraction()
   if (stopped) return
   sweepTimer = setTimeout(() => void sweep(), Math.max(1, (app.settings.current().recovery.leaseSeconds * 1000) / 3))
 }
@@ -248,15 +277,20 @@ const shutdown = () => {
   shuttingDown = true
   stopped = true
   stopLease()
+  stopDefinitionSync()
   if (sweepTimer !== undefined) clearTimeout(sweepTimer)
   clearInterval(artifactSweep)
   if (channelTimer !== undefined) clearTimeout(channelTimer)
+  // Cancelled now, not after the drain, so no new model call starts while requests finish.
+  const extractionClosed = memoryExtraction.close()
   void Shutdown.stop({
     server,
     close: async () => {
+      // First: its last export still reads the queues from the stores.
+      await metrics.close()
       await application.channels.close()
       await telemetry.close()
-      await memoryExtraction.close()
+      await extractionClosed
       await app.close()
       await sql.close()
     },

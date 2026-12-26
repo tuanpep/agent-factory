@@ -296,6 +296,7 @@ async function checkClassifier(
       { role: "user", content: `Rubric:\n${spec.rubric}\n\nSubject:\n<subject>\n${content}\n</subject>` },
     ],
   })
+  if (response.finishReason === "length") throw new Error("The classifier reply was cut off at the output limit.")
   const reply = response.message.content?.trim() ?? ""
   if (!reply) throw new Error("The classifier model returned an empty reply.")
   const parsed = parseClassifierReply(reply)

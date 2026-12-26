@@ -1,5 +1,7 @@
 export * as Model from "./model"
 
+import type { Run } from "@xone/contracts/run"
+
 /** Provider-neutral shapes. Each adapter in `model/` converts to and from its provider's wire format. */
 export interface ToolCall {
   id: string
@@ -16,6 +18,8 @@ export interface ToolDefinition {
   /** JSON Schema of the arguments. */
   parameters: Record<string, unknown>
   strict?: boolean
+  /** Hidden until a tool result loads it (`ToolMessage.loadedTools`). */
+  deferred?: boolean
 }
 
 /** A piece of a user message: plain text, or a workspace image or file referenced by artifact ID. */
@@ -24,6 +28,10 @@ export type Part =
   | { type: "image"; artifactID: string; filename?: string; mediaType?: string }
   | { type: "file"; artifactID: string; filename?: string; mediaType?: string }
 
+/**
+ * The first one is the run's instructions. A later one is a notice added to the conversation at that point: it stays
+ * where it is, so the prefix before and after it never changes.
+ */
 export type SystemMessage = { role: "system"; content: string }
 export type UserMessage = { role: "user"; content: string | Part[] }
 export type AssistantMessage = {
@@ -33,7 +41,13 @@ export type AssistantMessage = {
   /** Provider-specific wire fields attached to the reply (for example reasoning items) and echoed back. */
   extraContent?: Record<string, unknown>
 }
-export type ToolMessage = { role: "tool"; callID: string; content: string }
+export type ToolMessage = {
+  role: "tool"
+  callID: string
+  content: string
+  /** Deferred tools this result made callable. */
+  loadedTools?: string[]
+}
 export type Message = SystemMessage | UserMessage | AssistantMessage | ToolMessage
 
 /** Metadata of one workspace attachment referenced by a content part. */
@@ -121,9 +135,17 @@ export interface Switching {
   revoked(target: Target, request: Request): Promise<string | undefined>
 }
 
+/** A JSON schema for the reply text: every property required and no others allowed, which every provider takes. */
+export interface OutputSchema {
+  name: string
+  schema: Record<string, unknown>
+}
+
 export interface Request {
   messages: Message[]
   tools?: ToolDefinition[]
+  /** Holds the reply to a schema where the model's record says it can; elsewhere it is ignored, so check the reply. */
+  outputSchema?: OutputSchema
   signal?: AbortSignal
   /** Resolves artifact IDs in user content parts. Adapters that inline attachments call it. */
   attachments?: AttachmentReader
@@ -144,7 +166,7 @@ export interface Request {
 
 export interface Response {
   message: AssistantMessage
-  finishReason: string | null
+  finishReason: Run.FinishReason | null
   usage: Usage | null
   /** The model that answered, when a fallback adapter can have switched. Absent means the requested model. */
   model?: string
@@ -197,4 +219,21 @@ export class Error extends globalThis.Error {
 
 export function toolCalls(message: AssistantMessage): ToolCall[] {
   return message.toolCalls ?? []
+}
+
+/** The deferred tools a conversation has loaded, in the order it loaded them. */
+export function loadedTools(messages: readonly Message[]): string[] {
+  return [...new Set(messages.flatMap((message) => (message.role === "tool" ? (message.loadedTools ?? []) : [])))]
+}
+
+/**
+ * The definitions to offer a provider that cannot defer a tool itself: the others as given, then the loaded ones at
+ * the end, so loading changes only the tail of the tool list.
+ */
+export function visibleTools(tools: readonly ToolDefinition[], messages: readonly Message[]): ToolDefinition[] {
+  const deferred = new Map(tools.flatMap((tool) => (tool.deferred ? [[tool.name, tool] as const] : [])))
+  return [
+    ...tools.filter((tool) => !tool.deferred),
+    ...loadedTools(messages).flatMap((name) => deferred.get(name) ?? []),
+  ]
 }

@@ -10,7 +10,9 @@ import { Http } from "../http"
 
 export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store) {
   const lookupNames = async () =>
-    identity ? new Map((await identity.listUsers()).map((account) => [account.id, account.name])) : new Map<string, string>()
+    identity
+      ? new Map((await identity.listUsers()).map((account) => [account.id, account.name]))
+      : new Map<string, string>()
   return (
     new Hono()
       .get(Api.routes.agent.list.path, () => Http.json(app.engine.summaries()))
@@ -18,6 +20,17 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         const input = await Http.body(c.req.raw, Api.routes.agent.create.body)
         if ("response" in input) return input.response
         return respond(await app.agents.create(input.data, Middleware.actorOf(c)), 201)
+      })
+      .post(Api.routes.agent.suggest.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.suggest.body)
+        if ("response" in input) return input.response
+        const result = await app.agents.suggest(input.data, Middleware.actorOf(c))
+        return "errors" in result ? Http.invalid(result.errors) : Http.json(result)
+      })
+      .post(Api.routes.agent.createDraft.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.createDraft.body)
+        if ("response" in input) return input.response
+        return respond(await app.agents.createDraft(input.data, Middleware.actorOf(c)), 201)
       })
       .get(Api.routes.agent.get.path, async (c) => {
         const found = app.agents.get(c.req.param("agentID"), Middleware.actorOf(c))
@@ -137,6 +150,13 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         return Http.json(app.agents.list().map((detail) => namedDetail(detail, lookup)))
       })
       // Saved agent test cases and runs (registry v2 phase 4). `tests/run` is registered before `:testID`.
+      .post(Api.routes.agentTest.generate.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agentTest.generate.body)
+        if ("response" in input) return input.response
+        const result = await app.agentTests.generate(c.req.param("agentID"), input.data, Middleware.actorOf(c))
+        if (!result) return missing()
+        return "errors" in result ? Http.invalid(result.errors) : Http.json(result)
+      })
       .get(Api.routes.agentTest.list.path, async (c) => {
         const cases = await app.agentTests.list(c.req.param("agentID"))
         return cases ? Http.json(cases) : missing()

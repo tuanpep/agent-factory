@@ -51,6 +51,16 @@ export const Document = z.object({
   uploadedAt: z.string(),
   /** SHA-256 of the uploaded bytes. Absent on documents stored before revisions were recorded. */
   revision: z.string().optional(),
+  /** How the passages were built. Reindex rebuilds documents where it differs from what uploads get now. */
+  indexVersion: z.string().optional(),
+  /**
+   * Set while the document is being read by the OCR service or its vectors made in the background (`running`), or after
+   * that failed (`failed`, which a retry starts again). Keywords find the passages it has either way; a scan has none
+   * until OCR has read it. Absent when nothing is outstanding.
+   */
+  indexing: z.enum(["running", "failed"]).optional(),
+  /** Why the last attempt failed. */
+  indexingError: z.string().optional(),
 })
 export type Document = z.infer<typeof Document>
 
@@ -77,6 +87,10 @@ export const Hit = z.object({
   chunkIndex: z.number().int().nonnegative(),
   score: z.number().nonnegative(),
   text: z.string(),
+  /** Headings the passage stands under, outermost first. Absent when the document shows none. */
+  heading: z.string().optional(),
+  /** Page it is on, from 1. Only paged documents (PDF) have one. */
+  page: z.number().int().positive().optional(),
   /** Revision of the document the passage came from. */
   revision: z.string().optional(),
 })
@@ -94,6 +108,9 @@ export const Citation = z.object({
   chunkIndex: z.number().int().nonnegative(),
   /** The cited passage text, so a reader can check the answer against the source. */
   text: z.string(),
+  /** Where the passage was in the document when it was cited. */
+  heading: z.string().optional(),
+  page: z.number().int().positive().optional(),
   /** Document revision, passage reference and source URI. Absent on citations stored before they were recorded. */
   revision: z.string().optional(),
   passage: z.string().optional(),
@@ -149,8 +166,13 @@ export const IndexStatus = z.object({
       revision: z.string().optional(),
       chunks: z.number().int().nonnegative(),
       uploadedAt: z.string(),
-      /** `pending` documents have no vectors for the configured model: only keywords find them until a reindex. */
-      embedding: z.enum(["indexed", "pending", "off"]),
+      /**
+       * Only keywords find a document until it is `indexed`: `indexing` OCR or vectors are in progress, `failed` ones
+       * can be retried and `pending` ones wait for a reindex.
+       */
+      embedding: z.enum(["indexed", "indexing", "failed", "pending", "off"]),
+      /** Why indexing a `failed` document did not finish. */
+      error: z.string().optional(),
     }),
   ),
 })
@@ -173,11 +195,14 @@ export const PromoteInput = z.object({
 })
 export type PromoteInput = z.infer<typeof PromoteInput>
 
-/** Outcome of embedding every chunk missing vectors for the active embedding model in one knowledge base. */
+/**
+ * Outcome of reindexing one knowledge base: documents indexed by an older method or with another context setting are
+ * split again, and those missing vectors for the active embedding model are embedded.
+ */
 export const ReindexResult = z.object({
-  /** Embedding model identifier that produced the vectors. */
-  model: z.string(),
-  /** Documents and chunks that were embedded; documents already embedded by this model are skipped. */
+  /** Embedding model identifier that produced the vectors; absent when none is configured. */
+  model: z.string().optional(),
+  /** Documents and chunks that were rebuilt or embedded; documents already up to date are skipped. */
   documents: z.number().int().nonnegative(),
   chunks: z.number().int().nonnegative(),
 })

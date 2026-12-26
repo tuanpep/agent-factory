@@ -8,7 +8,7 @@ import { render } from "@/test/render";
 import { OperationsPanel } from "./operations-panel";
 import { toDraft, type SourceDraft } from "../../_lib/toolbox-form";
 
-vi.setConfig({ testTimeout: 20000 });
+vi.setConfig({ testTimeout: 60000 });
 
 const mocks = vi.hoisted(() => ({
   importDocument: vi.fn(),

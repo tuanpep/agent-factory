@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from "bun:test"
 
+import { Event } from "../src/event"
 import { Run } from "../src/run"
 import { RunTimeline } from "../src/run-timeline"
 
@@ -117,6 +118,39 @@ test("shows JSON answer text only when there is no validated result", () => {
   expect(RunTimeline.visibleAnswer('{"amount":1}', undefined)).toBe('{"amount":1}')
   expect(RunTimeline.visibleAnswer('```json\n{"amount":1}\n```', { amount: 2 })).toBeNull()
   expect(RunTimeline.visibleAnswer("Needs review.", { amount: 2 })).toBe("Needs review.")
+})
+
+test("a legacy provider tool_use step enters the trace as a plan, not the live answer", () => {
+  const info = Run.Info.parse({
+    id: "run_1",
+    task: "t",
+    agentID: "a",
+    agent: "a",
+    model: "m",
+    parentRunID: null,
+    sessionID: null,
+    status: "running",
+    createdAt: "2026-12-23T00:00:00.000Z",
+    finishedAt: null,
+    answer: null,
+    steps: 0,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+  })
+  const step = Event.Info.parse({
+    runID: "run_1",
+    seq: 1,
+    time: "2026-12-23T00:00:01.000Z",
+    type: "step.finished",
+    step: 1,
+    text: "Let me look.",
+    finishReason: "tool_use",
+    usage: null,
+  })
+  const view = RunTimeline.apply(RunTimeline.fromInfo(info), step)
+  expect(view.trace).toEqual([{ kind: "thought", step: 1, text: "Let me look.", usage: null }])
+  expect(view.typing).toBeNull()
 })
 
 test("a snapshot of a running run adds nothing, and a finished one is taken once", () => {

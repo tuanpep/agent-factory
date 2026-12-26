@@ -9,23 +9,34 @@ import { Hash } from "./hash"
 export function caseHash(testCase: AgentTest.Case): string {
   return Hash.sha256({
     task: testCase.task,
+    ...(testCase.conversation ? { conversation: testCase.conversation } : {}),
     assertions: testCase.assertions,
     ...(testCase.script ? { script: testCase.script } : {}),
     ...(testCase.dataset ? { dataset: testCase.dataset } : {}),
     ...(testCase.approvals ? { approvals: testCase.approvals } : {}),
+    ...((testCase.trials ?? 1) > 1 ? { trials: testCase.trials, passRate: testCase.passRate ?? 1 } : {}),
   })
 }
 
 /** A run as one side of a comparison. */
 export function side(run: AgentTest.Run): AgentRelease.Side {
+  const repeated = run.repetition
+  // Totals of fewer trials than asked for do not compare with full ones.
+  const complete = !repeated || repeated.trials.length === repeated.requested
+  const failures = [
+    ...(run.error === undefined ? [] : [run.error]),
+    ...run.results.filter((result) => !result.passed).map((result) => result.message ?? `Assertion ${result.index}`),
+  ]
   return {
     runID: run.id as AgentRelease.Side["runID"],
     status: run.status,
-    ...run.usage,
-    failures: [
-      ...(run.error === undefined ? [] : [run.error]),
-      ...run.results.filter((result) => !result.passed).map((result) => result.message ?? `Assertion ${result.index}`),
-    ],
+    ...(complete ? run.usage : {}),
+    failures: repeated
+      ? [
+          `${repeated.trials.filter((trial) => trial.status === "passed").length} of ${repeated.requested} trials passed`,
+          ...(run.status === "passed" ? [] : failures),
+        ]
+      : failures,
   }
 }
 

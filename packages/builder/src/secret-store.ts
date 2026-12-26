@@ -10,6 +10,8 @@ export interface Record {
   sealed: SecretBox.Sealed
   createdAt: string
   updatedAt: string
+  /** When the value was last read for use, to within an hour. */
+  lastUsedAt?: string
 }
 
 export interface Store {
@@ -20,6 +22,8 @@ export interface Store {
   update(record: Record, expectedRevision: number): Promise<Revision.Entry<Record>>
   /** False when no secret has that owner and name. */
   remove(ownerID: string, name: string): Promise<boolean>
+  /** Records a use without changing the revision; does nothing when the secret is gone. */
+  touch(ownerID: string, name: string, at: string): Promise<void>
   all(): Promise<Record[]>
   entries(): Promise<Revision.Entry<Record>[]>
   close(): Promise<void>
@@ -48,6 +52,10 @@ export function memory(): Store {
       records.set(key(record.ownerID, record.name), entry)
       return cloneEntry(entry)
     },
+    async touch(ownerID, name, at) {
+      const found = records.get(key(ownerID, name))
+      if (found) found.value.lastUsedAt = at
+    },
     async update(record, expectedRevision) {
       const id = key(record.ownerID, record.name)
       const current = records.get(id)
@@ -57,7 +65,9 @@ export function memory(): Store {
           current ? cloneEntry(current) : undefined,
         )
       }
-      const next = { value: clone(record), revision: current.revision + 1 }
+      const { lastUsedAt } = current.value
+      const value = { ...clone(record), ...(lastUsedAt === undefined ? {} : { lastUsedAt }) }
+      const next = { value, revision: current.revision + 1 }
       records.set(id, next)
       return cloneEntry(next)
     },

@@ -131,6 +131,7 @@
   "Overview": {
     "title": "Trang chủ",
     "triage": {
+      "partial": "Chỉ tính trên {count} lượt chạy mới nhất",
       "title": "Cần xử lý",
       "filters": "Lọc mục cần xử lý",
       "all": "Tất cả",
@@ -303,6 +304,9 @@
       "sections": "Các mục"
     },
     "fields": {
+      "effort": "Mức độ suy luận",
+      "thinkingBudget": "Ngân sách suy nghĩ",
+      "maxOutputTokens": "Giới hạn đầu ra",
       "action": "Hành động",
       "allowHosts": "Máy chủ cho phép",
       "apiKey": "Khóa API",
@@ -563,6 +567,7 @@
   },
   "Audit": {
     "runs": {
+      "older": "Tải lượt chạy cũ hơn",
       "title": "Lượt chạy",
       "status": "Trạng thái",
       "any": "Mọi trạng thái",
@@ -610,7 +615,8 @@
           "context": "Nội dung bắt buộc không vừa cửa sổ ngữ cảnh của mô hình.",
           "error": "Một lỗi đã dừng lượt chạy.",
           "criteria_unmet": "Câu trả lời không đáp ứng quy tắc hoàn thành của trợ lý.",
-          "criteria_unverified": "Không thể kiểm tra câu trả lời theo quy tắc hoàn thành của trợ lý."
+          "criteria_unverified": "Không thể kiểm tra câu trả lời theo quy tắc hoàn thành của trợ lý.",
+          "output_limit": "Câu trả lời bị cắt do giới hạn đầu ra nên chưa đầy đủ."
         },
         "statuses": {
           "completed": "Lượt chạy đã kết thúc.",
@@ -946,7 +952,8 @@
         },
         "user": {
           "role_changed": "Đổi vai trò",
-          "disabled": "Vô hiệu hóa người dùng"
+          "disabled": "Vô hiệu hóa người dùng",
+          "deleted": "Xóa người dùng"
         },
         "token": {
           "created": "Tạo token",
@@ -1032,6 +1039,15 @@
         "secret": {
           "set": "Lưu bí mật",
           "removed": "Xóa bí mật"
+        },
+        "connection": {
+          "created": "Tạo kết nối",
+          "updated": "Cập nhật kết nối",
+          "authorized": "Cấp quyền kết nối",
+          "removed": "Xóa kết nối"
+        },
+        "keyring": {
+          "rewrapped": "Áp dụng khóa mã hóa cho bí mật đã lưu"
         }
       }
     }
@@ -1057,6 +1073,32 @@
     }
   },
   "Agents": {
+    "suggest": {
+      "open": "Soạn từ mô tả",
+      "title": "Soạn nháp trợ lý",
+      "intro": "Mô tả công việc. Bạn nhận một đề xuất để xem lại; chưa có gì được lưu cho đến khi bạn tạo bản nháp.",
+      "description": "Trợ lý cần làm gì?",
+      "placeholder": "Ví dụ: trả lời câu hỏi của khách về đổi trả và hoàn tiền.",
+      "provider": "Nhà cung cấp mô hình",
+      "noProvider": "Hãy thêm nhà cung cấp mô hình trước.",
+      "suggest": "Đề xuất bản nháp",
+      "again": "Đề xuất lại",
+      "failed": "Không có đề xuất",
+      "review": "Xem lại đề xuất",
+      "name": "Tên",
+      "summary": "Mô tả ngắn",
+      "instructions": "Chỉ dẫn",
+      "tools": "Công cụ",
+      "knowledge": "Kho tri thức",
+      "cases": "Ca kiểm thử",
+      "none": "Không có đề xuất nào.",
+      "rubric": "Giám khảo: {text}",
+      "create": "Tạo trợ lý nháp",
+      "createFailed": "Chưa tạo được bản nháp",
+      "casesFailed": "Đã tạo bản nháp nhưng chưa lưu được hết ca kiểm thử",
+      "unpublished": "Trợ lý được tạo mà không có phiên bản xuất bản. Hãy tự xuất bản khi đã sẵn sàng.",
+      "openDraft": "Mở bản nháp"
+    },
     "preview": {
       "title": "Xem trước khi chạy",
       "description": "Những gì một lần chạy bản nháp đã lưu sẽ dùng cho bạn. Không có gì được khởi chạy.",
@@ -1323,6 +1365,21 @@
     "model": "Mô hình",
     "modelHint": "Bỏ trống sẽ dùng mô hình đầu tiên của nhà cung cấp.",
     "modelPlaceholder": "Mặc định nhà cung cấp ({name})",
+    "effort": "Mức độ suy luận",
+    "effortHint": "Mô hình bỏ bao nhiêu công sức cho một câu trả lời.",
+    "modelDefault": "Mặc định của mô hình",
+    "efforts": {
+      "low": "Thấp",
+      "medium": "Trung bình",
+      "high": "Cao",
+      "xhigh": "Rất cao",
+      "max": "Tối đa"
+    },
+    "thinkingBudget": "Ngân sách suy nghĩ (token)",
+    "thinkingBudgetHint": "Số token mô hình được dùng để suy nghĩ trước khi trả lời.",
+    "thinkingOff": "Không suy nghĩ",
+    "maxOutputTokens": "Giới hạn đầu ra (token)",
+    "maxOutputTokensHint": "Số token tối đa của một câu trả lời, gồm cả suy luận.",
     "fallbacks": "Mô hình dự phòng",
     "fallbacksHint": "Được thử lần lượt khi mô hình đã chọn hết lượt thử lại.",
     "fallbacksEmpty": "Chưa có mô hình dự phòng.",
@@ -1450,6 +1507,15 @@
       "addTestCase": "Thêm làm ca kiểm thử",
       "added": "Đã thêm",
       "addedHint": "Đã sao chép nhiệm vụ và kiểm tra thất bại vào một ca kiểm thử.",
+      "agreementTitle": "Mức đồng thuận với người đánh giá",
+      "agreementDescription": "Tần suất kết quả đạt (từ 0,5 trở lên) hoặc không đạt của mỗi bộ chấm khớp với nhãn do người gắn.",
+      "agreementSummary": "{scorer}: đồng thuận {percent}% · {agreed}/{labelled} nhãn",
+      "agreementMisses": "Bộ chấm cho đạt nhưng người cho không đạt: {falsePass} · Bộ chấm cho không đạt nhưng người cho đạt: {falseFail}",
+      "viewRun": "Xem lượt chạy",
+      "labels": {
+        "pass": "Nên đạt",
+        "fail": "Không nên đạt"
+      },
       "sampledTitle": "Đánh giá lấy mẫu",
       "sampledDescription": "Các lượt chạy đã trả kết quả được chấm theo chính sách lấy mẫu, theo từng bản phát hành. Kết quả không có được không tính là đạt hay không đạt.",
       "sampledRelease": "v{version} · {policy} · tiêu chí {revision}",
@@ -1472,6 +1538,16 @@
     },
     "tests": {
       "title": "Các trường hợp kiểm thử",
+      "generate": {
+        "review": "Xem lại",
+        "save": "Lưu ca kiểm thử",
+        "discard": "Bỏ",
+        "unsaved": "Bản nháp, chưa lưu",
+        "count": "Số bản nháp",
+        "action": "Tạo bản nháp",
+        "description": "Mô hình viết các ca kiểm thử nháp từ chỉ dẫn và tri thức của trợ lý này. Bản nháp không có tác dụng cho đến khi bạn xem lại và lưu.",
+        "documents": "Đã đọc trích đoạn từ: {names}"
+      },
       "description": "Các tác vụ và khẳng định đã lưu. Chạy chúng với bản nháp hiện tại hoặc một phiên bản đã xuất bản mà không xuất bản.",
       "empty": "Chưa có trường hợp kiểm thử nào.",
       "add": "Thêm trường hợp",
@@ -1524,7 +1600,44 @@
         "assertionsInvalid": "Nhập mảng JSON các khẳng định hợp lệ.",
         "scriptInvalid": "Nhập mảng JSON các câu trả lời hợp lệ.",
         "datasetInvalid": "Nhập đối tượng JSON có fixtures và guardrails hợp lệ.",
-        "approvalsInvalid": "Nhập mảng JSON các phản hồi phê duyệt hợp lệ."
+        "approvalsInvalid": "Nhập mảng JSON các phản hồi phê duyệt hợp lệ.",
+        "trialsInvalid": "Nhập số nguyên từ 1 đến 20.",
+        "passRateInvalid": "Nhập tỷ lệ phần trăm lớn hơn 0 và không quá 100.",
+        "conversationInvalid": "Nhập đối tượng JSON mô tả hội thoại theo kịch bản hoặc mô phỏng hợp lệ."
+      },
+      "trials": "Số lần thử",
+      "trialsHint": "Số lần một lượt chạy thử lặp lại trường hợp, tối đa 20. Giới hạn chi phí áp dụng cho tổng tất cả các lần thử.",
+      "passRate": "Tỷ lệ đạt yêu cầu",
+      "passRateHint": "Tỷ lệ lần thử phải đạt, áp dụng cho lượt chạy thử và cổng phát hành.",
+      "repetition": {
+        "passRate": "Tỷ lệ đạt {value}% ({used}/{total} lần thử, yêu cầu {max}%)",
+        "stopped": "Đã dừng sau {used}/{total} lần thử: đã dùng hết giới hạn chi phí.",
+        "trials": "Các lần thử",
+        "trial": "{number}: {status}",
+        "spread": "Độ phân tán mỗi lần thử",
+        "min": "Thấp nhất",
+        "mean": "Trung bình",
+        "max": "Cao nhất",
+        "latency": "Độ trễ (ms)",
+        "tokens": "Token",
+        "cost": "Chi phí ($)"
+      },
+      "conversation": "Hội thoại (JSON)",
+      "conversationHint": "Để trống thì chỉ gửi tác vụ. Kịch bản: '{'\"type\": \"scripted\", \"turns\": [\"…\"]'}'. Người dùng mô phỏng: '{'\"type\": \"simulated\", \"goal\": \"…\", \"stop\": \"…\", \"maxTurns\": 5, \"provider\": \"prv_…\"'}', model không bắt buộc; mỗi lượt chạy thử đều gọi nhà cung cấp đó. Kiểm tra câu trả lời xét câu trả lời cuối; các kiểm tra khác và giám khảo xét cả hội thoại.",
+      "conversationScripted": "Hội thoại theo kịch bản, {count} lượt",
+      "conversationSimulated": "Người dùng mô phỏng, tối đa {count} lượt. Mục tiêu: {text}",
+      "transcript": {
+        "title": "Hội thoại",
+        "trial": "Hội thoại của lần thử {number}",
+        "user": "Người dùng: {text}",
+        "agent": "Trợ lý: {text}",
+        "ended": {
+          "script_end": "Đã gửi hết các lượt trong kịch bản.",
+          "user_stopped": "Người dùng mô phỏng đã kết thúc hội thoại.",
+          "turn_limit": "Đã đạt giới hạn số lượt.",
+          "agent_stopped": "Một lượt chạy không hoàn tất nên hội thoại dừng lại.",
+          "unanswered": "Đã dừng ở lời gọi mà trường hợp không có câu trả lời."
+        }
       }
     },
     "memory": {
@@ -1921,6 +2034,25 @@
     },
     "runs": {
       "title": "Lượt chạy gần đây",
+      "scoring": {
+        "select": "Chọn",
+        "selectRun": "Chọn lượt chạy: {task}",
+        "scorer": "Bộ chấm điểm",
+        "maxCost": "Giới hạn chi phí (USD)",
+        "action": "Chấm các lượt đã chọn ({count})",
+        "noScorers": "Thêm bộ chấm điểm cho trợ lý này để chấm các lượt chạy cũ.",
+        "spent": "Đã chi ${value}",
+        "result": "{task}: {status}",
+        "statuses": {
+          "scored": "Đã chấm",
+          "already_scored": "Đã chấm trước đó",
+          "not_found": "Không truy cập được",
+          "unfinished": "Chưa hoàn thành",
+          "over_limit": "Chưa chấm: vượt giới hạn chi phí",
+          "over_budget": "Chưa chấm: hết ngân sách chấm trong ngày",
+          "failed": "Mô hình chấm không trả về kết quả"
+        }
+      },
       "description": "Các lượt chạy mới nhất của trợ lý này mà bạn xem được.",
       "task": "Nhiệm vụ",
       "status": "Trạng thái",
@@ -2094,7 +2226,7 @@
       "mcpUrlHint": "Điểm cuối HTTP MCP. URL không được dùng tham chiếu biến môi trường; hãy đặt bí mật trong tiêu đề.",
       "mcpUrlPlaceholder": "https://mcp.example.com/rpc",
       "mcpHeaders": "Tiêu đề",
-      "mcpHeadersHint": "Giá trị tiêu đề có thể tham chiếu biến môi trường máy chủ được cho phép trong cài đặt nền tảng registry.allowEnv:",
+      "mcpHeadersHint": "Trong bộ công cụ do quản trị viên sở hữu, giá trị tiêu đề có thể tham chiếu biến môi trường máy chủ được cho phép trong cài đặt nền tảng registry.allowEnv:",
       "mcpTools": "Danh sách công cụ cho phép",
       "mcpToolsHint": "Để trống để cung cấp mọi công cụ máy chủ liệt kê.",
       "mcpToolsPlaceholder": "Tên công cụ, rồi Enter",
@@ -2843,10 +2975,17 @@
     "fields": {
       "name": "Tên",
       "kind": "Loại nhà cung cấp",
+      "api": "API của OpenAI",
       "models": "Mô hình",
       "baseUrl": "URL cơ sở",
       "pricing": "Giá mô hình",
+      "capabilities": "Khả năng của mô hình (JSON, tùy chọn)",
       "apiKey": "Khóa API"
+    },
+    "apiHint": "Chat Completions hoạt động với OpenAI và các gateway tương thích. Chọn Responses cho endpoint có hỗ trợ, chẳng hạn OpenAI, để dùng mức độ suy luận cùng với công cụ. Lựa chọn này không lưu dữ liệu ở nhà cung cấp.",
+    "apis": {
+      "chat-completions": "Chat Completions",
+      "responses": "Responses"
     },
     "kindHint": "Giao thức mà nhà cung cấp này sử dụng. Tương thích OpenAI bao gồm OpenAI, Azure, Ollama, OpenRouter và hầu hết cổng kết nối; Anthropic dùng Messages API gốc.",
     "kinds": {
@@ -2854,13 +2993,15 @@
       "anthropic": "Anthropic"
     },
     "pricingHint": "Đối tượng JSON tùy chọn theo tên mô hình, với giá USD trên một triệu token: inputPerMTok, outputPerMTok, cachedPerMTok và cacheWritePerMTok tùy chọn.",
+    "capabilitiesHint": "Theo từng mô hình: thinking (\"none\", \"adaptive\" hoặc \"budget\"), efforts, vision, structuredOutput, contextTokens và maxOutputTokens. Trường để trống dùng giá trị có sẵn cho các mô hình Claude đã biết. Mô hình tương thích OpenAI chưa biết sẽ không nhận hình ảnh hay tệp cho đến khi bạn đặt vision là true.",
+    "capabilitiesPlaceholder": "'{\"model-id\": {\"vision\": true, \"contextTokens\": 128000}}'",
     "pricingPlaceholder": "Nhập giá mô hình dạng JSON",
     "modelsHint": "Thêm ít nhất một mô hình. Mô hình đầu tiên là mặc định.",
     "modelsPlaceholder": "Nhập tên mô hình và nhấn Enter",
     "baseUrlHint": "URL http hoặc https tùy chọn, có máy chủ và không chứa thông tin đăng nhập, truy vấn hoặc mảnh.",
     "baseUrlPlaceholder": "https://api.openai.com/v1",
     "apiKeyHintCreate": "Được lưu mã hóa và không bao giờ hiển thị lại.",
-    "apiKeyHintEdit": "Để trống để giữ khóa đã lưu.",
+    "apiKeyHintEdit": "Để trống để giữ khóa đã lưu. Nhập lại khi bạn đổi URL gốc hoặc loại.",
     "apiKeyPlaceholderEdit": "Để trống để giữ khóa đã lưu",
     "save": "Lưu nhà cung cấp",
     "failed": "Không thể lưu nhà cung cấp",
@@ -3375,8 +3516,36 @@
     }
   },
   "Settings": {
-    "intro": "Cấu hình đăng nhập một lần cho Studio và Chat.",
+    "intro": "Cấu hình đăng nhập một lần cho Studio và Chat, và nội dung mà dữ liệu đo từ xa xuất ra.",
     "title": "Cài đặt",
+    "runLimits": {
+      "title": "Lượt chạy đồng thời",
+      "hint": "Số lượt chạy được thực hiện cùng lúc trên một máy chủ. Lượt chạy mới vượt giới hạn sẽ bị từ chối; tin nhắn từ kênh sẽ chờ. Để trống nếu không giới hạn.",
+      "perUser": "Mỗi người dùng",
+      "total": "Tất cả người dùng",
+      "unlimited": "Không giới hạn"
+    },
+    "telemetry": {
+      "title": "Dữ liệu đo từ xa",
+      "exportContent": "Xuất nội dung",
+      "exportContentHint": "Gửi tác vụ, câu trả lời, đối số và kết quả công cụ, thông báo lỗi và giải thích đánh giá đến bộ thu dữ liệu đo từ xa. Khi tắt, chỉ gửi siêu dữ liệu của lượt chạy. Chỉ có tác dụng khi máy chủ đã cấu hình bộ thu."
+    },
+    "reranker": {
+      "title": "Xếp hạng lại kết quả tìm kiếm tri thức",
+      "enabled": "Xếp hạng lại kết quả tìm kiếm",
+      "enabledHint": "Gửi câu hỏi và các đoạn khớp nhất đến mô hình xếp hạng lại để sắp xếp lại. Khi mô hình lỗi hoặc chậm, tìm kiếm giữ thứ tự ban đầu.",
+      "url": "URL endpoint xếp hạng lại",
+      "urlHint": "Nhận yêu cầu /rerank theo dạng của Cohere và Jina. Máy chủ nội bộ còn cần được phê duyệt kết nối ra ngoài.",
+      "model": "Mô hình",
+      "apiKeyRef": "Tên bí mật",
+      "apiKeyRefHint": "Tên bí mật quản trị lưu khóa API. Để trống nếu endpoint không cần khóa.",
+      "apiKey": "Khóa API",
+      "apiKeyHint": "Được lưu mã hóa và không bao giờ hiển thị lại. Để trống để giữ bí mật đã lưu.",
+      "timeoutMs": "Thời gian chờ (ms)",
+      "timeoutMsHint": "Tìm kiếm chờ mô hình xếp hạng lại trong bao lâu.",
+      "candidates": "Số đoạn được xếp hạng lại",
+      "candidatesHint": "Số kết quả khớp nhất được gửi đi."
+    },
     "sso": {
       "title": "Nhà cung cấp đăng nhập",
       "empty": "Chưa cấu hình nhà cung cấp SSO nào.",
@@ -3750,6 +3919,10 @@
     "hybrid": "Tìm theo từ khóa và vector · {model}",
     "keyword": "Chỉ tìm theo từ khóa",
     "indexed": "Đã lập chỉ mục",
+    "indexing": "Đang lập chỉ mục",
+    "failed": "Lập chỉ mục thất bại",
+    "retry": "Thử lại",
+    "retryDocument": "Thử lập chỉ mục lại cho {name}",
     "pending": "Cần lập lại chỉ mục",
     "off": "Tắt",
     "empty": "Chưa có tài liệu."

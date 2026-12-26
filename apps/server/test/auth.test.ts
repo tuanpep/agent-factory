@@ -247,6 +247,8 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["toolbox.submit"]).toBe("authenticated")
   expect(Policy.MATRIX["connection.list"]).toBe("authenticated")
   expect(Policy.MATRIX["connection.oauthStart"]).toBe("authenticated")
+  expect(Policy.MATRIX["keyring.status"]).toBe("admin-recent")
+  expect(Policy.MATRIX["keyring.rewrap"]).toBe("admin-recent")
   expect(Policy.MATRIX["connection.oauthCallback"]).toBe("public")
   expect(Policy.MATRIX["toolbox.importManifest"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.export"]).toBe("authenticated")
@@ -263,6 +265,10 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["run.feedback"]).toBe("authenticated")
   expect(Policy.MATRIX["agentTest.list"]).toBe("authenticated")
   expect(Policy.MATRIX["agentTest.create"]).toBe("admin")
+  expect(Policy.MATRIX["agentTest.generate"]).toBe("admin")
+  expect(Policy.MATRIX["agent.suggest"]).toBe("admin")
+  expect(Policy.MATRIX["agent.createDraft"]).toBe("admin-recent")
+  expect(Policy.MATRIX["agent.scoreRuns"]).toBe("authenticated")
   expect(Policy.MATRIX["agentTest.update"]).toBe("admin")
   expect(Policy.MATRIX["agentTest.remove"]).toBe("admin")
   expect(Policy.MATRIX["agentTest.run"]).toBe("admin")
@@ -1069,6 +1075,7 @@ test("admin manages model providers, agents can select them and API keys stay wr
 
   const updated = await ctx.admin.client.provider.update(created.id, {
     name: "OpenAI updated",
+    apiKey,
     models: ["provider-model-2"],
     revision: created.revision,
   })

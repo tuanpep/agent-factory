@@ -12,6 +12,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "stylelint": "stylelint \"**/*.css\" --allow-empty-input",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "check": "bun run format:check && bun run lint && bun run stylelint && bun run typecheck && bun run test"
   },
   "dependencies": {
@@ -29,6 +30,7 @@
     "@xone/ui": "workspace:*"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",

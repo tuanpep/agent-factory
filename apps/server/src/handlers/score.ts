@@ -24,6 +24,40 @@ export function scoreHandlers(app: Builder.Info) {
           }),
         )
       })
+      /** The builder requires a maintainer of the agent and reads only runs the caller may manage. */
+      .post(Api.routes.agent.scoreRuns.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.scoreRuns.body)
+        if ("response" in input) return input.response
+        const result = await app.scores.scoreRuns(c.req.param("agentID"), input.data, Middleware.actorOf(c))
+        if (!result) return Http.error("not_found", "No agent with that ID")
+        if ("errors" in result) return Http.invalid(result.errors)
+        return Http.json(result)
+      })
+      .get(Api.routes.agent.scoreLabels.path, async (c) => {
+        const agentID = c.req.param("agentID")
+        if (!app.agents.get(agentID)) return Http.error("not_found", "No agent with that ID")
+        const labels = await app.scores.labelsByAgent(agentID)
+        const actor = Middleware.actorOf(c)
+        if (Access.isAdmin(actor)) return Http.json(labels)
+        const runs = await app.engine.store.getRuns([...new Set(labels.map((label) => label.runID))])
+        return Http.json(
+          labels.filter((label) => {
+            const run = runs.get(label.runID)
+            return run !== undefined && Access.canManage(run.userID ?? null, actor)
+          }),
+        )
+      })
+      .put(Api.routes.run.labelScore.path, async (c) => {
+        const runID = c.req.param("runID")
+        const run = await app.engine.store.get(runID)
+        const actor = Middleware.actorOf(c)
+        if (!run || !Access.canManage(run.userID ?? null, actor)) return Http.error("not_found", "No run with that ID")
+        const input = await Http.body(c.req.raw, Api.routes.run.labelScore.body)
+        if ("response" in input) return input.response
+        const label = await app.scores.label(runID, c.req.param("scoreID"), actor.id, input.data)
+        if (!label) return Http.error("not_found", "No scorer score with that ID on this run")
+        return Http.json(label)
+      })
       .get(Api.routes.agent.evaluations.path, async (c) => {
         const agentID = c.req.param("agentID")
         if (!app.agents.get(agentID)) return Http.error("not_found", "No agent with that ID")

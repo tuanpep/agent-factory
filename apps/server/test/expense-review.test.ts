@@ -148,7 +148,7 @@ for (const adapter of variants) {
         ).rejects.toMatchObject({ status: 403 })
 
         expect(ctx.requests).toEqual([])
-        expect(await ctx.admin.client.run.list()).toEqual([])
+        expect((await ctx.admin.client.run.list()).items).toEqual([])
         expect(ctx.tickets.writes).toEqual([])
       },
     )
@@ -797,7 +797,7 @@ for (const adapter of variants) {
 
       expect(channel.messages[1]!.text).toBe("The claim needs review.")
       expect(channel.posts()).toBe(2)
-      expect(await ctx.requester.client.run.list()).toHaveLength(1)
+      expect((await ctx.requester.client.run.list()).items).toHaveLength(1)
       expect(ctx.tickets.writes.map((write) => write.body)).toEqual([{ amount: 42 }])
     })
   })

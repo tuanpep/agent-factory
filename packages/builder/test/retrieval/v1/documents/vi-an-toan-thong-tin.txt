@@ -1,0 +1,25 @@
+Quy định an toàn thông tin
+
+Tài khoản
+
+Mỗi người dùng một tài khoản riêng, tuyệt đối không dùng chung. Mật khẩu dài tối thiểu mười bốn ký tự và nên tạo bằng trình quản lý mật khẩu. Xác thực hai lớp là bắt buộc đối với thư điện tử, kho mã nguồn và hệ thống nhân sự.
+
+Phân loại dữ liệu
+
+Dữ liệu được chia thành ba mức: công khai, nội bộ và mật. Dữ liệu mật gồm lương, hồ sơ sức khỏe và thông tin khách hàng. Không được sao chép dữ liệu mật vào thiết bị cá nhân hay dịch vụ lưu trữ công cộng.
+
+Thiết bị
+
+Máy tính phải bật mã hóa ổ đĩa và tự khóa màn hình sau năm phút không sử dụng. Mất máy hoặc nghi ngờ lộ mật khẩu phải báo cho bộ phận kỹ thuật trong vòng một giờ. Không cắm USB nhặt được vào máy.
+
+Thư giả mạo
+
+Khi nhận thư yêu cầu chuyển tiền gấp hoặc đổi số tài khoản thụ hưởng, phải gọi điện xác nhận qua số đã lưu từ trước, không dùng số ghi trong thư. Chuyển tiếp thư đáng ngờ đến hộp thư an ninh rồi xóa đi. Người lỡ bấm vào đường dẫn lạ sẽ không bị kỷ luật nếu báo ngay.
+
+Sao lưu
+
+Dữ liệu trên máy chủ được sao lưu gia tăng mỗi đêm và sao lưu toàn bộ vào Chủ nhật. Bản sao lưu được giữ sáu mươi ngày tại một địa điểm khác. Mỗi quý phải diễn tập khôi phục ít nhất một lần.
+
+Khách đến văn phòng
+
+Khách phải đăng ký ở lễ tân, đeo thẻ khách và luôn có nhân viên đi cùng. Mạng không dây dành cho khách tách biệt hoàn toàn với mạng nội bộ.

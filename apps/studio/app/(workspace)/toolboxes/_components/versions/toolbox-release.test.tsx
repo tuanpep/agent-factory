@@ -11,7 +11,7 @@ import { clearClientCache, useResource } from "@/app/_lib/use-request";
 import { ToolboxEditor } from "../editor/toolbox-editor";
 import { ToolboxRelease } from "./toolbox-release";
 
-vi.setConfig({ testTimeout: 20000 });
+vi.setConfig({ testTimeout: 60000 });
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),

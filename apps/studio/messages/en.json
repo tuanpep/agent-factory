@@ -131,6 +131,7 @@
   "Overview": {
     "title": "Home",
     "triage": {
+      "partial": "From the newest {count} runs only",
       "title": "Needs attention",
       "filters": "Filter attention items",
       "all": "All",
@@ -303,6 +304,9 @@
       "sections": "Sections"
     },
     "fields": {
+      "effort": "Reasoning effort",
+      "thinkingBudget": "Thinking budget",
+      "maxOutputTokens": "Output limit",
       "action": "Action",
       "allowHosts": "Allowed hosts",
       "apiKey": "API key",
@@ -564,6 +568,7 @@
   "Audit": {
     "title": "Audit export",
     "runs": {
+      "older": "Load older runs",
       "title": "Runs",
       "status": "Status",
       "any": "Any status",
@@ -611,7 +616,8 @@
           "context": "The required content did not fit the model's context window.",
           "error": "An error stopped the run.",
           "criteria_unmet": "The answer does not meet the agent's completion rules.",
-          "criteria_unverified": "The answer could not be checked against the agent's completion rules."
+          "criteria_unverified": "The answer could not be checked against the agent's completion rules.",
+          "output_limit": "The answer was cut off by the output limit and is incomplete."
         },
         "statuses": {
           "completed": "The run finished.",
@@ -946,7 +952,8 @@
         },
         "user": {
           "role_changed": "Role changed",
-          "disabled": "User disabled"
+          "disabled": "User disabled",
+          "deleted": "User deleted"
         },
         "token": {
           "created": "Token created",
@@ -1032,6 +1039,15 @@
         "secret": {
           "set": "Secret saved",
           "removed": "Secret removed"
+        },
+        "connection": {
+          "created": "Connection created",
+          "updated": "Connection updated",
+          "authorized": "Connection authorized",
+          "removed": "Connection removed"
+        },
+        "keyring": {
+          "rewrapped": "Encryption key applied to stored secrets"
         }
       }
     }
@@ -1057,6 +1073,32 @@
     }
   },
   "Agents": {
+    "suggest": {
+      "open": "Draft from description",
+      "title": "Draft an agent",
+      "intro": "Describe the job. You get a proposal to review; nothing is saved until you create the draft.",
+      "description": "What should the agent do?",
+      "placeholder": "For example: answer customers' questions about returns and refunds.",
+      "provider": "Model provider",
+      "noProvider": "Add a model provider first.",
+      "suggest": "Suggest a draft",
+      "again": "Suggest again",
+      "failed": "No suggestion",
+      "review": "Review the suggestion",
+      "name": "Name",
+      "summary": "Short description",
+      "instructions": "Instructions",
+      "tools": "Tools",
+      "knowledge": "Knowledge bases",
+      "cases": "Test cases",
+      "none": "Nothing suggested.",
+      "rubric": "Judge: {text}",
+      "create": "Create draft agent",
+      "createFailed": "The draft was not created",
+      "casesFailed": "The draft was created, but not every test case was saved",
+      "unpublished": "The agent is created without a published version. Publish it yourself when it is ready.",
+      "openDraft": "Open the draft"
+    },
     "preview": {
       "title": "Run preview",
       "description": "What a run of the saved draft would use for you. Nothing is started.",
@@ -1321,6 +1363,21 @@
     "model": "Model",
     "modelHint": "Unset uses the provider’s first model.",
     "modelPlaceholder": "Provider default ({name})",
+    "effort": "Reasoning effort",
+    "effortHint": "How hard the model works on a reply.",
+    "modelDefault": "Model default",
+    "efforts": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "xhigh": "Extra high",
+      "max": "Maximum"
+    },
+    "thinkingBudget": "Thinking budget (tokens)",
+    "thinkingBudgetHint": "Tokens the model may spend thinking before it replies.",
+    "thinkingOff": "Thinking off",
+    "maxOutputTokens": "Output limit (tokens)",
+    "maxOutputTokensHint": "Most tokens of one reply, reasoning included.",
     "fallbacks": "Fallback models",
     "fallbacksHint": "Tried in order when the selected model’s retries run out.",
     "fallbacksEmpty": "No fallback models.",
@@ -1448,6 +1505,15 @@
       "addTestCase": "Add as test case",
       "added": "Added",
       "addedHint": "Copied the task and failing check into a test case.",
+      "agreementTitle": "Agreement with people",
+      "agreementDescription": "How often each scorer's pass (0.5 or higher) or fail matches the labels people gave.",
+      "agreementSummary": "{scorer}: {percent}% agreement · {agreed} of {labelled} labels",
+      "agreementMisses": "Passed by the scorer but failed by a person: {falsePass} · Failed by the scorer but passed by a person: {falseFail}",
+      "viewRun": "View run",
+      "labels": {
+        "pass": "Should pass",
+        "fail": "Should fail"
+      },
       "sampledTitle": "Sampled evaluation",
       "sampledDescription": "Delivered runs scored by sampling policies, per release. An unavailable result is neither a pass nor a fail.",
       "sampledRelease": "v{version} · {policy} · rubric {revision}",
@@ -1522,7 +1588,54 @@
         "assertionsInvalid": "Enter a JSON array of valid assertions.",
         "scriptInvalid": "Enter a JSON array of valid replies.",
         "datasetInvalid": "Enter a JSON object with valid fixtures and guardrails.",
-        "approvalsInvalid": "Enter a JSON array of valid approval replies."
+        "approvalsInvalid": "Enter a JSON array of valid approval replies.",
+        "trialsInvalid": "Enter a whole number from 1 to 20.",
+        "passRateInvalid": "Enter a percentage above 0 and at most 100.",
+        "conversationInvalid": "Enter a valid scripted or simulated conversation as a JSON object."
+      },
+      "trials": "Trials",
+      "trialsHint": "How many times a test run repeats the case, up to 20. Spend limits cover all trials together.",
+      "passRate": "Required pass rate",
+      "passRateHint": "Share of trials that must pass, in test runs and release gates.",
+      "repetition": {
+        "passRate": "Pass rate {value}% ({used} of {total} trials, {max}% required)",
+        "stopped": "Stopped after {used} of {total} trials: a spend limit was used up.",
+        "trials": "Trials",
+        "trial": "{number}: {status}",
+        "spread": "Spread per trial",
+        "min": "Min",
+        "mean": "Mean",
+        "max": "Max",
+        "latency": "Latency (ms)",
+        "tokens": "Tokens",
+        "cost": "Cost ($)"
+      },
+      "conversation": "Conversation (JSON)",
+      "conversationHint": "Empty sends only the task. Scripted: '{'\"type\": \"scripted\", \"turns\": [\"…\"]'}'. Simulated user: '{'\"type\": \"simulated\", \"goal\": \"…\", \"stop\": \"…\", \"maxTurns\": 5, \"provider\": \"prv_…\"'}', model optional; it calls that provider in every test run. Answer checks look at the last reply; other checks and the judge cover the whole conversation.",
+      "conversationScripted": "Scripted conversation, {count} turns",
+      "conversationSimulated": "Simulated user, up to {count} turns. Goal: {text}",
+      "transcript": {
+        "title": "Conversation",
+        "trial": "Conversation of trial {number}",
+        "user": "User: {text}",
+        "agent": "Agent: {text}",
+        "ended": {
+          "script_end": "Every scripted turn was sent.",
+          "user_stopped": "The simulated user ended the conversation.",
+          "turn_limit": "The turn limit was reached.",
+          "agent_stopped": "A run did not complete, so the conversation stopped.",
+          "unanswered": "Stopped at a call nothing in the case answers."
+        }
+      },
+      "generate": {
+        "review": "Review",
+        "save": "Save case",
+        "discard": "Discard",
+        "unsaved": "Draft, not saved",
+        "count": "Number of drafts",
+        "action": "Generate drafts",
+        "description": "A model writes draft cases from this agent's prompt and knowledge. A draft does nothing until you review and save it.",
+        "documents": "Read excerpts from: {names}"
       }
     },
     "memory": {
@@ -1934,6 +2047,25 @@
         "aborted": "Stopped",
         "failed": "Failed",
         "interrupted": "Interrupted"
+      },
+      "scoring": {
+        "select": "Select",
+        "selectRun": "Select run: {task}",
+        "scorer": "Scorer",
+        "maxCost": "Cost limit (USD)",
+        "action": "Score selected runs ({count})",
+        "noScorers": "Add a scorer to this agent to score past runs.",
+        "spent": "Spent ${value}",
+        "result": "{task}: {status}",
+        "statuses": {
+          "scored": "Scored",
+          "already_scored": "Already scored",
+          "not_found": "Not available",
+          "unfinished": "Not finished",
+          "over_limit": "Not scored: cost limit",
+          "over_budget": "Not scored: daily judge budget",
+          "failed": "Judge gave no verdict"
+        }
       }
     }
   },
@@ -2092,7 +2224,7 @@
       "mcpUrlHint": "HTTP MCP endpoint. The URL cannot use environment references; put secrets in headers instead.",
       "mcpUrlPlaceholder": "https://mcp.example.com/rpc",
       "mcpHeaders": "Headers",
-      "mcpHeadersHint": "Header values may reference server environment variables allowed in settings registry.allowEnv:",
+      "mcpHeadersHint": "In toolboxes owned by an admin, header values may reference server environment variables allowed in settings registry.allowEnv:",
       "mcpTools": "Tool allowlist",
       "mcpToolsHint": "Leave empty to offer every tool the server lists.",
       "mcpToolsPlaceholder": "Tool name, then Enter",
@@ -2841,10 +2973,17 @@
     "fields": {
       "name": "Name",
       "kind": "Provider kind",
+      "api": "OpenAI API",
       "models": "Models",
       "baseUrl": "Base URL",
       "pricing": "Model prices",
+      "capabilities": "Model capabilities (JSON, optional)",
       "apiKey": "API key"
+    },
+    "apiHint": "Chat Completions works with OpenAI and compatible gateways. Choose Responses for endpoints that serve it, such as OpenAI, to use reasoning effort together with tools. Nothing is stored at the provider by this choice.",
+    "apis": {
+      "chat-completions": "Chat Completions",
+      "responses": "Responses"
     },
     "kindHint": "The wire protocol this provider speaks. OpenAI-compatible covers OpenAI, Azure, Ollama, OpenRouter and most gateways; Anthropic uses the native Messages API.",
     "kinds": {
@@ -2852,13 +2991,15 @@
       "anthropic": "Anthropic"
     },
     "pricingHint": "Optional JSON object keyed by model name, with USD prices per million tokens: inputPerMTok, outputPerMTok, optional cachedPerMTok and cacheWritePerMTok.",
+    "capabilitiesHint": "Per model: thinking (\"none\", \"adaptive\" or \"budget\"), efforts, vision, structuredOutput, contextTokens and maxOutputTokens. Unset fields use what is built in for known Claude models. Unknown OpenAI-compatible models get no images or files until you set vision to true.",
+    "capabilitiesPlaceholder": "'{\"model-id\": {\"vision\": true, \"contextTokens\": 128000}}'",
     "pricingPlaceholder": "Enter model prices as JSON",
     "modelsHint": "Add at least one model. The first model is the default.",
     "modelsPlaceholder": "Type a model name and press Enter",
     "baseUrlHint": "Optional http or https URL with a host and no credentials, query or fragment.",
     "baseUrlPlaceholder": "https://api.openai.com/v1",
     "apiKeyHintCreate": "Stored encrypted and never shown again.",
-    "apiKeyHintEdit": "Leave blank to keep the stored key.",
+    "apiKeyHintEdit": "Leave blank to keep the stored key. Enter it again when you change the base URL or kind.",
     "apiKeyPlaceholderEdit": "Leave blank to keep stored key",
     "save": "Save provider",
     "failed": "Could not save the provider",
@@ -3374,7 +3515,35 @@
   },
   "Settings": {
     "title": "Settings",
-    "intro": "Configure single sign-on for Studio and Chat.",
+    "intro": "Configure single sign-on for Studio and Chat, and what telemetry exports.",
+    "runLimits": {
+      "title": "Concurrent runs",
+      "hint": "How many runs may be in progress at once on one server. A new run over a limit is refused; messages from channels wait. Leave a field empty for no limit.",
+      "perUser": "Per user",
+      "total": "All users together",
+      "unlimited": "No limit"
+    },
+    "telemetry": {
+      "title": "Telemetry",
+      "exportContent": "Export content",
+      "exportContentHint": "Sends tasks, answers, tool arguments and results, error messages and evaluation explanations to the telemetry collector. When off, only run metadata is sent. Applies only when the server has a collector configured."
+    },
+    "reranker": {
+      "title": "Knowledge search reranker",
+      "enabled": "Rerank search results",
+      "enabledHint": "Sends the question and the best matching passages to a reranking model, which reorders them. Search keeps its own order when the model fails or is slow.",
+      "url": "Rerank endpoint URL",
+      "urlHint": "Takes the Cohere and Jina /rerank request. An internal host also needs egress approval.",
+      "model": "Model",
+      "apiKeyRef": "Secret name",
+      "apiKeyRefHint": "Name of the admin secret that stores the API key. Leave blank for an endpoint without a key.",
+      "apiKey": "API key",
+      "apiKeyHint": "Stored encrypted and never shown again. Leave blank to keep the stored secret.",
+      "timeoutMs": "Timeout (ms)",
+      "timeoutMsHint": "How long a search waits for the reranker.",
+      "candidates": "Passages to rerank",
+      "candidatesHint": "How many of the best matches are sent."
+    },
     "sso": {
       "title": "Sign-in providers",
       "empty": "No SSO providers configured.",
@@ -3748,6 +3917,10 @@
     "hybrid": "Keyword and vector search · {model}",
     "keyword": "Keyword search only",
     "indexed": "Indexed",
+    "indexing": "Indexing",
+    "failed": "Indexing failed",
+    "retry": "Retry",
+    "retryDocument": "Retry indexing {name}",
     "pending": "Needs reindex",
     "off": "Off",
     "empty": "No documents."

@@ -4,7 +4,8 @@ name: xone
 
 services:
   postgres:
-    image: postgres:17
+    # Official PostgreSQL with pgvector, on the same Debian release as `postgres:17`, so existing volumes carry over.
+    image: pgvector/pgvector:pg17-trixie
     environment:
       POSTGRES_USER: xone
       POSTGRES_PASSWORD: ${XONE_DB_PASSWORD:-xone}
@@ -53,6 +54,19 @@ services:
       MINIO_ROOT_USER: ${XONE_S3_ACCESS_KEY:-xone}
       MINIO_ROOT_PASSWORD: ${XONE_S3_SECRET_KEY:-xone-secret}
       XONE_S3_BUCKET: ${XONE_S3_BUCKET:-xone-files}
+
+  # Optional OCR and table extraction for knowledge PDFs, a large image: `docker compose --profile ocr up`. Then set
+  # `knowledge.ocr.url` to http://docling:5001/v1/convert/source (from `bun run dev`: http://127.0.0.1:5001/...) and add
+  # that host to `egress.approvedInternalHosts` in platform settings.
+  docling:
+    image: quay.io/docling-project/docling-serve-cpu:v1.43.0
+    profiles: [ocr]
+    environment:
+      DOCLING_SERVE_MAX_SYNC_WAIT: "600"
+    ports:
+      # For `bun run dev`. Never on every interface.
+      - "127.0.0.1:${XONE_OCR_PORT:-5001}:5001"
+    restart: unless-stopped
 
   server:
     build:

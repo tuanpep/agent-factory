@@ -323,7 +323,7 @@ test("a run starts at once, streams, and a permission reply lets the write happe
   })
   await expect(ctx.client.run.download("run_other", artifact!.id)).rejects.toMatchObject({ status: 404 })
   expect(await ctx.client.run.get(run.id)).toMatchObject({ status: "completed", steps: 2 })
-  expect((await ctx.client.run.list()).map((item) => item.id)).toEqual([run.id])
+  expect((await ctx.client.run.list()).items.map((item) => item.id)).toEqual([run.id])
 })
 
 test("ask_user waits for an answer posted to the run input route", async () => {
@@ -862,7 +862,7 @@ test("only the run's user or an admin may read its run, session, events, artifac
   expect(a.session.userID).toBe(alice.account.id)
   expect(a.run.userID).toBe(alice.account.id)
 
-  expect((await alice.client.run.list()).map((run) => run.id)).toEqual([a.run.id])
+  expect((await alice.client.run.list()).items.map((run) => run.id)).toEqual([a.run.id])
   expect((await alice.client.session.list()).items.map((session) => session.id)).toEqual([a.session.id])
   expect((await alice.client.artifact.list()).items.map((item) => item.id)).toEqual([a.artifact.id])
   expect((await alice.client.search.query({ q: "r.md" })).files.map((item) => item.id)).toEqual([a.artifact.id])
@@ -876,7 +876,7 @@ test("only the run's user or an admin may read its run, session, events, artifac
   expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "completed" })
   expect(await (await alice.client.run.download(a.run.id, a.artifact.id)).text()).toBe("# hi")
 
-  expect((await bob.client.run.list()).map((run) => run.id)).toEqual([b.run.id])
+  expect((await bob.client.run.list()).items.map((run) => run.id)).toEqual([b.run.id])
   await expect(bob.client.run.get(a.run.id)).rejects.toMatchObject({ status: 404 })
   await expect(bob.client.run.events(a.run.id, { onEvent: () => {} })).rejects.toMatchObject({ status: 404 })
   await expect(bob.client.run.artifacts(a.run.id)).rejects.toMatchObject({ status: 404 })
@@ -892,7 +892,15 @@ test("only the run's user or an admin may read its run, session, events, artifac
   expect((await bob.client.search.query({ q: "r.md" })).files.map((item) => item.id)).toEqual([b.artifact.id])
   expect((await bob.client.search.query({ q: "Alice report" })).conversations).toEqual([])
 
-  expect((await ctx.client.run.list()).map((run) => run.id).sort()).toEqual([a.run.id, b.run.id].sort())
+  expect((await ctx.client.run.list()).items.map((run) => run.id).sort()).toEqual([a.run.id, b.run.id].sort())
+  const newest = await ctx.client.run.list({ limit: 1 })
+  expect(newest.items.map((run) => run.id)).toEqual([b.run.id])
+  const older = await ctx.client.run.list({ limit: 1, cursor: newest.nextCursor! })
+  expect(older.items.map((run) => run.id)).toEqual([a.run.id])
+  expect(older.nextCursor).toBeNull()
+  // A cursor never widens what a caller may see.
+  expect((await bob.client.run.list({ cursor: newest.nextCursor! })).items).toEqual([])
+  await expect(bob.client.run.list({ cursor: "not a cursor" })).rejects.toMatchObject({ status: 400 })
   expect((await ctx.client.session.list()).items.map((session) => session.id).sort()).toEqual(
     [a.session.id, b.session.id].sort(),
   )
@@ -1054,7 +1062,7 @@ test("legacy runs and sessions without an owner are admin-only", async () => {
     messages: [],
   })
 
-  expect(await alice.client.run.list()).toEqual([])
+  expect((await alice.client.run.list()).items).toEqual([])
   await expect(alice.client.run.get("run_legacy")).rejects.toMatchObject({ status: 404 })
   await expect(alice.client.run.events("run_legacy", { onEvent: () => {} })).rejects.toMatchObject({ status: 404 })
   await expect(alice.client.run.artifacts("run_legacy")).rejects.toMatchObject({ status: 404 })
@@ -1075,7 +1083,7 @@ test("legacy runs and sessions without an owner are admin-only", async () => {
   expect((await alice.client.search.query({ q: "legacy" })).conversations).toEqual([])
   expect((await alice.client.artifact.list()).total).toBe(0)
 
-  expect((await ctx.client.run.list()).map((run) => run.id)).toEqual(["run_legacy"])
+  expect((await ctx.client.run.list()).items.map((run) => run.id)).toEqual(["run_legacy"])
   expect((await ctx.client.run.get("run_legacy")).id).toBe("run_legacy")
   expect((await ctx.client.session.list()).items.map((session) => session.id)).toEqual(["session_legacy"])
   expect((await ctx.client.session.get("session_legacy")).session.id).toBe("session_legacy")
@@ -2590,6 +2598,22 @@ test("scores for an agent and its runs are served through the API", async () => 
     source: "scorer",
   })
   expect(await ctx.client.agent.scores(created.id)).toEqual(scores)
+
+  const scoreID = scores[0]!.id
+  await ctx.client.run.labelScore(run.id, scoreID, { verdict: "pass" })
+  const label = await ctx.client.run.labelScore(run.id, scoreID, { verdict: "fail" })
+  expect(label).toMatchObject({ scoreID, runID: run.id, agentID: created.id, scorerID: "contains", verdict: "fail" })
+  expect(await ctx.client.agent.scoreLabels(created.id)).toEqual([label])
+  const other = await userSession(ctx.url, ctx.identity, { email: "labeller@example.test" })
+  expect(await other.client.agent.scoreLabels(created.id)).toEqual([])
+  await expect(other.client.run.labelScore(run.id, scoreID, { verdict: "pass" })).rejects.toMatchObject({
+    status: 404,
+  })
+  const feedback = await ctx.client.run.feedback(run.id, { rating: "up" })
+  await expect(ctx.client.run.labelScore(run.id, feedback.id, { verdict: "pass" })).rejects.toMatchObject({
+    status: 404,
+  })
+
   await expect(ctx.client.agent.scores(Id.create("agent"))).rejects.toMatchObject({ status: 404 })
   await expect(ctx.client.run.scores("run_missing")).rejects.toMatchObject({ status: 404 })
 })
@@ -3253,4 +3277,23 @@ test("a stale memory edit is a conflict, and deleting everything keeps the opt-o
   expect((await alice.client.memory.export()).memories).toEqual([])
   expect(await alice.client.memory.preferences()).toEqual({ optedOut: true })
   expect((await bob.client.memory.list()).map((entry) => entry.text)).toEqual(["Bob fact"])
+})
+
+test("branching a session copies its files, keeps the source, and is limited to its owner", async () => {
+  const ctx = await setup([{ text: "read" }, { text: "read again" }])
+  const session = await ctx.client.session.create({})
+  const file = await ctx.client.session.upload(session.id, new Blob(["a,b\n"], { type: "text/csv" }), "data.csv")
+  const first = await ctx.client.run.create({ task: "Check", sessionID: session.id, attachments: [file.id] })
+  await ctx.client.run.events(first.id, { onEvent: () => {} })
+
+  const branch = await ctx.client.session.branch(session.id, { runID: first.id, task: "Check again" })
+  await ctx.client.run.events(branch.run.id, { onEvent: () => {} })
+  expect(branch.session.branchedFrom).toMatchObject({ sessionID: session.id, runID: first.id })
+  expect(branch.run).toMatchObject({ sessionID: branch.session.id, task: "Check again" })
+  expect(branch.run.attachments).toHaveLength(1)
+  expect(branch.run.attachments![0]).not.toBe(file.id)
+  expect((await ctx.client.session.get(session.id)).runs.map((run) => run.id)).toEqual([first.id])
+  await expect(ctx.client.session.branch(session.id, { runID: branch.run.id })).rejects.toMatchObject({
+    status: 404,
+  })
 })

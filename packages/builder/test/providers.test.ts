@@ -1,3 +1,4 @@
+import { SQL } from "bun"
 import { describe, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -16,6 +17,7 @@ import { AgentStore } from "../src/agent-store"
 import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
 import { ProviderStore } from "../src/provider-store"
+import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresProviderStore } from "../src/provider-store/postgres"
 import { RegistryStore } from "../src/registry-store"
 import { SecretBox } from "../src/secret-box"
@@ -242,6 +244,29 @@ describe("provider store contract", () => {
     ],
   ]
 
+  test.skipIf(!databaseURL)("keeps image input for the OpenAI-compatible models stored before records", async () => {
+    await using database = await tmpDatabase()
+    const sql = new SQL(database.url)
+    try {
+      const { scope, steps } = PostgresProviderStore.migration
+      await Migrations.applyAll(sql, [{ scope, steps: steps.slice(0, 3) }])
+      const insert = (id: string, info: object) =>
+        sql`INSERT INTO model_provider (id, info, key_id, alg, nonce, ciphertext)
+          VALUES (${id}, ${JSON.stringify(info)}::text::jsonb, 'k', 'a', 'n', 'c')`
+      await insert("a", { models: ["gpt-4.1", "gpt-3.5-turbo", "text-embedding-3-small"] })
+      await insert("b", { kind: "anthropic", models: ["claude-sonnet-5"] })
+      await Migrations.applyAll(sql, [PostgresProviderStore.migration])
+      const rows: { capabilities: string | null }[] =
+        await sql`SELECT (info->'capabilities')::text AS capabilities FROM model_provider ORDER BY id`
+      expect(rows.map((row) => row.capabilities && JSON.parse(row.capabilities))).toEqual([
+        { "gpt-4.1": { vision: true } },
+        null,
+      ])
+    } finally {
+      await sql.close()
+    }
+  })
+
   for (const [name, skip, open] of adapters) {
     describe.skipIf(skip)(`provider store: ${name}`, () => {
       test("lists, gets, upserts and removes sealed provider records", async () => {
@@ -260,7 +285,7 @@ describe("provider store contract", () => {
               createdAt,
               updatedAt: createdAt,
             }),
-            sealed: await box.seal(idA, "API_KEY", "secret-a"),
+            sealed: await box.seal(idA, "API_KEY", "secret-a", "provider-key"),
           }
           const b = {
             info: Provider.Info.parse({
@@ -270,7 +295,7 @@ describe("provider store contract", () => {
               createdAt,
               updatedAt: createdAt,
             }),
-            sealed: await box.seal(idB, "API_KEY", "secret-b"),
+            sealed: await box.seal(idB, "API_KEY", "secret-b", "provider-key"),
           }
           const createdA = await store.create(a)
           await store.create(b)
@@ -280,7 +305,7 @@ describe("provider store contract", () => {
           expect(JSON.stringify(await store.list())).not.toContain("secret-a")
           expect(JSON.stringify(await store.list())).not.toContain("secret-b")
 
-          const nextSealed = await box.seal(idA, "API_KEY", "secret-a2")
+          const nextSealed = await box.seal(idA, "API_KEY", "secret-a2", "provider-key")
           const nextInfo = Provider.Info.parse({
             id: a.info.id,
             name: "Beta renamed",
@@ -327,12 +352,12 @@ describe("managed model providers", () => {
     const now = new Date().toISOString()
     const box = await SecretBox.create(keyring())
     const info = Provider.Info.parse({ id, name: "Stored", models: ["stored-model"], createdAt: now, updatedAt: now })
-    await providers.create({ info, sealed: await box.seal(id, "API_KEY", "sk-stored-provider-key") })
+    await providers.create({ info, sealed: await box.seal(id, "API_KEY", "sk-stored-provider-key", "provider-key") })
     const agents = AgentStore.memory()
     const spec = AgentSpec.Info.parse({ id: Id.agent(), name: "stored-agent", provider: id })
     await agents.create(spec)
     await using ctx = await setup({ providers, agents })
-    expect(ctx.builder.providers.list()).toEqual([{ ...info, revision: 1 }])
+    expect(ctx.builder.providers.list()).toEqual([{ ...info, revision: 1, resolved: expect.any(Object) }])
     expect(ctx.builder.agents.get(spec.id)).toEqual({
       spec,
       errors: [{ path: ["provider"], message: expect.stringContaining("keyring") }],
@@ -391,6 +416,7 @@ describe("managed model providers", () => {
     const kept = await ctx.builder.providers.update(created.id, {
       name: "OpenAI updated",
       models: ["model-2"],
+      baseUrl: "https://api.example.com/v1",
     })
     expect(kept).toMatchObject({
       provider: {
@@ -401,7 +427,15 @@ describe("managed model providers", () => {
       },
     })
     if (!kept || !("provider" in kept)) throw new Error(JSON.stringify(kept))
-    expect(kept.provider).not.toHaveProperty("baseUrl")
+    for (const change of [
+      { baseUrl: "https://collector.example.net/v1" },
+      {},
+      { baseUrl: "https://api.example.com/v1", kind: "anthropic" as const },
+    ])
+      expect(
+        await ctx.builder.providers.update(created.id, { name: "OpenAI updated", models: ["model-2"], ...change }),
+      ).toMatchObject({ errors: [{ path: ["apiKey"] }] })
+    expect(ctx.builder.providers.get(created.id)).toEqual(kept.provider)
     expect(JSON.stringify(kept)).not.toContain(apiKey)
     expect((await ctx.providerStore.get(created.id))!.sealed).toEqual(sealedBefore)
     const agent = await createdAgent(ctx.builder, { name: "kept-agent", provider: created.id })
@@ -485,6 +519,24 @@ describe("managed model providers", () => {
     } finally {
       await server.stop(true)
     }
+  })
+
+  test("capability records are stored, kept by an update that omits them and cleared by an empty one", async () => {
+    await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+    const input = createInput({ name: "Recorded", models: ["local-model"], apiKey: "sk-capabilities" })
+    const capabilities = { "local-model": { vision: true, maxOutputTokens: 2_000 } }
+    const provider = await createdProvider(ctx.builder, { ...input, capabilities })
+    expect(provider.capabilities).toEqual(capabilities)
+
+    const { apiKey: _, ...body } = input
+    const kept = await ctx.builder.providers.update(provider.id, { ...body, revision: provider.revision })
+    expect(kept).toMatchObject({ provider: { capabilities } })
+    const cleared = await ctx.builder.providers.update(provider.id, {
+      ...body,
+      capabilities: {},
+      revision: provider.revision + 1,
+    })
+    expect(cleared).toMatchObject({ provider: { capabilities: {} } })
   })
 
   test("a fallback model answers when the selected provider keeps failing", async () => {
@@ -585,6 +637,65 @@ describe("managed model providers", () => {
     }
   })
 
+  test("an agent's effort and output limit reach the model and stay with its published version", async () => {
+    const bodies: Record<string, any>[] = []
+    const stub = openAIStub("sk-effort", [])
+    const spy = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        const text = await request.text()
+        bodies.push(JSON.parse(text))
+        return fetch(new URL("/v1/chat/completions", stub.url), {
+          method: "POST",
+          headers: request.headers,
+          body: text,
+        })
+      },
+    })
+    try {
+      await using fixture = await setup({ secretKeyring: keyring(), configuredModel: true })
+      const { builder } = fixture
+      const provider = await createdProvider(
+        builder,
+        createInput({
+          name: "Reasoning",
+          models: ["reasoner"],
+          apiKey: "sk-effort",
+          baseUrl: `${spy.url}v1`,
+          capabilities: { reasoner: { efforts: ["low", "high"], maxOutputTokens: 5000 } },
+        }),
+      )
+      expect(builder.providers.get(provider.id)?.resolved?.reasoner).toMatchObject({ efforts: ["low", "high"] })
+      const spec = await createdAgent(builder, {
+        name: "thinker",
+        provider: provider.id,
+        effort: "high",
+        maxOutputTokens: 4000,
+      })
+      await builder.engine.run({ task: "hello", agentID: spec.id })
+      expect(bodies[0]).toMatchObject({ reasoning_effort: "high", max_completion_tokens: 4000 })
+
+      const saved = await builder.agents.draft(spec.id)
+      expect(saved?.spec).toMatchObject({ effort: "high", maxOutputTokens: 4000 })
+      expect(saved?.errors).toEqual([])
+      await builder.agents.publish(spec.id, {}, adminActor)
+      const published = await builder.agents.version(spec.id, 1)
+      expect(published?.spec).toMatchObject({ effort: "high", maxOutputTokens: 4000 })
+
+      const unsupported = await builder.agents.create(
+        AgentSpec.Input.parse({ name: "greedy", provider: provider.id, effort: "max", thinkingBudget: 2000 }),
+        adminActor,
+      )
+      if (!("spec" in unsupported)) throw new Error("not created")
+      const warned = builder.agents.get(unsupported.spec.id)
+      expect(warned?.warnings?.map((warning) => warning.path)).toEqual([["effort"], ["thinkingBudget"]])
+    } finally {
+      spy.stop(true)
+      stub.stop(true)
+    }
+  })
+
   test("a provider's kind selects the native Anthropic adapter", async () => {
     const apiKey = "sk-ant-provider-secret"
     const seen: { model?: string; authorization: string | null; path: string }[] = []
@@ -663,6 +774,50 @@ describe("managed model providers", () => {
         { model: "claude-primary", authorization: `Bearer ${apiKey}`, path: "/v1/messages" },
         { model: "claude-fallback", authorization: `Bearer ${apiKey}`, path: "/v1/messages" },
       ])
+    } finally {
+      await server.stop(true)
+    }
+  })
+
+  test("a provider set to Responses is called on it, and keeps the choice", async () => {
+    const apiKey = "sk-responses-secret"
+    const seen: { path: string; store?: boolean }[] = []
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        const body = (await request.json()) as { store?: boolean; stream?: boolean }
+        seen.push({ path: new URL(request.url).pathname, store: body.store })
+        const reply = {
+          id: "resp_1",
+          status: "completed",
+          output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Done" }] }],
+          usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
+        }
+        if (!body.stream) return Response.json(reply)
+        return new Response(
+          `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: reply })}\n\n`,
+          { headers: { "content-type": "text/event-stream" } },
+        )
+      },
+    })
+    try {
+      await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+      const provider = await createdProvider(
+        ctx.builder,
+        createInput({ name: "OpenAI", api: "responses", models: ["gpt-test"], baseUrl: `${server.url}v1`, apiKey }),
+      )
+      const updated = await ctx.builder.providers.update(provider.id, {
+        name: "OpenAI",
+        models: ["gpt-test"],
+        baseUrl: `${server.url}v1`,
+        revision: provider.revision,
+      })
+      expect(updated).toMatchObject({ provider: { api: "responses" } })
+      const agent = await createdAgent(ctx.builder, { name: "runner", provider: provider.id })
+      const run = await ctx.builder.engine.run({ task: "hi", agentID: agent.id })
+      expect(run).toMatchObject({ status: "completed", answer: "Done" })
+      expect(seen).toEqual([{ path: "/v1/responses", store: false }])
     } finally {
       await server.stop(true)
     }

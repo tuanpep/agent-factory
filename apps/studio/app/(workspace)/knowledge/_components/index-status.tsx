@@ -1,18 +1,36 @@
 "use client";
 
-import { Paper, Stack, Table, Text } from "@mantine/core";
+import {
+  Alert,
+  Button,
+  Group,
+  Loader,
+  Paper,
+  Stack,
+  Table,
+  Text,
+} from "@mantine/core";
 import { useTranslations } from "next-intl";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 
 import { LoadState } from "@/app/_components/load-state";
 import { client } from "@/app/_lib/client";
-import { useLoad } from "@/app/_lib/use-request";
+import { useAction, useLoad } from "@/app/_lib/use-request";
 
 export function IndexStatus({ id, name }: { id: string; name: string }) {
   const t = useTranslations("Knowledge");
   const tComponents = useTranslations("Components");
   const load = useCallback(() => client.knowledge.index(id), [id]);
   const status = useLoad(load);
+  const retry = useAction();
+  const { data, reload } = status;
+  // Indexing finishes on the server: ask again while any document is still in it.
+  useEffect(() => {
+    if (!data?.documents.some((document) => document.embedding === "indexing"))
+      return;
+    const timer = setTimeout(reload, 2000);
+    return () => clearTimeout(timer);
+  }, [data, reload]);
   return (
     <Paper withBorder radius="md" p="sm">
       <Stack gap="xs">
@@ -28,6 +46,7 @@ export function IndexStatus({ id, name }: { id: string; name: string }) {
                 ? t("hybrid", { model: status.data.model ?? "" })
                 : t("keyword")}
             </Text>
+            {retry.error && <Alert color="red">{retry.error}</Alert>}
             {status.data.documents.length === 0 ? (
               <Text size="sm" c="dimmed">
                 {t("empty")}
@@ -56,7 +75,41 @@ export function IndexStatus({ id, name }: { id: string; name: string }) {
                       <Table.Tr key={document.documentID}>
                         <Table.Td>{document.name}</Table.Td>
                         <Table.Td>{document.chunks}</Table.Td>
-                        <Table.Td>{t(document.embedding)}</Table.Td>
+                        <Table.Td>
+                          <Group gap="xs" wrap="nowrap">
+                            {document.embedding === "indexing" && (
+                              <Loader size="xs" />
+                            )}
+                            <Text size="sm">{t(document.embedding)}</Text>
+                            {document.embedding === "failed" && (
+                              <Button
+                                size="compact-xs"
+                                variant="light"
+                                disabled={retry.pending}
+                                aria-label={t("retryDocument", {
+                                  name: document.name,
+                                })}
+                                onClick={() =>
+                                  void retry
+                                    .run(() =>
+                                      client.knowledge.retryIndexing(
+                                        id,
+                                        document.documentID,
+                                      ),
+                                    )
+                                    .then((done) => done && reload())
+                                }
+                              >
+                                {t("retry")}
+                              </Button>
+                            )}
+                          </Group>
+                          {document.error && (
+                            <Text size="xs" c="red">
+                              {document.error}
+                            </Text>
+                          )}
+                        </Table.Td>
                         <Table.Td ff="monospace">
                           {document.revision?.slice(0, 12) ?? "—"}
                         </Table.Td>

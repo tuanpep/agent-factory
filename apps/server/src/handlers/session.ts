@@ -1,4 +1,5 @@
 import { Engine } from "@xone/agent/engine"
+import { Input } from "@xone/agent/input"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import { Access } from "@xone/builder/access"
@@ -6,21 +7,44 @@ import { Artifacts } from "@xone/builder/artifacts"
 import { Api } from "@xone/contracts/api"
 import { Artifact } from "@xone/contracts/artifact"
 import type { Auth } from "@xone/contracts/auth"
+import type { Session } from "@xone/contracts/session"
 import type { Builder } from "@xone/builder/builder"
 import { Evidence } from "@xone/builder/evidence"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
+import { refusal } from "./run"
 
 export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   const engine = app.engine
-  const visibleRuns = async (sessionID: string, actor: Auth.Actor) =>
+  /** A branch also shows the turns it inherited, oldest first, while their source still holds them. */
+  const turnsOf = async (session: Pick<Session.Info, "id" | "branchedFrom">) => {
+    const inherited = session.branchedFrom?.inheritedRunIDs ?? []
+    const found = await engine.store.getRuns(inherited)
+    return [...inherited.flatMap((id) => found.get(id) ?? []), ...(await engine.sessionRuns(session.id))]
+  }
+  const visibleRuns = async (session: Pick<Session.Info, "id" | "branchedFrom">, actor: Auth.Actor) =>
     Promise.all(
-      (await engine.sessionRuns(sessionID))
+      (await turnsOf(session))
         .filter((run) => Access.canManage(run.userID ?? null, actor))
         .map((run) => Evidence.run(run, (citations) => app.knowledge.resolveCitations(citations, actor))),
     )
+  /** A branch has its own workspace, so the files its conversation names are copied into it. */
+  async function copyFiles(from: string, to: string, ids: readonly string[], signal: AbortSignal) {
+    const copies = new Map<string, string>()
+    for (const id of ids) {
+      const file = await artifacts.sessionAttachment(from, id, signal)
+      if (!file) throw new Engine.ConflictError("A file of this conversation is no longer available")
+      const saved = await artifacts.upload(
+        to,
+        { filename: file.filename, bytes: new Uint8Array(file.bytes), mediaType: file.mediaType },
+        signal,
+      )
+      copies.set(id, saved.id)
+    }
+    return copies
+  }
   return new Hono()
     .get(Api.routes.session.list.path, async (c) => {
       const query = Http.query(c.req.raw, Api.routes.session.list.query)
@@ -43,7 +67,49 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       const session = await engine.getSession(c.req.param("sessionID"))
       if (!session || !Access.canManage(session.userID ?? null, actor))
         return Http.error("not_found", "No session with that ID")
-      return Http.json({ session, runs: await visibleRuns(session.id, actor) })
+      return Http.json({ session, runs: await visibleRuns(session, actor) })
+    })
+    .post(Api.routes.session.branch.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.session.branch.body)
+      if ("response" in input) return input.response
+      const sessionID = c.req.param("sessionID")
+      const actor = Middleware.actorOf(c)
+      const source = await engine.getSession(sessionID)
+      if (!source || !Access.canManage(source.userID ?? null, actor))
+        return Http.error("not_found", "No session with that ID")
+      const named = await engine.store.get(input.data.runID)
+      if (!named || !Access.canManage(named.userID ?? null, actor))
+        return Http.error("not_found", "No turn with that ID in this session")
+      let branch: Awaited<ReturnType<typeof engine.branchSession>>
+      try {
+        branch = await engine.branchSession(sessionID, named.id, actor.id)
+      } catch (cause) {
+        if (cause instanceof Engine.UnknownError) return Http.error("not_found", cause.message)
+        return refusal(cause)
+      }
+      const { session, turn } = branch
+      try {
+        const copies = await copyFiles(sessionID, session.id, branch.attachments, c.req.raw.signal)
+        const task = Input.unrender(input.data.task ?? turn.task, turn.inputs)
+        const { start } = await app.admitRun(
+          { transport: Middleware.authMethodOf(c) === "cookie" ? "chat" : "api", actor },
+          {
+            sessionID: session.id,
+            ...(task === undefined ? {} : { task }),
+            ...(turn.inputs === undefined ? {} : { inputs: turn.inputs }),
+            ...(turn.attachments ? { attachments: turn.attachments.map((id) => copies.get(id)!) } : {}),
+          },
+        )
+        const run = await engine.start({ ...start, copiedAttachments: copies })
+        return Http.json({ session: await engine.getSession(session.id), run }, 201)
+      } catch (cause) {
+        // Nothing ran, so no empty branch is left behind.
+        await engine.deleteSession(session.id)
+        await artifacts.deleteSessions([session.id])
+        if (cause instanceof Artifacts.Unavailable) return Http.error("upstream", cause.message)
+        if (cause instanceof Tool.Error) return Http.error("bad_request", cause.message)
+        return refusal(cause)
+      }
     })
     .post(Api.routes.session.upload.path, async (c) => {
       const sessionID = c.req.param("sessionID")
@@ -104,7 +170,7 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
               message: `The session has ${cause.activeRunIDs.length} active run(s); cancel or wait for them to finish`,
             },
           ],
-          current ? { session: current, runs: await visibleRuns(sessionID, actor) } : undefined,
+          current ? { session: current, runs: await visibleRuns(current, actor) } : undefined,
         )
       }
       if (!deleted) return Http.error("not_found", "No session with that ID")

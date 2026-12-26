@@ -10,19 +10,27 @@ export type CaseDraft = {
   task: string;
   /** JSON text of the assertions array. */
   assertionsText: string;
+  /** JSON text of the further turns or the simulated user; empty leaves the case at its task. */
+  conversationText: string;
   /** JSON text of the scripted replies, the dataset and the approval script; empty leaves them out. */
   scriptText: string;
   datasetText: string;
   approvalsText: string;
+  /** Times to run the case and the percentage of them that must pass; empty means once and all of them. */
+  trials: number | string;
+  passPercent: number | string;
 };
 
 export type CaseDraftIssues = {
   name?: string;
   task?: string;
   assertions?: string;
+  conversation?: string;
   script?: string;
   dataset?: string;
   approvals?: string;
+  trials?: string;
+  passRate?: string;
 };
 
 export function emptyCaseDraft(): CaseDraft {
@@ -30,21 +38,32 @@ export function emptyCaseDraft(): CaseDraft {
     name: "",
     task: "",
     assertionsText: JSON.stringify([{ type: "finished_ok" }], null, 2),
+    conversationText: "",
     scriptText: "",
     // A new case states what answers its calls, so a call nothing answers fails it.
     datasetText: JSON.stringify({ fixtures: [], guardrails: [] }, null, 2),
     approvalsText: "",
+    trials: "",
+    passPercent: "",
   };
 }
 
-export function draftFromCase(entry: AgentTest.Case): CaseDraft {
+export function draftFromCase(
+  entry: AgentTest.Case | AgentTest.CaseInput,
+): CaseDraft {
   return {
     name: entry.name,
     task: entry.task,
     assertionsText: JSON.stringify(entry.assertions, null, 2),
+    conversationText: jsonText(entry.conversation),
     scriptText: jsonText(entry.script),
     datasetText: jsonText(entry.dataset),
     approvalsText: jsonText(entry.approvals),
+    trials: entry.trials ?? "",
+    passPercent:
+      entry.passRate === undefined
+        ? ""
+        : Math.round(entry.passRate * 10_000) / 100,
   };
 }
 
@@ -59,21 +78,28 @@ export function toCaseInput(
     nameRequired: string;
     taskRequired: string;
     assertionsInvalid: string;
+    conversationInvalid: string;
     scriptInvalid: string;
     datasetInvalid: string;
     approvalsInvalid: string;
+    trialsInvalid: string;
+    passRateInvalid: string;
   },
 ): { input: AgentTest.CaseInput } | { issues: CaseDraftIssues } {
   const invalid = {
     name: messages.nameRequired,
     task: messages.taskRequired,
     assertions: messages.assertionsInvalid,
+    conversation: messages.conversationInvalid,
     script: messages.scriptInvalid,
     dataset: messages.datasetInvalid,
     approvals: messages.approvalsInvalid,
+    trials: messages.trialsInvalid,
+    passRate: messages.passRateInvalid,
   };
   const texts = {
     assertions: draft.assertionsText,
+    conversation: draft.conversationText,
     script: draft.scriptText,
     dataset: draft.datasetText,
     approvals: draft.approvalsText,
@@ -92,6 +118,13 @@ export function toCaseInput(
     }
   }
   if (Object.keys(issues).length) return { issues };
+  const trials = draft.trials === "" ? 1 : Number(draft.trials);
+  if (trials !== 1) values.trials = trials;
+  // A case run once passes or fails as a whole, so a pass rate says nothing about it.
+  if (trials !== 1 && draft.passPercent !== "") {
+    const passRate = Number(draft.passPercent) / 100;
+    if (passRate !== 1) values.passRate = passRate;
+  }
   const parsed = AgentTest.CaseInput.safeParse({
     name: draft.name,
     task: draft.task,

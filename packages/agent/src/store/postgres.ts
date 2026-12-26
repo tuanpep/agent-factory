@@ -11,8 +11,16 @@ import type { Loop } from "../loop"
 import type { Model } from "../model"
 import { Store } from "../store"
 import { Wait as Waits } from "../wait"
+import { z } from "zod"
+
 import { Database } from "./database"
 import { Migrations } from "./migrations"
+
+/**
+ * `run.info` as generated columns can parse it: reading a field fails on a NUL or lone surrogate escape anywhere in the
+ * document. Escaped backslashes are dropped first, so only real escapes match. No looked-up field holds either.
+ */
+const INFO = String.raw`(regexp_replace(replace(info::text, '\\', ''), '\\u(0000|[dD][89a-fA-F][0-9a-fA-F]{2})', '', 'g')::json)`
 
 /**
  * Model and tool text is JSON, not JSONB: JSONB refuses `\u0000`, which a fetched page or a file can hold. IDs sort by
@@ -103,7 +111,44 @@ const STEPS = [
      PRIMARY KEY (caller, request_id)
    );
    CREATE INDEX run_request_digest ON run_request (caller, digest, run_id);`,
+  // Lookup fields as columns, so lists page over an index instead of reading `info`.
+  `ALTER TABLE run
+     ADD COLUMN user_id TEXT COLLATE "C" GENERATED ALWAYS AS (${INFO}->>'userID') STORED,
+     ADD COLUMN agent_id TEXT COLLATE "C" GENERATED ALWAYS AS (${INFO}->>'agentID') STORED,
+     ADD COLUMN parent_run_id TEXT COLLATE "C" GENERATED ALWAYS AS (${INFO}->>'parentRunID') STORED,
+     ADD COLUMN trigger_id TEXT COLLATE "C" GENERATED ALWAYS AS (${INFO}->>'triggerID') STORED,
+     ADD COLUMN key_id TEXT COLLATE "C" GENERATED ALWAYS AS (
+       CASE WHEN ${INFO}->'origin'->>'kind' = 'agent_key' THEN ${INFO}->'origin'->>'keyID' END
+     ) STORED,
+     ADD COLUMN spent_at TEXT COLLATE "C" GENERATED ALWAYS AS (
+       COALESCE(${INFO}->>'finishedAt', ${INFO}->>'createdAt')
+     ) STORED;
+   CREATE INDEX run_user ON run (user_id, id);
+   CREATE INDEX run_user_status ON run (user_id, status, id);
+   CREATE INDEX run_status ON run (status, id);
+   CREATE INDEX run_agent ON run (agent_id, id);
+   CREATE INDEX run_history ON run (id) WHERE session_id IS NULL AND parent_run_id IS NULL;
+   CREATE INDEX run_user_history ON run (user_id, id) WHERE session_id IS NULL AND parent_run_id IS NULL;
+   CREATE INDEX run_key ON run (key_id, id) WHERE key_id IS NOT NULL;
+   CREATE INDEX run_parent ON run (parent_run_id, id) WHERE parent_run_id IS NOT NULL;
+   CREATE INDEX run_trigger ON run (trigger_id) WHERE status = 'running' AND trigger_id IS NOT NULL;
+   CREATE INDEX run_user_spent ON run (user_id, spent_at);
+   CREATE INDEX run_agent_spent ON run (agent_id, spent_at);`,
+  // Where a branched session came from, and the tools it asks about before writing with them again.
+  `ALTER TABLE session ADD COLUMN branch JSON;`,
+  // What another process asks of a run's owner, kept until the owner acts on it.
+  `ALTER TABLE run ADD COLUMN cancel_requested BOOLEAN NOT NULL DEFAULT FALSE;
+   CREATE TABLE run_message (
+     position BIGINT GENERATED ALWAYS AS IDENTITY,
+     run_id   TEXT COLLATE "C" NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+     content  JSON NOT NULL,
+     PRIMARY KEY (run_id, position)
+   );`,
 ]
+
+/** The `NOTIFY` channel of run signals. Payloads must stay under PostgreSQL's 8000 bytes. */
+const CHANNEL = "xone_run"
+const PAYLOAD_LIMIT = 7999
 
 export const migration: Migrations.Plan = { scope: "run", steps: STEPS }
 
@@ -170,8 +215,8 @@ export function connect(sql: SQL): Store.Store {
     append: (runID, input, owner) => insertEvent(sql, runID, input, true, owner),
     finish: (runID, owner, outcome) =>
       sql.begin(async (tx) => {
-        const rows: { owner: string; status: string; info: string }[] =
-          await tx`SELECT owner, status, info::text AS info FROM run WHERE id = ${runID} FOR UPDATE`
+        const rows: { owner: string; status: string; info: string; cancel_requested: boolean }[] =
+          await tx`SELECT owner, status, info::text AS info, cancel_requested FROM run WHERE id = ${runID} FOR UPDATE`
         const row = rows[0]
         if (!row) throw new Error(`Unknown run ${runID}`)
         if (row.owner !== owner) return undefined
@@ -180,14 +225,16 @@ export function connect(sql: SQL): Store.Store {
             WHERE run_id = ${runID} AND type = 'run.finished' ORDER BY seq DESC LIMIT 1`
           return last[0] && readEvent(runID, last[0])
         }
-        const info = Store.finished(readInfo(row), outcome)
+        const final = row.cancel_requested ? Store.cancelled(outcome) : outcome
+        const info = Store.finished(readInfo(row), final)
         await tx`UPDATE run
-          SET status = ${info.status}, info = ${json(info)}::text::json, messages = ${json(outcome.messages)}::text::json
+          SET status = ${info.status}, info = ${json(info)}::text::json, messages = ${json(final.messages)}::text::json
           WHERE id = ${runID}`
+        await tx`DELETE FROM run_message WHERE run_id = ${runID}`
         // A finished run waits for nothing.
         for (const wait of await runWaits(tx, runID, "pending"))
           await putWait(tx, Store.decided(wait, false, { status: "cancelled" }, Date.now()).wait)
-        return insertEvent(tx, runID, Store.finishedEvent(outcome))
+        return insertEvent(tx, runID, Store.finishedEvent(final))
       }),
     async get(runID) {
       const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run WHERE id = ${runID}`
@@ -203,35 +250,67 @@ export function connect(sql: SQL): Store.Store {
       const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run ORDER BY id DESC LIMIT ${limit}`
       return rows.map(readInfo)
     },
+    async listPage(query = {}) {
+      const limit = query.limit ?? Store.RUN_PAGE_LIMIT
+      // Only the filters asked for go into the statement, so the planner can pick the index that serves them.
+      const values: (string | number)[] = []
+      const bind = (value: string | number) => `$${values.push(value)}`
+      const where = [
+        query.userID !== undefined && `user_id = ${bind(query.userID)}`,
+        query.agentID !== undefined && `agent_id = ${bind(query.agentID)}`,
+        query.agentKeyID !== undefined && `key_id = ${bind(query.agentKeyID)}`,
+        query.status !== undefined && `status = ${bind(query.status)}`,
+        query.topLevel && "parent_run_id IS NULL",
+        query.sessionless && "session_id IS NULL",
+        query.cursor !== undefined && `id < ${bind(query.cursor)}`,
+      ].filter(Boolean)
+      const rows: InfoRow[] = await sql.unsafe(
+        `SELECT info::text AS info FROM run ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+          ORDER BY id DESC LIMIT ${bind(limit + 1)}`,
+        values,
+      )
+      return Store.runPage(rows.map(readInfo), limit)
+    },
     async listByUser(userID) {
       const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run
-        WHERE info->>'userID' = ${userID} ORDER BY id DESC`
+        WHERE user_id = ${userID} ORDER BY id DESC`
       return rows.map(readInfo)
+    },
+    async runIDsByUser(userID) {
+      const rows: { id: string }[] = await sql`SELECT id FROM run WHERE user_id = ${userID} ORDER BY id DESC`
+      return rows.map((row) => row.id)
     },
     async runningForTrigger(triggerID) {
       const rows: { count: number | string }[] = await sql`SELECT count(*)::int AS count FROM run
-        WHERE status = 'running' AND info->>'triggerID' = ${triggerID}`
+        WHERE status = 'running' AND trigger_id = ${triggerID}`
       return Number(rows[0]?.count ?? 0)
     },
     async children(parentRunID) {
       const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run
-        WHERE info->>'parentRunID' = ${parentRunID} ORDER BY id`
+        WHERE parent_run_id = ${parentRunID} ORDER BY id`
       return rows.map(readInfo)
     },
     async costSince(query) {
       const excluded = query.excludeRunID ?? null
       const user = query.userID ?? null
       const agent = query.agentID ?? null
-      const rows: InfoRow[] = await sql`SELECT info::text AS info FROM run
-        WHERE (${excluded}::text IS NULL OR id <> ${excluded}::text)
-          AND (${user}::text IS NULL OR info->>'userID' = ${user}::text)
-          AND (${agent}::text IS NULL OR info->>'agentID' = ${agent}::text)
-          AND COALESCE(info->>'finishedAt', info->>'createdAt') >= ${query.since}`
+      const values: string[] = []
+      const bind = (value: string) => `$${values.push(value)}`
+      const where = [
+        `spent_at >= ${bind(query.since)}`,
+        excluded !== null && `id <> ${bind(excluded)}`,
+        user !== null && `user_id = ${bind(user)}`,
+        agent !== null && `agent_id = ${bind(agent)}`,
+      ].filter(Boolean)
+      const rows: InfoRow[] = await sql.unsafe(
+        `SELECT info::text AS info FROM run WHERE ${where.join(" AND ")}`,
+        values,
+      )
       const matched = rows.map(readInfo)
       if (!matched.length) return 0
       const ids = JSON.stringify(matched.map((run) => run.id))
       const childRows: InfoRow[] = await sql`SELECT info::text AS info FROM run
-        WHERE info->>'parentRunID' IN (SELECT jsonb_array_elements_text(${ids}::text::jsonb))`
+        WHERE parent_run_id IN (SELECT jsonb_array_elements_text(${ids}::text::jsonb))`
       // Children of matched runs may also be matched themselves, so keep one copy before reading folded usage.
       const all = new Map(matched.map((run) => [run.id, run]))
       for (const row of childRows) {
@@ -268,19 +347,71 @@ export function connect(sql: SQL): Store.Store {
           WHERE id = ${runID} AND owner = ${from} AND status = 'running' RETURNING id`
       return rows.length === 1
     },
+    requestCancel: (runID, liveSince) =>
+      sql.begin(async (tx) => {
+        if (!(await lockAttended(tx, runID, liveSince))) return false
+        await tx`UPDATE run SET cancel_requested = TRUE WHERE id = ${runID}`
+        await tx`SELECT pg_notify(${CHANNEL}, ${json({ kind: "cancel", runID })}::text)::text`
+        return true
+      }),
+    async cancelRequested(runIDs) {
+      if (!runIDs.length) return []
+      const rows: { id: string }[] = await sql`SELECT id FROM run WHERE status = 'running' AND cancel_requested
+        AND id IN (SELECT jsonb_array_elements_text(${JSON.stringify(runIDs)}::text::jsonb))`
+      return rows.map((row) => row.id)
+    },
+    sendMessage: (runID, message, liveSince) =>
+      sql.begin(async (tx) => {
+        // The row lock makes a racing `finish` either wait for this message or be seen.
+        const run = await lockAttended(tx, runID, liveSince)
+        if (!run || run.cancel_requested) return false
+        await tx`INSERT INTO run_message (run_id, content) VALUES (${runID}, ${json(message)}::text::json)`
+        return true
+      }),
+    async takeMessages(runID, owner) {
+      const rows: { position: string | number; content: string }[] = await sql`DELETE FROM run_message
+        WHERE run_id = ${runID}
+          AND EXISTS (SELECT 1 FROM run WHERE id = ${runID} AND owner = ${owner} AND status = 'running')
+        RETURNING position, content::text AS content`
+      return rows
+        .toSorted((a, b) => Number(a.position) - Number(b.position))
+        .map((row) => JSON.parse(row.content) as string)
+    },
+    async watch(listener) {
+      const subscription = await sql.listen(
+        CHANNEL,
+        (payload) => {
+          const signal = readSignal(payload)
+          if (signal) listener(signal)
+        },
+        // Runs again after a reconnect, when anything sent meanwhile is gone.
+        () => listener({ kind: "resync" }),
+      )
+      return () => subscription.unlisten()
+    },
+    async relay(signal) {
+      const payload = json(signal)
+      // Live-only events are lossy anyway: what does not fit is not sent.
+      if (Buffer.byteLength(payload) <= PAYLOAD_LIMIT) await sql.notify(CHANNEL, payload)
+    },
     async createSession(input) {
       const rows: SessionRow[] = await sql`INSERT INTO session
-        (id, agent_id, agent, agent_version, policy_pins, title, user_id)
+        (id, agent_id, agent, agent_version, policy_pins, title, user_id, branch)
         VALUES (${input.id}, ${input.agentID}, ${input.agent}, ${input.agentVersion ?? null}::integer,
           ${input.policyPins === undefined ? null : json(input.policyPins)}::text::json,
-          ${printable(input.title)}, ${input.userID ?? null})
-        RETURNING id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, user_id, title, pinned,
-          archived, created_at, updated_at, last_run_id`
+          ${printable(input.title)}, ${input.userID ?? null},
+          ${
+            input.branchedFrom
+              ? json({ branchedFrom: input.branchedFrom, confirmTools: input.confirmTools ?? [] })
+              : null
+          }::text::json)
+        RETURNING id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, branch::text AS branch, user_id, title, pinned,
+          archived, created_at, updated_at, last_run_id, branch::text AS branch`
       return readSession(rows[0]!)
     },
     async getSession(sessionID) {
       const rows: SessionRow[] = await sql`SELECT id, agent_id, agent, agent_version,
-        policy_pins::text AS policy_pins, user_id, title, pinned, archived, created_at, updated_at, last_run_id
+        policy_pins::text AS policy_pins, branch::text AS branch, user_id, title, pinned, archived, created_at, updated_at, last_run_id
         FROM session WHERE id = ${sessionID}`
       return rows[0] && readSession(rows[0])
     },
@@ -291,7 +422,7 @@ export function connect(sql: SQL): Store.Store {
         archived = COALESCE(${input.archived ?? null}::boolean, archived),
         updated_at = clock_timestamp()
         WHERE id = ${sessionID}
-        RETURNING id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, user_id, title, pinned,
+        RETURNING id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, branch::text AS branch, user_id, title, pinned,
           archived, created_at, updated_at, last_run_id`
       return rows[0] && readSession(rows[0])
     },
@@ -332,7 +463,9 @@ export function connect(sql: SQL): Store.Store {
         sql<{ active: number; archived: number }[]>`SELECT
           count(*) FILTER (WHERE NOT archived)::int AS active,
           count(*) FILTER (WHERE archived)::int AS archived FROM session WHERE ${owned()}`,
-        sql<SessionRow[]>`SELECT id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, user_id, title,
+        sql<
+          SessionRow[]
+        >`SELECT id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, branch::text AS branch, user_id, title,
           pinned, archived, created_at, updated_at, last_run_id FROM session WHERE ${where()}
           ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`,
       ])
@@ -503,6 +636,34 @@ async function lockRun(sql: SQL, runID: string, owner: string) {
   return rows.length === 1
 }
 
+/** Locks the run's row when it is running and its owner's lease was renewed since `liveSince`. */
+async function lockAttended(sql: SQL, runID: string, liveSince: number) {
+  const rows: { cancel_requested: boolean }[] = await sql`SELECT run.cancel_requested FROM run
+    JOIN process ON process.owner = run.owner
+    WHERE run.id = ${runID} AND run.status = 'running' AND process.seen_at >= ${String(liveSince)}::text::bigint
+    FOR UPDATE OF run`
+  return rows[0]
+}
+
+const Signal = z.union([
+  z.object({ kind: z.enum(["event", "cancel"]), runID: z.string() }),
+  z.object({
+    kind: z.literal("live"),
+    runID: z.string(),
+    from: z.string(),
+    events: z.array(z.object({ type: z.literal("text.delta"), step: z.number().int(), delta: z.string() })),
+  }),
+])
+
+/** Anyone with access to the database can notify, so a payload that is not a signal is ignored. */
+function readSignal(payload: string): Store.Signal | undefined {
+  try {
+    return Signal.parse(JSON.parse(payload))
+  } catch {
+    return undefined
+  }
+}
+
 async function ownedWrite(sql: SQL, id: string, owner: string) {
   const rows: { run_id: string; scope: string }[] = await sql`SELECT run_id, scope FROM run_write WHERE id = ${id}`
   const row = rows[0]
@@ -556,7 +717,8 @@ async function insertEvent(
     )
     INSERT INTO run_event (run_id, seq, type, time, data)
     SELECT ${runID}::text, next.last_seq, ${input.type}::text, ${time}::text, ${json(input)}::text::json FROM next
-    RETURNING run_event.seq::int AS seq`
+    RETURNING run_event.seq::int AS seq,
+      pg_notify(${CHANNEL}, json_build_object('kind', 'event', 'runID', run_id)::text)::text AS notified`
   if (!rows[0]) {
     const found: { owner: string }[] = await sql`SELECT owner FROM run WHERE id = ${runID}`
     if (owner !== undefined && found[0] && found[0].owner !== owner) throw new Waits.Superseded()
@@ -597,9 +759,14 @@ function readSession(row: SessionRow) {
     updatedAt: new Date(row.updated_at).toISOString(),
     lastRunID: row.last_run_id,
   })
-  return row.policy_pins === null
-    ? info
-    : { ...info, policyPins: Run.PartPin.array().parse(JSON.parse(row.policy_pins)) }
+  const branch = row.branch ? (JSON.parse(row.branch) as { branchedFrom: unknown; confirmTools: string[] }) : undefined
+  return {
+    ...info,
+    ...(row.policy_pins === null ? {} : { policyPins: Run.PartPin.array().parse(JSON.parse(row.policy_pins)) }),
+    ...(branch
+      ? { branchedFrom: Session.BranchedFrom.parse(branch.branchedFrom), confirmTools: branch.confirmTools }
+      : {}),
+  }
 }
 
 interface InfoRow {
@@ -618,6 +785,7 @@ interface SessionRow {
   agent: string
   agent_version: number | null
   policy_pins: string | null
+  branch: string | null
   user_id: string | null
   title: string
   pinned: boolean

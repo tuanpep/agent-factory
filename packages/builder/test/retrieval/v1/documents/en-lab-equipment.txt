@@ -1,0 +1,29 @@
+Shared laboratory equipment guide
+
+Booking
+
+Instruments are booked through the shared calendar in slots of thirty minutes. A booking that is not started within fifteen minutes is released to the next person. Users sign the logbook beside the instrument with the time, the sample type and any fault observed.
+
+Analytical balance
+
+Let the balance warm up for an hour after it has been moved. Close the draught shield before reading. Clean spills with the brush and never with compressed air, which drives powder into the weighing cell.
+
+Centrifuge
+
+Tubes must be balanced within one tenth of a gram and placed opposite each other. Do not open the lid until the rotor has stopped. A rotor that has been dropped is retired even when it shows no visible damage.
+
+Lyophilizer
+
+Freeze samples to at least minus forty degrees before loading the lyophilizer. The condenser must read below minus fifty before the vacuum pump is started. Never load solvents with high vapour pressure, such as acetone, because they pass the condenser and damage the pump oil.
+
+Spectrophotometer
+
+Allow the lamp fifteen minutes to stabilise. Quartz cuvettes are required for measurements below 320 nanometres; glass and plastic absorb too much in that range. Wipe the optical faces with lens tissue only.
+
+Autoclave
+
+Load the autoclave loosely so that steam can reach every item. Loosen bottle caps by a quarter turn. The standard cycle is 121 degrees for twenty minutes. Indicator tape shows that heat was applied, not that the load is sterile; a spore test is run each month to confirm sterilisation.
+
+Waste
+
+Sharps go in the yellow rigid container. Halogenated and non-halogenated solvents are collected in separate drums. Label every waste bottle with its contents and the date it was opened. Unlabelled bottles are treated as the most hazardous class and the disposal fee is charged to the group that left them.

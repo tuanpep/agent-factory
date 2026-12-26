@@ -41,17 +41,23 @@ export interface UserSecrets {
   valuesFor(ownerID: string): Iterable<string>
 }
 
+/** The server's own configuration (keyring, database, storage and mail credentials) is never a usable secret. */
+export function reservedEnv(name: string) {
+  return name.toUpperCase().startsWith("XONE_")
+}
+
 export function fromEnv(
   env: Record<string, string | undefined> = {},
   secretNames: () => Iterable<string> = () => [],
 ): Resolver {
   return {
     resolve(name) {
+      if (reservedEnv(name)) throw new Error(`Secret '${name}' is server configuration and cannot be used`)
       const value = env[name]
       if (!value) throw new Error(`Secret '${name}' is not set`)
       return value
     },
-    has: (name) => Boolean(env[name]),
+    has: (name) => !reservedEnv(name) && Boolean(env[name]),
     values: () =>
       [
         ...new Set(

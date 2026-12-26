@@ -134,7 +134,7 @@ async function world() {
   }
   /** Everything a preview must leave untouched. */
   const activity = async () => ({
-    runs: (await admin.client.run.list()).length,
+    runs: (await admin.client.run.list()).items.length,
     sessions: (await admin.client.session.list()).items.length,
     model: scripted.requests.length,
     api: calls.length,
@@ -179,7 +179,8 @@ async function admitted(
   return {
     run: await client.run.get(run.id),
     prompt: String(request.messages.find((message) => message.role === "system")?.content),
-    tools: request.tools!.map((definition) => definition.name),
+    // Deferred tools are listed from the start, marked; nothing has loaded one here.
+    tools: request.tools!.filter((definition) => !definition.deferred).map((definition) => definition.name),
   }
 }
 

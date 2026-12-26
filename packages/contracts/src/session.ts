@@ -5,6 +5,16 @@ import { z } from "zod"
 import { AgentSpec } from "./agent-spec"
 
 /** A conversation with one agent: each follow-up task is a run that starts from the previous run's history. */
+/** Where a session was branched from. The source session and its runs stay as they were. */
+export const BranchedFrom = z.object({
+  sessionID: z.string(),
+  /** The turn that was regenerated or edited. */
+  runID: z.string(),
+  /** The turns before it, oldest first: this session shows them and continues from the last one. */
+  inheritedRunIDs: z.array(z.string()),
+})
+export type BranchedFrom = z.infer<typeof BranchedFrom>
+
 export const Info = z.object({
   id: z.string(),
   /** Every run of the session uses this agent. Survives renames. */
@@ -30,6 +40,8 @@ export const Info = z.object({
   updatedAt: z.string(),
   /** The newest run, whose history the next run continues. */
   lastRunID: z.string().nullable(),
+  /** Present on a session made by regenerating or editing a turn of another one. */
+  branchedFrom: BranchedFrom.optional(),
 })
 export type Info = z.infer<typeof Info>
 
@@ -48,6 +60,13 @@ export const CreateInput = z
       ctx.addIssue({ code: "custom", path: ["version"], message: "Use a label or a version, not both" })
   })
 export type CreateInput = z.infer<typeof CreateInput>
+
+/** Branches a session at one of its turns: `task` replaces the message, and without it the turn is run again. */
+export const BranchInput = z.object({
+  runID: z.string().min(1),
+  task: z.string().trim().min(1, "Describe a task").optional(),
+})
+export type BranchInput = z.infer<typeof BranchInput>
 
 export const UpdateInput = z.object({
   title: z.string().trim().min(1).max(200).optional(),

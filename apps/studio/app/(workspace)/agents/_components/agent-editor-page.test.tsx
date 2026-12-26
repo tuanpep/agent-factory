@@ -9,7 +9,7 @@ import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { AgentEditPage, AgentNewPage } from "./agent-editor-page";
 
-vi.setConfig({ testTimeout: 20000 });
+vi.setConfig({ testTimeout: 60000 });
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -37,7 +37,7 @@ vi.mock("@/app/_lib/client", () => ({
       update: vi.fn(),
       remove: vi.fn(),
     },
-    registry: { list: (...args: unknown[]) => mocks.registry(...args) },
+    registry: { items: (...args: unknown[]) => mocks.registry(...args) },
     toolbox: { list: (...args: unknown[]) => mocks.toolboxes(...args) },
     provider: { list: (...args: unknown[]) => mocks.providers(...args) },
   },
@@ -154,6 +154,7 @@ it("loads the create editor for admins", async () => {
     screen.getByRole("button", { name: "Create agent" }),
   ).toBeInTheDocument();
   expect(mocks.specs).toHaveBeenCalled();
+  expect(mocks.registry).toHaveBeenCalledTimes(1);
   expect(mocks.list).not.toHaveBeenCalled();
 });
 

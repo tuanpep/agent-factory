@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { render } from "@/test/render";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { AgentEditor, type AgentDetail } from "./agent-editor";
+import { AgentTestsPanel } from "./tests-panel";
 
 const AGENT_ID = "agt_01900000-0000-7000-8000-000000000004";
 const CASE_ID = "ats_01900000-0000-7000-8000-000000000001";
@@ -116,10 +117,27 @@ it("lists cases, creates one, runs against draft and shows per-assertion results
           candidate: { agent: { draft: true }, overrides: [] },
           model: "scripted",
           status: "failed",
+          repetition: {
+            requested: 2,
+            requiredPassRate: 0.5,
+            passRate: 0.5,
+            trials: [
+              { status: "passed", results: [] },
+              { status: "failed", results: [] },
+            ],
+            spread: {
+              latencyMs: { min: 10, mean: 15, max: 20 },
+              tokens: { min: 5, mean: 6, max: 7 },
+            },
+          },
           results: [
             { index: 0, passed: true },
             { index: 1, passed: false, message: "answer lacked refunded" },
           ],
+          transcript: {
+            ended: "user_stopped",
+            turns: [{ user: "Refund order 42", answer: "Which order?" }],
+          },
           createdAt: STAMP,
           finishedAt: STAMP,
         });
@@ -145,6 +163,14 @@ it("lists cases, creates one, runs against draft and shows per-assertion results
 
   fireEvent.click(screen.getByRole("button", { name: "Run" }));
   expect(
+    await screen.findByText("Pass rate 50% (1 of 2 trials, 50% required)"),
+  ).toBeTruthy();
+  expect(screen.getByText("Latency (ms)")).toBeTruthy();
+  expect(screen.getByText("Agent: Which order?")).toBeTruthy();
+  expect(
+    screen.getByText("The simulated user ended the conversation."),
+  ).toBeTruthy();
+  expect(
     await screen.findByText(/answer lacked refunded/i),
   ).toBeInTheDocument();
   expect(screen.getAllByText("Failed").length).toBeGreaterThanOrEqual(1);
@@ -161,4 +187,41 @@ it("lists cases, creates one, runs against draft and shows per-assertion results
   await waitFor(() =>
     expect(screen.getByText("happy-path")).toBeInTheDocument(),
   );
+});
+
+it("saves a generated draft only after the author has opened it", async () => {
+  const created: unknown[] = [];
+  const draft = {
+    name: "Refund window",
+    task: "How long to return an item?",
+    assertions: [{ type: "finished_ok" }],
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/versions")) return json([]);
+      if (url.endsWith("/tests/generate"))
+        return json({ drafts: [draft], documents: ["returns.md"] });
+      if (url.endsWith("/tests") && init?.method === "POST") {
+        created.push(JSON.parse(String(init.body)));
+        return json({ ...storedCase, ...draft }, 201);
+      }
+      return json([]);
+    }),
+  );
+  render(<AgentTestsPanel agentID={AGENT_ID} />);
+
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Generate drafts" }),
+  );
+  await screen.findByText("Draft, not saved");
+  expect(screen.queryByRole("button", { name: "Save case" })).toBeNull();
+  expect(created).toEqual([]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save case" }));
+
+  await waitFor(() => expect(created).toHaveLength(1));
+  expect(created[0]).toMatchObject({ name: "Refund window", task: draft.task });
 });

@@ -25,6 +25,8 @@ export class SessionActiveError extends Error {
 /** A stored session also keeps the resolved policy pins its first run started with. */
 export interface SessionRecord extends Session.Info {
   policyPins?: Run.PartPin[]
+  /** Tools that wrote in turns a branch replaced: its runs ask a person before writing with them. */
+  confirmTools?: string[]
 }
 
 export type SessionPage = Omit<Session.Page, "items"> & { items: SessionRecord[] }
@@ -46,6 +48,8 @@ export interface CreateInput {
   task: string
   /** Validated declared run input values, kept for callers and display. */
   inputs?: Record<string, unknown>
+  /** Session workspace files sent with the task. */
+  attachments?: string[]
   agentID: string
   /** The agent's name now, kept for display after a rename. */
   agent: string
@@ -117,6 +121,30 @@ export interface ListSessionsQuery {
   offset?: number
 }
 
+/** One page of runs, newest first. Filters combine. */
+export interface RunPageQuery {
+  userID?: string
+  agentID?: string
+  /** Only runs started with this agent key. */
+  agentKeyID?: string
+  status?: Run.Info["status"]
+  /** Leaves delegated runs out. */
+  topLevel?: boolean
+  /** Only runs that belong to no session. */
+  sessionless?: boolean
+  /** A run ID: only runs created before it. */
+  cursor?: string
+  limit?: number
+}
+
+export const RUN_PAGE_LIMIT = 50
+
+/** Cuts `limit + 1` newest-first runs into a page and the cursor that continues it. */
+export function runPage(found: Run.Info[], limit: number): Run.Page {
+  const items = found.slice(0, limit)
+  return { items, nextCursor: found.length > limit ? items.at(-1)!.id : null }
+}
+
 export type WriteInput = Pick<Run.Write, "id" | "runID" | "step" | "callID" | "tool" | "arguments" | "repeatable"> & {
   /** Where identical writes hold each other back: the session, or else the run at the top of the delegation tree. */
   scope: string
@@ -180,6 +208,22 @@ export function decided(
 }
 
 /**
+ * What `watch` hears from any process on the same store. A hint only: it may be lost, so whoever acts on one must
+ * also find the same facts by reading. `resync` says some may have been missed.
+ */
+export type Signal =
+  | { kind: "event"; runID: string }
+  | { kind: "cancel"; runID: string }
+  /** Live-only events of a run, passed on by the process that runs it. Never stored. */
+  | { kind: "live"; runID: string; from: string; events: Event.EphemeralInput[] }
+  | { kind: "resync" }
+
+/** An outcome recorded as cancelled: no result, warnings or presentation is claimed for it. */
+export function cancelled({ output: _, warnings: __, presentation: ___, ...outcome }: Outcome): Outcome {
+  return { ...outcome, status: "aborted", stopReason: "cancelled", answer: "The run was cancelled." }
+}
+
+/**
  * The run store port. An event is stored before anyone hears of it; the engine keeps each run's appends in order and
  * reads a run's past between them, so a reader that replays and then follows never misses or repeats an event.
  */
@@ -210,7 +254,7 @@ export interface Store {
   /**
    * Records the outcome and appends `run.finished`, in one step. Finishing a finished run changes nothing and answers
    * with the event it already has, so a caller may retry. Undefined when `owner` does not own the run: another
-   * process took it over.
+   * process took it over. A run that `requestCancel` accepted is recorded as `cancelled`, whatever the outcome says.
    */
   finish(runID: string, owner: string, outcome: Outcome): Promise<Event.Info | undefined>
   get(runID: string): Promise<Run.Info | undefined>
@@ -218,8 +262,12 @@ export interface Store {
   getRuns(ids: string[]): Promise<Map<string, Run.Info>>
   /** Newest first. */
   list(limit?: number): Promise<Run.Info[]>
-  /** Every run started by this user, newest first, without the list page limit. */
+  /** Newest first by ID, at most `limit` (`RUN_PAGE_LIMIT`) of the runs matching the query. */
+  listPage(query?: RunPageQuery): Promise<Run.Page>
+  /** Every run started by this user, newest first. For totals; lists use `listPage`. */
   listByUser(userID: string): Promise<Run.Info[]>
+  /** The IDs of `listByUser`, without reading the runs. */
+  runIDsByUser(userID: string): Promise<string[]>
   /** How many runs a trigger currently has in flight, for per-trigger concurrency limits. */
   runningForTrigger(triggerID: string): Promise<number>
   /** Direct child runs this run delegated, oldest first. */
@@ -240,6 +288,21 @@ export interface Store {
    * it, so when two processes find the same orphan only one wins. Returns whether this call took it.
    */
   adopt(runID: string, from: string, to: string): Promise<boolean>
+  /**
+   * Asks the process that owns a run to cancel it. True when the run is running and its owner renewed its lease at or
+   * after `liveSince`: from then on it ends as cancelled, also if another process takes it over.
+   */
+  requestCancel(runID: string, liveSince: number): Promise<boolean>
+  /** Which of these running runs `requestCancel` accepted. */
+  cancelRequested(runIDs: readonly string[]): Promise<string[]>
+  /** Keeps a follow-up message for the run's owner to take, on the same conditions as `requestCancel`. */
+  sendMessage(runID: string, message: string, liveSince: number): Promise<boolean>
+  /** Removes and returns the run's waiting messages, oldest first. Nothing unless `owner` holds the running run. */
+  takeMessages(runID: string, owner: string): Promise<string[]>
+  /** Hears the signals of every process on this store, this one's included. Returns what stops listening. */
+  watch(listener: (signal: Signal) => void): Promise<() => Promise<void>>
+  /** Passes live-only events on to watchers. Best effort. */
+  relay(signal: Extract<Signal, { kind: "live" }>): Promise<void>
   createSession(input: {
     id: string
     agentID: string
@@ -250,6 +313,8 @@ export interface Store {
     policyPins?: Run.PartPin[]
     title: string
     userID?: string
+    branchedFrom?: Session.BranchedFrom
+    confirmTools?: string[]
   }): Promise<SessionRecord>
   getSession(sessionID: string): Promise<SessionRecord | undefined>
   updateSession(sessionID: string, input: Session.UpdateInput): Promise<SessionRecord | undefined>
@@ -346,8 +411,12 @@ export function memory(): Store {
       events: Event.Info[]
       messages?: Model.Message[]
       checkpoint?: Loop.Checkpoint
+      cancelRequested?: true
+      inbox?: string[]
     }
   >()
+  const watchers = new Set<(signal: Signal) => void>()
+  const signal = (sent: Signal) => watchers.forEach((watcher) => queueMicrotask(() => watcher(structuredClone(sent))))
   const sessions = new Map<string, SessionRecord>()
   const requests = new Map<string, { runID: string; digest: string; caller: string }>()
   const requestKey = (caller: string, id: string) => JSON.stringify([caller, id])
@@ -391,7 +460,14 @@ export function memory(): Store {
     const events = entry(runID).events
     const event = { ...input, runID, seq: events.length + 1, time: new Date().toISOString() } as Event.Info
     events.push(event)
+    signal({ kind: "event", runID })
     return event
+  }
+  /** The running run whose owner holds a lease renewed since then. */
+  const attended = (runID: string, liveSince: number) => {
+    const run = runs.get(runID)
+    if (!run || run.info.status !== "running" || (leases.get(run.owner) ?? -Infinity) < liveSince) return undefined
+    return run
   }
 
   return {
@@ -427,10 +503,12 @@ export function memory(): Store {
       const run = entry(runID)
       if (run.owner !== owner) return undefined
       if (run.info.status !== "running") return run.events.findLast((event) => event.type === "run.finished")
-      run.info = finished(run.info, outcome)
-      run.messages = outcome.messages
+      const final = run.cancelRequested ? cancelled(outcome) : outcome
+      run.info = finished(run.info, final)
+      run.messages = final.messages
+      delete run.inbox
       closeWaits(runID)
-      return push(runID, finishedEvent(outcome))
+      return push(runID, finishedEvent(final))
     },
     get: async (runID) => runs.get(runID)?.info,
     getRuns: async (ids) => {
@@ -446,6 +524,29 @@ export function memory(): Store {
         .map((run) => run.info)
         .reverse()
         .slice(0, limit),
+    listPage: async (query = {}) => {
+      const limit = query.limit ?? RUN_PAGE_LIMIT
+      const found = [...runs.values()]
+        .map((run) => run.info)
+        .filter(
+          (info) =>
+            (query.userID === undefined || info.userID === query.userID) &&
+            (query.agentID === undefined || info.agentID === query.agentID) &&
+            (query.agentKeyID === undefined ||
+              (info.origin?.kind === "agent_key" && info.origin.keyID === query.agentKeyID)) &&
+            (query.status === undefined || info.status === query.status) &&
+            (!query.topLevel || info.parentRunID === null) &&
+            (!query.sessionless || info.sessionID === null) &&
+            (query.cursor === undefined || info.id < query.cursor),
+        )
+        .toSorted((a, b) => (a.id < b.id ? 1 : -1))
+      return runPage(found.slice(0, limit + 1), limit)
+    },
+    runIDsByUser: async (userID) =>
+      [...runs.values()]
+        .filter((run) => run.info.userID === userID)
+        .map((run) => run.info.id)
+        .reverse(),
     listByUser: async (userID) =>
       [...runs.values()]
         .filter((run) => run.info.userID === userID)
@@ -482,6 +583,30 @@ export function memory(): Store {
       run.adopted = true
       return true
     },
+    async requestCancel(runID, liveSince) {
+      const run = attended(runID, liveSince)
+      if (!run) return false
+      run.cancelRequested = true
+      signal({ kind: "cancel", runID })
+      return true
+    },
+    cancelRequested: async (runIDs) =>
+      runIDs.filter((runID) => {
+        const run = runs.get(runID)
+        return run?.cancelRequested === true && run.info.status === "running"
+      }),
+    async sendMessage(runID, message, liveSince) {
+      const run = attended(runID, liveSince)
+      if (!run || run.cancelRequested) return false
+      ;(run.inbox ??= []).push(message)
+      return true
+    },
+    takeMessages: async (runID, owner) => (holds(runID, owner) ? (runs.get(runID)!.inbox?.splice(0) ?? []) : []),
+    async watch(listener) {
+      watchers.add(listener)
+      return async () => void watchers.delete(listener)
+    },
+    relay: async (sent) => signal(sent),
     async createSession(input) {
       const now = new Date().toISOString()
       const { agentVersion, policyPins, ...fields } = input
@@ -652,6 +777,7 @@ export function initial(input: CreateInput): Run.Info {
     ...(input.origin ? { origin: input.origin } : {}),
     ...(input.request ? { request: { caller: input.request.caller, id: input.request.id } } : {}),
     ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
+    ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     ...(input.pins?.length ? { pins: input.pins } : {}),
     ...(input.parts?.length ? { parts: input.parts } : {}),
     ...(input.snapshot ? { snapshot: input.snapshot } : {}),

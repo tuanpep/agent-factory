@@ -22,6 +22,8 @@ describe("RunStatus", () => {
       "criteria_unverified",
       "Finished: completion criteria not checked",
     ],
+    ["completed", "output_limit", "Cut off: output limit reached"],
+    ["failed", "output_limit", "Cut off: output limit reached"],
     // Stored without a reason: only what the status says.
     ["budget_exceeded", undefined, "Stopped: budget exceeded"],
     ["aborted", undefined, "Stopped"],

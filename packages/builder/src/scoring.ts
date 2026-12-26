@@ -88,9 +88,11 @@ export function evaluateAssertion(
   }
 }
 
-/** A run that finished with an answer its completion rules did not accept. */
+/** A run that finished with an answer its completion rules did not accept, or one cut off by the output limit. */
 export function flagged(run: Pick<Run.Info, "stopReason">) {
-  return run.stopReason === "criteria_unmet" || run.stopReason === "criteria_unverified"
+  return (
+    run.stopReason === "criteria_unmet" || run.stopReason === "criteria_unverified" || run.stopReason === "output_limit"
+  )
 }
 
 /** A completed run with a non-empty final answer is valid output. */
@@ -195,6 +197,17 @@ export function judgeMessages(input: {
     { role: "system", content: JUDGE_SYSTEM },
     { role: "user", content: user },
   ]
+}
+
+/** The shape `parseVerdict` reads, for models that can be held to it. The range is checked there, not here. */
+export const VERDICT_SCHEMA: Model.OutputSchema = {
+  name: "verdict",
+  schema: {
+    type: "object",
+    properties: { value: { type: "number" }, reason: { type: "string" } },
+    required: ["value", "reason"],
+    additionalProperties: false,
+  },
 }
 
 /** Parses the judge's JSON reply into a value in 0..1 and a reason; undefined when unreadable. */

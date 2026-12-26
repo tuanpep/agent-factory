@@ -5,6 +5,7 @@ import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { Knowledge } from "@xone/contracts/knowledge"
 import { Memory } from "@xone/contracts/memory"
 import type { Permission } from "@xone/contracts/permission"
+import type { Provider } from "@xone/contracts/provider"
 import type { Registry } from "@xone/contracts/registry"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { Transform } from "@xone/contracts/transform"
@@ -56,11 +57,14 @@ export interface Catalog {
   toolboxVersions?(id: string): ToolboxVersions | { error: string }
   /** The extracted text of a file attached to a skill. Called when the model reads it, not when compiling. */
   readFile(skillID: string, fileID: string): Promise<string>
-  /** A Studio-managed model provider, for `provider`: its display name, models and per-model prices. */
-  provider?(
-    id: string,
-  ):
-    | { name: string; models: string[]; pricing?: Record<string, { contextTokens?: number }> }
+  /** A Studio-managed model provider, for `provider`: its display name, models, per-model prices and capabilities. */
+  provider?(id: string):
+    | {
+        name: string
+        models: string[]
+        pricing?: Record<string, { contextTokens?: number }>
+        capabilities?: Record<string, Partial<Provider.Capabilities>>
+      }
     | { error: string }
     | undefined
 }
@@ -338,11 +342,33 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
         message: `Model '${spec.model}' is not available in provider '${providerInfo.name}'`,
       })
   }
+  if (providerInfo && !("error" in providerInfo)) {
+    const model = spec.model ?? providerInfo.models[0]
+    const record = model === undefined ? undefined : providerInfo.capabilities?.[model]
+    const ignored = (path: Path, message: string) => warnings.push({ path, message: `${message}; it is ignored` })
+    if (spec.effort && record?.efforts && !record.efforts.includes(spec.effort))
+      ignored(["effort"], `Model '${model}' does not take effort '${spec.effort}'`)
+    if (spec.thinkingBudget !== undefined && record?.thinking === "none")
+      ignored(["thinkingBudget"], `Model '${model}' does not take a thinking budget`)
+    if (spec.thinkingBudget !== undefined && record?.thinking === "adaptive")
+      warnings.push({
+        path: ["thinkingBudget"],
+        message: `Model '${model}' decides how much to think; the budget only turns thinking on`,
+      })
+    const limit = record?.maxOutputTokens
+    if (limit !== undefined && spec.maxOutputTokens !== undefined && spec.maxOutputTokens > limit)
+      warnings.push({
+        path: ["maxOutputTokens"],
+        message: `Model '${model}' replies with at most ${limit} tokens; using ${limit}`,
+      })
+  }
   const providerOf = catalog.provider
   if (spec.fallbacks.length && providerOf) {
     const primary = providerInfo && !("error" in providerInfo) ? providerInfo : undefined
     const primaryModel = primary ? (spec.model ?? primary.models[0]) : undefined
-    const primaryContext = primary && primaryModel ? primary.pricing?.[primaryModel]?.contextTokens : undefined
+    const contextOf = (info: NonNullable<typeof primary>, model: string) =>
+      info.capabilities?.[model]?.contextTokens ?? info.pricing?.[model]?.contextTokens
+    const primaryContext = primary && primaryModel ? contextOf(primary, primaryModel) : undefined
     spec.fallbacks.forEach((fallback, index) => {
       const found = providerOf(fallback.provider)
       if (!found) {
@@ -369,7 +395,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
           path: ["fallbacks", index, "model"],
           message: `Fallback model '${fallback.model}' has no price configured; its cost counts as 0`,
         })
-      const context = price?.contextTokens
+      const context = contextOf(found, fallback.model)
       if (context !== undefined && primaryContext !== undefined && context < primaryContext / 2)
         warnings.push({
           path: ["fallbacks", index, "model"],
@@ -490,6 +516,18 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       ...(spec.transforms?.length ? { transforms: spec.transforms } : {}),
       ...(spec.provider === undefined ? {} : { provider: spec.provider }),
       ...(spec.model === undefined ? {} : { model: spec.model }),
+      ...(spec.effort === undefined ? {} : { effort: spec.effort }),
+      ...(spec.thinkingBudget === undefined ? {} : { thinkingBudget: spec.thinkingBudget }),
+      ...(spec.maxOutputTokens === undefined
+        ? {}
+        : {
+            maxOutputTokens: clamp(
+              spec.maxOutputTokens,
+              defaults.maxTokensCeiling,
+              ["maxOutputTokens"],
+              "Output limit",
+            ),
+          }),
       ...(spec.fallbacks.length ? { fallbacks: spec.fallbacks.map((fallback) => ({ ...fallback })) } : {}),
       subagents,
       ...(spec.limits.maxDelegations === undefined ? {} : { maxDelegations: spec.limits.maxDelegations }),

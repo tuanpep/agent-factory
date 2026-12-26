@@ -42,6 +42,13 @@ const baseUrl = z
 export const Kind = z.enum(["openai-compatible", "anthropic"])
 export type Kind = z.infer<typeof Kind>
 
+/**
+ * The OpenAI wire API an OpenAI-compatible provider is called on. Unset is Chat Completions, which compatible gateways
+ * serve. Anthropic providers ignore it.
+ */
+export const Api = z.enum(["chat-completions", "responses"])
+export type Api = z.infer<typeof Api>
+
 /** Optional US-dollar prices per million tokens for one model, and its context window. */
 export const Price = z.object({
   inputPerMTok: z.number().nonnegative(),
@@ -58,24 +65,75 @@ export type Price = z.infer<typeof Price>
 /** Model prices keyed by model name; models without an entry are largely unpriced (cost 0). */
 const pricing = z.record(z.string().trim().min(1), Price)
 
+/** How hard a model may be asked to work on a reply, lowest first. */
+export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"])
+export type Effort = z.infer<typeof Effort>
+
+/**
+ * How a model takes extended thinking: not at all, deciding for itself how much (`adaptive`), or with a token budget
+ * the caller sets (`budget`).
+ */
+export const ThinkingStyle = z.enum(["none", "adaptive", "budget"])
+export type ThinkingStyle = z.infer<typeof ThinkingStyle>
+
+const capability = {
+  thinking: ThinkingStyle,
+  /** Effort levels the model accepts; empty when it takes none. */
+  efforts: z.array(Effort).refine((values) => new Set(values).size === values.length, "List each effort level once"),
+  /** Whether the model accepts images and files as they are; otherwise it gets their extracted text. */
+  vision: z.boolean(),
+  /** Whether the model can be held to a JSON schema for its reply. */
+  structuredOutput: z.boolean(),
+  /** Prompt tokens the model can take. */
+  contextTokens: z.number().int().positive(),
+  /** Most tokens one reply may have; larger requests are lowered to it. */
+  maxOutputTokens: z.number().int().positive(),
+}
+
+/** What is known about one model. A limit that is unset is unknown. */
+export const Capabilities = z.strictObject({
+  ...capability,
+  thinking: capability.thinking.default("none"),
+  efforts: capability.efforts.default([]),
+  vision: capability.vision.default(false),
+  structuredOutput: capability.structuredOutput.default(false),
+  contextTokens: capability.contextTokens.optional(),
+  maxOutputTokens: capability.maxOutputTokens.optional(),
+})
+export type Capabilities = z.infer<typeof Capabilities>
+
+/** What an admin records about one model, over what is built in. Unset fields keep the built-in value. */
+export const CapabilityOverride = z.strictObject(capability).partial()
+export type CapabilityOverride = z.infer<typeof CapabilityOverride>
+
+/** Recorded capabilities keyed by model name. */
+const capabilities = z.record(z.string().trim().min(1), CapabilityOverride)
+
 /** A Studio-managed model provider; one endpoint and key shared by its models. The API key is write-only. */
 export const Info = z.object({
   id: Id.Provider,
   name,
   /** The wire protocol this provider speaks; stored providers without one are OpenAI-compatible. */
   kind: Kind.default("openai-compatible"),
+  api: Api.optional(),
   /** Models this provider's key can call; the first is the default. */
   models,
   baseUrl: baseUrl.optional(),
   /** Optional per-model token prices used for cost tracking and budgets. */
   pricing: pricing.optional(),
+  /** Per-model capability records. */
+  capabilities: capabilities.optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
 export type Info = z.infer<typeof Info>
 
 /** A stored provider with its optimistic revision for compare-and-set updates. */
-export const Detail = Info.extend({ revision: z.number().int().positive() })
+export const Detail = Info.extend({
+  revision: z.number().int().positive(),
+  /** What each listed model supports, built-in and recorded capabilities combined. Reads only. */
+  resolved: z.record(z.string(), Capabilities).optional(),
+})
 export type Detail = z.infer<typeof Detail>
 
 /** Create or replace a provider's display settings and model list. */
@@ -83,9 +141,13 @@ export const Input = z.object({
   name,
   /** Omitted keeps the stored provider's kind; a new provider is OpenAI-compatible. */
   kind: Kind.optional(),
+  /** Omitted keeps the stored choice; a new provider uses Chat Completions. */
+  api: Api.optional(),
   models,
   baseUrl: baseUrl.optional(),
   pricing: pricing.optional(),
+  /** Omitted keeps the stored records; `{}` removes them. */
+  capabilities: capabilities.optional(),
 })
 export type Input = z.infer<typeof Input>
 

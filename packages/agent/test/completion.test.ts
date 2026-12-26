@@ -350,6 +350,18 @@ describe("completion rules", () => {
     })
   }
 
+  test("a cut-off verdict is unreadable even when it parses", async () => {
+    const store = Store.memory()
+    const scoring = judge([{ ...verdict(0.9), finishReason: "length" }])
+    const app = setup(store, { evidence: [], judge: scoring.info })
+    const process = app.boot([{ text: DRAFT }])
+    await run(process, store)
+
+    expect(of(process.events, "completion.evaluated")).toEqual([
+      expect.objectContaining({ outcome: "unavailable", unavailable: "unreadable_verdict" }),
+    ])
+  })
+
   test("a judge's reason is screened before it is recorded", async () => {
     const store = Store.memory()
     const scoring = judge([verdict(0.9, "Mentions hunter2-secret")])
@@ -426,7 +438,7 @@ describe("completion rules", () => {
     const app = setup(store, cited)
     const info = await run(app.boot([ticket, { text: DRAFT }, { text: DRAFT }]), store)
 
-    expect((await store.lastCheckpoint(info.id))?.format).toBe(Loop.CHECKPOINT_FORMAT)
+    expect((await store.lastCheckpoint(info.id))?.format).toBe(2)
   })
 })
 

@@ -26,6 +26,7 @@ const DETAILED = [
   "context",
   "criteria_unmet",
   "criteria_unverified",
+  "output_limit",
 ] as const;
 
 export type RunWaitingValue =
@@ -79,9 +80,9 @@ export function RunStatus({
             {t("runStatus")}
             {": "}
           </Text>
-          {/* A run that finished with an answer its completion rules did not accept is not a plain completion. */}
+          {/* An answer that was cut off, or that completion rules did not accept, is not a plain completion. */}
           <Badge
-            color={detail?.startsWith("criteria_") ? "orange" : colors[status]}
+            color={status === "completed" && detail ? "orange" : colors[status]}
             variant="light"
           >
             {status === "running" && waiting

@@ -84,7 +84,8 @@
       "refusal": "The model refused to answer",
       "context": "Stopped: the required content does not fit the model's context",
       "criteria_unmet": "Finished: completion criteria not met",
-      "criteria_unverified": "Finished: completion criteria not checked"
+      "criteria_unverified": "Finished: completion criteria not checked",
+      "output_limit": "Cut off: output limit reached"
     },
     "waiting": {
       "approval": "Waiting for approval",

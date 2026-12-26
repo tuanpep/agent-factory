@@ -13,12 +13,22 @@ bun run dev                                                     # server :3001, 
 
 Behavior lives in persisted platform settings managed through the admin API (`GET /api/settings`, `PUT /api/settings`):
 step limit, compaction, tool output cap, loop guard, retries, workspace source, permission rules, registry env allowlist
-and autoPromote, egress approvals, recovery, session lifetimes, rate limits, SSO providers and MFA enforcement. Model
+and autoPromote, egress approvals, telemetry content export, recovery, session lifetimes, rate limits, SSO providers and MFA enforcement. Model
 providers and their write-only API keys are managed in Studio (`GET/PUT /api/providers`); each agent selects the
 provider it uses. Bootstrap secrets live in `.env`; per-user secrets, connection tokens and client secrets, and provider
 API keys are encrypted in PostgreSQL (`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE`, see
 [Authentication, roles and secrets](#authentication-roles-and-secrets) and [Connections and OAuth](#connections-and-oauth)).
 OAuth setup also needs `XONE_PUBLIC_ORIGIN`.
+
+With `XONE_OTEL_ENDPOINT` (or the standard `OTEL_EXPORTER_OTLP_ENDPOINT`) set in `.env`, the server exports run traces
+over OTLP/HTTP. By default they carry only metadata: agent, model, tool names, token counts, status and scores. An admin
+turns on `telemetry.exportContent` (Studio Settings, or `PUT /api/settings`) to also send tasks, answers, tool arguments
+and results, error messages and evaluation explanations. Upgrading installs that already export telemetry stop sending
+content until they turn it on.
+
+The same variables also export service metrics (runs, durations, tool calls, tokens, queue depth, lease recoveries) to
+`/v1/metrics` every 60 seconds. Set `OTEL_METRICS_EXPORTER=none` for a collector that accepts only traces. Queue depth
+is read from shared stores, so do not sum it across replicas.
 
 ## Docker
 
@@ -119,21 +129,33 @@ user, while only their owner and admins may change them. Admins may manage every
 - `POST /api/knowledge/:knowledgeBaseID/documents` uploads a document as a raw body with its URI-encoded name in
   `X-File-Name` (the same upload style as skill files). The original bytes are kept in the private file store for
   download, and its text is extracted with the same PDF, Office, OpenDocument, RTF, HTML, EPUB and plain-text
-  extractor; scanned images with no text layer are refused. Documents are limited to `Knowledge.MAX_DOCUMENT_BYTES`
-  (25 MiB) and names are unique per base.
+  extractor; scanned images with no text layer are refused unless OCR is configured (below). Documents are limited to
+  `Knowledge.MAX_DOCUMENT_BYTES` (25 MiB) and names are unique per base.
+- OCR and table extraction are optional and off by default. Set
+  `knowledge.ocr = { url, apiKeyRef?, timeoutMs? }` in platform settings to a
+  [docling-serve](https://github.com/docling-project/docling-serve) `/v1/convert/source` endpoint; `apiKeyRef` names an
+  admin-owned secret, and an internal host such as the compose service `docling` (profile `ocr`) must be listed in
+  `egress.approvedInternalHosts`. PDF uploads are then sent to it in the background: scanned PDFs are accepted (with no
+  passages until it has read them), and a PDF with a text layer is searchable at once and has its passages replaced by
+  the service's Markdown, tables kept. When it fails, the text-layer passages stay and the document says `failed` with
+  the reason, until a retry or reindex reads it. Reindex also queues PDFs uploaded before OCR was configured. Image
+  files are not accepted, and other formats are not sent.
 - Extraction stores the full text in the file store and splits it into overlapping chunks of about 1,200 characters
   (preferring paragraph, line and word boundaries) in PostgreSQL through the `knowledge` store scope. Deleting a
   document or base removes its chunks and stored blobs. Deleting a base that an agent references is refused.
 - `GET /api/knowledge/search?q=...` (and `knowledge.search` on the client) runs search over the readable bases,
   optionally narrowed by `knowledgeBaseID` and `limit` (up to 20). Keyword matching tokenizes words case-insensitively
-  and ranks passages by how many distinct query words they contain, then by total occurrences. Set
-  `knowledge.embedding = { provider, model }` in platform settings (`PUT /api/settings`) to an OpenAI-compatible
-  embeddings model; document uploads then store one vector per chunk, and default `mode=hybrid` fuses the keyword and
+  and ranks passages with BM25: words that are rare in the searched bases weigh more, and long passages are discounted.
+  Set `knowledge.embedding = { provider, model }` in platform settings (`PUT /api/settings`) to an OpenAI-compatible
+  embeddings model; uploaded documents then get one vector per chunk, and default `mode=hybrid` fuses the keyword and
   cosine-similarity rankings with reciprocal rank fusion. Pass `mode=keyword` to ignore vectors. Without an embedding
   model (or when embeddings are unavailable) search stays keyword-only.
 - `POST /api/knowledge/:knowledgeBaseID/reindex` (owner or admin) embeds chunks that lack vectors for the active
-  embedding model, such as documents uploaded before embeddings were configured or after the model changes. Embedding
-  a new upload fails with a clear error if the configured model cannot be reached; searches fall back to keywords.
+  embedding model, such as documents uploaded before embeddings were configured or after the model changes.
+- Uploads return once the text is stored and searchable by keyword. Vectors are made afterwards, one document at a
+  time, and the document says `indexing: "running"` meanwhile. When the model cannot be reached it says `failed` with
+  `indexingError`; `POST /api/knowledge/:knowledgeBaseID/documents/:documentID/retry` (owner or admin) or a reindex
+  tries again. A restarted server takes up the documents it had not finished.
 - Agents attach bases with `knowledgeBases: [ "<knowledgeBaseID>" ]` in their spec. A native toolbox can offer the
   core `knowledge_search` tool (hybrid keyword and vector search for passages and document IDs; optional
   `knowledgeBase` name and `limit`) and
@@ -171,6 +193,15 @@ registry, and any existing run history) before starting the new server. To roll 
 that backup before restarting the old version. Save any data written since the upgrade before restoring the backup.
 
 The server does not import SQLite run history. Keep any old SQLite files if you still need that history.
+
+### Knowledge search needs pgvector
+
+PostgreSQL must offer the [pgvector](https://github.com/pgvector/pgvector) extension and ICU collations, or the server
+refuses to start and changes nothing. On first start it runs `CREATE EXTENSION vector`, converts stored embeddings and
+indexes existing passages. `docker compose` uses `pgvector/pgvector:pg17-trixie` in development and
+[`deploy/postgres`](deploy/postgres/Dockerfile) in production; recreate the database container to pick the new image up
+(`docker compose up -d postgres`). Elsewhere, install pgvector and, if the server's role may not create extensions, run
+`CREATE EXTENSION vector` in the database yourself first.
 
 ### Migrate toolbox versions to semantic versions
 
@@ -221,12 +252,13 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
   updates, so two editors in one process conflict instead of overwriting each other; connections still compare-and-swap
   against the revision the server loaded. A stale change makes the write fail with the typed `409 conflict` body
   (`fields` with path `["revision"]` and the latest `current` state); the losing builder reloads that value into memory
-  before returning, so a retry uses the reloaded state. Deletes remain last-writer-wins. MCP source connections, legacy MCP review
-  definitions and in-process write serialization are still per-process: a concurrent legacy registry change from another
-  server is picked up when a conflict reloads that item, but live MCP connections are not hot-reloaded across processes,
-  so restart or re-save the toolbox (or legacy registry item) after concurrent MCP changes. Model provider names are
-  checked in the builder rather than by a database
-  unique index, so simultaneous creates of the same name on two servers can still both succeed.
+  before returning, so a retry uses the reloaded state. Deletes remain last-writer-wins.
+- Servers sharing a database see each other's changes to agents, registry items and label gates, toolboxes, model
+  providers, secrets, knowledge bases and settings within about two seconds, plus the time to reload. Each write bumps a
+  counter every server checks on that interval and before its own writes; each also reloads in full every 60 seconds in
+  case a bump was lost. A toolbox's new MCP source is connected during the reload. Write serialization is still
+  per-process: model provider names are checked in the builder rather than by a database unique index, so simultaneous
+  creates of the same name on two servers can still both succeed.
 - PostgreSQL unique-constraint races (SQLSTATE `23505`) on account email, agent name, registry item name and toolbox
   name map to the typed 409 conflict envelope through one server helper; the ordinary duplicate checks stay friendly.
   The server's HTTP error mapper owns this translation instead of duplicating catches in handlers.
@@ -783,9 +815,12 @@ the same way would, with the caller's region and role; `?inputs=` (a JSON object
 
 A finished run and its `run.finished` event carry `stopReason`, which says which limit or event stopped the run
 (`tokens`, `cost` and `quota` share the status `budget_exceeded`). It is about the run only, never the business result
-in `output`. A model that declines to answer ends the run as `failed` with the reason `refusal`. `tool.finished`
-carries `notRun` when a call never ran. `criteria_unmet` and
-`criteria_unverified` end a `completed` run whose answer did not pass the agent's [completion rules](#completion-rules). `Client.run.events` delivers each stored event once and in order, and fetches
+in `output`. A model that declines to answer ends the run as `failed` with the reason `refusal`. A reply that reaches
+the output limit (`finishReason` `length`) is continued up to twice, its tool calls unrun; `step.finished.continues`
+marks text the next step carries on. When that is not enough, the run ends with the reason `output_limit`: `completed`
+with a warning when part of an answer exists, else `failed`. `tool.finished` carries `notRun` when a call never ran.
+`criteria_unmet` and `criteria_unverified` end a `completed` run whose answer did not pass the agent's [completion
+rules](#completion-rules). `Client.run.events` delivers each stored event once and in order, and fetches
 any it missed. `context` means the mandatory content did not fit the model's context window, so nothing was sent.
 
 A run that an error ended also records `failure` on `run.finished`: its `kind` (`model`, `result`, `resume` or
@@ -840,9 +875,11 @@ before. Sizes are estimates, about four characters a token, and an image counts 
 
 Room is reserved first for the mandatory content: the instructions, the tool definitions, the current task and later
 messages, the latest step's tool calls, and `maxTokens` for the reply. If that does not fit, the run ends as `failed`
-with stop reason `context` before any model call. Compaction runs as usual, sooner when the window is smaller than
-`compaction.triggerTokens`, and keeps the current task word for word. What is left is filled in this order, so the
-last is left out first:
+with stop reason `context` before any model call. Compaction starts at `compaction.triggerTokens` when the setting is
+set, sooner if the window is smaller, and otherwise at 70% of the window less the room for the reply (24000 tokens
+when no window is recorded). It keeps the current task word for word. The summary must have the sections Goal,
+Decisions, Open work and Identifiers, or the history is kept. What is left is filled in this order, so the last is left
+out first:
 
 1. the latest tool results (skills, then knowledge, then others)
 2. files attached to the task
@@ -1043,6 +1080,13 @@ unavailable and pending runs and coverage (scored over eligible) by release, whi
 `GET /api/runs/:runID/evaluations` lists a run's records. Revoking consent stops further use but keeps results already
 recorded.
 
+People check scorers by labelling what they scored. `PUT /api/runs/:runID/scores/:scoreID/label` (`{ verdict }`, `pass`
+or `fail`) records the caller's label on a scorer's score of a run they may manage, replacing their earlier one, and
+`GET /api/agents/:agentID/score-labels` lists the labels. Studio's Scores tab shows each scorer's agreement: a score of
+0.5 or higher is a pass, and each person's label counts once. Judges ask for a JSON schema when the model's capability
+record has `structuredOutput` (built in for known Claude models, off for others until recorded); replies are checked
+either way.
+
 `dailyBudget` fails closed. A `judge` call is made only when the provider's `pricing` has an entry for the model (the
 check's `model`, else the agent's, else the provider's first; fallback models are never used); otherwise the sample is
 `unpriced`. An explicit price of 0 is a free model. When a call to a priced model that is not free times out, fails,
@@ -1050,6 +1094,12 @@ reports no usage or never settles, its cost is unknown, and that policy makes no
 day (`cost_unknown`). This is stored with the record before the call is sent, so it holds across restarts and processes.
 Samples are scored one at a time in each server process, so several processes may each have one call in flight and pass
 the budget by it. Attempts that the model adapter retries within one call are not counted separately.
+
+`POST /api/agents/:agentID/scores/runs` (`{ scorerID, runIDs, maxCost }`, at most 20 runs) runs one of the agent's
+current scorers over chosen finished runs, ignoring its sample rate. The caller maintains the agent, and only runs the
+caller may manage are read; others answer `not_found`. A run the scorer already scored is left as it is. A judge needs
+the agent's model provider with a price for the model. Before each call its upper estimate is checked against what is
+left of `maxCost` and of `scoring.budget`; a call with no reported cost counts at that estimate.
 
 ## Toolboxes and versions
 
@@ -1333,7 +1383,7 @@ data are redacted by default), consent, and the preference allowlist.
 
 ## HTTP API
 
-Defined once in `packages/contracts/src/api.ts`. Errors are `{ "error": { "code", "message" } }`.
+Defined once in `packages/contracts`: `src/api.ts` composes the route table from one file per domain in `src/api/`. Errors are `{ "error": { "code", "message" } }`.
 Runs, sessions and saved approvals refer to an agent by `agentID`, so renaming an agent breaks nothing; their `agent`
 field is the agent's name at the time, for display.
 
@@ -1341,6 +1391,9 @@ field is the agent's name at the time, for display.
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /api/health`                                              | `{ ok, model }`                                                                                                                                                                                                       |
 | `GET /api/agents/:agentID/evaluations`                         | Sampled evaluation counts and coverage by release (own runs for non-admins).                                                                                                                              |
+| `GET /api/agents/:agentID/score-labels`                        | Human labels on the agent's scores (own runs for non-admins).                                                                                                                                             |
+| `PUT /api/runs/:runID/scores/:scoreID/label`                   | Label a scorer's score `pass` or `fail`, on a run the caller may manage.                                                                                                                                  |
+| `POST /api/agents/:agentID/scores/runs`                        | Maintainer or admin: run a scorer over chosen past runs within a cost limit.                                                                                                                              |
 | `GET /api/runs/:runID/evaluations`                             | A run's sampled evaluation records (run owner or admin).                                                                                                                                                  |
 | `GET`/`PUT /api/evaluation-consent`                            | The signed-in user's own consent to sampled evaluation.                                                                                                                                                   |
 | `GET /api/auth/me`                                             | Current signed-in user (`Auth.User`), or `401` when signed out.                                                                                                                                                       |
@@ -1378,15 +1431,18 @@ field is the agent's name at the time, for display.
 | `POST /api/users/invite`                                       | Admin: create a passwordless account and return a one-time 48h invite link (`Auth.IssuedLink`). Answers `201`.                                                                                                        |
 | `PATCH /api/users/:userID`                                     | Admin: update name, role, region or disabled; disabling revokes sessions, personal access tokens and link tokens.                                                                                                             |
 | `POST /api/users/:userID/reset-link`                           | Admin: issue a one-time 48h password-reset link (`Auth.IssuedLink`).                                                                                                                                                  |
-| `GET /api/secrets`                                             | Own per-user secret metadata (`name`, `updatedAt`); never values.                                                                                                                                                     |
+| `GET /api/secrets`                                             | Own per-user secret metadata (`name`, `updatedAt`, `revision`, `lastUsedAt` to within an hour); never values.                                                                                                        |
 | `PUT /api/secrets/:name`                                       | Write-only upsert of an own secret (body `{ value }`); returns metadata.                                                                                                                                              |
-| `DELETE /api/secrets/:name`                                    | Remove an own secret.                                                                                                                                                                                                 |
+| `DELETE /api/secrets/:name`                                    | Remove an own secret, unless a sign-in provider, webhook or guardrail needs it.                                                                                                                                      |
+| `GET /api/keyring`                                             | Admin: count sealed values by kind, key ID and format. Requires recent authentication.                                                                                                                               |
+| `POST /api/keyring/rewrap`                                     | Admin: move sealed values to the active key (body `{ limit? }`); returns counts. Requires recent authentication.                                                                                                     |
 | `GET /api/knowledge`                                                 | Knowledge bases the caller may read.                                                                                                                                                                                                     |
 | `POST /api/knowledge`                                                | Create a knowledge base owned by the caller (`Knowledge.Input`). Answers `201`.                                                                                                                                                          |
 | `GET /api/knowledge/search`                                          | Hybrid or keyword search over readable bases. Query `q`, optional `knowledgeBaseID`, `limit` (max 20), `mode` (`hybrid` default or `keyword`).                                                                                           |
 | `GET /api/knowledge/preview`                                         | What a run of the caller would retrieve. Query `q`, optional comma-separated `knowledgeBaseIDs`, `limit`. Bases the run could not read come back `unavailable`. |
 | `GET /api/knowledge/:knowledgeBaseID/index`                          | Index status of a readable base: documents, revisions, passages and whether vectors exist. |
 | `POST /api/knowledge/:knowledgeBaseID/reindex`                       | Owner or admin: embed chunks missing vectors for the configured embedding model (`Knowledge.ReindexResult`).                                                                                                                             |
+| `POST /api/knowledge/:knowledgeBaseID/documents/:documentID/retry`   | Owner or admin: index a document again after it failed (`Knowledge.Document`).                                                                                                                                                           |
 | `GET /api/knowledge/:knowledgeBaseID`                                | One knowledge base, or `404` when it is not readable.                                                                                                                                                                                    |
 | `PUT /api/knowledge/:knowledgeBaseID`                                | Owner or admin: rename, describe or change visibility.                                                                                                                                                                                   |
 | `DELETE /api/knowledge/:knowledgeBaseID`                             | Owner or admin: remove a base and its documents. Refused while an agent references it.                                                                                                                                                   |
@@ -1416,6 +1472,9 @@ field is the agent's name at the time, for display.
 | `GET /api/agents/:agentID/versions/:from/diff/:to`             | Field-level changes between two agent versions.                                                                                                                                                                       |
 | `GET /api/agents/:agentID/tests`                               | Saved agent test cases for one agent.                                                                                                                                                                                 |
 | `POST /api/agents/:agentID/tests`                              | Admin: create a saved test case (`AgentTest.CaseInput`, see above). Answers `201`.                                                                                                                                    |
+| `POST /api/agents/:agentID/tests/generate`                     | Admin: draft up to 10 cases from the prompt and readable knowledge (`{ count }`). Saves nothing.                                                                                                                      |
+| `POST /api/agents/suggest`                                     | Admin: propose an agent and test cases from `{ description, provider? }`, using only what the caller can use. Saves nothing.                                                                                          |
+| `POST /api/agents/drafts`                                      | Admin, recent sign-in: create an agent from a spec without publishing a version.                                                                                                                                      |
 | `GET /api/agents/:agentID/tests/:testID`                       | One saved agent test case.                                                                                                                                                                                            |
 | `PUT /api/agents/:agentID/tests/:testID`                       | Admin: replace a saved test case.                                                                                                                                                                                     |
 | `DELETE /api/agents/:agentID/tests/:testID`                    | Admin: remove a saved test case.                                                                                                                                                                                      |
@@ -1471,7 +1530,7 @@ field is the agent's name at the time, for display.
 | `GET /api/toolbox-reviews`                                     | Admin: review queue, optionally filtered by `state`.                                                                                                                                                                  |
 | `GET /api/audit/toolbox-calls`                                 | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.                                                                                                                    |
 | `GET /api/audit/auth`                                                | Admin: JSON attachment of append-only auth audit records with filters `user`, `type`, `from`, `to`, `limit`.                                                                                                                             |
-| `GET /api/runs`                                                | Runs, newest first.                                                                                                                                                                                                   |
+| `GET /api/runs`                                                | Runs, newest first, as `{ items, nextCursor }`. Query `cursor`, `limit` (50, max 100), `agentID`, `status`, `topLevel=true`, `sessionless=true`.                                                                      |
 | `POST /api/runs`                                               | Start a run. Body `{ task, agentID?, label?, version?, sessionID?, attachments? }`; `label` defaults to `production`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.          |
 | `GET /api/runs/:runID`                                         | One run.                                                                                                                                                                                                              |
 | `GET /api/runs/:runID/artifacts`                               | Ready artifact metadata for one run.                                                                                                                                                                                  |
@@ -1601,7 +1660,8 @@ Sign-in providers are configured in platform settings under `sso.providers`; eac
 `autoProvision` (default off). Google is an OIDC provider with issuer `https://accounts.google.com`. GitHub uses
 `kind: "github"` and issuer `https://github.com` because GitHub OAuth does not issue ID tokens. The client secret
 is not stored in settings: `clientSecretRef` names an admin-owned encrypted secret resolved through the
-`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. `GET /api/auth/sso/providers` returns provider IDs and names, plus
+`XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. Saving pins it to the admin whose secret it is
+(`clientSecretOwner`); that admin and secret cannot be removed until the provider uses another. `GET /api/auth/sso/providers` returns provider IDs and names, plus
 `brand` `google` or `github` when that is the configured provider. `POST /api/auth/sso/start` requires an allowed
 `Origin`, derives the callback URI from it (`${origin}/api/auth/sso/callback`), and starts authorization code + PKCE
 (S256). OIDC also uses discovery, state and nonce, and exchanges the code with `client_secret_post` when the provider
@@ -1638,8 +1698,8 @@ MFA enforcement and step-up use route policy levels and platform settings. With 
 passkey receive `403 mfa_enrollment_required` on protected routes until they enroll; only `GET /api/auth/me`, logout
 and enrollment routes remain available. Routes marked `recent` require the session to have authenticated within the
 last 10 minutes; `admin-recent` also requires the admin role. Sensitive routes (password, MFA and passkey management,
-identity unlink, secret changes, user management and settings updates) are `recent` or `admin-recent` and answer `401
-reauth_required` otherwise. `POST /api/auth/reauth` re-confirms the current password and, when TOTP is enrolled, a fresh
+identity unlink, secret, shared connection and keyring changes, user management and settings updates) are `recent` or
+`admin-recent` and answer `401 reauth_required` otherwise. `POST /api/auth/reauth` re-confirms the current password and, when TOTP is enrolled, a fresh
 TOTP or recovery code, refreshing the session's recent window; passkey and SSO accounts confirm by signing in again.
 
 ### Rate limits
@@ -1743,24 +1803,26 @@ with AES-256-GCM. The server reads a keyring from `XONE_SECRET_KEYS` (`id:base64
 `XONE_SECRET_KEY_ACTIVE`; if either is set it is validated strictly at startup, and if neither is set writes of
 secrets, provider keys and connections are refused while environment-backed admin/legacy toolboxes keep working. Secret
 names look like `ORDERS_TOKEN` (`A-Z`, digits and `_`, starting with a letter); values must be 8-8192 characters, not
-whitespace-only and free of control characters. Each secret is stored with its owner and name bound as authenticated
+whitespace-only and free of control characters. What a value is for, its owner and its name are bound as authenticated
 data; `GET /api/secrets` returns metadata only. Connection records use the same keyring: access tokens, refresh tokens
-and OAuth client secrets are sealed with per-record, per-field authenticated data, storing only key ID, algorithm, nonce
-and ciphertext; pending OAuth attempts likewise keep only the encrypted PKCE verifier in process memory. A missing
-active key fails existing OAuth connections closed, and there is no automatic re-wrap job. To rotate, add a new key and
-make it active, re-save connections and re-authorize OAuth connections so new writes use it, then remove the old key once
-no record references its key ID.
+and OAuth client secrets are sealed per record and field, storing only key ID, format, nonce and ciphertext; pending
+OAuth attempts likewise keep only the encrypted PKCE verifier in process memory. A missing key fails closed. A key that
+is not random is refused as the active one but may stay listed to read older values. `GET /api/keyring` counts stored
+values per key and `POST /api/keyring/rewrap` moves them to the active key. [Secrets](docs/security/secrets.md) has the
+rotation and key-compromise runbooks. An older release cannot read what this one writes, so upgrade all servers together.
 
 A toolbox resolves credentials against its version owner's secrets first; only admin-created or legacy ownerless toolboxes
 whose owner still holds the admin role may fall back to environment names, so contributors can never read an operator
-environment secret by naming it. Connections never resolve environment names for new credentials; migrated legacy
+environment secret by naming it. `XONE_*` names never resolve. Only the owner or an admin may add or change a
+credential; other maintainers can test only published ones. Connections never resolve environment names for new credentials; migrated legacy
 credentials keep their phase 4 behavior until re-saved. Redaction is scoped to the referenced credentials: toolbox
 reads/tests/versions use that owner/spec's resolved credentials, runs use the credentials and tokens of the toolbox
 versions pinned by that run (including resolved access tokens), sessions use environment fallback values, and audit
 export uses each call's pinned version, without rewriting object keys. Token values are added to the call's and run's
 redaction set before they can reach output, errors, events, previews, review notes or exports; connection and OAuth
 responses never return them. Encryption protects database files and backups without the keyring, not a compromised
-server process. Environment references remain for MCP source header `${env:NAME}` values allowed by `registry.allowEnv`.
+server process. Environment references remain for MCP source header `${env:NAME}` values allowed by `registry.allowEnv`,
+under the same owner rule.
 
 ## Supply chain security
 
@@ -1833,7 +1895,7 @@ callback query strings, and never returns OAuth values to the browser.
 OAuth client registrations are org-managed and admin-only. An admin creates the shared OAuth connection with `clientID`
 and write-only `clientSecret` (`POST /api/connections` with `scope: "shared"`). That connection is the client
 registration used by personal authorization-code connections for the scheme and must exist before users or admins can
-authorize. Changing its `clientID` clears the shared connection's stored tokens and updates its fingerprint, so
+authorize. Changing its `clientID` needs `clientSecret` again and clears the shared connection's stored tokens and updates its fingerprint, so
 authorization-code connections need re-authorization; rotating `clientSecret` takes effect on the next exchange or
 refresh.
 
@@ -1909,7 +1971,8 @@ tools `<prefix>_<tool>`.
 ```
 
 A header value may contain `${env:NAME}`, filled from the server's environment only for names listed in
-`registry.allowEnv` in platform settings (default none). A URL never takes `${env:NAME}`.
+`registry.allowEnv` in platform settings (default none), and only in a toolbox whose owner is an admin (or an older one
+with no owner). A URL never takes `${env:NAME}`.
 
 ```json
 { "registry": { "allowEnv": ["FLIGHTS_API_TOKEN"] } }
@@ -2094,5 +2157,5 @@ their default decisions.
 
 Tests live in each package's `test/` folder. They avoid mocks: a scripted model adapter, the memory
 store, and a real server on port 0 driven by the real `Client`. The store contract suites run against both
-adapters; PostgreSQL joins when `XONE_TEST_DATABASE_URL` names a server where the tests may create databases.
+adapters; PostgreSQL joins when `XONE_TEST_DATABASE_URL` names a server with pgvector where the tests may create databases.
 Run `bun run test` from the root, or `bun test` inside one package.

@@ -4,7 +4,7 @@ import { AuditStore } from "@xone/builder/audit-store"
 import type { IdentityStore } from "@xone/builder/identity-store"
 import type { Mailer } from "@xone/builder/mailer"
 import { RateLimit } from "@xone/builder/rate-limit"
-import type { SecretBox } from "@xone/builder/secret-box"
+import { SecretBox } from "@xone/builder/secret-box"
 import { Api } from "@xone/contracts/api"
 import { Auth } from "@xone/contracts/auth"
 import { Hosts } from "@xone/contracts/hosts"
@@ -105,7 +105,7 @@ export interface Options {
   allowedHosts?: readonly string[]
   settings?: () => Settings.Info
   /** Resolves an admin-owned encrypted secret reference through the server keyring. */
-  resolveSecret?: (name: string) => Promise<string | undefined>
+  resolveSecret?: (name: string, pinned?: string) => Promise<string | undefined>
   /** Seals and opens MFA TOTP secrets with the server keyring. */
   secretBox?: SecretBox.Box
   /** Live session lifetimes from platform settings; defaults to the schema defaults. */
@@ -254,28 +254,11 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     return Http.error("unauthorized", "Passkey verification failed")
   }
 
-  function decodeSealed(value: string | undefined): SecretBox.Sealed | undefined {
-    if (!value) return undefined
-    try {
-      const parsed = JSON.parse(value) as Partial<SecretBox.Sealed>
-      if (
-        typeof parsed.keyID !== "string" ||
-        typeof parsed.alg !== "string" ||
-        typeof parsed.nonce !== "string" ||
-        typeof parsed.ciphertext !== "string"
-      )
-        return undefined
-      return parsed as SecretBox.Sealed
-    } catch {
-      return undefined
-    }
-  }
-
   async function openTotpSecret(account: IdentityStore.Account, sealedValue = account.mfa?.secret) {
     if (!secretBox) return undefined
-    const sealed = decodeSealed(sealedValue)
+    const sealed = SecretBox.parse(sealedValue)
     if (!sealed) return undefined
-    return secretBox.open(account.id, TOTP_SECRET_NAME, sealed).catch(() => undefined)
+    return secretBox.open(account.id, TOTP_SECRET_NAME, sealed, "mfa").catch(() => undefined)
   }
 
   async function recordAuthEvent(type: IdentityStore.AuthEventType, userID: string | null, detail?: string) {
@@ -384,7 +367,9 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     if (!transaction) return Http.error("unauthorized", "SSO sign-in request is invalid or expired")
     const provider = providerByID(transaction.providerID)
     if (!provider) return Http.error("unauthorized", "SSO sign-in request is invalid or expired")
-    const clientSecret = await resolveSecret(provider.clientSecretRef).catch(() => undefined)
+    const clientSecret = await resolveSecret(provider.clientSecretRef, provider.clientSecretOwner).catch(
+      () => undefined,
+    )
     if (!clientSecret) return Http.error("internal", "SSO provider client secret is not available")
     const claims = await completeSso(provider, clientSecret, transaction.redirectUri, parameters, transaction).catch(
       () => undefined,
@@ -717,7 +702,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
           "MFA enrollment needs a secret keyring; set XONE_SECRET_KEYS and XONE_SECRET_KEY_ACTIVE",
         )
       const secret = Totp.generateSecret()
-      const sealed = await secretBox.seal(account.id, TOTP_SECRET_NAME, secret)
+      const sealed = await secretBox.seal(account.id, TOTP_SECRET_NAME, secret, "mfa")
       await identity.updateUser({
         ...account,
         mfa: { pendingSecret: JSON.stringify(sealed) },

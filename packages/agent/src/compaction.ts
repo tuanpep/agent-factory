@@ -5,6 +5,16 @@ import { Prompts } from "./prompts"
 
 export const SUMMARY_PREFIX = "[Summary of earlier steps]"
 const MIN_SUMMARY_CHARS = 40
+/** The trigger when neither a setting nor a recorded context window gives one. */
+export const DEFAULT_TRIGGER_TOKENS = 24_000
+/** The share of a window's room for the prompt that is filled before compacting; the rest covers chars/4 error. */
+const TRIGGER_SHARE = 0.7
+
+/** The configured trigger, or else a share of `room`: the model's context window less what is kept for the reply. */
+export function triggerFor(configured: number | undefined, room: number | undefined): number {
+  if (configured !== undefined) return configured
+  return room === undefined ? DEFAULT_TRIGGER_TOKENS : Math.max(0, Math.floor(room * TRIGGER_SHARE))
+}
 
 type Measured = { tokens: number; messageCount: number }
 
@@ -13,8 +23,8 @@ type Measured = { tokens: number; messageCount: number }
  * marker and only calls the model to summarize the oldest steps if the prompt is still over the trigger. Keeps
  * the system prompt, the task and the most recent `keepRecent` messages. The cut never separates an assistant
  * message from its tool results: the API rejects a tool message whose call is missing. An earlier summary is
- * summarized again and replaced, so summaries do not stack. A degenerate summary skips the summary and keeps the
- * history, with any cleared tool results still applied.
+ * summarized again and replaced, so summaries do not stack. A degenerate summary, or one without the sections of
+ * `Prompts.SUMMARY_SECTIONS`, skips the summary and keeps the history, with any cleared tool results still applied.
  *
  * `keep` is the index of a message that must survive word for word, such as the current task when earlier turns come
  * before it; `kept` says where it ended up. A summary call that would itself pass `maxRequestTokens` is not made.
@@ -36,32 +46,86 @@ export async function compact(
   const inside = options.keep !== undefined && options.keep >= 2 && options.keep < cut
   const old = messages.slice(2, cut).filter((_, index) => index + 2 !== options.keep)
   const cleared = clearToolResults(messages, cut)
-  const changed = cleared !== messages
-  const adjusted = clearedMeasured(messages, cleared, options.measured)
-  const unsummarized = changed ? { removed: 0, messages: cleared, ...keptAt(options.keep) } : undefined
-  if (estimate(cleared, adjusted) <= options.triggerTokens)
-    return { removed: 0, messages: cleared, ...keptAt(options.keep) }
+  const kept = withoutStaleReasoning(messages, cleared)
+  const changed = kept !== messages
+  const adjusted = clearedMeasured(messages, kept, options.measured)
+  const unsummarized = changed ? { removed: 0, messages: kept, ...keptAt(options.keep) } : undefined
+  if (estimate(kept, adjusted) <= options.triggerTokens) return { removed: 0, messages: kept, ...keptAt(options.keep) }
   if (old.length < 2) return unsummarized
 
   const request: Model.Message[] = [
     { role: "system", content: Prompts.COMPACTION },
-    { role: "user", content: JSON.stringify(cleared.slice(2, cut).filter((_, index) => index + 2 !== options.keep)) },
+    { role: "user", content: JSON.stringify(kept.slice(2, cut).filter((_, index) => index + 2 !== options.keep)) },
   ]
   if (options.maxRequestTokens !== undefined && estimate(request) > options.maxRequestTokens) return unsummarized
   const summary = await model.generate({ messages: request, signal: options.signal })
   const text = summary.message.content?.trim() ?? ""
-  if (text.length < MIN_SUMMARY_CHARS) return unsummarized
+  // A cut-off or refused summary would silently replace history with part of it, or with none.
+  if (summary.finishReason === "length" || summary.refusal !== undefined || text.length < MIN_SUMMARY_CHARS)
+    return unsummarized
+  if (!Prompts.SUMMARY_SECTIONS.every((name) => new RegExp(`^#{1,6}[ \\t]*\\**${name}\\b`, "im").test(text)))
+    return unsummarized
 
   return {
     removed: old.length,
-    messages: [
-      ...cleared.slice(0, 2),
+    messages: withoutStaleReasoning(messages, [
+      ...kept.slice(0, 2),
       { role: "user", content: `${SUMMARY_PREFIX}\n${text}` } satisfies Model.Message,
-      ...(inside ? [cleared[options.keep!]!] : []),
-      ...cleared.slice(cut),
-    ],
+      ...(inside ? [kept[options.keep!]!] : []),
+      ...kept.slice(cut),
+    ]),
     ...keptAt(options.keep === undefined || options.keep < 2 ? options.keep : inside ? 3 : options.keep - cut + 3),
   }
+}
+
+/**
+ * Drops Claude thinking blocks from every assistant message. Call it when no original prefix is intact enough to keep any of them.
+ */
+export function withoutReasoning(messages: readonly Model.Message[]): Model.Message[] {
+  const next = messages.map((message) => (message.role === "assistant" ? dropReasoning(message) : message))
+  return next.some((message, index) => message !== messages[index]) ? next : (messages as Model.Message[])
+}
+
+/**
+ * Claude thinking on an assistant reply belongs to the exact conversation prefix that produced it. Once a
+ * rewrite moves or changes anything before a message, echoing it back fails the provider's prefix checks,
+ * so drop it from every assistant message whose original prefix no longer precedes it unchanged.
+ */
+export function withoutStaleReasoning(
+  original: readonly Model.Message[],
+  messages: readonly Model.Message[],
+): Model.Message[] {
+  const origins = new Map(original.map((message, index) => [message, index] as const))
+  let changed = false
+  const next = messages.map((message, position) => {
+    if (message.role !== "assistant") return message
+    const origin = origins.get(message)
+    const intact =
+      origin === position &&
+      messages.slice(0, position).every((earlier, index) => sameMessage(earlier, original[index]!))
+    if (intact) return message
+    const stripped = dropReasoning(message)
+    if (stripped !== message) changed = true
+    return stripped
+  })
+  return changed ? next : (messages as Model.Message[])
+}
+
+/** Whether a reply carries Claude thinking, which is bound to the conversation before it. */
+export function hasThinking(message: Model.Message): message is Model.AssistantMessage {
+  return message.role === "assistant" && message.extraContent?.thinking !== undefined
+}
+
+/** Gemini thought signatures and other providers' fields are not prefix-bound, and some are required: they stay. */
+function dropReasoning(message: Model.AssistantMessage): Model.AssistantMessage {
+  if (!hasThinking(message)) return message
+  const { extraContent, ...reply } = message
+  const { thinking: _, ...rest } = extraContent!
+  return Object.keys(rest).length ? { ...reply, extraContent: rest } : reply
+}
+
+function sameMessage(left: Model.Message, right: Model.Message) {
+  return left === right || JSON.stringify(left) === JSON.stringify(right)
 }
 
 function keptAt(kept: number | undefined) {

@@ -70,7 +70,7 @@ test("library has recents, artifacts and chats tabs with search, filters and dow
       case "/api/agents":
         return route.fulfill({ json: [agent, researcher] });
       case "/api/runs":
-        return route.fulfill({ json: [] });
+        return route.fulfill({ json: { items: [], nextCursor: null } });
       case "/api/sessions": {
         sessionRequests.push(url);
         const q = (url.searchParams.get("q") ?? "").toLowerCase();

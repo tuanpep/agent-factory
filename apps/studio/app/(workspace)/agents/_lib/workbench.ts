@@ -18,7 +18,17 @@ export function issueSection(path: string): BuildSection | "settings" {
   const [head = ""] = path.split(".");
   if (["name", "description", "category", "mode"].includes(head))
     return "settings";
-  if (["provider", "model", "fallbacks", "routing"].includes(head))
+  if (
+    [
+      "provider",
+      "model",
+      "effort",
+      "thinkingBudget",
+      "maxOutputTokens",
+      "fallbacks",
+      "routing",
+    ].includes(head)
+  )
     return "model";
   if (head === "tools") return "tools";
   if (

@@ -1,6 +1,16 @@
 "use client";
 
-import { Group, Paper, Stack, Text, VisuallyHidden } from "@mantine/core";
+import {
+  Alert,
+  Button,
+  Group,
+  Paper,
+  Stack,
+  Text,
+  Textarea,
+  VisuallyHidden,
+} from "@mantine/core";
+import { IconPencil } from "@tabler/icons-react";
 import { RunTimeline } from "@xone/contracts/run-timeline";
 import dynamic from "next/dynamic";
 import { RunError } from "@xone/ui/components/run-error";
@@ -11,16 +21,18 @@ import { RunToolIssues } from "@xone/ui/components/run-tool-issues";
 import { RunWarnings } from "@xone/ui/components/run-warnings";
 import { RunWrites } from "@xone/ui/components/run-writes";
 import { useTranslations } from "next-intl";
+import { useState, type FormEvent } from "react";
 
 import { client } from "@/modules/auth/client";
 import { downloadKnowledgeDocument } from "../lib/download-knowledge";
+import { errorMessage } from "../lib/format";
 import { known } from "../lib/openui-known";
 import type { OnAnswer, OnReply } from "../lib/reply";
 import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
 import { AgentAnswer } from "./agent-answer";
 import { AgentAvatar } from "./agent-avatar";
-import { CopyAction } from "./icon-action";
+import { CopyAction, IconAction } from "./icon-action";
 import { RunActions, type RunStop } from "./run-actions";
 import { DelegatedDecisions, RunApprovals } from "./run-approvals";
 import { RunArtifacts } from "./run-artifacts";
@@ -47,6 +59,7 @@ export function RunCard({
   onRetryArtifacts,
   reconnecting,
   onFollowUp,
+  onBranch,
 }: {
   run: RunView;
   delegated: RunView[];
@@ -58,6 +71,8 @@ export function RunCard({
   onRetryArtifacts: () => Promise<void>;
   reconnecting: boolean;
   onFollowUp?: (task: string) => void | Promise<void>;
+  /** Regenerates this turn, or with a task sends it again edited. Absent while that is not possible. */
+  onBranch?: (task?: string) => Promise<void>;
 }) {
   const t = useTranslations("Agent");
   const text = RunTimeline.answerText(run);
@@ -68,6 +83,23 @@ export function RunCard({
       : undefined;
   const plan = RunTimeline.currentPlan(run);
   const questions = RunTimeline.questions(run);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [branching, setBranching] = useState(false);
+  const [branchError, setBranchError] = useState<string | null>(null);
+
+  async function branch(task?: string) {
+    if (!onBranch || branching) return;
+    setBranching(true);
+    setBranchError(null);
+    try {
+      await onBranch(task);
+      setDraft(null);
+    } catch (cause) {
+      setBranchError(errorMessage(cause));
+    } finally {
+      setBranching(false);
+    }
+  }
 
   return (
     <Stack
@@ -80,19 +112,75 @@ export function RunCard({
     >
       <Stack gap={4} align="end" className={classes.message}>
         <VisuallyHidden>{t("you")}</VisuallyHidden>
-        <Paper
-          px="md"
-          py="sm"
-          radius="lg"
-          withBorder={false}
-          bg="var(--chat-prompt)"
-          className={classes.prompt}
-        >
-          <Text className={classes.text}>{run.task}</Text>
-        </Paper>
-        <Group className={classes.actions}>
-          <CopyAction text={run.task} label={t("copyMessage")} />
-        </Group>
+        {draft === null ? (
+          <>
+            <Paper
+              px="md"
+              py="sm"
+              radius="lg"
+              withBorder={false}
+              bg="var(--chat-prompt)"
+              className={classes.prompt}
+            >
+              <Text className={classes.text}>{run.task}</Text>
+            </Paper>
+            <Group className={classes.actions} gap={2}>
+              <CopyAction text={run.task} label={t("copyMessage")} />
+              {onBranch && (
+                <IconAction
+                  label={t("editMessage")}
+                  onClick={() => setDraft(run.task)}
+                >
+                  <IconPencil size={16} aria-hidden />
+                </IconAction>
+              )}
+            </Group>
+          </>
+        ) : (
+          <Stack
+            component="form"
+            gap="xs"
+            w="100%"
+            onSubmit={(event: FormEvent) => {
+              event.preventDefault();
+              void branch(draft.trim());
+            }}
+          >
+            <Textarea
+              aria-label={t("editMessage")}
+              value={draft}
+              onChange={(event) => setDraft(event.currentTarget.value)}
+              autosize
+              maxRows={12}
+              autoFocus
+            />
+            <Text size="xs" c="dimmed">
+              {t("branchNotice")}
+            </Text>
+            <Group justify="end" gap="xs">
+              <Button
+                variant="default"
+                size="xs"
+                onClick={() => setDraft(null)}
+              >
+                {t("editCancel")}
+              </Button>
+              <Button
+                type="submit"
+                size="xs"
+                loading={branching}
+                disabled={!onBranch || !draft.trim()}
+              >
+                {t("editSend")}
+              </Button>
+            </Group>
+          </Stack>
+        )}
+        {branchError && (
+          <Alert color="red" role="alert">
+            {branchError}
+          </Alert>
+        )}
       </Stack>
       <Stack gap="md" className={classes.message}>
         <Group gap="sm" wrap="nowrap">
@@ -171,6 +259,8 @@ export function RunCard({
           pinned={latest}
           onOpenActivity={onOpenActivity}
           stop={stop}
+          regenerating={branching}
+          onRegenerate={onBranch && (() => void branch())}
         />
       </Stack>
     </Stack>

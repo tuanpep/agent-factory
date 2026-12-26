@@ -118,13 +118,59 @@ export type ScriptReply = z.infer<typeof ScriptReply>
 export const ApprovalStep = z.strictObject({ tool: toolName, reply: z.enum(["once", "reject", "timeout"]) })
 export type ApprovalStep = z.infer<typeof ApprovalStep>
 
+/** The most times one test run may repeat its case. */
+export const MAX_TRIALS = 20
+
 const name = z.string().trim().min(1).max(120)
 const task = z.string().trim().min(1).max(4000)
+
+/** The most messages one user sends in a conversation, the task included. */
+export const MAX_TURNS = 20
+
+/**
+ * What the user says after the task. `scripted` sends these messages in order. `simulated` lets a model of a Studio
+ * provider play a user with a goal, until it stops itself or the turn limit is reached.
+ */
+export const Conversation = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("scripted"),
+    turns: z
+      .array(task)
+      .min(1)
+      .max(MAX_TURNS - 1),
+  }),
+  z.strictObject({
+    type: z.literal("simulated"),
+    goal: z.string().trim().min(1).max(4000),
+    /** When the user ends the conversation. Unset: once the goal is reached or clearly cannot be. */
+    stop: z.string().trim().min(1).max(2000).optional(),
+    /** Messages the user may send, the task included. */
+    maxTurns: z.number().int().min(2).max(MAX_TURNS).default(5),
+    /** Studio-managed model provider that plays the user. */
+    provider: Id.Provider,
+    /** Model from the provider; unset uses the provider's first model. */
+    model: z.string().trim().min(1).max(200).optional(),
+  }),
+])
+export type Conversation = z.infer<typeof Conversation>
+
+/** What was said in one run of a conversation case. */
+export const Transcript = z.object({
+  turns: z.array(z.object({ user: z.string(), answer: z.string() })),
+  /**
+   * `script_end`: every scripted turn was sent. `user_stopped`: the simulated user ended it. `turn_limit`: it used its
+   * last turn. `agent_stopped`: a run did not complete. `unanswered`: a call nothing in the case answers was made.
+   */
+  ended: z.enum(["script_end", "user_stopped", "turn_limit", "agent_stopped", "unanswered"]),
+})
+export type Transcript = z.infer<typeof Transcript>
 
 /** Create or replace a saved test case. The ID and agent come from the path. */
 export const CaseInput = z.object({
   name,
   task,
+  /** Further turns after the task. Assertions then cover the whole conversation. */
+  conversation: Conversation.optional(),
   assertions: z.array(Assertion).min(1),
   /** Replies of the model in `scripted` runs. */
   script: z.array(ScriptReply).max(100).optional(),
@@ -134,6 +180,10 @@ export const CaseInput = z.object({
    * Cases without them approve every request.
    */
   approvals: z.array(ApprovalStep).max(100).optional(),
+  /** How many times a test run runs the case. Unset runs it once. Spend assertions cover all trials together. */
+  trials: z.number().int().min(1).max(MAX_TRIALS).optional(),
+  /** Fraction of trials that must pass for the case to pass, also in gates. Unset requires every trial. */
+  passRate: z.number().gt(0).max(1).optional(),
 })
 export type CaseInput = z.input<typeof CaseInput>
 
@@ -161,6 +211,24 @@ export const PartOverride = z.object({
   label: z.string().optional(),
 })
 export type PartOverride = z.infer<typeof PartOverride>
+
+/** The most draft cases one request may generate. */
+export const MAX_DRAFTS = 10
+
+export const GenerateInput = z.strictObject({
+  count: z.number().int().min(1).max(MAX_DRAFTS).default(5),
+})
+export type GenerateInput = z.input<typeof GenerateInput>
+
+/** Draft cases a model wrote. None is saved: an author reviews each one and creates it. */
+export const Drafts = z.object({
+  drafts: z.array(CaseInput),
+  /** The knowledge documents the model read excerpts of. */
+  documents: z.array(z.string()),
+  /** US dollars the request cost, when known. */
+  cost: z.number().nonnegative().optional(),
+})
+export type Drafts = z.infer<typeof Drafts>
 
 /** Which agent snapshot to compile, plus optional part version overrides. */
 export const Candidate = z.object({
@@ -218,6 +286,41 @@ export const Identity = z.object({
 })
 export type Identity = z.infer<typeof Identity>
 
+/** What one run of the agent took. `cost` is absent when the model has no configured price. */
+export const Usage = z.object({
+  latencyMs: z.number().nonnegative(),
+  tokens: z.number().int().nonnegative(),
+  cost: z.number().nonnegative().optional(),
+})
+export type Usage = z.infer<typeof Usage>
+
+/** One of the repeated runs of a case. Spend assertions are judged over all trials, so they are not listed here. */
+export const Trial = z.object({
+  status: z.enum(["passed", "failed", "error"]),
+  results: z.array(AssertionResult).default([]),
+  usage: Usage.optional(),
+  unmatched: z.array(z.string()).optional(),
+  error: z.string().optional(),
+  transcript: Transcript.optional(),
+})
+export type Trial = z.infer<typeof Trial>
+
+export const Spread = z.object({ min: z.number(), mean: z.number(), max: z.number() })
+export type Spread = z.infer<typeof Spread>
+
+/** The trials of a case that runs more than once. */
+export const Repetition = z.object({
+  /** Fewer trials than this ran when a spend limit was used up. */
+  requested: z.number().int().positive(),
+  requiredPassRate: z.number().gt(0).max(1),
+  /** Passed trials as a fraction of those that ran. */
+  passRate: z.number().min(0).max(1),
+  trials: z.array(Trial),
+  /** Variation between trials, over those that recorded usage. */
+  spread: z.object({ latencyMs: Spread, tokens: Spread, cost: Spread.optional() }).optional(),
+})
+export type Repetition = z.infer<typeof Repetition>
+
 /** One execution of a saved case against a candidate. */
 export const Run = z.object({
   id: Id.AgentTestRun,
@@ -233,14 +336,12 @@ export const Run = z.object({
   fixtureRevision: z.object({ revision: z.number().int().positive(), hash: z.string() }).optional(),
   /** Calls and approval requests nothing in the case answered. All were denied; none reached a service. */
   unmatched: z.array(z.string()).optional(),
-  /** What the run took. `cost` is absent when the model has no configured price. */
-  usage: z
-    .object({
-      latencyMs: z.number().nonnegative(),
-      tokens: z.number().int().nonnegative(),
-      cost: z.number().nonnegative().optional(),
-    })
-    .optional(),
+  /** What the run took, all trials together. */
+  usage: Usage.optional(),
+  /** What was said, when a conversation case ran once. Repeated, each trial holds its own. */
+  transcript: Transcript.optional(),
+  /** Set when the case runs more than once. `results` then says for each assertion whether it held in every trial. */
+  repetition: Repetition.optional(),
   status: RunStatus,
   results: z.array(AssertionResult).default([]),
   /** Present when status is `error`. */

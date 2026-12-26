@@ -16,6 +16,20 @@ jobs:
   check:
     name: Check and test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17-trixie
+        env:
+          POSTGRES_USER: xone
+          POSTGRES_PASSWORD: xone
+          POSTGRES_DB: xone
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U xone -d xone"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -25,8 +39,60 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Typecheck, lint and auth dependency pins
         run: bun run check
+      # A step rather than a service: a service cannot pass the `server` command MinIO needs.
+      - name: Start MinIO and create the test bucket
+        run: |
+          docker run -d --name minio -p 127.0.0.1:9000:9000 \
+            -e MINIO_ROOT_USER=xone -e MINIO_ROOT_PASSWORD=xone-secret \
+            pgsty/minio:RELEASE.2026-08-04T00-00-00Z server /data
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:9000/minio/health/live
+          docker run --rm --network host --entrypoint sh pgsty/mc:RELEASE.2026-12-07T07-00-00Z -c \
+            "mc alias set local http://127.0.0.1:9000 xone xone-secret && mc mb local/xone-files"
       - name: Test
+        env:
+          XONE_TEST_DATABASE_URL: postgres://xone:xone@127.0.0.1:5432/xone
+          XONE_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+          XONE_TEST_S3_BUCKET: xone-files
+          XONE_TEST_S3_ACCESS_KEY: xone
+          XONE_TEST_S3_SECRET_KEY: xone-secret
         run: bun run test
+
+  sites:
+    name: Build sites and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Install dependencies from the frozen lockfile
+        run: bun install --frozen-lockfile
+      - name: Build Chat, Studio and the landing page
+        run: bun run build
+      - name: Install the browser Playwright drives
+        working-directory: apps/chat
+        run: bunx playwright install --with-deps chromium
+      # Each config starts the seeded server and rebuilds its site to proxy to it.
+      - name: Chat browser tests
+        working-directory: apps/chat
+        run: bun run test:e2e
+      - name: Studio browser tests
+        if: ${{ !cancelled() }}
+        working-directory: apps/studio
+        run: bun run test:e2e
+      - name: Keep failure traces and reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-results
+          path: |
+            apps/chat/test-results
+            apps/chat/playwright-report
+            apps/studio/test-results
+            apps/studio/playwright-report
+          if-no-files-found: ignore
+          retention-days: 14
 
   osv-scanner:
     name: Dependency vulnerability scan

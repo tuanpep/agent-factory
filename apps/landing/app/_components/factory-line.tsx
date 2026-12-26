@@ -1,7 +1,8 @@
-import classes from "./factory-line.module.css";
-import { Sprite } from "./sprite";
+import { PixelSprite } from "@xone/ui/components/pixel-sprite";
 
-const ROBOT = [
+import classes from "./factory-line.module.css";
+
+export const ROBOT = [
   ".....KK",
   ".....KK",
   ".KKKKKKKKKK",
@@ -43,33 +44,33 @@ const LENS = [
 ];
 
 /** A drawing in one ink on white: the robot before it is built. */
-const PLAN = { K: "#2b93ae", C: "#ffffff", B: "#ffffff", Y: "#ffffff" };
+export const PLAN = { K: "#2b93ae", C: "#ffffff", B: "#ffffff", Y: "#ffffff" };
 
 /** The same robot at each stop: drawn, tested, packed, working and inspected. */
 const STATIONS = {
-  design: <Sprite rows={ROBOT} x={8} y={2} colors={PLAN} />,
+  design: <PixelSprite rows={ROBOT} x={8} y={2} colors={PLAN} />,
   test: (
     <>
-      <Sprite rows={ROBOT} x={8} y={2} />
-      <Sprite rows={TICK} x={21} y={3} />
+      <PixelSprite rows={ROBOT} x={8} y={2} />
+      <PixelSprite rows={TICK} x={21} y={3} />
     </>
   ),
   release: (
     <>
-      <Sprite rows={ROBOT} x={8} y={1} />
-      <Sprite rows={CRATE} x={6} y={10} />
+      <PixelSprite rows={ROBOT} x={8} y={1} />
+      <PixelSprite rows={CRATE} x={6} y={10} />
     </>
   ),
   run: (
     <>
-      <Sprite rows={ROBOT} x={8} y={2} />
-      <Sprite rows={SPEED} x={1} y={6} />
+      <PixelSprite rows={ROBOT} x={8} y={2} />
+      <PixelSprite rows={SPEED} x={1} y={6} />
     </>
   ),
   inspect: (
     <>
-      <Sprite rows={ROBOT} x={8} y={2} />
-      <Sprite rows={LENS} x={20} y={6} />
+      <PixelSprite rows={ROBOT} x={8} y={2} />
+      <PixelSprite rows={LENS} x={20} y={6} />
     </>
   ),
 };

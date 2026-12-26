@@ -1,7 +1,6 @@
 export * as Builder from "./builder"
 
 import { AsyncLocalStorage } from "node:async_hooks"
-import { isIP } from "node:net"
 
 /** Default max characters for a registry prompt body when settings do not set `registry.promptMaxChars`. */
 export const DEFAULT_PROMPT_MAX_CHARS = 100_000
@@ -14,8 +13,11 @@ import { Engine } from "@xone/agent/engine"
 import { Guard } from "@xone/agent/guard"
 import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
+import { AnthropicModel } from "@xone/agent/model/anthropic"
+import { Compaction } from "@xone/agent/compaction"
+import { ModelCapabilities } from "@xone/agent/model/capabilities"
 import { Input } from "@xone/agent/input"
-import type { Model } from "@xone/agent/model"
+import { Model } from "@xone/agent/model"
 import { OpenAIModel } from "@xone/agent/model/openai"
 import { RetryModel } from "@xone/agent/model/retry"
 import { ScriptedModel } from "@xone/agent/model/scripted"
@@ -26,6 +28,7 @@ import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentPreview } from "@xone/contracts/agent-preview"
+import { AgentSuggestion as AgentSuggestionContract } from "@xone/contracts/agent-suggestion"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { AgentRelease } from "@xone/contracts/agent-release"
 import { AgentTest } from "@xone/contracts/agent-test"
@@ -64,15 +67,19 @@ import { Trigger } from "@xone/contracts/trigger"
 import { Usage } from "@xone/contracts/usage"
 import { Webhook } from "@xone/contracts/webhook"
 import { Integration } from "@xone/contracts/integration"
-import { Egress } from "@xone/tools/egress"
-import { HttpOperation } from "@xone/tools/http-operation"
 import { HttpRequest } from "@xone/tools/http-request"
 import { Native } from "@xone/tools/native"
 
 import { Access } from "./access"
 import { AgentTestAssertions } from "./agent-test-assertions"
+import { AgentTestConversation } from "./agent-test-conversation"
 import { AgentTestIsolation } from "./agent-test-isolation"
 import { AgentTestStore } from "./agent-test-store"
+import { AgentTestTrials } from "./agent-test-trials"
+import { AgentSuggestions } from "./agent-suggestion"
+import { CaseDrafts } from "./case-drafts"
+import { ChangeStore } from "./change-store"
+import { Definitions } from "./domains/definitions"
 import { AgentStore } from "./agent-store"
 import { AgentPreviewEstimate } from "./agent-preview"
 import type { Artifacts } from "./artifacts"
@@ -83,14 +90,17 @@ import { Extract } from "./extract"
 import { FileStore } from "./file-store"
 import { SkillFiles } from "./file-store/skill-files"
 import { Hash } from "./hash"
-import { KnowledgeFiles } from "./knowledge-files"
-import { KnowledgeIndex } from "./knowledge-index"
+import { Latest } from "./latest"
+import { KnowledgeBases } from "./knowledge-bases"
+import { MemorySemantic } from "./memory-semantic"
 import { KnowledgeStore } from "./knowledge-store"
 import { ManifestExport } from "./manifest-export"
 import { ManifestImport } from "./manifest-import"
 import { MarketplaceCatalog } from "./marketplace"
+import { Connections } from "./connections"
+import { Toolboxes } from "./toolboxes"
+import { conflictFields, inUse, isActor, message, redactText, zodErrors } from "./domains/shared"
 import { McpServers } from "./mcp-servers"
-import { OAuth } from "./oauth"
 import { OpenUI } from "./openui"
 import { MemoryPolicy } from "./memory-policy"
 import { MemoryStore } from "./memory-store"
@@ -103,6 +113,7 @@ import { ProviderSwitch } from "./provider-switch"
 import { ReleaseGate } from "./release-gate"
 import { RunAudit } from "./run-audit"
 import { Completion } from "./completion"
+import { PastScoring } from "./past-scoring"
 import { Sampling } from "./sampling"
 import { Revision } from "./revision"
 import { ScoreStore } from "./score-store"
@@ -111,9 +122,6 @@ import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
 import { ToolboxChanges } from "./toolbox-changes"
-import { ToolboxChecks } from "./toolbox-checks"
-import { ToolboxOpenApi } from "./toolbox-openapi"
-import { ToolboxSemver } from "./toolbox-semver"
 import { ToolboxStore } from "./toolbox-store"
 import { TriggerSignature } from "./trigger-signature"
 import { Webhooks } from "./webhooks"
@@ -167,6 +175,8 @@ export interface Options {
   rateLimit?: RateLimit.Store
   /** Saved agent test cases and their run records. Defaults to memory. */
   agentTests?: AgentTestStore.Store
+  /** Where definition changes are recorded, so processes sharing the stores see each other's. Defaults to memory. */
+  changes?: ChangeStore.Store
   /** Secret reference resolver. Defaults to the names in `env`, the app's environment. */
   secrets?: Secrets.Resolver
   /** Server-level secret references (admin-owned sealed secrets), such as guardrail HTTP credentials. */
@@ -179,6 +189,8 @@ export interface Options {
   connectionStore?: ConnectionStore.Store
   /** Scoped long-term memory. Defaults to memory. */
   memoryStore?: MemoryStore.Store
+  /** In place of the configured memory embedding model, for tests. */
+  memoryEmbedder?: Model.Embedder
   /** Knowledge bases, their documents and searchable chunks. Defaults to memory. */
   knowledgeStore?: KnowledgeStore.Store
   /** Ready artifacts that can be promoted into a knowledge base. */
@@ -224,6 +236,66 @@ export interface Options {
 
 type FieldError = AgentSpecContract.FieldError
 /** What a preview routes with: the inputs and origin of the run it describes, and a region or role to try instead. */
+/** Wraps each store of definitions held in memory so that writing through it is recorded. */
+function trackWrites(options: Options, changed: () => Promise<void>) {
+  return {
+    ...options,
+    agents: ChangeStore.tracked(
+      options.agents,
+      ["create", "update", "saveDraft", "remove", "publish", "promote", "saveMaintainers", "saveChangeRequest"],
+      changed,
+    ),
+    registry: ChangeStore.tracked(
+      options.registry,
+      [
+        "create",
+        "update",
+        "remove",
+        "publish",
+        "promote",
+        "deprecate",
+        "saveMaintainers",
+        "saveChangeRequest",
+        "saveLabelGate",
+        "setCeiling",
+        "setPreferences",
+        "setSettings",
+      ],
+      changed,
+    ),
+    toolboxes: ChangeStore.tracked(
+      options.toolboxes ?? ToolboxStore.memory(),
+      [
+        "create",
+        "save",
+        "publish",
+        "updateVersion",
+        "remove",
+        "saveMaintainers",
+        "saveChangeRequest",
+        "addTest",
+        "saveReview",
+      ],
+      changed,
+    ),
+    providers: ChangeStore.tracked(
+      options.providers ?? ProviderStore.memory(),
+      ["create", "update", "remove"],
+      changed,
+    ),
+    secretStore: ChangeStore.tracked(
+      options.secretStore ?? SecretStore.memory(),
+      ["create", "update", "remove"],
+      changed,
+    ),
+    knowledgeStore: ChangeStore.tracked(
+      options.knowledgeStore ?? KnowledgeStore.memory(),
+      ["createBase", "updateBase", "removeBase"],
+      changed,
+    ),
+  }
+}
+
 export interface RoutingPreview {
   inputs?: Record<string, unknown>
   origin?: Run.Origin
@@ -399,6 +471,13 @@ export interface Info extends Host.Info {
     /** Every stored agent, broken ones included, by name. */
     list(): (AgentSpecContract.Detail & { warnings?: FieldError[] })[]
     create(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
+    /** Proposes a spec, tools and test cases from a description, limited to what the actor can use. Saves nothing. */
+    suggest(
+      input: AgentSuggestionContract.Input,
+      actor?: Auth.Actor,
+    ): Promise<AgentSuggestionContract.Info | { errors: FieldError[] }>
+    /** Saves an agent with no published version. Refuses toolboxes and knowledge bases the actor cannot use. */
+    createDraft(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
     /** Undefined when there is no such agent. */
     update(
       id: string,
@@ -613,6 +692,12 @@ export interface Info extends Host.Info {
    */
   agentTests: {
     /** Undefined when there is no such agent. */
+    /** Draft cases from the agent's prompt and the knowledge the actor's runs could read. Saves nothing. */
+    generate(
+      agentID: string,
+      input: AgentTest.GenerateInput,
+      actor?: Auth.Actor,
+    ): Promise<AgentTest.Drafts | { errors: FieldError[] } | undefined>
     list(agentID: string): Promise<AgentTest.Case[] | undefined>
     get(agentID: string, caseID: string): Promise<AgentTest.Case | undefined>
     create(agentID: string, input: AgentTest.CaseInput): Promise<AgentTest.Case | { errors: FieldError[] } | undefined>
@@ -807,6 +892,8 @@ export interface Info extends Host.Info {
     removeOwned(userID: string, memoryID: string): Promise<boolean>
     /** Every owned entry with its stored revisions for export. */
     exportOwned(userID: string): Promise<Memory.Export>
+    /** Resolves once queued memory embedding is done. */
+    settled(): Promise<void>
     /** Per-user opt-out preference. */
     preferences(userID: string): Promise<Memory.Preferences>
     updatePreferences(userID: string, input: Memory.PreferencesInput): Promise<Memory.Preferences>
@@ -859,6 +946,13 @@ export interface Info extends Host.Info {
     /** What can be ranked in a base the actor can read. */
     index(id: string, actor: Auth.Actor): Promise<Knowledge.IndexStatus | undefined>
     /**
+     * Owner or admin: queues the vectors of one document again after indexing failed or never ran. Undefined when the
+     * base or document does not exist.
+     */
+    retryIndexing(id: string, documentID: string, actor: Auth.Actor): Promise<SavedKnowledgeDocument | undefined>
+    /** Resolves once no background indexing is queued or running in this process. */
+    settled(): Promise<void>
+    /**
      * Stored citations as this actor may see them now: evidence they can no longer read, or that is gone, comes back
      * as an `unavailable` marker.
      */
@@ -880,6 +974,14 @@ export interface Info extends Host.Info {
       actor?: Auth.Actor,
     ): Promise<{ secret: Secret.Metadata } | { errors: Toolbox.FieldError[] } | { conflict: Conflict<Secret.Metadata> }>
     remove(ownerID: string, name: string, actor?: Auth.Actor): Promise<boolean>
+    /** Reads secrets, provider keys and connections from storage again, after they were re-wrapped. */
+    reload(): Promise<void>
+    /** Secrets the platform itself uses by name: signing secrets of webhooks and credentials of HTTP guardrails. */
+    platformRefs(): { name: string; usedBy: string }[]
+    /** Shared connections and published toolboxes that read one user's stored secrets. */
+    ownerUses(ownerID: string): Promise<string[]>
+    /** Deletes every secret and personal connection of one user, and what this process still holds of them. */
+    purgeOwner(ownerID: string, actor?: Auth.Actor): Promise<void>
   }
   /** Personal and shared auth connections, OAuth authorization-code attempts and org client registrations. */
   connections: {
@@ -1007,8 +1109,20 @@ export interface Info extends Host.Info {
   scores: {
     listByAgent(agentID: string): Promise<Score.Info[]>
     listByRun(runID: string): Promise<Score.Info[]>
+    /**
+     * Runs a configured scorer over chosen past runs. The actor must maintain the agent, and only runs the actor may
+     * manage are read. Undefined when there is no such agent.
+     */
+    scoreRuns(
+      agentID: string,
+      input: Score.RunsInput,
+      actor?: Auth.Actor,
+    ): Promise<Score.RunsResult | { errors: FieldError[] } | undefined>
     /** Records the owner's thumbs-up/down feedback on a finished run as a user score. Undefined when missing. */
     feedback(runID: string, input: Score.FeedbackInput): Promise<Score.Info | undefined>
+    labelsByAgent(agentID: string): Promise<Score.Label[]>
+    /** Stores what a person says a scorer's score should have been. Undefined when the run has no such score. */
+    label(runID: string, scoreID: string, userID: string, input: Score.LabelInput): Promise<Score.Label | undefined>
     /** Calls `listener` with every new score. Returns an unsubscribe function. */
     subscribe(listener: (score: Score.Info) => void): () => void
   }
@@ -1024,12 +1138,17 @@ export interface Info extends Host.Info {
   auditConfig(query?: Audit.ConfigQuery): Promise<Audit.ConfigExport>
   catalogTools(query?: Catalog.Query): Catalog.Tool[]
   catalogCategories(): Catalog.CategoryCount[]
+  /**
+   * Brings memory up to date with what other processes stored; `force` reloads even when no change was recorded. True
+   * when it reloaded. Apps call it on a timer.
+   */
+  sync(options?: { force?: boolean }): Promise<boolean>
   /** Closes live MCP connections and stores. */
   close(): Promise<void>
 }
 
-export async function create(config: Config.Resolved, options: Options): Promise<Info> {
-  const auditStore = options.audit ?? AuditStore.memory()
+export async function create(config: Config.Resolved, input: Options): Promise<Info> {
+  const auditStore = input.audit ?? AuditStore.memory()
   const recordConfig = (
     type: Audit.ConfigType,
     actor: string | null,
@@ -1037,73 +1156,27 @@ export async function create(config: Config.Resolved, options: Options): Promise
     version: number | null,
     hash: string | null,
   ) => auditStore.appendConfig({ type, actor, target, version, hash })
-  const agentEntries = await options.agents.entries()
-  const specs = new Map(agentEntries.map((entry) => [entry.value.id, entry.value]))
-  const specRevisions = new Map(agentEntries.map((entry) => [entry.value.id, entry.revision]))
-  const itemEntries = await options.registry.entries()
+  const changes = input.changes ?? ChangeStore.memory()
+  /** The newest stored stamp that memory is known to cover. Read before loading, so a later write shows again. */
+  let seen = await changes.stamp()
+  /** Tells other processes to reload. The write is already committed, so a failure here does not fail it. */
+  const changed = async () => {
+    const next = await changes.mark().catch((cause: unknown) => {
+      console.error("Could not record a definition change; other processes see it at their next full reload.", cause)
+    })
+    // Only this process wrote since it last looked, and it updates its own memory.
+    if (next === seen + 1) seen = next
+  }
+  const options = trackWrites(input, changed)
+  const agentMaps = await Definitions.agents(options.agents)
+  const { specs, specRevisions, agentMaintainers, agentVersionRecords, agentLabels, agentRouting, agentChanges } =
+    agentMaps
+  const registryMaps = await Definitions.registry(options.registry)
+  const { items, itemRevisions, itemMaintainers, itemHistory, itemVersions, deprecatedVersions } = registryMaps
+  const { registryChanges, labelGates } = registryMaps
+  const routingRandom = options.random ?? Math.random
   const withItemRevision = (item: Registry.Item, revision: number): Registry.Item =>
     ({ ...item, revision }) as Registry.Item
-  const items = new Map(itemEntries.map((entry) => [entry.value.id, withItemRevision(entry.value, entry.revision)]))
-  const itemRevisions = new Map(itemEntries.map((entry) => [entry.value.id, entry.revision]))
-  const agentMaintainers = new Map<string, string[]>()
-  const itemMaintainers = new Map<string, string[]>()
-  await Promise.all(
-    itemEntries.map(async (entry) => {
-      itemMaintainers.set(entry.value.id, await options.registry.maintainers(entry.value.id))
-    }),
-  )
-  const agentVersionRecords = new Map<string, AgentStore.VersionRecord[]>()
-  const agentLabels = new Map<string, Record<string, number>>()
-  const agentRouting = new Map<string, Record<string, number>>()
-  const routingRandom = options.random ?? Math.random
-  await Promise.all(
-    agentEntries.map(async (entry) => {
-      const id = entry.value.id
-      const [versions, labels, maintainers, routing] = await Promise.all([
-        options.agents.versions(id),
-        options.agents.labels(id),
-        options.agents.maintainers(id),
-        options.agents.routing(id),
-      ])
-      agentVersionRecords.set(id, versions)
-      agentLabels.set(id, labels)
-      agentMaintainers.set(id, maintainers)
-      agentRouting.set(id, routing)
-    }),
-  )
-  const registryChanges = new Map<string, RegistryStore.ChangeRequestRecord>()
-  for (const change of await options.registry.changeRequests()) registryChanges.set(change.id, change)
-  const agentChanges = new Map<string, AgentStore.ChangeRequestRecord>()
-  for (const change of await options.agents.changeRequests()) agentChanges.set(change.id, change)
-  const itemHistory = new Map(
-    (
-      await Promise.all(
-        itemEntries.map(async (entry) => {
-          const versions = await options.registry.versions(entry.value.id)
-          return [entry.value.id, new Map(versions.map((record) => [record.version, record]))] as const
-        }),
-      )
-    ).filter((entry): entry is readonly [string, Map<number, RegistryStore.VersionRecord>] => entry !== undefined),
-  )
-  const itemVersions = new Map(
-    [...itemHistory].flatMap(([id, versions]) => {
-      const latest = Math.max(0, ...versions.keys())
-      return latest > 0 ? [[id, latest] as const] : []
-    }),
-  )
-  /** Keys `${itemID}:${version}` for published versions marked deprecated (when the store carries that flag). */
-  const deprecatedVersions = new Map<string, true>()
-  await Promise.all(
-    itemEntries.map(async (entry) => {
-      for (const version of await options.registry.versions(entry.value.id)) {
-        const record = version as { deprecated?: boolean; deprecatedAt?: string | null }
-        if (record.deprecated || record.deprecatedAt)
-          deprecatedVersions.set(`${entry.value.id}:${version.version}`, true)
-      }
-    }),
-  )
-  /** Promotion gates keyed by `${itemID}\0${label}`. Missing means `{ requireTests: false }`. */
-  const labelGates = new Map<string, Registry.LabelGate>()
 
   const configState = await options.registry.state()
   const state: {
@@ -1122,40 +1195,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     preferencesRevision: configState.preferences.revision,
   }
   const approvedInternalHosts = () => state.settings.egress.approvedInternalHosts
-  const toolboxStore = options.toolboxes ?? ToolboxStore.memory()
-  const toolboxState = await toolboxStore.load()
-  const toolboxHeads = new Map(toolboxState.heads.map((head) => [head.id, head]))
-  const toolboxMaintainers = new Map<string, string[]>()
-  for (const record of toolboxState.maintainers ?? []) {
-    const list = toolboxMaintainers.get(record.toolboxID) ?? []
-    list.push(record.userID)
-    toolboxMaintainers.set(record.toolboxID, list)
-  }
-  const toolboxVersions = new Map<string, ToolboxStore.VersionRecord[]>()
-  const toolboxSnapshots = new Map<string, ToolboxStore.SnapshotRecord[]>()
-  const toolboxTests = [...toolboxState.tests]
-  const toolboxReviews = new Map<string, ToolboxReview.Record[]>()
-  for (const review of toolboxState.reviews ?? []) {
-    const list = toolboxReviews.get(review.toolboxID) ?? []
-    list.push(review)
-    toolboxReviews.set(review.toolboxID, list)
-  }
-  const toolboxChangeRequests = new Map<string, ToolboxStore.ChangeRequestRecord>()
-  for (const change of toolboxState.changeRequests ?? []) toolboxChangeRequests.set(change.id, change)
-  const confirmationTtlMs = options.confirmationTtlMs ?? 5 * 60_000
-  const confirmations = new Map<string, { binding: string; expiresAt: number }>()
-  const lifecycleAudit: AuditReport.LifecycleEntry[] = []
-  const snapshotKey = (id: string, version: number) => `${id}:${version}`
-  for (const version of toolboxState.versions) {
-    const list = toolboxVersions.get(version.id) ?? []
-    list.push(version)
-    list.sort((a, b) => a.version - b.version)
-    toolboxVersions.set(version.id, list)
-  }
-  for (const snapshot of toolboxState.snapshots) {
-    const key = snapshotKey(snapshot.toolboxID, snapshot.version)
-    toolboxSnapshots.set(key, [...(toolboxSnapshots.get(key) ?? []), snapshot])
-  }
   const isAdminOwner = options.isAdminOwner ?? (() => true)
   const effectiveEnvFallback = (ownerID: string | null, envFallback: boolean) =>
     Secrets.envFallbackAllowed(ownerID, envFallback, isAdminOwner)
@@ -1168,14 +1207,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       ? Promise.resolve("Trigger has no recorded run-as authority; save it again")
       : authorizeRunAs(trigger.runAsBy, trigger.runAs)
   const sessionScoped = new AsyncLocalStorage<{ runID: string }>()
-  const connectionStore = options.connections ?? options.connectionStore ?? ConnectionStore.memory()
-  const connectionRecords = new Map<string, ConnectionStore.Record>()
-  const connectionRevisions = new Map<string, number>()
-  const connectionTokens = new Map<string, string>()
-  const oauthPending = new Map<string, PendingOAuth>()
-  const refreshInFlight = new Map<string, Promise<string>>()
-  const oauthPendingTtlMs = options.oauthPendingTtlMs ?? 10 * 60_000
-  const oauthRefreshSkewMs = options.oauthRefreshSkewMs ?? 60_000
+  const runSecrets = new Map<string, string[]>()
   const secretNames = () => [
     ...state.settings.registry.allowEnv,
     ...[...toolboxVersions.values()]
@@ -1193,9 +1225,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return head && effectiveEnvFallback(head.ownerID, head.envFallback) ? [record.secret] : []
     }),
   ]
-  const secretStore = options.secretStore ?? SecretStore.memory()
+  const secretStore = options.secretStore
   // Every write goes through this: the API, the agent's memory tool and background extraction.
-  const memoryStore = MemoryPolicy.guarded(options.memoryStore ?? MemoryStore.memory(), {
+  const semanticMemory = MemorySemantic.create({
+    store: options.memoryStore ?? MemoryStore.memory(),
+    embedder: options.memoryEmbedder,
+    embedding: () => state.settings.memory.embedding,
+    provider: (id) => {
+      const record = providerRecords.get(id)
+      const apiKey = providerKeys.get(id)
+      return record && apiKey !== undefined ? { baseUrl: record.info.baseUrl, apiKey } : undefined
+    },
+  })
+  const memoryStore = MemoryPolicy.guarded(semanticMemory.store, {
     keys: () => state.settings.memory.preferenceKeys,
     guards: () => [
       ...state.settings.guardrails.flatMap((id) => {
@@ -1210,90 +1252,42 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const run = await options.runs.get(runID)
     return run?.parentRunID ? turnStartedAt(run.parentRunID) : run?.createdAt
   }
-  const knowledgeStore = options.knowledgeStore ?? KnowledgeStore.memory()
-  const knowledgeRecords = new Map<string, Knowledge.Info>()
-  for (const base of await knowledgeStore.listBases()) knowledgeRecords.set(base.id, base)
+  const knowledge = await KnowledgeBases.create({
+    store: options.knowledgeStore,
+    files: options.files,
+    runs: options.runs,
+    artifacts: options.artifacts,
+    embedder: options.embedder,
+    embedding: () => state.settings.knowledge.embedding,
+    context: () => state.settings.knowledge.context,
+    reranker: () => state.settings.knowledge.reranker,
+    ocr: () => state.settings.knowledge.ocr,
+    approvedInternalHosts,
+    resolveSecret: resolveGuardrailSecret,
+    provider: (id) => {
+      const record = providerRecords.get(id)
+      const apiKey = providerKeys.get(id)
+      return record && apiKey !== undefined ? { baseUrl: record.info.baseUrl, apiKey } : undefined
+    },
+    currentProvider: (id) => currentProvider(id),
+    removalBlocked: (id) => {
+      const users = [
+        ...new Set([
+          ...[...specs.values()].filter((spec) => (spec.knowledgeBases ?? []).includes(id)),
+          ...releaseUsersOf(id),
+        ]),
+      ]
+      return users.length ? inUse(["id"], "Used by", users) : undefined
+    },
+    serialize,
+    refresh,
+    zodErrors,
+  })
+  const knowledgeRecords = knowledge.records
+  const knowledgeCanRead = knowledge.canRead
   const readableKnowledge = Access.canRetrieveKnowledge
-  const knowledgeCanRead = (base: Knowledge.Info, actor?: Auth.Actor) => !actor || Access.canReadKnowledge(base, actor)
-  const requireKnowledgeManage = (base: Knowledge.Info, actor: Auth.Actor) => {
-    if (!Access.canManage(base.ownerID, actor))
-      throw new Access.ForbiddenError("Only the knowledge base owner or an admin may change it")
-  }
-  async function ingestKnowledgeDocument(
-    base: Knowledge.Info,
-    input: { name: string; contentType: string; bytes: Uint8Array<ArrayBuffer>; extractAs?: string },
-  ): Promise<SavedKnowledgeDocument> {
-    if (input.bytes.byteLength > Knowledge.MAX_DOCUMENT_BYTES)
-      return {
-        errors: [{ path: ["file"], message: `The document is larger than ${Knowledge.MAX_DOCUMENT_BYTES} bytes` }],
-      }
-    const documents = await knowledgeStore.listDocuments(base.id)
-    if (documents.some((document) => document.name.toLowerCase() === input.name.toLowerCase()))
-      return {
-        errors: [{ path: ["name"], message: `The knowledge base already has a document named '${input.name}'` }],
-      }
-    const extracted = await Extract.text(input.bytes, input.extractAs ?? input.name).catch(
-      (cause: unknown) => cause as Error,
-    )
-    if (extracted instanceof Error) return { errors: [{ path: ["file"], message: extracted.message }] }
-    const chunks = KnowledgeIndex.chunk(extracted)
-    const embedder = configuredEmbedder()
-    const embedding = embedder
-      ? await embedPassages(embedder, chunks).catch((cause: unknown) => cause as Error)
-      : undefined
-    if (embedding instanceof Error)
-      return {
-        errors: [{ path: ["file"], message: `Could not embed the document: ${embedding.message}` }],
-      }
-    const document: Knowledge.Document = {
-      id: Id.create("knowledgeDocument"),
-      knowledgeBaseID: base.id,
-      name: input.name,
-      contentType: input.contentType,
-      sizeBytes: input.bytes.byteLength,
-      chars: extracted.length,
-      chunks: chunks.length,
-      uploadedAt: new Date().toISOString(),
-      revision: KnowledgeIndex.revision(input.bytes),
-    }
-    await KnowledgeFiles.put(options.files, document, input.bytes, extracted)
-    try {
-      await knowledgeStore.addDocument(document, chunks, embedding)
-    } catch (cause) {
-      await options.files.remove(KnowledgeFiles.keys(document))
-      throw cause
-    }
-    const updated = await knowledgeStore.getBase(base.id)
-    if (updated) knowledgeRecords.set(base.id, updated)
-    return { document }
-  }
-  const knowledgeToolStore: NonNullable<Native.Options["knowledge"]> = {
-    async list({ baseIDs, userID }) {
-      return baseIDs.flatMap((id) => {
-        const base = knowledgeRecords.get(id)
-        return base && readableKnowledge(base, userID)
-          ? [{ id: base.id, name: base.name, description: base.description }]
-          : []
-      })
-    },
-    async search({ baseIDs, userID, query, limit }) {
-      const allowed = baseIDs.filter((id) => {
-        const base = knowledgeRecords.get(id)
-        return base !== undefined && readableKnowledge(base, userID)
-      })
-      if (!allowed.length) return []
-      return searchKnowledge(allowed, query, limit)
-    },
-    async read({ baseIDs, userID, documentID }) {
-      const document = await knowledgeStore.getDocument(documentID)
-      if (!document || !baseIDs.includes(document.knowledgeBaseID)) return undefined
-      const base = knowledgeRecords.get(document.knowledgeBaseID)
-      if (!base || !readableKnowledge(base, userID)) return undefined
-      return { document, knowledgeBaseName: base.name, chunks: await knowledgeStore.documentChunks(documentID) }
-    },
-  }
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
-  const providerStore = options.providers ?? ProviderStore.memory()
+  const providerStore = options.providers
   const triggerStore = options.triggers ?? TriggerStore.memory()
   const integrations = Integrations.create({
     store: triggerStore,
@@ -1317,91 +1311,69 @@ export async function create(config: Config.Resolved, options: Options): Promise
   /** Values resolved for HTTP guardrail credentials, kept for redacting records, events and test results. */
   const guardrailSecrets = new Map<string, string>()
   const webhookSecrets = new Map<string, string>()
-  const rememberProvider = async (record: ProviderStore.Record) => {
-    providerRecords.set(record.info.id, record)
-    providerKeys.delete(record.info.id)
-    providerKeyErrors.delete(record.info.id)
-    if (!secretBox) {
-      providerKeyErrors.set(
-        record.info.id,
-        `The API key for model provider '${record.info.name}' cannot be decrypted: no secret keyring is configured`,
-      )
-      return
-    }
-    try {
-      providerKeys.set(record.info.id, await secretBox.open(record.info.id, "API_KEY", record.sealed))
-    } catch (cause) {
-      providerKeyErrors.set(
-        record.info.id,
-        `The API key for model provider '${record.info.name}' could not be decrypted: ${message(cause)}`,
-      )
-    }
+  /** The provider's key, or why it has none. Nothing is stored, so callers can apply it together with its record. */
+  const openProvider = async (record: ProviderStore.Record): Promise<{ key: string } | { error: string }> => {
+    const { name, id } = record.info
+    if (!secretBox)
+      return { error: `The API key for model provider '${name}' cannot be decrypted: no secret keyring is configured` }
+    return secretBox.open(id, "API_KEY", record.sealed, "provider-key").then(
+      (key) => ({ key }),
+      (cause: unknown) => ({
+        error: `The API key for model provider '${name}' could not be decrypted: ${message(cause)}`,
+      }),
+    )
   }
-  for (const entry of await providerStore.entries()) {
-    providerRevisions.set(entry.value.info.id, entry.revision)
-    await rememberProvider(entry.value)
+  /** Moves on every provider write this process applies to the maps below. */
+  let providerWrites = 0
+  const setProvider = (entry: Revision.Entry<ProviderStore.Record>, opened: { key: string } | { error: string }) => {
+    const { id } = entry.value.info
+    providerRecords.set(id, entry.value)
+    providerRevisions.set(id, entry.revision)
+    providerKeys.delete(id)
+    providerKeyErrors.delete(id)
+    if ("key" in opened) providerKeys.set(id, opened.key)
+    else providerKeyErrors.set(id, opened.error)
   }
-  const embedders = new Map<string, Model.Embedder>()
-  const configuredEmbedder = (): Model.Embedder | undefined => {
-    if (options.embedder) return options.embedder
-    const setting = state.settings.knowledge.embedding
-    if (!setting) return undefined
-    const record = providerRecords.get(setting.provider)
-    const apiKey = providerKeys.get(setting.provider)
-    if (!record || apiKey === undefined) return undefined
-    const key = JSON.stringify([setting.provider, setting.model, record.info.baseUrl ?? null, apiKey])
-    const cached = embedders.get(key)
-    if (cached) return cached
-    const adapter = OpenAIModel.createEmbedder({
-      apiKey,
-      ...(record.info.baseUrl === undefined ? {} : { baseURL: record.info.baseUrl }),
-      model: setting.model,
-    })
-    const built: Model.Embedder = {
-      id: `${setting.provider}/${setting.model}`,
-      embed: (texts) => adapter.embed(texts),
-    }
-    embedders.set(key, built)
-    return built
+  const forgetProvider = (id: string) => {
+    providerRecords.delete(id)
+    providerRevisions.delete(id)
+    providerKeys.delete(id)
+    providerKeyErrors.delete(id)
   }
-  const embedPassages = async (
-    embedder: Model.Embedder,
-    texts: readonly string[],
-  ): Promise<KnowledgeStore.ChunkEmbedding> => {
-    const vectors = await embedder.embed(texts)
-    if (vectors.length !== texts.length || vectors.some((vector) => !vector.length))
-      throw new Error(`The embedding model returned ${vectors.length} vectors for ${texts.length} passages`)
-    return { model: embedder.id, vectors }
-  }
-  const embedQuery = async (embedder: Model.Embedder, query: string): Promise<number[] | undefined> => {
-    const vector = await embedder
-      .embed([query])
-      .then((vectors) => vectors[0])
-      .catch(() => undefined)
-    return vector?.length ? vector : undefined
-  }
-  const searchKnowledge = async (
-    baseIDs: readonly string[],
-    query: string,
-    limit: number,
-    mode: Knowledge.SearchMode = "hybrid",
-  ): Promise<Knowledge.Hit[]> => {
-    if (!baseIDs.length) return []
-    if (mode === "hybrid") {
-      const embedder = configuredEmbedder()
-      if (embedder) {
-        const vector = await embedQuery(embedder, query)
-        if (vector)
-          return knowledgeStore.search({
-            baseIDs,
-            query,
-            limit,
-            queryVector: vector,
-            embeddingModel: embedder.id,
-          })
+  /** Loads what other processes changed; true when something did. */
+  const refreshProviders = Latest.loader({
+    writes: () => providerWrites,
+    load: async () => {
+      const entries = await providerStore.entries()
+      const changed = entries.filter((entry) => providerRevisions.get(entry.value.info.id) !== entry.revision)
+      return {
+        entries,
+        opened: await Promise.all(changed.map(async (entry) => ({ entry, key: await openProvider(entry.value) }))),
       }
-    }
-    return knowledgeStore.search({ baseIDs, query, limit })
+    },
+    apply: ({ entries, opened }) => {
+      const stored = new Set(entries.map((entry) => entry.value.info.id))
+      const removed = [...providerRecords.keys()].filter((id) => !stored.has(id))
+      removed.forEach(forgetProvider)
+      opened.forEach((item) => setProvider(item.entry, item.key))
+      return removed.length > 0 || opened.length > 0
+    },
+  })
+  await refreshProviders()
+  /** The provider as stored now. Every model call asks, so a key replaced or removed anywhere is not used again. */
+  const currentProvider = async (id: string) => {
+    const name = providerRecords.get(id)?.info.name ?? id
+    if (await refreshProviders()) refresh()
+    const record = providerRecords.get(id)
+    if (!record) throw new Model.Error("auth", `Model provider '${name}' was removed.`)
+    const apiKey = providerKeys.get(id)
+    if (apiKey === undefined)
+      throw new Model.Error(
+        "auth",
+        providerKeyErrors.get(id) ?? `The API key for model provider '${name}' is unavailable.`,
+      )
+    const { kind, baseUrl } = record.info
+    return { kind, apiKey, ...(baseUrl === undefined ? {} : { baseURL: baseUrl }) }
   }
   const secretPlaintexts = new Map<string, string>()
   const secretErrors = new Map<string, string>()
@@ -1409,56 +1381,71 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const secretRevisions = new Map<string, number>()
   const secretCreated = new Map<string, string>()
   const secretKey = (ownerID: string, name: string) => `${ownerID}:${name}`
-  const rememberSecret = async (entry: Revision.Entry<SecretStore.Record>, plaintext: string | undefined) => {
+  const secretCiphertexts = new Map<string, string>()
+  const sealedID = (sealed: SecretBox.Sealed) => `${sealed.keyID}:${sealed.nonce}:${sealed.ciphertext}`
+  const openSecret = async (record: SecretStore.Record): Promise<{ value: string } | { error: string }> => {
+    if (!secretBox) return { error: `Secret '${record.name}' cannot be decrypted: no secret keyring is configured` }
+    return secretBox.open(record.ownerID, record.name, record.sealed, "user-secret").then(
+      (value) => ({ value }),
+      (cause: unknown) => ({ error: message(cause) }),
+    )
+  }
+  /** Moves on every secret write this process applies to the maps above. */
+  let secretWrites = 0
+  const setSecret = (entry: Revision.Entry<SecretStore.Record>, opened: { value: string } | { error: string }) => {
     const record = entry.value
     const key = secretKey(record.ownerID, record.name)
     secretRevisions.set(key, entry.revision)
     secretCreated.set(key, record.createdAt)
     secretMetadata.set(key, { ownerID: record.ownerID, name: record.name, updatedAt: record.updatedAt })
-    secretErrors.delete(key)
-    if (plaintext !== undefined) {
-      secretPlaintexts.set(key, plaintext)
-      return
-    }
+    secretCiphertexts.set(key, sealedID(record.sealed))
     secretPlaintexts.delete(key)
-    if (!secretBox) {
-      secretErrors.set(key, `Secret '${record.name}' cannot be decrypted: no secret keyring is configured`)
-      return
-    }
-    try {
-      secretPlaintexts.set(key, await secretBox.open(record.ownerID, record.name, record.sealed))
-    } catch (cause) {
-      secretErrors.set(key, message(cause))
-    }
+    secretErrors.delete(key)
+    if ("value" in opened) secretPlaintexts.set(key, opened.value)
+    else secretErrors.set(key, opened.error)
   }
-  for (const entry of await secretStore.entries()) {
-    await rememberSecret(entry, undefined)
+  const forgetSecret = (key: string) => {
+    secretRevisions.delete(key)
+    secretCreated.delete(key)
+    secretPlaintexts.delete(key)
+    secretErrors.delete(key)
+    secretMetadata.delete(key)
+    secretCiphertexts.delete(key)
   }
-  async function refreshConnections() {
-    const entries = await connectionStore.entries()
-    const records = new Map<string, ConnectionStore.Record>()
-    const revisions = new Map<string, number>()
-    const tokens = new Map<string, string>()
-    for (const entry of entries) {
-      const record = entry.value
-      records.set(record.id, record)
-      revisions.set(record.id, entry.revision)
-      if (!record.sealed.accessToken || !secretBox) continue
-      try {
-        tokens.set(record.id, await ConnectionStore.open(secretBox, record, "accessToken", record.sealed.accessToken))
-      } catch {
-        // An undecryptable token cannot be resolved or redacted; resolution reports the error when it is used.
+  /** Loads what other processes changed; unchanged secrets are not decrypted again. */
+  const refreshSecrets = Latest.loader({
+    writes: () => secretWrites,
+    load: async () => {
+      const entries = await secretStore.entries()
+      const changed = entries.filter((entry) => {
+        const key = secretKey(entry.value.ownerID, entry.value.name)
+        return (
+          secretRevisions.get(key) !== entry.revision || secretCiphertexts.get(key) !== sealedID(entry.value.sealed)
+        )
+      })
+      return {
+        entries,
+        opened: await Promise.all(changed.map(async (entry) => ({ entry, value: await openSecret(entry.value) }))),
       }
-    }
-    connectionRecords.clear()
-    connectionRevisions.clear()
-    connectionTokens.clear()
-    for (const [id, record] of records) connectionRecords.set(id, record)
-    for (const [id, revision] of revisions) connectionRevisions.set(id, revision)
-    for (const [id, token] of tokens) connectionTokens.set(id, token)
+    },
+    apply: ({ entries, opened }) => {
+      const stored = new Set(entries.map((entry) => secretKey(entry.value.ownerID, entry.value.name)))
+      for (const key of [...secretRevisions.keys()]) if (!stored.has(key)) forgetSecret(key)
+      opened.forEach((item) => setSecret(item.entry, item.value))
+    },
+  })
+  /** Before a value is sent: one replaced or deleted anywhere is never used from memory. */
+  async function syncSecret(ownerID: string | null, name: string) {
+    if (ownerID === null) return
+    const key = secretKey(ownerID, name)
+    const record = await secretStore.get(ownerID, name)
+    if (!record) return void (await refreshSecrets())
+    if (secretCiphertexts.get(key) !== sealedID(record.sealed)) await refreshSecrets()
+    const now = Date.now()
+    if (record.lastUsedAt !== undefined && now - Date.parse(record.lastUsedAt) < 3_600_000) return
+    await secretStore.touch(ownerID, name, new Date(now).toISOString())
   }
-  const unwatchConnections = watchConnectionWrites(connectionStore, refreshConnections)
-  await refreshConnections()
+  await refreshSecrets()
   const envResolver = options.secrets ?? Secrets.fromEnv(options.env ?? {}, secretNames)
   const secrets = Secrets.scoped(envResolver, {
     get(ownerID, name) {
@@ -1485,6 +1472,25 @@ export async function create(config: Config.Resolved, options: Options): Promise
     ]
       .filter((value) => value.length > 0)
       .toSorted((a, b) => b.length - a.length)
+  const connectionStore = options.connections ?? options.connectionStore ?? ConnectionStore.memory()
+  const connections = await Connections.create({
+    options: { ...options, connections: connectionStore },
+    secretBox,
+    secrets,
+    syncSecret,
+    recordConfig,
+    effectiveEnvFallback,
+    sessionScoped,
+    runSecrets,
+    approvedInternalHosts,
+    activeHead: (id) => toolboxes.activeHead(id),
+    publishedOf: (head) => toolboxes.publishedOf(head),
+    draftOf: (head) => toolboxes.draftOf(head),
+    versionsOf: (id) => toolboxes.versionsOf(id),
+    serialize,
+    changed,
+  })
+  const { connectionRecords, refreshConnections, unwatchConnections, pickConnection, connectionState } = connections
   /** Resolves one webhook target's signing secret from the server resolver, then the environment. */
   async function resolveWebhookSecret(name: string) {
     let value: string | undefined
@@ -1551,8 +1557,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       const timestamp = String(Math.floor(Date.now() / 1000))
       await Promise.allSettled(
         targets.map(async (target) => {
-          const secretName =
-            target.secretRef ?? target.secret ?? target.secretName ?? target.signingSecretRef ?? target.signingSecret
+          const secretName = webhookSecretName(target)
           if (!secretName) return
           const secret = await resolveWebhookSecret(secretName)
           if (!secret) return
@@ -1580,7 +1585,34 @@ export async function create(config: Config.Resolved, options: Options): Promise
     options.env ?? {},
     () => state.settings.registry.allowEnv,
     () => redactionValues(),
+    approvedInternalHosts,
   )
+  const toolboxes = await Toolboxes.create({
+    options,
+    settings: () => state.settings,
+    agents: () => specs.values(),
+    releaseUsersOf,
+    ceiling,
+    refresh,
+    serialize,
+    mcp,
+    secrets,
+    syncSecret,
+    effectiveEnvFallback,
+    redactionValues,
+    guardrailSecrets,
+    runSecrets,
+    sessionScoped,
+    memoryStore,
+    turnStartedAt,
+    knowledge,
+    approvedInternalHosts,
+    connections,
+  })
+  const { toolboxVersions, toolboxHeads, reconnectToolboxMcp } = toolboxes
+  const { secretValuesForPins, runSecretValues, semverOf, versionsOf, canReadHead } = toolboxes
+  const { toolboxCatalog, toolboxVersionCatalog, recoverPins, operationNameForPin } = toolboxes
+  const marketplace = MarketplaceCatalog.create({ toolboxes, serialize })
   await reconnectToolboxMcp()
   const compiled = new Map<string, CompiledInfo>()
   const pinnedCompiled = new Map<string, CompiledInfo | null>()
@@ -1590,6 +1622,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
   const compileKey = (id: string, version: number | "draft") => `${id}:${version}`
   // Writes run one at a time, so a name check and its insert cannot interleave with another's.
   let writing: Promise<unknown> = Promise.resolve()
+  let closed = false
   await migrateSkillFiles()
   refresh()
 
@@ -1616,7 +1649,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
       return restoreAgent(info)
     },
   }
-  const runSecrets = new Map<string, string[]>()
   const runs: Store.Store = {
     ...options.runs,
     create: async (input) => {
@@ -1640,12 +1672,17 @@ export async function create(config: Config.Resolved, options: Options): Promise
     finish: async (runID, owner, outcome) => {
       const values = await runSecretValues(runID)
       const event = await options.runs.finish(runID, owner, Redact.value(outcome, values) as Store.Outcome)
+      // The live stream was flushed before this, so nothing needs the run's plaintext values any more.
+      runSecrets.delete(runID)
       if (event) {
         scheduleScoring(runID)
         sampling.completed(runID)
       }
       return event
     },
+    sendMessage: async (runID, message, liveSince) =>
+      options.runs.sendMessage(runID, Redact.text(message, await runSecretValues(runID)), liveSince),
+    relay: (signal) => options.runs.relay(signal),
     checkpoint: async (runID, snapshot, owner) => {
       const values = await runSecretValues(runID)
       const safe = Redact.value(snapshot, values) as Parameters<Store.Store["checkpoint"]>[1]
@@ -1724,13 +1761,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   const host = Host.create(config, registry, {
+    currentProvider,
     store: runs,
     authorize: authorizeCall,
     approveSwitch: async (input) =>
       ProviderSwitch.refusal({
         ...input,
         approvals: switchApprovals(),
-        maxTokens: (input.agent as ReleasedAgent).release?.maxTokens ?? state.settings.maxTokens,
+        maxTokens:
+          input.agent.maxOutputTokens ?? (input.agent as ReleasedAgent).release?.maxTokens ?? state.settings.maxTokens,
       }),
     model: options.model,
     workspaceFiles: async (runID) => {
@@ -1781,8 +1820,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return [
           {
             kind: record.info.kind,
+            api: record.info.api,
             providerID: fallback.provider,
             model: fallback.model,
+            capabilities: ModelCapabilities.of(record.info, fallback.model),
             apiKey,
             ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
             ...(price ? { price } : {}),
@@ -1799,8 +1840,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ...base,
         provider: {
           kind: record.info.kind,
+          api: record.info.api,
           providerID: agent.provider,
           model,
+          capabilities: ModelCapabilities.of(record.info, model),
           apiKey,
           ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
           ...(price ? { price } : {}),
@@ -1865,7 +1908,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const spec = record?.spec ?? specs.get(run.agentID)
     const scorers = spec?.scoring?.scorers ?? []
     if (!spec || !scorers.length) return
-    const agentVersion = agentVersionFor(run)
     const events = await options.runs.events(runID)
     const messages = await options.runs.messages(runID)
     const existing = new Set(
@@ -1880,12 +1922,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
         if (judgeBudgetRemaining() <= 0) continue
         const model = host.modelFor(spec, check.model)
         const prompt = Scoring.judgeMessages({ run, events, messages, rubric: check.rubric, secrets })
-        const response = await model.generate({ messages: prompt }).catch((cause: unknown) => {
+        const request = { messages: prompt, outputSchema: Scoring.VERDICT_SCHEMA }
+        const response = await model.generate(request).catch((cause: unknown) => {
           console.error(`Judge scorer '${scorer.id}' failed for run ${runID}:`, cause)
           return undefined
         })
         if (!response) continue
         judgeSpend = { ...judgeSpend, cost: judgeSpend.cost + (response.usage?.cost ?? 0) }
+        // A cut-off verdict is no verdict: it is not scored.
+        if (response.finishReason === "length") {
+          console.error(`Judge scorer '${scorer.id}' reply for run ${runID} was cut off at the output limit.`)
+          continue
+        }
         const verdict = Scoring.parseVerdict(response.message.content ?? "")
         outcome = verdict ?? { value: 0, reason: "Judge returned an unreadable verdict" }
       } else if (check.type === "output_valid") {
@@ -1893,19 +1941,221 @@ export async function create(config: Config.Resolved, options: Options): Promise
       } else {
         outcome = Scoring.evaluateAssertion(check, run, events)
       }
-      const score = Score.Info.parse({
+      await recordScorerScore(run, scorer.id, outcome, secrets)
+    }
+  }
+
+  function recordScorerScore(run: Run.Info, scorerID: string, outcome: Scoring.Outcome, secrets: readonly string[]) {
+    return recordScore(
+      Score.Info.parse({
         id: Id.create("score"),
-        runID,
+        runID: run.id,
         agentID: run.agentID,
-        agentVersion,
-        scorerID: scorer.id,
+        agentVersion: agentVersionFor(run),
+        scorerID,
         value: outcome.value,
         reason: Scoring.redactReason(outcome.reason, secrets),
         source: "scorer",
         createdAt: new Date().toISOString(),
+      }),
+    )
+  }
+
+  /** Only the named provider and model, and their price, so no fallback with another price can answer. */
+  function pricedJudge(provider: string | undefined, model: string | undefined): Sampling.Judge | undefined {
+    // A named provider that cannot be used must not silently become another one.
+    const record = provider === undefined || !providerKeys.has(provider) ? undefined : providerRecords.get(provider)
+    const name = model ?? record?.info.models[0]
+    if (!provider || !record || !name) return undefined
+    const price = record.info.pricing?.[name]
+    return { model: host.modelFor({ provider }, name), ...(price ? { price } : {}) }
+  }
+
+  /** Requests that spend on past runs go one at a time, so two never pass the daily budget together. */
+  const pastScoringQueue = Queue.create()
+
+  async function scorePastRuns(
+    agentID: string,
+    raw: Score.RunsInput,
+    actor?: Auth.Actor,
+  ): Promise<Score.RunsResult | { errors: FieldError[] } | undefined> {
+    const spec = specs.get(agentID)
+    if (!spec) return undefined
+    if (actor) requireAgentMaintainer(agentID, actor)
+    const parsed = Score.RunsInput.safeParse(raw)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const input = parsed.data
+    const scorer = spec.scoring?.scorers.find((entry) => entry.id === input.scorerID)
+    if (!scorer) return { errors: [{ path: ["scorerID"], message: `The agent has no scorer '${input.scorerID}'` }] }
+    const judge =
+      scorer.check.type === "judge" ? pricedJudge(spec.provider, scorer.check.model ?? spec.model) : undefined
+    const price = judge?.price
+    // A cost limit cannot hold a call whose price is unknown.
+    if (scorer.check.type === "judge" && !price)
+      return {
+        errors: [
+          { path: ["scorerID"], message: "A judge needs a model provider on the agent with a price for its model" },
+        ],
+      }
+    return pastScoringQueue("past", () =>
+      PastScoring.score(
+        {
+          runs: options.runs,
+          scores: (runID) => scoreStore.listByRun(runID),
+          queue: scoringQueue,
+          secrets: runSecretValues,
+          record: recordScorerScore,
+          budget: judgeBudgetRemaining,
+          spend: (cost) => {
+            // Rolls the day over before adding.
+            judgeBudgetRemaining()
+            judgeSpend = { ...judgeSpend, cost: judgeSpend.cost + cost }
+          },
+          maxTokens: () => state.settings.maxTokens,
+        },
+        {
+          agentID,
+          scorer,
+          runIDs: input.runIDs,
+          maxCost: input.maxCost,
+          ...(judge && price ? { judge: { model: judge.model, price } } : {}),
+          allowed: (run) => !actor || Access.canManage(run.userID ?? null, actor),
+        },
+      ),
+    )
+  }
+
+  async function generateCases(
+    agentID: string,
+    raw: AgentTest.GenerateInput,
+    actor?: Auth.Actor,
+  ): Promise<AgentTest.Drafts | { errors: FieldError[] } | undefined> {
+    const spec = specs.get(agentID)
+    if (!spec) return undefined
+    if (actor) requireAgentMaintainer(agentID, actor)
+    const parsed = AgentTest.GenerateInput.safeParse(raw)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const { count } = parsed.data
+    const agent = registry.get(agentID)
+    const secrets = redactionValues()
+    const excerpts = (await knowledge.excerpts(spec.knowledgeBases ?? [], actor?.id, CaseDrafts.EXCERPT_CHARS)).map(
+      (excerpt) => ({ ...excerpt, text: redactText(excerpt.text, secrets) }),
+    )
+    const documents = [...new Set(excerpts.map((excerpt) => excerpt.document))]
+    const tools = agent ? host.engine.toolNames(agent) : []
+    const messages = CaseDrafts.messages(
+      {
+        description: redactText(spec.description ?? "", secrets),
+        prompt: redactText(agent?.prompt ?? spec.prompt ?? "", secrets),
+        tools,
+        excerpts,
+      },
+      count,
+    )
+    const response = await host
+      .modelFor(spec)
+      .generate({ messages, outputSchema: CaseDrafts.SCHEMA, signal: AbortSignal.timeout(120_000) })
+      .catch((cause: unknown) => ({ failed: redactText(message(cause), redactionValues()) }))
+    if ("failed" in response) return { errors: [{ path: ["model"], message: response.failed }] }
+    const judge = spec.provider !== undefined && providerKeys.has(spec.provider) ? spec.provider : undefined
+    const drafts = CaseDrafts.parse(redactText(response.message.content ?? "", redactionValues()), {
+      count,
+      tools,
+      documents,
+      ...(judge ? { judge } : {}),
+    })
+    if (!drafts.length)
+      return { errors: [{ path: ["model"], message: "The model returned no usable test case. Try again." }] }
+    const cost = response.usage?.cost
+    return AgentTest.Drafts.parse({ drafts, documents, ...(cost === undefined ? {} : { cost }) })
+  }
+
+  /** Published toolboxes and knowledge bases an agent of this author could use, as a suggestion may name them. */
+  function usableResources(actor?: Auth.Actor) {
+    const tools = toolboxes.toolboxes.list(actor).flatMap((summary): AgentSuggestions.Toolbox[] => {
+      if (!summary.enabled || summary.build === null || summary.yankedAt) return []
+      const found = toolboxCatalog(summary.id, summary.build)
+      if ("error" in found) return []
+      const operations = found.tools.flatMap((tool) => {
+        const operation = found.operations[tool.name]
+        const risk = tool.risk ?? (tool.readOnly ? ("read" as const) : ("write" as const))
+        return operation ? [{ operation, tool: tool.name, description: tool.description, risk }] : []
       })
-      await recordScore(score)
+      return operations.length
+        ? [{ toolbox: summary.id, name: summary.name, version: summary.semver ?? summary.build, operations }]
+        : []
+    })
+    const bases = [...knowledgeRecords.values()]
+      .filter((base) => !actor || readableKnowledge(base, actor.id))
+      .map((base) => ({ id: base.id, name: base.name, description: base.description }))
+      .toSorted((a, b) => a.name.localeCompare(b.name))
+    return { toolboxes: tools, knowledgeBases: bases }
+  }
+
+  async function suggestAgent(
+    raw: AgentSuggestionContract.Input,
+    actor?: Auth.Actor,
+  ): Promise<AgentSuggestionContract.Info | { errors: FieldError[] }> {
+    await refreshConnections()
+    const parsed = AgentSuggestionContract.Input.safeParse(raw)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    const { provider } = parsed.data
+    if (provider !== undefined && !providerKeys.has(provider))
+      return { errors: [{ path: ["provider"], message: "That model provider cannot be used" }] }
+    const secrets = redactionValues()
+    const usable = usableResources(actor)
+    const material = {
+      description: redactText(parsed.data.description, secrets),
+      toolboxes: usable.toolboxes.map((box) => ({
+        ...box,
+        operations: box.operations.map((entry) => ({
+          ...entry,
+          description: redactText(entry.description, secrets),
+        })),
+      })),
+      knowledgeBases: usable.knowledgeBases.map((base) => ({
+        ...base,
+        description: redactText(base.description, secrets),
+      })),
     }
+    const response = await host
+      .modelFor(provider === undefined ? {} : { provider })
+      .generate({
+        messages: AgentSuggestions.messages(material),
+        outputSchema: AgentSuggestions.SCHEMA,
+        signal: AbortSignal.timeout(120_000),
+      })
+      .catch((cause: unknown) => ({ failed: redactText(message(cause), redactionValues()) }))
+    if ("failed" in response) return { errors: [{ path: ["model"], message: response.failed }] }
+    const suggestion = AgentSuggestions.parse(redactText(response.message.content ?? "", redactionValues()), {
+      ...material,
+      taken: [...specs.values()].map((spec) => spec.name),
+      ...(provider === undefined ? {} : { judge: provider }),
+    })
+    if (!suggestion) return { errors: [{ path: ["model"], message: "The model returned no usable draft. Try again." }] }
+    const cost = response.usage?.cost
+    return { ...suggestion, ...(cost === undefined ? {} : { cost }) }
+  }
+
+  /** Saves a new agent without publishing it, refusing toolboxes and knowledge bases the author cannot use. */
+  async function createDraftAgent(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved> {
+    const errors = !actor
+      ? []
+      : [
+          ...input.tools.flatMap((ref, index) => {
+            const head = "toolbox" in ref ? toolboxHeads.get(ref.toolbox) : undefined
+            return head && !canReadHead(head, actor)
+              ? [{ path: ["tools", index], message: `Unknown toolbox '${head.id}'` }]
+              : []
+          }),
+          ...(input.knowledgeBases ?? []).flatMap((id, index) => {
+            const base = knowledgeRecords.get(id)
+            return base && readableKnowledge(base, actor.id)
+              ? []
+              : [{ path: ["knowledgeBases", index], message: `Unknown knowledge base '${id}'` }]
+          }),
+        ]
+    return errors.length ? { errors } : saveAgent(input, undefined, actor, { publish: false })
   }
 
   const sampling = Sampling.create({
@@ -1916,17 +2166,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
       (await options.agents.version(run.agentID, agentVersionFor(run)))?.spec ?? specs.get(run.agentID),
     version: agentVersionFor,
     judge: (spec, policy) => {
-      const provider = policy.provider ?? spec?.provider
-      // A named provider that cannot be used must not silently become another one.
-      const record = provider === undefined || !providerKeys.has(provider) ? undefined : providerRecords.get(provider)
       const name =
         (policy.check.type === "judge" ? policy.check.model : undefined) ??
-        (policy.provider === undefined ? spec?.model : undefined) ??
-        record?.info.models[0]
-      if (!provider || !record || !name) return undefined
-      const price = record.info.pricing?.[name]
-      // Only the provider and model, so no fallback with another price can answer.
-      return { model: host.modelFor({ provider }, name), ...(price ? { price } : {}) }
+        (policy.provider === undefined ? spec?.model : undefined)
+      return pricedJudge(policy.provider ?? spec?.provider, name)
     },
     secrets: runSecretValues,
     ...(options.activeUser
@@ -1976,6 +2219,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
   }
 
+  await knowledge.resume()
+  semanticMemory.resume()
+
   const baseCreateSession = host.engine.createSession
   host.engine.createSession = async (input = {}, userID) => {
     const route = pickSessionRoute(input)
@@ -1990,6 +2236,15 @@ export async function create(config: Config.Resolved, options: Options): Promise
     scores: {
       listByAgent: (agentID) => scoreStore.listByAgent(agentID),
       listByRun: (runID) => scoreStore.listByRun(runID),
+      labelsByAgent: (agentID) => scoreStore.labelsByAgent(agentID),
+      scoreRuns: scorePastRuns,
+      label: async (runID, scoreID, userID, input) => {
+        const score = (await scoreStore.listByRun(runID)).find((entry) => entry.id === scoreID)
+        if (score?.source !== "scorer") return undefined
+        const { agentID, scorerID } = score
+        const updatedAt = new Date().toISOString()
+        return scoreStore.saveLabel({ scoreID, runID, agentID, scorerID, userID, verdict: input.verdict, updatedAt })
+      },
       feedback: async (runID, input) => {
         const run = await options.runs.get(runID)
         if (!run || run.status === "running") return undefined
@@ -2035,6 +2290,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     },
     evaluations: sampling,
     agentTests: {
+      generate: generateCases,
       list: async (agentID) => (specs.has(agentID) ? agentTestStore.listCases(agentID) : undefined),
       get: (agentID, caseID) => agentTestStore.getCase(agentID, caseID),
       create: (agentID, input) =>
@@ -2042,7 +2298,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!specs.has(agentID)) return undefined
           const parsed = AgentTest.CaseInput.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          const referenceErrors = agentTestReferenceErrors(parsed.data.assertions)
+          const referenceErrors = agentTestReferenceErrors(parsed.data)
           if (referenceErrors.length) return { errors: referenceErrors }
           const now = new Date().toISOString()
           return agentTestStore.createCase(
@@ -2063,10 +2319,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!existing) return undefined
           const parsed = AgentTest.CaseInput.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          const referenceErrors = agentTestReferenceErrors(parsed.data.assertions)
+          const referenceErrors = agentTestReferenceErrors(parsed.data)
           if (referenceErrors.length) return { errors: referenceErrors }
-          // An update replaces the case, so a script, dataset or approval script left out is removed.
-          const { script, dataset, approvals, ...kept } = existing
+          // An update replaces the case, so an optional field left out is removed.
+          const { conversation, script, dataset, approvals, trials, passRate, ...kept } = existing
           return agentTestStore.updateCase(
             AgentTest.Case.parse({
               ...kept,
@@ -2141,6 +2397,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         )
         return { version: 1, exportedAt: new Date().toISOString(), memories }
       },
+      settled: semanticMemory.settled,
       preferences: (userID) => memoryStore.preferences(userID),
       updatePreferences: (userID, input) => memoryStore.setPreferences(userID, input),
       purgeUser: (userID) => memoryStore.purgeUser(userID),
@@ -2216,239 +2473,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
         return memoryStore.remove(Memory.sharedNamespace(agentID), memoryID)
       },
     },
-    knowledge: {
-      list: async (actor) => (await knowledgeStore.listBases()).filter((base) => knowledgeCanRead(base, actor)),
-      get: async (id, actor) => {
-        const base = await knowledgeStore.getBase(id)
-        return base && knowledgeCanRead(base, actor) ? base : undefined
-      },
-      create: (input, actor) =>
-        serialize(async () => {
-          const parsed = Knowledge.Input.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          const data = parsed.data
-          if ([...knowledgeRecords.values()].some((base) => base.name.toLowerCase() === data.name.toLowerCase()))
-            return { errors: [{ path: ["name"], message: `A knowledge base named '${data.name}' already exists` }] }
-          const now = new Date().toISOString()
-          const base: Knowledge.Info = {
-            id: Id.create("knowledgeBase"),
-            name: data.name,
-            description: data.description,
-            visibility: data.visibility,
-            ownerID: actor.id,
-            documentCount: 0,
-            createdAt: now,
-            updatedAt: now,
-          }
-          const saved = await knowledgeStore.createBase(base)
-          knowledgeRecords.set(saved.id, saved)
-          refresh()
-          return { base: structuredClone(saved) }
-        }),
-      update: (id, input, actor) =>
-        serialize(async () => {
-          const current = await knowledgeStore.getBase(id)
-          if (!current) return undefined
-          requireKnowledgeManage(current, actor)
-          const parsed = Knowledge.Input.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          const data = parsed.data
-          if (
-            [...knowledgeRecords.values()].some(
-              (base) => base.id !== id && base.name.toLowerCase() === data.name.toLowerCase(),
-            )
-          )
-            return { errors: [{ path: ["name"], message: `A knowledge base named '${data.name}' already exists` }] }
-          const saved = await knowledgeStore.updateBase({
-            ...current,
-            name: data.name,
-            description: data.description,
-            visibility: data.visibility,
-            updatedAt: new Date().toISOString(),
-          })
-          knowledgeRecords.set(saved.id, saved)
-          refresh()
-          return { base: structuredClone(saved) }
-        }),
-      remove: (id, actor) =>
-        serialize(async () => {
-          const base = await knowledgeStore.getBase(id)
-          if (!base) return false
-          requireKnowledgeManage(base, actor)
-          const users = [
-            ...new Set([
-              ...[...specs.values()].filter((spec) => (spec.knowledgeBases ?? []).includes(id)),
-              ...releaseUsersOf(id),
-            ]),
-          ]
-          if (users.length) return inUse(["id"], "Used by", users)
-          const documents = await knowledgeStore.listDocuments(id)
-          await knowledgeStore.removeBase(id)
-          await options.files.remove(documents.flatMap((document) => KnowledgeFiles.keys(document)))
-          knowledgeRecords.delete(id)
-          refresh()
-          return true
-        }),
-      documents: async (id, actor) => {
-        const base = await knowledgeStore.getBase(id)
-        if (!base || !knowledgeCanRead(base, actor)) return undefined
-        return knowledgeStore.listDocuments(id)
-      },
-      upload: (id, upload, actor) =>
-        serialize(async () => {
-          const base = await knowledgeStore.getBase(id)
-          if (!base) return undefined
-          requireKnowledgeManage(base, actor)
-          return ingestKnowledgeDocument(base, upload)
-        }),
-      promote: (id, input, actor) =>
-        serialize(async () => {
-          const base = await knowledgeStore.getBase(id)
-          if (!base) return undefined
-          requireKnowledgeManage(base, actor)
-          const parsed = Knowledge.PromoteInput.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          if (!options.artifacts)
-            return { errors: [{ path: ["artifactID"], message: "Artifact promotion is not configured" }] }
-          const found = await options.artifacts.lookup(parsed.data.artifactID)
-          if (!found) return undefined
-          const run = await options.runs.get(found.runID)
-          if (!run || !Access.canManage(run.userID ?? null, actor)) return undefined
-          const downloaded = await options.artifacts.downloadByID(parsed.data.artifactID)
-          if (!downloaded) return undefined
-          const bytes = new Uint8Array(await downloaded.blob.arrayBuffer())
-          return ingestKnowledgeDocument(base, {
-            name: parsed.data.name ?? downloaded.info.filename,
-            contentType: downloaded.info.mediaType,
-            bytes,
-            extractAs: downloaded.info.filename,
-          })
-        }),
-      download: async (id, documentID, actor) => {
-        const base = await knowledgeStore.getBase(id)
-        if (!base || !knowledgeCanRead(base, actor)) return undefined
-        const document = await knowledgeStore.getDocument(documentID)
-        if (!document || document.knowledgeBaseID !== id) return undefined
-        const blob = await options.files.get(KnowledgeFiles.keys(document)[0])
-        return blob ? { document, blob } : undefined
-      },
-      documentText: async (id, documentID, actor) => {
-        const base = await knowledgeStore.getBase(id)
-        if (!base || !knowledgeCanRead(base, actor)) return undefined
-        const document = await knowledgeStore.getDocument(documentID)
-        if (!document || document.knowledgeBaseID !== id) return undefined
-        return KnowledgeFiles.text(options.files, document)
-      },
-      removeDocument: (id, documentID, actor) =>
-        serialize(async () => {
-          const base = await knowledgeStore.getBase(id)
-          if (!base) return false
-          requireKnowledgeManage(base, actor)
-          const document = await knowledgeStore.getDocument(documentID)
-          if (!document || document.knowledgeBaseID !== id) return false
-          const removed = await knowledgeStore.removeDocument(id, documentID)
-          if (!removed) return false
-          await options.files.remove(KnowledgeFiles.keys(document))
-          const updated = await knowledgeStore.getBase(id)
-          if (updated) knowledgeRecords.set(id, updated)
-          return true
-        }),
-      search: async (query, actor) => {
-        const scoped = query.knowledgeBaseID
-          ? [await knowledgeStore.getBase(query.knowledgeBaseID)]
-          : await knowledgeStore.listBases()
-        const allowed = scoped
-          .filter((base): base is Knowledge.Info => base !== undefined && knowledgeCanRead(base, actor))
-          .map((base) => base.id)
-        if (!allowed.length) return []
-        return searchKnowledge(allowed, query.q, query.limit ?? 5, query.mode)
-      },
-      preview: async (query, actor) => {
-        const requested =
-          query.knowledgeBaseIDs ??
-          (await knowledgeStore.listBases()).filter((base) => knowledgeCanRead(base, actor)).map((base) => base.id)
-        // The same two calls the knowledge tool makes for a run of this user, so preview and execution cannot differ.
-        const available = await knowledgeToolStore.list({ baseIDs: requested, userID: actor.id })
-        const searched = new Set(available.map((base) => base.id))
-        const hits = searched.size
-          ? await knowledgeToolStore.search({
-              baseIDs: [...searched],
-              userID: actor.id,
-              query: query.q,
-              limit: query.limit ?? 5,
-            })
-          : []
-        return {
-          hits,
-          sources: requested.map((id) => {
-            const base = knowledgeRecords.get(id)
-            return {
-              knowledgeBaseID: id as Knowledge.Info["id"],
-              ...(base && knowledgeCanRead(base, actor) ? { name: base.name } : {}),
-              status: searched.has(id) ? ("searched" as const) : ("unavailable" as const),
-            }
-          }),
-        }
-      },
-      index: async (id, actor) => {
-        const base = await knowledgeStore.getBase(id)
-        if (!base || !knowledgeCanRead(base, actor)) return undefined
-        const embedder = configuredEmbedder()
-        const pending = embedder ? await knowledgeStore.pendingEmbeddings(embedder.id, id) : []
-        return KnowledgeIndex.status(
-          base.id,
-          await knowledgeStore.listDocuments(id),
-          embedder && { model: embedder.id, pending: new Set(pending.map((document) => document.id)) },
-        )
-      },
-      resolveCitations: async (citations, actor) => {
-        // Read from the store, not the compile cache, and once per ID: a run often cites one document many times.
-        const bases = once((id) => knowledgeStore.getBase(id))
-        const documents = once((id) => knowledgeStore.getDocument(id))
-        return Promise.all(
-          citations.map(async (citation) => {
-            const { knowledgeBaseID, documentID } = citation
-            const base = await bases(knowledgeBaseID)
-            if (!base || !knowledgeCanRead(base, actor)) return KnowledgeIndex.unavailable(citation)
-            return KnowledgeIndex.holds(citation, await documents(documentID))
-              ? citation
-              : KnowledgeIndex.unavailable(citation)
-          }),
-        )
-      },
-      reindex: (id, actor) =>
-        serialize(async () => {
-          const base = await knowledgeStore.getBase(id)
-          if (!base) return undefined
-          requireKnowledgeManage(base, actor)
-          const embedder = configuredEmbedder()
-          if (!embedder)
-            return {
-              errors: [
-                {
-                  path: ["embedding"],
-                  message: "No embedding model is configured; set knowledge.embedding in platform settings",
-                },
-              ],
-            }
-          const pending = await knowledgeStore.pendingEmbeddings(embedder.id, id)
-          let chunks = 0
-          for (const document of pending) {
-            const textChunks = await knowledgeStore.documentChunks(document.id)
-            if (!textChunks.length) continue
-            const embedding = await embedPassages(embedder, textChunks).catch((cause: unknown) => cause as Error)
-            if (embedding instanceof Error)
-              return {
-                errors: [
-                  { path: ["embedding"], message: `Could not embed document '${document.name}': ${embedding.message}` },
-                ],
-              }
-            await knowledgeStore.setEmbedding(document.id, embedding)
-            chunks += textChunks.length
-          }
-          return { result: { model: embedder.id, documents: pending.length, chunks } }
-        }),
-    },
+    knowledge: knowledge.api,
     admitRun,
     agents: {
       preview: (id, actor, expectedDraftRevision, routing) => previewAgent(id, actor, expectedDraftRevision, routing),
@@ -2504,7 +2529,14 @@ export async function create(config: Config.Resolved, options: Options): Promise
             riskSummary: riskSummary(agent),
             runTokenBudget: budget === undefined ? { source: "unset" } : { source: "agent", value: budget },
             // The configured completion limit is applied by Host's model, not by an injected model.
-            ...(options.model ? {} : { completionTokenLimit: { value: state.settings.maxTokens, source: "server" } }),
+            ...(options.model
+              ? {}
+              : {
+                  completionTokenLimit:
+                    agent.maxOutputTokens === undefined
+                      ? { value: state.settings.maxTokens, source: "server" }
+                      : { value: agent.maxOutputTokens, source: "agent" },
+                }),
             ceiling: ceilingSource,
           },
         }
@@ -2524,6 +2556,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           })
           .toSorted((a, b) => a.spec.name.localeCompare(b.spec.name)),
       create: (input, actor) => serialize(() => saveAgent(input, undefined, actor)),
+      suggest: suggestAgent,
+      createDraft: (input, actor) => serialize(() => createDraftAgent(input, actor)),
       update: (id, input, actor) =>
         serialize(async () => {
           if (!specs.has(id)) return undefined
@@ -2669,11 +2703,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
           .map((record) => ({
             ...structuredClone(record.info),
             revision: providerRevisions.get(record.info.id) ?? 1,
+            resolved: resolvedCapabilities(record.info),
           }))
           .toSorted((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id)),
       get: (id) => {
         const record = providerRecords.get(id)
-        return record ? { ...structuredClone(record.info), revision: providerRevisions.get(id) ?? 1 } : undefined
+        return record
+          ? {
+              ...structuredClone(record.info),
+              revision: providerRevisions.get(id) ?? 1,
+              resolved: resolvedCapabilities(record.info),
+            }
+          : undefined
       },
       create: (input, actor) =>
         serialize(async () => {
@@ -2700,19 +2741,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
             id,
             name: data.name,
             kind: data.kind ?? "openai-compatible",
+            ...(data.api === undefined || data.kind === "anthropic" ? {} : { api: data.api }),
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
+            ...(data.capabilities === undefined ? {} : { capabilities: data.capabilities }),
             createdAt: now,
             updatedAt: now,
           }
-          const sealed = await secretBox.seal(id, "API_KEY", data.apiKey)
+          const sealed = await secretBox.seal(id, "API_KEY", data.apiKey, "provider-key")
           const record: ProviderStore.Record = { info, sealed }
           const entry = await providerStore.create(record)
-          providerRecords.set(id, entry.value)
-          providerRevisions.set(id, entry.revision)
-          providerKeys.set(id, data.apiKey)
-          providerKeyErrors.delete(id)
+          setProvider(entry, { key: data.apiKey })
+          providerWrites++
           refresh()
           await recordConfig(
             "config.provider.created",
@@ -2721,23 +2762,42 @@ export async function create(config: Config.Resolved, options: Options): Promise
             entry.revision,
             Hash.sha256({ info, apiKey: true }),
           )
-          return { provider: { ...structuredClone(info), revision: entry.revision } }
+          return {
+            provider: {
+              ...structuredClone(info),
+              revision: entry.revision,
+              resolved: resolvedCapabilities(info),
+            },
+          }
         }),
       update: (id, input, actor) =>
         serialize(async () => {
+          // Without a revision the write is based on what this server had shown, not on what it reads now.
+          const known = providerRevisions.get(id)
+          await refreshProviders()
           const previous = providerRecords.get(id)
           if (!previous) return undefined
           const { revision: requestedRevision, ...body } = input
           const parsed = Provider.UpdateInput.omit({ revision: true }).safeParse(body)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           const data = parsed.data
-          const expectedRevision = requestedRevision ?? providerRevisions.get(id) ?? 0
+          const expectedRevision = requestedRevision ?? known ?? 0
           if (
             [...providerRecords.values()].some(
               (record) => record.info.id !== id && record.info.name.toLowerCase() === data.name.toLowerCase(),
             )
           )
             return { errors: [{ path: ["name"], message: `A model provider named '${data.name}' already exists` }] }
+          const kind = data.kind ?? previous.info.kind
+          if (data.apiKey === undefined && (data.baseUrl !== previous.info.baseUrl || kind !== previous.info.kind))
+            return {
+              errors: [
+                {
+                  path: ["apiKey"],
+                  message: "Enter the API key again: the stored key is only for the previous base URL and kind",
+                },
+              ],
+            }
           let sealed = previous.sealed
           if (data.apiKey !== undefined) {
             if (!secretBox)
@@ -2750,15 +2810,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
                   },
                 ],
               }
-            sealed = await secretBox.seal(id, "API_KEY", data.apiKey)
+            sealed = await secretBox.seal(id, "API_KEY", data.apiKey, "provider-key")
           }
+          const api = kind === "anthropic" ? undefined : (data.api ?? previous.info.api)
           const info: Provider.Info = {
             id: previous.info.id,
             name: data.name,
-            kind: data.kind ?? previous.info.kind,
+            kind,
+            ...(api === undefined ? {} : { api }),
             models: data.models,
             ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
             ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
+            capabilities: data.capabilities ?? previous.info.capabilities,
             createdAt: previous.info.createdAt,
             updatedAt: new Date().toISOString(),
           }
@@ -2769,15 +2832,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
           } catch (cause) {
             if (!(cause instanceof Revision.ConflictError)) throw cause
             const current = cause.current as Revision.Entry<ProviderStore.Record> | undefined
-            if (current) {
-              providerRevisions.set(id, current.revision)
-              await rememberProvider(current.value)
-            } else {
-              providerRecords.delete(id)
-              providerRevisions.delete(id)
-              providerKeys.delete(id)
-              providerKeyErrors.delete(id)
-            }
+            if (current) setProvider(current, await openProvider(current.value))
+            else forgetProvider(id)
+            providerWrites++
             refresh()
             return {
               conflict: {
@@ -2786,13 +2843,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
               },
             }
           }
-          providerRecords.set(id, entry.value)
-          providerRevisions.set(id, entry.revision)
-          if (data.apiKey !== undefined) {
-            providerKeys.set(id, data.apiKey)
-            providerKeyErrors.delete(id)
-          }
+          setProvider(entry, data.apiKey !== undefined ? { key: data.apiKey } : await openProvider(entry.value))
+          providerWrites++
           refresh()
+          semanticMemory.resume()
           await recordConfig(
             "config.provider.updated",
             actor?.id ?? null,
@@ -2800,7 +2854,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
             entry.revision,
             Hash.sha256({ info, apiKeyUpdated: data.apiKey !== undefined }),
           )
-          return { provider: { ...structuredClone(info), revision: entry.revision } }
+          return {
+            provider: {
+              ...structuredClone(info),
+              revision: entry.revision,
+              resolved: resolvedCapabilities(info),
+            },
+          }
         }),
       remove: (id, actor) =>
         serialize(async () => {
@@ -2830,8 +2890,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
           const testCases = (
             await Promise.all(
               [...specs.keys()].map(async (agentID) =>
-                (await agentTestStore.listCases(agentID)).filter((testCase) =>
-                  testCase.assertions.some((assertion) => assertion.type === "judge" && assertion.provider === id),
+                (await agentTestStore.listCases(agentID)).filter(
+                  (testCase) =>
+                    testCase.assertions.some((assertion) => assertion.type === "judge" && assertion.provider === id) ||
+                    (testCase.conversation?.type === "simulated" && testCase.conversation.provider === id),
                 ),
               ),
             )
@@ -2839,10 +2901,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (testCases.length) return inUse(["id"], "Used by agent tests", testCases)
           const revision = providerRevisions.get(id) ?? null
           await providerStore.remove(id)
-          providerRecords.delete(id)
-          providerRevisions.delete(id)
-          providerKeys.delete(id)
-          providerKeyErrors.delete(id)
+          forgetProvider(id)
+          providerWrites++
           refresh()
           await recordConfig(
             "config.provider.removed",
@@ -3082,6 +3142,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
               return { error: "bad_request", message: message(cause) }
             if (cause instanceof Integrations.RequestConflictError)
               return { error: "conflict", message: message(cause) }
+            if (cause instanceof Engine.RunLimitError) return { error: "rate_limited", message: cause.message }
             throw cause
           }
           const caller: RunCaller = { transport: "webhook", triggerID, runAs: trigger.runAs }
@@ -3353,6 +3414,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
           if (!parsedLabel.ok) return { errors: [{ path: ["label"], message: parsedLabel.message }] }
           const parsed = Registry.LabelGate.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+          await options.registry.saveLabelGate({ itemID: id, label: parsedLabel.label, gate: parsed.data })
           labelGates.set(gateKey(id, parsedLabel.label), parsed.data)
           return parsed.data
         }),
@@ -3639,10 +3701,11 @@ export async function create(config: Config.Resolved, options: Options): Promise
           }
           state.settings = entry.value
           state.settingsRevision = entry.revision
-          if (!sameAllowEnv(previous.registry.allowEnv, entry.value.registry.allowEnv)) {
+          if (mcpSettingsChanged(previous, entry.value)) {
             await reconnectToolboxMcp()
           }
           refresh()
+          semanticMemory.resume()
           await recordConfig(
             "config.settings.updated",
             actor?.id ?? null,
@@ -3655,318 +3718,65 @@ export async function create(config: Config.Resolved, options: Options): Promise
       current: () => structuredClone(state.settings),
     },
     secrets: {
-      list: async (ownerID) =>
-        [...secretMetadata.values()]
-          .filter((entry) => entry.ownerID === ownerID)
+      list: async (ownerID) => {
+        await refreshSecrets()
+        const stored = await secretStore.list(ownerID)
+        return stored
           .toSorted((a, b) => a.name.localeCompare(b.name))
-          .map(({ ownerID: owner, name, updatedAt }) => ({
+          .map(({ name, updatedAt, lastUsedAt }) => ({
             name,
             updatedAt,
-            revision: secretRevisions.get(secretKey(owner, name)) ?? 1,
-          })),
+            revision: secretRevisions.get(secretKey(ownerID, name)) ?? 1,
+            ...(lastUsedAt === undefined ? {} : { lastUsedAt }),
+          }))
+      },
       put: (ownerID, name, value, revision, actor) => serialize(() => putSecret(ownerID, name, value, revision, actor)),
       remove: (ownerID, name, actor) => serialize(() => removeSecret(ownerID, name, actor)),
-    },
-    connections: {
-      list: (actor) => listConnections(actor),
-      get: (id, actor) => getConnection(id, actor),
-      create: (input, actor) => serialize(() => createConnection(input, actor)),
-      update: (id, input, actor) => serialize(() => updateConnection(id, input, actor)),
-      remove: (id, actor) => serialize(() => removeConnection(id, actor)),
-      oauthStart: (input, actor) => serialize(() => startOAuth(input, actor)),
-      oauthCallback: (query) => serialize(() => finishOAuth(query)),
-    },
-    marketplace: {
-      list: () => MarketplaceCatalog.list(),
-      get: (id) => MarketplaceCatalog.get(id),
-      add: (id, actor) => serialize(() => addMarketplace(id, actor)),
-      custom: (input, actor) => serialize(() => createCustomConnection(input, actor)),
-    },
-    toolboxes: {
-      list: (actor) =>
-        [...toolboxHeads.values()]
-          .filter((head) => !head.deletedAt && (!actor || canReadHead(head, actor)))
-          .map(summarizeToolbox)
-          .toSorted((a, b) => a.name.localeCompare(b.name)),
-      get: (id, actor) => {
-        const head = activeHead(id)
-        return head && (!actor || canReadHead(head, actor)) ? detailOf(head) : undefined
-      },
-      create: (input, actor) => serialize(() => saveToolbox(input, undefined, actor)),
-      update: (id, input, actor) =>
+      reload: () =>
         serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          Access.requireMaintain(maintainersOf(head), actor)
-          return saveToolbox(input, head, actor)
-        }),
-      fork: (id, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head || !canReadHead(head, actor)) return undefined
-          return forkToolbox(head, input, actor)
-        }),
-      maintainers: (id, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          Access.requireMaintain(maintainersOf(head), actor)
-          const parsed = Toolbox.MaintainersInput.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          const maintainers = [...new Set(parsed.data.maintainers)]
-          const next: ToolboxStore.HeadRecord = {
-            ...head,
-            visibility: parsed.data.visibility,
-            updatedAt: new Date().toISOString(),
-          }
-          await toolboxStore.saveMaintainers(next, maintainers)
-          toolboxHeads.set(id, next)
-          toolboxMaintainers.set(id, maintainers)
-          return { detail: detailOf(next) }
-        }),
-      remove: (id, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return false
-          Access.requireMaintain(maintainersOf(head), actor)
-          const users = [
-            ...new Set([
-              ...[...specs.values()].filter((spec) => spec.tools.some((ref) => "toolbox" in ref && ref.toolbox === id)),
-              ...releaseUsersOf(id),
-            ]),
-          ]
-          if (users.length) return inUse(["id"], "Used by", users)
-          const now = new Date().toISOString()
-          const removed = { ...head, deletedAt: now, updatedAt: now }
-          await toolboxStore.remove(removed)
-          toolboxHeads.set(id, removed)
-          await closeToolboxMcp(id)
+          await refreshConnections()
+          await refreshProviders()
           refresh()
-          return true
         }),
-      validate: (id) => {
-        const head = activeHead(id)
-        return head && validateToolbox(head)
-      },
-      test: async (id, input, actor) => {
-        const head = activeHead(id)
-        if (!head) return undefined
-        Access.requireMaintain(maintainersOf(head), actor)
-        return testToolbox(head, input, actor)
-      },
-      testSource: async (id, input, actor) => {
-        const head = activeHead(id)
-        if (!head) return undefined
-        Access.requireMaintain(maintainersOf(head), actor)
-        return testMcpSource(head, input, actor)
-      },
-      publish: (id, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          Access.requireAdmin(actor)
-          if (!Access.canDirectPublish(head.ownerID, actor))
-            return {
-              errors: [{ path: ["review"], message: "Submit this toolbox for admin review before publishing" }],
-            }
-          return publishToolbox(head, input, actor)
+      platformRefs: () => [
+        ...[
+          { name: state.settings.knowledge.reranker?.apiKeyRef, usedBy: "the knowledge reranker" },
+          { name: state.settings.knowledge.ocr?.apiKeyRef, usedBy: "the knowledge OCR service" },
+        ].flatMap(({ name, usedBy }) => (name ? [{ name, usedBy }] : [])),
+        ...(state.settings.webhooks?.targets ?? []).flatMap((target) => {
+          const name = webhookSecretName(target)
+          return name ? [{ name, usedBy: `webhook '${target.id ?? target.url}'` }] : []
         }),
-      versions: (id, actor) => {
-        const head = activeHead(id)
-        return head && (!actor || canReadHead(head, actor)) ? versionsOf(id).map(toVersionSummary) : undefined
-      },
-      version: (id, version, actor) => {
-        const head = activeHead(id)
-        if (!head || (actor && !canReadHead(head, actor))) return undefined
-        const record = versionsOf(id).find((entry) => entry.version === version)
-        return record && versionDetail(record)
-      },
-      reviews: (id, actor) => {
-        const head = activeHead(id)
-        return head && (!actor || canReadHead(head, actor)) ? summariesOfReviews(id) : undefined
-      },
-      rollback: (id, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          Access.requireAdmin(actor)
-          if (!Access.canDirectPublish(head.ownerID, actor))
-            return {
-              errors: [
-                {
-                  path: ["review"],
-                  message:
-                    "Only an admin acting on a legacy or own toolbox may roll back; contributor-owned toolboxes require review",
-                },
-              ],
-            }
-          return rollbackToolbox(head, input)
-        }),
-      deprecate: (id, version, actor) => serialize(() => changeLifecycle(id, version, "deprecate", actor)),
-      yank: (id, version, actor) => serialize(() => changeLifecycle(id, version, "yank", actor)),
-      undeprecate: (id, version, actor) => serialize(() => changeLifecycle(id, version, "undeprecate", actor)),
-      import: (id, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          Access.requireMaintain(maintainersOf(head), actor)
-          return importToolbox(head, input, actor)
-        }),
-      sync: syncToolbox,
-      syncSource: (id, sourceID, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          Access.requireMaintain(maintainersOf(head), actor)
-          return syncSourceToolbox(head, sourceID, input, actor)
-        }),
-      submit: (id, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          Access.requireMaintain(maintainersOf(head), actor)
-          return submitToolbox(head, input, actor)
-        }),
-      approve: (id, reviewID, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          Access.requireAdmin(actor)
-          return approveToolbox(head, reviewID, input, actor)
-        }),
-      reject: (id, reviewID, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          Access.requireAdmin(actor)
-          return rejectToolbox(head, reviewID, input, actor)
-        }),
-      reviewQueue: async (query, actor) => {
-        Access.requireAdmin(actor)
-        return [...toolboxReviews.values()]
-          .flat()
-          .filter((record) => !query.state || record.state === query.state)
-          .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
-      },
-      changes: (id, query = {}, actor) => {
-        const head = activeHead(id)
-        if (!head || (actor && !canReadHead(head, actor))) return undefined
-        return changesOf(id)
-          .filter((change) => !query.state || change.state === query.state)
-          .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id))
-          .map((change) => toChangeRequest(change, actor))
-      },
-      change: (id, changeID, actor) => {
-        const head = activeHead(id)
-        if (!head || (actor && !canReadHead(head, actor))) return undefined
-        const change = changeByID(id, changeID)
-        return change && toChangeRequest(change, actor)
-      },
-      openChange: (id, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          return openChangeRequest(head, input, actor)
-        }),
-      updateChange: (id, changeID, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          return updateChangeRequest(head, changeID, input, actor)
-        }),
-      submitChange: (id, changeID, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          return submitChangeRequest(head, changeID, input, actor)
-        }),
-      approveChange: (id, changeID, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          return approveChangeRequest(head, changeID, input, actor)
-        }),
-      rejectChange: (id, changeID, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          return rejectChangeRequest(head, changeID, input, actor)
-        }),
-      rebaseChange: (id, changeID, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head) return undefined
-          return rebaseChangeRequest(head, changeID, input, actor)
-        }),
-      runChecks: (id, changeID, input, actor) =>
-        serialize(async () => {
-          const head = activeHead(id)
-          if (!head || !canReadHead(head, actor)) return undefined
-          Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
-          const change = changeByID(id, changeID)
-          if (!change) return undefined
-          const parsed = Toolbox.CheckInput.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          // Write and destructive saved tests run only when a maintainer confirms the previewed token.
-          if (parsed.data.confirm || parsed.data.confirmationToken !== undefined)
-            Access.requireMaintain(maintainersOf(head), actor)
-          const base = versionsOf(head.id).find((entry) => entry.version === change.baseVersion)
-          const baseSource = base?.spec.sources.find((source): source is Toolbox.ApiSource => source.type === "api")
-          const baseSecrets = new Set(baseSource?.credentials.map((credential) => credential.secret) ?? [])
-          const scope = changeScope(head.id, [head.ownerID, change.authorID, actor.id])
-          const spec = redactSpec(change.spec, head.ownerID, head.envFallback, scope)
-          const values = knownSecrets(change.spec, head.ownerID, head.envFallback, scope)
-          const testUserID = actor.role === "admin" ? null : actor.id
-          const testAuthModes = Object.fromEntries(
-            (spec.auth ?? []).map((scheme) => [
-              scheme.id,
-              actor.role === "admin" ? ("shared" as const) : ("per-user" as const),
-            ]),
-          )
-          const checks = await ToolboxChecks.runChecks(spec, {
-            revision: change.revision,
-            hash: change.hash,
-            confirm: parsed.data.confirm,
-            ...(parsed.data.confirmationToken === undefined
-              ? {}
-              : { confirmationToken: parsed.data.confirmationToken }),
-            actorID: actor.id,
-            confirmations,
-            confirmationTtlMs,
-            knownSecrets: values,
-            resolveSecret: (name) => {
-              if (!baseSecrets.has(name))
-                throw new Tool.Error(
-                  `Secret '${name}' is not part of the base published version; change checks only resolve its secrets.`,
-                )
-              return resolveSecretValue(name, head.ownerID, head.envFallback)
-            },
-            ...(spec.auth?.length
-              ? {
-                  resolveAuth: (scheme: Toolbox.AuthScheme) =>
-                    resolveAuthValue(scheme, {
-                      toolboxID: head.id,
-                      toolboxVersion: change.baseVersion,
-                      ownerID: head.ownerID,
-                      envFallback: head.envFallback,
-                      authModes: testAuthModes,
-                      userID: testUserID,
-                    }),
-                }
-              : {}),
-            approvedOrigin: baseSource ? urlOrigin(baseSource.baseUrl) : null,
-            approvedInternalHosts: approvedInternalHosts(),
+        ...[...items.values()].flatMap((item) =>
+          item.kind === "guardrail" && item.spec.type === "http" && item.spec.credential
+            ? [{ name: item.spec.credential.secret, usedBy: `guardrail '${item.name}'` }]
+            : [],
+        ),
+      ],
+      ownerUses: async (ownerID) => {
+        const connections = (await connectionStore.list({ scope: "shared" })).flatMap((record) =>
+          record.secret && record.secretOwnerID === ownerID
+            ? [`shared connection '${record.id}' (${record.secret})`]
+            : [],
+        )
+        const toolboxes = [...toolboxHeads.values()]
+          .filter((head) => !head.deletedAt && head.ownerID === ownerID)
+          .flatMap((head) => {
+            const spec = versionsOf(head.id).find((entry) => entry.version === head.publishedVersion)?.spec
+            return (spec?.sources ?? [])
+              .flatMap((source) => (source.type === "api" || source.type === "openapi" ? source.credentials : []))
+              .filter((credential) => secrets.has(ownerID, credential.secret, false))
+              .map((credential) => `toolbox '${head.name}' (${credential.secret})`)
           })
-          return redactData(checks, change.spec, head.ownerID, head.envFallback, scope)
-        }),
+        return [...connections, ...new Set(toolboxes)]
+      },
+      purgeOwner: (ownerID, actor) => serialize(() => purgeOwner(ownerID, actor)),
     },
-    catalogTools: (query = {}) => filterCatalogTools(buildCatalogTools(), query),
-    catalogCategories: () => {
-      const grouped = Map.groupBy(buildCatalogTools(), (tool) => tool.category)
-      return [...grouped]
-        .map(([name, tools]) => ({ name, count: tools.length }))
-        .toSorted((left, right) => left.name.localeCompare(right.name))
-    },
+    connections: connections.connections,
+    marketplace: marketplace.marketplace,
+    toolboxes: toolboxes.toolboxes,
+    catalogTools: toolboxes.catalogTools,
+    catalogCategories: toolboxes.catalogCategories,
     auditRun: (runID, actor) =>
       RunAudit.read(
         {
@@ -3983,30 +3793,24 @@ export async function create(config: Config.Resolved, options: Options): Promise
         runID,
         actor,
       ),
-    auditToolboxCalls: async (query = {}) => {
-      await refreshConnections()
-      const runUsers = new Map<string, string | null>()
-      for (const run of await options.runs.list(10_000)) runUsers.set(run.id, run.userID ?? null)
-      return AuditReport.toolboxCalls(options.runs, query, (call) => {
-        if (!call.toolboxID || call.toolboxVersion === undefined) return redactionValues()
-        const version = versionsOf(call.toolboxID).find(
-          (entry) => entry.version === call.toolboxVersion && entry.status === "published",
-        )
-        return version
-          ? knownSecrets(version.spec, version.ownerID, version.envFallback, {
-              toolboxID: call.toolboxID,
-              users: [runUsers.get(call.runID)],
-            })
-          : redactionValues()
-      })
-    },
-    auditToolboxLifecycle: () => structuredClone(lifecycleAudit),
+    auditToolboxCalls: toolboxes.auditToolboxCalls,
+    auditToolboxLifecycle: toolboxes.auditToolboxLifecycle,
     auditAuth: (query = {}) => AuditReport.auth(auditStore, query),
     auditConfig: (query = {}) => AuditReport.config(auditStore, query),
+    sync: (options = {}) => {
+      const next = writing.then(() => catchUp(options.force))
+      writing = next.catch(() => undefined)
+      return next
+    },
     close: async () => {
+      closed = true
+      // A reload in progress finishes first, so it cannot reconnect what is closed below.
+      await writing
       unwatchConnections()
+      knowledge.stop()
+      semanticMemory.stop()
       // Waiting calls stop here and stay stored, for the next process to continue.
-      host.engine.close()
+      await host.engine.close()
       await mcp.closeAll()
       await agentTestStore.close()
     },
@@ -4020,8 +3824,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
   }
 
   /**
-   * Compiles a candidate (draft or published agent version plus optional part pins), runs the saved case once, evaluates
-   * assertions over the run's events, and stores a redacted record. Does not publish agents or registry items, and does
+   * Compiles a candidate (draft or published agent version plus optional part pins), runs the saved case as many times
+   * as it asks, evaluates assertions over each run's events, and stores one redacted record. Does not publish agents or registry items, and does
    * not move labels.
    */
   async function runAgentTestCase(
@@ -4043,15 +3847,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     if (!testCase) return undefined
 
     const createdAt = new Date().toISOString()
-    const isolation = AgentTestIsolation.create({
-      testCase,
-      model: input.model,
-      nativeSource: nativeSourceOf,
-      guardrail: (id) => {
-        const item = items.get(id)
-        return item?.kind === "guardrail" ? { name: item.name, type: item.spec.type } : undefined
-      },
-    })
     const facts = {
       caseRevision: testCase.revision,
       fixtureRevision: { revision: testCase.datasetRevision, hash: datasetHash(testCase.dataset) },
@@ -4152,7 +3947,42 @@ export async function create(config: Config.Resolved, options: Options): Promise
       status: "running",
     })
 
-    const candidate = isolation.agent(compiled.agent)
+    const attempt = () => runAgentTestTrial(testCase, input.model, agentSpec, compiled.agent)
+    try {
+      const summary = await AgentTestTrials.run(testCase, attempt, (spent) => redactText(spent, redactionValues()))
+      const finished = AgentTest.Run.parse(
+        redactValue({ ...baseRun(), ...summary, finishedAt: new Date().toISOString() }, redactionValues()),
+      )
+      return (await agentTestStore.updateRun(agentID, finished)) ?? finished
+    } catch (cause) {
+      const secrets = redactionValues()
+      const failed = AgentTest.Run.parse(
+        redactValue(
+          { ...baseRun(), status: "error", error: message(cause), finishedAt: new Date().toISOString() },
+          secrets,
+        ),
+      )
+      return (await agentTestStore.updateRun(agentID, failed)) ?? failed
+    }
+  }
+
+  /** One run of a case behind fresh walls: its own fixtures, files, memory, approvals and store. */
+  async function runAgentTestTrial(
+    testCase: AgentTest.Case,
+    model: AgentTest.Model,
+    agentSpec: AgentSpecContract.Info,
+    compiled: Agent.Info,
+  ): Promise<AgentTestTrials.Attempt> {
+    const isolation = AgentTestIsolation.create({
+      testCase,
+      model,
+      nativeSource: nativeSourceOf,
+      guardrail: (id) => {
+        const item = items.get(id)
+        return item?.kind === "guardrail" ? { name: item.name, type: item.spec.type } : undefined
+      },
+    })
+    const candidate = isolation.agent(compiled)
     const testAgents: Agent.Registry = {
       get: (id) => {
         if (id === agentSpec.id) return candidate
@@ -4172,17 +4002,20 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ? ScriptedModel.create(testCase.script.map((reply) => ({ ...reply }))).model
         : (options.model ?? ScriptedModel.create([{ text: "" }]).model)
     const testHost = Host.create(config, testAgents, {
+      currentProvider,
       store: testStore,
       workspaceFiles: async (runID) =>
         (await isolation.artifacts.listWorkspace(runID)).map((file) => ({
           filename: file.filename,
           mediaType: file.mediaType,
         })),
-      ...(input.model === "scripted" ? { model: scripted() } : {}),
+      ...(model === "scripted" ? { model: scripted() } : {}),
       settings: (agent?: Host.Choice): Host.Settings => {
         const base = {
           ...state.settings,
           ...(agent as ReleasedAgent | undefined)?.release,
+          // Test cases run one at a time on their own engine, outside the platform's run limits.
+          runLimits: {},
           ...(isolation.permissionTimeoutSeconds === undefined
             ? {}
             : { permissionTimeoutSeconds: isolation.permissionTimeoutSeconds }),
@@ -4197,7 +4030,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
           ...base,
           provider: {
             kind: record.info.kind,
+            api: record.info.api,
             model,
+            capabilities: ModelCapabilities.of(record.info, model),
             apiKey,
             ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
             ...(price ? { price } : {}),
@@ -4212,61 +4047,56 @@ export async function create(config: Config.Resolved, options: Options): Promise
       if (reply) void testHost.engine.permission.reply(event.request.id, reply)
     })
 
-    try {
-      const started = performance.now()
-      const outcome = await testHost.engine.run({ task: testCase.task, agentID: agentSpec.id })
-      const latencyMs = Math.round(performance.now() - started)
-      const runs = await testRuns(testStore, outcome.runID)
-      const files = await Promise.all(runs.map((run) => isolation.artifacts.list(run.info.id)))
-      const secrets = redactionValues()
-      const results = await AgentTestAssertions.evaluate(
-        testCase.assertions,
-        {
-          outcome,
-          runs,
-          files: [...new Set(files.flat().map((file) => file.filename))],
-          latencyMs,
-          guardrailName: (id) => items.get(id)?.name,
-        },
-        {
-          task: testCase.task,
-          judgeModel: (assertion) => providerModel(assertion.provider, assertion.model),
-          redact: (text) => redactText(text, secrets),
-          skipJudge: isolation.strict && isolation.unmatched.length > 0,
-        },
-      )
-      const unmatched = [...new Set(isolation.unmatched)]
-      const incomplete = isolation.strict && unmatched.length > 0
-      const status: AgentTest.RunStatus = !incomplete && results.every((result) => result.passed) ? "passed" : "failed"
-      const finished = AgentTest.Run.parse(
-        redactValue(
-          {
-            ...baseRun(),
-            status,
-            results,
-            usage: {
-              latencyMs,
-              tokens: outcome.usage.total,
-              // Tokens that cost nothing have no configured price, so their cost is unknown.
-              ...(outcome.usage.cost > 0 || outcome.usage.total === 0 ? { cost: outcome.usage.cost } : {}),
-            },
-            ...(unmatched.length ? { unmatched } : {}),
-            ...(incomplete ? { error: `Nothing in the case answers ${unmatched.join(", ")}` } : {}),
-            finishedAt: new Date().toISOString(),
-          },
-          secrets,
-        ),
-      )
-      return (await agentTestStore.updateRun(agentID, finished)) ?? finished
-    } catch (cause) {
-      const secrets = redactionValues()
-      const failed = AgentTest.Run.parse(
-        redactValue(
-          { ...baseRun(), status: "error", error: message(cause), finishedAt: new Date().toISOString() },
-          secrets,
-        ),
-      )
-      return (await agentTestStore.updateRun(agentID, failed)) ?? failed
+    // Turns after the first continue a session, which needs a title of its own so that none is generated.
+    const session = testCase.conversation
+      ? await testHost.engine.createSession({ agentID: agentSpec.id, title: testCase.name })
+      : undefined
+    const secrets = redactionValues()
+    const redact = (text: string) => redactText(text, secrets)
+    const { outcome, runs, latencyMs, transcript, cut } = await AgentTestConversation.run({
+      task: testCase.task,
+      conversation: testCase.conversation,
+      redact,
+      userModel: (user) => providerModel(user.provider, user.model),
+      unanswered: () => isolation.strict && isolation.unmatched.length > 0,
+      async send(message, turn) {
+        const started = performance.now()
+        const outcome = await testHost.engine.run({
+          task: message,
+          ...(turn && session ? {} : { agentID: agentSpec.id }),
+          ...(session ? { sessionID: session.id } : {}),
+        })
+        const latencyMs = Math.round(performance.now() - started)
+        return { outcome, latencyMs, runs: await testRuns(testStore, outcome.runID) }
+      },
+    })
+    const files = await Promise.all(runs.map((run) => isolation.artifacts.list(run.info.id)))
+    const results = await AgentTestAssertions.evaluate(
+      testCase.assertions,
+      {
+        outcome,
+        runs,
+        files: [...new Set(files.flat().map((file) => file.filename))],
+        latencyMs,
+        guardrailName: (id) => items.get(id)?.name,
+      },
+      {
+        task: testCase.task,
+        judgeModel: (assertion) => providerModel(assertion.provider, assertion.model),
+        redact,
+        skipJudge: isolation.strict && isolation.unmatched.length > 0,
+        ...(transcript ? { transcript } : {}),
+      },
+    )
+    const unmatched = [...new Set(isolation.unmatched)]
+    return {
+      results,
+      spent: outcome.usage,
+      latencyMs,
+      unmatched,
+      incomplete: isolation.strict && unmatched.length > 0,
+      ...(cut === undefined ? {} : { cut }),
+      ...(transcript ? { transcript } : {}),
     }
   }
 
@@ -6360,6 +6190,10 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return { items: resolvedItems, failedIds, failures, pins, warnings, ceilingItem }
   }
 
+  function resolvedCapabilities(info: Provider.Info) {
+    return Object.fromEntries(info.models.map((model) => [model, ModelCapabilities.of(info, model)]))
+  }
+
   type CompiledAgent = Exclude<ReturnType<typeof AgentSpec.compile>, { errors: FieldError[] }>
 
   /**
@@ -6500,18 +6334,33 @@ export async function create(config: Config.Resolved, options: Options): Promise
       apiKey,
       modelName,
       record.info.baseUrl,
+      record.info.api,
       state.settings.maxTokens,
       state.settings.retry,
+      record.info.capabilities?.[modelName],
     ])
     const cached = classifierModels.get(key)
     if (cached) return cached
-    const base = OpenAIModel.create({
+    const shared = {
       apiKey,
       model: modelName,
       maxTokens: state.settings.maxTokens,
+      capabilities: ModelCapabilities.of(record.info, modelName),
       ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
-    })
-    const built = RetryModel.wrap(base, state.settings.retry)
+    }
+    const base =
+      record.info.kind === "anthropic"
+        ? AnthropicModel.create(shared)
+        : OpenAIModel.create({ ...shared, api: record.info.api })
+    const checked: Model.Info = {
+      id: base.id,
+      async generate(request) {
+        const current = await currentProvider(providerID)
+        if (current.apiKey === apiKey && current.baseURL === record.info.baseUrl) return base.generate(request)
+        return providerModel(providerID, requestedModel).generate(request)
+      },
+    }
+    const built = RetryModel.wrap(checked, state.settings.retry)
     classifierModels.set(key, built)
     return built
   }
@@ -6588,24 +6437,28 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return []
   }
 
-  /** Validates judge assertions' Studio provider and model references before a test case is saved. */
-  function agentTestReferenceErrors(assertions: readonly AgentTest.Assertion[]): FieldError[] {
-    return assertions.flatMap((assertion, index) => {
-      if (assertion.type !== "judge") return []
-      const record = providerRecords.get(assertion.provider)
-      if (!record)
-        return [{ path: ["assertions", index, "provider"], message: `Unknown model provider '${assertion.provider}'` }]
-      const keyError = providerKeyErrors.get(assertion.provider)
-      if (keyError) return [{ path: ["assertions", index, "provider"], message: keyError }]
-      if (assertion.model !== undefined && !record.info.models.includes(assertion.model))
+  /** Validates the Studio provider and model references of judges and a simulated user before a case is saved. */
+  function agentTestReferenceErrors(testCase: Pick<AgentTest.Case, "assertions" | "conversation">): FieldError[] {
+    const referenceErrors = (ref: { provider: string; model?: string }, path: FieldError["path"]): FieldError[] => {
+      const record = providerRecords.get(ref.provider)
+      if (!record) return [{ path: [...path, "provider"], message: `Unknown model provider '${ref.provider}'` }]
+      const keyError = providerKeyErrors.get(ref.provider)
+      if (keyError) return [{ path: [...path, "provider"], message: keyError }]
+      if (ref.model !== undefined && !record.info.models.includes(ref.model))
         return [
           {
-            path: ["assertions", index, "model"],
-            message: `Model '${assertion.model}' is not available in provider '${record.info.name}'`,
+            path: [...path, "model"],
+            message: `Model '${ref.model}' is not available in provider '${record.info.name}'`,
           },
         ]
       return []
-    })
+    }
+    return [
+      ...testCase.assertions.flatMap((assertion, index) =>
+        assertion.type === "judge" ? referenceErrors(assertion, ["assertions", index]) : [],
+      ),
+      ...(testCase.conversation?.type === "simulated" ? referenceErrors(testCase.conversation, ["conversation"]) : []),
+    ]
   }
 
   /** Resolved tool risk and default permission counts for the agent editor summary. */
@@ -6825,6 +6678,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
             name: record.info.name,
             models: record.info.models,
             ...(record.info.pricing ? { pricing: record.info.pricing } : {}),
+            capabilities: resolvedCapabilities(record.info),
           }
         },
       },
@@ -7259,7 +7113,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
       maxStepsCeiling: settings.maxStepsCeiling,
       maxTokens: settings.maxTokens,
       maxTokensCeiling: settings.maxTokensCeiling,
-      compaction: { triggerTokens: settings.compaction.triggerTokens, keepRecent: settings.compaction.keepRecent },
+      compaction: settings.compaction,
       toolOutputMaxChars: settings.toolOutputMaxChars,
       repeatLimit: settings.repeatLimit,
     })
@@ -7646,248 +7500,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     }
   }
 
-  function versionsOf(id: string) {
-    return toolboxVersions.get(id) ?? []
-  }
-
-  /** Replaces the cached toolbox state with what the store holds, after another writer changed it. */
-  async function reloadToolboxState() {
-    const fresh = await toolboxStore.load()
-    toolboxHeads.clear()
-    for (const head of fresh.heads) toolboxHeads.set(head.id, head)
-    toolboxMaintainers.clear()
-    for (const record of fresh.maintainers ?? []) {
-      const list = toolboxMaintainers.get(record.toolboxID) ?? []
-      list.push(record.userID)
-      toolboxMaintainers.set(record.toolboxID, list)
-    }
-    toolboxVersions.clear()
-    for (const version of fresh.versions) {
-      const list = toolboxVersions.get(version.id) ?? []
-      list.push(version)
-      list.sort((a, b) => a.version - b.version)
-      toolboxVersions.set(version.id, list)
-    }
-    toolboxSnapshots.clear()
-    for (const snapshot of fresh.snapshots) {
-      const key = snapshotKey(snapshot.toolboxID, snapshot.version)
-      toolboxSnapshots.set(key, [...(toolboxSnapshots.get(key) ?? []), snapshot])
-    }
-    toolboxTests.splice(0, toolboxTests.length, ...fresh.tests)
-    toolboxReviews.clear()
-    for (const review of fresh.reviews ?? []) {
-      const list = toolboxReviews.get(review.toolboxID) ?? []
-      list.push(review)
-      toolboxReviews.set(review.toolboxID, list)
-    }
-    toolboxChangeRequests.clear()
-    for (const change of fresh.changeRequests ?? []) toolboxChangeRequests.set(change.id, change)
-    refresh()
-  }
-
-  function conflictAfterReload(
-    id: string,
-    fields: Toolbox.FieldError[],
-  ): { conflict: Toolbox.Conflict } | { errors: Toolbox.FieldError[] } {
-    const latest = activeHead(id)
-    return latest
-      ? { conflict: { fields, current: detailOf(latest) } }
-      : { errors: [{ path: ["id"], message: "The toolbox changed or was removed in storage; reload." }] }
-  }
-
-  function draftOf(head: ToolboxStore.HeadRecord) {
-    return versionsOf(head.id).find((version) => version.version === head.draftVersion)
-  }
-
-  function publishedOf(head: ToolboxStore.HeadRecord) {
-    return head.publishedVersion === null
-      ? undefined
-      : versionsOf(head.id).find((version) => version.version === head.publishedVersion)
-  }
-
-  function activeHead(id: string) {
-    const head = toolboxHeads.get(id)
-    return head && !head.deletedAt ? head : undefined
-  }
-
-  /** Stored maintainers; a toolbox that predates them keeps its owner as the first maintainer. */
-  function maintainersOf(head: ToolboxStore.HeadRecord): string[] {
-    const stored = toolboxMaintainers.get(head.id)
-    if (stored) return stored
-    return head.ownerID === null ? [] : [head.ownerID]
-  }
-
-  function visibilityOf(head: ToolboxStore.HeadRecord): Toolbox.Visibility {
-    return head.visibility ?? "private"
-  }
-
-  function canReadHead(head: ToolboxStore.HeadRecord, actor: Auth.Actor): boolean {
-    return Access.canRead(maintainersOf(head), visibilityOf(head), actor)
-  }
-
-  function maintainerInfos(head: ToolboxStore.HeadRecord): Toolbox.Maintainer[] {
-    return maintainersOf(head).map((id) => ({ id: id as Toolbox.Maintainer["id"], name: ownerNameOf(id) ?? id }))
-  }
-
-  /** The head always materializes name and enabled from the active version's spec. */
-  function withActiveSpec(
-    head: ToolboxStore.HeadRecord,
-    spec: Toolbox.Spec,
-    patch: Partial<ToolboxStore.HeadRecord> = {},
-  ): ToolboxStore.HeadRecord {
-    return { ...head, ...patch, name: spec.name, enabled: spec.enabled }
-  }
-
-  function summariesOfReviews(id: string) {
-    return [...(toolboxReviews.get(id) ?? [])].toSorted(
-      (a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id),
-    )
-  }
-
-  function draftReviewsOf(id: string) {
-    return summariesOfReviews(id).filter((entry) => entry.changeID === undefined)
-  }
-
-  function changeReviewsOf(id: string, changeID: string) {
-    return summariesOfReviews(id).filter((entry) => entry.changeID === changeID)
-  }
-
-  function latestReviewOf(id: string): ToolboxReview.Record | null {
-    return draftReviewsOf(id)[0] ?? null
-  }
-
-  function latestChangeReviewOf(id: string, changeID: string): ToolboxReview.Record | null {
-    return changeReviewsOf(id, changeID)[0] ?? null
-  }
-
-  function rememberReview(record: ToolboxReview.Record) {
-    const list = toolboxReviews.get(record.toolboxID) ?? []
-    const index = list.findIndex((entry) => entry.id === record.id)
-    if (index >= 0) list[index] = record
-    else list.push(record)
-    toolboxReviews.set(record.toolboxID, list)
-  }
-
-  async function supersedeReviews(reviews: readonly ToolboxReview.Record[], now: string) {
-    for (const review of reviews) {
-      const next: ToolboxReview.Record = { ...review, state: "superseded", decidedAt: now }
-      await toolboxStore.saveReview(next)
-      rememberReview(next)
-    }
-  }
-
-  async function supersedePendingReviews(toolboxID: string, now: string) {
-    await supersedeReviews(
-      draftReviewsOf(toolboxID).filter((entry) => entry.state === "pending"),
-      now,
-    )
-  }
-
-  async function supersedeChangePendingReviews(toolboxID: string, changeID: string, now: string) {
-    await supersedeReviews(
-      changeReviewsOf(toolboxID, changeID).filter((entry) => entry.state === "pending"),
-      now,
-    )
-  }
-
-  function changesOf(id: string) {
-    return [...toolboxChangeRequests.values()].filter((entry) => entry.toolboxID === id)
-  }
-
-  function changeByID(id: string, changeID: string) {
-    const change = toolboxChangeRequests.get(changeID)
-    return change && change.toolboxID === id ? change : undefined
-  }
-
-  function toChangeRequest(change: ToolboxStore.ChangeRequestRecord, actor?: Auth.Actor): Toolbox.ChangeRequest {
-    const head = toolboxHeads.get(change.toolboxID)
-    const ownerID = head?.ownerID ?? null
-    const envFallback = head?.envFallback ?? false
-    const scope = changeScope(change.toolboxID, [ownerID, change.authorID, actor?.id])
-    const values = knownSecrets(change.spec, ownerID, envFallback, scope)
-    const review = latestChangeReviewOf(change.toolboxID, change.id)
-    return {
-      id: change.id as Toolbox.ChangeRequest["id"],
-      toolboxID: change.toolboxID as Toolbox.ChangeRequest["toolboxID"],
-      baseVersion: change.baseVersion,
-      revision: change.revision,
-      state: change.state,
-      title: Redact.text(change.title, values),
-      description: Redact.text(change.description, values),
-      spec: redactSpec(structuredClone(change.spec), ownerID, envFallback, scope),
-      hash: change.hash,
-      authorID: change.authorID as Toolbox.ChangeRequest["authorID"],
-      authorName: change.authorName,
-      review: review ? structuredClone(review) : null,
-      ...(change.conflicts === undefined ? {} : { conflicts: structuredClone(change.conflicts) }),
-      createdAt: change.createdAt,
-      updatedAt: change.updatedAt,
-    }
-  }
-
-  function expectedChangeConflict(
-    change: ToolboxStore.ChangeRequestRecord,
-    expectedRevision: number,
-    actor?: Auth.Actor,
-  ): SavedChange | undefined {
-    if (change.revision === expectedRevision) return undefined
-    return {
-      conflict: {
-        fields: [
-          {
-            path: ["expectedRevision"],
-            message: `Change request is at revision ${change.revision}; expected ${expectedRevision}`,
-          },
-        ],
-        current: toChangeRequest(change, actor),
-      },
-    }
-  }
-
-  function changeConflictAfterReload(
-    id: string,
-    changeID: string,
-    expectedRevision: number,
-    actor?: Auth.Actor,
-  ): SavedChange {
-    const latest = changeByID(id, changeID)
-    if (!latest) return { errors: [{ path: ["changeID"], message: `Unknown change request '${changeID}'` }] }
-    return {
-      conflict: {
-        fields: [
-          {
-            path: ["expectedRevision"],
-            message: `Change request is at revision ${latest.revision}; expected ${expectedRevision}`,
-          },
-        ],
-        current: toChangeRequest(latest, actor),
-      },
-    }
-  }
-
-  async function persistChange(
-    record: ToolboxStore.ChangeRequestRecord,
-    expectedRevision?: number,
-  ): Promise<ToolboxStore.ChangeRequestRecord | undefined> {
-    const failed = await toolboxStore.saveChangeRequest(record, expectedRevision).then(
-      () => false,
-      (cause: unknown) => {
-        if (cause instanceof ToolboxStore.ConflictError) return true
-        throw cause
-      },
-    )
-    if (!failed) {
-      toolboxChangeRequests.set(record.id, record)
-      return record
-    }
-    await reloadToolboxState()
-    return undefined
-  }
-
-  function ownerNameOf(ownerID: string | null) {
-    return options.userName?.(ownerID) ?? null
-  }
-
   async function putSecret(
     ownerID: string,
     rawName: string,
@@ -7907,9 +7519,13 @@ export async function create(config: Config.Resolved, options: Options): Promise
       }
     const now = new Date().toISOString()
     const key = secretKey(ownerID, parsedName.data)
+    // Without a revision the write is based on what this server had shown, not on what it reads now.
+    const known = secretRevisions.get(key)
+    await refreshSecrets()
     const existingRevision = secretRevisions.get(key)
-    const expectedRevision = existingRevision === undefined ? undefined : (requestedRevision ?? existingRevision)
-    const sealed = await secretBox.seal(ownerID, parsedName.data, parsedValue.data.value)
+    const expectedRevision =
+      existingRevision === undefined ? undefined : (requestedRevision ?? known ?? existingRevision)
+    const sealed = await secretBox.seal(ownerID, parsedName.data, parsedValue.data.value, "user-secret")
     const record: SecretStore.Record = {
       ownerID,
       name: parsedName.data,
@@ -7922,7 +7538,8 @@ export async function create(config: Config.Resolved, options: Options): Promise
         expectedRevision === undefined
           ? await secretStore.create(record)
           : await secretStore.update(record, expectedRevision)
-      await rememberSecret(entry, parsedValue.data.value)
+      setSecret(entry, { value: parsedValue.data.value })
+      secretWrites++
       await recordConfig(
         "config.secret.set",
         actor?.id ?? null,
@@ -7936,14 +7553,9 @@ export async function create(config: Config.Resolved, options: Options): Promise
     } catch (cause) {
       if (!(cause instanceof Revision.ConflictError)) throw cause
       const current = cause.current as Revision.Entry<SecretStore.Record> | undefined
-      if (current) await rememberSecret(current, undefined)
-      else {
-        secretRevisions.delete(key)
-        secretCreated.delete(key)
-        secretPlaintexts.delete(key)
-        secretErrors.delete(key)
-        secretMetadata.delete(key)
-      }
+      if (current) setSecret(current, await openSecret(current.value))
+      else forgetSecret(key)
+      secretWrites++
       return {
         conflict: {
           fields: conflictFields("The secret changed in storage; reload and retry."),
@@ -7959,3319 +7571,19 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const key = secretKey(ownerID, name)
     const revision = secretRevisions.get(key) ?? null
     const removed = await secretStore.remove(ownerID, name)
-    secretRevisions.delete(key)
-    secretCreated.delete(key)
-    secretPlaintexts.delete(key)
-    secretErrors.delete(key)
-    secretMetadata.delete(key)
+    forgetSecret(key)
+    secretWrites++
     if (removed)
       await recordConfig("config.secret.removed", actor?.id ?? null, key, revision, Hash.sha256({ ownerID, name }))
     return removed
   }
 
-  function publishedOperations(version: ToolboxStore.VersionRecord): string[] {
-    const source = version.spec.sources[0]
-    if (!source) return []
-    if (source.type === "native") return [...source.tools]
-    if (source.type === "mcp")
-      return (toolboxSnapshots.get(snapshotKey(version.id, version.version)) ?? []).map(
-        (snapshot) => snapshot.definition.remoteName ?? snapshot.toolName,
-      )
-    return source.operations.map((operation) => operation.name)
-  }
-
-  /**
-   * The stored semver of a published version. Legacy rows and drafts without a stored semver fall back to the old
-   * build-number mapping so responses remain valid shapes.
-   */
-  function semverOf(record: ToolboxStore.VersionRecord): Toolbox.SemVer {
-    if (record.semver) return record.semver
-    if (record.status === "draft") return `1.${Math.max(0, record.version - 1)}.0`
-    const published = versionsOf(record.id)
-      .filter((entry) => entry.status === "published")
-      .toSorted((a, b) => a.version - b.version)
-    const position = published.findIndex((entry) => entry.version === record.version)
-    return `1.${Math.max(0, position >= 0 ? position : record.version - 1)}.0`
-  }
-
-  function latestPublishedOf(head: ToolboxStore.HeadRecord): ToolboxStore.VersionRecord | undefined {
-    return (
-      publishedOf(head) ??
-      versionsOf(head.id)
-        .filter((entry) => entry.status === "published")
-        .toSorted((a, b) => b.version - a.version)[0]
-    )
-  }
-
-  function snapshotsOfRecord(record: ToolboxStore.VersionRecord): readonly Toolbox.Snapshot[] {
-    const stored = toolboxSnapshots.get(snapshotKey(record.id, record.version))
-    if (stored && stored.length) return stored
-    return snapshotsOf(record.spec, record.id, record.version, record.ownerID, record.envFallback)
-  }
-
-  function nextSemver(
-    head: ToolboxStore.HeadRecord,
-    targetSpec: Toolbox.Spec,
-    targetSnapshots: readonly Toolbox.Snapshot[],
-    release: { requestedBump?: Toolbox.Bump; rollback?: boolean },
-  ): Toolbox.SemVer {
-    const latest = latestPublishedOf(head)
-    if (!latest) return "0.1.0"
-    const current = semverOf(latest)
-    if (release.rollback) return bumpSemver(current, "patch")
-    const computed = ToolboxSemver.diff(
-      { spec: latest.spec, tools: snapshotsOfRecord(latest) },
-      { spec: targetSpec, tools: targetSnapshots },
-    ).bump
-    return bumpSemver(current, higherBump(computed, release.requestedBump))
-  }
-
-  function summarizeToolbox(head: ToolboxStore.HeadRecord): Toolbox.Summary {
-    const draft = draftOf(head)
-    const safe = draft
-      ? redactSpec(draft.spec, head.ownerID, head.envFallback, {
-          toolboxID: head.id,
-          users: [head.ownerID],
-        })
-      : undefined
-    const published = publishedOf(head)
-    const latest = latestReviewOf(head.id)
-    return {
-      id: head.id as Toolbox.Summary["id"],
-      name: safe?.name ?? head.name,
-      description: safe?.description ?? "",
-      category: safe?.category ?? "common",
-      prefix: safe?.prefix ?? "",
-      enabled: head.enabled,
-      draftVersion: head.draftVersion,
-      publishedVersion: head.publishedVersion,
-      semver: published ? semverOf(published) : null,
-      build: published?.version ?? null,
-      deprecatedAt: published?.deprecatedAt ?? null,
-      yankedAt: published?.yankedAt ?? null,
-      publishedOperations: published ? publishedOperations(published) : [],
-      ownerID: head.ownerID,
-      ownerName: ownerNameOf(head.ownerID),
-      visibility: visibilityOf(head),
-      maintainers: maintainerInfos(head),
-      reviewState: latest?.state ?? null,
-      updatedAt: head.updatedAt,
-    }
-  }
-
-  function detailOf(head: ToolboxStore.HeadRecord): Toolbox.Detail {
-    const draft = draftOf(head)
-    if (!draft) throw new Error(`Toolbox ${head.id} has no draft version ${head.draftVersion}`)
-    const published = publishedOf(head)
-    const foundTest =
-      toolboxTests
-        .filter((test) => test.toolboxID === head.id && test.version === head.draftVersion)
-        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
-        .at(-1) ?? null
-    const scope = { toolboxID: head.id, users: [head.ownerID] }
-    const lastTest = foundTest ? redactData(foundTest, draft.spec, head.ownerID, head.envFallback, scope) : null
-    const latest = latestReviewOf(head.id)
-    return {
-      id: head.id as Toolbox.Detail["id"],
-      spec: redactSpec(draft.spec, head.ownerID, head.envFallback, scope),
-      draftVersion: draft.version,
-      draftHash: draft.hash,
-      publishedVersion: published?.version ?? null,
-      publishedHash: published?.hash ?? null,
-      publishedAt: published?.publishedAt ?? null,
-      lastTest,
-      ownerID: head.ownerID,
-      ownerName: ownerNameOf(head.ownerID),
-      visibility: visibilityOf(head),
-      maintainers: maintainerInfos(head),
-      reviewState: latest?.state ?? null,
-      review: latest,
-      createdAt: head.createdAt,
-      updatedAt: head.updatedAt,
-    }
-  }
-
-  function toVersionSummary(record: ToolboxStore.VersionRecord): Toolbox.VersionSummary {
-    return {
-      id: record.id as Toolbox.VersionSummary["id"],
-      version: record.version,
-      semver: semverOf(record),
-      build: record.version,
-      status: record.status,
-      hash: record.hash,
-      note:
-        record.note === null
-          ? null
-          : redactData(record.note, record.spec, record.ownerID, record.envFallback, {
-              toolboxID: record.id,
-              users: [record.ownerID],
-            }),
-      revertedFrom: record.revertedFrom,
-      deprecatedAt: record.deprecatedAt ?? null,
-      yankedAt: record.yankedAt ?? null,
-      createdAt: record.createdAt,
-      publishedAt: record.publishedAt,
-    }
-  }
-
-  function versionDetail(record: ToolboxStore.VersionRecord): Toolbox.VersionDetail {
-    const snapshots = toolboxSnapshots.get(snapshotKey(record.id, record.version)) ?? []
-    const scope = { toolboxID: record.id, users: [record.ownerID] }
-    const spec = redactSpec(record.spec, record.ownerID, record.envFallback, scope)
-    return {
-      ...toVersionSummary(record),
-      spec,
-      tools: snapshots.map((snapshot) => ({
-        toolName: snapshot.toolName,
-        definition: redactData(snapshot.definition, record.spec, record.ownerID, record.envFallback, scope),
-        hash: snapshot.hash,
-      })),
-      tests: toolboxTests
-        .filter(
-          (test) =>
-            test.toolboxID === record.id &&
-            versionsOf(record.id).some((entry) => entry.version === test.version && entry.hash === record.hash),
-        )
-        .map((test) => redactData(test, record.spec, record.ownerID, record.envFallback, scope))
-        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)),
-      references: toolboxReferences(record.id),
-    }
-  }
-
-  function toolboxReferences(id: string): Toolbox.Reference[] {
-    const catalog = toolboxVersionCatalog(id)
-    return [...specs.values()]
-      .flatMap((spec) =>
-        spec.tools.flatMap((ref) =>
-          "toolbox" in ref && ref.toolbox === id
-            ? [
-                {
-                  agentID: spec.id,
-                  agentName: spec.name,
-                  version: referenceVersion(catalog, ref.version),
-                  tools: ref.tools ?? [],
-                },
-              ]
-            : [],
-        ),
-      )
-      .toSorted(
-        (a, b) =>
-          a.agentName.localeCompare(b.agentName) ||
-          (typeof a.version === "number" && typeof b.version === "number"
-            ? a.version - b.version
-            : String(a.version).localeCompare(String(b.version))),
-      )
-  }
-
-  /** Range refs appear in references as the build they resolve to; broken refs keep their stored selector. */
-  function referenceVersion(
-    catalog: ReturnType<typeof toolboxVersionCatalog>,
-    selector: number | Toolbox.VersionRange,
-  ): number | Toolbox.VersionRange {
-    if (typeof selector === "number" || "error" in catalog) return selector
-    const resolved = AgentSpec.resolveToolboxVersion(catalog.name, selector, catalog.versions, catalog.channels)
-    return "error" in resolved ? selector : resolved.build
-  }
-
-  function expectedOf(head: ToolboxStore.HeadRecord): ToolboxStore.Expected {
-    return { draftVersion: head.draftVersion, publishedVersion: head.publishedVersion, deletedAt: head.deletedAt }
-  }
-
-  interface RedactionScope {
-    toolboxID?: string
-    /** Personal connection owners whose values are included; shared connections of the toolbox are always included. */
-    users?: (string | null | undefined)[]
-  }
-
-  function connectionValue(
-    record: ConnectionStore.Record,
-    ownerID: string | null,
-    envFallback: boolean,
-  ): string | undefined {
-    if (record.scope === "personal" && record.ownerID === null) return undefined
-    if (record.fingerprint.type === "oauth2") return connectionTokens.get(record.id)
-    if (!record.secret) return undefined
-    if (record.scope === "personal" && record.secretOwnerID !== record.ownerID) return undefined
-    const fallback = effectiveEnvFallback(ownerID, envFallback) && record.envFallback
-    if (!secrets.has(record.secretOwnerID, record.secret, fallback)) return undefined
-    try {
-      return secrets.resolve(record.secretOwnerID, record.secret, fallback)
-    } catch {
-      return undefined
-    }
-  }
-
-  /**
-   * Environment plaintexts plus the credentials referenced by `spec` itself and its auth connections, resolved for
-   * that toolbox owner and effective environment fallback. Legacy credentials stay owner-bound; connections resolve
-   * through their recorded secret owner, and personal connections only for the requested user unless a record/export
-   * explicitly redacts every personal value of the toolbox.
-   */
-  function knownSecrets(
-    spec?: Toolbox.Spec,
-    ownerID: string | null = null,
-    envFallback = true,
-    scope: RedactionScope = {},
-  ): string[] {
-    const fallback = effectiveEnvFallback(ownerID, envFallback)
-    const values = new Set(redactionValues())
-    for (const source of spec?.sources ?? []) {
-      if (source.type === "native" || source.type === "mcp") continue
-      for (const credential of source.credentials) {
-        if (!secrets.has(ownerID, credential.secret, fallback)) continue
-        try {
-          values.add(secrets.resolve(ownerID, credential.secret, fallback))
-        } catch {
-          // An unresolved reference stays a name only; nothing to redact.
-        }
-      }
-    }
-    if (spec?.auth?.length && scope.toolboxID) {
-      const schemes = new Set(spec.auth.map((scheme) => scheme.id))
-      const personalOwners = new Set(
-        (scope.users ?? []).filter((id): id is string => typeof id === "string" && id.length > 0),
-      )
-      for (const record of connectionRecords.values()) {
-        if (record.toolboxID !== scope.toolboxID || !schemes.has(record.authSchemeID)) continue
-        if (record.scope === "personal" && (record.ownerID === null || !personalOwners.has(record.ownerID))) continue
-        const value = connectionValue(record, ownerID, envFallback)
-        if (value) values.add(value)
-      }
-    }
-    return [...values].filter((value) => value.length > 0).toSorted((a, b) => b.length - a.length)
-  }
-
-  /**
-   * Change requests are shared records, so every personal connection value of the toolbox is redacted alongside the
-   * named users; edits and returns never persist or expose another user's connection secret.
-   */
-  function changeScope(toolboxID: string, users: (string | null | undefined)[] = []): RedactionScope {
-    const personalOwners = new Set<string>()
-    for (const record of connectionRecords.values()) {
-      if (record.toolboxID !== toolboxID || record.scope !== "personal" || record.ownerID === null) continue
-      personalOwners.add(record.ownerID)
-    }
-    return { toolboxID, users: [...users, ...personalOwners] }
-  }
-
-  async function secretValuesForPins(pins: Toolbox.ToolPin[] | undefined, userID: string | null): Promise<string[]> {
+  async function purgeOwner(ownerID: string, actor?: Auth.Actor) {
+    connections.forgetAttempts(ownerID)
+    for (const record of await secretStore.list(ownerID)) await removeSecret(ownerID, record.name, actor)
+    for (const record of await connectionStore.list({ scope: "personal", ownerID }))
+      await connections.deleteConnection(record, actor?.id ?? null)
     await refreshConnections()
-    const values = new Set(redactionValues())
-    for (const pin of pins ?? []) {
-      if (!pin.toolboxID || pin.toolboxVersion === undefined) continue
-      const version = versionsOf(pin.toolboxID).find(
-        (entry) => entry.version === pin.toolboxVersion && entry.status === "published",
-      )
-      if (!version) continue
-      for (const value of knownSecrets(version.spec, version.ownerID, version.envFallback, {
-        toolboxID: pin.toolboxID,
-        users: [userID],
-      }))
-        values.add(value)
-    }
-    return [...values].filter((value) => value.length > 0).toSorted((a, b) => b.length - a.length)
-  }
-
-  async function runSecretValues(runID: string): Promise<string[]> {
-    const cached = runSecrets.get(runID)
-    if (cached) {
-      return [...new Set([...cached, ...guardrailSecrets.values()])]
-        .filter((value) => value.length > 0)
-        .toSorted((a, b) => b.length - a.length)
-    }
-    const run = await options.runs.get(runID)
-    const values = await secretValuesForPins(run?.pins, run?.userID ?? null)
-    runSecrets.set(runID, values)
-    return values
-  }
-
-  function redactData<T>(
-    value: T,
-    spec?: Toolbox.Spec,
-    ownerID: string | null = null,
-    envFallback = true,
-    scope: RedactionScope = {},
-  ): T {
-    const values = knownSecrets(spec, ownerID, envFallback, scope)
-    return values.length ? (Redact.value(value, values) as T) : value
-  }
-
-  function redactSpec(
-    spec: Toolbox.Spec,
-    ownerID: string | null = null,
-    envFallback = true,
-    scope: RedactionScope = {},
-  ): Toolbox.Spec {
-    return redactData(spec, spec, ownerID, envFallback, scope)
-  }
-
-  function urlOrigin(value: string): string | null {
-    try {
-      return new URL(value).origin
-    } catch {
-      return null
-    }
-  }
-
-  function resolveSecretValue(name: string, ownerID: string | null, envFallback: boolean) {
-    try {
-      return secrets.resolve(ownerID, name, effectiveEnvFallback(ownerID, envFallback))
-    } catch (cause) {
-      throw new Tool.Error(message(cause))
-    }
-  }
-
-  function matchesFingerprint(
-    record: ConnectionStore.Record,
-    toolboxID: string,
-    scheme: Toolbox.AuthScheme,
-    clientRegistrationID: string | null,
-  ) {
-    return matchesSchemeFingerprint(record.fingerprint, toolboxID, scheme, clientRegistrationID)
-  }
-
-  function matchesSchemeFingerprint(
-    fingerprint: Connection.Fingerprint,
-    toolboxID: string,
-    scheme: Toolbox.AuthScheme,
-    clientRegistrationID: string | null,
-  ) {
-    const expected = {
-      flow: scheme.type === "oauth2" ? scheme.flow : null,
-      authorizationUrl: scheme.type === "oauth2" ? (scheme.authorizationUrl ?? null) : null,
-      tokenUrl: scheme.type === "oauth2" ? scheme.tokenUrl : null,
-      scopes: scheme.type === "oauth2" ? scheme.scopes : [],
-      clientRegistrationID: scheme.type === "oauth2" ? clientRegistrationID : null,
-    }
-    const sameList = (left: readonly string[], right: readonly string[]) =>
-      left.length === right.length && left.every((value, index) => value === right[index])
-    return (
-      fingerprint.toolboxID === toolboxID &&
-      fingerprint.authSchemeID === scheme.id &&
-      fingerprint.type === scheme.type &&
-      fingerprint.scheme === scheme.scheme &&
-      sameList(fingerprint.hosts, scheme.hosts) &&
-      fingerprint.flow === expected.flow &&
-      fingerprint.authorizationUrl === expected.authorizationUrl &&
-      fingerprint.tokenUrl === expected.tokenUrl &&
-      sameList(fingerprint.scopes, expected.scopes) &&
-      fingerprint.clientRegistrationID === expected.clientRegistrationID
-    )
-  }
-
-  function fingerprintFor(
-    toolboxID: string,
-    scheme: Toolbox.AuthScheme,
-    clientRegistrationID: string | null,
-  ): Connection.Fingerprint {
-    return {
-      toolboxID,
-      authSchemeID: scheme.id,
-      type: scheme.type,
-      hosts: [...scheme.hosts],
-      scheme: scheme.scheme,
-      flow: scheme.type === "oauth2" ? scheme.flow : null,
-      authorizationUrl: scheme.type === "oauth2" ? (scheme.authorizationUrl ?? null) : null,
-      tokenUrl: scheme.type === "oauth2" ? scheme.tokenUrl : null,
-      scopes: scheme.type === "oauth2" ? [...scheme.scopes] : [],
-      clientRegistrationID: scheme.type === "oauth2" ? clientRegistrationID : null,
-    }
-  }
-
-  async function connectionEntry(id: string): Promise<Revision.Entry<ConnectionStore.Record> | undefined> {
-    return (await connectionStore.entries()).find((entry) => entry.value.id === id)
-  }
-
-  function needsRefresh(record: ConnectionStore.Record) {
-    if (!record.sealed.accessToken) return true
-    if (record.tokenExpiresAt === null) return false
-    const expiresAt = Date.parse(record.tokenExpiresAt)
-    return !Number.isFinite(expiresAt) || expiresAt <= Date.now() + oauthRefreshSkewMs
-  }
-
-  async function openAccessToken(record: ConnectionStore.Record, scheme: Toolbox.AuthScheme): Promise<string> {
-    if (!secretBox)
-      throw new Tool.Error(
-        `Connection '${record.id}' for auth scheme '${scheme.id}' cannot be decrypted: no secret keyring is configured`,
-      )
-    if (!record.sealed.accessToken)
-      throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' has no access token`)
-    try {
-      return await ConnectionStore.open(secretBox, record, "accessToken", record.sealed.accessToken)
-    } catch (cause) {
-      throw new Tool.Error(
-        `Connection '${record.id}' for auth scheme '${scheme.id}' could not be decrypted: ${message(cause)}`,
-      )
-    }
-  }
-
-  /** Adds freshly resolved token values to the active run's redaction set before they can reach any output. */
-  function rememberRunTokens(values: readonly string[]) {
-    const runID = sessionScoped.getStore()?.runID
-    if (!runID) return
-    const cached = runSecrets.get(runID)
-    if (!cached) return
-    const next = [...new Set([...cached, ...values])]
-      .filter((value) => value.length > 0)
-      .toSorted((a, b) => b.length - a.length)
-    runSecrets.set(runID, next)
-  }
-
-  async function markNeedsAuthorization(id: string) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const entry = await connectionEntry(id)
-      if (!entry) break
-      if (
-        entry.value.status === "needs_authorization" &&
-        !entry.value.sealed.accessToken &&
-        !entry.value.sealed.refreshToken
-      )
-        break
-      const next: ConnectionStore.Record = {
-        ...entry.value,
-        status: "needs_authorization",
-        sealed: { ...entry.value.sealed, accessToken: null, refreshToken: null },
-        tokenExpiresAt: null,
-        updatedAt: new Date().toISOString(),
-      }
-      try {
-        await connectionStore.update(next, entry.revision)
-        break
-      } catch (cause) {
-        if (!(cause instanceof Revision.ConflictError)) throw cause
-      }
-    }
-    await refreshConnections()
-  }
-
-  async function refreshOAuthToken(record: ConnectionStore.Record, scheme: Toolbox.AuthScheme): Promise<string> {
-    const running = refreshInFlight.get(record.id)
-    if (running) return running
-    const work = performTokenRefresh(record, scheme)
-    refreshInFlight.set(record.id, work)
-    try {
-      return await work
-    } finally {
-      if (refreshInFlight.get(record.id) === work) refreshInFlight.delete(record.id)
-    }
-  }
-
-  async function performTokenRefresh(record: ConnectionStore.Record, scheme: Toolbox.AuthScheme): Promise<string> {
-    if (!secretBox)
-      throw new Tool.Error(
-        `Connection '${record.id}' for auth scheme '${scheme.id}' cannot be refreshed: no secret keyring is configured`,
-      )
-    const entries = await connectionStore.entries()
-    const entry = entries.find((candidate) => candidate.value.id === record.id)
-    if (!entry) throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' no longer exists`)
-    const fresh = entry.value
-    if (fresh.disabled) throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' is disabled`)
-    if (fresh.status !== "authorized")
-      throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' needs authorization`)
-    if (!needsRefresh(fresh)) return openAccessToken(fresh, scheme)
-    const personal = fresh.scope === "personal"
-    const registration =
-      scheme.type === "oauth2" && personal
-        ? entries.find(
-            (candidate) =>
-              candidate.value.toolboxID === fresh.toolboxID &&
-              candidate.value.authSchemeID === scheme.id &&
-              candidate.value.scope === "shared",
-          )?.value
-        : fresh
-    const clientID = scheme.type === "oauth2" && personal ? (registration?.clientID ?? null) : (fresh.clientID ?? null)
-    if (!registration || !clientID)
-      throw new Tool.Error(
-        `Connection '${record.id}' for auth scheme '${scheme.id}' has no OAuth client registration to refresh with`,
-      )
-    if (registration.disabled)
-      throw new Tool.Error(`The OAuth client registration for auth scheme '${scheme.id}' is disabled`)
-    if (fresh.fingerprint.clientRegistrationID !== clientID)
-      throw new Tool.Error(`Connection '${record.id}' no longer matches auth scheme '${scheme.id}'; authorize it again`)
-    if (!registration.sealed.clientSecret)
-      throw new Tool.Error(`The OAuth client registration for auth scheme '${scheme.id}' has no client secret`)
-    let clientSecret: string
-    try {
-      clientSecret = await ConnectionStore.open(
-        secretBox,
-        registration,
-        "clientSecret",
-        registration.sealed.clientSecret,
-      )
-    } catch (cause) {
-      throw new Tool.Error(
-        `The OAuth client registration for auth scheme '${scheme.id}' could not be decrypted: ${message(cause)}`,
-      )
-    }
-    const params: Record<string, string> =
-      scheme.type === "oauth2" && scheme.flow === "authorizationCode"
-        ? await (async () => {
-            if (!fresh.sealed.refreshToken) {
-              await markNeedsAuthorization(record.id)
-              throw new Tool.Error(
-                `Connection '${record.id}' for auth scheme '${scheme.id}' needs authorization: no refresh token is stored`,
-              )
-            }
-            let refreshToken: string
-            try {
-              refreshToken = await ConnectionStore.open(secretBox, fresh, "refreshToken", fresh.sealed.refreshToken)
-            } catch (cause) {
-              throw new Tool.Error(
-                `Connection '${record.id}' for auth scheme '${scheme.id}' could not be decrypted: ${message(cause)}`,
-              )
-            }
-            return {
-              grant_type: "refresh_token",
-              refresh_token: refreshToken,
-              client_id: clientID,
-              client_secret: clientSecret,
-            }
-          })()
-        : {
-            grant_type: "client_credentials",
-            client_id: clientID,
-            client_secret: clientSecret,
-            ...(scheme.type === "oauth2" && scheme.scopes.length ? { scope: scheme.scopes.join(" ") } : {}),
-          }
-    let token: OAuth.TokenResponse
-    try {
-      token = await OAuth.requestToken({
-        tokenUrl: scheme.type === "oauth2" ? scheme.tokenUrl : "",
-        params,
-        approvedInternalHosts: approvedInternalHosts(),
-      })
-    } catch (cause) {
-      if (cause instanceof OAuth.TokenError && cause.rejected) {
-        // A second process may have rotated the refresh token first: use its newer access token if still valid.
-        const latest = await connectionEntry(record.id)
-        if (
-          latest &&
-          JSON.stringify(latest.value.sealed.accessToken) !== JSON.stringify(fresh.sealed.accessToken) &&
-          latest.value.status === "authorized" &&
-          latest.value.sealed.accessToken &&
-          !needsRefresh(latest.value)
-        ) {
-          await refreshConnections()
-          return openAccessToken(latest.value, scheme)
-        }
-        await markNeedsAuthorization(record.id)
-        throw new Tool.Error(
-          `Connection '${record.id}' for auth scheme '${scheme.id}' needs authorization: token refresh was rejected`,
-        )
-      }
-      const detail = cause instanceof Error ? cause.message : "token endpoint request failed"
-      throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' token refresh failed: ${detail}`)
-    }
-    const sealedAccess = await ConnectionStore.seal(secretBox, fresh, "accessToken", token.accessToken)
-    const sealedRefresh =
-      token.refreshToken === undefined
-        ? fresh.sealed.refreshToken
-        : await ConnectionStore.seal(secretBox, fresh, "refreshToken", token.refreshToken)
-    const next: ConnectionStore.Record = {
-      ...fresh,
-      status: "authorized",
-      sealed: {
-        clientSecret: fresh.sealed.clientSecret,
-        accessToken: sealedAccess,
-        refreshToken: sealedRefresh,
-      },
-      scopes: token.scopes ?? fresh.scopes,
-      tokenExpiresAt:
-        token.expiresInSeconds === undefined
-          ? null
-          : new Date(Date.now() + token.expiresInSeconds * 1000).toISOString(),
-      updatedAt: new Date().toISOString(),
-    }
-    try {
-      await connectionStore.update(next, entry.revision)
-    } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) throw cause
-      const latest = await connectionEntry(record.id)
-      if (
-        latest &&
-        latest.value.status === "authorized" &&
-        latest.value.sealed.accessToken &&
-        !needsRefresh(latest.value)
-      ) {
-        await refreshConnections()
-        return openAccessToken(latest.value, scheme)
-      }
-      throw new Tool.Error(
-        `Connection '${record.id}' for auth scheme '${scheme.id}' changed while refreshing its token; try again`,
-      )
-    }
-    await refreshConnections()
-    rememberRunTokens([token.accessToken, ...(token.refreshToken === undefined ? [] : [token.refreshToken])])
-    return token.accessToken
-  }
-
-  async function resolveOAuthValue(record: ConnectionStore.Record, scheme: Toolbox.AuthScheme): Promise<string> {
-    if (!secretBox)
-      throw new Tool.Error(
-        `Connection '${record.id}' for auth scheme '${scheme.id}' cannot be decrypted: no secret keyring is configured`,
-      )
-    if (needsRefresh(record)) return refreshOAuthToken(record, scheme)
-    return openAccessToken(record, scheme)
-  }
-
-  async function resolveConnectionValue(
-    record: ConnectionStore.Record,
-    scheme: Toolbox.AuthScheme,
-    context: CompileContext,
-  ): Promise<string> {
-    if (record.scope === "personal") {
-      if (record.ownerID === null || (context.userID != null && context.userID !== record.ownerID))
-        throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' does not belong to its user`)
-    }
-    if (scheme.type === "oauth2") return resolveOAuthValue(record, scheme)
-    if (!record.secret)
-      throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' has no secret reference`)
-    if (record.scope === "personal" && record.secretOwnerID !== record.ownerID)
-      throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' does not belong to its user`)
-    const fallback = effectiveEnvFallback(context.ownerID ?? null, context.envFallback ?? true) && record.envFallback
-    try {
-      return secrets.resolve(record.secretOwnerID, record.secret, fallback)
-    } catch (cause) {
-      throw new Tool.Error(message(cause))
-    }
-  }
-
-  type ConnectionState = "missing" | "disabled" | "unauthorized" | "outdated"
-  /** The connection a call would use, or why it has none. Reads stored records only: nothing is decrypted or sent. */
-  type PickedConnection = { record: ConnectionStore.Record } | { state: ConnectionState; error: string }
-
-  function usableConnection(
-    record: ConnectionStore.Record | undefined,
-    scheme: Toolbox.AuthScheme,
-    toolboxID: string,
-    shared: boolean,
-  ): PickedConnection {
-    if (!record)
-      return {
-        state: "missing",
-        error: shared
-          ? `No shared connection is configured for auth scheme '${scheme.id}'`
-          : `No connection is configured for auth scheme '${scheme.id}'`,
-      }
-    if (record.disabled)
-      return { state: "disabled", error: `Connection '${record.id}' for auth scheme '${scheme.id}' is disabled` }
-    const clientRegistrationID = scheme.type === "oauth2" ? (record.clientID ?? null) : null
-    if (!matchesFingerprint(record, toolboxID, scheme, clientRegistrationID))
-      return {
-        state: "outdated",
-        error: `Connection '${record.id}' no longer matches auth scheme '${scheme.id}'; authorize it again`,
-      }
-    if (record.status !== "authorized")
-      return {
-        state: "unauthorized",
-        error: `Connection '${record.id}' for auth scheme '${scheme.id}' needs authorization`,
-      }
-    return { record }
-  }
-
-  async function pickSharedConnection(scheme: Toolbox.AuthScheme, toolboxID: string): Promise<PickedConnection> {
-    const shared = await connectionStore.find({ toolboxID, authSchemeID: scheme.id, scope: "shared" })
-    return usableConnection(shared, scheme, toolboxID, true)
-  }
-
-  async function pickConnection(scheme: Toolbox.AuthScheme, context: CompileContext): Promise<PickedConnection> {
-    const toolboxID = context.toolboxID
-    if (!toolboxID) throw new Tool.Error(`Auth scheme '${scheme.id}' is not bound to a toolbox`)
-    const mode = context.authModes?.[scheme.id] ?? "shared"
-    const perUser = mode !== "shared"
-    const allowShared = typeof mode === "object" && mode.allowShared
-    if (!perUser) return pickSharedConnection(scheme, toolboxID)
-    if (scheme.type === "oauth2" && scheme.flow === "clientCredentials")
-      return {
-        state: "missing",
-        error: `Auth scheme '${scheme.id}' uses client credentials and cannot resolve a per-user connection`,
-      }
-    let userID = context.userID
-    if (userID === undefined) {
-      const runID = sessionScoped.getStore()?.runID
-      const run = runID ? await options.runs.get(runID) : undefined
-      userID = run?.userID ?? null
-    }
-    if (userID !== null) {
-      const personal = await connectionStore.find({
-        toolboxID,
-        authSchemeID: scheme.id,
-        scope: "personal",
-        ownerID: userID,
-      })
-      if (personal) {
-        if (personal.disabled)
-          return { state: "disabled", error: `Connection '${personal.id}' for auth scheme '${scheme.id}' is disabled` }
-        let registrationClientID: string | null = null
-        if (scheme.type === "oauth2") {
-          const registration = await connectionStore.find({
-            toolboxID,
-            authSchemeID: scheme.id,
-            scope: "shared",
-          })
-          if (!registration?.clientID)
-            return {
-              state: "missing",
-              error: `No OAuth client registration is configured for auth scheme '${scheme.id}'`,
-            }
-          if (registration.disabled)
-            return {
-              state: "disabled",
-              error: `The OAuth client registration for auth scheme '${scheme.id}' is disabled`,
-            }
-          registrationClientID = registration.clientID
-        }
-        if (!matchesFingerprint(personal, toolboxID, scheme, registrationClientID))
-          return {
-            state: "outdated",
-            error: `Connection '${personal.id}' no longer matches auth scheme '${scheme.id}'; authorize it again`,
-          }
-        if (personal.status === "authorized") return { record: personal }
-        return {
-          state: "unauthorized",
-          error: `Connection '${personal.id}' for auth scheme '${scheme.id}' needs authorization`,
-        }
-      }
-    }
-    if (userID === null) {
-      if (allowShared) return pickSharedConnection(scheme, toolboxID)
-      return {
-        state: "missing",
-        error: `Auth scheme '${scheme.id}' requires a per-user connection, but the run has no signed-in user`,
-      }
-    }
-    return {
-      state: "missing",
-      error: allowShared
-        ? `Auth scheme '${scheme.id}' requires the signed-in user's personal connection; shared fallback is only for runs without a signed-in user`
-        : `No connection is configured for auth scheme '${scheme.id}' and user '${userID}'`,
-    }
-  }
-
-  async function resolveAuthValue(scheme: Toolbox.AuthScheme, context: CompileContext): Promise<string> {
-    const picked = await pickConnection(scheme, context)
-    if ("error" in picked) throw new Tool.Error(picked.error)
-    const mode = context.authModes?.[scheme.id] ?? "shared"
-    // A personal connection resolves for its user even when the call itself named none.
-    return resolveConnectionValue(
-      picked.record,
-      scheme,
-      mode !== "shared" && picked.record.scope === "personal" ? { ...context, userID: picked.record.ownerID } : context,
-    )
-  }
-
-  /** Whether the picked connection holds what a call would need, judged without reading any credential. */
-  function connectionState(
-    record: ConnectionStore.Record,
-    scheme: Toolbox.AuthScheme,
-    context: CompileContext,
-  ): ConnectionState | "connected" {
-    if (scheme.type === "oauth2") {
-      if (!secretBox) return "unauthorized"
-      // Client credentials fetch a token when a call needs one; a consented token can only be refreshed.
-      if (scheme.flow === "authorizationCode" && needsRefresh(record) && !record.sealed.refreshToken)
-        return "unauthorized"
-      return "connected"
-    }
-    if (!record.secret) return "missing"
-    if (record.scope === "personal" && record.secretOwnerID !== record.ownerID) return "unauthorized"
-    const fallback = effectiveEnvFallback(context.ownerID ?? null, context.envFallback ?? true) && record.envFallback
-    return secrets.has(record.secretOwnerID, record.secret, fallback) ? "connected" : "missing"
-  }
-
-  /** The `connect` mark of a target the run's user can fix by saving their own connection. */
-  async function connectable(
-    scheme: Toolbox.AuthScheme,
-    context: CompileContext,
-    state: ConnectionState | "connected",
-    toolbox: string,
-  ): Promise<Pick<Tool.Target, "connect">> {
-    if ((context.authModes?.[scheme.id] ?? "shared") === "shared" || context.userID == null) return {}
-    if (state === "connected" || state === "disabled") return {}
-    // Saving a key again does not move a key connection to a changed scheme; signing in again does for OAuth.
-    if (scheme.type !== "oauth2") return state === "outdated" ? {} : { connect: { toolbox } }
-    if (scheme.flow !== "authorizationCode") return {}
-    const registration = await connectionStore.find({
-      toolboxID: context.toolboxID!,
-      authSchemeID: scheme.id,
-      scope: "shared",
-    })
-    return registration?.clientID && !registration.disabled ? { connect: { toolbox } } : {}
-  }
-
-  function connectionMetadata(record: ConnectionStore.Record): Connection.Metadata {
-    return {
-      id: record.id,
-      toolboxID: record.toolboxID,
-      authSchemeID: record.authSchemeID,
-      scope: record.scope,
-      status: record.status,
-      ownerID: record.ownerID,
-      ownerName: record.ownerID === null ? null : (options.userName?.(record.ownerID) ?? null),
-      scopes: record.scopes,
-      tokenExpiresAt: record.tokenExpiresAt,
-      fingerprint: record.fingerprint,
-      disabled: record.disabled,
-      createdAt: record.createdAt,
-      updatedAt: record.updatedAt,
-    }
-  }
-
-  function schemeOf(
-    toolboxID: string,
-    authSchemeID: string,
-    source: "draft" | "published" = "draft",
-  ): { scheme: Toolbox.AuthScheme } | { error: string } {
-    const head = activeHead(toolboxID)
-    if (!head) return { error: `Unknown toolbox '${toolboxID}'` }
-    const spec =
-      source === "published" ? publishedOf(head)?.spec : (draftOf(head)?.spec ?? versionsOf(toolboxID).at(-1)?.spec)
-    if (!spec)
-      return {
-        error:
-          source === "published"
-            ? `Toolbox '${head.name}' has no published version`
-            : `Toolbox '${head.name}' has no auth scheme '${authSchemeID}'`,
-      }
-    const scheme = spec.auth?.find((entry) => entry.id === authSchemeID)
-    if (!scheme) return { error: `Toolbox '${head.name}' has no auth scheme '${authSchemeID}'` }
-    return { scheme }
-  }
-
-  function expiresAtFrom(seconds: number | undefined): string | null {
-    return seconds === undefined ? null : new Date(Date.now() + seconds * 1000).toISOString()
-  }
-
-  async function requestClientCredentials(
-    scheme: Toolbox.OAuth2Scheme,
-    clientID: string,
-    clientSecret: string,
-  ): Promise<OAuth.TokenResponse> {
-    return OAuth.requestToken({
-      tokenUrl: scheme.tokenUrl,
-      params: {
-        grant_type: "client_credentials",
-        client_id: clientID,
-        client_secret: clientSecret,
-        ...(scheme.scopes.length ? { scope: scheme.scopes.join(" ") } : {}),
-      },
-      approvedInternalHosts: approvedInternalHosts(),
-    })
-  }
-
-  async function listConnections(actor: Auth.Actor): Promise<Connection.Metadata[]> {
-    await refreshConnections()
-    return [...connectionRecords.values()]
-      .filter((record) => (Access.isAdmin(actor) ? true : record.scope === "personal" && record.ownerID === actor.id))
-      .map(connectionMetadata)
-      .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))
-  }
-
-  async function getConnection(id: string, actor: Auth.Actor): Promise<Connection.Metadata | undefined> {
-    const record = await connectionStore.get(id)
-    if (!record || !Access.canManage(record.ownerID, actor)) return undefined
-    return connectionMetadata(record)
-  }
-
-  async function createConnection(input: Connection.CreateInput, actor: Auth.Actor): Promise<SavedConnection> {
-    await refreshConnections()
-    if (!secretBox)
-      return { errors: [{ path: ["scope"], message: "No secret keyring is configured for connection writes" }] }
-    const found = schemeOf(input.toolboxID, input.authSchemeID)
-    if ("error" in found) return { errors: [{ path: ["toolboxID"], message: found.error }] }
-    const scheme = found.scheme
-    if (input.scope === "shared") Access.requireAdmin(actor)
-    const ownerID = input.scope === "personal" ? actor.id : null
-    const existing = await connectionStore.find({
-      toolboxID: input.toolboxID,
-      authSchemeID: input.authSchemeID,
-      scope: input.scope,
-      ownerID,
-    })
-    if (existing)
-      return {
-        errors: [{ path: ["authSchemeID"], message: `A ${input.scope} connection for this scheme already exists` }],
-      }
-    const id = Id.create("connection")
-    const now = new Date().toISOString()
-    const base = { id, ownerID }
-    let status: Connection.Status = "authorized"
-    let clientID: string | null = null
-    let fingerprintClientID: string | null = null
-    let clientSecretSealed: SecretBox.Sealed | null = null
-    let accessSealed: SecretBox.Sealed | null = null
-    let refreshSealed: SecretBox.Sealed | null = null
-    let scopes: string[] = []
-    let tokenExpiresAt: string | null = null
-    let secretName: string | null = null
-    let secretOwnerID: string | null = ownerID
-    if (scheme.type === "oauth2") {
-      if (input.secret !== undefined)
-        return { errors: [{ path: ["secret"], message: "OAuth connections do not use a stored secret name" }] }
-      if (input.scope === "personal") {
-        if (input.clientID !== undefined || input.clientSecret !== undefined)
-          return {
-            errors: [
-              { path: ["clientID"], message: "Only shared OAuth connections manage the org client registration" },
-            ],
-          }
-        if (scheme.flow === "clientCredentials")
-          return { errors: [{ path: ["scope"], message: "Client-credentials connections must be shared" }] }
-        const registration = await connectionStore.find({
-          toolboxID: input.toolboxID,
-          authSchemeID: input.authSchemeID,
-          scope: "shared",
-        })
-        if (!registration?.clientID)
-          return {
-            errors: [
-              {
-                path: ["authSchemeID"],
-                message: "An admin must configure the shared OAuth client registration first",
-              },
-            ],
-          }
-        if (registration.disabled)
-          return {
-            errors: [{ path: ["authSchemeID"], message: "The shared OAuth client registration is disabled" }],
-          }
-        if (!registration.sealed.clientSecret)
-          return {
-            errors: [{ path: ["authSchemeID"], message: "The shared OAuth client registration has no client secret" }],
-          }
-        try {
-          await ConnectionStore.open(secretBox, registration, "clientSecret", registration.sealed.clientSecret)
-        } catch (cause) {
-          return {
-            errors: [
-              {
-                path: ["authSchemeID"],
-                message: `The shared OAuth client registration could not be decrypted: ${message(cause)}`,
-              },
-            ],
-          }
-        }
-        fingerprintClientID = registration.clientID
-        status = "needs_authorization"
-      } else {
-        if (!input.clientID)
-          return { errors: [{ path: ["clientID"], message: "Shared OAuth connections need a client ID" }] }
-        if (!input.clientSecret)
-          return { errors: [{ path: ["clientSecret"], message: "Shared OAuth connections need a client secret" }] }
-        clientID = input.clientID
-        fingerprintClientID = input.clientID
-        clientSecretSealed = await ConnectionStore.seal(secretBox, base, "clientSecret", input.clientSecret)
-        if (scheme.flow === "clientCredentials") {
-          try {
-            const token = await requestClientCredentials(scheme, clientID, input.clientSecret)
-            accessSealed = await ConnectionStore.seal(secretBox, base, "accessToken", token.accessToken)
-            refreshSealed =
-              token.refreshToken === undefined
-                ? null
-                : await ConnectionStore.seal(secretBox, base, "refreshToken", token.refreshToken)
-            scopes = token.scopes ?? scheme.scopes
-            tokenExpiresAt = expiresAtFrom(token.expiresInSeconds)
-            status = "authorized"
-          } catch (cause) {
-            const detail = cause instanceof Error ? cause.message : "token request failed"
-            return { errors: [{ path: ["clientSecret"], message: `Token request failed: ${detail}` }] }
-          }
-        } else {
-          status = "needs_authorization"
-        }
-      }
-      secretOwnerID = ownerID
-    } else {
-      if (input.clientID !== undefined || input.clientSecret !== undefined)
-        return {
-          errors: [{ path: ["clientID"], message: "Client registration applies only to OAuth connections" }],
-        }
-      if (!input.secret)
-        return { errors: [{ path: ["secret"], message: "Choose a stored secret for this connection" }] }
-      secretName = input.secret
-      secretOwnerID = input.scope === "personal" ? ownerID : actor.id
-      if (secretOwnerID === null || !secrets.has(secretOwnerID, input.secret, false))
-        return { errors: [{ path: ["secret"], message: `Secret '${input.secret}' is not set` }] }
-    }
-    const record: ConnectionStore.Record = {
-      id,
-      toolboxID: input.toolboxID,
-      authSchemeID: input.authSchemeID,
-      scope: input.scope,
-      status,
-      ownerID,
-      secretOwnerID,
-      envFallback: false,
-      secret: secretName,
-      clientID,
-      sealed: { clientSecret: clientSecretSealed, accessToken: accessSealed, refreshToken: refreshSealed },
-      scopes,
-      tokenExpiresAt,
-      fingerprint: fingerprintFor(input.toolboxID, scheme, fingerprintClientID),
-      disabled: false,
-      createdAt: now,
-      updatedAt: now,
-    }
-    await connectionStore.create(record)
-    await refreshConnections()
-    return { connection: connectionMetadata(record) }
-  }
-
-  async function updateConnection(
-    id: string,
-    input: Connection.UpdateInput,
-    actor: Auth.Actor,
-  ): Promise<SavedConnection | undefined> {
-    await refreshConnections()
-    if (!secretBox)
-      return { errors: [{ path: ["disabled"], message: "No secret keyring is configured for connection writes" }] }
-    const entry = await connectionEntry(id)
-    if (!entry) return undefined
-    const record = entry.value
-    if (!Access.canManage(record.ownerID, actor)) return undefined
-    if (record.disabled && input.disabled === false && !Access.isAdmin(actor))
-      throw new Access.ForbiddenError("Only an admin may re-enable a disabled connection")
-    const found = schemeOf(record.toolboxID, record.authSchemeID)
-    if ("error" in found) return { errors: [{ path: ["authSchemeID"], message: found.error }] }
-    const scheme = found.scheme
-    let next: ConnectionStore.Record = { ...record, updatedAt: new Date().toISOString() }
-    if (input.disabled !== undefined) next.disabled = input.disabled
-    if (scheme.type === "oauth2") {
-      if (input.secret !== undefined)
-        return { errors: [{ path: ["secret"], message: "OAuth connections do not use a stored secret name" }] }
-      if (record.scope === "personal") {
-        if (input.clientID !== undefined || input.clientSecret !== undefined)
-          return {
-            errors: [
-              { path: ["clientID"], message: "Only shared OAuth connections manage the org client registration" },
-            ],
-          }
-      } else {
-        const clientID = input.clientID ?? record.clientID
-        if (!clientID) return { errors: [{ path: ["clientID"], message: "Shared OAuth connections need a client ID" }] }
-        const clientIDChanged = input.clientID !== undefined && input.clientID !== record.clientID
-        const sealedClientSecret =
-          input.clientSecret === undefined
-            ? record.sealed.clientSecret
-            : await ConnectionStore.seal(
-                secretBox,
-                { id: record.id, ownerID: null },
-                "clientSecret",
-                input.clientSecret,
-              )
-        let clientSecretPlain = input.clientSecret
-        if (clientSecretPlain === undefined && clientIDChanged && sealedClientSecret) {
-          try {
-            clientSecretPlain = await ConnectionStore.open(secretBox, record, "clientSecret", sealedClientSecret)
-          } catch (cause) {
-            return {
-              errors: [
-                {
-                  path: ["clientSecret"],
-                  message: `The OAuth client secret could not be decrypted: ${message(cause)}`,
-                },
-              ],
-            }
-          }
-        }
-        next.clientID = clientID
-        next.sealed = { ...next.sealed, clientSecret: sealedClientSecret }
-        if (clientIDChanged) {
-          next.fingerprint = fingerprintFor(record.toolboxID, scheme, clientID)
-          if (scheme.flow === "authorizationCode") {
-            next.status = "needs_authorization"
-            next.sealed = { ...next.sealed, accessToken: null, refreshToken: null }
-            next.tokenExpiresAt = null
-          }
-        }
-        if (scheme.flow === "clientCredentials" && (clientIDChanged || input.clientSecret !== undefined)) {
-          if (!clientSecretPlain)
-            return { errors: [{ path: ["clientSecret"], message: "Shared OAuth connections need a client secret" }] }
-          try {
-            const token = await requestClientCredentials(scheme, clientID, clientSecretPlain)
-            next.sealed = {
-              ...next.sealed,
-              accessToken: await ConnectionStore.seal(secretBox, next, "accessToken", token.accessToken),
-              refreshToken:
-                token.refreshToken === undefined
-                  ? null
-                  : await ConnectionStore.seal(secretBox, next, "refreshToken", token.refreshToken),
-            }
-            next.status = "authorized"
-            next.scopes = token.scopes ?? scheme.scopes
-            next.tokenExpiresAt = expiresAtFrom(token.expiresInSeconds)
-          } catch (cause) {
-            const detail = cause instanceof Error ? cause.message : "token request failed"
-            return { errors: [{ path: ["clientSecret"], message: `Token request failed: ${detail}` }] }
-          }
-        }
-      }
-    } else {
-      if (input.clientID !== undefined || input.clientSecret !== undefined)
-        return {
-          errors: [{ path: ["clientID"], message: "Client registration applies only to OAuth connections" }],
-        }
-      if (input.secret !== undefined) {
-        const secretOwnerID = record.scope === "personal" ? record.ownerID : actor.id
-        if (secretOwnerID === null || !secrets.has(secretOwnerID, input.secret, false))
-          return { errors: [{ path: ["secret"], message: `Secret '${input.secret}' is not set` }] }
-        next.secret = input.secret
-        next.secretOwnerID = secretOwnerID
-      }
-    }
-    try {
-      await connectionStore.update(next, entry.revision)
-    } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) throw cause
-      const current = cause.current as Revision.Entry<ConnectionStore.Record> | undefined
-      return {
-        conflict: {
-          fields: conflictFields("The connection changed in storage; reload and retry."),
-          current: current ? connectionMetadata(current.value) : undefined,
-        },
-      }
-    }
-    await refreshConnections()
-    return { connection: connectionMetadata(next) }
-  }
-
-  async function removeConnection(id: string, actor: Auth.Actor): Promise<boolean> {
-    const record = await connectionStore.get(id)
-    if (!record || !Access.canManage(record.ownerID, actor)) return false
-    const removed = await connectionStore.remove(id)
-    if (removed) await refreshConnections()
-    return removed
-  }
-
-  async function startOAuth(input: Connection.OAuthStartInput, actor: Auth.Actor): Promise<OAuthStartResult> {
-    await refreshConnections()
-    if (!secretBox)
-      return { errors: [{ path: ["authSchemeID"], message: "No secret keyring is configured for OAuth attempts" }] }
-    const approvedOnly = !Access.isAdmin(actor) && input.scope === "personal"
-    const found = schemeOf(input.toolboxID, input.authSchemeID, approvedOnly ? "published" : "draft")
-    if ("error" in found) return { errors: [{ path: ["toolboxID"], message: found.error }] }
-    const scheme = found.scheme
-    if (scheme.type !== "oauth2" || scheme.flow !== "authorizationCode")
-      return {
-        errors: [{ path: ["authSchemeID"], message: "OAuth start needs an authorization-code auth scheme" }],
-      }
-    if (input.scope === "shared") Access.requireAdmin(actor)
-    const configuredOrigin = options.env?.XONE_PUBLIC_ORIGIN?.trim()
-    if (!configuredOrigin)
-      return {
-        errors: [
-          {
-            path: ["toolboxID"],
-            message: "Set XONE_PUBLIC_ORIGIN to the configured server origin to build the OAuth redirect URI",
-          },
-        ],
-      }
-    let origin: URL
-    try {
-      origin = new URL(configuredOrigin)
-    } catch {
-      return { errors: [{ path: ["toolboxID"], message: "XONE_PUBLIC_ORIGIN is not a valid URL" }] }
-    }
-    if (
-      (origin.protocol !== "http:" && origin.protocol !== "https:") ||
-      !origin.host ||
-      origin.username !== "" ||
-      origin.password !== "" ||
-      origin.search !== "" ||
-      origin.hash !== ""
-    )
-      return {
-        errors: [
-          { path: ["toolboxID"], message: "XONE_PUBLIC_ORIGIN must be an absolute http or https server origin" },
-        ],
-      }
-    const redirectURI = `${origin.origin}${Api.routes.connection.oauthCallback.path}`
-    const ownerID = input.scope === "personal" ? actor.id : null
-    let target: ConnectionStore.Record | undefined
-    let registration: ConnectionStore.Record | undefined
-    let targetOwnerID: string | null = null
-    if (input.scope === "personal") {
-      if (input.connectionID) {
-        target = await connectionStore.get(input.connectionID)
-        if (
-          !target ||
-          target.scope !== "personal" ||
-          target.toolboxID !== input.toolboxID ||
-          target.authSchemeID !== input.authSchemeID ||
-          target.ownerID === null ||
-          !Access.canManage(target.ownerID, actor)
-        )
-          return { errors: [{ path: ["connectionID"], message: "No matching personal connection to authorize" }] }
-        targetOwnerID = target.ownerID
-      } else {
-        target = await connectionStore.find({
-          toolboxID: input.toolboxID,
-          authSchemeID: input.authSchemeID,
-          scope: "personal",
-          ownerID: ownerID!,
-        })
-        targetOwnerID = ownerID
-      }
-      registration = await connectionStore.find({
-        toolboxID: input.toolboxID,
-        authSchemeID: input.authSchemeID,
-        scope: "shared",
-      })
-    } else {
-      const shared = input.connectionID
-        ? await connectionStore.get(input.connectionID)
-        : await connectionStore.find({
-            toolboxID: input.toolboxID,
-            authSchemeID: input.authSchemeID,
-            scope: "shared",
-          })
-      if (
-        !shared ||
-        shared.scope !== "shared" ||
-        shared.toolboxID !== input.toolboxID ||
-        shared.authSchemeID !== input.authSchemeID
-      )
-        return {
-          errors: [
-            {
-              path: ["connectionID"],
-              message: "Create the shared OAuth connection with its client registration first",
-            },
-          ],
-        }
-      target = shared
-      registration = shared
-      targetOwnerID = null
-    }
-    if (target?.disabled) return { errors: [{ path: ["connectionID"], message: "This connection is disabled" }] }
-    if (!registration?.clientID || !registration.sealed.clientSecret)
-      return {
-        errors: [
-          {
-            path: ["authSchemeID"],
-            message: "An admin must configure the shared OAuth client registration first",
-          },
-        ],
-      }
-    if (registration.disabled)
-      return {
-        errors: [{ path: ["authSchemeID"], message: "The OAuth client registration is disabled" }],
-      }
-    if (!matchesSchemeFingerprint(registration.fingerprint, input.toolboxID, scheme, registration.clientID))
-      return {
-        errors: [
-          {
-            path: ["authSchemeID"],
-            message: `The OAuth client registration no longer matches auth scheme '${input.authSchemeID}'`,
-          },
-        ],
-      }
-    try {
-      await ConnectionStore.open(secretBox, registration, "clientSecret", registration.sealed.clientSecret)
-    } catch (cause) {
-      return {
-        errors: [
-          {
-            path: ["authSchemeID"],
-            message: `The OAuth client registration could not be decrypted: ${message(cause)}`,
-          },
-        ],
-      }
-    }
-    const fresh = OAuth.attempt()
-    const stateHash = OAuth.hashState(fresh.state)
-    const sealedVerifier = await secretBox.seal(stateHash, "oauth:verifier", fresh.verifier)
-    const now = Date.now()
-    const pending: PendingOAuth = {
-      stateHash,
-      userID: targetOwnerID,
-      toolboxID: input.toolboxID,
-      authSchemeID: input.authSchemeID,
-      scope: input.scope,
-      approvedOnly,
-      connectionID: target?.id ?? null,
-      fingerprint: fingerprintFor(input.toolboxID, scheme, registration.clientID),
-      redirectURI,
-      clientID: registration.clientID,
-      clientConnectionID: registration.id,
-      sealedVerifier,
-      expiresAt: new Date(now + oauthPendingTtlMs).toISOString(),
-      createdAt: new Date(now).toISOString(),
-    }
-    oauthPending.set(stateHash, pending)
-    for (const [key, entry] of oauthPending) if (Date.parse(entry.expiresAt) <= now) oauthPending.delete(key)
-    return {
-      authorizationUrl: OAuth.authorizationUrl(scheme, {
-        clientID: registration.clientID,
-        redirectURI,
-        state: fresh.state,
-        codeChallenge: fresh.challenge,
-      }),
-    }
-  }
-
-  async function finishOAuth(
-    query: Connection.OAuthCallbackQuery,
-  ): Promise<{ ok: boolean; connection?: Connection.Metadata }> {
-    const stateHash = OAuth.hashState(query.state)
-    const pending = oauthPending.get(stateHash)
-    if (!pending) return { ok: false }
-    oauthPending.delete(stateHash)
-    if (Date.parse(pending.expiresAt) <= Date.now()) return { ok: false }
-    if (query.error || !query.code) return { ok: false }
-    await refreshConnections()
-    if (!secretBox) return { ok: false }
-    const found = schemeOf(pending.toolboxID, pending.authSchemeID, pending.approvedOnly ? "published" : "draft")
-    if ("error" in found) return { ok: false }
-    const scheme = found.scheme
-    if (scheme.type !== "oauth2" || scheme.flow !== "authorizationCode") return { ok: false }
-    if (
-      !matchesSchemeFingerprint(
-        pending.fingerprint,
-        pending.toolboxID,
-        scheme,
-        pending.fingerprint.clientRegistrationID,
-      )
-    )
-      return { ok: false }
-    const registration = await connectionStore.get(pending.clientConnectionID)
-    if (
-      !registration ||
-      registration.clientID !== pending.clientID ||
-      !registration.sealed.clientSecret ||
-      registration.disabled ||
-      !matchesSchemeFingerprint(registration.fingerprint, pending.toolboxID, scheme, registration.clientID)
-    )
-      return { ok: false }
-    let clientSecret: string
-    try {
-      clientSecret = await ConnectionStore.open(
-        secretBox,
-        registration,
-        "clientSecret",
-        registration.sealed.clientSecret,
-      )
-    } catch {
-      return { ok: false }
-    }
-    let verifier: string
-    try {
-      verifier = await secretBox.open(stateHash, "oauth:verifier", pending.sealedVerifier)
-    } catch {
-      return { ok: false }
-    }
-    let token: OAuth.TokenResponse
-    try {
-      token = await OAuth.requestToken({
-        tokenUrl: scheme.tokenUrl,
-        params: {
-          grant_type: "authorization_code",
-          code: query.code,
-          redirect_uri: pending.redirectURI,
-          client_id: pending.clientID,
-          client_secret: clientSecret,
-          code_verifier: verifier,
-        },
-        approvedInternalHosts: approvedInternalHosts(),
-      })
-    } catch {
-      return { ok: false }
-    }
-    const ownerID = pending.scope === "personal" ? pending.userID : null
-    if (pending.scope === "personal" && ownerID === null) return { ok: false }
-    let entry = pending.connectionID ? await connectionEntry(pending.connectionID) : undefined
-    if (!entry && pending.scope === "personal" && ownerID) {
-      const existing = await connectionStore.find({
-        toolboxID: pending.toolboxID,
-        authSchemeID: pending.authSchemeID,
-        scope: "personal",
-        ownerID,
-      })
-      if (existing) entry = await connectionEntry(existing.id)
-    }
-    if (
-      entry &&
-      (entry.value.disabled ||
-        entry.value.scope !== pending.scope ||
-        entry.value.ownerID !== ownerID ||
-        entry.value.toolboxID !== pending.toolboxID ||
-        entry.value.authSchemeID !== pending.authSchemeID)
-    )
-      return { ok: false }
-    const now = new Date().toISOString()
-    const base: ConnectionStore.Record = entry?.value ?? {
-      id: Id.create("connection"),
-      toolboxID: pending.toolboxID,
-      authSchemeID: pending.authSchemeID,
-      scope: pending.scope,
-      status: "needs_authorization",
-      ownerID,
-      secretOwnerID: ownerID,
-      envFallback: false,
-      secret: null,
-      clientID: null,
-      sealed: { clientSecret: null, accessToken: null, refreshToken: null },
-      scopes: [],
-      tokenExpiresAt: null,
-      fingerprint: pending.fingerprint,
-      disabled: false,
-      createdAt: now,
-      updatedAt: now,
-    }
-    const sealedAccess = await ConnectionStore.seal(secretBox, base, "accessToken", token.accessToken)
-    const sealedRefresh =
-      token.refreshToken === undefined
-        ? null
-        : await ConnectionStore.seal(secretBox, base, "refreshToken", token.refreshToken)
-    const next: ConnectionStore.Record = {
-      ...base,
-      status: "authorized",
-      sealed: { clientSecret: base.sealed.clientSecret, accessToken: sealedAccess, refreshToken: sealedRefresh },
-      scopes: token.scopes ?? scheme.scopes,
-      tokenExpiresAt: expiresAtFrom(token.expiresInSeconds),
-      fingerprint: pending.fingerprint,
-      updatedAt: now,
-    }
-    try {
-      if (entry) await connectionStore.update(next, entry.revision)
-      else await connectionStore.create(next)
-    } catch {
-      return { ok: false }
-    }
-    await refreshConnections()
-    return { ok: true, connection: connectionMetadata(next) }
-  }
-
-  interface CompileContext {
-    toolboxID?: string
-    toolboxVersion?: number
-    ownerID?: string | null
-    envFallback?: boolean
-    authModes?: Record<string, AgentSpecContract.AuthMode>
-    /** Explicit resolving user for toolbox tests, instead of looking up the active run. */
-    userID?: string | null
-  }
-
-  function scopeTool(tool: Tool.Info): Tool.Info {
-    const { lookup } = tool
-    return {
-      ...tool,
-      execute: (input, context) => sessionScoped.run({ runID: context.runID }, () => tool.execute(input, context)),
-      ...(lookup
-        ? { lookup: (key, options) => sessionScoped.run({ runID: options.runID }, () => lookup(key, options)) }
-        : {}),
-    }
-  }
-
-  function mcpSourceOf(spec: Toolbox.Spec) {
-    const index = spec.sources.findIndex((source) => source.type === "mcp")
-    const source = spec.sources[index]
-    return source?.type === "mcp" ? { index, source } : undefined
-  }
-
-  function mcpSourceKey(toolboxID: string, version: number, sourceID: string) {
-    return `toolbox:${toolboxID}:${version}:${sourceID}`
-  }
-
-  function mcpTargetOf(spec: Toolbox.Spec, source: Toolbox.McpSource, toolboxID: string, version: number) {
-    return {
-      id: mcpSourceKey(toolboxID, version, source.id),
-      prefix: spec.prefix,
-      transport: source.transport,
-    } satisfies McpServers.Target
-  }
-
-  function selectedMcpTools(source: Toolbox.McpSource, tools: Tool.Info[]) {
-    if (source.tools === undefined) return tools
-    const allowed = new Set(source.tools)
-    return tools.filter((tool) => allowed.has(tool.remoteName ?? tool.name) || allowed.has(tool.name))
-  }
-
-  function mcpToolFromSnapshot(live: Tool.Info, definition: Toolbox.Definition): Tool.Info {
-    const next: Tool.Info = {
-      ...live,
-      name: definition.name,
-      description: definition.description,
-      parameters: definition.parameters,
-      strict: definition.strict,
-    }
-    if (definition.outputSchema === undefined) delete next.outputSchema
-    else next.outputSchema = definition.outputSchema
-    if (definition.annotations === undefined) delete next.annotations
-    else next.annotations = definition.annotations
-    if (definition.remoteName === undefined) delete next.remoteName
-    else next.remoteName = definition.remoteName
-    return next
-  }
-
-  function withMcpPin(
-    tool: Tool.Info,
-    spec: Toolbox.Spec,
-    source: Toolbox.McpSource,
-    context: CompileContext,
-  ): Tool.Info {
-    const pin: Toolbox.ToolPin = {
-      ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
-      ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
-      sourceID: source.id,
-      toolName: tool.name,
-      definitionHash: Tool.hash(tool),
-    }
-    return { ...tool, pin }
-  }
-
-  function compileMcpTools(
-    spec: Toolbox.Spec,
-    source: Toolbox.McpSource,
-    context: CompileContext,
-    liveTools: Tool.Info[],
-  ): Tool.Info[] {
-    if (context.toolboxID === undefined || context.toolboxVersion === undefined)
-      throw new Error("An MCP toolbox source needs a toolbox version to compile")
-    const selected = selectedMcpTools(source, liveTools)
-    const key = snapshotKey(context.toolboxID, context.toolboxVersion)
-    const published = versionsOf(context.toolboxID).some(
-      (version) => version.version === context.toolboxVersion && version.status === "published",
-    )
-    if (!published) return selected.map((tool) => withMcpPin(tool, spec, source, context))
-    return (toolboxSnapshots.get(key) ?? []).map((snapshot) => {
-      const definition = snapshot.definition
-      const live =
-        selected.find(
-          (tool) =>
-            tool.name === definition.name &&
-            (definition.remoteName === undefined || tool.remoteName === definition.remoteName),
-        ) ?? selected.find((tool) => definition.remoteName !== undefined && tool.remoteName === definition.remoteName)
-      if (!live) throw new Error(`MCP tool '${snapshot.toolName}' is missing from the server`)
-      if (Tool.hash(live) !== snapshot.hash)
-        throw new Error(
-          `MCP tool '${snapshot.toolName}' changed on the server; sync the source and publish a new version`,
-        )
-      return withMcpPin(mcpToolFromSnapshot(live, definition), spec, source, context)
-    })
-  }
-
-  function compileTools(spec: Toolbox.Spec, context: CompileContext = {}): Tool.Info[] {
-    const ownerID = context.ownerID ?? null
-    const envFallback = context.envFallback ?? true
-    const scope = { toolboxID: context.toolboxID, users: [ownerID, context.userID] }
-    const safe = redactSpec(spec, ownerID, envFallback, scope)
-    const source = safe.sources[0]
-    if (!source) throw new Error("Toolbox has no source")
-    if (source.type === "native")
-      return Native.tools({
-        ...options.native,
-        memory: memoryStore,
-        isOptedOut: async (userID) => (await memoryStore.preferences(userID)).optedOut,
-        memoryStartedAt: turnStartedAt,
-        redactMemory: (text, context) =>
-          redactText(text, [
-            ...(runSecrets.get(context.runID) ?? redactionValues()),
-            ...(context.userID ? secrets.valuesFor(context.userID) : []),
-          ]),
-        knowledge: knowledgeToolStore,
-        ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
-        ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
-        source,
-        category: safe.category,
-      })
-    if (source.type === "mcp") {
-      if (context.toolboxID === undefined || context.toolboxVersion === undefined)
-        throw new Error("An MCP toolbox source needs a toolbox version to compile")
-      const connection = mcp.get(mcpSourceKey(context.toolboxID, context.toolboxVersion, source.id))
-      if ("error" in connection) throw new Error(connection.error)
-      return compileMcpTools(spec, source, context, connection.tools)
-    }
-    const auth = spec.auth ?? []
-    const apiSource: Toolbox.ApiSource = source.type === "openapi" ? { ...source, type: "api" } : source
-    const tools = HttpOperation.tools({
-      ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
-      ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
-      prefix: safe.prefix,
-      source: apiSource,
-      category: safe.category,
-      resolveSecret: (name) => resolveSecretValue(name, ownerID, envFallback),
-      ...(auth.length ? { auth, resolveAuth: (scheme: Toolbox.AuthScheme) => resolveAuthValue(scheme, context) } : {}),
-      approvedInternalHosts: approvedInternalHosts(),
-      knownSecrets: knownSecrets(spec, ownerID, envFallback, scope),
-    })
-    const operations = new Map<string, Toolbox.HttpOperation>(
-      source.operations.map((operation) => [`${safe.prefix}_${operation.name}`, operation]),
-    )
-    const annotatedTools = tools.map((tool) => {
-      const operation = operations.get(tool.name)
-      if (!operation) return tool
-      const annotated: Tool.Info = {
-        ...tool,
-        annotations: annotationsFor(operation),
-        ...(operation.output?.schema === undefined ? {} : { outputSchema: operation.output.schema }),
-      }
-      return tool.pin ? { ...annotated, pin: { ...tool.pin, definitionHash: Tool.hash(annotated) } } : annotated
-    })
-    const toolboxID = context.toolboxID
-    if (!auth.length) return annotatedTools
-    if (toolboxID === undefined) return annotatedTools.map(scopeTool)
-    const connections = (run: { userID?: string }) =>
-      Promise.all(
-        auth.map(async (scheme): Promise<Tool.Target> => {
-          const resolved = { ...context, userID: context.userID ?? run.userID }
-          const picked = await pickConnection(scheme, resolved)
-          const named = { toolboxID, authSchemeID: scheme.id }
-          if (!("record" in picked))
-            return { ...named, state: picked.state, ...(await connectable(scheme, resolved, picked.state, spec.name)) }
-          const { record } = picked
-          const state = connectionState(record, scheme, resolved)
-          return {
-            ...named,
-            connectionID: record.id,
-            scope: record.scope,
-            ...(record.ownerID === null ? {} : { ownerID: record.ownerID }),
-            state,
-            ...(await connectable(scheme, resolved, state, spec.name)),
-          }
-        }),
-      )
-    return annotatedTools.map((tool) => scopeTool({ ...tool, connections }))
-  }
-
-  function snapshotsOf(
-    spec: Toolbox.Spec,
-    toolboxID: string,
-    version: number,
-    ownerID: string | null = null,
-    envFallback = true,
-  ): ToolboxStore.SnapshotRecord[] {
-    return compileTools(spec, { toolboxID, toolboxVersion: version, ownerID, envFallback }).map((tool) => ({
-      toolboxID,
-      version,
-      toolName: tool.name,
-      definition: Tool.definition(tool),
-      hash: Tool.hash(tool),
-    }))
-  }
-
-  function validateMcpSource(spec: Toolbox.Spec, source: Toolbox.McpSource): Toolbox.FieldError[] {
-    const errors: Toolbox.FieldError[] = []
-    const fail = (path: (string | number)[], text: string) => void errors.push({ path, message: text })
-    if (spec.sources.length !== 1) fail(["sources"], "A toolbox needs exactly one MCP source")
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(spec.prefix) || spec.prefix.length > 24)
-      fail(["prefix"], "Use lowercase letters, digits and - (at most 24)")
-    if (source.transport.type !== "http")
-      fail(["sources", 0, "transport"], "Stdio MCP servers are not supported; use an HTTP MCP server instead")
-    else {
-      const [name] = McpServers.refused(source.transport, state.settings.registry.allowEnv)
-      if (name)
-        fail(
-          ["sources", 0, "transport", "headers"],
-          `Environment variable ${name} is not allowed; enable it in settings registry.allowEnv`,
-        )
-    }
-    const seen = new Set<string>()
-    source.tools?.forEach((name, index) => {
-      if (seen.has(name)) fail(["sources", 0, "tools", index], `Tool '${name}' is listed twice`)
-      seen.add(name)
-    })
-    return errors
-  }
-
-  function validateSpec(
-    spec: Toolbox.Spec,
-    ownerID: string | null = null,
-    envFallback = true,
-    toolboxID?: string,
-  ): Toolbox.FieldError[] {
-    const source = spec.sources[0]
-    if (source?.type === "mcp") return validateMcpSource(spec, source)
-    const apiSpec = source?.type === "openapi" ? { ...spec, sources: [apiSourceOf(source)] } : spec
-    const errors = source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(apiSpec)
-    if (errors.length) return errors
-    const endpointErrors: Toolbox.FieldError[] = []
-    const approved = approvedInternalHosts()
-    const endpointAllowed = (value: string) => {
-      try {
-        const url = new URL(value)
-        const host = url.hostname
-          .replace(/^\[|\]$/g, "")
-          .replace(/\.$/, "")
-          .toLowerCase()
-        const allowedInternal = approved.some((pattern) => Egress.matches(pattern, host))
-        if (host === "localhost" || host.endsWith(".localhost")) return allowedInternal
-        return !(isIP(host) !== 0 && Egress.blocked(host)) || allowedInternal
-      } catch {
-        return false
-      }
-    }
-    ;(spec.auth ?? []).forEach((scheme, index) => {
-      if (scheme.type !== "oauth2") return
-      if (scheme.authorizationUrl && !endpointAllowed(scheme.authorizationUrl))
-        endpointErrors.push({
-          path: ["auth", index, "authorizationUrl"],
-          message: "Use a public https URL, or ask the operator to approve the internal host",
-        })
-      if (!endpointAllowed(scheme.tokenUrl))
-        endpointErrors.push({
-          path: ["auth", index, "tokenUrl"],
-          message: "Use a public https URL, or ask the operator to approve the internal host",
-        })
-    })
-    if (endpointErrors.length) return endpointErrors
-    try {
-      compileTools(spec, { ownerID, envFallback, ...(toolboxID === undefined ? {} : { toolboxID }) })
-    } catch (cause) {
-      return [{ path: ["sources"], message: message(cause) }]
-    }
-    return []
-  }
-
-  function apiSourceOf(source: Toolbox.OpenApiSource): Toolbox.ApiSource {
-    return {
-      type: "api",
-      id: source.id,
-      name: source.name,
-      baseUrl: source.baseUrl,
-      credentials: source.credentials,
-      allowHosts: source.allowHosts,
-      limits: source.limits,
-      operations: source.operations,
-    }
-  }
-
-  async function compileOpenApiSources(
-    spec: Toolbox.Spec,
-  ): Promise<{ spec: Toolbox.Spec } | { errors: Toolbox.FieldError[] }> {
-    const errors: Toolbox.FieldError[] = []
-    const sources: Toolbox.ToolboxSourceRef[] = []
-    for (const [index, source] of spec.sources.entries()) {
-      if (source.type !== "openapi") {
-        sources.push(source)
-        continue
-      }
-      const compiled = await ToolboxOpenApi.compileSource(options.files, source)
-      if ("errors" in compiled) {
-        errors.push(
-          ...compiled.errors.map((error) => ({
-            path: ["sources", index, ...error.path],
-            message: error.message,
-          })),
-        )
-        continue
-      }
-      sources.push({ ...source, operations: compiled.operations })
-    }
-    return errors.length ? { errors } : { spec: { ...spec, sources } }
-  }
-
-  async function addMarketplace(id: string, actor: Auth.Actor): Promise<SavedMarketplace | undefined> {
-    const spec = MarketplaceCatalog.specOf(id)
-    if (!spec) return undefined
-    const existing = [...toolboxHeads.values()].find(
-      (head) => !head.deletedAt && head.name.toLowerCase() === spec.name.toLowerCase(),
-    )
-    if (existing) {
-      if (!canReadHead(existing, actor))
-        return { errors: [{ path: ["name"], message: `A toolbox named '${spec.name}' already exists` }] }
-      return { created: false, detail: detailOf(existing) }
-    }
-    const saved = await saveToolbox(spec, undefined, actor)
-    if ("detail" in saved) return { created: true, detail: saved.detail }
-    return saved
-  }
-
-  async function createCustomConnection(
-    rawInput: Marketplace.CustomInput,
-    actor: Auth.Actor,
-  ): Promise<SavedMarketplace> {
-    const parsed = Marketplace.CustomInput.safeParse(rawInput)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const spec = MarketplaceCatalog.customSpec(parsed.data)
-    if ("errors" in spec) return spec
-    const saved = await saveToolbox(spec, undefined, actor)
-    if ("detail" in saved) return { created: true, detail: saved.detail }
-    return saved
-  }
-
-  async function saveToolbox(
-    input: Toolbox.Input | Toolbox.UpdateInput,
-    previous: ToolboxStore.HeadRecord | undefined,
-    actor: Auth.Actor,
-  ): Promise<SavedToolbox> {
-    await refreshConnections()
-    const expectedDraftVersion = "expectedDraftVersion" in input ? input.expectedDraftVersion : undefined
-    if (previous && expectedDraftVersion !== undefined && expectedDraftVersion !== previous.draftVersion) {
-      return {
-        conflict: {
-          fields: [
-            {
-              path: ["expectedDraftVersion"],
-              message: `Draft is at version ${previous.draftVersion}; expected ${expectedDraftVersion}`,
-            },
-          ],
-          current: detailOf(previous),
-        },
-      }
-    }
-    const parsed = Toolbox.Input.safeParse(input)
-    if (!parsed.success)
-      return {
-        errors: parsed.error.issues.map((issue) => ({ path: issue.path.map(String), message: issue.message })),
-      }
-    const ownerID = previous ? previous.ownerID : actor.id
-    const envFallback = previous ? previous.envFallback : actor.role === "admin"
-    const compiled = await compileOpenApiSources(parsed.data)
-    if ("errors" in compiled) return { errors: compiled.errors }
-    const spec = redactSpec(compiled.spec, ownerID, envFallback, {
-      ...(previous ? { toolboxID: previous.id } : {}),
-      users: [ownerID],
-    })
-    if (previous && draftOf(previous)?.hash === Hash.sha256(spec)) {
-      const stored = await toolboxStore.head(previous.id)
-      if (
-        stored &&
-        stored.draftVersion === previous.draftVersion &&
-        stored.publishedVersion === previous.publishedVersion &&
-        stored.deletedAt === previous.deletedAt
-      )
-        return { detail: detailOf(previous) }
-      await reloadToolboxState()
-      return conflictAfterReload(previous.id, [
-        { path: ["draftVersion"], message: "The toolbox changed in storage; reload and retry." },
-      ])
-    }
-    const errors: Toolbox.FieldError[] = []
-    const others = [...toolboxHeads.values()].filter((head) => !head.deletedAt && head.id !== previous?.id)
-    if (others.some((head) => head.name.toLowerCase() === spec.name.toLowerCase())) {
-      errors.push({ path: ["name"], message: `A toolbox named '${spec.name}' already exists` })
-    }
-    const previousSpec = previous && draftOf(previous)?.spec
-    if (previous && previousSpec && previousSpec.prefix !== spec.prefix) {
-      errors.push({ path: ["prefix"], message: "The prefix cannot change: policies name its tools by it" })
-    }
-    if (others.some((head) => draftOf(head)?.spec.prefix === spec.prefix)) {
-      errors.push({ path: ["prefix"], message: `Another toolbox uses the prefix '${spec.prefix}'` })
-    }
-    errors.push(...validateSpec(spec, ownerID, envFallback, previous?.id))
-    if (errors.length) return { errors }
-    const now = new Date().toISOString()
-    const id = previous?.id ?? Id.create("toolbox")
-    const versionNumber = Math.max(0, ...versionsOf(id).map((entry) => entry.version)) + 1
-    const baseHead: ToolboxStore.HeadRecord = previous ?? {
-      id,
-      name: "",
-      enabled: false,
-      draftVersion: versionNumber,
-      publishedVersion: null,
-      ownerID,
-      envFallback,
-      visibility: "private",
-      createdAt: now,
-      updatedAt: now,
-      deletedAt: null,
-    }
-    const head = withActiveSpec(baseHead, spec, {
-      id,
-      draftVersion: versionNumber,
-      publishedVersion: previous?.publishedVersion ?? null,
-      ownerID,
-      envFallback,
-      createdAt: previous?.createdAt ?? now,
-      updatedAt: now,
-      deletedAt: null,
-    })
-    const version: ToolboxStore.VersionRecord = {
-      id,
-      version: versionNumber,
-      spec,
-      hash: Hash.sha256(spec),
-      status: "draft",
-      note: null,
-      revertedFrom: null,
-      ownerID,
-      envFallback,
-      createdAt: now,
-      publishedAt: null,
-    }
-    if (previous) {
-      const failed = await toolboxStore.save(head, version, expectedOf(previous)).then(
-        () => false,
-        (cause: unknown) => {
-          if (cause instanceof ToolboxStore.ConflictError) return cause.message
-          throw cause
-        },
-      )
-      if (failed) {
-        await reloadToolboxState()
-        return conflictAfterReload(previous.id, [
-          { path: ["draftVersion"], message: "The toolbox changed in storage; reload and retry." },
-        ])
-      }
-    } else {
-      await toolboxStore.create(head, version)
-      await toolboxStore.saveMaintainers(head, [actor.id])
-      toolboxMaintainers.set(id, [actor.id])
-    }
-    if (previous) await supersedePendingReviews(id, now)
-    toolboxHeads.set(id, head)
-    toolboxVersions.set(
-      id,
-      [...versionsOf(id), version].sort((a, b) => a.version - b.version),
-    )
-    await startToolboxMcpVersion(id, version.version, spec)
-    refresh()
-    return { detail: detailOf(head) }
-  }
-
-  async function forkToolbox(
-    head: ToolboxStore.HeadRecord,
-    rawInput: Toolbox.ForkInput,
-    actor: Auth.Actor,
-  ): Promise<SavedToolbox> {
-    const parsed = Toolbox.ForkInput.safeParse(rawInput)
-    if (!parsed.success)
-      return {
-        errors: parsed.error.issues.map((issue) => ({ path: issue.path.map(String), message: issue.message })),
-      }
-    const source =
-      parsed.data.version === undefined
-        ? (publishedOf(head) ?? draftOf(head))
-        : versionsOf(head.id).find((entry) => entry.version === parsed.data.version)
-    if (!source)
-      return {
-        errors: [
-          {
-            path: ["version"],
-            message:
-              parsed.data.version === undefined
-                ? "The toolbox has no version to fork"
-                : `Version ${parsed.data.version} does not exist`,
-          },
-        ],
-      }
-    const spec: Toolbox.Input = {
-      ...source.spec,
-      name: parsed.data.name,
-      prefix: parsed.data.prefix,
-      description: parsed.data.description,
-    }
-    return saveToolbox(spec, undefined, actor)
-  }
-
-  function validateToolbox(head: ToolboxStore.HeadRecord): Toolbox.Validation {
-    const draft = draftOf(head)
-    if (!draft) return { ok: false, errors: [{ path: ["id"], message: "The toolbox has no draft" }], tools: [] }
-    const errors = validateSpec(draft.spec, head.ownerID, head.envFallback, head.id)
-    let tools: Toolbox.Snapshot[] = []
-    if (!errors.length) {
-      try {
-        tools = snapshotsOf(draft.spec, head.id, draft.version, head.ownerID, head.envFallback).map((snapshot) => ({
-          toolName: snapshot.toolName,
-          definition: snapshot.definition,
-          hash: snapshot.hash,
-        }))
-      } catch (cause) {
-        errors.push({ path: ["sources"], message: message(cause) })
-      }
-    }
-    return { ok: errors.length === 0, errors, tools }
-  }
-
-  async function testToolbox(
-    head: ToolboxStore.HeadRecord,
-    rawInput: Toolbox.TestInput,
-    actor: Auth.Actor,
-  ): Promise<Toolbox.TestResult | { errors: Toolbox.FieldError[] }> {
-    await refreshConnections()
-    const input = Toolbox.TestInput.parse(rawInput)
-    const draft = draftOf(head)
-    const ownerID = head.ownerID
-    const envFallback = head.envFallback
-    const scope = { toolboxID: head.id, users: [actor.id] }
-    const values = knownSecrets(draft?.spec, ownerID, envFallback, scope)
-    const safe = draft ? redactSpec(draft.spec, ownerID, envFallback, scope) : undefined
-    const testUserID = actor.role === "admin" ? null : actor.id
-    const testAuthModes = Object.fromEntries(
-      (safe?.auth ?? []).map((scheme) => [
-        scheme.id,
-        actor.role === "admin" ? ("shared" as const) : ("per-user" as const),
-      ]),
-    )
-    const source = safe?.sources[0]
-    const baseRequest: Toolbox.TestRequest = {
-      method: "GET",
-      url: Redact.text(source?.type === "api" ? source.baseUrl : "", values),
-      headers: {},
-    }
-    if (!draft || !source || source.type !== "api") {
-      return {
-        passed: false,
-        confirmationRequired: false,
-        operation: input.operation,
-        request: baseRequest,
-        error:
-          source?.type === "native"
-            ? "Core toolbox tools are validated, not previewed here"
-            : "The toolbox has no API source",
-      }
-    }
-    const operation = source.operations.find((entry) => entry.name === input.operation)
-    if (!operation) {
-      return {
-        passed: false,
-        confirmationRequired: false,
-        operation: input.operation,
-        request: { ...baseRequest, method: "GET" },
-        error: `Unknown operation '${input.operation}'`,
-      }
-    }
-    let request: Toolbox.TestRequest
-    try {
-      request = HttpOperation.preview(
-        {
-          prefix: safe!.prefix,
-          source,
-          operation,
-          ...(safe!.auth?.length ? { auth: safe!.auth } : {}),
-          knownSecrets: values,
-        },
-        input.arguments,
-      )
-    } catch (cause) {
-      const result: Toolbox.TestResult = {
-        passed: false,
-        confirmationRequired: false,
-        operation: input.operation,
-        request: { ...baseRequest, method: operation.method },
-        error: Redact.text(message(cause), values),
-      }
-      await recordTest(head, draft.version, input, result, actor)
-      return result
-    }
-    const binding = Hash.sha256({
-      actorID: actor.id,
-      toolboxID: head.id,
-      draftVersion: draft.version,
-      draftHash: draft.hash,
-      operation: operation.name,
-      arguments: input.arguments,
-      risk: operation.risk,
-      request,
-    })
-    let confirmed = false
-    if (operation.risk === "read") {
-      if (input.confirmationToken !== undefined) {
-        const errors = verifyConfirmation(input.confirmationToken, binding)
-        if (errors.length) return { errors }
-        confirmations.delete(input.confirmationToken)
-      }
-      confirmed = true
-    } else if (!input.confirm) {
-      const token = crypto.randomUUID()
-      pruneConfirmations()
-      confirmations.set(token, { binding, expiresAt: Date.now() + confirmationTtlMs })
-      return {
-        passed: false,
-        confirmationRequired: true,
-        confirmationToken: token,
-        operation: input.operation,
-        request,
-      }
-    } else {
-      const errors = verifyConfirmation(input.confirmationToken, binding)
-      if (errors.length) return { errors }
-      confirmations.delete(input.confirmationToken!)
-      confirmed = true
-    }
-    if (!confirmed) return { passed: false, confirmationRequired: false, operation: input.operation, request }
-    const tool = HttpOperation.create({
-      toolboxID: head.id,
-      toolboxVersion: draft.version,
-      prefix: safe!.prefix,
-      source,
-      operation,
-      category: safe!.category,
-      resolveSecret: (name) => resolveSecretValue(name, ownerID, envFallback),
-      ...(safe!.auth?.length
-        ? {
-            auth: safe!.auth,
-            resolveAuth: (scheme: Toolbox.AuthScheme) =>
-              resolveAuthValue(scheme, {
-                toolboxID: head.id,
-                toolboxVersion: draft.version,
-                ownerID,
-                envFallback,
-                authModes: testAuthModes,
-                userID: testUserID,
-              }),
-          }
-        : {}),
-      approvedInternalHosts: approvedInternalHosts(),
-      knownSecrets: values,
-    })
-    const registry = Tool.registry([tool])
-    const prepared = registry.prepare(tool.name, JSON.stringify(input.arguments))
-    const result: Toolbox.TestResult =
-      "error" in prepared
-        ? {
-            passed: false,
-            confirmationRequired: false,
-            operation: input.operation,
-            request,
-            error: prepared.error,
-          }
-        : await registry
-            .execute(prepared, { runID: "toolbox_test", callID: Id.create("toolboxTest"), step: 1 })
-            .then((outcome) => ({
-              passed: !outcome.isError,
-              confirmationRequired: false,
-              operation: input.operation,
-              request,
-              ...(outcome.isError ? { error: outcome.output } : { output: outcome.output }),
-            }))
-    await recordTest(head, draft.version, input, result, actor)
-    return result
-  }
-
-  async function testMcpSource(
-    head: ToolboxStore.HeadRecord,
-    input: Toolbox.SourceTestInput,
-    _actor: Auth.Actor,
-  ): Promise<Toolbox.SourceTestResult | { errors: Toolbox.FieldError[] }> {
-    const draft = draftOf(head)
-    if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
-    const sourceID = input.sourceID ?? draft.spec.sources.find((source) => source.type === "mcp")?.id
-    const index = draft.spec.sources.findIndex((source) => source.type === "mcp" && source.id === sourceID)
-    const source = draft.spec.sources[index]
-    if (source?.type !== "mcp")
-      return {
-        errors: [
-          {
-            path: index < 0 ? ["sourceID"] : ["sources", index, "type"],
-            message: index < 0 ? `Unknown MCP source '${sourceID ?? ""}'` : `Source '${sourceID}' is not an MCP source`,
-          },
-        ],
-      }
-    const staticErrors = validateMcpSource(draft.spec, source)
-    if (staticErrors.length) return { errors: staticErrors }
-    const discovered = await mcp.test(mcpTargetOf(draft.spec, source, head.id, draft.version)).then(
-      (tools) => ({ tools }),
-      (cause: unknown) => ({ error: message(cause) }),
-    )
-    if ("error" in discovered)
-      return {
-        errors: [
-          {
-            path: ["sources", index, "transport"],
-            message: `Cannot connect: ${discovered.error}`,
-          },
-        ],
-      }
-    return {
-      tools: discovered.tools.map((tool) => ({ name: tool.name, description: tool.description })),
-    }
-  }
-
-  function verifyConfirmation(token: string | undefined, binding: string): Toolbox.FieldError[] {
-    if (!token)
-      return [{ path: ["confirmationToken"], message: "Preview the request first; confirmationToken is required." }]
-    const entry = confirmations.get(token)
-    if (!entry) return [{ path: ["confirmationToken"], message: "Unknown confirmation token; preview the test again." }]
-    if (entry.expiresAt <= Date.now()) {
-      confirmations.delete(token)
-      return [{ path: ["confirmationToken"], message: "Confirmation expired; preview the test again." }]
-    }
-    if (entry.binding !== binding)
-      return [
-        {
-          path: ["confirmationToken"],
-          message: "The draft or arguments changed since the preview; preview the test again.",
-        },
-      ]
-    return []
-  }
-
-  function pruneConfirmations() {
-    const now = Date.now()
-    for (const [token, entry] of confirmations) if (entry.expiresAt <= now) confirmations.delete(token)
-  }
-
-  async function recordTest(
-    head: ToolboxStore.HeadRecord,
-    version: number,
-    input: Toolbox.TestInput,
-    result: Toolbox.TestResult,
-    actor: Auth.Actor,
-  ) {
-    const values = knownSecrets(draftOf(head)?.spec, head.ownerID, head.envFallback, {
-      toolboxID: head.id,
-      users: [actor.id],
-    })
-    const record: Toolbox.TestRecord = {
-      id: Id.create("toolboxTest") as Toolbox.TestRecord["id"],
-      toolboxID: head.id as Toolbox.TestRecord["toolboxID"],
-      version,
-      operation: input.operation,
-      input: Redact.value(input.arguments, values) as Record<string, unknown>,
-      result: Redact.value(result, values) as Toolbox.TestResult,
-      passed: result.passed,
-      createdAt: new Date().toISOString(),
-    }
-    await toolboxStore.addTest(record)
-    toolboxTests.push(record)
-  }
-
-  function expectedConflict(
-    head: ToolboxStore.HeadRecord,
-    input: { expectedDraftVersion?: number; expectedPublishedVersion?: number | null },
-  ): { conflict: Toolbox.Conflict } | undefined {
-    const fields: Toolbox.FieldError[] = []
-    if (input.expectedDraftVersion !== undefined && input.expectedDraftVersion !== head.draftVersion)
-      fields.push({
-        path: ["expectedDraftVersion"],
-        message: `Draft is at version ${head.draftVersion}; expected ${input.expectedDraftVersion}`,
-      })
-    if (input.expectedPublishedVersion !== undefined && input.expectedPublishedVersion !== head.publishedVersion)
-      fields.push({
-        path: ["expectedPublishedVersion"],
-        message: `Published version is ${head.publishedVersion ?? "none"}; expected ${input.expectedPublishedVersion ?? "none"}`,
-      })
-    return fields.length ? { conflict: { fields, current: detailOf(head) } } : undefined
-  }
-
-  async function publishVersion(
-    head: ToolboxStore.HeadRecord,
-    target: ToolboxStore.VersionRecord,
-    note: string | null,
-    revertedFrom: number | null,
-    finalize?: { review: ToolboxReview.Record; actor: Auth.Actor; decisionNote: string | null },
-    release: { requestedBump?: Toolbox.Bump; rollback?: boolean } = {},
-  ): Promise<SavedToolbox> {
-    await refreshConnections()
-    const errors = validateSpec(target.spec, head.ownerID, head.envFallback, head.id)
-    if (errors.length) return { errors }
-    const now = new Date().toISOString()
-    const versionNumber = Math.max(0, ...versionsOf(head.id).map((entry) => entry.version)) + 1
-    const mcpSource = mcpSourceOf(target.spec)
-    if (mcpSource) {
-      const failed = await mcp.replace(mcpTargetOf(target.spec, mcpSource.source, head.id, versionNumber)).then(
-        () => undefined,
-        (cause: unknown) => message(cause),
-      )
-      if (failed)
-        return {
-          errors: [{ path: ["sources", mcpSource.index, "transport"], message: `Cannot connect: ${failed}` }],
-        }
-    }
-    const snapshots = snapshotsOf(target.spec, head.id, versionNumber, head.ownerID, head.envFallback)
-    const version: ToolboxStore.VersionRecord = {
-      id: head.id,
-      version: versionNumber,
-      semver: nextSemver(head, target.spec, snapshots, release),
-      spec: target.spec,
-      hash: Hash.sha256(target.spec),
-      status: "published",
-      note,
-      revertedFrom,
-      ownerID: head.ownerID,
-      envFallback: head.envFallback,
-      createdAt: now,
-      publishedAt: now,
-    }
-    const finalized: ToolboxReview.Record | undefined = finalize
-      ? {
-          ...finalize.review,
-          state: "approved",
-          reviewerID: finalize.actor.id as ToolboxReview.Record["reviewerID"],
-          reviewerName: finalize.actor.name,
-          decisionNote: finalize.decisionNote,
-          publishedVersion: versionNumber,
-          decidedAt: now,
-        }
-      : undefined
-    const updated = withActiveSpec(head, target.spec, { publishedVersion: versionNumber, updatedAt: now })
-    const failed = await toolboxStore.publish(updated, version, snapshots, expectedOf(head), finalized).then(
-      () => false,
-      (cause: unknown) => {
-        if (cause instanceof ToolboxStore.ConflictError) return cause.message
-        throw cause
-      },
-    )
-    if (failed) {
-      await reloadToolboxState()
-      return conflictAfterReload(head.id, [
-        { path: ["publishedVersion"], message: "The toolbox changed in storage; reload and retry." },
-      ])
-    }
-    toolboxHeads.set(head.id, updated)
-    toolboxVersions.set(
-      head.id,
-      [...versionsOf(head.id), version].sort((a, b) => a.version - b.version),
-    )
-    toolboxSnapshots.set(snapshotKey(head.id, versionNumber), snapshots)
-    if (finalized) rememberReview(finalized)
-    await reconnectToolboxMcpFor(head.id, versionNumber)
-    refresh()
-    return { detail: detailOf(updated) }
-  }
-
-  async function publishToolbox(
-    head: ToolboxStore.HeadRecord,
-    input: Toolbox.PublishInput,
-    actor: Auth.Actor,
-  ): Promise<SavedToolbox> {
-    const stale = expectedConflict(head, input)
-    if (stale) return stale
-    await refreshConnections()
-    const draft = draftOf(head)
-    if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
-    const values = knownSecrets(draft.spec, head.ownerID, head.envFallback, {
-      toolboxID: head.id,
-      users: [actor.id],
-    })
-    const note = input.note === undefined ? null : Redact.text(input.note, values)
-    return publishVersion(head, draft, note, null, undefined, { requestedBump: input.bump })
-  }
-
-  async function changeLifecycle(
-    id: string,
-    versionNumber: number,
-    action: AuditReport.LifecycleAction,
-    actor: Auth.Actor,
-  ): Promise<SavedVersion | undefined> {
-    const head = activeHead(id)
-    if (!head) return undefined
-    Access.requireMaintain(maintainersOf(head), actor)
-    const record = versionsOf(id).find((entry) => entry.version === versionNumber)
-    if (!record) return undefined
-    if (record.status !== "published")
-      return { errors: [{ path: ["version"], message: `Version ${versionNumber} is not a published version` }] }
-    const now = new Date().toISOString()
-    const updated: ToolboxStore.VersionRecord = {
-      ...record,
-      ...(action === "deprecate" ? { deprecatedAt: record.deprecatedAt ?? now } : {}),
-      ...(action === "undeprecate" ? { deprecatedAt: null } : {}),
-      ...(action === "yank" ? { yankedAt: record.yankedAt ?? now } : {}),
-    }
-    await toolboxStore.updateVersion(updated)
-    toolboxVersions.set(
-      id,
-      versionsOf(id).map((entry) => (entry.version === updated.version ? updated : entry)),
-    )
-    refresh()
-    const entry = AuditReport.lifecycleEntry({
-      action,
-      toolboxID: head.id,
-      version: updated.version,
-      semver: semverOf(updated),
-      actorID: actor.id,
-      actorName: actor.name,
-      actorRole: actor.role,
-    })
-    lifecycleAudit.push(entry)
-    await options.lifecycleAudit?.(entry)
-    return { version: versionDetail(updated) }
-  }
-
-  function syncToolbox(id: string, sourceID: string, actor: Auth.Actor): Promise<SyncedToolbox | undefined>
-  function syncToolbox(id: string, input: ToolboxSyncInput, actor: Auth.Actor): Promise<SyncedToolbox | undefined>
-  function syncToolbox(
-    id: string,
-    sourceID: string,
-    input: ToolboxSyncInput,
-    actor: Auth.Actor,
-  ): Promise<SyncedToolbox | undefined>
-  async function syncToolbox(
-    id: string,
-    sourceIDOrInput: string | ToolboxSyncInput,
-    inputOrActor?: ToolboxSyncInput | Auth.Actor,
-    maybeActor?: Auth.Actor,
-  ): Promise<SyncedToolbox | undefined> {
-    const isActor = (value: unknown): value is Auth.Actor =>
-      typeof value === "object" && value !== null && "role" in value && "id" in value
-    const input: ToolboxSyncInput =
-      typeof sourceIDOrInput === "string"
-        ? maybeActor === undefined && isActor(inputOrActor)
-          ? {}
-          : ((inputOrActor as ToolboxSyncInput | undefined) ?? {})
-        : sourceIDOrInput
-    const actor =
-      typeof sourceIDOrInput === "string"
-        ? (maybeActor ?? (isActor(inputOrActor) ? inputOrActor : undefined))
-        : isActor(inputOrActor)
-          ? inputOrActor
-          : maybeActor
-    return serialize(async () => {
-      const head = activeHead(id)
-      if (!head) return undefined
-      if (!actor) return { errors: [{ path: ["actor"], message: "An actor is required to sync a source" }] }
-      Access.requireMaintain(maintainersOf(head), actor)
-      const stale = expectedConflict(head, input)
-      if (stale) return stale
-      const draft = draftOf(head)
-      if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
-      const sourceID =
-        typeof sourceIDOrInput === "string"
-          ? sourceIDOrInput
-          : (sourceIDOrInput.sourceID ?? draft.spec.sources.find((source) => source.type === "mcp")?.id)
-      const found = draft.spec.sources.find((source) => source.type === "mcp" && source.id === sourceID)
-      if (found?.type !== "mcp") {
-        const index = sourceID === undefined ? -1 : draft.spec.sources.findIndex((source) => source.id === sourceID)
-        return {
-          errors: [
-            {
-              path: index < 0 ? ["sourceID"] : ["sources", index, "type"],
-              message:
-                index < 0 ? `Unknown MCP source '${sourceID ?? ""}'` : `Source '${sourceID}' is not an MCP source`,
-            },
-          ],
-        }
-      }
-      const staticErrors = validateMcpSource(draft.spec, found)
-      if (staticErrors.length) return { errors: staticErrors }
-      const discovered = await mcp.test({ id: "sync", prefix: draft.spec.prefix, transport: found.transport }).then(
-        (tools) => ({ tools }),
-        (cause: unknown) => ({ error: message(cause) }),
-      )
-      if ("error" in discovered)
-        return {
-          errors: [
-            {
-              path: ["sources", draft.spec.sources.indexOf(found), "transport"],
-              message: `Cannot connect: ${discovered.error}`,
-            },
-          ],
-        }
-      const selected = selectedMcpTools(found, discovered.tools)
-      const after: ToolboxStore.SnapshotRecord[] = selected.map((tool) => ({
-        toolboxID: head.id,
-        version: 0,
-        toolName: tool.name,
-        definition: Tool.definition(tool),
-        hash: Tool.hash(tool),
-      }))
-      const published = publishedOf(head)
-      const before = published ? (toolboxSnapshots.get(snapshotKey(head.id, published.version)) ?? []) : []
-      const diff: ToolboxSyncDiff = { tools: diffSnapshots(before, after) }
-      const now = new Date().toISOString()
-      const versionNumber = Math.max(0, ...versionsOf(head.id).map((entry) => entry.version)) + 1
-      const version: ToolboxStore.VersionRecord = {
-        id: head.id,
-        version: versionNumber,
-        spec: draft.spec,
-        hash: Hash.sha256(draft.spec),
-        status: "draft",
-        note: null,
-        revertedFrom: null,
-        ownerID: head.ownerID,
-        envFallback: head.envFallback,
-        createdAt: now,
-        publishedAt: null,
-      }
-      const updated = withActiveSpec(head, draft.spec, { draftVersion: versionNumber, updatedAt: now })
-      const failed = await toolboxStore.save(updated, version, expectedOf(head)).then(
-        () => false,
-        (cause: unknown) => {
-          if (cause instanceof ToolboxStore.ConflictError) return cause.message
-          throw cause
-        },
-      )
-      if (failed) {
-        await reloadToolboxState()
-        return conflictAfterReload(head.id, [
-          { path: ["draftVersion"], message: "The toolbox changed in storage; reload and retry." },
-        ])
-      }
-      await supersedePendingReviews(head.id, now)
-      toolboxHeads.set(head.id, updated)
-      toolboxVersions.set(
-        head.id,
-        [...versionsOf(head.id), version].sort((a, b) => a.version - b.version),
-      )
-      await startToolboxMcpVersion(head.id, versionNumber, draft.spec)
-      await reconnectToolboxMcpFor(head.id, versionNumber)
-      refresh()
-      return { detail: detailOf(updated), diff }
-    })
-  }
-
-  function diffSnapshots(
-    before: ToolboxStore.SnapshotRecord[],
-    after: ToolboxStore.SnapshotRecord[],
-  ): ToolDefinitionChange[] {
-    const left = new Map(before.map((snapshot) => [snapshot.toolName, snapshot.hash]))
-    const right = new Map(after.map((snapshot) => [snapshot.toolName, snapshot.hash]))
-    return [...new Set([...left.keys(), ...right.keys()])].toSorted().flatMap((toolName) => {
-      const first = left.get(toolName) ?? null
-      const second = right.get(toolName) ?? null
-      return first === second ? [] : [{ toolName, before: first, after: second }]
-    })
-  }
-
-  async function rollbackToolbox(head: ToolboxStore.HeadRecord, input: Toolbox.RollbackInput): Promise<SavedToolbox> {
-    const stale = expectedConflict(head, input)
-    if (stale) return stale
-    const target = versionsOf(head.id).find((entry) => entry.version === input.version && entry.status === "published")
-    if (!target)
-      return { errors: [{ path: ["version"], message: `Version ${input.version} is not a published version` }] }
-    return publishVersion(head, target, null, target.version, undefined, { rollback: true })
-  }
-
-  async function importToolbox(
-    head: ToolboxStore.HeadRecord,
-    input: OpenApiContract.Input,
-    actor: Auth.Actor,
-  ): Promise<SavedImport> {
-    const draft = draftOf(head)
-    if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
-    if (draft.spec.sources[0]?.type === "native")
-      return { errors: [{ path: ["sources"], message: "OpenAPI import needs an API source" }] }
-    const parsed = ToolboxOpenApi.importDocument(input.document)
-    if ("errors" in parsed) return { errors: parsed.errors }
-    const preview = (detail: Toolbox.Detail, imported: string[]): SavedImport => ({
-      result: { detail, info: parsed.info, operations: parsed.operations, warnings: parsed.warnings, imported },
-    })
-    if (input.operations === undefined) return preview(detailOf(head), [])
-    const errors: Toolbox.FieldError[] = []
-    if (!input.operations.length)
-      errors.push({ path: ["operations"], message: "Select at least one operation to import" })
-    const byKey = new Map(parsed.operations.map((candidate) => [candidate.key, candidate]))
-    const firstSource = draft.spec.sources[0]
-    const existingNames = new Set(firstSource?.type === "api" ? firstSource.operations.map((entry) => entry.name) : [])
-    const seenKeys = new Set<string>()
-    const chosen: Toolbox.HttpOperation[] = []
-    input.operations.forEach((key, index) => {
-      if (seenKeys.has(key)) {
-        errors.push({ path: ["operations", index], message: `Operation '${key}' is selected more than once` })
-        return
-      }
-      seenKeys.add(key)
-      const candidate = byKey.get(key)
-      if (!candidate) {
-        errors.push({ path: ["operations", index], message: `Unknown operation '${key}' in the OpenAPI document` })
-        return
-      }
-      if (!candidate.compatible || !candidate.operation) {
-        const reason =
-          candidate.warnings.map((warning) => warning.message).join("; ") || "not compatible with the toolbox executor"
-        errors.push({ path: ["operations", index], message: `Operation '${key}' is incompatible: ${reason}` })
-        return
-      }
-      if (existingNames.has(candidate.name)) {
-        errors.push({
-          path: ["operations", index],
-          message: `Operation '${candidate.name}' already exists in the toolbox`,
-        })
-        return
-      }
-      chosen.push(candidate.operation)
-    })
-    if (errors.length) return { errors }
-    const source = draft.spec.sources[0]
-    if (!source || source.type !== "api")
-      return { errors: [{ path: ["sources"], message: "The toolbox has no API source" }] }
-    const merged: Toolbox.UpdateInput = {
-      ...draft.spec,
-      sources: [{ ...source, operations: [...source.operations, ...chosen] }, ...draft.spec.sources.slice(1)],
-      expectedDraftVersion: input.expectedDraftVersion ?? head.draftVersion,
-    }
-    const saved = await saveToolbox(merged, head, actor)
-    if ("errors" in saved) return { errors: saved.errors }
-    if ("conflict" in saved) return { conflict: saved.conflict }
-    return preview(saved.detail, input.operations)
-  }
-
-  async function syncSourceToolbox(
-    head: ToolboxStore.HeadRecord,
-    sourceID: string,
-    input: Api.SyncInput,
-    actor: Auth.Actor,
-  ): Promise<SavedSync> {
-    const draft = draftOf(head)
-    if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
-    const index = draft.spec.sources.findIndex((entry) => entry.id === sourceID)
-    if (index < 0) return { errors: [{ path: ["sourceID"], message: `No source '${sourceID}' in this toolbox` }] }
-    const source = draft.spec.sources[index]
-    if (!source || source.type !== "openapi")
-      return { errors: [{ path: ["sourceID"], message: `Source '${sourceID}' is not an openapi source` }] }
-    const expected = input.expectedDraftVersion ?? head.draftVersion
-    if (expected !== head.draftVersion)
-      return {
-        conflict: {
-          fields: [
-            {
-              path: ["expectedDraftVersion"],
-              message: `Draft is at version ${head.draftVersion}; expected ${expected}`,
-            },
-          ],
-          current: detailOf(head),
-        },
-      }
-    const compiled = ToolboxOpenApi.compileDocument(source, input.document)
-    if ("errors" in compiled) return { errors: compiled.errors }
-    const stored = await FileStore.putOpenApiDocument(options.files, input.document)
-    const same = stored.hash === source.document.hash
-    if (same) await options.files.remove([FileStore.openApiDocumentKey(stored.fileID)])
-    const nextSource: Toolbox.OpenApiSource = {
-      ...source,
-      document: same ? source.document : stored,
-      operations: compiled.operations,
-    }
-    const sources = draft.spec.sources.map((entry, at) => (at === index ? nextSource : entry))
-    const saved = await saveToolbox({ ...draft.spec, sources, expectedDraftVersion: expected }, head, actor)
-    if ("errors" in saved || "conflict" in saved) {
-      if (!same) await options.files.remove([FileStore.openApiDocumentKey(stored.fileID)])
-      return "errors" in saved ? { errors: saved.errors } : { conflict: saved.conflict }
-    }
-    const beforeSpec = redactSpec(
-      draft.spec,
-      head.ownerID,
-      head.envFallback,
-      changeScope(head.id, [head.ownerID, actor.id]),
-    )
-    const beforeSource = beforeSpec.sources[index]
-    const afterSource = saved.detail.spec.sources[index]
-    const before = beforeSource?.type === "openapi" ? beforeSource.operations : []
-    const after = afterSource?.type === "openapi" ? afterSource.operations : []
-    return { result: { detail: saved.detail, diff: operationDiff(before, after) } }
-  }
-
-  function operationDiff(before: Toolbox.HttpOperation[], after: Toolbox.HttpOperation[]): Api.SyncChange[] {
-    const left = new Map(before.map((operation) => [operation.name, operation]))
-    const right = new Map(after.map((operation) => [operation.name, operation]))
-    return [...new Set([...left.keys(), ...right.keys()])].toSorted().flatMap((name) => {
-      const first = left.get(name) ?? null
-      const second = right.get(name) ?? null
-      if (first && second && Hash.sha256(first) === Hash.sha256(second)) return []
-      return [{ name, before: first, after: second }]
-    })
-  }
-
-  async function submitToolbox(
-    head: ToolboxStore.HeadRecord,
-    rawInput: ToolboxReview.SubmitInput,
-    actor: Auth.Actor,
-  ): Promise<SavedReview> {
-    await refreshConnections()
-    const parsed = ToolboxReview.SubmitInput.safeParse(rawInput)
-    if (!parsed.success)
-      return {
-        errors: parsed.error.issues.map((issue) => ({ path: issue.path.map(String), message: issue.message })),
-      }
-    const stale = expectedConflict(head, parsed.data)
-    if (stale && "conflict" in stale) return { conflict: stale.conflict }
-    const draft = draftOf(head)
-    if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
-    if (draft.version !== head.draftVersion || draft.hash !== Hash.sha256(draft.spec))
-      return {
-        errors: [{ path: ["draftVersion"], message: "The draft does not match its stored version; save it again" }],
-      }
-    const now = new Date().toISOString()
-    await supersedePendingReviews(head.id, now)
-    const values = knownSecrets(draft.spec, head.ownerID, head.envFallback, {
-      toolboxID: head.id,
-      users: [actor.id],
-    })
-    const review = ToolboxReview.Record.parse({
-      id: Id.create("toolboxReview"),
-      toolboxID: head.id,
-      version: draft.version,
-      hash: draft.hash,
-      submitterID: actor.id,
-      submitterName: actor.name,
-      state: "pending",
-      note: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
-      decisionNote: null,
-      reviewerID: null,
-      reviewerName: null,
-      publishedVersion: null,
-      createdAt: now,
-      decidedAt: null,
-    })
-    await toolboxStore.saveReview(review)
-    rememberReview(review)
-    return { review }
-  }
-
-  async function rejectToolbox(
-    head: ToolboxStore.HeadRecord,
-    reviewID: string,
-    rawInput: ToolboxReview.DecideInput,
-    actor: Auth.Actor,
-  ): Promise<SavedReview> {
-    await refreshConnections()
-    const parsed = ToolboxReview.DecideInput.safeParse(rawInput)
-    if (!parsed.success)
-      return {
-        errors: parsed.error.issues.map((issue) => ({ path: issue.path.map(String), message: issue.message })),
-      }
-    const stale = expectedConflict(head, parsed.data)
-    if (stale && "conflict" in stale) return { conflict: stale.conflict }
-    const review = draftReviewsOf(head.id).find((entry) => entry.id === reviewID)
-    if (!review) return { errors: [{ path: ["reviewID"], message: `Unknown review '${reviewID}'` }] }
-    if (review.state !== "pending")
-      return { errors: [{ path: ["state"], message: `Review is already ${review.state}` }] }
-    const draft = draftOf(head)
-    const values = knownSecrets(draft?.spec, head.ownerID, head.envFallback, {
-      toolboxID: head.id,
-      users: [actor.id],
-    })
-    const now = new Date().toISOString()
-    const updated = ToolboxReview.Record.parse({
-      ...review,
-      state: "rejected",
-      decisionNote: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
-      reviewerID: actor.id,
-      reviewerName: actor.name,
-      decidedAt: now,
-    })
-    await toolboxStore.saveReview(updated)
-    rememberReview(updated)
-    return { review: updated }
-  }
-
-  async function approveToolbox(
-    head: ToolboxStore.HeadRecord,
-    reviewID: string,
-    rawInput: ToolboxReview.DecideInput,
-    actor: Auth.Actor,
-  ): Promise<SavedToolbox> {
-    await refreshConnections()
-    const parsed = ToolboxReview.DecideInput.safeParse(rawInput)
-    if (!parsed.success)
-      return {
-        errors: parsed.error.issues.map((issue) => ({ path: issue.path.map(String), message: issue.message })),
-      }
-    const stale = expectedConflict(head, parsed.data)
-    if (stale) return stale
-    const review = draftReviewsOf(head.id).find((entry) => entry.id === reviewID)
-    if (!review) return { errors: [{ path: ["reviewID"], message: `Unknown review '${reviewID}'` }] }
-    if (review.state !== "pending")
-      return { errors: [{ path: ["state"], message: `Review is already ${review.state}` }] }
-    const draft = draftOf(head)
-    const version = versionsOf(head.id).find((entry) => entry.version === review.version)
-    if (
-      !draft ||
-      !version ||
-      draft.version !== review.version ||
-      draft.hash !== review.hash ||
-      version.hash !== review.hash ||
-      Hash.sha256(version.spec) !== review.hash
-    )
-      return {
-        errors: [
-          {
-            path: ["review"],
-            message: "The draft changed since this review was submitted; submit the current draft for review",
-          },
-        ],
-      }
-    const specErrors = validateSpec(draft.spec, head.ownerID, head.envFallback, head.id)
-    if (specErrors.length) return { errors: specErrors }
-    const missing = missingSecretErrors(draft.spec, head)
-    if (missing.length) return { errors: missing }
-    const values = knownSecrets(draft.spec, head.ownerID, head.envFallback, {
-      toolboxID: head.id,
-      users: [actor.id],
-    })
-    const decisionNote = parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values)
-    return publishVersion(head, draft, decisionNote, null, { review, actor, decisionNote })
-  }
-
-  function missingSecretErrors(spec: Toolbox.Spec, head: ToolboxStore.HeadRecord): Toolbox.FieldError[] {
-    const envFallback = effectiveEnvFallback(head.ownerID, head.envFallback)
-    const missingSecrets: Toolbox.FieldError[] = []
-    spec.sources.forEach((source, sourceIndex) => {
-      if (source.type === "native" || source.type === "mcp") return
-      source.credentials.forEach((credential, credentialIndex) => {
-        if (secrets.has(head.ownerID, credential.secret, envFallback)) return
-        missingSecrets.push({
-          path: ["sources", sourceIndex, "credentials", credentialIndex, "secret"],
-          message: `Secret '${credential.secret}' is not set for this toolbox owner`,
-        })
-      })
-    })
-    return missingSecrets
-  }
-
-  async function openChangeRequest(
-    head: ToolboxStore.HeadRecord,
-    rawInput: Toolbox.OpenChangeInput,
-    actor: Auth.Actor,
-  ): Promise<SavedChange> {
-    Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
-    const parsed = Toolbox.OpenChangeInput.safeParse(rawInput)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const base = versionsOf(head.id).find((entry) => entry.version === parsed.data.baseVersion)
-    if (!base || base.status !== "published")
-      return {
-        errors: [{ path: ["baseVersion"], message: `Version ${parsed.data.baseVersion} is not a published version` }],
-      }
-    const scope = changeScope(head.id, [head.ownerID, actor.id])
-    const spec = redactSpec(base.spec, head.ownerID, head.envFallback, scope)
-    const values = knownSecrets(base.spec, head.ownerID, head.envFallback, scope)
-    const now = new Date().toISOString()
-    const change: ToolboxStore.ChangeRequestRecord = {
-      id: Id.create("changeRequest"),
-      toolboxID: head.id,
-      baseVersion: base.version,
-      revision: 1,
-      state: "open",
-      title: Redact.text(parsed.data.title ?? "", values),
-      description: Redact.text(parsed.data.description ?? "", values),
-      spec,
-      hash: Hash.sha256(spec),
-      authorID: actor.id,
-      authorName: actor.name,
-      createdAt: now,
-      updatedAt: now,
-    }
-    const saved = await persistChange(change)
-    if (!saved) return { errors: [{ path: ["id"], message: "The change request could not be saved; retry." }] }
-    return { change: toChangeRequest(saved, actor) }
-  }
-
-  async function updateChangeRequest(
-    head: ToolboxStore.HeadRecord,
-    changeID: string,
-    rawInput: Toolbox.UpdateChangeInput,
-    actor: Auth.Actor,
-  ): Promise<SavedChange | undefined> {
-    Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
-    const change = changeByID(head.id, changeID)
-    if (!change) return undefined
-    if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may edit this change request")
-    const parsed = Toolbox.UpdateChangeInput.safeParse(rawInput)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const stale = expectedChangeConflict(change, parsed.data.expectedRevision, actor)
-    if (stale) return stale
-    if (change.state === "approved" || change.state === "superseded")
-      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
-    const parsedSpec = Toolbox.Spec.safeParse({
-      ...parsed.data,
-      description: parsed.data.description ?? change.spec.description,
-    })
-    if (!parsedSpec.success) return { errors: zodErrors(parsedSpec.error.issues) }
-    const scope = changeScope(head.id, [head.ownerID, actor.id])
-    const spec = redactSpec(parsedSpec.data, head.ownerID, head.envFallback, scope)
-    const errors: Toolbox.FieldError[] = []
-    const others = [...toolboxHeads.values()].filter((entry) => !entry.deletedAt && entry.id !== head.id)
-    if (others.some((entry) => entry.name.toLowerCase() === spec.name.toLowerCase())) {
-      errors.push({ path: ["name"], message: `A toolbox named '${spec.name}' already exists` })
-    }
-    const base = versionsOf(head.id).find((entry) => entry.version === change.baseVersion)
-    const stablePrefix = base?.spec.prefix ?? change.spec.prefix
-    if (spec.prefix !== stablePrefix) {
-      errors.push({ path: ["prefix"], message: "The prefix cannot change: policies name its tools by it" })
-    }
-    if (others.some((entry) => draftOf(entry)?.spec.prefix === spec.prefix)) {
-      errors.push({ path: ["prefix"], message: `Another toolbox uses the prefix '${spec.prefix}'` })
-    }
-    errors.push(...validateSpec(spec, head.ownerID, head.envFallback, head.id))
-    if (errors.length) return { errors }
-    const values = knownSecrets(spec, head.ownerID, head.envFallback, scope)
-    const now = new Date().toISOString()
-    const next: ToolboxStore.ChangeRequestRecord = {
-      id: change.id,
-      toolboxID: change.toolboxID,
-      baseVersion: change.baseVersion,
-      revision: change.revision + 1,
-      state: change.state === "rejected" ? "open" : change.state,
-      title: parsed.data.title === undefined ? change.title : Redact.text(parsed.data.title, values),
-      description:
-        parsed.data.description === undefined ? change.description : Redact.text(parsed.data.description, values),
-      spec,
-      hash: Hash.sha256(spec),
-      authorID: change.authorID,
-      authorName: change.authorName,
-      createdAt: change.createdAt,
-      updatedAt: now,
-    }
-    const saved = await persistChange(next, change.revision)
-    if (!saved) return changeConflictAfterReload(head.id, changeID, change.revision, actor)
-    return { change: toChangeRequest(saved, actor) }
-  }
-
-  async function submitChangeRequest(
-    head: ToolboxStore.HeadRecord,
-    changeID: string,
-    rawInput: ToolboxReview.ChangeSubmitInput,
-    actor: Auth.Actor,
-  ): Promise<SavedChange | undefined> {
-    Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
-    const change = changeByID(head.id, changeID)
-    if (!change) return undefined
-    if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may submit this change request")
-    const parsed = ToolboxReview.ChangeSubmitInput.safeParse(rawInput)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const stale = expectedChangeConflict(change, parsed.data.expectedRevision, actor)
-    if (stale) return stale
-    if (change.state === "approved" || change.state === "superseded")
-      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
-    const now = new Date().toISOString()
-    await supersedeChangePendingReviews(head.id, change.id, now)
-    const values = knownSecrets(
-      change.spec,
-      head.ownerID,
-      head.envFallback,
-      changeScope(head.id, [head.ownerID, change.authorID, actor.id]),
-    )
-    const review = ToolboxReview.Record.parse({
-      id: Id.create("toolboxReview"),
-      toolboxID: head.id,
-      version: change.baseVersion,
-      hash: change.hash,
-      submitterID: actor.id,
-      submitterName: actor.name,
-      state: "pending",
-      note: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
-      decisionNote: null,
-      reviewerID: null,
-      reviewerName: null,
-      publishedVersion: null,
-      changeID: change.id,
-      revision: change.revision,
-      createdAt: now,
-      decidedAt: null,
-    })
-    const next: ToolboxStore.ChangeRequestRecord = {
-      ...change,
-      state: "submitted",
-      updatedAt: now,
-    }
-    const saved = await persistChange(next, change.revision)
-    if (!saved) return changeConflictAfterReload(head.id, changeID, change.revision, actor)
-    await toolboxStore.saveReview(review)
-    rememberReview(review)
-    return { change: toChangeRequest(saved, actor) }
-  }
-
-  async function approveChangeRequest(
-    head: ToolboxStore.HeadRecord,
-    changeID: string,
-    rawInput: ToolboxReview.ChangeDecideInput,
-    actor: Auth.Actor,
-  ): Promise<SavedChange | undefined> {
-    Access.requireMaintain(maintainersOf(head), actor)
-    const change = changeByID(head.id, changeID)
-    if (!change) return undefined
-    if (change.authorID === actor.id && !Access.isAdmin(actor))
-      throw new Access.ForbiddenError("A maintainer other than the author must approve a change request")
-    const parsed = ToolboxReview.ChangeDecideInput.safeParse(rawInput)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const stale = expectedChangeConflict(change, parsed.data.expectedRevision, actor)
-    if (stale) return stale
-    if (change.state !== "submitted")
-      return {
-        errors: [
-          { path: ["state"], message: `Change request is ${change.state}; only submitted changes can be approved` },
-        ],
-      }
-    const review = latestChangeReviewOf(head.id, change.id)
-    if (!review || review.state !== "pending")
-      return { errors: [{ path: ["review"], message: "Submit the change request for review before approving" }] }
-    if (review.revision !== change.revision || review.hash !== change.hash)
-      return {
-        errors: [
-          {
-            path: ["review"],
-            message:
-              "The change request changed since this review was submitted; submit the current revision for review",
-          },
-        ],
-      }
-    const published = publishedOf(head)
-    if (!published || change.baseVersion !== published.version)
-      return {
-        errors: [
-          {
-            path: ["baseVersion"],
-            message: `The change request is based on version ${change.baseVersion}; rebase onto the published version first`,
-          },
-        ],
-      }
-    if (change.conflicts && change.conflicts.length)
-      return {
-        errors: [
-          { path: ["conflicts"], message: "Resolve the rebase conflicts before publishing this change request" },
-        ],
-      }
-    const specErrors = validateSpec(change.spec, head.ownerID, head.envFallback, head.id)
-    if (specErrors.length) return { errors: specErrors }
-    const missing = missingSecretErrors(change.spec, head)
-    if (missing.length) return { errors: missing }
-    const values = knownSecrets(
-      change.spec,
-      head.ownerID,
-      head.envFallback,
-      changeScope(head.id, [head.ownerID, change.authorID, actor.id]),
-    )
-    const decisionNote = parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values)
-    const target: ToolboxStore.VersionRecord = {
-      id: head.id,
-      version: change.baseVersion,
-      spec: change.spec,
-      hash: change.hash,
-      status: "draft",
-      note: null,
-      revertedFrom: null,
-      ownerID: head.ownerID,
-      envFallback: head.envFallback,
-      createdAt: change.createdAt,
-      publishedAt: null,
-    }
-    const result = await publishVersion(head, target, decisionNote, null, { review, actor, decisionNote })
-    if ("errors" in result) return { errors: result.errors }
-    if ("conflict" in result) {
-      const latest = changeByID(head.id, change.id)
-      return latest
-        ? { conflict: { fields: result.conflict.fields, current: toChangeRequest(latest, actor) } }
-        : { errors: [{ path: ["conflicts"], message: "The toolbox changed while publishing; reload and retry." }] }
-    }
-    const now = new Date().toISOString()
-    const next: ToolboxStore.ChangeRequestRecord = { ...change, state: "approved", updatedAt: now }
-    const saved = await persistChange(next, change.revision)
-    if (!saved) return changeConflictAfterReload(head.id, changeID, change.revision, actor)
-    return { change: toChangeRequest(saved, actor) }
-  }
-
-  async function rejectChangeRequest(
-    head: ToolboxStore.HeadRecord,
-    changeID: string,
-    rawInput: ToolboxReview.ChangeDecideInput,
-    actor: Auth.Actor,
-  ): Promise<SavedChange | undefined> {
-    Access.requireMaintain(maintainersOf(head), actor)
-    const change = changeByID(head.id, changeID)
-    if (!change) return undefined
-    const parsed = ToolboxReview.ChangeDecideInput.safeParse(rawInput)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const stale = expectedChangeConflict(change, parsed.data.expectedRevision, actor)
-    if (stale) return stale
-    if (change.state !== "submitted")
-      return {
-        errors: [
-          { path: ["state"], message: `Change request is ${change.state}; only submitted changes can be rejected` },
-        ],
-      }
-    const review = latestChangeReviewOf(head.id, change.id)
-    if (!review || review.state !== "pending")
-      return { errors: [{ path: ["review"], message: "Submit the change request for review before rejecting" }] }
-    if (review.revision !== change.revision)
-      return {
-        errors: [
-          {
-            path: ["review"],
-            message:
-              "The change request changed since this review was submitted; submit the current revision for review",
-          },
-        ],
-      }
-    const values = knownSecrets(
-      change.spec,
-      head.ownerID,
-      head.envFallback,
-      changeScope(head.id, [head.ownerID, change.authorID, actor.id]),
-    )
-    const now = new Date().toISOString()
-    const updated = ToolboxReview.Record.parse({
-      ...review,
-      state: "rejected",
-      decisionNote: parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values),
-      reviewerID: actor.id,
-      reviewerName: actor.name,
-      decidedAt: now,
-    })
-    await toolboxStore.saveReview(updated)
-    rememberReview(updated)
-    const next: ToolboxStore.ChangeRequestRecord = { ...change, state: "rejected", updatedAt: now }
-    const saved = await persistChange(next, change.revision)
-    if (!saved) return changeConflictAfterReload(head.id, changeID, change.revision, actor)
-    return { change: toChangeRequest(saved, actor) }
-  }
-
-  async function rebaseChangeRequest(
-    head: ToolboxStore.HeadRecord,
-    changeID: string,
-    rawInput: ToolboxReview.ChangeRebaseInput,
-    actor: Auth.Actor,
-  ): Promise<SavedChange | undefined> {
-    const change = changeByID(head.id, changeID)
-    if (!change) return undefined
-    if (change.authorID === actor.id) Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
-    else Access.requireMaintain(maintainersOf(head), actor)
-    const parsed = ToolboxReview.ChangeRebaseInput.safeParse(rawInput)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const stale = expectedChangeConflict(change, parsed.data.expectedRevision, actor)
-    if (stale) return stale
-    if (change.state === "approved" || change.state === "superseded")
-      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
-    const latest = publishedOf(head)
-    if (!latest)
-      return { errors: [{ path: ["baseVersion"], message: "The toolbox has no published version to rebase onto" }] }
-    const base = versionsOf(head.id).find((entry) => entry.version === change.baseVersion)
-    if (!base)
-      return {
-        errors: [{ path: ["baseVersion"], message: `Base version ${change.baseVersion} does not exist` }],
-      }
-    if (base.version === latest.version) return { change: toChangeRequest(change, actor) }
-    const merged = ToolboxChanges.merge(base.spec, change.spec, latest.spec)
-    const scope = changeScope(head.id, [head.ownerID, change.authorID, actor.id])
-    const spec = redactSpec(merged.spec, head.ownerID, head.envFallback, scope)
-    const hash = Hash.sha256(spec)
-    const conflicts = merged.conflicts
-    const conflictsChanged = JSON.stringify(change.conflicts ?? []) !== JSON.stringify(conflicts)
-    if (change.baseVersion === latest.version && change.hash === hash && !conflictsChanged)
-      return { change: toChangeRequest(change, actor) }
-    const now = new Date().toISOString()
-    const next: ToolboxStore.ChangeRequestRecord = {
-      id: change.id,
-      toolboxID: change.toolboxID,
-      baseVersion: latest.version,
-      revision: change.revision + 1,
-      state: change.state,
-      title: change.title,
-      description: change.description,
-      spec,
-      hash,
-      authorID: change.authorID,
-      authorName: change.authorName,
-      conflicts,
-      createdAt: change.createdAt,
-      updatedAt: now,
-    }
-    const saved = await persistChange(next, change.revision)
-    if (!saved) return changeConflictAfterReload(head.id, changeID, change.revision, actor)
-    return { change: toChangeRequest(saved, actor) }
-  }
-
-  function toolboxVersionCatalog(id: string): AgentSpec.ToolboxVersions | { error: string } {
-    const head = toolboxHeads.get(id)
-    if (!head || head.deletedAt) return { error: `Unknown toolbox '${id}'` }
-    if (!head.enabled) return { error: `Toolbox '${head.name}' is disabled` }
-    return {
-      name: head.name,
-      versions: versionsOf(id)
-        .filter((entry) => entry.status === "published")
-        .map((entry) => ({
-          build: entry.version,
-          semver: semverOf(entry),
-          deprecatedAt: entry.deprecatedAt ?? null,
-          yankedAt: entry.yankedAt ?? null,
-        })),
-    }
-  }
-
-  function toolboxCatalog(
-    id: string,
-    version: number,
-    authModes?: Record<string, AgentSpecContract.AuthMode>,
-  ): { name: string; tools: Tool.Info[]; operations: Record<string, string> } | { error: string } {
-    const head = toolboxHeads.get(id)
-    if (!head || head.deletedAt) return { error: `Unknown toolbox '${id}'` }
-    if (!head.enabled) return { error: `Toolbox '${head.name}' is disabled` }
-    const record = versionsOf(id).find((entry) => entry.version === version && entry.status === "published")
-    if (!record) return { error: `Toolbox '${head.name}' has no published version ${version}` }
-    const source = record.spec.sources[0]
-    if (!source) return { error: `Toolbox '${head.name}' has no source` }
-    if (authModes) {
-      for (const [schemeID, mode] of Object.entries(authModes)) {
-        const scheme = record.spec.auth?.find((entry) => entry.id === schemeID)
-        if (!scheme) return { error: `Toolbox '${head.name}' has no auth scheme '${schemeID}'` }
-        if (mode !== "shared" && scheme.type === "oauth2" && scheme.flow === "clientCredentials")
-          return {
-            error: `Auth scheme '${schemeID}' uses client credentials and can only resolve a shared connection`,
-          }
-      }
-    }
-    try {
-      const safe = redactSpec(record.spec, record.ownerID, record.envFallback, {
-        toolboxID: id,
-        users: [record.ownerID],
-      })
-      const tools = compileTools(record.spec, {
-        toolboxID: id,
-        toolboxVersion: version,
-        ownerID: record.ownerID,
-        envFallback: record.envFallback,
-        ...(authModes ? { authModes } : {}),
-      })
-      const operations = Object.fromEntries(
-        tools.map((tool) => {
-          const first = safe.sources[0]
-          if (first?.type === "native") return [tool.name, tool.name]
-          if (first?.type === "mcp") return [tool.name, tool.remoteName ?? tool.name]
-          if (first?.type !== "api") return [tool.name, ""]
-          const operation = first.operations.find((entry) => `${safe.prefix}_${entry.name}` === tool.name)
-          return [tool.name, operation?.name ?? ""]
-        }),
-      )
-      return { name: head.name, tools, operations }
-    } catch (cause) {
-      return { error: `Toolbox '${head.name}' cannot compile: ${message(cause)}` }
-    }
-  }
-
-  function recoverPins(pins: Toolbox.ToolPin[]): { path: (string | number)[]; message: string }[] {
-    const errors: { path: (string | number)[]; message: string }[] = []
-    pins.forEach((pin, index) => {
-      if (!pin.toolboxID) return
-      const at = ["pins", index]
-      if (pin.toolboxVersion === undefined) {
-        errors.push({ path: [...at, "toolboxVersion"], message: `Tool '${pin.toolName}' has no toolbox version` })
-        return
-      }
-      const head = toolboxHeads.get(pin.toolboxID)
-      if (!head || head.deletedAt) {
-        errors.push({ path: [...at, "toolboxID"], message: `Toolbox '${pin.toolboxID}' is missing` })
-        return
-      }
-      if (!head.enabled) {
-        errors.push({ path: [...at, "toolboxID"], message: `Toolbox '${head.name}' is disabled` })
-        return
-      }
-      const version = versionsOf(pin.toolboxID).find(
-        (entry) => entry.version === pin.toolboxVersion && entry.status === "published",
-      )
-      if (!version) {
-        errors.push({
-          path: [...at, "toolboxVersion"],
-          message: `Toolbox '${head.name}' has no published version ${pin.toolboxVersion}`,
-        })
-        return
-      }
-      try {
-        const tools = compileTools(version.spec, {
-          toolboxID: pin.toolboxID,
-          toolboxVersion: pin.toolboxVersion,
-          ownerID: version.ownerID,
-          envFallback: version.envFallback,
-        })
-        const tool = tools.find((entry) => entry.name === pin.toolName)
-        if (!tool) {
-          errors.push({
-            path: [...at, "toolName"],
-            message: `Tool '${pin.toolName}' is no longer in toolbox '${head.name}' version ${pin.toolboxVersion}`,
-          })
-          return
-        }
-        const hash = Tool.hash(tool)
-        const snapshot = toolboxSnapshots
-          .get(snapshotKey(pin.toolboxID, pin.toolboxVersion))
-          ?.find((entry) => entry.toolName === pin.toolName)
-        if (!snapshot)
-          errors.push({
-            path: [...at, "toolName"],
-            message: `Tool '${pin.toolName}' has no definition snapshot in toolbox '${head.name}' version ${pin.toolboxVersion}`,
-          })
-        else if (hash !== pin.definitionHash || snapshot.hash !== hash)
-          errors.push({
-            path: [...at, "definitionHash"],
-            message: `Tool '${pin.toolName}' is incompatible: its definition hash changed`,
-          })
-      } catch (cause) {
-        errors.push({ path: at, message: `Tool '${pin.toolName}' cannot recompile: ${message(cause)}` })
-      }
-    })
-    return errors
   }
 
   function recoverNonToolboxPins(
@@ -11681,99 +7993,6 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return versionItem(pin.kind, pin.id, snapshot, live)
   }
 
-  /** Matches a pinned tool name to the toolbox operation or native tool it selects. */
-  function operationNameForPin(
-    spec: Toolbox.Spec,
-    toolName: string,
-    toolboxID?: string,
-    version?: number,
-  ): string | undefined {
-    const source = spec.sources[0]
-    if (!source) return undefined
-    if (source.type === "native") return source.tools.some((entry) => entry === toolName) ? toolName : undefined
-    if (source.type === "mcp") {
-      if (toolboxID === undefined || version === undefined) return undefined
-      const snapshot = toolboxSnapshots
-        .get(snapshotKey(toolboxID, version))
-        ?.find((entry) => entry.toolName === toolName)
-      return snapshot ? (snapshot.definition.remoteName ?? snapshot.toolName) : undefined
-    }
-    return source.operations.find((entry) => `${spec.prefix}_${entry.name}` === toolName)?.name
-  }
-
-  function buildCatalogTools(): Catalog.Tool[] {
-    const ruleset = ceiling().policy
-    const tools: Catalog.Tool[] = []
-    for (const head of toolboxHeads.values()) {
-      if (head.deletedAt || !head.enabled) continue
-      const published = publishedOf(head)
-      if (!published) continue
-      const source = redactSpec(published.spec, published.ownerID, published.envFallback, {
-        toolboxID: head.id,
-        users: [published.ownerID],
-      }).sources[0]
-      if (!source) continue
-      let compiledTools: Tool.Info[]
-      try {
-        compiledTools = compileTools(published.spec, {
-          toolboxID: head.id,
-          toolboxVersion: published.version,
-          ownerID: published.ownerID,
-          envFallback: published.envFallback,
-        })
-      } catch {
-        continue
-      }
-      for (const tool of compiledTools) {
-        const risk = tool.risk ?? (tool.readOnly ? "read" : "write")
-        const resource =
-          source.type === "api" || source.type === "openapi" ? new URL(source.baseUrl).hostname : tool.name
-        const pin = tool.pin
-        if (!pin) continue
-        const entry: Catalog.Tool & Pick<Tool.Info, "annotations" | "outputSchema"> = {
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.parameters,
-          strict: tool.strict ?? true,
-          ...(tool.outputSchema === undefined ? {} : { outputSchema: tool.outputSchema }),
-          ...(tool.annotations === undefined ? {} : { annotations: tool.annotations }),
-          source: {
-            type: "toolbox",
-            toolboxID: head.id,
-            toolboxVersion: published.version,
-            toolboxName: head.name,
-            sourceID: pin.sourceID,
-          },
-          version: published.version,
-          risk,
-          category: tool.category ?? published.spec.category,
-          pin,
-          permission: {
-            default: Tool.effectOf(tool) === "read" ? "allow" : "ask",
-            patterns: permissionPatterns(ruleset, tool.name, resource),
-          },
-        }
-        tools.push(entry)
-      }
-    }
-    return tools.toSorted((a, b) => a.name.localeCompare(b.name))
-  }
-
-  function permissionPatterns(ruleset: Permission.Ruleset, toolName: string, resource: string) {
-    const patterns: Catalog.Tool["permission"]["patterns"] = []
-    for (const key of [toolName, "*"]) {
-      const rule = ruleset[key]
-      if (rule === undefined) continue
-      if (typeof rule === "string") patterns.push({ tool: key, pattern: "*", action: rule })
-      else {
-        for (const [pattern, action] of Object.entries(rule)) {
-          if (PermissionPolicy.matches(pattern, resource)) patterns.push({ tool: key, pattern, action })
-        }
-      }
-    }
-    return patterns
-  }
-
   function draftTarget(spec: AgentSpecContract.Info): Run.Target {
     return { kind: "draft", revision: specRevisions.get(spec.id) ?? 1, hash: Hash.agent(spec) }
   }
@@ -12112,7 +8331,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     const tools = await describeTools(agent, spec, rules)
     await describeChildren(agent, rules)
 
-    const windowTokens = record?.info.pricing?.[model]?.contextTokens
+    const windowTokens = record && ModelCapabilities.of(record.info, model).contextTokens
     return finish({
       agentID: id,
       revision: agent.target?.kind === "draft" ? agent.target.revision : revision,
@@ -12145,11 +8364,18 @@ export async function create(config: Config.Resolved, options: Options): Promise
         ...(agent.budget?.maxTokens === undefined ? {} : { maxTokens: agent.budget.maxTokens }),
         ...(agent.budget?.maxCost === undefined ? {} : { maxCost: agent.budget.maxCost }),
         // The configured completion limit is applied by Host's model, not by an injected model.
-        ...(options.model ? {} : { completionTokens: base.maxTokens }),
+        ...(options.model ? {} : { completionTokens: agent.maxOutputTokens ?? base.maxTokens }),
       },
       context: {
         ...AgentPreviewEstimate.context(agent),
-        ...(base.compaction ? { compactionTriggerTokens: base.compaction.triggerTokens } : {}),
+        ...(base.compaction
+          ? {
+              compactionTriggerTokens: Compaction.triggerFor(
+                base.compaction.triggerTokens,
+                windowTokens === undefined ? undefined : windowTokens - (agent.maxOutputTokens ?? base.maxTokens),
+              ),
+            }
+          : {}),
         ...(windowTokens === undefined ? {} : { windowTokens }),
       },
     })
@@ -12174,7 +8400,7 @@ export async function create(config: Config.Resolved, options: Options): Promise
     authModes: Record<string, AgentSpecContract.AuthMode> | undefined,
     actor: Auth.Actor,
   ): Promise<AgentPreview.Requirement[]> {
-    const context: CompileContext = {
+    const context: Toolboxes.CompileContext = {
       toolboxID,
       userID: actor.id,
       ownerID: version.ownerID,
@@ -12801,48 +9027,67 @@ export async function create(config: Config.Resolved, options: Options): Promise
     return errors
   }
 
-  async function startToolboxMcpVersion(toolboxID: string, version: number, spec: Toolbox.Spec) {
-    const found = mcpSourceOf(spec)
-    if (!found) return
-    await mcp.start(mcpTargetOf(spec, found.source, toolboxID, version))
+  /** Reads every definition again, then swaps them all in at once. */
+  async function reload() {
+    const [nextAgents, nextRegistry, nextConfig, providerEntries, secretEntries] = await Promise.all([
+      Definitions.agents(options.agents),
+      Definitions.registry(options.registry),
+      options.registry.state(),
+      providerStore.entries(),
+      secretStore.entries(),
+    ])
+    const openedProviders = await Promise.all(providerEntries.map((entry) => openProvider(entry.value)))
+    const openedSecrets = await Promise.all(secretEntries.map((entry) => openSecret(entry.value)))
+    await refreshConnections()
+    const applyKnowledge = await knowledge.prepareReload()
+    const applyToolboxes = await toolboxes.prepareReload()
+
+    const previous = state.settings
+    Definitions.adopt(agentMaps, nextAgents)
+    Definitions.adopt(registryMaps, nextRegistry)
+    state.ceiling = nextConfig.ceiling.value
+    state.ceilingRevision = nextConfig.ceiling.revision
+    state.settings = nextConfig.settings.value
+    state.settingsRevision = nextConfig.settings.revision
+    state.preferences = nextConfig.preferences.value
+    state.preferencesRevision = nextConfig.preferences.revision
+    for (const map of [providerRecords, providerRevisions, providerKeys, providerKeyErrors]) map.clear()
+    providerEntries.forEach((entry, index) => setProvider(entry, openedProviders[index]!))
+    providerWrites++
+    for (const map of [secretPlaintexts, secretErrors, secretMetadata, secretRevisions, secretCreated]) map.clear()
+    secretCiphertexts.clear()
+    secretEntries.forEach((entry, index) => setSecret(entry, openedSecrets[index]!))
+    secretWrites++
+    applyKnowledge()
+    applyToolboxes()
+    if (mcpSettingsChanged(previous, state.settings)) await reconnectToolboxMcp()
+    refresh()
+    semanticMemory.resume()
   }
 
-  async function reconnectToolboxMcpFor(toolboxID: string, skipVersion?: number) {
-    const head = toolboxHeads.get(toolboxID)
-    if (!head || head.deletedAt) return
-    await Promise.all(
-      versionsOf(toolboxID).flatMap((version) => {
-        if (version.version === skipVersion) return []
-        const found = mcpSourceOf(version.spec)
-        if (!found) return []
-        return [
-          mcp.start({
-            id: mcpSourceKey(toolboxID, version.version, found.source.id),
-            prefix: version.spec.prefix,
-            transport: found.source.transport,
-          }),
-        ]
-      }),
+  /** Reloads when another process changed a definition, or regardless with `force`. Runs between writes. */
+  async function catchUp(force = false): Promise<boolean> {
+    if (closed) return false
+    const stamp = await changes.stamp()
+    if (!force && stamp === seen) return false
+    await reload()
+    seen = stamp
+    return true
+  }
+
+  function mcpSettingsChanged(before: Settings.Info, after: Settings.Info) {
+    return (
+      !sameList(before.registry.allowEnv, after.registry.allowEnv) ||
+      !sameList(before.egress.approvedInternalHosts, after.egress.approvedInternalHosts)
     )
   }
 
-  async function reconnectToolboxMcp() {
-    await Promise.all(
-      [...toolboxHeads.values()].filter((head) => !head.deletedAt).map((head) => reconnectToolboxMcpFor(head.id)),
-    )
-  }
-
-  async function closeToolboxMcp(toolboxID: string) {
-    await Promise.all(
-      versionsOf(toolboxID).flatMap((version) => {
-        const found = mcpSourceOf(version.spec)
-        return found ? [mcp.close(mcpSourceKey(toolboxID, version.version, found.source.id))] : []
-      }),
-    )
-  }
-
+  /** Every write starts from what is stored now, so its name, use and revision checks see other processes' changes. */
   function serialize<T>(task: () => Promise<T>): Promise<T> {
-    const next = writing.then(task)
+    const next = writing.then(async () => {
+      await catchUp()
+      return task()
+    })
     writing = next.catch(() => undefined)
     return next
   }
@@ -12900,142 +9145,15 @@ function ruleLooserThan(policyRule: Permission.Ruleset[string], ceilingRule: Per
   return false
 }
 
-const BUMP_RANK: Record<Toolbox.Bump, number> = { patch: 0, minor: 1, major: 2 }
-
-function higherBump(computed: Toolbox.Bump, requested: Toolbox.Bump | undefined): Toolbox.Bump {
-  if (!requested) return computed
-  return BUMP_RANK[requested] > BUMP_RANK[computed] ? requested : computed
-}
-
-function bumpSemver(semver: Toolbox.SemVer, bump: Toolbox.Bump): Toolbox.SemVer {
-  const [major, minor, patch] = semver.split(".").map(Number) as [number, number, number]
-  if (bump === "major") return `${major + 1}.0.0`
-  if (bump === "minor") return `${major}.${minor + 1}.0`
-  return `${major}.${minor}.${patch + 1}`
-}
-function sameAllowEnv(a: readonly string[], b: readonly string[]) {
+function sameList(a: readonly string[], b: readonly string[]) {
   const left = new Set(a)
   const right = new Set(b)
   return left.size === right.size && [...left].every((name) => right.has(name))
 }
 
-function inUse(path: FieldError["path"], label: string, users: { name: string }[]) {
-  return { errors: [{ path, message: `${label}: ${users.map((user) => user.name).join(", ")}` }] }
-}
-
-/** One pending OAuth attempt: only the state digest, metadata and a sealed verifier; the opaque state is never stored. */
-interface PendingOAuth {
-  stateHash: string
-  userID: string | null
-  toolboxID: string
-  authSchemeID: string
-  scope: Connection.Scope
-  approvedOnly: boolean
-  connectionID: string | null
-  fingerprint: Connection.Fingerprint
-  redirectURI: string
-  clientID: string
-  clientConnectionID: string
-  sealedVerifier: SecretBox.Sealed
-  expiresAt: string
-  createdAt: string
-}
-
-type ConnectionListener = () => Promise<void>
-const connectionWatchers = new WeakMap<ConnectionStore.Store, Set<ConnectionListener>>()
-
-/** Refreshes a builder's connection cache after writes made directly through the shared injected store. */
-function watchConnectionWrites(store: ConnectionStore.Store, listener: ConnectionListener): () => void {
-  const existing = connectionWatchers.get(store)
-  if (existing) {
-    existing.add(listener)
-    return () => existing.delete(listener)
-  }
-  const listeners = new Set<ConnectionListener>([listener])
-  connectionWatchers.set(store, listeners)
-  const notify = async <T>(result: T): Promise<T> => {
-    await Promise.all([...listeners].map((entry) => entry()))
-    return result
-  }
-  const create = store.create
-  const update = store.update
-  const remove = store.remove
-  store.create = async (record) => notify(await create.call(store, record))
-  store.update = async (record, expectedRevision) => notify(await update.call(store, record, expectedRevision))
-  store.remove = async (id) => notify(await remove.call(store, id))
-  return () => listeners.delete(listener)
-}
-
-function message(cause: unknown) {
-  return cause instanceof Error ? cause.message : String(cause)
-}
-
-function isActor(value: unknown): value is Auth.Actor {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "id" in value &&
-    "role" in value &&
-    "email" in value &&
-    typeof value.id === "string" &&
-    typeof value.role === "string"
-  )
-}
-
-function conflictFields(message: string): FieldError[] {
-  return [{ path: ["revision"], message }]
-}
-
-/** Calls `load` once per key. */
-function once<T>(load: (key: string) => Promise<T>): (key: string) => Promise<T> {
-  const loaded = new Map<string, Promise<T>>()
-  return (key) => {
-    const found = loaded.get(key) ?? load(key)
-    loaded.set(key, found)
-    return found
-  }
-}
-
-function zodErrors(issues: readonly { path: PropertyKey[]; message: string }[]) {
-  return issues.map((issue) => ({
-    path: issue.path.map((part) => (typeof part === "number" ? part : String(part))),
-    message: issue.message,
-  }))
-}
-
-function filterCatalogTools(tools: Catalog.Tool[], query: Catalog.Query) {
-  const category = query.category
-  const tokens = (query.q ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean)
-  if (!category && !tokens.length) return tools
-  return tools.filter((tool) => {
-    if (category && tool.category !== category) return false
-    if (!tokens.length) return true
-    const source = tool.source
-    const names = [source.toolboxName, source.sourceID]
-    const haystack = [tool.name, tool.description, tool.category, ...names].join(" ").toLowerCase()
-    return tokens.every((token) => haystack.includes(token))
-  })
-}
-
-function annotationsFor(operation: Toolbox.HttpOperation): Record<string, unknown> {
-  return {
-    ...(operation.title === undefined ? {} : { title: operation.title }),
-    readOnlyHint: operation.risk === "read",
-    destructiveHint: operation.risk === "destructive",
-    idempotentHint: operation.idempotent === true,
-    openWorldHint: true,
-  }
-}
 /** Identifies a dataset's content; a case without one has the empty dataset's. */
 function datasetHash(dataset: AgentTest.Dataset | undefined) {
   return Hash.sha256(AgentTest.Dataset.parse(dataset ?? {}))
-}
-
-function redactText(text: string, secrets: readonly string[]) {
-  return secrets
-    .filter((secret) => secret.length > 0)
-    .toSorted((a, b) => b.length - a.length)
-    .reduce((result, secret) => result.replaceAll(secret, "***"), text)
 }
 
 function redactValue(value: unknown, secrets: readonly string[]): unknown {
@@ -13046,4 +9164,8 @@ function redactValue(value: unknown, secrets: readonly string[]): unknown {
       Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, redactValue(item, secrets)]),
     )
   return value
+}
+
+function webhookSecretName(target: Webhook.Target) {
+  return target.secretRef ?? target.secret ?? target.secretName ?? target.signingSecretRef ?? target.signingSecret
 }

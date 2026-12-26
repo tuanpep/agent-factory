@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 
 import { Config } from "@xone/agent/config"
+import { Model } from "@xone/agent/model"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
@@ -605,14 +606,18 @@ describe("Deferred toolbox discovery end to end", () => {
       const run = await ctx.builder.engine.run({ task: "Find and create an order", agentID: agent.spec.id })
       expect(run.status).toBe("completed")
       expect(run.answer).toBe("Done.")
-      const definitions = (index: number) =>
-        (ctx.scripted.requests[index]?.tools ?? []).map((definition) => definition.name)
+      const definitions = (index: number) => {
+        const request = ctx.scripted.requests[index]!
+        return Model.visibleTools(request.tools ?? [], request.messages).map((definition) => definition.name)
+      }
       expect(definitions(0)).toEqual(["tool_search", "ask_user"])
       expect(definitions(1)).toEqual(["tool_search", "ask_user"])
-      expect(definitions(2)).toEqual(["tool_search", "box_read_0_orders", "ask_user"])
+      expect(definitions(2)).toEqual(["tool_search", "ask_user", "box_read_0_orders"])
       expect(definitions(2)).not.toContain("box_create_order")
-      expect(definitions(3)).toEqual(["tool_search", "box_read_0_orders", "ask_user"])
-      expect(definitions(4)).toEqual(["tool_search", "box_read_0_orders", "box_create_order", "ask_user"])
+      expect(definitions(3)).toEqual(["tool_search", "ask_user", "box_read_0_orders"])
+      expect(definitions(4)).toEqual(["tool_search", "ask_user", "box_read_0_orders", "box_create_order"])
+      // The whole list is offered the same on every step, so loading changes nothing ahead of the conversation.
+      expect(ctx.scripted.requests[4]!.tools).toEqual(ctx.scripted.requests[0]!.tools)
 
       expect(ctx.scripted.requests[1]?.messages.at(-1)).toMatchObject({
         role: "tool",

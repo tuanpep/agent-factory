@@ -12,6 +12,15 @@ import type {
   ProgressNotification,
   Result,
 } from "@modelcontextprotocol/sdk/types.js"
+import {
+  createMcpHandler,
+  createRequestStateCodec,
+  inputRequired,
+  isLegacyRequest,
+  McpServer,
+  type ServerContext,
+} from "@modelcontextprotocol/server"
+import { declaresTasksExtension, InMemoryTaskStore, TasksExtension } from "@modelcontextprotocol/server/ext/tasks"
 import { Engine } from "@xone/agent/engine"
 import { Access } from "@xone/builder/access"
 import type { Artifacts } from "@xone/builder/artifacts"
@@ -27,6 +36,7 @@ import type { Context } from "hono"
 
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
+import { McpExchange } from "./exchange"
 import { McpTasks } from "./tasks"
 
 /** Header the streamable HTTP transport uses to name a session. */
@@ -46,6 +56,15 @@ const TASK_POLL_INTERVAL_MS = 250
  */
 const UNATTENDED =
   "This run was started from the MCP endpoint, where no person can approve tools or answer questions. Continue without this."
+
+/** One 2026-07-28 call whose run may be waiting for the client's answer to come with a retry. */
+interface Pending {
+  exchange: ReturnType<typeof McpExchange.create<ElicitRequestFormParams, ElicitResult, ProgressNotification>>
+  owner: string
+  tool: string
+  runID: string
+  result: Promise<CallToolResult>
+}
 
 interface SessionState {
   /** Whether this MCP session opted in to continue one Yellow Duck session across follow-up calls. */
@@ -74,7 +93,8 @@ interface Caller {
 type Elicitor = (params: ElicitRequestFormParams, signal?: AbortSignal) => Promise<ElicitResult>
 
 /**
- * The streamable HTTP MCP endpoint. It serves each caller the agents they may run as `ask_<agent>` tools, starts
+ * The streamable HTTP MCP endpoint. Requests of revision 2026-07-28 are served statelessly (see `modern`); older ones
+ * keep their MCP sessions. It serves each caller the agents they may run as `ask_<agent>` tools, starts
  * one run per tool call and answers with the run's outcome. With `?session=true` one MCP session maps to one Yellow Duck
  * session for follow-up calls; a client declaring elicitation answers asks and questions through `elicitation/create`;
  * a call with MCP `task` returns a pollable task backed by the run.
@@ -113,6 +133,14 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
       return runTasks.list(cursor, sessionId)
     },
   }
+
+  const exchanges = new Map<string, Pending>()
+  const modernTasks = new InMemoryTaskStore()
+  // Signed with a key of this process: the waiting run it names lives here too.
+  const stateCodec = createRequestStateCodec<{ exchangeID: string }>({
+    key: crypto.getRandomValues(new Uint8Array(32)),
+    ttlSeconds: 24 * 60 * 60,
+  })
 
   function sweep() {
     const now = Date.now()
@@ -194,6 +222,7 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
       if ("response" in query) return query.response
       sweep()
       const caller = callerOf(c)
+      if (!(await isLegacyRequest(c.req.raw))) return modern(c.req.raw, caller, query.data.session)
       const id = c.req.header(SESSION_HEADER)
       if (id !== undefined && !sessions.has(id)) return noSession()
       if (id !== undefined) return resume(c, caller)
@@ -232,33 +261,18 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
         taskMessageQueue: taskMessages,
       },
     )
-    server.setRequestHandler(ListToolsRequestSchema, async () => {
-      // Looked up on every call, so a binding made or revoked during the session counts at once.
-      const bound = await boundTo(app, caller)
-      if (bound) return { tools: bound.tool ? [bound.tool] : [] }
-      return { tools: runnable(app, caller).map((spec) => tool(spec)) }
-    })
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await listed(app, caller) }))
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       const bound = await boundTo(app, caller)
       if (bound) {
-        if (!bound.tool || request.params.name !== bound.tool.name)
-          return toolError(`Unknown tool '${request.params.name}'. Call tools/list for the available tools.`)
+        if (!bound.tool || request.params.name !== bound.tool.name) return unknownTool(request.params.name)
         if (request.params.task) return toolError("This tool does not support MCP tasks. Send the request ID again.")
         return boundCall(app, caller, request.params.arguments, extra.signal)
       }
-      const spec = runnable(app, caller).find(
-        (candidate) => McpEndpoint.toolName(candidate.name) === request.params.name,
-      )
-      if (!spec)
-        return toolError(
-          (await unpublished(app, caller, request.params.name)) ??
-            `Unknown tool '${request.params.name}'. Call tools/list for the available tools.`,
-        )
+      const spec = await requested(app, caller, request.params.name)
+      if (typeof spec === "string") return toolError(spec)
       const input = McpEndpoint.CallInput.safeParse(request.params.arguments ?? {})
-      if (!input.success)
-        return toolError(
-          input.error.issues.map((issue) => `${issue.path.join(".") || "arguments"}: ${issue.message}`).join("; "),
-        )
+      if (!input.success) return invalidInput(input.error.issues)
       const started = await startRun(app, spec, input.data, caller, state)
       if ("error" in started) return toolError(started.error)
       const runID = started.runID
@@ -328,6 +342,187 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
     })
     return server
   }
+
+  /** One 2026-07-28 request, served by a server of its own: nothing is remembered about the client. */
+  function modern(request: Request, caller: Caller, followUp: boolean) {
+    // `subscriptions/listen` is refused: this endpoint sends no change notifications.
+    // An agent key may only start new runs, so it has nothing to follow up.
+    return createMcpHandler(() => modernServer(caller, request.url, followUp && !caller.agentKey), {
+      legacy: "reject",
+      maxSubscriptions: 0,
+    }).fetch(request)
+  }
+
+  function modernServer(caller: Caller, requestUrl: string, followUp: boolean) {
+    const origin = new URL(requestUrl).origin
+    const tasks = new TasksExtension(modernTasks, { principal: () => caller.owner })
+    const mcp = new McpServer(
+      { name: "xone", version: "0.1.0" },
+      {
+        capabilities: { tools: {} },
+        instructions: "Each ask_<agent> tool runs one stored agent on a task and answers with its result.",
+        extensions: [tasks],
+        requestState: { verify: stateCodec.verify },
+      },
+    )
+    mcp.server.setRequestHandler("tools/list", async () => ({
+      tools: (await listed(app, caller)).map((item) => McpEndpoint.statelessTool(item, followUp)),
+    }))
+    mcp.server.setRequestHandler("tools/call", async (request, ctx) => {
+      const { name, arguments: args } = request.params
+      const state = ctx.mcpReq.requestState<{ exchangeID: string }>()
+      if (state) return resumeCall(caller, name, state.exchangeID, ctx)
+      const bound = await boundTo(app, caller)
+      if (bound) {
+        if (!bound.tool || name !== bound.tool.name) return unknownTool(name)
+        return boundCall(app, caller, args, ctx.mcpReq.signal)
+      }
+      const spec = await requested(app, caller, name)
+      if (typeof spec === "string") return toolError(spec)
+      const input = (followUp ? McpEndpoint.FollowUpInput : McpEndpoint.CallInput).safeParse(args ?? {})
+      if (!input.success) return invalidInput(input.error.issues)
+      const { sessionID } = input.data as McpEndpoint.FollowUpInput
+      const started = await startRun(app, spec, input.data, caller, { followUp, xoneSessionID: sessionID })
+      if ("error" in started) return toolError(started.error)
+      const runID = started.runID
+      const timeoutMs = app.settings.current().permissionTimeoutSeconds * 1000
+      const canElicit = supportsFormElicitation(mcp.server.getClientCapabilities())
+      if (declaresTasksExtension(ctx)) return taskCall(tasks, ctx, spec, runID, origin, canElicit, timeoutMs)
+
+      const exchange: Pending["exchange"] = McpExchange.create(timeoutMs)
+      const result = finishRun(
+        app,
+        artifacts,
+        spec,
+        runID,
+        origin,
+        undefined,
+        exchange.progress,
+        canElicit ? exchange.elicit : undefined,
+      ).catch((cause: unknown) => toolError(cause instanceof Error ? cause.message : String(cause)))
+      const id = crypto.randomUUID()
+      const pending = { exchange, owner: caller.owner, tool: name, runID, result }
+      exchanges.set(id, pending)
+      // A finished run nobody came back for is forgotten.
+      void result.then(() => setTimeout(() => exchanges.delete(id), timeoutMs).unref())
+      return round(id, pending, ctx)
+    })
+    return mcp
+  }
+
+  /** A retry carrying the client's answers: applies them and waits again. It never starts a run. */
+  function resumeCall(caller: Caller, name: string, id: string, ctx: ServerContext) {
+    const pending = exchanges.get(id)
+    if (!pending || pending.owner !== caller.owner || pending.tool !== name)
+      return toolError("This request is no longer waiting for input. Call the tool again.")
+    for (const { key } of pending.exchange.asks()) {
+      const response = ctx.mcpReq.inputResponses?.[key]
+      if (response !== undefined) pending.exchange.answer(key, ElicitResultSchema.safeParse(response).data)
+    }
+    return round(id, pending, ctx)
+  }
+
+  /** Waits for the run's result or its next question. A client that goes away meanwhile cancels the run. */
+  async function round(id: string, pending: Pending, ctx: ServerContext) {
+    const token = ctx.mcpReq._meta?.progressToken
+    pending.exchange.listen(
+      token === undefined ? undefined : { token, send: (notification) => ctx.mcpReq.notify(notification) },
+    )
+    const cancel = () => void app.engine.cancel(pending.runID)
+    if (ctx.mcpReq.signal.aborted) cancel()
+    else ctx.mcpReq.signal.addEventListener("abort", cancel, { once: true })
+    try {
+      const next = await Promise.race([
+        pending.result.then((result) => ({ result })),
+        pending.exchange.asked().then((asks) => ({ asks })),
+      ])
+      if ("result" in next) {
+        exchanges.delete(id)
+        return next.result
+      }
+      return inputRequired({
+        inputRequests: Object.fromEntries(next.asks.map((ask) => [ask.key, inputRequired.elicit(ask.params)])),
+        requestState: await stateCodec.mint({ exchangeID: id }),
+      })
+    } finally {
+      ctx.mcpReq.signal.removeEventListener("abort", cancel)
+      pending.exchange.listen(undefined)
+    }
+  }
+
+  /** The run as a task of the tasks extension: polled with `tasks/get`, answered with `tasks/update`. */
+  async function taskCall(
+    tasks: TasksExtension,
+    ctx: ServerContext,
+    spec: AgentSpec.Info,
+    runID: string,
+    origin: string,
+    canElicit: boolean,
+    timeoutMs: number,
+  ) {
+    const task = await tasks
+      .create(ctx, { ttlMs: TASK_TTL_MS, pollIntervalMs: TASK_POLL_INTERVAL_MS })
+      .catch((cause: unknown) => {
+        app.engine.cancel(runID)
+        throw cause
+      })
+    const handle = modernTasks.handle(task.taskId)
+    // The signal also fires when the task expires, which must not stop a long run.
+    handle.signal.addEventListener("abort", () => {
+      if (String(handle.signal.reason).endsWith("was cancelled")) app.engine.cancel(runID)
+    })
+    // A task has one outstanding input request at a time.
+    let previous: Promise<unknown> = Promise.resolve()
+    let count = 0
+    const elicit: Elicitor = (params) => {
+      const key = `ask_${++count}`
+      const answer = previous.then(async () => {
+        const expired = Promise.withResolvers<never>()
+        const timer = setTimeout(() => expired.reject(new Error("The question was not answered")), timeoutMs)
+        const responses = await Promise.race([
+          handle.requireInput({ [key]: inputRequired.elicit(params) }),
+          expired.promise,
+        ]).finally(() => clearTimeout(timer))
+        return ElicitResultSchema.parse(responses[key])
+      })
+      previous = answer.catch(() => undefined)
+      return answer
+    }
+    void finishRun(app, artifacts, spec, runID, origin, undefined, undefined, canElicit ? elicit : undefined)
+      .catch((cause: unknown) =>
+        toolError(`The task failed: ${cause instanceof Error ? cause.message : String(cause)}`),
+      )
+      .then((result) => handle.complete(result))
+      // Cancelled or expired meanwhile.
+      .catch(() => undefined)
+    return task
+  }
+}
+
+/** The tools this caller is served: its bound tool, or one per agent it may run right now. */
+async function listed(app: Builder.Info, caller: Caller): Promise<McpEndpoint.Tool[]> {
+  // Looked up on every call, so a binding made or revoked during a session counts at once.
+  const bound = await boundTo(app, caller)
+  if (bound) return bound.tool ? [bound.tool] : []
+  return runnable(app, caller).map((spec) => tool(spec))
+}
+
+/** The agent behind an `ask_<agent>` name this caller may run, or why it cannot. */
+async function requested(app: Builder.Info, caller: Caller, name: string): Promise<AgentSpec.Info | string> {
+  const spec = runnable(app, caller).find((candidate) => McpEndpoint.toolName(candidate.name) === name)
+  return (
+    spec ?? (await unpublished(app, caller, name)) ?? `Unknown tool '${name}'. Call tools/list for the available tools.`
+  )
+}
+
+function unknownTool(name: string) {
+  return toolError(`Unknown tool '${name}'. Call tools/list for the available tools.`)
+}
+
+function invalidInput(issues: { path: PropertyKey[]; message: string }[]) {
+  return toolError(
+    issues.map((issue) => `${issue.path.map(String).join(".") || "arguments"}: ${issue.message}`).join("; "),
+  )
 }
 
 /**
@@ -384,7 +579,10 @@ async function boundCall(
   return {
     content: [{ type: "text", text: run?.answer || `The run is ${status.status}.` }],
     structuredContent: { ...status },
-    ...(status.status === "completed" && !status.unresolved && !status.stopReason?.startsWith("criteria_")
+    ...(status.status === "completed" &&
+    !status.unresolved &&
+    !status.stopReason?.startsWith("criteria_") &&
+    status.stopReason !== "output_limit"
       ? {}
       : { isError: true }),
   }
@@ -704,8 +902,11 @@ async function finishRun(
   const status = info?.status === "running" ? (signal?.aborted ? "aborted" : "interrupted") : (info?.status ?? "failed")
   const answer = info?.answer ?? ""
   const artifactsOfRun = await artifacts.listWorkspace(runID).catch(() => [])
-  // An answer the agent's completion rules did not accept is not handed to the caller as a success.
-  const flagged = info?.stopReason === "criteria_unmet" || info?.stopReason === "criteria_unverified"
+  // An answer that was cut off, or that completion rules did not accept, is not handed to the caller as a success.
+  const flagged =
+    info?.stopReason === "criteria_unmet" ||
+    info?.stopReason === "criteria_unverified" ||
+    info?.stopReason === "output_limit"
   const content: CallToolResult["content"] = [
     { type: "text", text: answer || `The run ended as ${status}.` },
     ...(flagged ? (info.warnings ?? []).map((warning) => ({ type: "text" as const, text: warning })) : []),

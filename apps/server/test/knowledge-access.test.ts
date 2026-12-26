@@ -196,7 +196,7 @@ test("a revoked base and a removed passage show neither text nor downloads, each
     }
     const info = await client.run.get(run.id)
     expect(info.citations).toEqual([marker])
-    const listed = (await client.run.list()).find((item) => item.id === run.id)
+    const listed = (await client.run.list()).items.find((item) => item.id === run.id)
     expect(listed?.citations).toEqual([marker])
     const events = await stream(client, run.id)
     expect(events.find((event) => event.type === "tool.finished")).toMatchObject({

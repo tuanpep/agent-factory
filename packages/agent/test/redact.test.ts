@@ -38,14 +38,13 @@ test("streaming redaction holds back a secret split across deltas and flushes th
   expect(ephemeral.redact("run_1", { type: "text.delta", step: 1, delta: "before ab" })).toEqual({
     type: "text.delta",
     step: 1,
-    delta: "befo",
+    delta: "before ",
   })
   expect(ephemeral.redact("run_1", { type: "text.delta", step: 1, delta: "cdef after" })).toEqual({
     type: "text.delta",
     step: 1,
-    delta: "re *** ",
+    delta: "*** after",
   })
-  expect(ephemeral.flush("run_1")).toEqual({ type: "text.delta", step: 1, delta: "after" })
   expect(ephemeral.flush("run_1")).toBeUndefined()
 })
 
@@ -59,20 +58,19 @@ test("streaming redaction holds back encoded secret variants across chunks", () 
   expect(ephemeral.redact("run_2", { type: "text.delta", step: 1, delta: "b end" })).toEqual({
     type: "text.delta",
     step: 1,
-    delta: "***",
+    delta: "*** end",
   })
-  expect(ephemeral.flush("run_2")).toEqual({ type: "text.delta", step: 1, delta: " end" })
+  expect(ephemeral.flush("run_2")).toBeUndefined()
 })
 
 test("streaming redaction flushes the held text when the step changes", () => {
   const ephemeral = Redact.ephemeral(() => ["abcdef"])
   expect(ephemeral.redact("run_3", { type: "text.delta", step: 1, delta: "abc" })).toBeUndefined()
-  expect(ephemeral.redact("run_3", { type: "text.delta", step: 2, delta: "next" })).toEqual({
-    type: "text.delta",
-    step: 1,
-    delta: "abc",
-  })
-  expect(ephemeral.flush("run_3")).toEqual({ type: "text.delta", step: 2, delta: "next" })
+  expect(ephemeral.redact("run_3", { type: "text.delta", step: 2, delta: "next" })).toEqual([
+    { type: "text.delta", step: 1, delta: "abc" },
+    { type: "text.delta", step: 2, delta: "next" },
+  ])
+  expect(ephemeral.flush("run_3")).toBeUndefined()
 })
 
 test("with no known secrets deltas pass straight through", () => {
@@ -83,4 +81,56 @@ test("with no known secrets deltas pass straight through", () => {
     delta: "plain",
   })
   expect(ephemeral.flush("run_4")).toBeUndefined()
+})
+
+/** Every way a service may echo `secret`, including inside a longer encoded value at each byte offset. */
+function echoes(secret: string) {
+  const base64 = (text: string) => Buffer.from(text).toString("base64")
+  const base64url = (text: string) => Buffer.from(text).toString("base64url")
+  return {
+    base64: base64(secret),
+    base64url: base64url(secret),
+    basic0: base64(`abc${secret}:tail`),
+    basic1: base64(`user:ab${secret}:tail`),
+    basic2: base64(`user:${secret}`),
+    url1: base64url(`u${secret}tail`),
+    hex: Buffer.from(secret).toString("hex"),
+    HEX: Buffer.from(secret).toString("hex").toUpperCase(),
+    json: JSON.stringify({ echoed: secret }),
+    lowerEscapes: encodeURIComponent(secret).replace(/%../g, (escape) => escape.toLowerCase()),
+  }
+}
+
+test("encoded forms of a secret are masked, in one piece and split at every position of a stream", () => {
+  for (const secret of ['tok/en+with"quote-7f3a', "plainalphanumeric0123456789"]) {
+    const forms = Redact.variants([secret])
+    const leaks = (text: string) => forms.some((form) => text.includes(form))
+    for (const [name, echo] of Object.entries(echoes(secret))) {
+      const masked = Redact.text(`got ${echo} back`, [secret])
+      expect({ name, masked: masked.includes("***"), leaked: leaks(masked) }).toEqual({
+        name,
+        masked: true,
+        leaked: false,
+      })
+      for (let at = 1; at < echo.length; at += 1) {
+        const stream = Redact.ephemeral(() => [secret])
+        const parts = [echo.slice(0, at), `${echo.slice(at)} back`].flatMap(
+          (delta) => stream.redact("run_e", { type: "text.delta", step: 1, delta }) ?? [],
+        )
+        const text = [...parts, stream.flush("run_e")]
+          .map((event) => (event as { delta?: string })?.delta ?? "")
+          .join("")
+        expect({ name, at, masked: text.includes("***"), leaked: leaks(text) }).toEqual({
+          name,
+          at,
+          masked: true,
+          leaked: false,
+        })
+      }
+    }
+  }
+})
+
+test("a short secret does not make ordinary text look like its encoded form", () => {
+  expect(Redact.text("the YWJj and 616263 stay", ["abc"])).toBe("the YWJj and 616263 stay")
 })

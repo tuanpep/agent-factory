@@ -12,6 +12,7 @@ import {
   Title,
 } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
+import type { Run } from "@xone/contracts/run";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useFormatter, useTranslations } from "next-intl";
 import Link from "next/link";
@@ -36,7 +37,32 @@ const loadToolboxes = () => client.toolbox.list();
 const loadRegistry = () => client.registry.list();
 const loadCatalog = () => client.catalog.tools();
 const loadPendingReviews = () => client.review.queue({ state: "pending" });
-const loadRuns = () => client.run.list();
+/** Most pages of 100 runs the figures read, so a busy platform does not stall the page. */
+const RUN_PAGES = 10;
+
+/** Top-level runs back to the start of the month or of the failed-run window, whichever is earlier. */
+async function loadRuns() {
+  const now = new Date();
+  const since = Math.min(
+    new Date(now.getFullYear(), now.getMonth(), 1).getTime(),
+    now.getTime() - FAILED_RUN_DAYS * 24 * 60 * 60 * 1000,
+  );
+  const items: Run.Info[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < RUN_PAGES; page++) {
+    const loaded = await client.run.list({
+      topLevel: "true",
+      limit: 100,
+      ...(cursor ? { cursor } : {}),
+    });
+    items.push(...loaded.items);
+    const oldest = loaded.items.at(-1);
+    if (!loaded.nextCursor || !oldest || Date.parse(oldest.createdAt) < since)
+      return { items, partial: false };
+    cursor = loaded.nextCursor;
+  }
+  return { items, partial: true };
+}
 
 type Resource = { data: unknown; error: unknown; reload: () => void };
 type AttentionRow = {
@@ -125,7 +151,7 @@ export function OverviewPage() {
     admin ? "review.queue:pending" : "overview:no-review-queue",
     () => (admin ? loadPendingReviews() : Promise.resolve(undefined)),
   );
-  const runs = useResource("run.list", loadRuns);
+  const runs = useResource("run.list:overview", loadRuns);
   const [filter, setFilter] = useState("all");
   const summary = summarizeOverview({
     user,
@@ -137,10 +163,10 @@ export function OverviewPage() {
   });
   const reviewResource = admin ? pending : toolboxes;
   const now = new Date();
-  const runSummary = summarizeRuns(runs.data ?? [], now);
+  const runSummary = summarizeRuns(runs.data?.items ?? [], now);
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
   // Child usage is already folded into its parent. Count only top-level runs here.
-  const topLevelRuns = (runs.data ?? []).filter(
+  const topLevelRuns = (runs.data?.items ?? []).filter(
     (run) => run.parentRunID === null,
   );
   const spend = new Map<string, { id: string; name: string; cost: number }>();
@@ -171,7 +197,8 @@ export function OverviewPage() {
       rows: runSummary.failed.map((run) => {
         const reason =
           run.stopReason === "criteria_unmet" ||
-          run.stopReason === "criteria_unverified"
+          run.stopReason === "criteria_unverified" ||
+          run.stopReason === "output_limit"
             ? stop(run.stopReason)
             : t(`triage.status.${run.status}`);
         const detail = `${reason} · ${format.dateTime(new Date(run.at), { dateStyle: "short", timeStyle: "short" })}`;
@@ -504,6 +531,11 @@ export function OverviewPage() {
               <Text className={classes.metric} fw={600}>
                 {currency(rankedSpend.reduce((sum, row) => sum + row.cost, 0))}
               </Text>
+              {runs.data?.partial && (
+                <Text c="dimmed" size="xs">
+                  {t("triage.partial", { count: runs.data.items.length })}
+                </Text>
+              )}
               {rankedSpend.slice(0, 3).map(({ id, name, cost }) => (
                 <Group key={id} justify="space-between">
                   <Text>{name}</Text>

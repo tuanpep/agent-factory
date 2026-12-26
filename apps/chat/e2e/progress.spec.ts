@@ -117,7 +117,8 @@ test("one status line follows the reply from sending to the answer", async ({
       await delivered;
       return route.fulfill({ json: run });
     }
-    if (path === "/api/runs") return route.fulfill({ json: [] });
+    if (path === "/api/runs")
+      return route.fulfill({ json: { items: [], nextCursor: null } });
     return route.fulfill({ status: 404 });
   });
 
@@ -138,7 +139,8 @@ test("one status line follows the reply from sending to the answer", async ({
     deliver();
 
     const card = page.locator(`#run-${run.id}`);
-    const status = card.getByRole("status");
+    // The run's settled status keeps an empty live region mounted; the progress line is the one with text.
+    const status = card.getByRole("status").filter({ hasText: /./ });
     await expect(status).toHaveText(en.Agent.thinking);
 
     await streams.send(run.id, {

@@ -3,13 +3,18 @@ export * as Telemetry from "./telemetry"
 import { createHash } from "node:crypto"
 
 import type { Event } from "@xone/contracts/event"
+import type { Provider } from "@xone/contracts/provider"
 import type { Score } from "@xone/contracts/score"
+import type { Settings } from "@xone/contracts/settings"
+import type { TokenUsage } from "@xone/contracts/token-usage"
 
 /**
  * Optional OTLP/HTTP (JSON) exporter for run events. A run is one trace, each model step is a `chat` child span and
  * each tool call is an `execute_tool` child span under an `invoke_agent` run span. Spans carry `gen_ai.*` attributes
  * from the OpenTelemetry GenAI semantic conventions. Events arrive from the engine after the builder has redacted
- * known secrets; `redact` is applied again at this boundary before anything leaves the process.
+ * known secrets; `redact` is applied again at this boundary before anything leaves the process. Content (the task,
+ * answers, tool arguments and results, status messages, evaluation explanations) leaves only while the platform
+ * setting `telemetry.exportContent` is on.
  */
 
 export interface Source {
@@ -21,6 +26,16 @@ export interface Source {
 /** Where new scores arrive, so each one is exported onto the run's trace as an evaluation result. */
 export interface ScoreSource {
   subscribe(listener: (score: Score.Info) => void): () => void
+}
+
+/** Looks up the Studio provider an event names by ID, to report which vendor answered. */
+export interface ProviderSource {
+  get(id: string): Pick<Provider.Info, "kind" | "baseUrl"> | undefined
+}
+
+/** The live platform settings, read at each export so a change applies without a restart. */
+export interface SettingsSource {
+  current(): Pick<Settings.Info, "telemetry">
 }
 
 export interface Options {
@@ -67,7 +82,11 @@ export function fromEnv(env: Record<string, string | undefined>): Options | unde
   }
 }
 
-export function start(source: Source, options?: Options, sources: { scores?: ScoreSource } = {}): Control {
+export function start(
+  source: Source,
+  options?: Options,
+  sources: { scores?: ScoreSource; providers?: ProviderSource; settings?: SettingsSource } = {},
+): Control {
   const endpoint = options?.endpoint.trim()
   if (!options || !endpoint) return disabled()
 
@@ -100,6 +119,10 @@ export function start(source: Source, options?: Options, sources: { scores?: Sco
     }
     await response.text().catch(() => "")
   }
+
+  /** No settings source means no content: the default has to be the private one. */
+  const payloadOf = (spans: readonly Span[]) =>
+    buildPayload(spans, serviceName, redact, sources.settings?.current().telemetry.exportContent ?? false)
 
   const track = (task: Promise<void>) => {
     const tracked = task.catch((cause: unknown) => console.error("Telemetry export failed:", messageOf(cause)))
@@ -142,10 +165,7 @@ export function start(source: Source, options?: Options, sources: { scores?: Sco
       name: "invoke_agent",
       kind: KIND_INTERNAL,
       start: at,
-      attributes: new Map<string, AttributeValue>([
-        ["gen_ai.operation.name", "invoke_agent"],
-        ["gen_ai.system", "openai"],
-      ]),
+      attributes: new Map<string, AttributeValue>([["gen_ai.operation.name", "invoke_agent"]]),
       status: { code: STATUS_UNSET },
     }
     const state: RunState = {
@@ -191,7 +211,7 @@ export function start(source: Source, options?: Options, sources: { scores?: Sco
     state.stepStart = at
     setAttribute(state.root, "gen_ai.agent.name", event.agent)
     setAttribute(state.root, "gen_ai.request.model", event.model)
-    setAttribute(state.root, "gen_ai.prompt", JSON.stringify([{ role: "user", content: event.task }]))
+    setAttribute(state.root, "gen_ai.input.messages", messages("user", event.task))
   }
 
   const resumeRun = (event: Event.Of<"run.resumed">) => {
@@ -219,24 +239,20 @@ export function start(source: Source, options?: Options, sources: { scores?: Sco
       kind: KIND_CLIENT,
       start,
       end,
-      attributes: new Map<string, AttributeValue>([
-        ["gen_ai.operation.name", "chat"],
-        ["gen_ai.system", "openai"],
-      ]),
+      attributes: new Map<string, AttributeValue>([["gen_ai.operation.name", "chat"]]),
       status: { code: STATUS_OK },
     }
+    const provider = event.provider === undefined ? undefined : sources.providers?.get(event.provider)
+    if (provider) setAttribute(span, "gen_ai.provider.name", providerName(provider))
     if (answered !== undefined) {
       state.model = answered
       setAttribute(state.root, "gen_ai.request.model", answered)
       setAttribute(span, "gen_ai.request.model", answered)
     }
     if (event.finishReason !== null) setAttribute(span, "gen_ai.response.finish_reasons", [event.finishReason])
-    if (event.usage) {
-      setAttribute(span, "gen_ai.usage.input_tokens", event.usage.input)
-      setAttribute(span, "gen_ai.usage.output_tokens", event.usage.output)
-    }
+    if (event.usage) setUsage(span, event.usage)
     if (event.text !== null) {
-      setAttribute(span, "gen_ai.completion", JSON.stringify([{ role: "assistant", content: event.text }]))
+      setAttribute(span, "gen_ai.output.messages", messages("assistant", event.text, event.finishReason))
     }
     state.spans.push(span)
     state.stepStart = end
@@ -309,9 +325,8 @@ export function start(source: Source, options?: Options, sources: { scores?: Sco
     root.end = end
     if (root.start > end) root.start = end
     setAttribute(root, "xone.run.status", event.status)
-    setAttribute(root, "gen_ai.usage.input_tokens", event.usage.input)
-    setAttribute(root, "gen_ai.usage.output_tokens", event.usage.output)
-    setAttribute(root, "gen_ai.completion", JSON.stringify([{ role: "assistant", content: event.answer }]))
+    setUsage(root, event.usage)
+    setAttribute(root, "gen_ai.output.messages", messages("assistant", event.answer))
     root.status = runStatus(event.status, state.failed ?? event.answer)
     for (const span of state.spans) if (span.end === undefined) span.end = end
     rememberRoot(event.runID, root.spanId)
@@ -319,7 +334,7 @@ export function start(source: Source, options?: Options, sources: { scores?: Sco
     const ready = state.info ?? Promise.resolve()
     track(
       ready
-        .then(() => deliver(buildPayload(state.spans, serviceName, redact)))
+        .then(() => deliver(payloadOf(state.spans)))
         .catch((cause: unknown) => console.error("Telemetry export failed:", messageOf(cause))),
     )
   }
@@ -364,7 +379,7 @@ export function start(source: Source, options?: Options, sources: { scores?: Sco
       events: [{ at, name: "gen_ai.evaluation.result", attributes }],
       status: { code: STATUS_OK },
     }
-    track(deliver(buildPayload([span], serviceName, redact)))
+    track(deliver(payloadOf([span])))
   }
 
   const unsubscribe = source.subscribeAll(listener)
@@ -465,6 +480,26 @@ interface OtlpPayload {
   }[]
 }
 
+/** Well-known `gen_ai.provider.name` values of vendors reached through the OpenAI-compatible protocol. */
+const PROVIDER_HOSTS = new Map([
+  ["api.deepseek.com", "deepseek"],
+  ["api.groq.com", "groq"],
+  ["api.mistral.ai", "mistral"],
+  ["api.moonshot.ai", "moonshot_ai"],
+  ["api.perplexity.ai", "perplexity"],
+  ["api.x.ai", "x_ai"],
+  ["generativelanguage.googleapis.com", "gcp.gemini"],
+])
+
+/** Attributes that carry what people, models and tools said. A new one of this sort belongs here. */
+const CONTENT_ATTRIBUTES = new Set([
+  "gen_ai.input.messages",
+  "gen_ai.output.messages",
+  "gen_ai.tool.call.arguments",
+  "gen_ai.tool.call.result",
+  "gen_ai.evaluation.explanation",
+])
+
 const KIND_INTERNAL = 1
 const KIND_CLIENT = 3
 const STATUS_UNSET = 0
@@ -479,7 +514,7 @@ function disabled(): Control {
   }
 }
 
-function buildPayload(spans: readonly Span[], serviceName: string, redact: Redactor): OtlpPayload {
+function buildPayload(spans: readonly Span[], serviceName: string, redact: Redactor, content: boolean): OtlpPayload {
   return {
     resourceSpans: [
       {
@@ -487,7 +522,7 @@ function buildPayload(spans: readonly Span[], serviceName: string, redact: Redac
         scopeSpans: [
           {
             scope: { name: "@xone/server", version: "0.1.0" },
-            spans: spans.map((span) => otlpSpan(span, redact)),
+            spans: spans.map((span) => otlpSpan(span, redact, content)),
           },
         ],
       },
@@ -495,7 +530,11 @@ function buildPayload(spans: readonly Span[], serviceName: string, redact: Redac
   }
 }
 
-function otlpSpan(span: Span, redact: Redactor): OtlpSpan {
+function otlpSpan(span: Span, redact: Redactor, content: boolean): OtlpSpan {
+  const attributes = (values: Map<string, AttributeValue>) =>
+    [...values]
+      .filter(([key]) => content || !CONTENT_ATTRIBUTES.has(key))
+      .map(([key, value]) => otlpAttribute(key, value, redact))
   return {
     traceId: span.traceId,
     spanId: span.spanId,
@@ -504,19 +543,19 @@ function otlpSpan(span: Span, redact: Redactor): OtlpSpan {
     kind: span.kind,
     startTimeUnixNano: nano(span.start),
     endTimeUnixNano: nano(span.end ?? span.start),
-    attributes: [...span.attributes].map(([key, value]) => otlpAttribute(key, value, redact)),
+    attributes: attributes(span.attributes),
     ...(span.events?.length
       ? {
           events: span.events.map((event) => ({
             timeUnixNano: nano(event.at),
             name: redact(event.name),
-            attributes: [...event.attributes].map(([key, value]) => otlpAttribute(key, value, redact)),
+            attributes: attributes(event.attributes),
           })),
         }
       : {}),
     status: {
       code: span.status.code,
-      ...(span.status.message ? { message: truncate(redact(span.status.message), 1024) } : {}),
+      ...(content && span.status.message ? { message: truncate(redact(span.status.message), 1024) } : {}),
     },
   }
 }
@@ -546,6 +585,30 @@ function runStatus(status: Event.Of<"run.finished">["status"], message: string):
 function setAttribute(span: Span, key: string, value: AttributeValue | undefined) {
   if (value === undefined) return
   span.attributes.set(key, value)
+}
+
+/** `input_tokens` includes the cached ones, which the convention also wants on their own when there are any. */
+function setUsage(span: Span, usage: TokenUsage.Info) {
+  setAttribute(span, "gen_ai.usage.input_tokens", usage.input)
+  setAttribute(span, "gen_ai.usage.output_tokens", usage.output)
+  if (usage.cached > 0) setAttribute(span, "gen_ai.usage.cache_read.input_tokens", usage.cached)
+}
+
+/** One text message as the JSON string form of `gen_ai.input.messages` and `gen_ai.output.messages`. */
+function messages(role: "user" | "assistant", content: string, finishReason?: string | null) {
+  const reason = finishReason === "tool_calls" ? "tool_call" : finishReason
+  return JSON.stringify([{ role, parts: [{ type: "text", content }], ...(reason ? { finish_reason: reason } : {}) }])
+}
+
+/**
+ * The `gen_ai.provider.name` of a Studio provider. An OpenAI-compatible endpoint on a host we do not know is reported
+ * as `openai`: the convention lets the name follow the API flavor the instrumentation speaks.
+ */
+function providerName(provider: Pick<Provider.Info, "kind" | "baseUrl">) {
+  if (provider.kind === "anthropic") return "anthropic"
+  const host = provider.baseUrl ? new URL(provider.baseUrl).hostname : "api.openai.com"
+  if (host.endsWith(".openai.azure.com")) return "azure.ai.openai"
+  return PROVIDER_HOSTS.get(host) ?? "openai"
 }
 
 function toolKey(event: { step: number; callID: string }) {
@@ -585,7 +648,8 @@ function tracesEndpoint(base: string) {
   return /\/v1\/traces$/.test(trimmed) ? trimmed : `${trimmed}/v1/traces`
 }
 
-function parseHeaders(raw: string | undefined) {
+/** The `key=value,key=value` form of the OTLP headers variables. */
+export function parseHeaders(raw: string | undefined) {
   const headers: Record<string, string> = {}
   for (const pair of raw?.split(",") ?? []) {
     const entry = pair.trim()

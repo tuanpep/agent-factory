@@ -16,8 +16,8 @@ import { ADMIN, adminSession } from "../../../server/test/lib/client"
 import { tmpProject } from "../../../../packages/agent/test/lib/project"
 import { Cli } from "../../src/cli"
 
-/** Start the real server on port 0 with memory stores and a seeded admin account. */
-export async function startFactory() {
+/** Start the real server on port 0 with memory stores and a seeded admin account. `replies` script the platform model. */
+export async function startFactory(replies: Parameters<typeof ScriptedModel.create>[0] = []) {
   const project = await tmpProject()
   const identity = IdentityStore.memory()
   const files = FileStore.memory()
@@ -32,7 +32,7 @@ export async function startFactory() {
     artifacts,
     env: {},
     runs: Store.memory(),
-    model: ScriptedModel.create([]).model,
+    model: ScriptedModel.create(replies).model,
   })
   const app = application.builder
   await app.settings.update({

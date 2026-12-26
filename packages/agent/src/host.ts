@@ -11,6 +11,7 @@ import { Engine } from "./engine"
 import type { Guard } from "./guard"
 import type { Store } from "./store"
 import { AnthropicModel } from "./model/anthropic"
+import { ModelCapabilities } from "./model/capabilities"
 import { OpenAIModel } from "./model/openai"
 import { RetryModel } from "./model/retry"
 import { FallbackModel } from "./model/fallback"
@@ -28,6 +29,8 @@ type Price = {
 export interface ModelSettings {
   /** Wire protocol; OpenAI-compatible when unset. */
   kind?: ProviderContract.Kind
+  /** The wire API of an OpenAI-compatible endpoint; unset is Chat Completions. */
+  api?: ProviderContract.Api
   model: string
   apiKey: string
   baseURL?: string
@@ -35,17 +38,23 @@ export interface ModelSettings {
   providerID?: string
   /** Optional price for this model, in US dollars per million tokens. */
   price?: Price
+  /** The model's capability record. Unset means what is built in for its ID, else safe defaults. */
+  capabilities?: ProviderContract.Capabilities
 }
 
 /** Platform behavior needed by the engine; the builder supplies a live persisted view. */
 export interface Settings {
   maxTokens: number
+  /** Reasoning effort of the agent, sent to each model that lists it. */
+  effort?: ProviderContract.Effort
+  /** Thinking token budget of the agent, for models that take one. */
+  thinkingBudget?: number
   retry: { attempts: number; baseMs: number; maxMs: number }
   permission: Permission.Ruleset
   permissionTimeoutSeconds: number
   /** Unattended ask policy; omitted defaults to reject with feedback. */
   unattended?: SettingsContract.Info["unattended"]
-  compaction: { triggerTokens: number; keepRecent: number }
+  compaction: { triggerTokens?: number; keepRecent: number }
   toolOutputMaxChars: number
   repeatLimit: number
   recovery: { leaseSeconds: number; maxResumes: number }
@@ -57,12 +66,17 @@ export interface Settings {
   approvedSwitch?: boolean
   /** Optional per-user and per-agent cost quotas, in US dollars. */
   quotas?: SettingsContract.Info["quotas"]
+  /** How many runs may go on at once. */
+  runLimits?: SettingsContract.Info["runLimits"]
 }
 
 /** The model-selection fields a settings callback reads. An `Agent.Info` satisfies it. */
 export interface Choice {
   provider?: string
   model?: string
+  effort?: ProviderContract.Effort
+  thinkingBudget?: number
+  maxOutputTokens?: number
   fallbacks?: { provider: string; model: string }[]
   approvedSwitch?: { alternatives: { provider: string; model: string }[] }
 }
@@ -72,6 +86,11 @@ export interface Options {
   store: Store.Store
   /** Live persisted settings for an agent (unset for the default); new runs snapshot current values. */
   settings: (agent?: Choice) => Settings
+  /**
+   * The provider's endpoint and key as stored now, asked before every call so a replaced key is used at once and a
+   * removed one never. Rejects with an `auth` model error when the provider cannot be used any more.
+   */
+  currentProvider?: (providerID: string) => Promise<Pick<ModelSettings, "kind" | "apiKey" | "baseURL">>
   /** In place of the configured model, for tests. */
   model?: Model.Info
   /** Long-term memory entries to inject into a run's system prompt. */
@@ -118,16 +137,67 @@ const unconfigured: Model.Info = {
 
 export function create(config: Config.Resolved, agents: Agent.Registry, options: Options): Info {
   const models = new Map<string, Model.Info>()
+  // The agent's own model settings go over the platform's, for every model that may answer it.
+  const settingsFor = (agent?: Choice): Settings => {
+    const settings = options.settings(agent)
+    return {
+      ...settings,
+      maxTokens: agent?.maxOutputTokens ?? settings.maxTokens,
+      ...(agent?.effort ? { effort: agent.effort } : {}),
+      ...(agent?.thinkingBudget ? { thinkingBudget: agent.thinkingBudget } : {}),
+    }
+  }
   const build = (settings: Settings, entry: ModelSettings) => {
     const shared = {
       apiKey: entry.apiKey,
       baseURL: entry.baseURL,
       model: entry.model,
       maxTokens: settings.maxTokens,
+      capabilities: capabilitiesOf(entry),
+      effort: settings.effort,
     }
-    const base = entry.kind === "anthropic" ? AnthropicModel.create(shared) : OpenAIModel.create(shared)
+    const adapter = (target: Pick<ModelSettings, "kind" | "apiKey" | "baseURL">) => {
+      const input = { ...shared, apiKey: target.apiKey, baseURL: target.baseURL }
+      return target.kind === "anthropic"
+        ? AnthropicModel.create({ ...input, thinking: settings.thinkingBudget })
+        : OpenAIModel.create({ ...input, api: entry.api })
+    }
+    const base = live(adapter(entry), entry, adapter)
     const priced = entry.price ? withPrice(base, entry.price) : base
     return RetryModel.wrap(entry.providerID ? { ...priced, provider: entry.providerID } : priced, settings.retry)
+  }
+  /** `model` while the stored provider is what it was built from, otherwise one built from what is stored now. */
+  const live = (
+    model: Model.Info,
+    entry: ModelSettings,
+    adapter: (target: Pick<ModelSettings, "kind" | "apiKey" | "baseURL">) => Model.Info,
+  ): Model.Info => {
+    const { currentProvider } = options
+    const { providerID } = entry
+    if (!currentProvider || providerID === undefined) return model
+    const current = async () => {
+      const stored = await currentProvider(providerID).catch((cause: unknown) => {
+        // Storage failed, which may pass and whose details are not for the run's reader.
+        throw cause instanceof Model.Error
+          ? cause
+          : new Model.Error("provider", "The model provider could not be read.")
+      })
+      const same =
+        stored.apiKey === entry.apiKey && stored.baseURL === entry.baseURL && (stored.kind ?? "") === (entry.kind ?? "")
+      return same ? model : adapter(stored)
+    }
+    return {
+      ...model,
+      generate: async (request) => (await current()).generate(request),
+      ...(model.stream
+        ? {
+            stream: async (request, onDelta) => {
+              const target = await current()
+              return target.stream ? target.stream(request, onDelta) : target.generate(request)
+            },
+          }
+        : {}),
+    }
   }
   const currentModel = (settings: Settings) => {
     if (options.model) return options.model
@@ -137,6 +207,8 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
       provider,
       settings.fallbacks,
       settings.maxTokens,
+      settings.effort,
+      settings.thinkingBudget,
       settings.retry,
       settings.approvedSwitch,
     ])
@@ -153,9 +225,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
   }
   const modelFor = (selection?: Choice, override?: string) => {
     if (options.model) return options.model
-    const settings = options.settings(
-      selection && override !== undefined ? { ...selection, model: override } : selection,
-    )
+    const settings = settingsFor(selection && override !== undefined ? { ...selection, model: override } : selection)
     const provider = settings.provider
     if (!provider) return unconfigured
     const model = override ?? provider.model
@@ -164,7 +234,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
   }
   const engine = Engine.create({
     settings: (agent?: Agent.Info) => {
-      const settings = options.settings(agent)
+      const settings = settingsFor(agent)
       return {
         model: currentModel(settings),
         ruleset: settings.permission,
@@ -175,6 +245,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
         toolOutputMaxChars: settings.toolOutputMaxChars,
         repeatLimit: settings.repeatLimit,
         quotas: settings.quotas,
+        runLimits: settings.runLimits,
         leaseMs: settings.recovery.leaseSeconds * 1000,
         maxResumes: settings.recovery.maxResumes,
         // A model passed in is a test's script, and a title call would take a reply meant for a run.
@@ -201,10 +272,18 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
  * fallbacks. Undefined when none is recorded.
  */
 function windowOf(settings: Settings) {
-  const sizes = [settings.provider, ...(settings.fallbacks ?? [])].flatMap((entry) =>
-    entry?.price?.contextTokens === undefined ? [] : [entry.price.contextTokens],
+  const records = [settings.provider, ...(settings.fallbacks ?? [])].flatMap((entry) =>
+    entry ? [capabilitiesOf(entry)] : [],
   )
-  return sizes.length ? { windowTokens: Math.min(...sizes), responseTokens: settings.maxTokens } : undefined
+  const sizes = records.flatMap((record) => (record.contextTokens === undefined ? [] : [record.contextTokens]))
+  if (!sizes.length) return undefined
+  // No reply can be longer than the largest output limit among the models that may answer.
+  const output = Math.max(...records.map((record) => record.maxOutputTokens ?? settings.maxTokens))
+  return { windowTokens: Math.min(...sizes), responseTokens: Math.min(settings.maxTokens, output) }
+}
+
+function capabilitiesOf(entry: ModelSettings) {
+  return entry.capabilities ?? ModelCapabilities.resolve(entry.kind, entry.model, undefined, entry.price?.contextTokens)
 }
 
 /** Adds the model's configured price as `usage.cost` when the adapter did not report one. */

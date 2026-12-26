@@ -32,7 +32,7 @@ export interface ToolOptions {
   operation: Toolbox.HttpOperation
   /** Fallback category metadata when the operation does not set one. */
   category?: string
-  resolveSecret: (name: string) => string
+  resolveSecret: (name: string) => string | Promise<string>
   /** Auth schemes declared by the pinned toolbox version; values resolve at the sending edge. */
   auth?: readonly Toolbox.AuthScheme[]
   /** Resolves one declared auth scheme to its credential value at the sending edge. */
@@ -44,7 +44,7 @@ export interface ToolOptions {
 
 /** One request execution, live or replayed from a recorded fixture. */
 export interface CallOptions extends Omit<ToolOptions, "resolveSecret"> {
-  resolveSecret?: (name: string) => string
+  resolveSecret?: (name: string) => string | Promise<string>
   signal?: AbortSignal
   /** Stable across retries and resumes; sent as the `Idempotency-Key` header on live requests. */
   idempotencyKey?: string
@@ -291,7 +291,7 @@ export async function call(
         throw new Tool.Error(`Unknown secret '${name}'.`)
       })
     const auth = await resolveAuthInjections(options.auth ?? [], built.url, options.resolveAuth, used)
-    const headers = resolveHeaders(built, resolveSecret, used)
+    const headers = await resolveHeaders(built, resolveSecret, used)
     if (options.idempotencyKey !== undefined) headers["idempotency-key"] = options.idempotencyKey
     const secrets = [...known, ...used]
     const base = new URL(source.baseUrl)
@@ -1180,7 +1180,11 @@ function retryableFailure(failure: HttpRequest.Failure) {
   return failure.kind === "http" && failure.status !== undefined && RETRYABLE_STATUS.has(failure.status)
 }
 
-function resolveHeaders(built: BuiltRequest, resolveSecret: (name: string) => string, used: string[]) {
+async function resolveHeaders(
+  built: BuiltRequest,
+  resolveSecret: (name: string) => string | Promise<string>,
+  used: string[],
+) {
   const headers: Record<string, string> = { ...built.headers }
   for (const credential of built.credentials) {
     if (!Egress.matches(credential.host, built.url.hostname))
@@ -1188,7 +1192,7 @@ function resolveHeaders(built: BuiltRequest, resolveSecret: (name: string) => st
     const scheme = built.url.protocol.slice(0, -1)
     if (credential.scheme !== scheme)
       throw new Tool.Error(`Credential '${credential.secret}' is bound to another scheme.`)
-    const value = resolveSecret(credential.secret)
+    const value = await resolveSecret(credential.secret)
     if (/[\r\n]/.test(value)) throw new Tool.Error(`Secret '${credential.secret}' contains a line break.`)
     used.push(value)
     headers[credential.header] = `${credential.prefix}${value}`

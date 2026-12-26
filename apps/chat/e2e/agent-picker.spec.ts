@@ -81,7 +81,7 @@ test("agent picker searches and groups pinned, recent and remaining agents", asy
         json:
           request.method() === "PATCH"
             ? request.postDataJSON()
-            : { pinnedAgentIDs: ["agent_3"] },
+            : { pinnedAgentIDs: ["agent_3"], revision: 0 },
       });
     return route.fulfill({ json: [] });
   });
@@ -156,7 +156,7 @@ test("sidebar pin action saves agent pins through the preferences API", async ({
         patches.push(body);
         pinnedAgentIDs = body.pinnedAgentIDs;
       }
-      return route.fulfill({ json: { pinnedAgentIDs } });
+      return route.fulfill({ json: { pinnedAgentIDs, revision: patches.length } });
     }
     return route.fulfill({ json: [] });
   });
@@ -165,13 +165,17 @@ test("sidebar pin action saves agent pins through the preferences API", async ({
   const history = page.getByRole("navigation", {
     name: en.Agent.historyLabel,
   });
-  const assistantRow = history.getByRole("button", { name: agent.name });
-  await assistantRow
+  // Each row's menu button follows the row, so the pinned Writer comes first and Assistant second.
+  await expect(history.getByRole("button", { name: writer.name })).toBeVisible();
+  // With a mouse, a row shows its menu only under the pointer.
+  await history.getByRole("button", { name: agent.name }).hover();
+  await history
     .getByRole("button", { name: en.Agent.agentActions })
+    .nth(1)
     .click();
   await page.getByRole("menuitem", { name: en.Agent.pinAgent }).click();
   await expect
     .poll(() => patches)
-    .toEqual([{ pinnedAgentIDs: ["agent_1", "agent_3"] }]);
+    .toEqual([{ pinnedAgentIDs: ["agent_1", "agent_3"], revision: 0 }]);
   await expect(history.getByRole("button", { name: agent.name })).toBeVisible();
 });

@@ -74,7 +74,10 @@ export const Platform = z.strictObject({
   maxStepsCeiling: z.number().int().positive(),
   maxTokens: z.number().int().positive(),
   maxTokensCeiling: z.number().int().positive(),
-  compaction: z.strictObject({ triggerTokens: z.number().int().positive(), keepRecent: z.number().int().positive() }),
+  compaction: z.strictObject({
+    triggerTokens: z.number().int().positive().optional(),
+    keepRecent: z.number().int().positive(),
+  }),
   toolOutputMaxChars: z.number().int().positive(),
   repeatLimit: z.number().int().positive(),
 })

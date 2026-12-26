@@ -7,21 +7,146 @@ export const CHUNK_CHARS = 1200
 /** Characters carried from the end of one chunk into the start of the next so a split never loses context. */
 export const CHUNK_OVERLAP = 150
 
-/** Splits extracted document text into overlapping chunks, preferring paragraph, line and word boundaries. */
-export function chunk(text: string): string[] {
-  const normalized = text.replace(/\r\n/g, "\n").trim()
-  if (!normalized) return []
+/** Longest line that can be a heading in text without Markdown markers. */
+const HEADING_CHARS = 80
+/** How documents are split. Bump it when the same text would be split or described differently, so reindex rebuilds. */
+const CHUNKER = 2
+
+/** One indexed passage of a document. */
+export interface Passage {
+  /** Verbatim document text: what is shown and cited. */
+  text: string
+  /** The headings the passage stands under, outermost first. */
+  heading?: string
+  /** Page of a paged document, from 1. */
+  page?: number
+  /** Where the passage sits, searched and embedded with it but never shown as its text. */
+  context?: string
+}
+
+/** What a document was indexed with, so reindex can tell which documents to rebuild. */
+export function version(context: boolean): string {
+  return context ? `${CHUNKER}+context` : `${CHUNKER}`
+}
+
+/** A passage as search reads it: its added context, then its text. */
+export function indexed(passage: Pick<Passage, "text" | "context">): string {
+  return passage.context ? `${passage.context}\n${passage.text}` : passage.text
+}
+
+/**
+ * Splits a document along its structure: each heading starts a passage, and a section too long for one is split into
+ * overlapping pieces at paragraph, line or word boundaries. Give a paged document as its pages: a passage never crosses
+ * one, so its page is exact. With `name`, each passage also gets the context that its own text does not say: the
+ * document's name and the headings above it.
+ */
+export function chunk(source: string | readonly string[], options: { name?: string } = {}): Passage[] {
+  const paged = typeof source !== "string"
+  const title = options.name?.replace(/\.[a-z0-9]{1,8}$/i, "")
+  return sections(paged ? source : [source]).flatMap((section) =>
+    split(section.text).map((text) => {
+      const context =
+        title === undefined
+          ? undefined
+          : [title, ...section.headings.filter((heading) => !text.includes(heading))].join("\n")
+      return {
+        text,
+        ...(section.headings.length ? { heading: section.headings.join(" > ") } : {}),
+        ...(paged ? { page: section.page } : {}),
+        ...(context === undefined ? {} : { context }),
+      }
+    }),
+  )
+}
+
+interface Section {
+  headings: string[]
+  page: number
+  text: string
+}
+
+function sections(pages: readonly string[]): Section[] {
+  const lines = pages.flatMap((page, index) =>
+    page
+      .replace(/\r\n/g, "\n")
+      .split("\n")
+      .map((text) => ({ text, page: index + 1 })),
+  )
+  const headings = headingLines(lines.map((line) => line.text))
+  const found: Section[] = []
+  let stack: { level: number; title: string }[] = []
+  let open: { lines: string[]; page: number; body: boolean } = { lines: [], page: 1, body: false }
+  const close = () => {
+    const text = open.lines.join("\n").trim()
+    if (text) found.push({ headings: stack.map((entry) => entry.title), page: open.page, text })
+  }
+  lines.forEach((line, index) => {
+    const heading = headings.get(index)
+    // Headings with nothing under them stay with what follows, so no passage is a bare title.
+    if (open.body && (heading || line.page !== open.page)) {
+      close()
+      open = { lines: [], page: line.page, body: false }
+    }
+    if (!open.body) open.page = line.page
+    if (heading) stack = [...stack.filter((entry) => entry.level < heading.level), heading]
+    else if (line.text.trim()) open.body = true
+    open.lines.push(line.text)
+  })
+  close()
+  return found
+}
+
+/**
+ * Which lines are headings, by line number. Markdown markers decide when a document has them. Otherwise a heading is a
+ * short line on its own, without closing punctuation, that opens the document or is followed by a longer paragraph.
+ */
+function headingLines(lines: readonly string[]): Map<number, { level: number; title: string }> {
+  let fenced = false
+  const marked = lines.flatMap((line, index): [number, { level: number; title: string }][] => {
+    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced
+    const match = fenced ? null : /^(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(line)
+    return match?.[2] ? [[index, { level: match[1]!.length, title: match[2] }]] : []
+  })
+  if (marked.length) return new Map(marked)
+  const blocks: { start: number; lines: string[] }[] = []
+  lines.forEach((line, index) => {
+    if (!line.trim()) return
+    if (index > 0 && lines[index - 1]!.trim()) blocks.at(-1)!.lines.push(line)
+    else blocks.push({ start: index, lines: [line] })
+  })
+  const short = (block: { lines: string[] }) => {
+    const line = block.lines[0]!.trim()
+    return (
+      block.lines.length === 1 &&
+      line.length <= HEADING_CHARS &&
+      /\p{L}/u.test(line) &&
+      !/[.!?:;,…]$/.test(line) &&
+      !/^([-*+•|>{}[\]<]|\d+[.)]\s)/.test(line) &&
+      !line.includes("\t")
+    )
+  }
+  return new Map(
+    blocks.flatMap((block, index): [number, { level: number; title: string }][] => {
+      const next = blocks[index + 1]
+      if (!next || !short(block) || (index > 0 && short(next))) return []
+      return [[block.start, { level: index === 0 ? 1 : 2, title: block.lines[0]!.trim() }]]
+    }),
+  )
+}
+
+/** Overlapping pieces of one section, none longer than a chunk. */
+function split(text: string): string[] {
   const pieces: string[] = []
   let start = 0
-  while (start < normalized.length) {
-    const hardEnd = Math.min(start + CHUNK_CHARS, normalized.length)
-    const end = hardEnd < normalized.length ? breakPoint(normalized, start, hardEnd) : hardEnd
-    const piece = normalized.slice(start, end).trim()
+  while (start < text.length) {
+    const hardEnd = Math.min(start + CHUNK_CHARS, text.length)
+    const end = hardEnd < text.length ? breakPoint(text, start, hardEnd) : hardEnd
+    const piece = text.slice(start, end).trim()
     if (piece) pieces.push(piece)
-    if (end >= normalized.length) break
+    if (end >= text.length) break
     start = Math.max(end - CHUNK_OVERLAP, start + 1)
   }
-  return pieces.length ? pieces : [normalized]
+  return pieces
 }
 
 function breakPoint(text: string, start: number, hardEnd: number) {
@@ -47,6 +172,9 @@ export const MIN_SIMILARITY = 0.2
 /** Default relative contributions of keyword and vector rank in hybrid search. */
 export const KEYWORD_WEIGHT = 1
 export const VECTOR_WEIGHT = 1
+/** BM25 term-frequency saturation and length normalization, at their customary values. */
+export const BM25_K1 = 1.2
+export const BM25_B = 0.75
 
 export interface Candidate {
   knowledgeBaseID: string
@@ -55,6 +183,10 @@ export interface Candidate {
   documentName: string
   chunkIndex: number
   text: string
+  heading?: string
+  page?: number
+  /** Searched with the text; see `Passage`. */
+  context?: string
   revision?: string
   /** Vector for the query's embedding model, when one is stored for this chunk. */
   embedding?: readonly number[]
@@ -87,8 +219,10 @@ export function cosine(left: readonly number[], right: readonly number[]): numbe
 }
 
 /**
- * Ranking shared by the memory and PostgreSQL adapters. Keyword matches score by how many distinct query words they
- * contain, then by total occurrences. With a query vector, hybrid search fuses the keyword and cosine-similarity
+ * The ranking of knowledge search. The memory adapter runs it and the PostgreSQL adapter does the same in SQL. Keyword
+ * matches score by BM25 over the distinct query words: rarer words weigh more, repeats add less each time and longer
+ * passages are discounted. Word rarity and average length are those of `candidates`, so they must be every passage
+ * in the searched bases and nothing else. With a query vector, hybrid search fuses the keyword and cosine-similarity
  * rankings with reciprocal rank fusion; passages with no keyword match need at least `minSimilarity` cosine
  * similarity. Deterministic tie-break by document ID and chunk index.
  */
@@ -131,20 +265,29 @@ interface Scored {
 
 function keywordMatches(candidates: readonly Candidate[], wanted: readonly string[]): Scored[] {
   if (!wanted.length) return []
-  const hits: Scored[] = []
-  candidates.forEach((candidate, index) => {
-    const words = tokenize(candidate.text)
+  const passages = candidates.map((candidate) => {
+    const words = tokenize(indexed(candidate))
     const counts = new Map<string, number>()
     for (const word of words) counts.set(word, (counts.get(word) ?? 0) + 1)
-    let matched = 0
-    let occurrences = 0
-    for (const token of wanted) {
-      const count = counts.get(token) ?? 0
-      if (!count) continue
-      matched++
-      occurrences += count
-    }
-    if (matched) hits.push({ index, score: matched * 1000 + occurrences })
+    return { length: words.length, counts }
+  })
+  const average = passages.reduce((total, passage) => total + passage.length, 0) / passages.length
+  const rarity = new Map(
+    wanted.map((word) => {
+      const found = passages.filter((passage) => passage.counts.has(word)).length
+      return [word, Math.log(1 + (passages.length - found + 0.5) / (found + 0.5))]
+    }),
+  )
+  const hits: Scored[] = []
+  passages.forEach(({ length, counts }, index) => {
+    const terms = wanted.flatMap((word) => {
+      const count = counts.get(word)
+      if (!count) return []
+      const saturation = count + BM25_K1 * (1 - BM25_B + (BM25_B * length) / average)
+      return [rarity.get(word)! * ((count * (BM25_K1 + 1)) / saturation)]
+    })
+    // Smallest first, as in SQL: a floating-point sum depends on its order and both adapters must get the same one.
+    if (terms.length) hits.push({ index, score: terms.toSorted((a, b) => a - b).reduce((sum, term) => sum + term, 0) })
   })
   return hits.toSorted((left, right) => compareScored(candidates, left, right))
 }
@@ -183,6 +326,8 @@ function hitOf(candidate: Candidate, score: number): Knowledge.Hit {
     chunkIndex: candidate.chunkIndex,
     score,
     text: candidate.text,
+    ...(candidate.heading === undefined ? {} : { heading: candidate.heading }),
+    ...(candidate.page === undefined ? {} : { page: candidate.page }),
     ...(candidate.revision === undefined ? {} : { revision: candidate.revision }),
   }
 }
@@ -193,14 +338,14 @@ export function revision(bytes: Uint8Array): string {
 }
 
 /**
- * Whether a stored citation still points at its evidence, given the document as it is now. Documents never change in
- * place, so a passage is gone only with its document. Citations without a revision predate it and are judged by the rest.
+ * Whether a stored citation still points at its evidence, given the document as it is now. A document's bytes never
+ * change, so the cited text is gone only with the document; reindexing renumbers passages, so the number is not checked.
+ * Citations without a revision predate it and are judged by the rest.
  */
 export function holds(citation: Knowledge.Citation, document: Knowledge.Document | undefined): boolean {
   return (
     document !== undefined &&
     document.knowledgeBaseID === citation.knowledgeBaseID &&
-    citation.chunkIndex < document.chunks &&
     (citation.revision === undefined || document.revision === undefined || citation.revision === document.revision)
   )
 }
@@ -223,6 +368,8 @@ export function status(
   knowledgeBaseID: Knowledge.Info["id"],
   documents: readonly Knowledge.Document[],
   embedding: { model: string; pending: ReadonlySet<string> } | undefined,
+  /** An OCR service is configured, so documents have background work even without an embedding model. */
+  ocr = false,
 ): Knowledge.IndexStatus {
   return {
     knowledgeBaseID,
@@ -235,7 +382,17 @@ export function status(
       ...(document.revision === undefined ? {} : { revision: document.revision }),
       chunks: document.chunks,
       uploadedAt: document.uploadedAt,
-      embedding: !embedding ? "off" : embedding.pending.has(document.id) ? "pending" : "indexed",
+      embedding:
+        document.indexing && (embedding || ocr)
+          ? document.indexing === "running"
+            ? "indexing"
+            : "failed"
+          : !embedding
+            ? "off"
+            : embedding.pending.has(document.id)
+              ? "pending"
+              : "indexed",
+      ...((embedding || ocr) && document.indexingError !== undefined ? { error: document.indexingError } : {}),
     })),
   }
 }

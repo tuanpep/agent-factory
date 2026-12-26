@@ -2,26 +2,29 @@ import { DuckMark } from "@xone/ui/components/duck-mark";
 import { localeLabels } from "@xone/ui/i18n/config";
 import { useTranslations } from "next-intl";
 
-import { COMMANDS, DOCS_URL, ISSUES_URL, SOURCE_URL } from "@/lib/links";
+import { DOCS_URL, ISSUES_URL, SETUP, SOURCE_URL } from "@/lib/links";
 import { locales, type Locale } from "@/lib/locale";
 
 import { CopyButton } from "./copy-button";
 import { DuckScene } from "./duck-scene";
+import { FeatureArt, features } from "./feature-art";
 import { StationArt, stations } from "./factory-line";
 import classes from "./landing-page.module.css";
 
-const RULES = ["allow", "ask", "deny"] as const;
-const REUSE = ["parts", "teams", "models"] as const;
+const PEOPLE = ["chat", "studio", "admin"] as const;
 const SPECS = [
   "models",
   "tools",
   "starts",
   "knowledge",
   "releases",
+  "guardrails",
+  "control",
   "limits",
   "access",
   "storage",
 ] as const;
+const SETUP_STEPS = ["get", "admin", "start"] as const;
 const QUESTIONS = ["timeout", "data", "restart", "code", "hosted"] as const;
 
 export function LandingPage({
@@ -47,6 +50,7 @@ export function LandingPage({
   ));
   const sections = (
     <>
+      <a href="#features">{t("nav.features")}</a>
       <a href="#how">{t("nav.how")}</a>
       <a href="#specs">{t("nav.specs")}</a>
       <a href="#self-host">{t("nav.selfHost")}</a>
@@ -63,7 +67,7 @@ export function LandingPage({
 
       <header className={classes.header}>
         <a href={`/${locale}`} className={classes.brand}>
-          <DuckMark size={30} />
+          <DuckMark />
           Yellow Duck
         </a>
         <nav className={classes.sections} aria-label={t("nav.label")}>
@@ -104,6 +108,22 @@ export function LandingPage({
           <DuckScene pauseLabel={t("hero.pause")} />
         </section>
 
+        <section
+          id="features"
+          className={`${classes.band} ${classes.features}`}
+        >
+          <h2>{t("features.title")}</h2>
+          <ul>
+            {features.map((feature) => (
+              <li key={feature}>
+                <FeatureArt feature={feature} />
+                <h3>{t(`features.${feature}.title`)}</h3>
+                <p>{t(`features.${feature}.body`)}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+
         <section id="how" className={classes.band}>
           <div className={classes.intro}>
             <h2>{t("line.title")}</h2>
@@ -120,28 +140,13 @@ export function LandingPage({
           </ol>
         </section>
 
-        <section className={`${classes.band} ${classes.control}`}>
-          <div className={classes.intro}>
-            <h2>{t("control.title")}</h2>
-            <p>{t("control.body")}</p>
-          </div>
-          <dl>
-            {RULES.map((rule) => (
-              <div key={rule}>
-                <dt>{t(`control.${rule}.title`)}</dt>
-                <dd>{t(`control.${rule}.body`)}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-
-        <section className={`${classes.band} ${classes.reuse}`}>
-          <h2>{t("reuse.title")}</h2>
-          <div>
-            {REUSE.map((item) => (
-              <article key={item}>
-                <h3>{t(`reuse.${item}.title`)}</h3>
-                <p>{t(`reuse.${item}.body`)}</p>
+        <section className={classes.band}>
+          <h2>{t("people.title")}</h2>
+          <div className={classes.people}>
+            {PEOPLE.map((person) => (
+              <article key={person}>
+                <h3>{t(`people.${person}.title`)}</h3>
+                <p>{t(`people.${person}.body`)}</p>
               </article>
             ))}
           </div>
@@ -162,34 +167,40 @@ export function LandingPage({
         </section>
 
         <section id="self-host" className={`${classes.band} ${classes.host}`}>
-          <div>
+          <div className={classes.intro}>
             <h2>{t("selfHost.title")}</h2>
             <p>{t("selfHost.body")}</p>
-            <ul>
-              <li>{t("selfHost.docker")}</li>
-              <li>{t("selfHost.admin")}</li>
-              <li>{t("selfHost.chat")}</li>
-            </ul>
+            <p>{t("selfHost.need")}</p>
             <p>
               <a href={DOCS_URL}>{t("selfHost.docs")}</a>
             </p>
           </div>
-          <div className={classes.terminal}>
-            <div>
-              <span>{t("selfHost.terminal")}</span>
-              <CopyButton
-                text={COMMANDS}
-                labels={{
-                  copy: t("copy.copy"),
-                  copied: t("copy.copied"),
-                  failed: t("copy.failed"),
-                }}
-              />
-            </div>
-            <pre tabIndex={0} aria-label={t("selfHost.terminal")}>
-              <code>{COMMANDS}</code>
-            </pre>
-          </div>
+          <ol className={classes.setup}>
+            {SETUP_STEPS.map((step) => (
+              <li key={step}>
+                <h3 id={`setup-${step}`}>{t(`selfHost.${step}.title`)}</h3>
+                <p>{t(`selfHost.${step}.body`)}</p>
+                <div className={classes.terminal}>
+                  <pre
+                    tabIndex={0}
+                    role="region"
+                    aria-labelledby={`setup-${step}`}
+                  >
+                    <code>{SETUP[step]}</code>
+                  </pre>
+                  <CopyButton
+                    text={SETUP[step]}
+                    describedBy={`setup-${step}`}
+                    labels={{
+                      copy: t("copy.copy"),
+                      copied: t("copy.copied"),
+                      failed: t("copy.failed"),
+                    }}
+                  />
+                </div>
+              </li>
+            ))}
+          </ol>
         </section>
 
         <section
@@ -206,11 +217,25 @@ export function LandingPage({
             ))}
           </div>
         </section>
+
+        <section className={classes.closing}>
+          <DuckMark size={128} />
+          <h2>{t("closing.title")}</h2>
+          <p>{t("closing.body")}</p>
+          <div className={classes.actions}>
+            <a href="#self-host" className={classes.primary}>
+              {t("hero.start")}
+            </a>
+            <a href={DOCS_URL} className={classes.button}>
+              {t("selfHost.docs")}
+            </a>
+          </div>
+        </section>
       </main>
 
       <footer className={classes.footer}>
         <span className={classes.brand}>
-          <DuckMark size={26} />
+          <DuckMark />
           Yellow Duck
         </span>
         <nav aria-label={t("footer.label")}>

@@ -80,7 +80,7 @@
 
 .sections {
   display: flex;
-  gap: 26px;
+  gap: 22px;
 }
 
 .sections a,
@@ -106,7 +106,7 @@
   border: 1px solid #8c8370;
   border-radius: 6px;
   font-size: 15px;
-  font-weight: 600;
+  font-weight: 700;
   list-style: none;
   cursor: pointer;
 }
@@ -144,7 +144,7 @@
   color: var(--ink);
   background: #fff;
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 700;
   text-decoration: none;
 }
 
@@ -184,7 +184,7 @@
 .pitch p {
   max-width: 56ch;
   font-size: 19px;
-  text-wrap: pretty;
+  text-wrap: balance;
 }
 
 .actions {
@@ -207,6 +207,7 @@
 
 .intro {
   display: grid;
+  align-content: start;
   gap: 16px;
   max-width: 680px;
 }
@@ -238,47 +239,48 @@
 }
 
 .line p,
-.reuse p {
+.people p,
+.setup li > p {
   color: var(--soft);
 }
 
-.control {
-  gap: 40px;
+.features {
+  gap: 48px;
   background: var(--duck);
 }
 
-.page .control h2 {
-  font-size: clamp(36px, 5.4vw, 68px);
+.page .features h2 {
+  max-width: 18ch;
+  font-size: clamp(34px, 4.6vw, 56px);
 }
 
-.control dl {
+.features ul {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 32px;
+  gap: 52px 48px;
+  padding: 0;
+  list-style: none;
 }
 
-.control dl > div {
-  padding-block-start: 16px;
-  border-block-start: 3px solid var(--ink);
-}
-
-.control dt {
-  font-size: 23px;
-  font-weight: 700;
-}
-
-.reuse {
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  gap: 36px 56px;
-}
-
-.reuse > div {
+.features li {
   display: grid;
-  gap: 32px;
+  align-content: start;
+  gap: 10px;
 }
 
-.reuse article {
+.features svg {
+  margin-block-end: 8px;
+}
+
+.people {
   display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 32px 40px;
+}
+
+.people article {
+  display: grid;
+  align-content: start;
   gap: 8px;
 }
 
@@ -296,7 +298,7 @@
 }
 
 .specs dt {
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .specs dd {
@@ -304,48 +306,47 @@
 }
 
 .host {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   gap: 36px 56px;
   align-items: start;
 }
 
-.host > div:first-child {
+.setup {
   display: grid;
-  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 32px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.host ul {
+.setup li {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
-  padding-inline-start: 20px;
 }
 
 .host a {
   display: inline-block;
   padding-block: 8px;
   color: #17637a;
-  font-weight: 600;
+  font-weight: 700;
   text-underline-offset: 4px;
 }
 
 .terminal {
-  overflow: hidden;
-  border-radius: 10px;
+  display: flex;
+  align-items: start;
+  margin-block-start: 6px;
+  border-radius: 6px;
   color: #f8f5ec;
   background: #1f1a0e;
 }
 
-.terminal > div {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 10px 12px 10px 22px;
-  border-block-end: 1px solid #453d2b;
-  font-size: 14px;
-}
-
 .terminal button {
+  flex: none;
+  max-width: 45%;
+  margin: 10px 10px 10px 0;
   min-height: 36px;
   padding: 4px 14px;
   border: 1px solid #8c8370;
@@ -353,6 +354,7 @@
   color: inherit;
   background: none;
   font: inherit;
+  font-size: 14px;
   cursor: pointer;
 }
 
@@ -366,10 +368,12 @@
 }
 
 .terminal pre {
+  flex: 1;
+  min-width: 0;
   overflow-x: auto;
-  padding: 20px 22px;
+  padding: 14px 20px;
   font:
-    15px/1.9 ui-monospace,
+    15px/1.8 ui-monospace,
     SFMono-Regular,
     Consolas,
     "Liberation Mono",
@@ -389,7 +393,7 @@
 .questions summary {
   padding-block: 18px;
   font-size: 18px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
 }
 
@@ -401,6 +405,19 @@
   max-width: 68ch;
   padding-block-end: 22px;
   color: var(--soft);
+}
+
+.closing {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding: clamp(56px, 6vw, 88px) var(--gutter);
+  background: #bfe6ef;
+  text-align: center;
+}
+
+.closing .actions {
+  margin-block-start: 8px;
 }
 
 .footer {
@@ -447,6 +464,10 @@
 }
 
 @media (width < 62em) {
+  .features ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .line {
     grid-template-columns: minmax(0, 1fr);
     gap: 36px;
@@ -454,8 +475,8 @@
 }
 
 @media (width < 48em) {
-  .control dl,
-  .reuse,
+  .features ul,
+  .people,
   .specs > div,
   .host,
   .questions {

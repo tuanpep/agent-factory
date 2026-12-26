@@ -27,8 +27,6 @@ export interface Input {
   messages: readonly Model.Message[]
   task: number
   tools: readonly Model.ToolDefinition[]
-  /** A system message added to this request only. */
-  notice?: string
   /** The recalled memories whose section is part of the system prompt. */
   preferences?: readonly Preference[]
   sections?: readonly { category: "skills" | "knowledge"; text: string }[]
@@ -81,6 +79,14 @@ interface Candidate {
  * without room is replaced by a marker. The same input always gives the same selection.
  */
 export function select(input: Input): Output {
+  const chosen = choose(input)
+  if (!input.messages.some(Compaction.hasThinking) || sameConversation(input.messages, chosen.messages)) return chosen
+  // Selection rewrote the prefix, so provider reasoning bound to it cannot be sent back; choose again without it
+  // so the reported sizes match exactly what is sent.
+  return choose({ ...input, messages: Compaction.withoutReasoning(input.messages) })
+}
+
+function choose(input: Input): Output {
   const { messages } = input
   const system = messages[0]?.role === "system" ? messages[0].content : ""
   const preferences = input.preferences ?? []
@@ -111,7 +117,8 @@ export function select(input: Input): Output {
   )
   const own = group(
     after.filter((index) => !summaries.includes(index)),
-    (index) => messages[index]!.role !== "tool",
+    // A notice belongs to the step it follows.
+    (index) => messages[index]!.role !== "tool" && messages[index]!.role !== "system",
   )
   const followUps = own.filter((unit) => messages[unit.indexes[0]!]!.role === "user")
   const steps = own.filter((unit) => !followUps.includes(unit))
@@ -164,12 +171,10 @@ export function select(input: Input): Output {
           ),
         }
   const tools = textSize(JSON.stringify(input.tools))
-  const notice = input.notice === undefined ? 0 : size({ role: "system", content: input.notice })
   const base = size({ role: "system", content: bare })
   if (latest) latest.kept = true
   const required =
     base +
-    notice +
     tools +
     input.window.responseTokens +
     Math.max(size(taskMessage), size(taskWith(new Set()))) +
@@ -271,7 +276,7 @@ export function select(input: Input): Output {
 
   const listed = (input.sections ?? []).filter((part) => bare.includes(part.text))
   const listSize = (text: string) => Math.ceil((JSON.stringify(text).length - 2) / 4)
-  must("instructions", "instructions", base + notice - listed.reduce((sum, part) => sum + listSize(part.text), 0))
+  must("instructions", "instructions", base - listed.reduce((sum, part) => sum + listSize(part.text), 0))
   listed.forEach((part) => must(part.category, `${part.category}_list`, listSize(part.text)))
   must("tools", "tool_definitions", tools)
   must("response", "response", input.window.responseTokens)
@@ -344,11 +349,21 @@ export function select(input: Input): Output {
     return [index === input.task ? taskWith(files) : message]
   })
   return {
-    messages: input.notice === undefined ? trimmed : [{ role: "system", content: input.notice }, ...trimmed],
+    messages: trimmed,
     entries,
     overflow,
     required,
   }
+}
+
+function sameConversation(left: readonly Model.Message[], right: readonly Model.Message[]) {
+  return (
+    left.length === right.length &&
+    left.every((message, index) => {
+      const other = right[index]
+      return message === other || (other !== undefined && JSON.stringify(message) === JSON.stringify(other))
+    })
+  )
 }
 
 function resultCategory(tool: string | undefined): ContextBudget.Category {

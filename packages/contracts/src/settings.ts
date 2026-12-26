@@ -28,6 +28,8 @@ export const SsoProvider = z
       .refine((value) => /^https?:\/\//.test(value), "Use an http(s) issuer URL"),
     clientID: z.string().min(1),
     clientSecretRef: Secret.Name,
+    /** The admin whose secret `clientSecretRef` reads. The server sets it when an admin saves the reference. */
+    clientSecretOwner: Id.User.optional(),
     allowedEmailDomains: z.array(z.string().trim().min(1)).default([]),
     defaultRole: Auth.Role.default("contributor"),
     autoProvision: z.boolean().default(false),
@@ -62,7 +64,30 @@ export const Quotas = z
   .prefault({})
 export type Quotas = z.infer<typeof Quotas>
 
+/**
+ * The most runs one server process works on at once. A new run over a limit is refused (`429 rate_limited`), and a
+ * channel message waits. Delegated runs share their parent's place, and a run resumed after a restart is never refused
+ * but does take a place. Unset: no limit.
+ */
+export const RunLimits = z.object({
+  /** Runs of one user. */
+  perUser: z.number().int().positive().optional(),
+  /** Runs of everyone together. */
+  total: z.number().int().positive().optional(),
+})
+export type RunLimits = z.infer<typeof RunLimits>
+
 /** Persisted platform behavior settings, managed through the admin settings API. Secrets are never stored here. */
+/** The endpoint of an optional service the platform calls. */
+const ServiceUrl = z
+  .string()
+  .url()
+  .refine((value) => {
+    if (!URL.canParse(value)) return false
+    const url = new URL(value)
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password
+  }, "Use an http(s) URL without credentials")
+
 export const Info = z.object({
   /** Step limit for agents that do not set their own. */
   maxSteps: z.number().int().positive().default(10),
@@ -70,13 +95,17 @@ export const Info = z.object({
   maxStepsCeiling: z.number().int().positive().default(100),
   /** The agent that takes tasks when a request names none. The first primary agent when unset. */
   defaultAgent: z.string().min(1).optional(),
-  maxTokens: z.number().int().positive().default(2048),
+  /** The most tokens of one model reply, reasoning included, for agents that set no output limit. */
+  maxTokens: z.number().int().positive().default(8192),
   /** Hard ceiling for any agent's run token budget; compile clamps larger values with a warning. */
   maxTokensCeiling: z.number().int().positive().default(1_000_000),
-  /** Summarize older steps once the estimated prompt size passes `triggerTokens`. Keeps `keepRecent` messages. */
+  /**
+   * Summarize older steps once the estimated prompt size passes `triggerTokens`. Keeps `keepRecent` messages. Unset,
+   * the trigger follows the model's recorded context window, or is 24000 when none is recorded.
+   */
   compaction: z
     .object({
-      triggerTokens: z.number().int().positive().default(24000),
+      triggerTokens: z.number().int().positive().optional(),
       keepRecent: z.number().int().positive().default(8),
     })
     .prefault({}),
@@ -150,6 +179,19 @@ export const Info = z.object({
       enabled: z.boolean().default(true),
     })
     .prefault({}),
+  /**
+   * The OTLP exporter the server enables from its environment. It always sends run metadata: agent, model, tool
+   * names, token counts, status and scores.
+   */
+  telemetry: z
+    .object({
+      /**
+       * Also send content: the task, model answers, tool arguments and results, error and status messages, and
+       * evaluation explanations. Off by default.
+       */
+      exportContent: z.boolean().default(false),
+    })
+    .prefault({}),
   /** Runs whose process died, found by an expired lease. */
   recovery: z
     .object({
@@ -171,6 +213,41 @@ export const Info = z.object({
           model: z.string().trim().min(1).max(200),
         })
         .optional(),
+      /**
+       * Index each passage with its document name and the headings above it, for both keyword and vector search.
+       * A change applies to new uploads; reindex a base to apply it to the documents it holds.
+       */
+      context: z.boolean().default(true),
+      /**
+       * A reranking model that reorders the best passages of a hybrid search; unset (the default) keeps the search
+       * order. The query and those passages are sent to it. Search keeps its own order when it fails or is slow.
+       */
+      reranker: z
+        .object({
+          /** Full endpoint that takes the Cohere and Jina `/rerank` request. An internal host needs egress approval. */
+          url: ServiceUrl,
+          model: z.string().trim().min(1).max(200).optional(),
+          /** Names an admin-owned encrypted secret holding the API key; the value is never stored here. */
+          apiKeyRef: Secret.Name.optional(),
+          timeoutMs: z.number().int().min(100).max(10_000).default(2000),
+          /** How many passages the search hands to the reranker. */
+          candidates: z.number().int().min(2).max(50).default(20),
+        })
+        .optional(),
+      /**
+       * A docling-serve service that reads scanned PDFs and keeps PDF tables as tables; unset (the default) leaves
+       * scanned PDFs refused and tables as plain text. Uploaded PDFs are sent to it, in the background.
+       */
+      ocr: z
+        .object({
+          /** Full convert endpoint, ending in `/v1/convert/source`. An internal host needs egress approval. */
+          url: ServiceUrl,
+          /** Names an admin-owned encrypted secret holding the API key; the value is never stored here. */
+          apiKeyRef: Secret.Name.optional(),
+          /** docling-serve itself stops waiting after `DOCLING_SERVE_MAX_SYNC_WAIT` seconds, 120 unless raised. */
+          timeoutMs: z.number().int().min(1000).max(600_000).default(120_000),
+        })
+        .optional(),
     })
     .prefault({}),
   /** How long a run waits for a person before an `ask` counts as rejected. */
@@ -186,6 +263,7 @@ export const Info = z.object({
     .prefault({}),
   /** Optional daily/monthly cost quotas per signed-in user and per agent, in US dollars. */
   quotas: Quotas,
+  runLimits: RunLimits.prefault({}),
   /** Live scoring behavior. `budget` limits model-judge scorer cost per UTC day, in US dollars. */
   scoring: z
     .object({
@@ -206,8 +284,19 @@ export const Info = z.object({
     .object({
       /** Model name used for extraction instead of the finished agent's model. */
       extractionModel: z.string().trim().min(1).max(200).optional(),
-      /** Embedding model name reserved for semantic memory retrieval. */
-      embedding: z.string().trim().min(1).max(200).optional(),
+      /**
+       * Provider and embedding model for hybrid recall over memory; unset keeps recall lexical. A bare model name, as
+       * once reserved here, names no provider and reads as unset.
+       */
+      embedding: z.preprocess(
+        (value) => (typeof value === "string" ? undefined : value),
+        z
+          .object({
+            provider: Id.Provider,
+            model: z.string().trim().min(1).max(200),
+          })
+          .optional(),
+      ),
       /** Days after which extracted memories are invalidated; unset keeps them until removed. */
       retentionDays: z.number().int().positive().optional(),
       /** Maximum active entries kept in one namespace; older extras are invalidated. */

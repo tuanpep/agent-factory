@@ -25,11 +25,12 @@ Everything is created through the same public HTTP API the two sites use.
   ```bash
   XONE_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
   XONE_BOOTSTRAP_ADMIN_PASSWORD=change-this-password
-  XONE_SECRET_KEYS=k1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+  XONE_SECRET_KEYS=k1:<output of: openssl rand -base64 32>
   XONE_SECRET_KEY_ACTIVE=k1
   ```
   The secret keyring is required because Studio-managed model provider API keys are stored encrypted.
-  Generate a real key for anything other than a local demo.
+  If an earlier demo used the all-zero key from this page, keep it listed as `k1`, add a generated `k2`, make `k2` active
+  and [re-wrap](../docs/security/secrets.md#rotate-the-encryption-key).
 
 ## Quick start (offline, no API key)
 

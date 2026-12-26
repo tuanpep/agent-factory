@@ -7,6 +7,7 @@ import { AgentSpec } from "./agent-spec"
 import { Id } from "./id"
 import { Memory } from "./memory"
 import { Permission } from "./permission"
+import { Provider } from "./provider"
 import { Registry } from "./registry"
 import { Toolbox } from "./toolbox"
 
@@ -262,6 +263,9 @@ export const AgentInfo = z.strictObject({
   /** Studio-managed provider name; unset uses the platform default model. */
   provider: z.string().trim().min(1, "Use a model provider name").max(100).optional(),
   model: z.string().trim().min(1, "Use a model name").max(200).optional(),
+  effort: Provider.Effort.optional(),
+  thinkingBudget: z.number().int().min(1024).optional(),
+  maxOutputTokens: z.number().int().positive().optional(),
   prompt: z.string().default(""),
   prompts: z.array(PromptRef).default([]),
   skills: z.array(SkillRef).default([]),

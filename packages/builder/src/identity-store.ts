@@ -129,6 +129,8 @@ export interface Store {
   userByEmail(email: string): Promise<Account | undefined>
   createUser(account: Account): Promise<void>
   updateUser(account: Account): Promise<void>
+  /** Compare-and-swap of one sealed MFA secret. False when the stored text is not `expected` any more. */
+  replaceMfaSecret(userID: string, field: "secret" | "pendingSecret", expected: string, next: string): Promise<boolean>
   /** Updates an account and revokes all its sessions, personal access tokens and link tokens in one transaction. */
   updateUserAndRevokeSessions(account: Account): Promise<void>
   /** Deletes one account and its sessions, personal access tokens, link tokens and identities. */
@@ -212,6 +214,12 @@ export function memory(): Store {
     },
     createUser: async (account) => void accounts.set(account.id, clone(account)),
     updateUser: async (account) => void accounts.set(account.id, clone(account)),
+    replaceMfaSecret: async (userID, field, expected, next) => {
+      const account = accounts.get(userID)
+      if (!account || account.mfa?.[field] !== expected) return false
+      accounts.set(userID, { ...account, mfa: { ...account.mfa, [field]: next } })
+      return true
+    },
     updateUserAndRevokeSessions: async (account) => {
       accounts.set(account.id, clone(account))
       for (const [tokenHash, session] of sessions) if (session.userID === account.id) sessions.delete(tokenHash)

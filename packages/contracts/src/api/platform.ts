@@ -1,0 +1,97 @@
+export * as PlatformRoutes from "./platform"
+
+import { z } from "zod"
+
+import { Audit } from "../audit"
+import { Evaluation } from "../evaluation"
+import { Health } from "../health"
+import { McpEndpoint } from "../mcp-endpoint"
+import { Preferences } from "../preferences"
+import { Provider } from "../provider"
+import { Registry } from "../registry"
+import { Search } from "../search"
+import { Settings } from "../settings"
+import { Usage } from "../usage"
+
+export const health = {
+  get: { method: "GET", path: "/api/health", response: Health.Info },
+} as const
+
+export const provider = {
+  list: { method: "GET", path: "/api/providers", response: z.array(Provider.Detail) },
+  create: { method: "POST", path: "/api/providers", body: Provider.CreateInput, response: Provider.Detail },
+  get: { method: "GET", path: "/api/providers/:providerID", response: Provider.Detail },
+  update: {
+    method: "PUT",
+    path: "/api/providers/:providerID",
+    body: Provider.UpdateInput,
+    response: Provider.Detail,
+  },
+  remove: { method: "DELETE", path: "/api/providers/:providerID" },
+} as const
+
+export const audit = {
+  toolboxCalls: {
+    method: "GET",
+    path: "/api/audit/toolbox-calls",
+    query: Audit.Query,
+    response: Audit.Export,
+  },
+  auth: {
+    method: "GET",
+    path: "/api/audit/auth",
+    query: Audit.AuthQuery,
+    response: Audit.AuthExport,
+  },
+  config: {
+    method: "GET",
+    path: "/api/audit/config",
+    query: Audit.ConfigQuery,
+    response: Audit.ConfigExport,
+  },
+} as const
+
+export const usage = {
+  get: { method: "GET", path: "/api/usage", query: Usage.Query, response: Usage.Report },
+} as const
+
+export const settings = {
+  get: { method: "GET", path: "/api/settings", response: Settings.Detail },
+  update: { method: "PUT", path: "/api/settings", body: Settings.UpdateInput, response: Settings.Detail },
+  ceiling: { method: "GET", path: "/api/settings/ceiling", response: Registry.CeilingDetail },
+  /** Recompiles every agent; runs already going keep their rules. */
+  setCeiling: {
+    method: "PUT",
+    path: "/api/settings/ceiling",
+    body: Registry.CeilingUpdate,
+    response: Registry.CeilingDetail,
+  },
+  preferences: { method: "GET", path: "/api/settings/preferences", response: Preferences.Detail },
+  updatePreferences: {
+    method: "PATCH",
+    path: "/api/settings/preferences",
+    body: Preferences.UpdateInput,
+    response: Preferences.Detail,
+  },
+} as const
+
+/**
+ * The streamable HTTP MCP endpoint: JSON-RPC over POST, the server's SSE stream over GET and the session end
+ * over DELETE. Bearer tokens only; the bodies are MCP messages, not the API's JSON shapes. `?session=true`
+ * maps the MCP session to one Yellow Duck session for follow-up calls.
+ */
+export const mcp = {
+  post: { method: "POST", path: "/api/mcp", query: McpEndpoint.Query },
+  stream: { method: "GET", path: "/api/mcp" },
+  remove: { method: "DELETE", path: "/api/mcp" },
+} as const
+
+/** The signed-in user's own consent to sampled evaluation of their runs. */
+export const evaluationConsent = {
+  get: { method: "GET", path: "/api/evaluation-consent", response: Evaluation.Consent },
+  put: { method: "PUT", path: "/api/evaluation-consent", body: Evaluation.Consent, response: Evaluation.Consent },
+} as const
+
+export const search = {
+  query: { method: "GET", path: "/api/search", query: Search.Query, response: Search.Result },
+} as const

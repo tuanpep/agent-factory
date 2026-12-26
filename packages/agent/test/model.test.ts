@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test"
 
 import { Model } from "../src/model"
+import { ModelCapabilities } from "../src/model/capabilities"
 import { OpenAIModel } from "../src/model/openai"
 import { ScriptedModel } from "../src/model/scripted"
 
@@ -238,13 +239,13 @@ describe("OpenAIModel user content parts and reasoning", () => {
     },
   })
   afterAll(() => server.stop(true))
-  const model = (id: string, vision?: boolean) =>
+  const model = (id: string, vision = true) =>
     OpenAIModel.create({
       apiKey: "k",
       baseURL: `${server.url}v1`,
       model: id,
       maxTokens: 16,
-      ...(vision === undefined ? {} : { vision }),
+      capabilities: ModelCapabilities.resolve("openai-compatible", id, { vision }),
     })
   const attachments = {
     read: async (id: string) =>

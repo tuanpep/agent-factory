@@ -60,6 +60,9 @@ export const MATRIX: Record<string, Policy> = {
   "secret.put": "recent",
   "secret.remove": "recent",
 
+  "keyring.status": "admin-recent",
+  "keyring.rewrap": "admin-recent",
+
   "memory.list": "authenticated",
   "memory.approve": "authenticated",
   "memory.discard": "authenticated",
@@ -86,7 +89,9 @@ export const MATRIX: Record<string, Policy> = {
   "knowledge.download": "authenticated",
   "knowledge.documentText": "authenticated",
   "knowledge.removeDocument": "authenticated",
+  "knowledge.retryIndexing": "authenticated",
 
+  // Shared connections also need a recent sign-in; the handler checks, as the policy cannot see the scope.
   "connection.list": "authenticated",
   "connection.create": "authenticated",
   "connection.get": "authenticated",
@@ -103,6 +108,8 @@ export const MATRIX: Record<string, Policy> = {
 
   "agent.list": "authenticated",
   "agent.create": "admin-recent",
+  "agent.suggest": "admin",
+  "agent.createDraft": "admin-recent",
   "agent.get": "authenticated",
   "agent.update": "authenticated",
   "agent.draft": "authenticated",
@@ -134,10 +141,13 @@ export const MATRIX: Record<string, Policy> = {
   "agent.rejectChange": "authenticated",
   "agent.rebaseChange": "authenticated",
   "agent.scores": "authenticated",
+  "agent.scoreLabels": "authenticated",
+  "agent.scoreRuns": "authenticated",
   "agent.evaluations": "authenticated",
 
   "agentTest.list": "authenticated",
   "agentTest.create": "admin",
+  "agentTest.generate": "admin",
   "agentTest.get": "authenticated",
   "agentTest.update": "admin",
   "agentTest.remove": "admin",
@@ -227,6 +237,7 @@ export const MATRIX: Record<string, Policy> = {
   "audit.config": "admin",
 
   "registry.list": "authenticated",
+  "registry.items": "authenticated",
   "registry.create": "admin-recent",
   "registry.get": "authenticated",
   "registry.update": "authenticated",
@@ -286,6 +297,7 @@ export const MATRIX: Record<string, Policy> = {
   "run.review": "authenticated",
   "run.input": "authenticated",
   "run.scores": "authenticated",
+  "run.labelScore": "authenticated",
   "run.evaluations": "authenticated",
   "evaluationConsent.get": "authenticated",
   "evaluationConsent.put": "authenticated",
@@ -303,6 +315,7 @@ export const MATRIX: Record<string, Policy> = {
   "session.update": "authenticated",
   "session.remove": "authenticated",
   "session.upload": "authenticated",
+  "session.branch": "authenticated",
 
   "wait.list": "authenticated",
   "wait.get": "authenticated",

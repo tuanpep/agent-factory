@@ -251,3 +251,26 @@ it("validates an update's provided API key", () => {
     );
   }
 });
+
+it("sends capability records as JSON, and clears them on update when blank", () => {
+  const form = {
+    name: "OpenAI",
+    models: ["local-model"],
+    baseUrl: "",
+    apiKey: "sk-valid-secret",
+  };
+  expect(
+    createProviderInput({
+      ...form,
+      capabilities: '{"local-model":{"vision":true}}',
+    }),
+  ).toMatchObject({
+    input: { capabilities: { "local-model": { vision: true } } },
+  });
+  expect(
+    updateProviderInput({ ...form, capabilities: "" }, 1),
+  ).toMatchObject({ input: { capabilities: {} } });
+  expect(
+    createProviderInput({ ...form, capabilities: "{bad" }),
+  ).toEqual({ issues: { capabilities: "Enter valid JSON." } });
+});

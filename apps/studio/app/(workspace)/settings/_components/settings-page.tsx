@@ -4,6 +4,7 @@ import {
   Alert,
   Button,
   Group,
+  NumberInput,
   Paper,
   PasswordInput,
   Select,
@@ -22,6 +23,7 @@ import {
   FieldIssueSummary,
   fieldAnchorId,
 } from "@/app/_components/field-issue-summary";
+import { useOptionalAuth } from "@/app/_components/auth/auth-context";
 import { FormSection } from "@/app/_components/form-section";
 import {
   PlatformSettingsPage,
@@ -34,6 +36,11 @@ import { issueAt } from "@/app/_lib/issues";
 import { invalidate } from "@/app/_lib/use-request";
 import { hasPermissiveWildcard } from "../_lib/permission-rules";
 import {
+  rerankerDraft,
+  validateReranker,
+  type RerankerDraft,
+} from "../_lib/reranker-settings";
+import {
   blankProvider,
   draftOf,
   githubProvider,
@@ -41,6 +48,7 @@ import {
   validateSsoSettings,
   type SsoProviderDraft,
 } from "../_lib/sso-settings";
+import { validateRunLimits } from "../_lib/run-limits";
 
 function SsoSettingsForm({
   settings,
@@ -54,10 +62,28 @@ function SsoSettingsForm({
   onReload: () => void;
 }) {
   const t = useTranslations("Settings");
+  const adminID = useOptionalAuth()?.user.id;
   const [drafts, setDrafts] = useState<SsoProviderDraft[]>(() =>
     settings.sso.providers.map(draftOf),
   );
+  const [exportContent, setExportContent] = useState(
+    settings.telemetry.exportContent,
+  );
+  const [reranker, setReranker] = useState(() =>
+    rerankerDraft(settings.knowledge.reranker),
+  );
+  const [perUser, setPerUser] = useState<number | string>(
+    settings.runLimits.perUser ?? "",
+  );
+  const [total, setTotal] = useState<number | string>(
+    settings.runLimits.total ?? "",
+  );
   const { issues, pending } = form;
+
+  function updateReranker(patch: Partial<RerankerDraft>) {
+    form.touched();
+    setReranker((current) => ({ ...current, ...patch }));
+  }
 
   function update(index: number, patch: Partial<SsoProviderDraft>) {
     form.touched();
@@ -80,17 +106,27 @@ function SsoSettingsForm({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const parsed = validateSsoSettings(drafts);
-    if ("issues" in parsed) {
-      form.invalid(parsed.issues);
+    const parsed = validateSsoSettings(drafts, adminID);
+    const ranking = validateReranker(reranker);
+    const limits = validateRunLimits({ perUser, total });
+    if ("issues" in parsed || "issues" in ranking || "issues" in limits) {
+      form.invalid({
+        ...("issues" in parsed ? parsed.issues : {}),
+        ...("issues" in ranking ? ranking.issues : {}),
+        ...("issues" in limits ? limits.issues : {}),
+      });
       return;
     }
+    const writes = [
+      ...parsed.secrets,
+      ...(ranking.secret ? [ranking.secret] : []),
+    ];
     const saved = await form.save(async () => {
       const secrets = await client.secret.list();
       const revisions = new Map(
         secrets.map((secret) => [secret.name, secret.revision]),
       );
-      for (const secret of parsed.secrets) {
+      for (const secret of writes) {
         const revision = revisions.get(secret.name);
         await client.secret.put(secret.name, {
           value: secret.value,
@@ -100,10 +136,14 @@ function SsoSettingsForm({
       return client.settings.update({
         ...settings,
         sso: { providers: parsed.providers },
+        telemetry: { exportContent },
+        knowledge: { ...settings.knowledge, reranker: ranking.reranker },
+        runLimits: limits.runLimits,
       });
     });
     if (!saved) return;
     setDrafts(parsed.providers.map(draftOf));
+    setReranker(rerankerDraft(ranking.reranker));
     invalidate("secret.list");
   }
 
@@ -338,13 +378,140 @@ function SsoSettingsForm({
             );
           })}
         </FormSection>
+        <FormSection id="reranker-settings" title={t("reranker.title")}>
+          <Switch
+            label={t("reranker.enabled")}
+            description={t("reranker.enabledHint")}
+            checked={reranker.enabled}
+            onChange={(event) =>
+              updateReranker({ enabled: event.currentTarget.checked })
+            }
+            disabled={pending}
+          />
+          {reranker.enabled && (
+            <Stack gap="md">
+              <TextInput
+                id={fieldAnchorId("reranker.url")}
+                label={t("reranker.url")}
+                description={t("reranker.urlHint")}
+                autoComplete="off"
+                placeholder="https://rerank.example.com/v1/rerank"
+                required
+                value={reranker.url}
+                onChange={(event) =>
+                  updateReranker({ url: event.currentTarget.value })
+                }
+                error={issueAt(issues, "reranker.url")}
+                disabled={pending}
+              />
+              <TextInput
+                id={fieldAnchorId("reranker.model")}
+                label={t("reranker.model")}
+                autoComplete="off"
+                value={reranker.model}
+                onChange={(event) =>
+                  updateReranker({ model: event.currentTarget.value })
+                }
+                error={issueAt(issues, "reranker.model")}
+                disabled={pending}
+              />
+              <TextInput
+                id={fieldAnchorId("reranker.apiKeyRef")}
+                label={t("reranker.apiKeyRef")}
+                description={t("reranker.apiKeyRefHint")}
+                autoComplete="off"
+                placeholder="RERANKER_API_KEY"
+                value={reranker.apiKeyRef}
+                onChange={(event) =>
+                  updateReranker({ apiKeyRef: event.currentTarget.value })
+                }
+                error={issueAt(issues, "reranker.apiKeyRef")}
+                disabled={pending}
+              />
+              <PasswordInput
+                id={fieldAnchorId("reranker.apiKey")}
+                label={t("reranker.apiKey")}
+                description={t("reranker.apiKeyHint")}
+                autoComplete="new-password"
+                value={reranker.apiKey}
+                onChange={(event) =>
+                  updateReranker({ apiKey: event.currentTarget.value })
+                }
+                error={issueAt(issues, "reranker.apiKey")}
+                disabled={pending}
+              />
+              <NumberInput
+                id={fieldAnchorId("reranker.timeoutMs")}
+                label={t("reranker.timeoutMs")}
+                description={t("reranker.timeoutMsHint")}
+                min={100}
+                max={10000}
+                value={reranker.timeoutMs}
+                onChange={(value) => updateReranker({ timeoutMs: value })}
+                error={issueAt(issues, "reranker.timeoutMs")}
+                disabled={pending}
+              />
+              <NumberInput
+                id={fieldAnchorId("reranker.candidates")}
+                label={t("reranker.candidates")}
+                description={t("reranker.candidatesHint")}
+                min={2}
+                max={50}
+                value={reranker.candidates}
+                onChange={(value) => updateReranker({ candidates: value })}
+                error={issueAt(issues, "reranker.candidates")}
+                disabled={pending}
+              />
+            </Stack>
+          )}
+        </FormSection>
+        <FormSection id="run-limit-settings" title={t("runLimits.title")}>
+          <Text size="sm" c="dimmed">
+            {t("runLimits.hint")}
+          </Text>
+          {(
+            [
+              ["perUser", perUser, setPerUser],
+              ["total", total, setTotal],
+            ] as const
+          ).map(([key, value, set]) => (
+            <NumberInput
+              key={key}
+              id={fieldAnchorId(`runLimits.${key}`)}
+              label={t(`runLimits.${key}`)}
+              placeholder={t("runLimits.unlimited")}
+              min={1}
+              allowDecimal={false}
+              allowNegative={false}
+              value={value}
+              onChange={(next) => {
+                form.touched();
+                set(next);
+              }}
+              error={issueAt(issues, `runLimits.${key}`)}
+              disabled={pending}
+            />
+          ))}
+        </FormSection>
+        <FormSection id="telemetry-settings" title={t("telemetry.title")}>
+          <Switch
+            label={t("telemetry.exportContent")}
+            description={t("telemetry.exportContentHint")}
+            checked={exportContent}
+            onChange={(event) => {
+              form.touched();
+              setExportContent(event.currentTarget.checked);
+            }}
+            disabled={pending}
+          />
+        </FormSection>
         <SettingsSubmit form={form} />
       </Stack>
     </form>
   );
 }
 
-/** Admin platform settings: OIDC single sign-on providers with write-only client secrets. */
+/** Admin platform settings: single sign-on providers, the knowledge search reranker, run limits and telemetry content. */
 export function SettingsPage() {
   const t = useTranslations("Settings");
   return (

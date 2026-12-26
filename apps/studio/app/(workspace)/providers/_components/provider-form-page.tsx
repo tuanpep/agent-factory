@@ -75,10 +75,16 @@ function ProviderForm({
   const [kind, setKind] = useState<Provider.Kind>(
     editing?.kind ?? "openai-compatible",
   );
+  const [api, setApi] = useState<Provider.Api>(
+    editing?.api ?? "chat-completions",
+  );
   const [models, setModels] = useState<string[]>(editing?.models ?? []);
   const [baseUrl, setBaseUrl] = useState(editing?.baseUrl ?? "");
   const [pricing, setPricing] = useState(
     editing?.pricing ? JSON.stringify(editing.pricing, null, 2) : "",
+  );
+  const [capabilities, setCapabilities] = useState(
+    editing?.capabilities ? JSON.stringify(editing.capabilities, null, 2) : "",
   );
   const [apiKey, setApiKey] = useState("");
   const [issues, setIssues] = useState<Issues>({});
@@ -106,7 +112,21 @@ function ProviderForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(undefined);
-    const form = { name, kind, models, baseUrl, apiKey, pricing };
+    const form = {
+      name,
+      kind,
+      // The default is left unsent unless a stored choice is being changed.
+      ...(kind === "openai-compatible" &&
+      (api === "responses" || editing?.api)
+        ? { api }
+        : {}),
+      models,
+      baseUrl,
+      apiKey,
+      pricing,
+      // Blank clears stored records, so it is sent only when there are some.
+      ...(capabilities.trim() || editing?.capabilities ? { capabilities } : {}),
+    };
     if (editing) {
       const found = updateProviderInput(form, revision ?? editing.revision);
       if ("issues" in found) {
@@ -198,6 +218,24 @@ function ProviderForm({
               error={issues.kind}
               disabled={pending}
             />
+            {kind === "openai-compatible" && (
+              <Select
+                id={fieldAnchorId("api")}
+                label={t("fields.api")}
+                description={t("apiHint")}
+                data={Provider.Api.options.map((value) => ({
+                  value,
+                  label: t(`apis.${value}`),
+                }))}
+                value={api}
+                onChange={(value) => {
+                  if (value) setApi(Provider.Api.parse(value));
+                }}
+                allowDeselect={false}
+                error={issues.api}
+                disabled={pending}
+              />
+            )}
             <TagsInput
               id={fieldAnchorId("models")}
               label={t("fields.models")}
@@ -229,6 +267,17 @@ function ProviderForm({
               value={pricing}
               onChange={setPricing}
               error={issueAt(issues, "pricing")}
+              minRows={4}
+              disabled={pending}
+            />
+            <JsonField
+              id={fieldAnchorId("capabilities")}
+              label={t("fields.capabilities")}
+              description={t("capabilitiesHint")}
+              placeholder={t("capabilitiesPlaceholder")}
+              value={capabilities}
+              onChange={setCapabilities}
+              error={issueAt(issues, "capabilities")}
               minRows={4}
               disabled={pending}
             />

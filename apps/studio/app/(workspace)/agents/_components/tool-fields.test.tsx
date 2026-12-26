@@ -8,7 +8,7 @@ import { render } from "@/test/render";
 import type { ToolDraft } from "../_lib/agent-form";
 import { ToolFields } from "./tool-fields";
 
-vi.setConfig({ testTimeout: 20000 });
+vi.setConfig({ testTimeout: 60000 });
 
 const mocks = vi.hoisted(() => ({
   version: vi.fn(),

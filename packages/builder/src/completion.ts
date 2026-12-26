@@ -89,6 +89,7 @@ export function compile(
         return {
           model: providers.model(chosen.provider, chosen.model),
           messages,
+          outputSchema: Scoring.VERDICT_SCHEMA,
           estimate: { tokens: sent + output, cost: Host.costOf({ input: sent, output }, price) },
           price: (usage) => Host.costOf(usage, price),
         }

@@ -249,6 +249,7 @@ test("a reply streams in place, folds its steps and offers icon actions", async 
       case `/api/sessions/${session.id}`:
         return route.fulfill({ json: { session, runs: [earlier, run] } });
       case "/api/runs":
+        return route.fulfill({ json: { items: [], nextCursor: null } });
       case `/api/runs/${run.id}/artifacts`:
       case `/api/runs/${earlier.id}/artifacts`:
         return route.fulfill({ json: [] });
@@ -438,6 +439,7 @@ test("fresh large text fades but buffered text does not replay when reopened", a
       case `/api/sessions/${session.id}`:
         return route.fulfill({ json: { session, runs: [run] } });
       case "/api/runs":
+        return route.fulfill({ json: { items: [], nextCursor: null } });
       case `/api/runs/${run.id}/artifacts`:
         return route.fulfill({ json: [] });
       case `/api/runs/${run.id}/events`:
