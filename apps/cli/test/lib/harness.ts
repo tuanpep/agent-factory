@@ -14,6 +14,7 @@ import { ToolboxStore } from "@xone/builder/toolbox-store"
 import { Server } from "../../../server/src/server"
 import { ADMIN, adminSession } from "../../../server/test/lib/client"
 import { tmpProject } from "../../../../packages/agent/test/lib/project"
+import { Cli } from "../../src/cli"
 
 /** Start the real server on port 0 with memory stores and a seeded admin account. `replies` script the platform model. */
 export async function startFactory(replies: Parameters<typeof ScriptedModel.create>[0] = []) {
@@ -143,22 +144,49 @@ interface CliResult {
   exitCode: number
 }
 
-/** Run the real CLI entrypoint in a subprocess, with runtime environment credentials. */
+interface CliTarget {
+  url: string
+  token: string
+  email: string
+  password: string
+}
+
+interface CliOptions {
+  credentials?: boolean
+  env?: Record<string, string>
+}
+
+/**
+ * Run one real CLI command in this process, with its own directory, environment and output. Starting a process per
+ * command costs far more than the command, so only `spawnCli` does that.
+ */
 export async function runCli(
-  factory: { url: string; token: string; email: string; password: string },
+  target: CliTarget,
   directory: string,
   args: string[],
-  options: { credentials?: boolean; env?: Record<string, string> } = {},
+  options: CliOptions = {},
 ): Promise<CliResult> {
-  const base: Record<string, string> = {}
-  for (const [key, value] of Object.entries(process.env))
-    if (value !== undefined && !key.startsWith("XONE_")) base[key] = value
-  const auth = options.credentials
-    ? { XONE_EMAIL: factory.email, XONE_PASSWORD: factory.password }
-    : { XONE_TOKEN: factory.token }
+  const stdout: string[] = []
+  const stderr: string[] = []
+  const exitCode = await Cli.run(args, {
+    cwd: directory,
+    env: cliEnv(target, options),
+    stdout: (text) => stdout.push(text),
+    stderr: (text) => stderr.push(text),
+  })
+  return { stdout: stdout.join(""), stderr: stderr.join(""), exitCode }
+}
+
+/** Run the CLI entrypoint in a subprocess, to cover arguments, environment, directory, output and exit code. */
+export async function spawnCli(
+  target: CliTarget,
+  directory: string,
+  args: string[],
+  options: CliOptions = {},
+): Promise<CliResult> {
   const proc = Bun.spawn([process.execPath, path.resolve(import.meta.dir, "../../src/main.ts"), ...args], {
     cwd: directory,
-    env: { ...base, XONE_SERVER_URL: factory.url, ...auth, ...options.env },
+    env: cliEnv(target, options),
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -168,4 +196,15 @@ export async function runCli(
     proc.exited,
   ])
   return { stdout, stderr, exitCode }
+}
+
+function cliEnv(target: CliTarget, options: CliOptions) {
+  return {
+    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("XONE_"))),
+    XONE_SERVER_URL: target.url,
+    ...(options.credentials
+      ? { XONE_EMAIL: target.email, XONE_PASSWORD: target.password }
+      : { XONE_TOKEN: target.token }),
+    ...options.env,
+  }
 }

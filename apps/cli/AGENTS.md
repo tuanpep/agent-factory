@@ -58,7 +58,7 @@ expose yet. Registry and agent manifests use the typed `Client` methods (`regist
 ## Tests
 
 `bun test` inside `apps/cli` starts the real server on port 0 with memory stores (via the server's test harness) and
-runs the CLI entrypoint in a subprocess against it and a local HTTP upstream. It covers the toolbox commands plus
-skill/prompt/policy/agent validate, diff, push, pull, promote, locks, admin rights and agent tests with release gates.
-Pure tests cover the diff and
-test evaluator. No mocks.
+runs `Cli.run` in-process against it and a local HTTP upstream (`runCli`), because one process per command made the
+suite time out in CI. `main.test.ts` runs the entrypoint in a subprocess (`spawnCli`). The suite covers the toolbox
+commands plus skill/prompt/policy/agent validate, diff, push, pull, promote, locks, admin rights and agent tests with
+release gates. Pure tests cover the diff and test evaluator. No mocks.

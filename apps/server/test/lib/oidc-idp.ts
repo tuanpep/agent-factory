@@ -15,11 +15,30 @@ export interface StartedAuthorization {
   code: string
 }
 
+export interface TokenCall {
+  authorization: string | null
+  body: URLSearchParams
+}
+
 interface PendingCode {
   nonce: string
   challenge: string
   redirectUri: string
   claims: IdpClaims
+}
+
+export interface IdpOptions {
+  clientID: string
+  clientSecret: string
+  /** When set, discovery advertises these token endpoint authentication methods. */
+  authMethods?: string[]
+  /**
+   * Compare HTTP Basic credentials without undoing RFC 6749 form-urlencoded escaping.
+   * Google behaves this way, so `%2D` / `%2E` in the client ID fail as `invalid_client`.
+   */
+  literalBasic?: boolean
+  /** Advertise and send the RFC 9207 `iss` callback parameter, as Google does. */
+  includeIss?: boolean
 }
 
 export interface Idp {
@@ -28,31 +47,43 @@ export interface Idp {
   clientSecret: string
   discoveryRequests: () => number
   tokenRequests: () => URLSearchParams[]
+  tokenCalls: () => TokenCall[]
   authorize(authorizationUrl: string, claims: IdpClaims): StartedAuthorization
   close(): void
 }
 
 /** Minimal real OIDC authorization server for tests: discovery, authorization codes, PKCE and token exchange. */
-export function startIdp(options: { clientID: string; clientSecret: string }): Idp {
+export function startIdp(options: IdpOptions): Idp {
   const { clientID, clientSecret } = options
   const codes = new Map<string, PendingCode>()
   const tokenRequests: URLSearchParams[] = []
+  const tokenCalls: TokenCall[] = []
   let discoveryRequests = 0
   let issuer = ""
 
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url")
 
+  function basicCredentials(authorization: string) {
+    if (!authorization.startsWith("Basic ")) return { id: "", secret: "" }
+    const decoded = Buffer.from(authorization.slice("Basic ".length), "base64").toString()
+    const separator = decoded.indexOf(":")
+    if (separator < 0) return { id: "", secret: "" }
+    const id = decoded.slice(0, separator)
+    const secret = decoded.slice(separator + 1)
+    if (options.literalBasic) return { id, secret }
+    return { id: decodeURIComponent(id), secret: decodeURIComponent(secret) }
+  }
+
   async function token(request: Request) {
-    const authorization = request.headers.get("authorization") ?? ""
-    const credentials = authorization.startsWith("Basic ")
-      ? Buffer.from(authorization.slice("Basic ".length), "base64").toString()
-      : ""
-    const separator = credentials.indexOf(":")
-    const basicID = separator < 0 ? "" : decodeURIComponent(credentials.slice(0, separator))
-    const basicSecret = separator < 0 ? "" : decodeURIComponent(credentials.slice(separator + 1))
-    if (basicID !== clientID || basicSecret !== clientSecret)
-      return Response.json({ error: "invalid_client" }, { status: 401 })
+    const authorization = request.headers.get("authorization")
     const body = new URLSearchParams(await request.text())
+    tokenCalls.push({ authorization, body })
+    const basic = basicCredentials(authorization ?? "")
+    const postedID = body.get("client_id")
+    const postedSecret = body.get("client_secret")
+    const basicOK = basic.id === clientID && basic.secret === clientSecret
+    const postOK = postedID === clientID && postedSecret === clientSecret
+    if (!basicOK && !postOK) return Response.json({ error: "invalid_client" }, { status: 401 })
     tokenRequests.push(body)
     if (body.get("grant_type") !== "authorization_code")
       return Response.json({ error: "invalid_grant" }, { status: 400 })
@@ -93,6 +124,8 @@ export function startIdp(options: { clientID: string; clientSecret: string }): I
           authorization_endpoint: `${issuer}/authorize`,
           token_endpoint: `${issuer}/token`,
           id_token_signing_alg_values_supported: ["RS256"],
+          ...(options.authMethods ? { token_endpoint_auth_methods_supported: options.authMethods } : {}),
+          ...(options.includeIss ? { authorization_response_iss_parameter_supported: true } : {}),
         })
       }
       if (url.pathname === "/token" && request.method === "POST") return token(request)
@@ -109,6 +142,7 @@ export function startIdp(options: { clientID: string; clientSecret: string }): I
     clientSecret,
     discoveryRequests: () => discoveryRequests,
     tokenRequests: () => tokenRequests,
+    tokenCalls: () => tokenCalls,
     authorize(authorizationUrl, claims) {
       const url = new URL(authorizationUrl)
       if (`${url.origin}${url.pathname}` !== `${issuer}/authorize`) throw new Error("Unexpected authorization endpoint")
@@ -122,6 +156,7 @@ export function startIdp(options: { clientID: string; clientSecret: string }): I
       const callback = new URL(redirectUri)
       callback.searchParams.set("code", code)
       callback.searchParams.set("state", state)
+      if (options.includeIss) callback.searchParams.set("iss", issuer)
       return { callbackUrl: callback.href, params, code }
     },
     close: () => void server.stop(true),

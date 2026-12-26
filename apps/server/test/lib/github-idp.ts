@@ -24,6 +24,7 @@ export interface GithubIdp {
   clientID: string
   clientSecret: string
   tokenRequests: () => URLSearchParams[]
+  emailRequests: () => string[]
   authorize(authorizationUrl: string, profile: GithubProfile): StartedAuthorization
   close(): void
 }
@@ -34,24 +35,30 @@ export function startGithubIdp(options: { clientID: string; clientSecret: string
   const codes = new Map<string, PendingCode>()
   const tokens = new Map<string, GithubProfile>()
   const tokenRequests: URLSearchParams[] = []
+  const emailRequests: string[] = []
   let issuer = ""
 
   async function token(request: Request) {
     const params = new URLSearchParams(await request.text())
     tokenRequests.push(params)
+    // GitHub answers refused grants with HTTP 200 and an `error` field when Accept asks for JSON.
     if (params.get("client_id") !== clientID || params.get("client_secret") !== clientSecret)
-      return Response.json({ error: "invalid_client" }, { status: 401 })
+      return Response.json({ error: "incorrect_client_credentials" })
     const pending = codes.get(params.get("code") ?? "")
-    if (!pending) return Response.json({ error: "invalid_grant" }, { status: 400 })
+    if (!pending) return Response.json({ error: "bad_verification_code" })
     codes.delete(params.get("code") ?? "")
-    if (params.get("redirect_uri") !== pending.redirectUri)
-      return Response.json({ error: "invalid_grant" }, { status: 400 })
+    if (params.get("redirect_uri") !== pending.redirectUri) return Response.json({ error: "redirect_uri_mismatch" })
     const verifier = params.get("code_verifier") ?? ""
     const challenge = createHash("sha256").update(verifier).digest("base64url")
-    if (challenge !== pending.challenge) return Response.json({ error: "invalid_grant" }, { status: 400 })
+    if (challenge !== pending.challenge) return Response.json({ error: "bad_verification_code" })
     const access = `gho_${crypto.randomUUID()}`
     tokens.set(access, pending.profile)
-    return Response.json({ access_token: access, token_type: "bearer", scope: "read:user,user:email" })
+    if (request.headers.get("accept")?.includes("application/json"))
+      return Response.json({ access_token: access, token_type: "bearer", scope: "read:user,user:email" })
+    return new Response(
+      new URLSearchParams({ access_token: access, token_type: "bearer", scope: "read:user,user:email" }).toString(),
+      { headers: { "content-type": "application/x-www-form-urlencoded" } },
+    )
   }
 
   function profileOf(request: Request) {
@@ -72,6 +79,7 @@ export function startGithubIdp(options: { clientID: string; clientSecret: string
         return Response.json({ id: profile.id, login: profile.login, name: profile.name ?? null })
       }
       if (url.pathname === "/user/emails") {
+        emailRequests.push(url.href)
         const profile = profileOf(request)
         if (!profile) return new Response("unauthorized", { status: 401 })
         return Response.json(
@@ -95,6 +103,7 @@ export function startGithubIdp(options: { clientID: string; clientSecret: string
     clientID,
     clientSecret,
     tokenRequests: () => tokenRequests,
+    emailRequests: () => emailRequests,
     authorize(authorizationUrl, profile) {
       const url = new URL(authorizationUrl)
       if (`${url.origin}${url.pathname}` !== `${issuer}/login/oauth/authorize`)

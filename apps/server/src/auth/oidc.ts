@@ -2,6 +2,7 @@ export * as Oidc from "./oidc"
 
 import {
   ClientSecretBasic,
+  ClientSecretPost,
   allowInsecureRequests,
   authorizationCodeGrantRequest,
   calculatePKCECodeChallenge,
@@ -15,6 +16,7 @@ import {
   validateAuthResponse,
   type AuthorizationServer,
   type Client,
+  type ClientAuth,
 } from "oauth4webapi"
 
 /** Pending login transactions expire after ten minutes. */
@@ -63,6 +65,19 @@ function insecureIssuer(issuer: URL) {
 
 function requestOptions(insecure: boolean) {
   return insecure ? { [allowInsecureRequests]: true } : {}
+}
+
+/**
+ * Prefer `client_secret_post` when the provider advertises it. `oauth4webapi`'s `ClientSecretBasic` applies the
+ * RFC 6749 form-urlencoded transform (`-` -> `%2D`, `.` -> `%2E`, `_` -> `%5F`) before Base64. Google compares
+ * the Basic payload literally, so every Google client ID (`*.apps.googleusercontent.com`) is rejected as
+ * `invalid_client`. Posting the secret in the body avoids that encoding and is what Google lists first.
+ * When discovery omits the method list, OIDC defaults to `client_secret_basic`.
+ */
+function clientAuthentication(authorizationServer: AuthorizationServer, clientSecret: string): ClientAuth {
+  const methods = authorizationServer.token_endpoint_auth_methods_supported
+  if (methods?.includes("client_secret_post")) return ClientSecretPost(clientSecret)
+  return ClientSecretBasic(clientSecret)
 }
 
 async function discover(issuer: URL): Promise<Metadata> {
@@ -122,7 +137,7 @@ export async function complete(
   const response = await authorizationCodeGrantRequest(
     authorizationServer,
     client,
-    ClientSecretBasic(clientSecret),
+    clientAuthentication(authorizationServer, clientSecret),
     validated,
     redirectUri,
     transaction.codeVerifier,
