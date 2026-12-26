@@ -1,5 +1,7 @@
+import { SQL } from "bun"
 import { describe, expect, test } from "bun:test"
 
+import { Migrations } from "@xone/agent/store/migrations"
 import { Id } from "@xone/contracts/id"
 
 import { tmpDatabase } from "../../agent/test/lib/postgres"
@@ -53,19 +55,28 @@ async function memoryStores() {
   return { stores, async [Symbol.asyncDispose]() {} }
 }
 
+/** The five stores share one small pool: a pool each runs the test server out of connections. */
 async function postgresStores() {
   const database = await tmpDatabase()
+  const sql = new SQL({ url: database.url, max: 4 })
+  await Migrations.applyAll(sql, [
+    PostgresSecretStore.migration,
+    PostgresProviderStore.migration,
+    PostgresConnectionStore.migration,
+    PostgresIdentityStore.migration,
+    PostgresChannelStore.migration,
+  ])
   const stores: Rewrap.Stores = {
-    secrets: await PostgresSecretStore.open(database.url),
-    providers: await PostgresProviderStore.open(database.url),
-    connections: await PostgresConnectionStore.open(database.url),
-    identity: await PostgresIdentityStore.open(database.url),
-    channels: await PostgresChannelStore.open(database.url),
+    secrets: PostgresSecretStore.connect(sql),
+    providers: PostgresProviderStore.connect(sql),
+    connections: PostgresConnectionStore.connect(sql),
+    identity: PostgresIdentityStore.connect(sql),
+    channels: PostgresChannelStore.connect(sql),
   }
   return {
     stores,
     async [Symbol.asyncDispose]() {
-      await Promise.all(Object.values(stores).map((store) => store.close()))
+      await sql.close()
       await database[Symbol.asyncDispose]()
     },
   }
