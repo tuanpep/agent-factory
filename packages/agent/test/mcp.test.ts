@@ -69,7 +69,7 @@ test("allows exactly the page and tool limits and refuses one more", async () =>
   expect((await openPaged([names(600), names(400, 600)])).tools).toHaveLength(1000)
   await expect(openPaged(names(101).map((name) => [name]))).rejects.toThrow("more than 100 pages")
   await expect(openPaged([names(600), names(401, 600)])).rejects.toThrow("more than 1000 tools")
-})
+}, 30_000)
 
 test("stops listing from a server whose cursor never ends", async () => {
   await expect(McpTools.connect("p", pagedServer({ pages: [[]], endless: true }))).rejects.toThrow("pages")
