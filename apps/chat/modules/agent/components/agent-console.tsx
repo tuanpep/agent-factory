@@ -288,7 +288,7 @@ export function AgentConsole() {
             wrap="nowrap"
           >
             <Group gap="xs" wrap="nowrap" miw={0}>
-              <DuckMark size={24} />
+              <DuckMark />
               <Text fw={600} size="sm" truncate>
                 {app("name")}
               </Text>

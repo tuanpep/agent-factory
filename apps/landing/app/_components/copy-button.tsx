@@ -4,7 +4,16 @@ import { useEffect, useState } from "react";
 
 type Labels = { copy: string; copied: string; failed: string };
 
-export function CopyButton({ text, labels }: { text: string; labels: Labels }) {
+export function CopyButton({
+  text,
+  labels,
+  describedBy,
+}: {
+  text: string;
+  labels: Labels;
+  /** The heading that says what is being copied. */
+  describedBy: string;
+}) {
   const [state, setState] = useState<keyof Labels>("copy");
 
   useEffect(() => {
@@ -23,7 +32,7 @@ export function CopyButton({ text, labels }: { text: string; labels: Labels }) {
       );
 
   return (
-    <button type="button" onClick={copy}>
+    <button type="button" onClick={copy} aria-describedby={describedBy}>
       <span aria-live="polite">{labels[state]}</span>
     </button>
   );
