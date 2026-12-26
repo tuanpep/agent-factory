@@ -285,7 +285,7 @@ describe("provider store contract", () => {
               createdAt,
               updatedAt: createdAt,
             }),
-            sealed: await box.seal(idA, "API_KEY", "secret-a"),
+            sealed: await box.seal(idA, "API_KEY", "secret-a", "provider-key"),
           }
           const b = {
             info: Provider.Info.parse({
@@ -295,7 +295,7 @@ describe("provider store contract", () => {
               createdAt,
               updatedAt: createdAt,
             }),
-            sealed: await box.seal(idB, "API_KEY", "secret-b"),
+            sealed: await box.seal(idB, "API_KEY", "secret-b", "provider-key"),
           }
           const createdA = await store.create(a)
           await store.create(b)
@@ -305,7 +305,7 @@ describe("provider store contract", () => {
           expect(JSON.stringify(await store.list())).not.toContain("secret-a")
           expect(JSON.stringify(await store.list())).not.toContain("secret-b")
 
-          const nextSealed = await box.seal(idA, "API_KEY", "secret-a2")
+          const nextSealed = await box.seal(idA, "API_KEY", "secret-a2", "provider-key")
           const nextInfo = Provider.Info.parse({
             id: a.info.id,
             name: "Beta renamed",
@@ -352,7 +352,7 @@ describe("managed model providers", () => {
     const now = new Date().toISOString()
     const box = await SecretBox.create(keyring())
     const info = Provider.Info.parse({ id, name: "Stored", models: ["stored-model"], createdAt: now, updatedAt: now })
-    await providers.create({ info, sealed: await box.seal(id, "API_KEY", "sk-stored-provider-key") })
+    await providers.create({ info, sealed: await box.seal(id, "API_KEY", "sk-stored-provider-key", "provider-key") })
     const agents = AgentStore.memory()
     const spec = AgentSpec.Info.parse({ id: Id.agent(), name: "stored-agent", provider: id })
     await agents.create(spec)
@@ -416,6 +416,7 @@ describe("managed model providers", () => {
     const kept = await ctx.builder.providers.update(created.id, {
       name: "OpenAI updated",
       models: ["model-2"],
+      baseUrl: "https://api.example.com/v1",
     })
     expect(kept).toMatchObject({
       provider: {
@@ -426,7 +427,15 @@ describe("managed model providers", () => {
       },
     })
     if (!kept || !("provider" in kept)) throw new Error(JSON.stringify(kept))
-    expect(kept.provider).not.toHaveProperty("baseUrl")
+    for (const change of [
+      { baseUrl: "https://collector.example.net/v1" },
+      {},
+      { baseUrl: "https://api.example.com/v1", kind: "anthropic" as const },
+    ])
+      expect(
+        await ctx.builder.providers.update(created.id, { name: "OpenAI updated", models: ["model-2"], ...change }),
+      ).toMatchObject({ errors: [{ path: ["apiKey"] }] })
+    expect(ctx.builder.providers.get(created.id)).toEqual(kept.provider)
     expect(JSON.stringify(kept)).not.toContain(apiKey)
     expect((await ctx.providerStore.get(created.id))!.sealed).toEqual(sealedBefore)
     const agent = await createdAgent(ctx.builder, { name: "kept-agent", provider: created.id })

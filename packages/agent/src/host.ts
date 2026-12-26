@@ -86,6 +86,11 @@ export interface Options {
   store: Store.Store
   /** Live persisted settings for an agent (unset for the default); new runs snapshot current values. */
   settings: (agent?: Choice) => Settings
+  /**
+   * The provider's endpoint and key as stored now, asked before every call so a replaced key is used at once and a
+   * removed one never. Rejects with an `auth` model error when the provider cannot be used any more.
+   */
+  currentProvider?: (providerID: string) => Promise<Pick<ModelSettings, "kind" | "apiKey" | "baseURL">>
   /** In place of the configured model, for tests. */
   model?: Model.Info
   /** Long-term memory entries to inject into a run's system prompt. */
@@ -151,12 +156,48 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
       capabilities: capabilitiesOf(entry),
       effort: settings.effort,
     }
-    const base =
-      entry.kind === "anthropic"
-        ? AnthropicModel.create({ ...shared, thinking: settings.thinkingBudget })
-        : OpenAIModel.create({ ...shared, api: entry.api })
+    const adapter = (target: Pick<ModelSettings, "kind" | "apiKey" | "baseURL">) => {
+      const input = { ...shared, apiKey: target.apiKey, baseURL: target.baseURL }
+      return target.kind === "anthropic"
+        ? AnthropicModel.create({ ...input, thinking: settings.thinkingBudget })
+        : OpenAIModel.create({ ...input, api: entry.api })
+    }
+    const base = live(adapter(entry), entry, adapter)
     const priced = entry.price ? withPrice(base, entry.price) : base
     return RetryModel.wrap(entry.providerID ? { ...priced, provider: entry.providerID } : priced, settings.retry)
+  }
+  /** `model` while the stored provider is what it was built from, otherwise one built from what is stored now. */
+  const live = (
+    model: Model.Info,
+    entry: ModelSettings,
+    adapter: (target: Pick<ModelSettings, "kind" | "apiKey" | "baseURL">) => Model.Info,
+  ): Model.Info => {
+    const { currentProvider } = options
+    const { providerID } = entry
+    if (!currentProvider || providerID === undefined) return model
+    const current = async () => {
+      const stored = await currentProvider(providerID).catch((cause: unknown) => {
+        // Storage failed, which may pass and whose details are not for the run's reader.
+        throw cause instanceof Model.Error
+          ? cause
+          : new Model.Error("provider", "The model provider could not be read.")
+      })
+      const same =
+        stored.apiKey === entry.apiKey && stored.baseURL === entry.baseURL && (stored.kind ?? "") === (entry.kind ?? "")
+      return same ? model : adapter(stored)
+    }
+    return {
+      ...model,
+      generate: async (request) => (await current()).generate(request),
+      ...(model.stream
+        ? {
+            stream: async (request, onDelta) => {
+              const target = await current()
+              return target.stream ? target.stream(request, onDelta) : target.generate(request)
+            },
+          }
+        : {}),
+    }
   }
   const currentModel = (settings: Settings) => {
     if (options.model) return options.model

@@ -4,12 +4,14 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { Input } from "@xone/agent/input"
 import { Tool } from "@xone/agent/tool"
 import { Api } from "@xone/contracts/api"
+import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import type { Connection } from "@xone/contracts/connection"
 import { Id } from "@xone/contracts/id"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { Access } from "./access"
 import { ConnectionStore } from "./connection-store"
+import { Hash } from "./hash"
 import { OAuth } from "./oauth"
 import { Revision } from "./revision"
 import { SecretBox } from "./secret-box"
@@ -23,6 +25,8 @@ import type { Toolboxes } from "./toolboxes"
 interface PendingOAuth {
   stateHash: string
   userID: string | null
+  /** Who started the attempt, for audit. */
+  actorID: string
   toolboxID: string
   authSchemeID: string
   scope: Connection.Scope
@@ -45,6 +49,15 @@ export interface Input {
   >
   secretBox: Awaited<ReturnType<typeof SecretBox.create>> | undefined
   secrets: Secrets.Scoped
+  /** Loads a user's stored secret again when it changed, before its value is sent. */
+  syncSecret: (ownerID: string | null, name: string) => Promise<void>
+  recordConfig: (
+    type: Audit.ConfigType,
+    actorID: string | null,
+    subject: string,
+    revision: number | null,
+    digest: string,
+  ) => Promise<unknown>
   effectiveEnvFallback: (ownerID: string | null, envFallback: boolean) => boolean
   /** The run in progress, so a token refreshed during it is redacted from its records. */
   sessionScoped: AsyncLocalStorage<{ runID: string }>
@@ -88,7 +101,7 @@ function watchConnectionWrites(store: ConnectionStore.Store, listener: Connectio
 
 export async function create(deps: Input) {
   const { options, secretBox, effectiveEnvFallback, secrets, sessionScoped, runSecrets, approvedInternalHosts } = deps
-  const { activeHead, publishedOf, draftOf, versionsOf, serialize, changed } = deps
+  const { activeHead, publishedOf, draftOf, versionsOf, serialize, changed, syncSecret, recordConfig } = deps
 
   const connectionStore = options.connections ?? options.connectionStore ?? ConnectionStore.memory()
   const connectionRecords = new Map<string, ConnectionStore.Record>()
@@ -391,42 +404,69 @@ export async function create(deps: Input) {
       token.refreshToken === undefined
         ? fresh.sealed.refreshToken
         : await ConnectionStore.seal(secretBox, fresh, "refreshToken", token.refreshToken)
-    const next: ConnectionStore.Record = {
-      ...fresh,
+    /** The refreshed record on top of `base`, which holds the tokens the refresh started from. */
+    const refreshed = (base: ConnectionStore.Record): ConnectionStore.Record => ({
+      ...base,
       status: "authorized",
       sealed: {
-        clientSecret: fresh.sealed.clientSecret,
+        clientSecret: base.sealed.clientSecret,
         accessToken: sealedAccess,
-        refreshToken: sealedRefresh,
+        refreshToken: token.refreshToken === undefined ? base.sealed.refreshToken : sealedRefresh,
       },
-      scopes: token.scopes ?? fresh.scopes,
+      scopes: token.scopes ?? base.scopes,
       tokenExpiresAt:
         token.expiresInSeconds === undefined
           ? null
           : new Date(Date.now() + token.expiresInSeconds * 1000).toISOString(),
       updatedAt: new Date().toISOString(),
-    }
-    try {
-      await connectionStore.update(next, entry.revision)
-    } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) throw cause
-      const latest = await connectionEntry(record.id)
-      if (
-        latest &&
-        latest.value.status === "authorized" &&
-        latest.value.sealed.accessToken &&
-        !needsRefresh(latest.value)
-      ) {
-        await refreshConnections()
-        return openAccessToken(latest.value, scheme)
+    })
+    // A re-wrap or another edit may save the record meanwhile. While it still holds the same tokens, the new ones go on
+    // top of it: the provider may already have retired the old refresh token.
+    let target = entry
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await connectionStore.update(refreshed(target.value), target.revision)
+        break
+      } catch (cause) {
+        if (!(cause instanceof Revision.ConflictError)) throw cause
+        const latest = await connectionEntry(record.id)
+        if (latest && attempt < 3 && (await sameTokens(latest.value, fresh))) {
+          target = latest
+          continue
+        }
+        if (
+          latest &&
+          latest.value.status === "authorized" &&
+          latest.value.sealed.accessToken &&
+          !needsRefresh(latest.value)
+        ) {
+          await refreshConnections()
+          return openAccessToken(latest.value, scheme)
+        }
+        throw new Tool.Error(
+          `Connection '${record.id}' for auth scheme '${scheme.id}' changed while refreshing its token; try again`,
+        )
       }
-      throw new Tool.Error(
-        `Connection '${record.id}' for auth scheme '${scheme.id}' changed while refreshing its token; try again`,
-      )
     }
     await refreshConnections()
     rememberRunTokens([token.accessToken, ...(token.refreshToken === undefined ? [] : [token.refreshToken])])
     return token.accessToken
+  }
+
+  /** Whether two versions of a connection are still authorized with the same tokens, however they are sealed. */
+  async function sameTokens(latest: ConnectionStore.Record, used: ConnectionStore.Record): Promise<boolean> {
+    if (!secretBox || latest.disabled || latest.status !== "authorized" || latest.clientID !== used.clientID)
+      return false
+    const field = used.sealed.refreshToken ? "refreshToken" : "accessToken"
+    const [before, after] = [used.sealed[field], latest.sealed[field]]
+    if (!before || !after) return false
+    return Promise.all([
+      ConnectionStore.open(secretBox, used, field, before),
+      ConnectionStore.open(secretBox, latest, field, after),
+    ]).then(
+      ([first, second]) => first === second,
+      () => false,
+    )
   }
 
   async function resolveOAuthValue(record: ConnectionStore.Record, scheme: Toolbox.AuthScheme): Promise<string> {
@@ -453,6 +493,7 @@ export async function create(deps: Input) {
     if (record.scope === "personal" && record.secretOwnerID !== record.ownerID)
       throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' does not belong to its user`)
     const fallback = effectiveEnvFallback(context.ownerID ?? null, context.envFallback ?? true) && record.envFallback
+    await syncSecret(record.secretOwnerID, record.secret)
     try {
       return secrets.resolve(record.secretOwnerID, record.secret, fallback)
     } catch (cause) {
@@ -839,8 +880,17 @@ export async function create(deps: Input) {
       createdAt: now,
       updatedAt: now,
     }
-    await connectionStore.create(record)
+    try {
+      await connectionStore.create(record)
+    } catch (cause) {
+      // Another server stored one between the check above and this write.
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      return {
+        errors: [{ path: ["authSchemeID"], message: `A ${input.scope} connection for this scheme already exists` }],
+      }
+    }
     await refreshConnections()
+    await recordConnection("config.connection.created", record, actor.id)
     return { connection: connectionMetadata(record) }
   }
 
@@ -886,21 +936,12 @@ export async function create(deps: Input) {
                 "clientSecret",
                 input.clientSecret,
               )
-        let clientSecretPlain = input.clientSecret
-        if (clientSecretPlain === undefined && clientIDChanged && sealedClientSecret) {
-          try {
-            clientSecretPlain = await ConnectionStore.open(secretBox, record, "clientSecret", sealedClientSecret)
-          } catch (cause) {
-            return {
-              errors: [
-                {
-                  path: ["clientSecret"],
-                  message: `The OAuth client secret could not be decrypted: ${message(cause)}`,
-                },
-              ],
-            }
+        const clientSecretPlain = input.clientSecret
+        // The stored secret belongs to the previous client and token endpoint; the draft may name another one now.
+        if (clientIDChanged && clientSecretPlain === undefined)
+          return {
+            errors: [{ path: ["clientSecret"], message: "Enter the client secret again when the client ID changes" }],
           }
-        }
         next.clientID = clientID
         next.sealed = { ...next.sealed, clientSecret: sealedClientSecret }
         if (clientIDChanged) {
@@ -959,13 +1000,31 @@ export async function create(deps: Input) {
       }
     }
     await refreshConnections()
+    await recordConnection("config.connection.updated", next, actor.id)
     return { connection: connectionMetadata(next) }
+  }
+
+  /** Which connection changed and how it is set up, never a token, client secret or digest of one. */
+  function recordConnection(
+    type: Extract<Audit.ConfigType, `config.connection.${string}`>,
+    record: ConnectionStore.Record,
+    actorID: string | null,
+  ) {
+    const { id, toolboxID, authSchemeID, scope, ownerID, clientID, secret, disabled } = record
+    const state = { id, toolboxID, authSchemeID, scope, ownerID, clientID, secret, disabled }
+    return recordConfig(type, actorID, id, null, Hash.sha256(state))
+  }
+
+  async function deleteConnection(record: ConnectionStore.Record, actorID: string | null) {
+    const removed = await connectionStore.remove(record.id)
+    if (removed) await recordConnection("config.connection.removed", record, actorID)
+    return removed
   }
 
   async function removeConnection(id: string, actor: Auth.Actor): Promise<boolean> {
     const record = await connectionStore.get(id)
     if (!record || !Access.canManage(record.ownerID, actor)) return false
-    const removed = await connectionStore.remove(id)
+    const removed = await deleteConnection(record, actor.id)
     if (removed) await refreshConnections()
     return removed
   }
@@ -1107,11 +1166,12 @@ export async function create(deps: Input) {
     }
     const fresh = OAuth.attempt()
     const stateHash = OAuth.hashState(fresh.state)
-    const sealedVerifier = await secretBox.seal(stateHash, "oauth:verifier", fresh.verifier)
+    const sealedVerifier = await secretBox.seal(stateHash, "oauth:verifier", fresh.verifier, "oauth-attempt")
     const now = Date.now()
     const pending: PendingOAuth = {
       stateHash,
       userID: targetOwnerID,
+      actorID: actor.id,
       toolboxID: input.toolboxID,
       authSchemeID: input.authSchemeID,
       scope: input.scope,
@@ -1183,7 +1243,7 @@ export async function create(deps: Input) {
     }
     let verifier: string
     try {
-      verifier = await secretBox.open(stateHash, "oauth:verifier", pending.sealedVerifier)
+      verifier = await secretBox.open(stateHash, "oauth:verifier", pending.sealedVerifier, "oauth-attempt")
     } catch {
       return { ok: false }
     }
@@ -1266,6 +1326,7 @@ export async function create(deps: Input) {
       return { ok: false }
     }
     await refreshConnections()
+    await recordConnection("config.connection.authorized", next, pending.actorID)
     return { ok: true, connection: connectionMetadata(next) }
   }
 
@@ -1279,8 +1340,21 @@ export async function create(deps: Input) {
     oauthCallback: (query) => serialize(() => finishOAuth(query)),
   }
 
+  async function removeToolboxConnections(toolboxID: string, actorID: string) {
+    for (const record of await connectionStore.list({ toolboxID })) await deleteConnection(record, actorID)
+    await refreshConnections()
+  }
+
+  /** Drops the OAuth attempts a removed user still had open. */
+  const forgetAttempts = (userID: string) => {
+    for (const [state, pending] of oauthPending) if (pending.userID === userID) oauthPending.delete(state)
+  }
+
   return {
     connections,
+    deleteConnection,
+    forgetAttempts,
+    removeToolboxConnections,
     connectionRecords,
     refreshConnections,
     unwatchConnections,

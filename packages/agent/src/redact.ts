@@ -7,24 +7,56 @@ export function variants(secrets: readonly string[]): string[] {
   return ordered(secrets)
 }
 
+/** Shorter pieces of base64 or hex would also match ordinary text. */
+const MIN_ENCODED = 8
+
+const cache = new WeakMap<readonly string[], { secrets: string[]; variants: string[] }>()
+
 function ordered(secrets: readonly string[]): string[] {
-  const variants = new Set<string>()
-  for (const secret of secrets) {
-    if (!secret) continue
-    variants.add(secret)
-    // As it reads inside a JSON string, where quotes, backslashes and newlines are escaped.
-    variants.add(JSON.stringify(secret).slice(1, -1))
-    variants.add(encodeURIComponent(secret))
-    variants.add(new URLSearchParams([["v", secret]]).toString().slice(2))
-  }
-  return [...variants].filter((value) => value.length > 0).toSorted((a, b) => b.length - a.length)
+  const cached = cache.get(secrets)
+  if (cached && cached.secrets.length === secrets.length && cached.secrets.every((entry, at) => entry === secrets[at]))
+    return cached.variants
+  const variants = [...new Set(secrets.filter((secret) => secret.length > 0).flatMap(formsOf))]
+    .filter((value) => value.length > 0)
+    .toSorted((a, b) => b.length - a.length)
+  cache.set(secrets, { secrets: [...secrets], variants })
+  return variants
+}
+
+function formsOf(secret: string): string[] {
+  const uri = encodeURIComponent(secret)
+  const form = new URLSearchParams([["v", secret]]).toString().slice(2)
+  const lowerEscapes = (text: string) => text.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase())
+  const bytes = new TextEncoder().encode(secret)
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")
+  const encoded = [hex, hex.toUpperCase(), ...base64Forms(bytes)].filter((value) => value.length >= MIN_ENCODED)
+  return [secret, uri, form, lowerEscapes(uri), lowerEscapes(form), JSON.stringify(secret).slice(1, -1), ...encoded]
+}
+
+/**
+ * The secret in base64 and base64url, on its own and inside a longer value such as `user:secret`. What comes before it
+ * shifts its bits by 0, 1 or 2 bytes, so each shift gives the characters that depend on the secret alone.
+ */
+function base64Forms(bytes: Uint8Array): string[] {
+  const encode = (input: Uint8Array) => btoa([...input].map((byte) => String.fromCharCode(byte)).join(""))
+  const inside = [0, 1, 2].map((shift) =>
+    encode(new Uint8Array([...new Uint8Array(shift), ...bytes])).slice(
+      Math.ceil((shift * 8) / 6),
+      Math.floor(((shift + bytes.length) * 8) / 6),
+    ),
+  )
+  const whole = encode(bytes)
+  return [whole, whole.replace(/=+$/, ""), ...inside].flatMap((value) => [
+    value,
+    value.replaceAll("+", "-").replaceAll("/", "_"),
+  ])
 }
 
 function replace(text: string, variants: readonly string[]): string {
   return variants.reduce((result, secret) => result.replaceAll(secret, "***"), text)
 }
 
-/** Replaces every known secret value in `text`, including its URL- and JSON-encoded forms, with `***`. */
+/** Replaces every known secret value in `text`, including its encoded forms, with `***`. */
 export function text(text: string, secrets: readonly string[]): string {
   return replace(text, ordered(secrets))
 }
@@ -66,25 +98,21 @@ export interface EphemeralRedactor {
 }
 
 /**
- * Redacts live streamed deltas without leaking a secret split across chunks. It holds back at most the longest
- * secret variant's length minus one character and flushes the rest when the run closes.
+ * Redacts live streamed deltas without leaking a secret split across chunks. It holds back only text that a secret
+ * could still start with, and flushes it when the run closes.
  */
 export function ephemeral(knownSecrets: (runID: string) => readonly string[]): EphemeralRedactor {
   const buffers = new Map<string, { step: number; text: string }>()
   const drain = (chunk: string, secrets: readonly string[]) => {
     if (!secrets.length) return { output: chunk, rest: "" }
-    const max = secrets[0]!.length
     let output = ""
     let rest = chunk
-    while (rest.length >= max) {
+    while (rest) {
+      // More text may still complete a form that starts here, so wait for it before settling for a shorter one.
+      if (secrets.some((secret) => secret.length > rest.length && secret.startsWith(rest))) break
       const match = secrets.find((secret) => rest.startsWith(secret))
-      if (match) {
-        output += "***"
-        rest = rest.slice(match.length)
-      } else {
-        output += rest[0]
-        rest = rest.slice(1)
-      }
+      output += match ? "***" : rest[0]
+      rest = rest.slice(match ? match.length : 1)
     }
     return { output, rest }
   }

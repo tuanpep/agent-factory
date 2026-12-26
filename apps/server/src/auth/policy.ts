@@ -60,6 +60,9 @@ export const MATRIX: Record<string, Policy> = {
   "secret.put": "recent",
   "secret.remove": "recent",
 
+  "keyring.status": "admin-recent",
+  "keyring.rewrap": "admin-recent",
+
   "memory.list": "authenticated",
   "memory.approve": "authenticated",
   "memory.discard": "authenticated",
@@ -88,6 +91,7 @@ export const MATRIX: Record<string, Policy> = {
   "knowledge.removeDocument": "authenticated",
   "knowledge.retryIndexing": "authenticated",
 
+  // Shared connections also need a recent sign-in; the handler checks, as the policy cannot see the scope.
   "connection.list": "authenticated",
   "connection.create": "authenticated",
   "connection.get": "authenticated",

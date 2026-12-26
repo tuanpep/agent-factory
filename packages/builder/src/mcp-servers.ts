@@ -7,11 +7,15 @@ import { Registry } from "@xone/contracts/registry"
 import type { Toolbox } from "@xone/contracts/toolbox"
 import { HttpFetch } from "@xone/tools/http-fetch"
 
+import { Secrets } from "./secrets"
+
 /** One HTTP MCP server to connect to: a toolbox source, keyed by `id`. */
 export interface Target {
   id: string
   prefix: string
   transport: Toolbox.McpSource["transport"]
+  /** Whether `${env:NAME}` may be filled now. Asked at connect and on every call, as the owner's role can change. */
+  mayUseEnv(): boolean
 }
 
 /**
@@ -36,7 +40,8 @@ export interface Pool {
 
 /**
  * `env` fills `${env:NAME}` in header values, for the names the settings `registry.allowEnv` currently allows: a name
- * outside it, or in a URL, is refused, so an author cannot read a secret the operator did not offer.
+ * outside it, or in a URL, is refused, so an author cannot read a secret the operator did not offer. The name also
+ * needs a target that `mayUseEnv`: the author picks the server, so whoever fills a name can read its value.
  */
 export function pool(
   env: Record<string, string | undefined>,
@@ -64,7 +69,12 @@ export function pool(
   // Async, so a missing variable rejects like a failed connection instead of throwing.
   const connect = async (item: Target) => {
     try {
-      const connection = await McpTools.connect(item.prefix, server(item.transport, env, allowedEnv(), mcpFetch))
+      const connection = await McpTools.connect(item.prefix, server(item, env, allowedEnv(), mcpFetch))
+      // The open connection holds the filled headers, so losing the right to them has to stop its calls too.
+      const usesEnv = envNames(item.transport).length > 0
+      const checkEnv = () => {
+        if (usesEnv && !item.mayUseEnv()) throw new Tool.Error(OWNER_NEEDS_ADMIN)
+      }
       // Keep the secrets resolved at connect time redacted until this connection closes, while also redacting any
       // newly known secret values from later settings or toolbox updates.
       const resolved = secretsList()
@@ -113,6 +123,7 @@ export function pool(
                             annotations: Redact.value(rebound.annotations, activeSecrets()) as Record<string, unknown>,
                           }),
                       async execute(input: unknown, context: Tool.Context) {
+                        checkEnv()
                         try {
                           const result = await rebound.execute(input, context)
                           if (typeof result === "string") return redact(result)
@@ -131,6 +142,7 @@ export function pool(
                   },
                 }),
             async execute(input: unknown, context: Tool.Context) {
+              checkEnv()
               try {
                 const result = await tool.execute(input, context)
                 if (typeof result === "string") return redact(result)
@@ -185,21 +197,29 @@ export function pool(
   }
 }
 
-/** Names the source uses that `allowEnv` does not list. */
-export function refused(transport: Toolbox.McpSource["transport"], allowEnv: readonly string[]): string[] {
+export const OWNER_NEEDS_ADMIN = "Environment variables work only in toolboxes whose owner is an admin"
+
+/** Names the source's headers take from the environment. */
+export function envNames(transport: Toolbox.McpSource["transport"]): string[] {
   const names = Object.values(transport.headers).flatMap((value) =>
     [...value.matchAll(Registry.ENV_REFERENCE)].map((match) => match[1]!),
   )
-  return [...new Set(names)].filter((name) => !allowEnv.includes(name))
+  return [...new Set(names)]
+}
+
+/** Names the source uses that `allowEnv` does not list, or that are the server's own configuration. */
+export function refused(transport: Toolbox.McpSource["transport"], allowEnv: readonly string[]): string[] {
+  return envNames(transport).filter((name) => Secrets.reservedEnv(name) || !allowEnv.includes(name))
 }
 
 /** The transport with every `${env:NAME}` in header values filled. Throws, naming the variable, when it cannot be. */
 function server(
-  transport: Toolbox.McpSource["transport"],
+  { transport, mayUseEnv }: Target,
   env: Record<string, string | undefined>,
   allowEnv: readonly string[],
   fetch: McpTools.Fetch,
 ): McpTools.Server {
+  if (envNames(transport).length && !mayUseEnv()) throw new Error(OWNER_NEEDS_ADMIN)
   const [name] = refused(transport, allowEnv)
   if (name) throw new Error(`Environment variable ${name} is not allowed; enable it in settings registry.allowEnv`)
   const fill = (value: string) =>

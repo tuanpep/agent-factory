@@ -59,8 +59,9 @@ headers, the `xone` CLI, and image and volume names. Never show it to people as 
   file, including auth settings `session`, `rateLimit`, `sso.providers` and `mfa`. Bootstrap secrets live in `.env`;
   per-user toolbox secrets are encrypted at rest through the write-only `GET/PUT/DELETE /api/secrets` API using the
   `XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring; TOTP secrets and SSO provider client secrets use the same
-  keyring. Only admin/legacy toolboxes and MCP `registry.allowEnv` may resolve environment names; contributors resolve
-  only their own secrets, and known secret values must be redacted from tests, records, events, notes and exports.
+  keyring. Only admin/legacy toolboxes may resolve environment names (MCP headers also need `registry.allowEnv`);
+  contributors resolve only their own secrets, and known secret values must be redacted from tests, records, events,
+  notes and exports.
   Secret values are never returned. Auth audit facts are append-only and never carry passwords, tokens or digests.
 
 ## Checks

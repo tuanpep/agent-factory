@@ -23,6 +23,7 @@ export const routes = {
   user: IdentityRoutes.user,
   runAs: IdentityRoutes.runAs,
   secret: IdentityRoutes.secret,
+  keyring: IdentityRoutes.keyring,
   connection: IdentityRoutes.connection,
   memory: MemoryRoutes.memory,
   agentMemory: MemoryRoutes.agentMemory,

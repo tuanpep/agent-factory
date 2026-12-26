@@ -372,6 +372,15 @@ export function connect(sql: SQL): Store {
         updated_at = ${account.updatedAt}::timestamptz
         WHERE id = ${account.id}`
     },
+    async replaceMfaSecret(userID, field, expected, next) {
+      const rows: { id: string }[] =
+        field === "secret"
+          ? await sql`UPDATE account SET mfa_secret = ${next}
+              WHERE id = ${userID} AND mfa_secret = ${expected} RETURNING id`
+          : await sql`UPDATE account SET mfa_pending_secret = ${next}
+              WHERE id = ${userID} AND mfa_pending_secret = ${expected} RETURNING id`
+      return rows.length > 0
+    },
     async updateUserAndRevokeSessions(account) {
       const mfa = mfaValues(account)
       const passkeys = passkeyValues(account)

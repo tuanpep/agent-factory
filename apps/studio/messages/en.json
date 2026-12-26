@@ -952,7 +952,8 @@
         },
         "user": {
           "role_changed": "Role changed",
-          "disabled": "User disabled"
+          "disabled": "User disabled",
+          "deleted": "User deleted"
         },
         "token": {
           "created": "Token created",
@@ -1038,6 +1039,15 @@
         "secret": {
           "set": "Secret saved",
           "removed": "Secret removed"
+        },
+        "connection": {
+          "created": "Connection created",
+          "updated": "Connection updated",
+          "authorized": "Connection authorized",
+          "removed": "Connection removed"
+        },
+        "keyring": {
+          "rewrapped": "Encryption key applied to stored secrets"
         }
       }
     }
@@ -2214,7 +2224,7 @@
       "mcpUrlHint": "HTTP MCP endpoint. The URL cannot use environment references; put secrets in headers instead.",
       "mcpUrlPlaceholder": "https://mcp.example.com/rpc",
       "mcpHeaders": "Headers",
-      "mcpHeadersHint": "Header values may reference server environment variables allowed in settings registry.allowEnv:",
+      "mcpHeadersHint": "In toolboxes owned by an admin, header values may reference server environment variables allowed in settings registry.allowEnv:",
       "mcpTools": "Tool allowlist",
       "mcpToolsHint": "Leave empty to offer every tool the server lists.",
       "mcpToolsPlaceholder": "Tool name, then Enter",
@@ -2989,7 +2999,7 @@
     "baseUrlHint": "Optional http or https URL with a host and no credentials, query or fragment.",
     "baseUrlPlaceholder": "https://api.openai.com/v1",
     "apiKeyHintCreate": "Stored encrypted and never shown again.",
-    "apiKeyHintEdit": "Leave blank to keep the stored key.",
+    "apiKeyHintEdit": "Leave blank to keep the stored key. Enter it again when you change the base URL or kind.",
     "apiKeyPlaceholderEdit": "Leave blank to keep stored key",
     "save": "Save provider",
     "failed": "Could not save the provider",

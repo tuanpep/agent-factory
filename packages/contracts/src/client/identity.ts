@@ -59,6 +59,12 @@ export function create({ send, read }: ClientTransport.Transport) {
       revoke: async (granteeID: string) => void (await send(Api.routes.runAs.revoke, { params: { granteeID } })),
     },
 
+    keyring: {
+      status: async () => read(await send(Api.routes.keyring.status), Api.routes.keyring.status.response),
+      rewrap: async (input: z.input<typeof Api.routes.keyring.rewrap.body> = {}) =>
+        read(await send(Api.routes.keyring.rewrap, { body: input }), Api.routes.keyring.rewrap.response),
+    },
+
     secret: {
       list: async () => read(await send(Api.routes.secret.list), Api.routes.secret.list.response),
       put: async (name: string, input: z.input<typeof Api.routes.secret.put.body>) =>

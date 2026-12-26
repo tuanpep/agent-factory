@@ -39,6 +39,8 @@ export interface Input {
   resolveSecret: (name: string) => Promise<string | undefined>
   /** A model provider with a usable API key. */
   provider: (id: string) => { baseUrl?: string; apiKey: string } | undefined
+  /** The provider as stored now; throws when it was removed or its key is unusable. */
+  currentProvider: (id: string) => Promise<{ apiKey: string; baseURL?: string }>
   /** Why this base cannot be removed, when agents or releases still use it. */
   removalBlocked: (id: string) => { errors: AgentSpecContract.FieldError[] } | undefined
   /** The Builder's write queue, shared so knowledge writes never interleave with other writes. */
@@ -252,7 +254,12 @@ export async function create(deps: Input) {
     })
     const built: Model.Embedder = {
       id: `${setting.provider}/${setting.model}`,
-      embed: (texts) => adapter.embed(texts),
+      embed: async (texts) => {
+        const current = await deps.currentProvider(setting.provider)
+        if (current.apiKey !== apiKey || current.baseURL !== baseUrl)
+          throw new Error("The embedding provider changed; try again")
+        return adapter.embed(texts)
+      },
     }
     embedders.set(key, built)
     return built

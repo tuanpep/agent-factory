@@ -31,6 +31,7 @@ export function create(options: ClientTransport.Options = {}) {
     user: identity.user,
     runAs: identity.runAs,
     secret: identity.secret,
+    keyring: identity.keyring,
     memory: memory.memory,
     agentMemory: memory.agentMemory,
     knowledge: memory.knowledge,

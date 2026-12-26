@@ -28,6 +28,8 @@ export const SsoProvider = z
       .refine((value) => /^https?:\/\//.test(value), "Use an http(s) issuer URL"),
     clientID: z.string().min(1),
     clientSecretRef: Secret.Name,
+    /** The admin whose secret `clientSecretRef` reads. The server sets it when an admin saves the reference. */
+    clientSecretOwner: Id.User.optional(),
     allowedEmailDomains: z.array(z.string().trim().min(1)).default([]),
     defaultRole: Auth.Role.default("contributor"),
     autoProvision: z.boolean().default(false),

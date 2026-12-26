@@ -45,6 +45,37 @@ describe("validateSsoSettings", () => {
     });
   });
 
+  it("names the admin who entered a new client secret, so sign-in reads theirs", () => {
+    const admin = "usr_00000000-0000-7000-8000-000000000001";
+    const typed = {
+      ...base,
+      id: "acme",
+      name: "Acme",
+      issuer: "https://id.example.test",
+      clientID: "client",
+    };
+    const parsed = validateSsoSettings(
+      [
+        {
+          ...typed,
+          clientSecretRef: "OIDC_CLIENT_SECRET",
+          clientSecret: "client-secret-value-123",
+        },
+      ],
+      admin,
+    );
+    expect(
+      "providers" in parsed && parsed.providers[0]?.clientSecretOwner,
+    ).toBe(admin);
+    const kept = validateSsoSettings(
+      [{ ...typed, clientSecretRef: "OIDC_CLIENT_SECRET", clientSecret: "" }],
+      admin,
+    );
+    expect("providers" in kept && kept.providers[0]).not.toHaveProperty(
+      "clientSecretOwner",
+    );
+  });
+
   it("omits blank secret values so an existing secret is kept", () => {
     const parsed = validateSsoSettings([base]);
     expect("secrets" in parsed && parsed.secrets).toEqual([]);

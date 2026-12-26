@@ -5,6 +5,7 @@ import { z } from "zod"
 import { Auth } from "../auth"
 import { Connection } from "../connection"
 import { Secret } from "../secret"
+import { Keyring } from "../keyring"
 
 export const auth = {
   me: { method: "GET", path: "/api/auth/me", response: Auth.User },
@@ -156,6 +157,17 @@ export const runAs = {
   /** The caller explicitly allows `granteeID` to run as them. */
   grant: { method: "POST", path: "/api/run-as-grants", body: Auth.RunAsGrantInput, response: Auth.RunAsGrant },
   revoke: { method: "DELETE", path: "/api/run-as-grants/:granteeID" },
+} as const
+
+/** Which keys protect stored secrets, and moving them to the active key. Counts only, never values. */
+export const keyring = {
+  status: { method: "GET", path: "/api/keyring", response: Keyring.Status },
+  rewrap: {
+    method: "POST",
+    path: "/api/keyring/rewrap",
+    body: Keyring.RewrapInput,
+    response: Keyring.RewrapResult,
+  },
 } as const
 
 export const secret = {

@@ -67,6 +67,8 @@ export function githubProvider(): SsoProviderDraft {
 /** Validates the provider rows and separates write-only secret values from the persisted settings. */
 export function validateSsoSettings(
   drafts: SsoProviderDraft[],
+  /** The signed-in admin: a secret typed here is stored as theirs, so sign-in has to read theirs. */
+  adminID?: string,
 ):
   | { providers: Settings.SsoProvider[]; secrets: SsoSecretWrite[] }
   | { issues: Issues } {
@@ -90,6 +92,9 @@ export function validateSsoSettings(
         .filter(Boolean),
       defaultRole: draft.defaultRole,
       autoProvision: draft.autoProvision,
+      ...(draft.clientSecret !== "" && adminID
+        ? { clientSecretOwner: adminID }
+        : {}),
     });
 
     if (parsed.success) {

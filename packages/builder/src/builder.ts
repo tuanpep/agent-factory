@@ -17,7 +17,7 @@ import { AnthropicModel } from "@xone/agent/model/anthropic"
 import { Compaction } from "@xone/agent/compaction"
 import { ModelCapabilities } from "@xone/agent/model/capabilities"
 import { Input } from "@xone/agent/input"
-import type { Model } from "@xone/agent/model"
+import { Model } from "@xone/agent/model"
 import { OpenAIModel } from "@xone/agent/model/openai"
 import { RetryModel } from "@xone/agent/model/retry"
 import { ScriptedModel } from "@xone/agent/model/scripted"
@@ -90,6 +90,7 @@ import { Extract } from "./extract"
 import { FileStore } from "./file-store"
 import { SkillFiles } from "./file-store/skill-files"
 import { Hash } from "./hash"
+import { Latest } from "./latest"
 import { KnowledgeBases } from "./knowledge-bases"
 import { MemorySemantic } from "./memory-semantic"
 import { KnowledgeStore } from "./knowledge-store"
@@ -973,6 +974,14 @@ export interface Info extends Host.Info {
       actor?: Auth.Actor,
     ): Promise<{ secret: Secret.Metadata } | { errors: Toolbox.FieldError[] } | { conflict: Conflict<Secret.Metadata> }>
     remove(ownerID: string, name: string, actor?: Auth.Actor): Promise<boolean>
+    /** Reads secrets, provider keys and connections from storage again, after they were re-wrapped. */
+    reload(): Promise<void>
+    /** Secrets the platform itself uses by name: signing secrets of webhooks and credentials of HTTP guardrails. */
+    platformRefs(): { name: string; usedBy: string }[]
+    /** Shared connections and published toolboxes that read one user's stored secrets. */
+    ownerUses(ownerID: string): Promise<string[]>
+    /** Deletes every secret and personal connection of one user, and what this process still holds of them. */
+    purgeOwner(ownerID: string, actor?: Auth.Actor): Promise<void>
   }
   /** Personal and shared auth connections, OAuth authorization-code attempts and org client registrations. */
   connections: {
@@ -1260,6 +1269,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       const apiKey = providerKeys.get(id)
       return record && apiKey !== undefined ? { baseUrl: record.info.baseUrl, apiKey } : undefined
     },
+    currentProvider: (id) => currentProvider(id),
     removalBlocked: (id) => {
       const users = [
         ...new Set([
@@ -1301,30 +1311,69 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   /** Values resolved for HTTP guardrail credentials, kept for redacting records, events and test results. */
   const guardrailSecrets = new Map<string, string>()
   const webhookSecrets = new Map<string, string>()
-  /** Decrypts a provider's key without touching the cache, so a reload never leaves it half filled. */
+  /** The provider's key, or why it has none. Nothing is stored, so callers can apply it together with its record. */
   const openProvider = async (record: ProviderStore.Record): Promise<{ key: string } | { error: string }> => {
-    const name = record.info.name
+    const { name, id } = record.info
     if (!secretBox)
       return { error: `The API key for model provider '${name}' cannot be decrypted: no secret keyring is configured` }
-    return secretBox.open(record.info.id, "API_KEY", record.sealed).then(
+    return secretBox.open(id, "API_KEY", record.sealed, "provider-key").then(
       (key) => ({ key }),
       (cause: unknown) => ({
         error: `The API key for model provider '${name}' could not be decrypted: ${message(cause)}`,
       }),
     )
   }
-  const keepProvider = (record: ProviderStore.Record, opened: Awaited<ReturnType<typeof openProvider>>) => {
-    const id = record.info.id
-    providerRecords.set(id, record)
+  /** Moves on every provider write this process applies to the maps below. */
+  let providerWrites = 0
+  const setProvider = (entry: Revision.Entry<ProviderStore.Record>, opened: { key: string } | { error: string }) => {
+    const { id } = entry.value.info
+    providerRecords.set(id, entry.value)
+    providerRevisions.set(id, entry.revision)
     providerKeys.delete(id)
     providerKeyErrors.delete(id)
     if ("key" in opened) providerKeys.set(id, opened.key)
     else providerKeyErrors.set(id, opened.error)
   }
-  const rememberProvider = async (record: ProviderStore.Record) => keepProvider(record, await openProvider(record))
-  for (const entry of await providerStore.entries()) {
-    providerRevisions.set(entry.value.info.id, entry.revision)
-    await rememberProvider(entry.value)
+  const forgetProvider = (id: string) => {
+    providerRecords.delete(id)
+    providerRevisions.delete(id)
+    providerKeys.delete(id)
+    providerKeyErrors.delete(id)
+  }
+  /** Loads what other processes changed; true when something did. */
+  const refreshProviders = Latest.loader({
+    writes: () => providerWrites,
+    load: async () => {
+      const entries = await providerStore.entries()
+      const changed = entries.filter((entry) => providerRevisions.get(entry.value.info.id) !== entry.revision)
+      return {
+        entries,
+        opened: await Promise.all(changed.map(async (entry) => ({ entry, key: await openProvider(entry.value) }))),
+      }
+    },
+    apply: ({ entries, opened }) => {
+      const stored = new Set(entries.map((entry) => entry.value.info.id))
+      const removed = [...providerRecords.keys()].filter((id) => !stored.has(id))
+      removed.forEach(forgetProvider)
+      opened.forEach((item) => setProvider(item.entry, item.key))
+      return removed.length > 0 || opened.length > 0
+    },
+  })
+  await refreshProviders()
+  /** The provider as stored now. Every model call asks, so a key replaced or removed anywhere is not used again. */
+  const currentProvider = async (id: string) => {
+    const name = providerRecords.get(id)?.info.name ?? id
+    if (await refreshProviders()) refresh()
+    const record = providerRecords.get(id)
+    if (!record) throw new Model.Error("auth", `Model provider '${name}' was removed.`)
+    const apiKey = providerKeys.get(id)
+    if (apiKey === undefined)
+      throw new Model.Error(
+        "auth",
+        providerKeyErrors.get(id) ?? `The API key for model provider '${name}' is unavailable.`,
+      )
+    const { kind, baseUrl } = record.info
+    return { kind, apiKey, ...(baseUrl === undefined ? {} : { baseURL: baseUrl }) }
   }
   const secretPlaintexts = new Map<string, string>()
   const secretErrors = new Map<string, string>()
@@ -1332,29 +1381,71 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const secretRevisions = new Map<string, number>()
   const secretCreated = new Map<string, string>()
   const secretKey = (ownerID: string, name: string) => `${ownerID}:${name}`
+  const secretCiphertexts = new Map<string, string>()
+  const sealedID = (sealed: SecretBox.Sealed) => `${sealed.keyID}:${sealed.nonce}:${sealed.ciphertext}`
   const openSecret = async (record: SecretStore.Record): Promise<{ value: string } | { error: string }> => {
     if (!secretBox) return { error: `Secret '${record.name}' cannot be decrypted: no secret keyring is configured` }
-    return secretBox.open(record.ownerID, record.name, record.sealed).then(
+    return secretBox.open(record.ownerID, record.name, record.sealed, "user-secret").then(
       (value) => ({ value }),
       (cause: unknown) => ({ error: message(cause) }),
     )
   }
-  const keepSecret = (entry: Revision.Entry<SecretStore.Record>, opened: Awaited<ReturnType<typeof openSecret>>) => {
+  /** Moves on every secret write this process applies to the maps above. */
+  let secretWrites = 0
+  const setSecret = (entry: Revision.Entry<SecretStore.Record>, opened: { value: string } | { error: string }) => {
     const record = entry.value
     const key = secretKey(record.ownerID, record.name)
     secretRevisions.set(key, entry.revision)
     secretCreated.set(key, record.createdAt)
     secretMetadata.set(key, { ownerID: record.ownerID, name: record.name, updatedAt: record.updatedAt })
-    secretErrors.delete(key)
+    secretCiphertexts.set(key, sealedID(record.sealed))
     secretPlaintexts.delete(key)
+    secretErrors.delete(key)
     if ("value" in opened) secretPlaintexts.set(key, opened.value)
     else secretErrors.set(key, opened.error)
   }
-  const rememberSecret = async (entry: Revision.Entry<SecretStore.Record>, plaintext: string | undefined) =>
-    keepSecret(entry, plaintext === undefined ? await openSecret(entry.value) : { value: plaintext })
-  for (const entry of await secretStore.entries()) {
-    await rememberSecret(entry, undefined)
+  const forgetSecret = (key: string) => {
+    secretRevisions.delete(key)
+    secretCreated.delete(key)
+    secretPlaintexts.delete(key)
+    secretErrors.delete(key)
+    secretMetadata.delete(key)
+    secretCiphertexts.delete(key)
   }
+  /** Loads what other processes changed; unchanged secrets are not decrypted again. */
+  const refreshSecrets = Latest.loader({
+    writes: () => secretWrites,
+    load: async () => {
+      const entries = await secretStore.entries()
+      const changed = entries.filter((entry) => {
+        const key = secretKey(entry.value.ownerID, entry.value.name)
+        return (
+          secretRevisions.get(key) !== entry.revision || secretCiphertexts.get(key) !== sealedID(entry.value.sealed)
+        )
+      })
+      return {
+        entries,
+        opened: await Promise.all(changed.map(async (entry) => ({ entry, value: await openSecret(entry.value) }))),
+      }
+    },
+    apply: ({ entries, opened }) => {
+      const stored = new Set(entries.map((entry) => secretKey(entry.value.ownerID, entry.value.name)))
+      for (const key of [...secretRevisions.keys()]) if (!stored.has(key)) forgetSecret(key)
+      opened.forEach((item) => setSecret(item.entry, item.value))
+    },
+  })
+  /** Before a value is sent: one replaced or deleted anywhere is never used from memory. */
+  async function syncSecret(ownerID: string | null, name: string) {
+    if (ownerID === null) return
+    const key = secretKey(ownerID, name)
+    const record = await secretStore.get(ownerID, name)
+    if (!record) return void (await refreshSecrets())
+    if (secretCiphertexts.get(key) !== sealedID(record.sealed)) await refreshSecrets()
+    const now = Date.now()
+    if (record.lastUsedAt !== undefined && now - Date.parse(record.lastUsedAt) < 3_600_000) return
+    await secretStore.touch(ownerID, name, new Date(now).toISOString())
+  }
+  await refreshSecrets()
   const envResolver = options.secrets ?? Secrets.fromEnv(options.env ?? {}, secretNames)
   const secrets = Secrets.scoped(envResolver, {
     get(ownerID, name) {
@@ -1381,10 +1472,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     ]
       .filter((value) => value.length > 0)
       .toSorted((a, b) => b.length - a.length)
+  const connectionStore = options.connections ?? options.connectionStore ?? ConnectionStore.memory()
   const connections = await Connections.create({
-    options,
+    options: { ...options, connections: connectionStore },
     secretBox,
     secrets,
+    syncSecret,
+    recordConfig,
     effectiveEnvFallback,
     sessionScoped,
     runSecrets,
@@ -1463,8 +1557,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       const timestamp = String(Math.floor(Date.now() / 1000))
       await Promise.allSettled(
         targets.map(async (target) => {
-          const secretName =
-            target.secretRef ?? target.secret ?? target.secretName ?? target.signingSecretRef ?? target.signingSecret
+          const secretName = webhookSecretName(target)
           if (!secretName) return
           const secret = await resolveWebhookSecret(secretName)
           if (!secret) return
@@ -1504,6 +1597,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     serialize,
     mcp,
     secrets,
+    syncSecret,
     effectiveEnvFallback,
     redactionValues,
     guardrailSecrets,
@@ -1578,6 +1672,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     finish: async (runID, owner, outcome) => {
       const values = await runSecretValues(runID)
       const event = await options.runs.finish(runID, owner, Redact.value(outcome, values) as Store.Outcome)
+      // The live stream was flushed before this, so nothing needs the run's plaintext values any more.
+      runSecrets.delete(runID)
       if (event) {
         scheduleScoring(runID)
         sampling.completed(runID)
@@ -1665,6 +1761,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   }
 
   const host = Host.create(config, registry, {
+    currentProvider,
     store: runs,
     authorize: authorizeCall,
     approveSwitch: async (input) =>
@@ -2652,13 +2749,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
             createdAt: now,
             updatedAt: now,
           }
-          const sealed = await secretBox.seal(id, "API_KEY", data.apiKey)
+          const sealed = await secretBox.seal(id, "API_KEY", data.apiKey, "provider-key")
           const record: ProviderStore.Record = { info, sealed }
           const entry = await providerStore.create(record)
-          providerRecords.set(id, entry.value)
-          providerRevisions.set(id, entry.revision)
-          providerKeys.set(id, data.apiKey)
-          providerKeyErrors.delete(id)
+          setProvider(entry, { key: data.apiKey })
+          providerWrites++
           refresh()
           await recordConfig(
             "config.provider.created",
@@ -2677,19 +2772,32 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         }),
       update: (id, input, actor) =>
         serialize(async () => {
+          // Without a revision the write is based on what this server had shown, not on what it reads now.
+          const known = providerRevisions.get(id)
+          await refreshProviders()
           const previous = providerRecords.get(id)
           if (!previous) return undefined
           const { revision: requestedRevision, ...body } = input
           const parsed = Provider.UpdateInput.omit({ revision: true }).safeParse(body)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           const data = parsed.data
-          const expectedRevision = requestedRevision ?? providerRevisions.get(id) ?? 0
+          const expectedRevision = requestedRevision ?? known ?? 0
           if (
             [...providerRecords.values()].some(
               (record) => record.info.id !== id && record.info.name.toLowerCase() === data.name.toLowerCase(),
             )
           )
             return { errors: [{ path: ["name"], message: `A model provider named '${data.name}' already exists` }] }
+          const kind = data.kind ?? previous.info.kind
+          if (data.apiKey === undefined && (data.baseUrl !== previous.info.baseUrl || kind !== previous.info.kind))
+            return {
+              errors: [
+                {
+                  path: ["apiKey"],
+                  message: "Enter the API key again: the stored key is only for the previous base URL and kind",
+                },
+              ],
+            }
           let sealed = previous.sealed
           if (data.apiKey !== undefined) {
             if (!secretBox)
@@ -2702,9 +2810,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
                   },
                 ],
               }
-            sealed = await secretBox.seal(id, "API_KEY", data.apiKey)
+            sealed = await secretBox.seal(id, "API_KEY", data.apiKey, "provider-key")
           }
-          const kind = data.kind ?? previous.info.kind
           const api = kind === "anthropic" ? undefined : (data.api ?? previous.info.api)
           const info: Provider.Info = {
             id: previous.info.id,
@@ -2725,15 +2832,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           } catch (cause) {
             if (!(cause instanceof Revision.ConflictError)) throw cause
             const current = cause.current as Revision.Entry<ProviderStore.Record> | undefined
-            if (current) {
-              providerRevisions.set(id, current.revision)
-              await rememberProvider(current.value)
-            } else {
-              providerRecords.delete(id)
-              providerRevisions.delete(id)
-              providerKeys.delete(id)
-              providerKeyErrors.delete(id)
-            }
+            if (current) setProvider(current, await openProvider(current.value))
+            else forgetProvider(id)
+            providerWrites++
             refresh()
             return {
               conflict: {
@@ -2742,12 +2843,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
               },
             }
           }
-          providerRecords.set(id, entry.value)
-          providerRevisions.set(id, entry.revision)
-          if (data.apiKey !== undefined) {
-            providerKeys.set(id, data.apiKey)
-            providerKeyErrors.delete(id)
-          }
+          setProvider(entry, data.apiKey !== undefined ? { key: data.apiKey } : await openProvider(entry.value))
+          providerWrites++
           refresh()
           semanticMemory.resume()
           await recordConfig(
@@ -2804,10 +2901,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           if (testCases.length) return inUse(["id"], "Used by agent tests", testCases)
           const revision = providerRevisions.get(id) ?? null
           await providerStore.remove(id)
-          providerRecords.delete(id)
-          providerRevisions.delete(id)
-          providerKeys.delete(id)
-          providerKeyErrors.delete(id)
+          forgetProvider(id)
+          providerWrites++
           refresh()
           await recordConfig(
             "config.provider.removed",
@@ -3623,17 +3718,59 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       current: () => structuredClone(state.settings),
     },
     secrets: {
-      list: async (ownerID) =>
-        [...secretMetadata.values()]
-          .filter((entry) => entry.ownerID === ownerID)
+      list: async (ownerID) => {
+        await refreshSecrets()
+        const stored = await secretStore.list(ownerID)
+        return stored
           .toSorted((a, b) => a.name.localeCompare(b.name))
-          .map(({ ownerID: owner, name, updatedAt }) => ({
+          .map(({ name, updatedAt, lastUsedAt }) => ({
             name,
             updatedAt,
-            revision: secretRevisions.get(secretKey(owner, name)) ?? 1,
-          })),
+            revision: secretRevisions.get(secretKey(ownerID, name)) ?? 1,
+            ...(lastUsedAt === undefined ? {} : { lastUsedAt }),
+          }))
+      },
       put: (ownerID, name, value, revision, actor) => serialize(() => putSecret(ownerID, name, value, revision, actor)),
       remove: (ownerID, name, actor) => serialize(() => removeSecret(ownerID, name, actor)),
+      reload: () =>
+        serialize(async () => {
+          await refreshConnections()
+          await refreshProviders()
+          refresh()
+        }),
+      platformRefs: () => [
+        ...[
+          { name: state.settings.knowledge.reranker?.apiKeyRef, usedBy: "the knowledge reranker" },
+          { name: state.settings.knowledge.ocr?.apiKeyRef, usedBy: "the knowledge OCR service" },
+        ].flatMap(({ name, usedBy }) => (name ? [{ name, usedBy }] : [])),
+        ...(state.settings.webhooks?.targets ?? []).flatMap((target) => {
+          const name = webhookSecretName(target)
+          return name ? [{ name, usedBy: `webhook '${target.id ?? target.url}'` }] : []
+        }),
+        ...[...items.values()].flatMap((item) =>
+          item.kind === "guardrail" && item.spec.type === "http" && item.spec.credential
+            ? [{ name: item.spec.credential.secret, usedBy: `guardrail '${item.name}'` }]
+            : [],
+        ),
+      ],
+      ownerUses: async (ownerID) => {
+        const connections = (await connectionStore.list({ scope: "shared" })).flatMap((record) =>
+          record.secret && record.secretOwnerID === ownerID
+            ? [`shared connection '${record.id}' (${record.secret})`]
+            : [],
+        )
+        const toolboxes = [...toolboxHeads.values()]
+          .filter((head) => !head.deletedAt && head.ownerID === ownerID)
+          .flatMap((head) => {
+            const spec = versionsOf(head.id).find((entry) => entry.version === head.publishedVersion)?.spec
+            return (spec?.sources ?? [])
+              .flatMap((source) => (source.type === "api" || source.type === "openapi" ? source.credentials : []))
+              .filter((credential) => secrets.has(ownerID, credential.secret, false))
+              .map((credential) => `toolbox '${head.name}' (${credential.secret})`)
+          })
+        return [...connections, ...new Set(toolboxes)]
+      },
+      purgeOwner: (ownerID, actor) => serialize(() => purgeOwner(ownerID, actor)),
     },
     connections: connections.connections,
     marketplace: marketplace.marketplace,
@@ -3865,6 +4002,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         ? ScriptedModel.create(testCase.script.map((reply) => ({ ...reply }))).model
         : (options.model ?? ScriptedModel.create([{ text: "" }]).model)
     const testHost = Host.create(config, testAgents, {
+      currentProvider,
       store: testStore,
       workspaceFiles: async (runID) =>
         (await isolation.artifacts.listWorkspace(runID)).map((file) => ({
@@ -6214,7 +6352,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       record.info.kind === "anthropic"
         ? AnthropicModel.create(shared)
         : OpenAIModel.create({ ...shared, api: record.info.api })
-    const built = RetryModel.wrap(base, state.settings.retry)
+    const checked: Model.Info = {
+      id: base.id,
+      async generate(request) {
+        const current = await currentProvider(providerID)
+        if (current.apiKey === apiKey && current.baseURL === record.info.baseUrl) return base.generate(request)
+        return providerModel(providerID, requestedModel).generate(request)
+      },
+    }
+    const built = RetryModel.wrap(checked, state.settings.retry)
     classifierModels.set(key, built)
     return built
   }
@@ -7373,9 +7519,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       }
     const now = new Date().toISOString()
     const key = secretKey(ownerID, parsedName.data)
+    // Without a revision the write is based on what this server had shown, not on what it reads now.
+    const known = secretRevisions.get(key)
+    await refreshSecrets()
     const existingRevision = secretRevisions.get(key)
-    const expectedRevision = existingRevision === undefined ? undefined : (requestedRevision ?? existingRevision)
-    const sealed = await secretBox.seal(ownerID, parsedName.data, parsedValue.data.value)
+    const expectedRevision =
+      existingRevision === undefined ? undefined : (requestedRevision ?? known ?? existingRevision)
+    const sealed = await secretBox.seal(ownerID, parsedName.data, parsedValue.data.value, "user-secret")
     const record: SecretStore.Record = {
       ownerID,
       name: parsedName.data,
@@ -7388,7 +7538,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         expectedRevision === undefined
           ? await secretStore.create(record)
           : await secretStore.update(record, expectedRevision)
-      await rememberSecret(entry, parsedValue.data.value)
+      setSecret(entry, { value: parsedValue.data.value })
+      secretWrites++
       await recordConfig(
         "config.secret.set",
         actor?.id ?? null,
@@ -7402,14 +7553,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     } catch (cause) {
       if (!(cause instanceof Revision.ConflictError)) throw cause
       const current = cause.current as Revision.Entry<SecretStore.Record> | undefined
-      if (current) await rememberSecret(current, undefined)
-      else {
-        secretRevisions.delete(key)
-        secretCreated.delete(key)
-        secretPlaintexts.delete(key)
-        secretErrors.delete(key)
-        secretMetadata.delete(key)
-      }
+      if (current) setSecret(current, await openSecret(current.value))
+      else forgetSecret(key)
+      secretWrites++
       return {
         conflict: {
           fields: conflictFields("The secret changed in storage; reload and retry."),
@@ -7425,14 +7571,19 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     const key = secretKey(ownerID, name)
     const revision = secretRevisions.get(key) ?? null
     const removed = await secretStore.remove(ownerID, name)
-    secretRevisions.delete(key)
-    secretCreated.delete(key)
-    secretPlaintexts.delete(key)
-    secretErrors.delete(key)
-    secretMetadata.delete(key)
+    forgetSecret(key)
+    secretWrites++
     if (removed)
       await recordConfig("config.secret.removed", actor?.id ?? null, key, revision, Hash.sha256({ ownerID, name }))
     return removed
+  }
+
+  async function purgeOwner(ownerID: string, actor?: Auth.Actor) {
+    connections.forgetAttempts(ownerID)
+    for (const record of await secretStore.list(ownerID)) await removeSecret(ownerID, record.name, actor)
+    for (const record of await connectionStore.list({ scope: "personal", ownerID }))
+      await connections.deleteConnection(record, actor?.id ?? null)
+    await refreshConnections()
   }
 
   function recoverNonToolboxPins(
@@ -8901,12 +9052,12 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     state.preferences = nextConfig.preferences.value
     state.preferencesRevision = nextConfig.preferences.revision
     for (const map of [providerRecords, providerRevisions, providerKeys, providerKeyErrors]) map.clear()
-    providerEntries.forEach((entry, index) => {
-      providerRevisions.set(entry.value.info.id, entry.revision)
-      keepProvider(entry.value, openedProviders[index]!)
-    })
+    providerEntries.forEach((entry, index) => setProvider(entry, openedProviders[index]!))
+    providerWrites++
     for (const map of [secretPlaintexts, secretErrors, secretMetadata, secretRevisions, secretCreated]) map.clear()
-    secretEntries.forEach((entry, index) => keepSecret(entry, openedSecrets[index]!))
+    secretCiphertexts.clear()
+    secretEntries.forEach((entry, index) => setSecret(entry, openedSecrets[index]!))
+    secretWrites++
     applyKnowledge()
     applyToolboxes()
     if (mcpSettingsChanged(previous, state.settings)) await reconnectToolboxMcp()
@@ -9013,4 +9164,8 @@ function redactValue(value: unknown, secrets: readonly string[]): unknown {
       Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, redactValue(item, secrets)]),
     )
   return value
+}
+
+function webhookSecretName(target: Webhook.Target) {
+  return target.secretRef ?? target.secret ?? target.secretName ?? target.signingSecretRef ?? target.signingSecret
 }

@@ -15,6 +15,9 @@ import { Channels } from "@xone/builder/channels"
 import { IdentityStore } from "@xone/builder/identity-store"
 import type { Mailer } from "@xone/builder/mailer"
 import { RateLimit } from "@xone/builder/rate-limit"
+import { ConnectionStore } from "@xone/builder/connection-store"
+import { ProviderStore } from "@xone/builder/provider-store"
+import type { Rewrap } from "@xone/builder/rewrap"
 import { SecretBox } from "@xone/builder/secret-box"
 import { SecretStore } from "@xone/builder/secret-store"
 import { Artifact } from "@xone/contracts/artifact"
@@ -30,6 +33,7 @@ import { secureHeaders } from "hono/secure-headers"
 
 import { Middleware } from "./auth/middleware"
 import { Policy } from "./auth/policy"
+import { SecretUses } from "./auth/secret-uses"
 import { Bootstrap } from "./bootstrap"
 import { agentHandlers } from "./handlers/agent"
 import { artifactHandlers } from "./handlers/artifact"
@@ -45,6 +49,7 @@ import { registryHandlers } from "./handlers/registry"
 import { runHandlers } from "./handlers/run"
 import { scoreHandlers } from "./handlers/score"
 import { searchHandlers } from "./handlers/search"
+import { keyringHandlers } from "./handlers/keyring"
 import { secretHandlers } from "./handlers/secret"
 import { sessionHandlers } from "./handlers/session"
 import { settingsHandlers } from "./handlers/settings"
@@ -87,7 +92,11 @@ type Application = {
   builder: Builder.Info
   artifacts: Artifacts.Service
   identity: IdentityStore.Store
-  resolveSecret: (name: string) => Promise<string | undefined>
+  resolveSecret: (name: string, pinned?: string) => Promise<string | undefined>
+  /** Active admins who have a secret of that name. */
+  holders: (name: string) => Promise<string[]>
+  /** Everything that keeps sealed values, for re-wrapping. */
+  sealedStores: Rewrap.Stores
   secretBox?: SecretBox.Box
   audit: AuditStore.Store
   rateLimit: RateLimit.Store
@@ -126,16 +135,25 @@ export async function compose(
 ): Promise<Application> {
   const secretStore = configuredSecretStore ?? SecretStore.memory()
   const secretBox = secretKeyring ? await SecretBox.create(secretKeyring) : undefined
-  // Server-level secret references (such as OIDC client secrets) resolve from an active admin's sealed secret.
-  const resolveSecret = async (name: string) => {
-    const admins = (await identity.listUsers()).filter((account) => account.role === "admin" && !account.disabled)
-    for (const admin of admins) {
-      const record = await secretStore.get(admin.id, name)
-      if (!record) continue
-      if (!secretBox) throw new Error("Secret storage is not configured: the server needs a secret keyring")
-      return secretBox.open(admin.id, name, record.sealed)
-    }
-    return undefined
+  const providers = options.providers ?? ProviderStore.memory()
+  const connections = options.connections ?? options.connectionStore ?? ConnectionStore.memory()
+  const activeAdmins = async () =>
+    (await identity.listUsers()).filter((account) => account.role === "admin" && !account.disabled)
+  const holders = async (name: string) => {
+    const admins = await activeAdmins()
+    const held = await Promise.all(admins.map((admin) => secretStore.get(admin.id, name)))
+    return admins.filter((_, index) => held[index] !== undefined).map((admin) => admin.id)
+  }
+  // Server-level secret references (such as OIDC client secrets) resolve from the pinned admin's sealed secret, or
+  // from the first active admin who has one when nobody is pinned.
+  const resolveSecret = async (name: string, pinned?: string) => {
+    const ownerID = (await holders(name)).find((id) => pinned === undefined || id === pinned)
+    const record = ownerID === undefined ? undefined : await secretStore.get(ownerID, name)
+    if (!record) return undefined
+    if (!secretBox) throw new Error("Secret storage is not configured: the server needs a secret keyring")
+    if (record.lastUsedAt === undefined || Date.now() - Date.parse(record.lastUsedAt) >= 3_600_000)
+      await secretStore.touch(record.ownerID, name, new Date().toISOString())
+    return secretBox.open(record.ownerID, name, record.sealed, "user-secret")
   }
   const initial = await options.registry.settings()
   const holder: { builder?: Builder.Info } = {}
@@ -147,10 +165,21 @@ export async function compose(
     names.set(account.id, account.name)
     roles.set(account.id, account.role)
   }
-  // Keep the role and name caches current as users are created, renamed, promoted or demoted through this server.
+  const forget = (userID: string) => {
+    names.delete(userID)
+    roles.delete(userID)
+  }
+  // Keep the role and name caches current as users are created, renamed, promoted, demoted or deleted. Every signed-in
+  // request reads its account here, so a change made by another server is picked up too.
   const liveIdentity: IdentityStore.Store = {
+    replaceMfaSecret: (userID, field, expected, next) => identity.replaceMfaSecret(userID, field, expected, next),
     listUsers: () => identity.listUsers(),
-    user: (id) => identity.user(id),
+    user: async (id) => {
+      const account = await identity.user(id)
+      if (account) remember(account)
+      else forget(id)
+      return account
+    },
     userByEmail: (email) => identity.userByEmail(email),
     createUser: async (account) => {
       await identity.createUser(account)
@@ -164,7 +193,11 @@ export async function compose(
       await identity.updateUserAndRevokeSessions(account)
       remember(account)
     },
-    deleteUser: (userID) => identity.deleteUser(userID),
+    deleteUser: async (userID) => {
+      const deleted = await identity.deleteUser(userID)
+      forget(userID)
+      return deleted
+    },
     deleteSessionsForUser: (userID) => identity.deleteSessionsForUser(userID),
     createAuthToken: (token) => identity.createAuthToken(token),
     authToken: (tokenHash) => identity.authToken(tokenHash),
@@ -195,8 +228,8 @@ export async function compose(
     deletePersonalAccessTokenForUser: (userID, id) => identity.deletePersonalAccessTokenForUser(userID, id),
     close: () => identity.close(),
   }
-  // Unknown IDs default to allowed so raw-seeded accounts keep env fallback; demoted admins are known contributors.
-  const isAdminOwner = (userID: string) => roles.get(userID) !== "contributor"
+  // A deleted account is unknown, so it no longer lends its toolboxes the server's environment.
+  const isAdminOwner = (userID: string) => roles.get(userID) === "admin"
   const authorizeRunAs = async (actorID: string, runAs: string) => {
     const target = await identity.user(runAs)
     if (!target || target.disabled) return "runAs must name an enabled user"
@@ -221,9 +254,11 @@ export async function compose(
   const builderOptions: BuilderOptions = {
     ...options,
     audit,
+    providers,
+    connections,
     secretStore,
     secretKeyring,
-    resolveSecret,
+    resolveSecret: (name) => resolveSecret(name),
     rateLimit,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
     isAdminOwner,
@@ -262,6 +297,8 @@ export async function compose(
     artifacts,
     identity: liveIdentity,
     resolveSecret,
+    holders,
+    sealedStores: { secrets: secretStore, providers, connections, identity, channels: channelStore },
     secretBox,
     audit,
     rateLimit,
@@ -281,6 +318,8 @@ export function create(
     artifacts,
     identity,
     resolveSecret,
+    holders,
+    sealedStores,
     secretBox,
     audit,
     rateLimit,
@@ -293,6 +332,7 @@ export function create(
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
   const cookieSecure = options.cookieSecure ?? Bootstrap.defaultCookieSecure(allowedHosts)
   const sessionSettings = () => app.settings.current().session
+  const secretUses = (userID: string, name?: string) => SecretUses.of(app, holders, userID, name)
   return (
     new Hono()
       .use(async (c, next) =>
@@ -307,7 +347,7 @@ export function create(
         c.res.headers.set("X-Request-Id", c.get("requestId"))
       })
       .use(secureHeaders())
-      .use(options.log ? logger() : async (_, next) => next())
+      .use(options.log ? logger(logLine) : async (_, next) => next())
       .use((c, next) => routeLimit(c.req.method, c.req.path)(c, next))
       // Authenticated API responses default to no-store; SSE and attachment routes keep their own Cache-Control.
       .use(async (c, next) => {
@@ -342,10 +382,14 @@ export function create(
           mailer,
           publicUrl,
           purgeMemory: (userID) => app.memory.purgeUser(userID),
+          secretUses,
+          ownedSecretUses: (userID) => app.secrets.ownerUses(userID),
+          purgeSecrets: (userID, actor) => app.secrets.purgeOwner(userID, actor),
         }),
       )
       .route("/", runAsHandlers(identity))
-      .route("/", secretHandlers(app))
+      .route("/", secretHandlers(app, { secretUses }))
+      .route("/", keyringHandlers(app, { stores: sealedStores, box: secretBox, audit }))
       .route("/", memoryHandlers(app))
       .route("/", knowledgeHandlers(app))
       .route("/", agentHandlers(app, identity))
@@ -363,7 +407,7 @@ export function create(
       .route("/", waitHandlers(app))
       .route("/", writeHandlers(app))
       .route("/", registryHandlers(app, identity))
-      .route("/", settingsHandlers(app))
+      .route("/", settingsHandlers(app, { holders }))
       .route("/", usageHandlers(app))
       .route("/", marketplaceHandlers(app, identity))
       .route("/", toolboxHandlers(app, identity))
@@ -378,6 +422,11 @@ export function create(
         return Http.error("internal", "Internal error")
       })
   )
+}
+
+/** One request log line without its query, which can hold a sign-in code or a signed download token. */
+export function logLine(line: string, ...rest: string[]) {
+  console.log(line.replace(/\?\S*/, ""), ...rest)
 }
 
 /** A memory write that consent, the preference allowlist or a guardrail does not allow. */

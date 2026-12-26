@@ -23,6 +23,7 @@ import {
   FieldIssueSummary,
   fieldAnchorId,
 } from "@/app/_components/field-issue-summary";
+import { useOptionalAuth } from "@/app/_components/auth/auth-context";
 import { FormSection } from "@/app/_components/form-section";
 import {
   PlatformSettingsPage,
@@ -61,6 +62,7 @@ function SsoSettingsForm({
   onReload: () => void;
 }) {
   const t = useTranslations("Settings");
+  const adminID = useOptionalAuth()?.user.id;
   const [drafts, setDrafts] = useState<SsoProviderDraft[]>(() =>
     settings.sso.providers.map(draftOf),
   );
@@ -104,7 +106,7 @@ function SsoSettingsForm({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const parsed = validateSsoSettings(drafts);
+    const parsed = validateSsoSettings(drafts, adminID);
     const ranking = validateReranker(reranker);
     const limits = validateRunLimits({ perUser, total });
     if ("issues" in parsed || "issues" in ranking || "issues" in limits) {

@@ -247,6 +247,8 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["toolbox.submit"]).toBe("authenticated")
   expect(Policy.MATRIX["connection.list"]).toBe("authenticated")
   expect(Policy.MATRIX["connection.oauthStart"]).toBe("authenticated")
+  expect(Policy.MATRIX["keyring.status"]).toBe("admin-recent")
+  expect(Policy.MATRIX["keyring.rewrap"]).toBe("admin-recent")
   expect(Policy.MATRIX["connection.oauthCallback"]).toBe("public")
   expect(Policy.MATRIX["toolbox.importManifest"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.export"]).toBe("authenticated")
@@ -1073,6 +1075,7 @@ test("admin manages model providers, agents can select them and API keys stay wr
 
   const updated = await ctx.admin.client.provider.update(created.id, {
     name: "OpenAI updated",
+    apiKey,
     models: ["provider-model-2"],
     revision: created.revision,
   })
