@@ -1,3 +1,4 @@
+import { EventSchemas } from "@ag-ui/core/schemas"
 import { Engine } from "@xone/agent/engine"
 import { Api } from "@xone/contracts/api"
 import { Access } from "@xone/builder/access"
@@ -5,6 +6,7 @@ import { Artifacts } from "@xone/builder/artifacts"
 import type { Builder } from "@xone/builder/builder"
 import { Evidence } from "@xone/builder/evidence"
 import { Integrations } from "@xone/builder/integrations"
+import { AgUi } from "@xone/contracts/ag-ui"
 import { Integration } from "@xone/contracts/integration"
 import type { Run as RunContract } from "@xone/contracts/run"
 import { Hono } from "hono"
@@ -138,6 +140,23 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         const actor = Middleware.actorOf(c)
         return EventFeed.response(c.req.raw, (send, disconnected) => follow(runID, actor, after, send, disconnected))
       })
+      /**
+       * AG-UI 1.0 stream of the same run. Chat and Studio follow this route. `after` is the expansion sequence.
+       * Dropping the stream does not cancel the run. An interrupt ends this HTTP stream; the run stays waiting.
+       */
+      .get(Api.routes.run.agUi.path, async (c) => {
+        const runID = c.req.param("runID")
+        const run = await engine.store.get(runID)
+        if (!run || !readable(run, Middleware.actorOf(c), Middleware.agentKeyOf(c)))
+          return Http.error("not_found", "No run with that ID")
+        if (await bindingOf(Middleware.agentKeyOf(c), "status"))
+          return Http.error("forbidden", "A bound integration reads run status, not the event trace")
+        const after = parseAfter(c.req.query("after") ?? c.req.header("Last-Event-ID"))
+        if (after === undefined)
+          return Http.error("bad_request", "after and Last-Event-ID must be a non-negative integer")
+        const actor = Middleware.actorOf(c)
+        return EventFeed.response(c.req.raw, (send, disconnected) => followAgUi(run, actor, after, send, disconnected))
+      })
       /** Only the user who started the run, or an admin, may cancel it. Others are told it does not exist. */
       .post(Api.routes.run.cancel.path, async (c) => {
         const run = await engine.store.get(c.req.param("runID"))
@@ -195,6 +214,43 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
     // A finished run replayed from after its end has nothing more to send, and a client may have left meanwhile.
     if ((!engine.isActive(runID) && !engine.isFollowing(runID)) || disconnected.aborted)
       void sending.then(() => ended.resolve())
+    await ended.promise
+    unsubscribe()
+  }
+
+  async function followAgUi(
+    run: RunContract.Info,
+    actor: ReturnType<typeof Middleware.actorOf>,
+    after: number,
+    send: (data: unknown, id?: number) => void,
+    disconnected: AbortSignal,
+  ) {
+    const ended = Promise.withResolvers<void>()
+    disconnected.addEventListener("abort", () => ended.resolve(), { once: true })
+    const translator = AgUi.translator(run)
+    let expansion = 0
+    let sending = Promise.resolve()
+    const unsubscribe = await engine.subscribe(run.id, 0, (event) => {
+      sending = sending
+        .then(async () => {
+          const shown = await Evidence.event(event, (citations) => app.knowledge.resolveCitations(citations, actor))
+          for (const item of translator.push(shown)) {
+            const parsed = EventSchemas.parse(item)
+            if ("seq" in shown) {
+              expansion += 1
+              if (expansion > after) send(parsed, expansion)
+            } else send(parsed)
+          }
+          // An interrupt ends this HTTP stream. A reconnect that already saw it stays open until the reply.
+          if (translator.closed && !(translator.waiting && after >= expansion)) ended.resolve()
+        })
+        .catch(() => ended.resolve())
+    })
+    void sending.then(() => {
+      if (disconnected.aborted) return ended.resolve()
+      if (translator.closed && !(translator.waiting && after >= expansion)) return ended.resolve()
+      if (!engine.isActive(run.id) && !engine.isFollowing(run.id)) ended.resolve()
+    })
     await ended.promise
     unsubscribe()
   }

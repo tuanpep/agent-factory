@@ -5,7 +5,8 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 
 ## Rules
 
-- Depends on `@xone/contracts`, `@xone/agent`, `@xone/builder` and `@xone/tools`.
+- Depends on `@xone/contracts`, `@xone/agent`, `@xone/builder` and `@xone/tools`. Outbound AG-UI events are checked with
+  the pinned `@ag-ui/core` schemas.
 - `src/main.ts` is the only place that loads bootstrap config, opens the stores, creates the builder (which loads persisted platform settings and connects registry MCP servers), calls
   `engine.recover()` (resuming orphaned runs from their checkpoints) and listens. It repeats `recover` every
   `recovery.leaseSeconds / 3`, and renews its lease separately every `recovery.leaseSeconds / 6` (`Lease.keep`), so a

@@ -413,6 +413,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       expect(await status(clerk.client.run.get(run.id))).toBe(403)
       expect(await status(clerk.client.run.list())).toBe(403)
       expect((await ctx.request(clerk.key, `/api/runs/${run.id}/events`)).status).toBe(403)
+      expect((await ctx.request(clerk.key, `/api/runs/${run.id}/ag-ui`)).status).toBe(403)
       expect(await session.tools()).toEqual([])
       expect(await session.call(binding.id, { task: "x", requestID: "one" })).toMatchObject({ isError: true })
       expect(await session.call("ask_desk", { task: "x" })).toMatchObject({ isError: true })
@@ -449,6 +450,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       ] as const)
         expect((await ctx.request(clerk.key, target, body)).status).toBe(403)
       expect((await ctx.request(clerk.key, `/api/runs/${run.runID}/events`)).status).toBe(403)
+      expect((await ctx.request(clerk.key, `/api/runs/${run.runID}/ag-ui`)).status).toBe(403)
       const member = await userSession(ctx.url, ctx.identity, { email: "member@example.test" })
       expect(await status(member.client.integration.list(clerk.id))).toBe(403)
       expect(

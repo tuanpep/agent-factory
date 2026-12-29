@@ -113,6 +113,7 @@
       "name": "@xone/server",
       "version": "0.1.0",
       "dependencies": {
+        "@ag-ui/core": "1.0.9",
         "@modelcontextprotocol/sdk": "catalog:",
         "@modelcontextprotocol/server": "catalog:",
         "@simplewebauthn/server": "14.2.1",
@@ -294,6 +295,8 @@
   },
   "packages": {
     "@adobe/css-tools": ["@adobe/css-tools@4.5.0", "", {}, "sha512-6OzddxPio9UiWTCemp4N8cYLV2ZN1ncRnV1cVGtve7dhPOtRkleRyx32GQCYSwDYgaHU3USMm84tNsvKzRCa1Q=="],
+
+    "@ag-ui/core": ["@ag-ui/core@1.0.9", "", { "peerDependencies": { "zod": "^3.25.18 || ^4.0.0" }, "optionalPeers": ["zod"] }, "sha512-qo5xqRpRPzcykzMHFWedkaKFvUlI9NBh2tEC5vyYgmMEiCTcFd7RjU9IFXnHF87w/IfwhF7vsvdFbtgGS7XFqw=="],
 
     "@ant-design/colors": ["@ant-design/colors@8.0.1", "", { "dependencies": { "@ant-design/fast-color": "^3.0.0" } }, "sha512-foPVl0+SWIslGUtD/xBr1p9U4AKzPhNYEseXYRRo5QSzGACYZrQbe11AYJbYfAWnWSpGBx6JjBmSeugUsD9vqQ=="],
 

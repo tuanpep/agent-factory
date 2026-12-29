@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Event } from "@xone/contracts/event";
-import { Sse } from "@xone/contracts/sse";
 
+import { agUiAfter, agUiBody } from "./ag-ui-stream";
 import { sessionPage } from "./api";
 import { en } from "./messages";
 
@@ -190,16 +190,13 @@ async function fixture(
       if (delivery === "dropped") return route.abort();
       return route.fulfill({ json: run });
     }
-    if (path === `/api/runs/${run.id}/events`) {
+    if (path === `/api/runs/${run.id}/ag-ui`) {
       const after = Number(url.searchParams.get("after"));
       afters.push(after);
       const available = approved ? events : events.slice(0, 3);
       return route.fulfill({
         contentType: "text/event-stream",
-        body: available
-          .filter((event) => event.seq > after)
-          .map((event) => Sse.encode("event", event, event.seq))
-          .join(""),
+        body: agUiBody(run, available, after),
       });
     }
     if (path === "/api/permissions/request_1/reply") {
@@ -363,12 +360,10 @@ test("master search files tab lists and downloads generated files", async ({
           "Content-Disposition": 'attachment; filename="report.md"',
         },
       });
-    if (path === `/api/runs/${run.id}/events`)
+    if (path === `/api/runs/${run.id}/ag-ui`)
       return route.fulfill({
         contentType: "text/event-stream",
-        body: events
-          .map((event) => Sse.encode("event", event, event.seq))
-          .join(""),
+        body: agUiBody(run, events),
       });
     return route.fulfill({ status: 404 });
   });
@@ -413,7 +408,7 @@ test("composer Stop shares the request with the turn, retries failures, and pres
     return route.fulfill({ status: 204 });
   });
   await page.route(
-    (url) => url.pathname === `/api/runs/${run.id}/events`,
+    (url) => url.pathname === `/api/runs/${run.id}/ag-ui`,
     (route) => {
       if (stops < 2) return route.fallback();
       const resumed: Event.Info = {
@@ -439,12 +434,13 @@ test("composer Stop shares the request with the turn, retries failures, and pres
       const after = Number(
         new URL(route.request().url()).searchParams.get("after"),
       );
+      const history = [
+        ...events.slice(0, 3),
+        ...(stops === 2 ? [resumed] : [resumed, finished]),
+      ];
       return route.fulfill({
         contentType: "text/event-stream",
-        body: (stops === 2 ? [resumed] : [resumed, finished])
-          .filter((event) => event.seq > after)
-          .map((event) => Sse.encode("event", event, event.seq))
-          .join(""),
+        body: agUiBody(run, history, after),
       });
     },
   );
@@ -720,7 +716,7 @@ test("first message, keyboard approval, reconnect and reload preserve the conver
   await expect(activity.getByText("write", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(activity).not.toBeVisible();
-  expect(playback.afters).toContain(3);
+  expect(playback.afters).toContain(agUiAfter(run, events.slice(0, 3)));
   expect(playback.submissions()).toBe(1);
   await page.reload();
   await expect(page).toHaveURL(/\?chat=session_1/);
@@ -1004,7 +1000,9 @@ test("reloading mid-dispatch requires reviewing the conversation before sending 
   await task.fill(run.task);
   await task.press("Enter");
   await expect.poll(playback.submissions).toBe(1);
-  await expect(page.getByRole("button", { name: agent.name, exact: true })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: agent.name, exact: true }),
+  ).toBeDisabled();
   try {
     await page.reload();
     await expect(page.getByText(en.Agent.sendUncertain)).toBeVisible();
@@ -1070,15 +1068,16 @@ test("a delegated approval appears after the first child lookup fails", async ({
         return route.fulfill({ json: { items: [run], nextCursor: null } });
       case `/api/runs/${child.id}`:
         return ++lookups === 1 ? route.abort() : route.fulfill({ json: child });
-      case `/api/runs/${child.id}/events`:
+      case `/api/runs/${child.id}/ag-ui`:
         return stream(
+          child,
           (approved ? events : events.slice(0, 3)).map((event) => ({
             ...event,
             runID: child.id,
           })),
         );
-      case `/api/runs/${run.id}/events`:
-        return stream(delegation);
+      case `/api/runs/${run.id}/ag-ui`:
+        return stream(run, delegation);
       case "/api/permissions/request_1/reply":
         approved = true;
         return route.fulfill({ status: 204 });
@@ -1086,14 +1085,21 @@ test("a delegated approval appears after the first child lookup fails", async ({
         return route.fulfill({ status: 404 });
     }
 
-    function stream(items: Event.Info[]) {
+    function stream(
+      info: {
+        id: string;
+        task: string;
+        agent: string;
+        model: string;
+        sessionID: string | null;
+        parentRunID: string | null;
+      },
+      items: Event.Info[],
+    ) {
       const after = Number(url.searchParams.get("after"));
       return route.fulfill({
         contentType: "text/event-stream",
-        body: items
-          .filter((event) => event.seq > after)
-          .map((event) => Sse.encode("event", event, event.seq))
-          .join(""),
+        body: agUiBody(info, items, after),
       });
     }
   });

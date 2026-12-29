@@ -1295,16 +1295,17 @@ sequenceDiagram
   S->>E: start(task)
   E->>DB: create run
   S-->>W: 201 Run.Info (status running)
-  W->>S: GET /api/runs/:id/events?after=0
+  W->>S: GET /api/runs/:id/ag-ui?after=0
   loop each step
     E->>DB: append event (seq n)
     E-->>S: push event
-    S-->>W: SSE id=n
+    S-->>W: AG-UI SSE, id = expansion seq
   end
-  E-->>W: permission.asked (write_file)
+  E-->>W: permission.asked, then RUN_FINISHED interrupt
   W->>S: POST /api/permissions/:id/reply {once}
+  W->>S: GET /api/runs/:id/ag-ui?after=<last expansion seq>
   E->>DB: run.finished
-  S-->>W: run.finished, stream ends
+  S-->>W: RUN_FINISHED, stream ends
 ```
 
 1. Each step is one model call. Every tool call it asks for is answered, matched by ID, before the next step.
@@ -1317,7 +1318,11 @@ sequenceDiagram
 Lifecycle rules:
 
 - Runs outlive the browser tab. Closing the page only stops listening.
-- A client reconnects with `?after=<last seq>` (or `Last-Event-ID`) and resumes where it left off.
+- Chat and Studio follow `GET /api/runs/:runID/ag-ui`. The SSE `data` is one AG-UI 1.0 event. First-party reconnect
+  uses `?after=<expansion seq>` or `Last-Event-ID`; that sequence counts AG-UI frames produced from stored events, not
+  the native event `seq`. A stock AG-UI client can read the stream and cannot resume it: HTTP+SSE AG-UI has no
+  resumption, and this route is a GET of a run the server already owns.
+- `GET /api/runs/:runID/events` remains the stored Yellow Duck event log for integrations and tests.
 - An `ask` waits up to `permissionTimeoutSeconds`, then counts as rejected (`permission.replied` has `timedOut: true`).
 - Cancel is explicit: `POST /api/runs/:runID/cancel`. Pending approvals for that run count as rejected, and its
   subagent runs are cancelled with it. A run whose process died can be cancelled once its lease has expired, before
@@ -1537,7 +1542,8 @@ field is the agent's name at the time, for display.
 | `GET /api/runs/:runID/artifacts/:artifactID/download`          | Private file download as an attachment.                                                                                                                                                                               |
 | `POST /api/artifacts/:artifactID/links`                              | Create a signed, expiring download link for one artifact (`Artifact.LinkInput`; default one hour).                                                                                                                                       |
 | `GET /api/artifacts/:artifactID/download`                            | Public signed artifact download; requires a valid `?token=` from the links route.                                                                                                                                                        |
-| `GET /api/runs/:runID/events`                                  | SSE. `?after=<seq>` or `Last-Event-ID`. Replays, then follows, ends at `run.finished`.                                                                                                                                |
+| `GET /api/runs/:runID/events`                                  | SSE of the stored event log. `?after=<seq>` or `Last-Event-ID`. Replays, then follows, ends at `run.finished`.                                                                                                     |
+| `GET /api/runs/:runID/ag-ui`                                   | AG-UI 1.0 SSE for the same run. Chat and Studio use this. `?after=` is the expansion seq. An interrupt ends the stream; the run stays waiting. Dropping the stream does not cancel. A stock AG-UI client cannot resume. |
 | `POST /api/runs/:runID/cancel`                                 | Cancel a running run. Its user or an admin only.                                                                                                                                                                      |
 | `GET /api/runs/:runID/writes`                                  | The run's write records, oldest first. Its user or an admin only.                                                                                                                                                     |
 | `POST /api/runs/:runID/writes/:writeID/review`                 | Record once whether an unknown write was applied: `{ outcome, reference?, url? }`.                                                                                                                                    |

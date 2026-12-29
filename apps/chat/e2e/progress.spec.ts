@@ -2,6 +2,7 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import { expect, test } from "@playwright/test";
+import { AgUi } from "@xone/contracts/ag-ui";
 import type { Event } from "@xone/contracts/event";
 import { Sse } from "@xone/contracts/sse";
 
@@ -55,6 +56,30 @@ const session = {
 async function eventStreams() {
   const open = new Map<string, ServerResponse>();
   const seqs = new Map<string, number>();
+  const expansions = new Map<string, number>();
+  const translators = new Map<string, ReturnType<typeof AgUi.translator>>();
+  const write = (runID: string, event: Event.Streamed) => {
+    const translator =
+      translators.get(runID) ??
+      AgUi.translator({
+        id: runID,
+        task: "",
+        agent: "",
+        model: "",
+        sessionID: null,
+        parentRunID: null,
+      });
+    translators.set(runID, translator);
+    for (const item of translator.push(event)) {
+      if (!("seq" in event)) {
+        open.get(runID)?.write(Sse.encode("event", item));
+        continue;
+      }
+      const seq = (expansions.get(runID) ?? 0) + 1;
+      expansions.set(runID, seq);
+      open.get(runID)?.write(Sse.encode("event", item, seq));
+    }
+  };
   const server = createServer((request, response) => {
     const id = request.url?.split("/")[3] ?? "";
     response.writeHead(200, { "content-type": "text/event-stream" });
@@ -69,19 +94,11 @@ async function eventStreams() {
       const seq = (seqs.get(runID) ?? 0) + 1;
       seqs.set(runID, seq);
       const at = new Date(Date.now() - secondsAgo * 1000).toISOString();
-      const stored = { ...event, runID, seq, time: at } as Event.Info;
-      open.get(runID)?.write(Sse.encode("event", stored, seq));
+      write(runID, { ...event, runID, seq, time: at } as Event.Info);
     },
     type(runID: string, step: number, ...deltas: string[]) {
-      open
-        .get(runID)
-        ?.write(
-          deltas
-            .map((delta) =>
-              Sse.encode("event", { runID, type: "text.delta", step, delta }),
-            )
-            .join(""),
-        );
+      for (const delta of deltas)
+        write(runID, { runID, type: "text.delta", step, delta });
     },
     close() {
       server.closeAllConnections();
@@ -103,7 +120,7 @@ test("one status line follows the reply from sending to the answer", async ({
   });
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path.endsWith("/events"))
+    if (path.endsWith("/ag-ui"))
       return route.continue({ url: streams.url + path });
     if (path.endsWith("/artifacts")) return route.fulfill({ json: [] });
     if (path.endsWith("/cancel")) return route.fulfill({ status: 204 });
