@@ -162,6 +162,27 @@ for (const [name, make] of Object.entries(adapters)) {
       })
     }
 
+    test("a former holder's cancel reaches the process that took the run over", async () => {
+      await using db = await make()
+      const time = { now: 1_000_000 }
+      const options = { now: () => time.now, leaseMs: 1_000 }
+      const store = await db.open()
+      const first = engine(store, { ...options, owner: "proc_1" })
+      const second = engine(await db.open(), { ...options, owner: "proc_2" })
+      const run = await first.start({ task: "go" })
+      await until(() => first.requests.length === 1)
+      // The first process has not noticed: its loop still waits for the model.
+      time.now += 5_000
+      expect(await store.adopt(run.id, "proc_1", "proc_2")).toBe(true)
+      await second.heartbeat()
+
+      expect(await first.cancelAnywhere(run.id)).toBe(true)
+      expect(await store.cancelRequested([run.id])).toEqual([run.id])
+      await until(() => !first.isActive(run.id))
+      await first.close()
+      await second.close()
+    })
+
     test("a cancel accepted for a process that then died closes the run instead of resuming it", async () => {
       await using db = await make()
       const time = { now: 1_000_000 }

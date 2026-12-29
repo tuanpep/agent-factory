@@ -106,7 +106,10 @@ export function create<Result>(options: { engine: Engine; now?: () => number }) 
         throw new Error(
           `Cannot update task ${taskId} from terminal status '${stored.task.status}' to '${status}'. Terminal states (completed, failed, cancelled) cannot transition to other states.`,
         )
-      if (status === "cancelled") options.engine.cancel(taskId)
+      if (status === "cancelled")
+        void options.engine
+          .cancelAnywhere(taskId)
+          .catch((cause: unknown) => console.error("Cancelling an MCP task's run failed:", cause))
       stored.task.status = status
       if (statusMessage) stored.task.statusMessage = statusMessage
       stamp(stored)

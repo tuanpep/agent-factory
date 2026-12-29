@@ -364,7 +364,7 @@ export function mcpHandlers(
       if (request.params.task) {
         const taskMode = extra.taskStore
         if (!taskMode) {
-          app.engine.cancel(runID)
+          cancelRun(app.engine, runID)
           return toolError("This server does not support MCP tasks.")
         }
         const task = await taskMode
@@ -374,7 +374,7 @@ export function mcpHandlers(
             context: { runID },
           })
           .catch((cause: unknown) => {
-            app.engine.cancel(runID)
+            cancelRun(app.engine, runID)
             throw cause
           })
         const elicit: Elicitor | undefined = canElicit
@@ -526,7 +526,7 @@ export function mcpHandlers(
     pending.exchange.listen(
       token === undefined ? undefined : { token, send: (notification) => ctx.mcpReq.notify(notification) },
     )
-    const cancel = () => void app.engine.cancel(pending.runID)
+    const cancel = () => cancelRun(app.engine, pending.runID)
     if (ctx.mcpReq.signal.aborted) cancel()
     else ctx.mcpReq.signal.addEventListener("abort", cancel, { once: true })
     try {
@@ -562,13 +562,13 @@ export function mcpHandlers(
     const task = await tasks
       .create(ctx, { ttlMs: TASK_TTL_MS, pollIntervalMs: TASK_POLL_INTERVAL_MS })
       .catch((cause: unknown) => {
-        app.engine.cancel(runID)
+        cancelRun(app.engine, runID)
         throw cause
       })
     const handle = modernTasks.handle(task.taskId)
     // The signal also fires when the task expires, which must not stop a long run.
     handle.signal.addEventListener("abort", () => {
-      if (String(handle.signal.reason).endsWith("was cancelled")) app.engine.cancel(runID)
+      if (String(handle.signal.reason).endsWith("was cancelled")) cancelRun(app.engine, runID)
     })
     // A task has one outstanding input request at a time.
     let previous: Promise<unknown> = Promise.resolve()
@@ -692,6 +692,15 @@ async function boundCall(
       ? {}
       : { isError: true }),
   }
+}
+
+/** Cancels the run whichever process holds it, without waiting for it to end. */
+function cancelRun(engine: Engine.Engine, runID: string) {
+  void engine
+    .cancelAnywhere(runID)
+    .catch((cause: unknown) =>
+      console.error("Cancelling an MCP run failed:", cause instanceof Error ? cause.message : cause),
+    )
 }
 
 /** Waits until the run has finished or the caller stops waiting. It never answers or cancels anything. */
@@ -881,7 +890,7 @@ export async function settle(
   }
   watch(runID)
   const stop = () => {
-    engine.cancel(runID)
+    cancelRun(engine, runID)
     ended.resolve()
   }
   if (signal?.aborted) stop()
