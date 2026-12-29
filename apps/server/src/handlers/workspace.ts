@@ -54,6 +54,7 @@ export function workspaceHandlers(
       const workspaceID = c.req.param("workspaceID")
       const actor = Middleware.actorOf(c)
       app.workspaces.requireRole(workspaceID, actor, "admin")
+      app.workspaces.assertWritable(workspaceID)
       const email = Account.normalizeEmail(input.data.email)
       const existing = await identity.userByEmail(email)
       if (existing) {

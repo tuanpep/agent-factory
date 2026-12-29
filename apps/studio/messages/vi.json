@@ -28,6 +28,8 @@
     "retry": "Thử lại",
     "adminOnly": "Cần quyền quản trị",
     "adminOnlyHint": "Trang này chỉ dành cho quản trị viên.",
+    "builderOnly": "Cần quyền xây dựng",
+    "builderOnlyHint": "Hãy nhờ quản trị viên của không gian làm việc cấp quyền xây dựng để tạo trợ lý và mục thư viện tại đây.",
     "backHome": "Về trang chủ",
     "required": "Bắt buộc",
     "mfa": {
@@ -3539,10 +3541,13 @@
     "email": "Email",
     "name": "Tên",
     "role": "Vai trò",
-    "save": "Lưu thành viên",
     "empty": "Chưa có thành viên.",
     "link": "Liên kết mời",
-    "remove": "Gỡ"
+    "remove": "Gỡ",
+    "inviteTitle": "Mời người dùng",
+    "viaTeam": "Nhóm cấp quyền {label}",
+    "copyLink": "Sao chép liên kết",
+    "save": "Lưu thành viên"
   },
   "Teams": {
     "title": "Nhóm",
@@ -3550,9 +3555,14 @@
     "name": "Tên",
     "grant": "Vai trò không gian",
     "empty": "Chưa có nhóm.",
-    "save": "Lưu nhóm",
     "add": "Thêm thành viên",
-    "remove": "Gỡ"
+    "remove": "Gỡ",
+    "pick": "Chọn thành viên",
+    "count": "{count, plural, other {# thành viên}}",
+    "roles": {
+      "lead": "Trưởng nhóm",
+      "member": "Thành viên"
+    }
   },
   "WorkspaceSecrets": {
     "title": "Bí mật không gian",
@@ -3566,7 +3576,15 @@
     "switch": "Không gian",
     "create": "Tạo không gian",
     "slug": "Đường dẫn",
-    "name": "Tên"
+    "name": "Tên",
+    "slugHint": "Đường dẫn dùng chữ thường, chữ số và dấu gạch ngang.",
+    "unavailable": "Các mục quản lý không gian chỉ dùng được khi đã bật tách không gian làm việc.",
+    "roles": {
+      "viewer": "Người xem",
+      "builder": "Người xây dựng",
+      "operator": "Người vận hành",
+      "admin": "Quản trị"
+    }
   },
   "Settings": {
     "intro": "Cấu hình đăng nhập một lần cho Studio và Chat, và nội dung mà dữ liệu đo từ xa xuất ra.",
@@ -3581,7 +3599,7 @@
     "workspaces": {
       "title": "Không gian làm việc",
       "enforce": "Tách không gian làm việc",
-      "enforceHint": "Khi tắt, bản cài đặt giữ một danh mục. Bật mục này trước khi tạo không gian thứ hai."
+      "enforceHint": "Khi tắt, bản cài đặt giữ một danh mục. Bật mục này và lưu để tạo thêm không gian và quản lý thành viên, nhóm."
     },
     "telemetry": {
       "title": "Dữ liệu đo từ xa",

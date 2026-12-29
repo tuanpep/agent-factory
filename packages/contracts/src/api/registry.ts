@@ -6,6 +6,7 @@ import { Audit } from "../audit"
 import { Guardrail } from "../guardrail"
 import { Manifest } from "../manifest"
 import { Registry } from "../registry"
+import { Workspace } from "../workspace"
 
 export const registry = {
   list: {
@@ -150,7 +151,12 @@ export const registry = {
     body: Guardrail.TestInput,
     response: Guardrail.TestResult,
   },
-  categories: { method: "GET", path: "/api/categories", response: z.array(Registry.CategoryCount) },
+  categories: {
+    method: "GET",
+    path: "/api/categories",
+    query: Workspace.ListQuery,
+    response: z.array(Registry.CategoryCount),
+  },
   /**
    * Skills only. The body is the file itself (not JSON), sent with its own Content-Type, at most
    * `Registry.MAX_FILE_BYTES`. Its name goes URI-encoded in the `FILE_NAME_HEADER` header, which also keeps other

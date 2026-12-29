@@ -123,9 +123,9 @@ export const MATRIX: Record<string, Policy> = {
   "agentMemory.stats": "authenticated",
 
   "agent.list": "authenticated",
-  "agent.create": "recent",
-  "agent.suggest": "authenticated",
-  "agent.createDraft": "recent",
+  "agent.create": "admin-recent",
+  "agent.suggest": "admin",
+  "agent.createDraft": "admin-recent",
   "agent.get": "authenticated",
   "agent.update": "authenticated",
   "agent.draft": "authenticated",
@@ -146,7 +146,7 @@ export const MATRIX: Record<string, Policy> = {
   "agent.remove": "authenticated",
   "agent.specs": "admin",
   "agent.export": "authenticated",
-  "agent.import": "recent",
+  "agent.import": "admin-recent",
   "agent.maintainers": "authenticated",
   "agent.changes": "authenticated",
   "agent.openChange": "authenticated",
@@ -171,28 +171,28 @@ export const MATRIX: Record<string, Policy> = {
   "agentTest.runs": "authenticated",
   "agentTest.getRun": "authenticated",
 
-  "trigger.list": "authenticated",
-  "trigger.create": "recent",
-  "trigger.update": "recent",
-  "trigger.remove": "authenticated",
-  "trigger.rotate": "recent",
+  "trigger.list": "admin",
+  "trigger.create": "admin-recent",
+  "trigger.update": "admin-recent",
+  "trigger.remove": "admin",
+  "trigger.rotate": "admin-recent",
   "trigger.webhook": "public",
-  "agentKey.list": "authenticated",
-  "agentKey.create": "recent",
-  "agentKey.revoke": "authenticated",
+  "agentKey.list": "admin",
+  "agentKey.create": "admin-recent",
+  "agentKey.revoke": "admin",
 
-  "integration.list": "authenticated",
-  "integration.create": "recent",
-  "integration.revoke": "authenticated",
+  "integration.list": "admin",
+  "integration.create": "admin-recent",
+  "integration.revoke": "admin",
   "integration.status": "authenticated",
 
-  "channel.list": "authenticated",
-  "channel.create": "recent",
-  "channel.disable": "authenticated",
-  "channel.enable": "recent",
-  "channel.senders": "authenticated",
-  "channel.addSender": "recent",
-  "channel.removeSender": "authenticated",
+  "channel.list": "admin",
+  "channel.create": "admin-recent",
+  "channel.disable": "admin",
+  "channel.enable": "admin-recent",
+  "channel.senders": "admin",
+  "channel.addSender": "admin-recent",
+  "channel.removeSender": "admin",
   "channel.events": "public",
 
   "provider.list": "authenticated",
@@ -254,7 +254,7 @@ export const MATRIX: Record<string, Policy> = {
 
   "registry.list": "authenticated",
   "registry.items": "authenticated",
-  "registry.create": "recent",
+  "registry.create": "admin-recent",
   "registry.get": "authenticated",
   "registry.update": "authenticated",
   "registry.versions": "authenticated",
@@ -276,7 +276,7 @@ export const MATRIX: Record<string, Policy> = {
   "registry.fileText": "authenticated",
   "registry.removeFile": "authenticated",
   "registry.export": "authenticated",
-  "registry.import": "recent",
+  "registry.import": "admin-recent",
   "registry.maintainers": "authenticated",
   "registry.changes": "authenticated",
   "registry.openChange": "authenticated",
@@ -341,6 +341,41 @@ export const MATRIX: Record<string, Policy> = {
   "permission.reply": "authenticated",
   "permission.rules": "authenticated",
   "permission.forget": "authenticated",
+}
+
+/**
+ * Install-admin routes that workspace roles open while workspace isolation is on. The handlers then decide by
+ * workspace role.
+ */
+const WORKSPACE_DELEGATED = new Set([
+  "agent.create",
+  "agent.suggest",
+  "agent.createDraft",
+  "agent.import",
+  "trigger.list",
+  "trigger.create",
+  "trigger.update",
+  "trigger.remove",
+  "trigger.rotate",
+  "agentKey.list",
+  "agentKey.create",
+  "agentKey.revoke",
+  "integration.list",
+  "integration.create",
+  "integration.revoke",
+  "channel.list",
+  "channel.create",
+  "channel.disable",
+  "channel.enable",
+  "channel.senders",
+  "channel.addSender",
+  "channel.removeSender",
+  "registry.create",
+  "registry.import",
+])
+
+export function delegated(key: string): boolean {
+  return WORKSPACE_DELEGATED.has(key)
 }
 
 export interface Route {

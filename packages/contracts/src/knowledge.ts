@@ -75,6 +75,7 @@ export const SearchQuery = z.object({
   limit: z.coerce.number().int().min(1).max(20).optional(),
   /** `hybrid` (default when omitted) adds vector similarity to keyword ranking when embeddings exist; `keyword` ignores them. */
   mode: SearchMode.optional(),
+  workspaceID: z.string().optional(),
 })
 export type SearchQuery = z.infer<typeof SearchQuery>
 
@@ -132,6 +133,7 @@ export const PreviewQuery = z.object({
     .pipe(z.array(Id.KnowledgeBase).max(50))
     .optional(),
   limit: z.coerce.number().int().min(1).max(20).optional(),
+  workspaceID: z.string().optional(),
 })
 export type PreviewQuery = z.infer<typeof PreviewQuery>
 

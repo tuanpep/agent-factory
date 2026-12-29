@@ -49,6 +49,7 @@ import {
   type SsoProviderDraft,
 } from "../_lib/sso-settings";
 import { validateRunLimits } from "../_lib/run-limits";
+import { CreateWorkspace } from "./create-workspace";
 
 function SsoSettingsForm({
   settings,
@@ -62,7 +63,9 @@ function SsoSettingsForm({
   onReload: () => void;
 }) {
   const t = useTranslations("Settings");
-  const adminID = useOptionalAuth()?.user.id;
+  const session = useOptionalAuth();
+  const adminID = session?.user.id;
+  const refresh = session?.refresh;
   const [drafts, setDrafts] = useState<SsoProviderDraft[]>(() =>
     settings.sso.providers.map(draftOf),
   );
@@ -78,7 +81,9 @@ function SsoSettingsForm({
   const [total, setTotal] = useState<number | string>(
     settings.runLimits.total ?? "",
   );
-  const [enforceWorkspaces, setEnforceWorkspaces] = useState(settings.workspaces.enforce);
+  const [enforceWorkspaces, setEnforceWorkspaces] = useState(
+    settings.workspaces.enforce,
+  );
   const { issues, pending } = form;
 
   function updateReranker(patch: Partial<RerankerDraft>) {
@@ -144,6 +149,8 @@ function SsoSettingsForm({
       });
     });
     if (!saved) return;
+    // The shell reads isolation from the signed-in account.
+    if (enforceWorkspaces !== settings.workspaces.enforce) await refresh?.();
     setDrafts(parsed.providers.map(draftOf));
     setReranker(rerankerDraft(ranking.reranker));
     invalidate("secret.list");
@@ -506,6 +513,15 @@ function SsoSettingsForm({
             }}
             disabled={pending}
           />
+          {settings.workspaces.enforce && (
+            <CreateWorkspace
+              disabled={
+                pending ||
+                form.saveState === "dirty" ||
+                form.saveState === "error"
+              }
+            />
+          )}
         </FormSection>
         <FormSection id="telemetry-settings" title={t("telemetry.title")}>
           <Switch

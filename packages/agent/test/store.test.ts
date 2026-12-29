@@ -214,6 +214,27 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.listByUser("usr_none")).toEqual([])
     })
 
+    test("an agent scope limits run pages, session pages and session counts", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.createSession({ id: "session_a", agentID: "a", agent: "a", title: "A" })
+      await store.createSession({ id: "session_b", agentID: "b", agent: "b", title: "B" })
+      const run = (id: string, agentID: string) => ({ id, task: "t", agentID, agent: agentID, model: "m", owner: "p" })
+      await store.create(run("run_1", "a"))
+      await store.create(run("run_2", "b"))
+      await store.create(run("run_3", "b"))
+      for (const scope of [{ agentIDs: ["a"] }, { agentIDs: ["b"], exclude: true }]) {
+        const page = await store.listPage({ scope, limit: 1 })
+        expect(page.items.map((item) => item.id)).toEqual(["run_1"])
+        expect(page.nextCursor).toBeNull()
+        const sessions = await store.listSessions({ scope, limit: 1 })
+        expect(sessions.items.map((item) => item.id)).toEqual(["session_a"])
+        expect(sessions).toMatchObject({ total: 1, counts: { active: 1, archived: 0 } })
+      }
+      expect((await store.listPage({ scope: { agentIDs: [] } })).items).toEqual([])
+      expect((await store.listSessions({ scope: { agentIDs: [] } })).counts.active).toBe(0)
+    })
+
     test("sessions: create, list newest first, touch, and their runs oldest first", async () => {
       await using made = await make()
       const store = made.store

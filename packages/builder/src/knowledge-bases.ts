@@ -49,7 +49,12 @@ export interface Input {
   refresh: () => void
   zodErrors: (issues: readonly { path: PropertyKey[]; message: string }[]) => AgentSpecContract.FieldError[]
   hidden?: (baseID: string, actor: Auth.Actor) => boolean
+  /** Which bases a search covers; a named base outside the requested workspace is still searched when reachable. */
+  reach?: (actor: Auth.Actor, workspaceID?: string) => (baseID: string) => boolean
+  /** Whether a run's output may be copied into this base by this caller. */
+  mayPromote?: (run: { id: string; userID?: string }, baseID: string, actor: Auth.Actor) => boolean
   placed?: (baseID: string, actor: Auth.Actor) => Promise<void>
+  authorizeCreate?: (actor: Auth.Actor) => void
 }
 
 export async function create(deps: Input) {
@@ -351,6 +356,7 @@ export async function create(deps: Input) {
     },
     create: (input, actor) =>
       deps.serialize(async () => {
+        deps.authorizeCreate?.(actor)
         const parsed = Knowledge.Input.safeParse(input)
         if (!parsed.success) return { errors: deps.zodErrors(parsed.error.issues) }
         const data = parsed.data
@@ -433,6 +439,7 @@ export async function create(deps: Input) {
         if (!found) return undefined
         const run = await deps.runs.get(found.runID)
         if (!run || !Access.canManage(run.userID ?? null, actor)) return undefined
+        if (deps.mayPromote && !deps.mayPromote(run, id, actor)) return undefined
         const downloaded = await deps.artifacts.downloadByID(parsed.data.artifactID)
         if (!downloaded) return undefined
         const bytes = new Uint8Array(await downloaded.blob.arrayBuffer())
@@ -474,18 +481,28 @@ export async function create(deps: Input) {
       }),
     search: async (query, actor) => {
       const scoped = query.knowledgeBaseID ? [await store.getBase(query.knowledgeBaseID)] : await store.listBases()
+      const reachable = query.knowledgeBaseID || !actor ? undefined : deps.reach?.(actor, query.workspaceID)
       const allowed = scoped
-        .filter((base): base is Knowledge.Info => base !== undefined && canRead(base, actor))
+        .filter(
+          (base): base is Knowledge.Info =>
+            base !== undefined && canRead(base, actor) && (reachable?.(base.id) ?? true),
+        )
         .map((base) => base.id)
       if (!allowed.length) return []
       return search(allowed, query.q, query.limit ?? 5, query.mode)
     },
     preview: async (query, actor) => {
+      const reachable = deps.reach?.(actor, query.workspaceID)
       const requested =
         query.knowledgeBaseIDs ??
-        (await store.listBases()).filter((base) => canRead(base, actor)).map((base) => base.id)
+        (await store.listBases())
+          .filter((base) => canRead(base, actor) && (reachable?.(base.id) ?? true))
+          .map((base) => base.id)
       // The same two calls the knowledge tool makes for a run of this user, so preview and execution cannot differ.
-      const available = await toolStore.list({ baseIDs: requested, userID: actor.id })
+      const available = await toolStore.list({
+        baseIDs: requested.filter((id) => !deps.hidden?.(id, actor)),
+        userID: actor.id,
+      })
       const searched = new Set(available.map((base) => base.id))
       const hits = searched.size
         ? await toolStore.search({

@@ -8,6 +8,7 @@ import { OpenApi } from "../openapi"
 import { Toolbox } from "../toolbox"
 import { ToolboxManifest } from "../toolbox-manifest"
 import { ToolboxReview } from "../toolbox-review"
+import { Workspace } from "../workspace"
 
 /** Re-reads a new OpenAPI document into an openapi source, keeping its overlay. */
 export const SyncInput = z.object({
@@ -37,7 +38,12 @@ export const catalog = {
     query: Catalog.Query,
     response: z.array(Catalog.Tool),
   },
-  categories: { method: "GET", path: "/api/catalog/categories", response: z.array(Catalog.CategoryCount) },
+  categories: {
+    method: "GET",
+    path: "/api/catalog/categories",
+    query: Workspace.ListQuery,
+    response: z.array(Catalog.CategoryCount),
+  },
 } as const
 
 export const marketplace = {

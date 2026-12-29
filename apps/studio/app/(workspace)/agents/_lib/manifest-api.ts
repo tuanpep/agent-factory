@@ -4,6 +4,7 @@ import { Client } from "@xone/contracts/client";
 import { ErrorBody } from "@xone/contracts/error";
 import type { Manifest } from "@xone/contracts/manifest";
 
+import { withWorkspaceQuery } from "@/app/_lib/workspace-scope";
 import { fieldErrorsFromMessage, filenameFromDisposition } from "./manifest";
 
 export type ExportedManifest = { blob: Blob; filename: string };
@@ -33,7 +34,7 @@ async function readError(response: Response): Promise<Client.Error> {
 export const manifestApi = {
   async import(manifest: Manifest.AgentInfo): Promise<AgentSpec.Info> {
     const route = Api.routes.agent.import;
-    const response = await fetch(route.path, {
+    const response = await fetch(withWorkspaceQuery(route.path), {
       method: route.method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ manifest }),

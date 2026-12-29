@@ -478,6 +478,8 @@ export interface Info extends Host.Info {
     ): (AgentSpecContract.Detail & { effective?: AgentContract.Effective; warnings?: FieldError[] }) | undefined
     /** Every stored agent, broken ones included, by name. */
     list(actor?: Auth.Actor, workspaceID?: string): (AgentSpecContract.Detail & { warnings?: FieldError[] })[]
+    /** Summaries of the agents the actor maintains that cannot run now: broken, or published and not promoted. */
+    unlisted(actor: Auth.Actor): AgentContract.Summary[]
     create(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
     /** Proposes a spec, tools and test cases from a description, limited to what the actor can use. Saves nothing. */
     suggest(
@@ -804,7 +806,7 @@ export interface Info extends Host.Info {
       id: string,
       input: { content: string; stage?: Guard.Stage },
     ): Promise<{ action: Guard.Outcome["action"]; content: string; findings: Guard.Finding[] } | undefined>
-    categories(): Registry.CategoryCount[]
+    categories(actor?: Auth.Actor, workspaceID?: string): Registry.CategoryCount[]
     /** Attaches a file to a skill. Undefined when there is no such skill. */
     upload(
       id: string,
@@ -890,6 +892,8 @@ export interface Info extends Host.Info {
   /** Own long-term memories across the user's user and user-agent namespaces. */
   memory: {
     listOwned(userID: string, options?: Memory.ListQuery): Promise<Memory.Info[]>
+    /** One of this user's memories, whatever its status. */
+    getOwned(userID: string, memoryID: string): Promise<Memory.Info | undefined>
     /** Approves one pending entry in an owned namespace; undefined when it is missing or not pending. */
     approveOwned(userID: string, memoryID: string, input?: Memory.ApproveQuery): Promise<Memory.Info | undefined>
     /** Edits one owned entry's text or kind or pins it; undefined when it is not owned. */
@@ -1110,11 +1114,13 @@ export interface Info extends Host.Info {
       actor: Auth.Actor,
     ): Promise<Toolbox.Check[] | { errors: Toolbox.FieldError[] } | undefined>
   }
+  workspaces: Workspaces.Service
+  /** The agent a session or run without one would use. */
+  defaultAgentID(): string | undefined
   /**
    * One run and what it delegated, explained without its inputs or payloads, as the actor may read it now. Undefined
    * when there is no such run or it is not theirs.
    */
-  workspaces: Workspaces.Service
   auditRun(runID: string, actor: Auth.Actor): Promise<RunAuditContract.Info | undefined>
   /** Admin audit export of toolbox calls from stored runs. */
   auditToolboxCalls(query?: Audit.Query): Promise<Audit.Export>
@@ -1149,8 +1155,8 @@ export interface Info extends Host.Info {
   auditAuth(query?: Audit.AuthQuery): Promise<Audit.AuthExport>
   /** Admin configuration audit export from the append-only audit store. */
   auditConfig(query?: Audit.ConfigQuery): Promise<Audit.ConfigExport>
-  catalogTools(query?: Catalog.Query): Catalog.Tool[]
-  catalogCategories(): Catalog.CategoryCount[]
+  catalogTools(query?: Catalog.Query, actor?: Auth.Actor): Catalog.Tool[]
+  catalogCategories(actor?: Auth.Actor, workspaceID?: string): Catalog.CategoryCount[]
   /**
    * Brings memory up to date with what other processes stored; `force` reloads even when no change was recorded. True
    * when it reloaded. Apps call it on a timer.
@@ -1216,10 +1222,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     options.authorizeRunAs ??
     (async (actorID: string, runAs: string) =>
       actorID === runAs ? undefined : "runAs must be yourself, a user who granted you run-as, or a service account")
-  const triggerRunAsError = (trigger: Trigger.Info) =>
-    trigger.runAsBy === undefined
-      ? Promise.resolve("Trigger has no recorded run-as authority; save it again")
-      : authorizeRunAs(trigger.runAsBy, trigger.runAs)
+  const triggerRunAsError = async (trigger: Trigger.Info) => {
+    if (trigger.runAsBy === undefined) return "Trigger has no recorded run-as authority; save it again"
+    return (await authorizeRunAs(trigger.runAsBy, trigger.runAs)) ?? runAsWorkspaceError(trigger.agentID, trigger.runAs)
+  }
   const sessionScoped = new AsyncLocalStorage<{ runID: string }>()
   const runSecrets = new Map<string, string[]>()
   const secretNames = () => [
@@ -1297,6 +1303,16 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     refresh,
     zodErrors,
     hidden: (baseID, actor) => workspaceRef.current?.hides("knowledge", baseID, actor) ?? false,
+    reach: (actor, workspaceID) => workspaceRef.current?.reach("knowledge", actor, workspaceID) ?? (() => true),
+    mayPromote: (run, baseID, actor) => {
+      const service = workspaceRef.current
+      if (!service?.enforced()) return true
+      return (
+        service.mayReadRun(run, actor) &&
+        service.workspaceOf("run", run.id) === service.workspaceOf("knowledge", baseID)
+      )
+    },
+    authorizeCreate: (actor) => void workspaceRef.current?.creationWorkspace(actor),
     placed: async (baseID, actor) => {
       const workspaceID = workspaceRef.current?.targetWorkspace(actor)
       await workspaceRef.current?.place("knowledge", baseID, workspaceID)
@@ -1495,6 +1511,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         ...providerKeys.values(),
         ...guardrailSecrets.values(),
         ...webhookSecrets.values(),
+        ...(workspaceRef.current?.secretValues() ?? []),
       ]),
     ]
       .filter((value) => value.length > 0)
@@ -1645,6 +1662,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     connections,
     workspaceOf: (toolboxID) => workspaceRef.current?.workspaceOf("toolbox", toolboxID),
     hidden: (toolboxID, actor) => workspaceRef.current?.hides("toolbox", toolboxID, actor) ?? false,
+    authorizeCreate: (actor) => void workspaceRef.current?.creationWorkspace(actor),
     placed: async (toolboxID, actor) => {
       const workspaceID = actor ? workspaceRef.current?.targetWorkspace(actor) : workspaceRef.current?.defaultID()
       await workspaceRef.current?.place("toolbox", toolboxID, workspaceID)
@@ -1653,7 +1671,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const { toolboxVersions, toolboxHeads, reconnectToolboxMcp } = toolboxes
   const { secretValuesForPins, runSecretValues, semverOf, versionsOf, canReadHead } = toolboxes
   const { toolboxCatalog, toolboxVersionCatalog, recoverPins, operationNameForPin } = toolboxes
-  const marketplace = MarketplaceCatalog.create({ toolboxes, serialize })
+  const marketplace = MarketplaceCatalog.create({
+    toolboxes,
+    serialize,
+    reusable: (toolboxID, actor) => {
+      const service = workspaceRef.current
+      if (!service?.enforced()) return true
+      return service.workspaceOf("toolbox", toolboxID) === service.creationWorkspace(actor)
+    },
+  })
   await reconnectToolboxMcp()
   const workspaces = await Workspaces.create({
     store: options.workspaceStore ?? WorkspaceStore.memory(),
@@ -1685,8 +1711,20 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const requireAutomation = (agentID: string, actor: Auth.Actor) => {
     if (!workspaces.mayManageAutomation(agentID, actor)) throw new Access.ForbiddenError("Admin role required")
   }
+  /** Checked each time automation starts a run, so automation stops once its user left or the workspace closed. */
+  async function runAsWorkspaceError(agentID: string, runAs: string) {
+    if (!workspaces.enforced()) return undefined
+    return requireRunAsMember(agentID, runAs).then(
+      () => undefined,
+      (cause: unknown) => {
+        if (cause instanceof Access.ForbiddenError) return cause.message
+        throw cause
+      },
+    )
+  }
   const requireRunAsMember = async (agentID: string, runAs: string) => {
     if (!workspaces.enforced()) return
+    workspaces.assertWritable(workspaces.workspaceOf("agent", agentID))
     const account = (await (options.listAccounts?.() ?? Promise.resolve([]))).find((item) => item.id === runAs)
     if (account?.role === "admin") return
     if (!workspaces.memberOfAgent(agentID, runAs))
@@ -1770,9 +1808,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       const safe = Redact.value(snapshot, values) as Parameters<Store.Store["checkpoint"]>[1]
       return options.runs.checkpoint(runID, safe, owner)
     },
-    createSession: (input) => {
+    createSession: async (input) => {
       const values = redactionValues()
-      return options.runs.createSession(Redact.value(input, values) as Parameters<Store.Store["createSession"]>[0])
+      const created = await options.runs.createSession(
+        Redact.value(input, values) as Parameters<Store.Store["createSession"]>[0],
+      )
+      await workspaces.place("session", created.id, workspaces.workspaceOf("agent", created.agentID))
+      return created
     },
     getSession: async (sessionID) => {
       const session = await options.runs.getSession(sessionID)
@@ -1820,6 +1862,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     if (options.activeUser && run.userID !== undefined) {
       if (!user) return "The user of this run is no longer active."
       const maintainers = agentMaintainers.get(run.agentID) ?? []
+      if (user.role !== "admin" && !workspaces.memberOfAgent(run.agentID, run.userID))
+        return "The user of this run no longer belongs to its workspace."
       if (run.snapshot?.target.kind === "draft" && user.role !== "admin" && !maintainers.includes(run.userID))
         return "The user of this run may no longer run this agent's draft."
     }
@@ -2154,8 +2198,12 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
 
   /** Published toolboxes and knowledge bases an agent of this author could use, as a suggestion may name them. */
   function usableResources(actor?: Auth.Actor) {
+    const workspaceID = actor && workspaces.enforced() ? workspaces.targetWorkspace(actor) : undefined
+    const inScope = (kind: WorkspaceStore.ResourceKind, id: string) =>
+      workspaceID === undefined || workspaces.workspaceOf(kind, id) === workspaceID
     const tools = toolboxes.toolboxes.list(actor).flatMap((summary): AgentSuggestions.Toolbox[] => {
       if (!summary.enabled || summary.build === null || summary.yankedAt) return []
+      if (!inScope("toolbox", summary.id)) return []
       const found = toolboxCatalog(summary.id, summary.build)
       if ("error" in found) return []
       const operations = found.tools.flatMap((tool) => {
@@ -2168,7 +2216,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         : []
     })
     const bases = [...knowledgeRecords.values()]
-      .filter((base) => !actor || readableKnowledge(base, actor.id))
+      .filter((base) => (!actor || readableKnowledge(base, actor.id)) && inScope("knowledge", base.id))
       .map((base) => ({ id: base.id, name: base.name, description: base.description }))
       .toSorted((a, b) => a.name.localeCompare(b.name))
     return { toolboxes: tools, knowledgeBases: bases }
@@ -2183,7 +2231,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
     if (actor) {
       if (!workspaces.enforced()) Access.requireAdmin(actor)
-      else workspaces.requireRole(workspaces.targetWorkspace(actor), actor, "builder")
+      else workspaces.creationWorkspace(actor)
     }
     const { provider } = parsed.data
     if (provider !== undefined && !providerKeys.has(provider))
@@ -2225,6 +2273,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
 
   /** Saves a new agent without publishing it, refusing toolboxes and knowledge bases the author cannot use. */
   async function createDraftAgent(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved> {
+    if (actor && workspaces.enforced()) workspaces.creationWorkspace(actor)
     const errors = !actor
       ? []
       : [
@@ -2329,14 +2378,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       ? await baseCreateSession({ ...input, version: route.version }, userID)
       : await baseCreateSession(input, userID)
     if (route) await options.agents.recordSessionLabel(created.id, route.label)
-    const agentID = created.agentID ?? input.agentID
-    if (agentID) await workspaces.place("session", created.id, workspaces.workspaceOf("agent", agentID))
     return route ? { ...created, label: route.label } : created
   }
 
   return {
     ...host,
     workspaces,
+    defaultAgentID: () => registry.default()?.id,
     scores: {
       listByAgent: (agentID) => scoreStore.listByAgent(agentID),
       listByRun: (runID) => scoreStore.listByRun(runID),
@@ -2451,6 +2499,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     memoryStore,
     memory: {
       listOwned: (userID, options) => memoryStore.listOwned(userID, options),
+      getOwned: async (userID, memoryID) => {
+        const current = await memoryStore.get(memoryID)
+        return current && Memory.ownedNamespace(current.namespace, userID) ? current : undefined
+      },
       approveOwned: async (userID, memoryID, input = {}) => {
         const owned = (await memoryStore.listOwned(userID)).find((entry) => entry.id === memoryID)
         if (!owned || owned.status !== "pending") return undefined
@@ -2542,6 +2594,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           const asOf = new Date().toISOString()
           const personal = await memoryStore.get(input.memoryID)
           if (!personal || !personal.namespace.startsWith("user:") || personal.status !== "active") return undefined
+          const sourceAgent = Memory.agentOfNamespace(personal.namespace)
+          if (
+            sourceAgent &&
+            workspaces.enforced() &&
+            workspaces.workspaceOf("agent", sourceAgent) !== workspaces.workspaceOf("agent", agentID)
+          )
+            return undefined
           if (!Memory.ownedNamespace(personal.namespace, actor.id) && !personal.shareable)
             throw new MemoryStore.Refused("no_consent")
           return memoryStore.save(namespace, personal.text, {
@@ -2661,6 +2720,17 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
             }
           })
           .toSorted((a, b) => a.spec.name.localeCompare(b.spec.name)),
+      unlisted: (actor) =>
+        [...specs.values()]
+          .filter((spec) => !compiledFor(spec.id) && Access.canMaintain(agentMaintainers.get(spec.id) ?? [], actor))
+          .map(({ id, name, description, mode, model, tools }) => ({
+            id,
+            name,
+            description,
+            mode,
+            model: model ?? "",
+            tools: tools.map((ref) => ("toolbox" in ref ? ref.toolbox : ref.mcp)),
+          })),
       create: (input, actor) => serialize(() => saveAgent(input, undefined, actor)),
       suggest: suggestAgent,
       createDraft: (input, actor) => serialize(() => createDraftAgent(input, actor)),
@@ -2686,6 +2756,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           const spec = specs.get(id)
           if (!spec) return undefined
           if (actor) requireAgentMaintainer(id, actor)
+          if (
+            workspaces.enforced() &&
+            workspaces.workspaceOf("registry", itemID) !== workspaces.workspaceOf("agent", id)
+          )
+            return { errors: [{ path: ["itemID"], message: `Unknown item '${itemID}'` }] }
           const result = withUpdatedPin(spec, itemID, version)
           if ("errors" in result) return result
           return saveAgent(result.input, { id, expectedRevision: specRevisions.get(id) ?? 0 }, actor)
@@ -3074,6 +3149,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           const data = parsed.data
           const runAsError = await authorizeRunAs(actor.id, data.runAs)
           if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
+          await requireRunAsMember(agentID, data.runAs)
           const now = new Date().toISOString()
           const previous = current.value
           let secret: string | undefined
@@ -3427,7 +3503,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         serialize(async () => {
           if (actor) {
             if (!workspaces.enforced()) Access.requireRegistryAdmin(actor)
-            else workspaces.requireRole(workspaces.targetWorkspace(actor), actor, "builder")
+            else workspaces.creationWorkspace(actor)
           }
           return saveItem(input, undefined, actor)
         }),
@@ -3603,8 +3679,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         const values = redactionValues()
         return values.length ? (Redact.value(outcome, values) as typeof outcome) : outcome
       },
-      categories() {
-        const grouped = Map.groupBy(items.values(), (item) => item.category)
+      categories(actor, workspaceID) {
+        const shown = workspaces.scoped("registry", [...items.values()], (item) => item.id, actor, workspaceID)
+        const grouped = Map.groupBy(shown, (item) => item.category)
         return [...grouped]
           .map(([name, members]) => ({
             name,
@@ -3773,8 +3850,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           return { ...(await options.registry.preferences()), revision: state.preferencesRevision }
         const workspace = workspaces.targetWorkspace(actor, workspaceID)
         const stored = await workspaces.preferences(actor.id, workspace)
-        if (stored) return { pinnedAgentIDs: stored.pinnedAgentIDs, revision: stored.revision }
-        return { ...(await options.registry.preferences()), revision: 0 }
+        const pins = stored?.pinnedAgentIDs ?? (await options.registry.preferences()).pinnedAgentIDs
+        return { pinnedAgentIDs: pinsIn(workspace, pins), revision: stored?.revision ?? 0 }
       },
       update: (input, actor, workspaceID) =>
         serialize(async () => {
@@ -3786,10 +3863,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
               return {
                 conflict: {
                   fields: conflictFields("Chat preferences changed in storage; reload and retry."),
-                  current: { pinnedAgentIDs: stored.pinnedAgentIDs, revision: stored.revision },
+                  current: { pinnedAgentIDs: pinsIn(workspace, stored.pinnedAgentIDs), revision: stored.revision },
                 },
               }
-            const pinnedAgentIDs = input.pinnedAgentIDs ?? stored?.pinnedAgentIDs ?? []
+            const pinnedAgentIDs = pinsIn(workspace, input.pinnedAgentIDs ?? stored?.pinnedAgentIDs ?? [])
             await workspaces.putPreferences({ userID: actor.id, workspaceID: workspace, pinnedAgentIDs, revision })
             return { pinnedAgentIDs, revision }
           }
@@ -3924,8 +4001,27 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     connections: connections.connections,
     marketplace: marketplace.marketplace,
     toolboxes: toolboxes.toolboxes,
-    catalogTools: toolboxes.catalogTools,
-    catalogCategories: toolboxes.catalogCategories,
+    catalogTools: (query, actor) =>
+      workspaces.scoped(
+        "toolbox",
+        toolboxes.catalogTools(query),
+        (tool) => tool.source.toolboxID,
+        actor,
+        query?.workspaceID,
+      ),
+    catalogCategories: (actor, workspaceID) => {
+      if (!actor || !workspaces.enforced()) return toolboxes.catalogCategories()
+      const shown = workspaces.scoped(
+        "toolbox",
+        toolboxes.catalogTools(),
+        (tool) => tool.source.toolboxID,
+        actor,
+        workspaceID,
+      )
+      return [...Map.groupBy(shown, (tool) => tool.category)]
+        .map(([name, tools]) => ({ name, count: tools.length }))
+        .toSorted((left, right) => left.name.localeCompare(right.name))
+    },
     auditRun: async (runID, actor) => {
       const run = await runs.get(runID)
       if (!run || !workspaces.mayAuditRun(run, actor)) return undefined
@@ -4287,6 +4383,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   }
 
   function requireItemMaintainer(itemID: string, actor: Auth.Actor): void {
+    if (workspaces.hides("registry", itemID, actor)) throw new Access.ForbiddenError("Workspace role required")
     Access.requireItemMaintainer(itemMaintainers.get(itemID) ?? [], actor)
   }
 
@@ -4509,6 +4606,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       description: description ?? change.spec.description,
     })
     if (!candidateInput.success) return { errors: zodErrors(candidateInput.error.issues) }
+    requireGuardrailAuthor(candidateInput.data, actor)
     const errors = registryChangeErrors(item, candidateInput.data)
     if (errors.length) return { errors }
     const candidate = itemFromChangeInput(item, candidateInput.data)
@@ -4625,6 +4723,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           { path: ["conflicts"], message: "Resolve the rebase conflicts before publishing this change request" },
         ],
       }
+    requireGuardrailAuthor(change.spec, actor)
     const errors = registryChangeErrors(item, change.spec)
     if (errors.length) return { errors }
     const candidate = itemFromChangeInput(item, change.spec)
@@ -4762,6 +4861,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   }
 
   function requireAgentMaintainer(agentID: string, actor: Auth.Actor): void {
+    if (workspaces.hides("agent", agentID, actor)) throw new Access.ForbiddenError("Workspace role required")
     Access.requireAgentMaintainer(agentMaintainers.get(agentID) ?? [], actor)
   }
 
@@ -4867,6 +4967,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
 
   function agentChangeErrors(spec: AgentSpecContract.Info): FieldError[] {
     const errors: FieldError[] = [...AgentSpecContract.boundViolations(spec)]
+    const foreign = foreignReferences(spec, workspaces.workspaceOf("agent", spec.id))
+    if (foreign.length) return [...errors, ...foreign]
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       errors.push({ path: ["name"], message: `An agent named '${spec.name}' already exists` })
@@ -5492,6 +5594,54 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     return { ok: true, record }
   }
 
+  function pinsIn(workspaceID: string, agentIDs: readonly string[]) {
+    return agentIDs.filter((id) => workspaces.workspaceOf("agent", id) === workspaceID)
+  }
+
+  /**
+   * Whether an import writes over `existing` or creates something new. Another workspace's resource named by ID does
+   * not exist; one found by name is only a taken name, unless an install admin imports without choosing a workspace.
+   */
+  function importTarget<T extends { id: string }>(
+    kind: "agent" | "registry",
+    existing: T | undefined,
+    byID: boolean,
+    actor: Auth.Actor | undefined,
+  ): { existing?: T; workspaceID: string; taken?: boolean } {
+    if (!workspaces.enforced() || !actor)
+      return { ...(existing ? { existing } : {}), workspaceID: workspaces.defaultID() }
+    if (existing && (byID || (Access.isAdmin(actor) && workspaces.requested() === undefined))) {
+      if (workspaces.hides(kind, existing.id, actor)) return { workspaceID: workspaces.defaultID() }
+      return { existing, workspaceID: workspaces.workspaceOf(kind, existing.id) }
+    }
+    const workspaceID = workspaces.targetWorkspace(actor)
+    if (!existing) return { workspaceID }
+    return workspaces.workspaceOf(kind, existing.id) === workspaceID
+      ? { existing, workspaceID }
+      : { workspaceID, taken: true }
+  }
+
+  /** Every stored or published agent definition passes here: it may name only resources of its own workspace. */
+  function foreignReferences(spec: AgentSpecContract.Info, workspaceID: string): FieldError[] {
+    if (!workspaces.enforced()) return []
+    const outside = (kind: "agent" | "toolbox" | "registry" | "knowledge") => (id: string) =>
+      workspaces.workspaceOf(kind, id) !== workspaceID
+    const parts = (refs: readonly AgentSpecContract.PartRef[]) => refs.map(AgentSpec.partID).some(outside("registry"))
+    const fields: [string, boolean][] = [
+      ["tools", spec.tools.flatMap((ref) => ("toolbox" in ref ? [ref.toolbox] : [])).some(outside("toolbox"))],
+      ["knowledgeBases", (spec.knowledgeBases ?? []).some(outside("knowledge"))],
+      ["prompts", parts(spec.prompts)],
+      ["routing", parts(AgentSpecContract.promptRefs({ prompts: [], routing: spec.routing }))],
+      ["skills", parts(spec.skills)],
+      ["policies", parts(spec.policies)],
+      ["guardrails", (spec.guardrails ?? []).some(outside("registry"))],
+      ["subagents", spec.subagents.map(subagentRefID).some(outside("agent"))],
+    ]
+    return fields
+      .filter(([, foreign]) => foreign)
+      .map(([field]) => ({ path: [field], message: "An agent may use only resources in its own workspace" }))
+  }
+
   async function saveAgent(
     input: AgentSpecContract.Input & { revision?: number },
     existing: { id: string; expectedRevision: number } | undefined,
@@ -5502,37 +5652,21 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     const { changelog, revision: _revision, ...fields } = input
     if (!existing && actor) {
       if (!workspaces.enforced()) Access.requireAdmin(actor)
-      else {
-        const workspaceID = workspaces.targetWorkspace(actor)
-        workspaces.requireRole(workspaceID, actor, "builder")
-        workspaces.assertWritable(workspaceID)
-      }
+      else workspaces.creationWorkspace(actor)
     }
     const rawSpec = { ...fields, id: existing?.id ?? Id.agent() } as AgentSpecContract.Info
     const spec = existing === undefined ? pinNewPolicyRefs(rawSpec) : rawSpec
     const boundErrors = AgentSpecContract.boundViolations(spec)
     if (boundErrors.length) return { errors: boundErrors }
-    if (workspaces.enforced()) {
-      const workspaceID = existing
+    const foreign = foreignReferences(
+      spec,
+      existing
         ? workspaces.workspaceOf("agent", spec.id)
         : actor
           ? workspaces.targetWorkspace(actor)
-          : workspaces.defaultID()
-      const foreignToolbox = spec.tools.some(
-        (ref) => "toolbox" in ref && workspaces.workspaceOf("toolbox", ref.toolbox) !== workspaceID,
-      )
-      const foreignKnowledge = (spec.knowledgeBases ?? []).some(
-        (id) => workspaces.workspaceOf("knowledge", id) !== workspaceID,
-      )
-      const foreignRegistry = [...AgentSpecContract.promptRefs(spec), ...spec.skills, ...spec.policies].some(
-        (ref) => workspaces.workspaceOf("registry", AgentSpec.partID(ref)) !== workspaceID,
-      )
-      const foreignSubagent = spec.subagents.some(
-        (ref) => workspaces.workspaceOf("agent", subagentRefID(ref)) !== workspaceID,
-      )
-      if (foreignToolbox || foreignKnowledge || foreignRegistry || foreignSubagent)
-        return { errors: [{ path: ["tools"], message: "An agent may use only resources in its own workspace" }] }
-    }
+          : workspaces.defaultID(),
+    )
+    if (foreign.length) return { errors: foreign }
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
@@ -5615,6 +5749,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     const spec = { ...fields, id } as AgentSpecContract.Info
     const boundErrors = AgentSpecContract.boundViolations(spec)
     if (boundErrors.length) return { errors: boundErrors }
+    const foreign = foreignReferences(spec, workspaces.workspaceOf("agent", id))
+    if (foreign.length) return { errors: foreign }
     const others = [...specs.values()].filter((other) => other.id !== id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
@@ -5644,6 +5780,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     const spec = specs.get(id)
     if (!spec) return undefined
     if (actor) requireAgentMaintainer(id, actor)
+    const foreign = foreignReferences(spec, workspaces.workspaceOf("agent", id))
+    if (foreign.length) return { errors: foreign }
     const result = compile(spec)
     if ("errors" in result) return result
     const frozen = freeze(spec, actor)
@@ -6023,11 +6161,19 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     const parsed = ManifestImport.parseAgent(value)
     if ("errors" in parsed) return { errors: parsed.errors }
     const { manifest, agentID, expectedDraftRevision, locked } = parsed.input
-    const existing =
+    const { existing, workspaceID, taken } = importTarget(
+      "agent",
       agentID !== undefined
         ? specs.get(agentID)
-        : [...specs.values()].find((spec) => spec.name.toLowerCase() === manifest.name.toLowerCase())
+        : [...specs.values()].find((spec) => spec.name.toLowerCase() === manifest.name.toLowerCase()),
+      agentID !== undefined,
+      actor,
+    )
     if (agentID !== undefined && !existing) return undefined
+    if (!existing && actor && workspaces.enforced()) workspaces.creationWorkspace(actor)
+    if (taken) return { errors: [{ path: ["name"], message: `An agent named '${manifest.name}' already exists` }] }
+    const here = (kind: "agent" | "registry" | "toolbox", id: string) =>
+      !workspaces.enforced() || !actor || workspaces.workspaceOf(kind, id) === workspaceID
     if (existing && actor) requireAgentMaintainer(existing.id, actor)
     if (expectedDraftRevision !== undefined) {
       if (!existing)
@@ -6055,18 +6201,22 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     }
     const lookup: ManifestImport.AgentLookup = {
       findItem: (kind, name) =>
-        [...items.values()].find((item) => item.kind === kind && item.name.toLowerCase() === name.toLowerCase()),
+        [...items.values()].find(
+          (item) => item.kind === kind && item.name.toLowerCase() === name.toLowerCase() && here("registry", item.id),
+        ),
       versions: (itemID) => options.registry.versions(itemID),
       version: (itemID, version) => options.registry.version(itemID, version),
-      findAgent: (name) => [...specs.values()].find((spec) => spec.name.toLowerCase() === name.toLowerCase()),
+      findAgent: (name) =>
+        [...specs.values()].find((spec) => spec.name.toLowerCase() === name.toLowerCase() && here("agent", spec.id)),
       agentVersions: (agentID) => options.agents.versions(agentID),
       agentVersion: (agentID, version) => options.agents.version(agentID, version),
       agentLabels: (agentID) => options.agents.labels(agentID),
       provider: (name) =>
         [...providerRecords.values()].find((record) => record.info.name.toLowerCase() === name.toLowerCase())?.info.id,
       toolbox: (name) =>
-        [...toolboxHeads.values()].find((head) => !head.deletedAt && head.name.toLowerCase() === name.toLowerCase())
-          ?.id,
+        [...toolboxHeads.values()].find(
+          (head) => !head.deletedAt && head.name.toLowerCase() === name.toLowerCase() && here("toolbox", head.id),
+        )?.id,
     }
     const resolved = await ManifestImport.agentInput(manifest, locked, lookup)
     if ("errors" in resolved) return { errors: resolved.errors }
@@ -6183,6 +6333,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     const others = [...items.values()].filter((item) => item.id !== previous?.id && item.kind === fields.kind)
     if (others.some((item) => item.name.toLowerCase() === fields.name.toLowerCase()))
       return fail(["name"], `A ${fields.kind} named '${fields.name}' already exists`)
+    requireGuardrailAuthor(fields, actor)
     if (fields.kind === "guardrail") {
       const errors = guardrailReferenceErrors(fields.spec)
       if (errors.length) return { errors }
@@ -6397,20 +6548,23 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     const parsed = ManifestImport.parseRegistry(value)
     if ("errors" in parsed) return { errors: parsed.errors }
     const { kind, manifest, itemID, expectedDraftRevision } = parsed.input
-    const existing =
+    const { existing, workspaceID, taken } = importTarget(
+      "registry",
       itemID !== undefined
         ? items.get(itemID)
         : [...items.values()].find(
             (item) => item.kind === kind && item.name.toLowerCase() === manifest.name.toLowerCase(),
-          )
+          ),
+      itemID !== undefined,
+      actor,
+    )
     if (actor && !workspaces.enforced()) Access.requireRegistryAdmin(actor)
-    else if (actor)
-      workspaces.requireRole(
-        existing ? workspaces.workspaceOf("registry", existing.id) : workspaces.targetWorkspace(actor),
-        actor,
-        "builder",
-      )
     if (itemID !== undefined && !existing) return undefined
+    if (actor && workspaces.enforced()) {
+      if (existing) workspaces.requireRole(workspaceID, actor, "builder")
+      else workspaces.creationWorkspace(actor)
+    }
+    if (taken) return { errors: [{ path: ["name"], message: `A ${kind} named '${manifest.name}' already exists` }] }
     if (existing && actor) requireItemMaintainer(existing.id, actor)
     if (existing && existing.kind !== kind)
       return { errors: [{ path: ["kind"], message: `Cannot change '${existing.kind}' to '${kind}'` }] }
@@ -6623,6 +6777,12 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       http: (request) => guardrailHttp(request),
       ...(options.resolveSecret ? { resolveSecret: resolveGuardrailSecret } : {}),
     })
+  }
+
+  /** HTTP guardrails post outside and can send install admins' secrets, so only install admins write them. */
+  function requireGuardrailAuthor(input: Registry.Input, actor: Auth.Actor | undefined) {
+    if (input.kind !== "guardrail" || input.spec.type !== "http") return
+    if (actor && workspaces.enforced()) Access.requireRegistryAdmin(actor)
   }
 
   function guardrailReferenceErrors(spec: Registry.Of<"guardrail">["spec"]): FieldError[] {
@@ -8663,7 +8823,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     const { task, inputs, label, version, draft, expectedDraftRevision, sessionID, attachments } = request
 
     const session = sessionID === undefined ? undefined : await runs.getSession(sessionID)
-    if (sessionID !== undefined && !(session && person && Access.canManage(session.userID ?? null, person.actor)))
+    if (
+      sessionID !== undefined &&
+      !(
+        session &&
+        person &&
+        Access.canManage(session.userID ?? null, person.actor) &&
+        workspaces.mayRun(session.agentID, person.actor)
+      )
+    )
       throw new Access.SessionNotFoundError("No session with that ID")
     // A conversation transfer moves a session to another agent, and its latest run says which.
     const previous = session?.lastRunID ? await runs.get(session.lastRunID) : undefined
@@ -8715,6 +8883,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
             ? { label }
             : undefined
     const agent = await selectAgent(agentID, selector, expectedDraftRevision)
+    // The engine's own refusal lists every agent of the install.
+    if (!agent && person && workspaces.enforced() && !Access.isAdmin(person.actor))
+      throw new Engine.UnknownError(
+        spec ? "This agent has no runnable configuration for that selection" : `Unknown agent '${agentID ?? ""}'`,
+      )
     if (agent) {
       const checked = Input.validate(agent.input, {
         ...(task === undefined ? {} : { task }),

@@ -28,7 +28,7 @@ vi.mock("@/app/_lib/client", () => ({
   client: {
     agent: {
       specs: (...args: unknown[]) => mocks.specs(...args),
-      list: () => mocks.list(),
+      list: (...args: unknown[]) => mocks.list(...args),
       remove: (...args: unknown[]) => mocks.remove(...args),
     },
   },
@@ -162,6 +162,48 @@ it("hides create, edit and delete actions from contributors", async () => {
   expect(mocks.specs).not.toHaveBeenCalled();
   expect(screen.queryByRole("columnheader", { name: "Status" })).toBeNull();
   expect(screen.queryByRole("group", { name: "Status" })).toBeNull();
+});
+
+const member = (role: string, workspacesEnforced = true) => ({
+  ...contributor,
+  workspacesEnforced,
+  workspaces: [{ id: "wsp_one", slug: "one", name: "One", role }],
+});
+
+it("lets a workspace builder create agents", async () => {
+  renderList(member("builder"));
+
+  expect(
+    await screen.findByRole("link", { name: "orders-agent" }),
+  ).toHaveAttribute("href", `/agents/${READY_ID}`);
+  expect(screen.getByRole("link", { name: "New agent" })).toHaveAttribute(
+    "href",
+    "/agents/new",
+  );
+  expect(mocks.list).toHaveBeenCalledWith({ maintained: "true" });
+  expect(mocks.specs).not.toHaveBeenCalled();
+});
+
+it("offers creation to a workspace builder in an empty workspace", async () => {
+  mocks.list.mockResolvedValue([]);
+  renderList(member("builder"));
+
+  await waitFor(() =>
+    expect(screen.getAllByRole("link", { name: "New agent" })).toHaveLength(2),
+  );
+});
+
+it.each([
+  ["a workspace viewer", member("viewer")],
+  ["a contributor while isolation is off", member("builder", false)],
+])("offers no creation to %s", async (_, user) => {
+  renderList(user);
+
+  expect(
+    await screen.findByRole("link", { name: "orders-agent" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "New agent" })).toBeNull();
+  expect(mocks.specs).not.toHaveBeenCalled();
 });
 
 it("searches a contributor's agents from the URL", async () => {

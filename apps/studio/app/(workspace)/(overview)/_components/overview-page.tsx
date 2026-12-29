@@ -23,6 +23,7 @@ import { LoadState } from "@/app/_components/load-state";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { isAdmin } from "@/app/_lib/roles";
+import { canAuthor } from "@/app/_lib/workspace-scope";
 import { useResource } from "@/app/_lib/use-request";
 import {
   attentionNotice,
@@ -134,6 +135,7 @@ export function OverviewPage() {
   const format = useFormatter();
   const { user } = useAuth();
   const admin = isAdmin(user);
+  const author = canAuthor(user);
   // Definitions and their errors are admin-only, so contributors count the agents they can run.
   const specs = useResource(
     admin ? "agent.specs" : "overview:no-agent-specs",
@@ -290,12 +292,12 @@ export function OverviewPage() {
               <Button
                 component={Link}
                 href="/toolboxes/new"
-                variant={admin ? "default" : "filled"}
+                variant={author ? "default" : "filled"}
                 className="studio-touch"
               >
                 {t("actions.newToolbox")}
               </Button>
-              {admin && (
+              {author && (
                 <Button
                   component={Link}
                   href="/agents/new"

@@ -28,6 +28,8 @@
     "retry": "Try again",
     "adminOnly": "Admin role required",
     "adminOnlyHint": "This page is limited to administrators.",
+    "builderOnly": "Builder role required",
+    "builderOnlyHint": "Ask a workspace admin for the builder role to create agents and library items here.",
     "backHome": "Go home",
     "required": "Required",
     "mfa": {
@@ -3537,10 +3539,13 @@
     "email": "Email",
     "name": "Name",
     "role": "Role",
-    "save": "Save members",
     "empty": "No members yet.",
     "link": "Invite link",
-    "remove": "Remove"
+    "remove": "Remove",
+    "inviteTitle": "Invite someone",
+    "viaTeam": "Team grants {label}",
+    "copyLink": "Copy link",
+    "save": "Save members"
   },
   "Teams": {
     "title": "Teams",
@@ -3548,9 +3553,14 @@
     "name": "Name",
     "grant": "Workspace role",
     "empty": "No teams yet.",
-    "save": "Save team",
     "add": "Add member",
-    "remove": "Remove"
+    "remove": "Remove",
+    "pick": "Choose a member",
+    "count": "{count, plural, one {# member} other {# members}}",
+    "roles": {
+      "lead": "Lead",
+      "member": "Member"
+    }
   },
   "WorkspaceSecrets": {
     "title": "Workspace secrets",
@@ -3564,7 +3574,15 @@
     "switch": "Workspace",
     "create": "Create workspace",
     "slug": "Slug",
-    "name": "Name"
+    "name": "Name",
+    "slugHint": "The slug uses lowercase letters, digits and hyphens.",
+    "unavailable": "Workspace controls are available when workspace isolation is on.",
+    "roles": {
+      "viewer": "Viewer",
+      "builder": "Builder",
+      "operator": "Operator",
+      "admin": "Admin"
+    }
   },
   "Settings": {
     "title": "Settings",
@@ -3579,7 +3597,7 @@
     "workspaces": {
       "title": "Workspaces",
       "enforce": "Isolate workspaces",
-      "enforceHint": "When off, this install keeps one catalog. Turn this on before creating a second workspace."
+      "enforceHint": "When off, this install keeps one catalog. Turn this on and save to create more workspaces and manage their members and teams."
     },
     "telemetry": {
       "title": "Telemetry",

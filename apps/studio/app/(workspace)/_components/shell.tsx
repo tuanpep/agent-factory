@@ -48,9 +48,9 @@ import {
 import { accountSettings } from "@/app/_components/account-source";
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { ReauthDialog } from "@/app/_components/auth/reauth-dialog";
+import { memberships } from "@/app/_lib/workspace-scope";
 import { CommandPalette } from "./palette/palette";
 import { WorkspaceSwitcher } from "./workspace-switcher";
-import { memberships } from "@/app/_lib/workspace-scope";
 import {
   activeItem,
   navigationGroups,
@@ -310,6 +310,7 @@ export function Shell({ children }: { children: ReactNode }) {
     ? t("expandNavigation")
     : t("collapseNavigation");
   const groups = navigationGroups(user);
+  const workspaces = memberships(user);
   const pathname = usePathname();
   const active = activeItem(
     pathname,
@@ -381,20 +382,17 @@ export function Shell({ children }: { children: ReactNode }) {
           context={
             desktop !== false && (
               <Group gap="sm" wrap="nowrap">
-              <WorkspaceSwitcher
-                workspaces={memberships(user)}
-                installAdmin={user.role === "admin"}
-              />
-              <Button
-                type="button"
-                variant="default"
-                className="studio-jump"
-                leftSection={<IconSearch size={16} aria-hidden />}
-                rightSection={<kbd aria-hidden>Ctrl K</kbd>}
-                {...paletteTrigger}
-              >
-                {tPalette("open")}
-              </Button>
+                <WorkspaceSwitcher workspaces={workspaces} />
+                <Button
+                  type="button"
+                  variant="default"
+                  className="studio-jump"
+                  leftSection={<IconSearch size={16} aria-hidden />}
+                  rightSection={<kbd aria-hidden>Ctrl K</kbd>}
+                  {...paletteTrigger}
+                >
+                  {tPalette("open")}
+                </Button>
               </Group>
             )
           }
@@ -467,6 +465,11 @@ export function Shell({ children }: { children: ReactNode }) {
           className: "studio-touch",
         }}
       >
+        {workspaces.length > 1 && (
+          <Box mb="md">
+            <WorkspaceSwitcher workspaces={workspaces} full />
+          </Box>
+        )}
         <nav aria-label={t("navigation")}>
           <Suspense fallback={null}>
             <Navigation groups={groups} onNavigate={close} />

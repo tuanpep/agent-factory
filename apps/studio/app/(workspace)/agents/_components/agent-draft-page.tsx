@@ -20,12 +20,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { AdminOnly } from "@/app/_components/auth/admin-only";
+import { AuthorOnly } from "@/app/_components/auth/admin-only";
+import { useOptionalAuth } from "@/app/_components/auth/auth-context";
 import { LoadState } from "@/app/_components/load-state";
 import { PageContainer } from "@/app/_components/page-container";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
+import { isAdmin } from "@/app/_lib/roles";
 import { invalidate, useResource } from "@/app/_lib/use-request";
 import {
   draftCases,
@@ -37,12 +39,12 @@ import { assertionSummary } from "../_lib/agent-tests";
 
 const loadProviders = () => client.provider.list();
 
-/** Draft an agent from a description: administrators only. */
+/** Draft an agent from a description: admins and workspace builders only. */
 export function AgentDraftPage() {
   return (
-    <AdminOnly>
+    <AuthorOnly>
       <DraftContent />
-    </AdminOnly>
+    </AuthorOnly>
   );
 }
 
@@ -157,6 +159,9 @@ function ReviewForm({
   provider: string;
 }) {
   const t = useTranslations("Agents.suggest");
+  // Saved cases stay install-admin only, also for workspace builders.
+  const user = useOptionalAuth()?.user;
+  const savesCases = !user || isAdmin(user);
   const router = useRouter();
   const [review, setReview] = useState<Review>(() => reviewOf(suggestion));
   const [busy, setBusy] = useState(false);
@@ -175,7 +180,7 @@ function ReviewForm({
       invalidate("agent");
       setCreated(agent.id);
       // The agent exists from here on, so a refused case is reported and never creates a second agent.
-      for (const entry of draftCases(suggestion, review))
+      for (const entry of savesCases ? draftCases(suggestion, review) : [])
         await client.agentTest.create(agent.id, entry);
       router.push(`/agents/${agent.id}`);
     } catch (cause) {
@@ -256,40 +261,42 @@ function ReviewForm({
           />
         ))}
       </Stack>
-      <Stack gap="xs">
-        <Text fw={600}>{t("cases")}</Text>
-        {suggestion.cases.length === 0 && <Text c="dimmed">{t("none")}</Text>}
-        {suggestion.cases.map((entry, index) => (
-          <Checkbox
-            key={index}
-            label={entry.name}
-            description={
-              <>
-                <Text span inherit display="block">
-                  {entry.task}
-                </Text>
-                {entry.assertions.map((assertion, position) => (
-                  <Text key={position} span inherit display="block">
-                    {assertion.type === "judge"
-                      ? t("rubric", { text: assertion.rubric })
-                      : assertionSummary(assertion)}
+      {savesCases && (
+        <Stack gap="xs">
+          <Text fw={600}>{t("cases")}</Text>
+          {suggestion.cases.length === 0 && <Text c="dimmed">{t("none")}</Text>}
+          {suggestion.cases.map((entry, index) => (
+            <Checkbox
+              key={index}
+              label={entry.name}
+              description={
+                <>
+                  <Text span inherit display="block">
+                    {entry.task}
                   </Text>
-                ))}
-              </>
-            }
-            checked={review.cases.has(index)}
-            onChange={(event) =>
-              patch({
-                cases: toggled(
-                  review.cases,
-                  index,
-                  event.currentTarget.checked,
-                ),
-              })
-            }
-          />
-        ))}
-      </Stack>
+                  {entry.assertions.map((assertion, position) => (
+                    <Text key={position} span inherit display="block">
+                      {assertion.type === "judge"
+                        ? t("rubric", { text: assertion.rubric })
+                        : assertionSummary(assertion)}
+                    </Text>
+                  ))}
+                </>
+              }
+              checked={review.cases.has(index)}
+              onChange={(event) =>
+                patch({
+                  cases: toggled(
+                    review.cases,
+                    index,
+                    event.currentTarget.checked,
+                  ),
+                })
+              }
+            />
+          ))}
+        </Stack>
+      )}
       {error && (
         <Alert
           color="red"

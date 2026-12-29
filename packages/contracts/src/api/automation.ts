@@ -6,6 +6,7 @@ import { Channel } from "../channel"
 import { Integration } from "../integration"
 import { Run } from "../run"
 import { Trigger } from "../trigger"
+import { Workspace } from "../workspace"
 
 export const trigger = {
   list: { method: "GET", path: "/api/agents/:agentID/triggers", response: z.array(Trigger.Info) },
@@ -68,7 +69,7 @@ export const integration = {
 
 /** Messaging channels: admin-made bindings and sender mappings, and the signed route a channel posts events to. */
 export const channel = {
-  list: { method: "GET", path: "/api/channels", response: z.array(Channel.Binding) },
+  list: { method: "GET", path: "/api/channels", query: Workspace.ListQuery, response: z.array(Channel.Binding) },
   create: { method: "POST", path: "/api/channels", body: Channel.BindingInput, response: Channel.Binding },
   disable: { method: "POST", path: "/api/channels/:channelID/disable", response: Channel.Binding },
   enable: { method: "POST", path: "/api/channels/:channelID/enable", response: Channel.Binding },

@@ -27,7 +27,7 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
   const visibleRuns = async (session: Pick<Session.Info, "id" | "branchedFrom">, actor: Auth.Actor) =>
     Promise.all(
       (await turnsOf(session))
-        .filter((run) => Access.canManage(run.userID ?? null, actor))
+        .filter((run) => app.workspaces.mayReadRun(run, actor))
         .map((run) => Evidence.run(run, (citations) => app.knowledge.resolveCitations(citations, actor))),
     )
   /** A branch has its own workspace, so the files its conversation names are copied into it. */
@@ -51,24 +51,25 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       if ("response" in query) return query.response
       const actor = Middleware.actorOf(c)
       const { workspaceID, ...filters } = query.data
-      const page = await engine.listSessions(filters, Access.isAdmin(actor) ? undefined : actor.id)
-      const allowed = new Set(
-        app.workspaces.visible(
-          "session",
-          page.items.map((session) => session.id),
-          actor,
-          workspaceID,
-        ),
-      )
-      return Http.json({ ...page, items: page.items.filter((session) => allowed.has(session.id)) })
+      const scope = app.workspaces.agentScope(actor, workspaceID)
+      return Http.json(await engine.listSessions(filters, Access.isAdmin(actor) ? undefined : actor.id, scope))
     })
     .post(Api.routes.session.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.session.create.body)
       if ("response" in input) return input.response
+      const actor = Middleware.actorOf(c)
+      const agentID = input.data.agentID ?? app.defaultAgentID()
+      if (agentID !== undefined && !app.workspaces.mayRun(agentID, actor))
+        return Http.error("bad_request", `Unknown agent '${agentID}'`)
       try {
-        return Http.json(await engine.createSession(input.data, Middleware.actorOf(c).id), 201)
+        return Http.json(await engine.createSession(input.data, actor.id), 201)
       } catch (cause) {
-        if (cause instanceof Engine.UnknownError) return Http.error("bad_request", cause.message)
+        if (cause instanceof Engine.UnknownError) {
+          // The engine's own refusal lists every agent of the install.
+          if (app.workspaces.enforced() && !Access.isAdmin(actor))
+            return Http.error("bad_request", `Unknown agent '${agentID ?? ""}'`)
+          return Http.error("bad_request", cause.message)
+        }
         throw cause
       }
     })
@@ -88,7 +89,7 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       if (!source || !Access.canManage(source.userID ?? null, actor))
         return Http.error("not_found", "No session with that ID")
       const named = await engine.store.get(input.data.runID)
-      if (!named || !Access.canManage(named.userID ?? null, actor))
+      if (!named || !app.workspaces.mayReadRun(named, actor))
         return Http.error("not_found", "No turn with that ID in this session")
       let branch: Awaited<ReturnType<typeof engine.branchSession>>
       try {

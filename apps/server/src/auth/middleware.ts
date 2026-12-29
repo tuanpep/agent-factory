@@ -197,6 +197,8 @@ export function authenticate(options: {
   agentKeys?: AgentKeyResolver
   /** Live session lifetimes from platform settings; defaults to the schema defaults. */
   session?: () => SessionSettings
+  /** Whether workspace roles decide the delegated install-admin routes. */
+  delegated?: () => boolean
 }) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
   const sessionSettings = options.session ?? (() => DEFAULT_SESSION)
@@ -219,9 +221,12 @@ export function authenticate(options: {
     if (resolved.method === "cookie" && MCP_ROUTES.has(route.key))
       return Http.error("forbidden", "The MCP endpoint accepts bearer tokens only")
     const needsAdmin = route.policy === "admin" || route.policy === "admin-recent"
-    if (needsAdmin && resolved.account.role !== "admin") return Http.error("forbidden", "Admin role required")
+    const delegated = needsAdmin && Policy.delegated(route.key) && (options.delegated?.() ?? false)
+    const admin = resolved.account.role === "admin"
+    if (needsAdmin && !admin && !delegated) return Http.error("forbidden", "Admin role required")
     if (resolved.method === "pat") {
-      const required: Auth.Scope = needsAdmin ? "admin" : UNSAFE.has(method) ? "write" : "read"
+      // An install admin's token still acts with install-wide power there, so it keeps needing the admin scope.
+      const required: Auth.Scope = needsAdmin && (admin || !delegated) ? "admin" : UNSAFE.has(method) ? "write" : "read"
       if (!hasScope(resolved.token.scopes, required))
         return Http.error("forbidden", `This token lacks the ${required} scope`)
     }

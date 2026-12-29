@@ -14,6 +14,7 @@ import {
 
 import { client, onUnauthorized } from "../../_lib/client";
 import { clearClientCache } from "../../_lib/use-request";
+import { settleWorkspace } from "../../_lib/workspace-scope";
 import { AuthProvider } from "./auth-context";
 import { isUnauthorized, loginPath } from "../../_lib/auth";
 
@@ -40,7 +41,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     let live = true;
     client.auth.me().then(
       (user) => {
-        if (live) setState({ status: "ready", user });
+        if (!live) return;
+        settleWorkspace(user);
+        setState({ status: "ready", user });
       },
       (cause: unknown) => {
         if (!live) return;
@@ -78,9 +81,19 @@ export function AuthGate({ children }: { children: ReactNode }) {
     router.replace("/login");
   }, [router]);
 
+  const refresh = useCallback(async () => {
+    const user = await client.auth.me().catch(() => undefined);
+    if (!user) return;
+    settleWorkspace(user);
+    setState({ status: "ready", user });
+  }, []);
+
   const session = useMemo(
-    () => (state.status === "ready" ? { user: state.user, logout } : undefined),
-    [logout, state],
+    () =>
+      state.status === "ready"
+        ? { user: state.user, logout, refresh }
+        : undefined,
+    [logout, refresh, state],
   );
 
   if (state.status === "loading") {

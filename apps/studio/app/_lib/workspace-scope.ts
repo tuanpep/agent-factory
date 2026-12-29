@@ -1,12 +1,11 @@
 import type { Auth } from "@xone/contracts/auth";
-import type { Workspace } from "@xone/contracts/workspace";
+import { Workspace } from "@xone/contracts/workspace";
 
 const KEY = "yellow-duck.workspace";
 
-/** Workspaces from `GET /api/auth/me`. Empty when the response is only the account. */
+/** Workspaces from `GET /api/auth/me`. Empty while workspace isolation is off. */
 export function memberships(user: Auth.User): Workspace.MembershipSummary[] {
-  const value = (user as Auth.User & { workspaces?: Workspace.MembershipSummary[] }).workspaces;
-  return value ?? [];
+  return Workspace.offered(user);
 }
 
 /** The workspace Studio lists are limited to. Empty means the server default for this account. */
@@ -21,14 +20,50 @@ export function setActiveWorkspace(workspaceID: string | undefined) {
   else window.localStorage.removeItem(KEY);
 }
 
-const LIST_PATHS = new Set([
+/** Settles the stored workspace against the signed-in account. Runs before any catalog request. */
+export function settleWorkspace(user: Auth.User) {
+  setActiveWorkspace(Workspace.selection(memberships(user), activeWorkspace()));
+}
+
+/** The workspace whose members, teams and secrets Studio manages. */
+export function currentMembership(
+  user: Auth.User,
+): Workspace.MembershipSummary | undefined {
+  const workspaces = memberships(user);
+  const stored = activeWorkspace();
+  return workspaces.find((item) => item.id === stored) ?? workspaces[0];
+}
+
+/** Install admins author anywhere; with isolation on, so do builders of the current workspace. */
+export function canAuthor(user: Auth.User): boolean {
+  return Workspace.canAuthor(user, currentMembership(user)?.role);
+}
+
+const SCOPED_PATHS = new Set([
   "/api/agents",
   "/api/agent-specs",
+  "/api/agents/drafts",
+  "/api/agents/suggest",
+  "/api/agents/import",
   "/api/toolboxes",
+  "/api/toolboxes/import",
+  "/api/toolbox-reviews",
+  "/api/catalog/tools",
+  "/api/catalog/categories",
+  "/api/marketplace/custom",
   "/api/registry",
   "/api/registry-items",
-  "/api/agents/drafts",
+  "/api/registry/import",
+  "/api/categories",
   "/api/knowledge",
+  "/api/knowledge/search",
+  "/api/knowledge/preview",
+  "/api/artifacts",
+  "/api/waits",
+  "/api/permissions",
+  "/api/permissions/rules",
+  "/api/connections",
+  "/api/channels",
   "/api/runs",
   "/api/sessions",
   "/api/search",
@@ -36,16 +71,37 @@ const LIST_PATHS = new Set([
   "/api/settings/preferences",
 ]);
 
-/** Adds the selected workspace to list reads when the caller belongs to more than one. */
-export function withWorkspaceQuery(input: RequestInfo | URL): RequestInfo | URL {
+const SCOPED_PATTERNS = [
+  /^\/api\/marketplace\/[^/]+\/add$/,
+  /^\/api\/toolboxes\/[^/]+\/fork$/,
+];
+
+/** Adds the selected workspace to list and create requests. */
+export function withWorkspaceQuery(
+  input: RequestInfo | URL,
+): RequestInfo | URL {
   const workspaceID = activeWorkspace();
   if (!workspaceID) return input;
   const href =
-    typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  const url = new URL(href, typeof window === "undefined" ? "http://local" : window.location.origin);
-  if (!LIST_PATHS.has(url.pathname) || url.searchParams.has("workspaceID")) return input;
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.href
+        : input.url;
+  const url = new URL(href, window.location.origin);
+  const scoped =
+    SCOPED_PATHS.has(url.pathname) ||
+    SCOPED_PATTERNS.some((pattern) => pattern.test(url.pathname));
+  if (!scoped || url.searchParams.has("workspaceID")) return input;
   url.searchParams.set("workspaceID", workspaceID);
   if (typeof input === "string") return `${url.pathname}${url.search}`;
   if (input instanceof URL) return url;
   return new Request(url, input);
+}
+
+/** Switches workspace with a full load, so no list from the previous one survives. */
+export function openWorkspace(workspaceID: string, path?: string) {
+  setActiveWorkspace(workspaceID);
+  if (path) window.location.assign(new URL(path, window.location.origin));
+  else window.location.reload();
 }

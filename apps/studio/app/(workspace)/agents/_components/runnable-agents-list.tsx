@@ -1,6 +1,7 @@
 "use client";
 
 import { Anchor, Avatar, Group, Stack, Text } from "@mantine/core";
+import { IconPlus } from "@tabler/icons-react";
 import type { Agent } from "@xone/contracts/agent";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
@@ -13,8 +14,10 @@ import { ListToolbar } from "@/app/_components/list-toolbar";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
+import { memberAgents } from "@/app/_lib/member-agents";
 import { useResource } from "@/app/_lib/use-request";
 import { parseAgentListQuery } from "../_lib/list-query";
+import { AgentCreateActions } from "./agent-create-actions";
 
 const loadAgents = () => client.agent.list();
 
@@ -22,13 +25,22 @@ const loadAgents = () => client.agent.list();
  * The agents a contributor can run. Definitions, and with them category and errors, are admin-only, so this list
  * offers what the run list of agents answers: search by name and description.
  */
-export function RunnableAgentsList() {
+export function RunnableAgentsList({
+  canCreate = false,
+  withMaintained = false,
+}: {
+  canCreate?: boolean;
+  withMaintained?: boolean;
+}) {
   const t = useTranslations("Agents");
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
   const q = parseAgentListQuery(new URLSearchParams(params.toString())).q;
-  const resource = useResource("agent.list", loadAgents);
+  const resource = useResource(
+    withMaintained ? "agent.member-list" : "agent.list",
+    withMaintained ? memberAgents : loadAgents,
+  );
   const needle = q?.toLocaleLowerCase();
   const visible = (resource.data ?? [])
     .filter(
@@ -90,6 +102,7 @@ export function RunnableAgentsList() {
     <ListPage
       title={t("title")}
       description={t("intro")}
+      actions={canCreate ? <AgentCreateActions /> : undefined}
       toolbar={
         firstLoad ? undefined : (
           <ListToolbar
@@ -114,7 +127,19 @@ export function RunnableAgentsList() {
                 tone: "filtered",
                 onClearFilters: () => search(""),
               }
-            : { title: t("emptyTitle"), tone: "global" }
+            : {
+                title: t("emptyTitle"),
+                tone: "global",
+                ...(canCreate
+                  ? {
+                      action: {
+                        label: t("new"),
+                        href: "/agents/new",
+                        icon: <IconPlus size={16} aria-hidden />,
+                      },
+                    }
+                  : {}),
+              }
       }
     >
       <DataTable

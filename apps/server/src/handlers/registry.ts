@@ -142,7 +142,11 @@ export function registryHandlers(app: Builder.Info, identity?: IdentityStore.Sto
       const result = await registry.testGuardrail(c.req.param("itemID"), input.data)
       return result ? Http.json(result) : Http.error("not_found", "No guardrail with that ID")
     })
-    .get(Api.routes.registry.categories.path, () => Http.json(registry.categories()))
+    .get(Api.routes.registry.categories.path, (c) => {
+      const query = Http.query(c.req.raw, Api.routes.registry.categories.query)
+      if ("response" in query) return query.response
+      return Http.json(registry.categories(Middleware.actorOf(c), query.data.workspaceID))
+    })
     .post(Api.routes.registry.upload.path, async (c) => {
       // Required: a page on another site cannot send a custom header without a preflight, which this server refuses.
       const header = c.req.header(Api.FILE_NAME_HEADER)

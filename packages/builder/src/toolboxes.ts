@@ -80,6 +80,8 @@ export interface Input {
   hidden?: (toolboxID: string, actor: Auth.Actor) => boolean
   /** Called after a toolbox is stored so it is placed in a workspace. */
   placed?: (toolboxID: string, actor: Auth.Actor | undefined) => Promise<void>
+  /** Throws when the caller may not create a toolbox in the target workspace. */
+  authorizeCreate?: (actor: Auth.Actor) => void
 }
 
 const BUMP_RANK: Record<Toolbox.Bump, number> = { patch: 0, minor: 1, major: 2 }
@@ -1118,6 +1120,7 @@ export async function create(deps: Input) {
     previous: ToolboxStore.HeadRecord | undefined,
     actor: Auth.Actor,
   ): Promise<Builder.SavedToolbox> {
+    if (!previous && actor) deps.authorizeCreate?.(actor)
     await refreshConnections()
     const expectedDraftVersion = "expectedDraftVersion" in input ? input.expectedDraftVersion : undefined
     if (previous && expectedDraftVersion !== undefined && expectedDraftVersion !== previous.draftVersion) {
@@ -2162,7 +2165,7 @@ export async function create(deps: Input) {
     spec.sources.forEach((source, sourceIndex) => {
       if (source.type === "native" || source.type === "mcp") return
       source.credentials.forEach((credential, credentialIndex) => {
-        if (secrets.has(head.ownerID, credential.secret, envFallback)) return
+        if (secrets.has(head.ownerID, credential.secret, envFallback, workspaceOf?.(head.id))) return
         missingSecrets.push({
           path: ["sources", sourceIndex, "credentials", credentialIndex, "secret"],
           message: `Secret '${credential.secret}' is not set for this toolbox owner`,
