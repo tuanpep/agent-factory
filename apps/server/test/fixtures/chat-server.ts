@@ -18,6 +18,7 @@ import { Toolbox } from "@xone/contracts/toolbox"
 
 import { Password } from "../../src/auth/password"
 import { Server } from "../../src/server"
+import { startIdp } from "../lib/oidc-idp"
 
 const directory = await mkdtemp(path.join(tmpdir(), "xone-chat-e2e-"))
 const config = await Config.load({ directory })
@@ -52,7 +53,22 @@ await identity.createUser({
   createdAt: now,
   updatedAt: now,
 })
+// Studio's MCP sign-in tests set these: the site's own address, and a port for a single sign-on provider.
+const origin = process.env.STUDIO_FIXTURE_ORIGIN
+if (process.env.STUDIO_FIXTURE_IDP_PORT)
+  startIdp({
+    port: Number(process.env.STUDIO_FIXTURE_IDP_PORT),
+    clientID: "studio-e2e",
+    clientSecret: "studio-e2e-client-secret",
+    signsIn: { subject: "sso-person", email: "sso@example.com", emailVerified: true, name: "Sso Person" },
+  })
 const app = await Server.compose(config, {
+  ...(origin
+    ? {
+        env: { XONE_PUBLIC_ORIGIN: origin },
+        secretKeyring: { active: "k1", keys: { k1: Buffer.alloc(32, 9).toString("base64") } },
+      }
+    : {}),
   agents: AgentStore.memory(),
   registry: RegistryStore.memory(),
   identity,

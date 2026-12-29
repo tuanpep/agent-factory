@@ -11,6 +11,8 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
+  /** An MCP client's sign-in request is in the query string, so the request log leaves those addresses out. */
+  logging: { incomingRequests: { ignore: [/oauth(\/|%2F)authorize/i] } },
   /** The Docker image runs a self-contained server; local `next start` keeps the default output. */
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   /** Trace from the monorepo root so workspace packages and hoisted modules land in the standalone build. */

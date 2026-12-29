@@ -39,6 +39,10 @@ export interface IdpOptions {
   literalBasic?: boolean
   /** Advertise and send the RFC 9207 `iss` callback parameter, as Google does. */
   includeIss?: boolean
+  /** A fixed port, for a browser test that configures the issuer from another process. */
+  port?: number
+  /** Sign this person in as soon as a browser reaches the authorization endpoint. */
+  signsIn?: IdpClaims
 }
 
 export interface Idp {
@@ -112,8 +116,25 @@ export function startIdp(options: IdpOptions): Idp {
     return Response.json({ access_token: "access-token", token_type: "Bearer", expires_in: 3600, id_token: idToken })
   }
 
+  function authorize(authorizationUrl: string, claims: IdpClaims): StartedAuthorization {
+    const url = new URL(authorizationUrl)
+    if (`${url.origin}${url.pathname}` !== `${issuer}/authorize`) throw new Error("Unexpected authorization endpoint")
+    const params = url.searchParams
+    const state = params.get("state") ?? ""
+    const nonce = params.get("nonce") ?? ""
+    const challenge = params.get("code_challenge") ?? ""
+    const redirectUri = params.get("redirect_uri") ?? ""
+    const code = `code-${crypto.randomUUID()}`
+    codes.set(code, { nonce, challenge, redirectUri, claims })
+    const callback = new URL(redirectUri)
+    callback.searchParams.set("code", code)
+    callback.searchParams.set("state", state)
+    if (options.includeIss) callback.searchParams.set("iss", issuer)
+    return { callbackUrl: callback.href, params, code }
+  }
+
   const server = Bun.serve({
-    port: 0,
+    port: options.port ?? 0,
     hostname: "127.0.0.1",
     fetch(request) {
       const url = new URL(request.url)
@@ -129,6 +150,8 @@ export function startIdp(options: IdpOptions): Idp {
         })
       }
       if (url.pathname === "/token" && request.method === "POST") return token(request)
+      if (url.pathname === "/authorize" && options.signsIn)
+        return Response.redirect(authorize(request.url, options.signsIn).callbackUrl, 302)
       return new Response("not found", { status: 404 })
     },
   })
@@ -143,22 +166,7 @@ export function startIdp(options: IdpOptions): Idp {
     discoveryRequests: () => discoveryRequests,
     tokenRequests: () => tokenRequests,
     tokenCalls: () => tokenCalls,
-    authorize(authorizationUrl, claims) {
-      const url = new URL(authorizationUrl)
-      if (`${url.origin}${url.pathname}` !== `${issuer}/authorize`) throw new Error("Unexpected authorization endpoint")
-      const params = url.searchParams
-      const state = params.get("state") ?? ""
-      const nonce = params.get("nonce") ?? ""
-      const challenge = params.get("code_challenge") ?? ""
-      const redirectUri = params.get("redirect_uri") ?? ""
-      const code = `code-${crypto.randomUUID()}`
-      codes.set(code, { nonce, challenge, redirectUri, claims })
-      const callback = new URL(redirectUri)
-      callback.searchParams.set("code", code)
-      callback.searchParams.set("state", state)
-      if (options.includeIss) callback.searchParams.set("iss", issuer)
-      return { callbackUrl: callback.href, params, code }
-    },
+    authorize,
     close: () => void server.stop(true),
   }
 }

@@ -4257,5 +4257,82 @@
     "url": "MCP URL",
     "create": "Create draft",
     "authHint": "Account tokens are saved later as connections."
+  },
+  "Consent": {
+    "title": "Allow access to your account?",
+    "unverifiedName": "Name the app gives itself (not verified)",
+    "describedBy": "Described by",
+    "addedByAdmin": "Added by your administrator",
+    "returnsTo": "Sends you back to",
+    "loopback": {
+      "title": "This goes to a program on this computer",
+      "text": "Any program on this computer could be asking. Allow only if you just started this sign-in yourself."
+    },
+    "access": {
+      "title": "If you allow it, this app can:",
+      "run": "Run any agent you can run and read the results.",
+      "use": "Use, through those runs, the accounts and tools your runs use.",
+      "remove": "You can remove it at any time under Account settings, Connected apps."
+    },
+    "signedInAs": "Signed in as {name} ({email})",
+    "switchAccount": "Use another account",
+    "approvals": {
+      "label": "Let this app answer approval requests for me",
+      "hint": "Off: the app cannot approve actions that need your approval. On: it can approve them one at a time without asking you."
+    },
+    "confirm": {
+      "title": "Confirm it's you",
+      "text": "Confirm your identity, then choose again. If you sign in with a passkey or single sign-on, sign in again.",
+      "signInAgain": "Sign in again"
+    },
+    "allow": "Allow",
+    "deny": "Deny",
+    "faulty": {
+      "title": "The app sent a faulty request",
+      "unsupported_response_type": "The app asked for a kind of sign-in that is not supported.",
+      "invalid_request": "The request is missing something it needs.",
+      "invalid_target": "The app asked for access to a different address.",
+      "invalid_scope": "The app asked for access that does not exist.",
+      "return": "Return to {host} with this error"
+    },
+    "leaving": "Returning to {host}. You can close this page once the app has taken over.",
+    "refused": {
+      "invalid": {
+        "title": "This request cannot be completed",
+        "text": "Nothing was shared. Start again from the app, or ask your administrator."
+      },
+      "unavailable": {
+        "title": "App sign-in is not available",
+        "text": "Your administrator has not turned on sign-in for apps."
+      },
+      "ended": {
+        "title": "This request has ended",
+        "text": "It expired or was already answered. Start again from the app."
+      },
+      "unsafe": {
+        "title": "The return address is not safe",
+        "text": "Your browser was not sent to it. Start again from the app."
+      }
+    },
+    "failed": "Something went wrong",
+    "home": "Go to Studio",
+    "accountSettings": "Open account settings"
+  },
+  "ConnectedApps": {
+    "title": "Connected apps",
+    "description": "Apps you allowed to use your account over MCP.",
+    "userDescription": "Apps this person allowed to use their account over MCP.",
+    "empty": "No apps are connected.",
+    "describedBy": "Described by {host}",
+    "addedByAdmin": "Added by an administrator",
+    "returnsTo": "Returns to {host}",
+    "unverified": "Name not verified",
+    "created": "Connected {time}",
+    "lastUsed": "Last used {time}",
+    "neverUsed": "Never used",
+    "approvals": "Can answer approval requests",
+    "remove": "Remove",
+    "removeNamed": "Remove {name}, connected {time}",
+    "confirm": "{name} loses access at once. To reconnect, it has to ask you again."
   }
 }

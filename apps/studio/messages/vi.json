@@ -4259,5 +4259,82 @@
     "url": "URL MCP",
     "create": "Tạo bản nháp",
     "authHint": "Token tài khoản được lưu sau dưới dạng kết nối."
+  },
+  "Consent": {
+    "title": "Cho phép truy cập tài khoản của bạn?",
+    "unverifiedName": "Tên do ứng dụng tự đặt (chưa được xác minh)",
+    "describedBy": "Được mô tả bởi",
+    "addedByAdmin": "Do quản trị viên của bạn thêm",
+    "returnsTo": "Đưa bạn trở lại",
+    "loopback": {
+      "title": "Kết quả được gửi đến một chương trình trên máy tính này",
+      "text": "Bất kỳ chương trình nào trên máy tính này đều có thể đang yêu cầu. Chỉ cho phép nếu chính bạn vừa bắt đầu đăng nhập này."
+    },
+    "access": {
+      "title": "Nếu bạn cho phép, ứng dụng này có thể:",
+      "run": "Chạy mọi agent bạn được chạy và đọc kết quả.",
+      "use": "Thông qua các lượt chạy đó, dùng tài khoản và công cụ mà lượt chạy của bạn dùng.",
+      "remove": "Bạn có thể gỡ bất kỳ lúc nào trong Cài đặt tài khoản, mục Ứng dụng đã kết nối."
+    },
+    "signedInAs": "Đang đăng nhập bằng {name} ({email})",
+    "switchAccount": "Dùng tài khoản khác",
+    "approvals": {
+      "label": "Cho phép ứng dụng này trả lời yêu cầu phê duyệt thay tôi",
+      "hint": "Tắt: ứng dụng không thể phê duyệt các hành động cần bạn đồng ý. Bật: ứng dụng có thể phê duyệt từng hành động một mà không hỏi bạn."
+    },
+    "confirm": {
+      "title": "Xác nhận đó là bạn",
+      "text": "Hãy xác nhận danh tính rồi chọn lại. Nếu bạn đăng nhập bằng passkey hoặc đăng nhập một lần, hãy đăng nhập lại.",
+      "signInAgain": "Đăng nhập lại"
+    },
+    "allow": "Cho phép",
+    "deny": "Từ chối",
+    "faulty": {
+      "title": "Ứng dụng đã gửi một yêu cầu bị lỗi",
+      "unsupported_response_type": "Ứng dụng yêu cầu một kiểu đăng nhập không được hỗ trợ.",
+      "invalid_request": "Yêu cầu thiếu thông tin cần thiết.",
+      "invalid_target": "Ứng dụng yêu cầu truy cập một địa chỉ khác.",
+      "invalid_scope": "Ứng dụng yêu cầu một quyền không tồn tại.",
+      "return": "Quay lại {host} kèm lỗi này"
+    },
+    "leaving": "Đang quay lại {host}. Bạn có thể đóng trang này khi ứng dụng đã tiếp nhận.",
+    "refused": {
+      "invalid": {
+        "title": "Không thể hoàn tất yêu cầu này",
+        "text": "Chưa có gì được chia sẻ. Hãy bắt đầu lại từ ứng dụng, hoặc hỏi quản trị viên."
+      },
+      "unavailable": {
+        "title": "Chưa hỗ trợ đăng nhập cho ứng dụng",
+        "text": "Quản trị viên chưa bật đăng nhập cho ứng dụng."
+      },
+      "ended": {
+        "title": "Yêu cầu này đã kết thúc",
+        "text": "Yêu cầu đã hết hạn hoặc đã được trả lời. Hãy bắt đầu lại từ ứng dụng."
+      },
+      "unsafe": {
+        "title": "Địa chỉ quay lại không an toàn",
+        "text": "Trình duyệt của bạn không được chuyển đến đó. Hãy bắt đầu lại từ ứng dụng."
+      }
+    },
+    "failed": "Đã xảy ra lỗi",
+    "home": "Đến Studio",
+    "accountSettings": "Mở cài đặt tài khoản"
+  },
+  "ConnectedApps": {
+    "title": "Ứng dụng đã kết nối",
+    "description": "Các ứng dụng bạn đã cho phép dùng tài khoản của bạn qua MCP.",
+    "userDescription": "Các ứng dụng người này đã cho phép dùng tài khoản của họ qua MCP.",
+    "empty": "Chưa có ứng dụng nào được kết nối.",
+    "describedBy": "Được mô tả bởi {host}",
+    "addedByAdmin": "Do quản trị viên thêm",
+    "returnsTo": "Quay lại {host}",
+    "unverified": "Tên chưa được xác minh",
+    "created": "Kết nối lúc {time}",
+    "lastUsed": "Dùng lần cuối {time}",
+    "neverUsed": "Chưa từng dùng",
+    "approvals": "Được trả lời yêu cầu phê duyệt",
+    "remove": "Gỡ",
+    "removeNamed": "Gỡ {name}, kết nối lúc {time}",
+    "confirm": "{name} sẽ mất quyền truy cập ngay. Muốn kết nối lại, ứng dụng phải hỏi bạn lần nữa."
   }
 }

@@ -1,5 +1,6 @@
 import { Auth } from "@xone/contracts/auth";
 import { ErrorBody } from "@xone/contracts/error";
+import { ReturnPath } from "@xone/contracts/return-path";
 
 import { isUnauthorized } from "./errors";
 import { toIssues, type Issues } from "./issues";
@@ -13,32 +14,7 @@ export function safeNext(
   value: string | null | undefined,
   fallback = DEFAULT_AFTER_LOGIN,
 ): string {
-  if (!value) return fallback;
-  if (
-    !value.startsWith("/") ||
-    value.startsWith("//") ||
-    value.startsWith("/\\")
-  )
-    return fallback;
-  if (value.includes("\\") || /[\u0000-\u001f\u007f]/.test(value))
-    return fallback;
-  if (
-    value === "/login" ||
-    value.startsWith("/login?") ||
-    value.startsWith("/login/") ||
-    value.startsWith("/login#")
-  ) {
-    return fallback;
-  }
-  try {
-    const parsed = new URL(value, "http://studio.invalid");
-    if (parsed.origin !== "http://studio.invalid") return fallback;
-    // Dot segments can collapse into `//host`, which a browser reads as another site.
-    if (parsed.pathname.startsWith("//")) return fallback;
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-  } catch {
-    return fallback;
-  }
+  return ReturnPath.safe(value, fallback);
 }
 
 /** The login route, carrying only a safe relative `next` path. */

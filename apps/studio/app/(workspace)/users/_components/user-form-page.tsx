@@ -19,6 +19,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 
+import { ConnectedApps } from "@/app/_components/connected-apps";
 import { CopyButton } from "@/app/_components/copy-button";
 import { EditorPage } from "@/app/_components/editor-page";
 import { EmptyState } from "@/app/_components/empty-state";
@@ -330,6 +331,7 @@ function EditUserForm({ user }: { user: Auth.User }) {
           </StickyActionBar>
         </Stack>
       </form>
+      <ConnectedApps userID={user.id} />
     </EditorPage>
   );
 }
