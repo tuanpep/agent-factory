@@ -1,0 +1,268 @@
+export * as AgentPlugin from "./agent-plugin"
+
+import { z } from "zod"
+
+import { Manifest } from "./manifest"
+import { Registry } from "./registry"
+
+/**
+ * Agent Plugins 1.1.0 (https://github.com/agentplugins/agent-plugins-spec): what `plugin.json`, `mcp.json`,
+ * `hooks.json` and a plugin's skills may hold, and what of it we can use. A `$schema` value only selects these local
+ * rules; a schema is never downloaded. `@xone/builder/agent-plugin-folder` reads a folder with them.
+ */
+export const PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"
+export const MCP_SCHEMA = "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json"
+export const HOOKS_SCHEMA = "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json"
+
+/** Largest `plugin.json`, `mcp.json`, `hooks.json` or `SKILL.md`, the same as a JSON request body. */
+export const MAX_DOCUMENT_BYTES = 1024 * 1024
+/** Most bytes read from one package, the same as the largest skill upload. */
+export const MAX_PACKAGE_BYTES = Registry.MAX_FILE_BYTES
+/** Most files and folders looked at under `skills/`. */
+export const MAX_ENTRIES = 1000
+
+const CODE_NOT_RUN = "Package code is not run (docs/proposals/phase5-custom-code-decision.md)"
+
+/** A namespace's contents are not ours to check; it only has to be an object. */
+const Extensions = z.record(z.string(), z.record(z.string(), z.unknown()))
+
+const PluginName = z
+  .string()
+  .max(64)
+  .regex(/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/, "Use a-z, 0-9, - and ., starting and ending with a letter or digit")
+  .refine((name) => !name.includes("--") && !name.includes(".."), "Do not repeat - or .")
+
+export const PluginManifest = z.strictObject({
+  $schema: z.literal(PLUGIN_SCHEMA),
+  name: PluginName,
+  displayName: z.string().optional(),
+  version: z.string().optional(),
+  description: z.string().optional(),
+  author: z
+    .strictObject({ name: z.string().optional(), email: z.string().optional(), url: z.string().optional() })
+    .optional(),
+  homepage: z.string().optional(),
+  repository: z.string().optional(),
+  license: z.string().optional(),
+  privacyPolicyUrl: z.string().optional(),
+  termsOfServiceUrl: z.string().optional(),
+  keywords: z.array(z.string()).optional(),
+  extensions: Extensions.optional(),
+})
+export type PluginManifest = z.infer<typeof PluginManifest>
+
+/** A remote MCP server we could use: Streamable HTTP with literal headers. */
+export interface Server {
+  name: string
+  url: string
+  headers: Record<string, string>
+}
+
+/** Something that breaks a rule. `path` is relative to the plugin root and may name an entry after `#`. */
+export interface Issue {
+  path: string
+  message: string
+}
+
+/** Something valid that we do not use. */
+export interface Skipped {
+  path: string
+  name: string
+  reason: string
+}
+
+export type Result =
+  | { ok: false; invalid: Issue[] }
+  | {
+      ok: true
+      manifest: PluginManifest
+      skills: Manifest.Skill[]
+      servers: Server[]
+      invalid: Issue[]
+      skipped: Skipped[]
+    }
+
+/**
+ * Where a relative path leads without looking at the disk: its segments under the plugin root, or undefined when it is
+ * absolute or climbs out. Links are the folder reader's to check.
+ */
+export function segments(path: string) {
+  if (path.startsWith("/") || path.includes("\\") || path.includes("\0")) return undefined
+  return path.split("/").reduce<string[] | undefined>((found, part) => {
+    if (!found || part === "" || part === ".") return found
+    if (part !== "..") return [...found, part]
+    return found.length ? found.slice(0, -1) : undefined
+  }, [])
+}
+
+/** `plugin.json`. An unknown top-level field is reported and ignored; any other violation rejects the plugin. */
+export function parseManifest(value: unknown): { manifest?: PluginManifest; invalid: Issue[] } {
+  const object = z.record(z.string(), z.unknown()).safeParse(value)
+  if (!object.success) return { invalid: [{ path: "plugin.json", message: "Expected a JSON object" }] }
+  if (object.data.$schema !== PLUGIN_SCHEMA)
+    return { invalid: [{ path: "plugin.json#$schema", message: `Unsupported version; use ${PLUGIN_SCHEMA}` }] }
+  const known = (key: string) => Object.hasOwn(PluginManifest.shape, key)
+  const unknown = Object.keys(object.data)
+    .filter((key) => !known(key))
+    .map((key) => ({ path: `plugin.json#${key}`, message: "Unknown field, ignored" }))
+  const parsed = PluginManifest.safeParse(Object.fromEntries(Object.entries(object.data).filter(([key]) => known(key))))
+  return parsed.success
+    ? { manifest: parsed.data, invalid: unknown }
+    : { invalid: [...unknown, ...issues("plugin.json", parsed.error)] }
+}
+
+const McpDocument = z.strictObject({
+  $schema: z.literal(MCP_SCHEMA, `Unsupported or mismatched version; use ${MCP_SCHEMA}`),
+  mcpServers: z.custom<Record<string, unknown>>(
+    (value) => typeof value === "object" && value !== null && !Array.isArray(value),
+    "Expected an object of servers",
+  ),
+})
+
+const Command = z
+  .string()
+  .min(1)
+  .refine(
+    (command) => (command.startsWith("./") ? segments(command)?.length : !/[/\\\0]/.test(command)),
+    "Use a bare executable name, or a path inside the package starting with ./",
+  )
+
+/** `cwd` starts at the package or at the plugin's data folder and may not climb out of either. */
+const Cwd = z.string().refine((cwd) => {
+  const rest = /^(?:\.(?=\/)|\$\{PLUGIN_ROOT\}|\$\{PLUGIN_DATA\})(\/.*)?$/.exec(cwd)
+  return rest !== null && segments(`.${rest[1] ?? ""}`) !== undefined
+}, "Use ./, ${PLUGIN_ROOT} or ${PLUGIN_DATA} and stay inside it")
+
+/** Absolute HTTP or HTTPS without user information or a fragment; plain HTTP only on loopback. */
+const ServerUrl = z.string().refine((value) => {
+  if (!/^https?:\/\/[^/?#@]+([/?][^#]*)?$/i.test(value) || /[\u0000-\u0020\\]/.test(value) || !URL.canParse(value))
+    return false
+  const url = new URL(value)
+  const loopback = url.hostname === "localhost" || url.hostname === "[::1]" || /^127(\.\d+){3}$/.test(url.hostname)
+  return url.protocol === "https:" || loopback
+}, "Use an HTTPS URL without user information or a fragment (HTTP only for loopback)")
+
+const Headers = z
+  .record(
+    z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/, "Use an HTTP header name"),
+    z.string().regex(/^([!-~\x80-\xff]([\t -~\x80-\xff]*[!-~\x80-\xff])?)?$/, "Use an HTTP header value"),
+  )
+  .refine(
+    (headers) => new Set(Object.keys(headers).map((name) => name.toLowerCase())).size === Object.keys(headers).length,
+    "List each header once, whatever its case",
+  )
+
+const remote = { url: ServerUrl, headers: Headers.optional(), extensions: Extensions.optional() }
+
+const ServerEntry = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("stdio"),
+    command: Command,
+    args: z.array(z.string()).optional(),
+    env: z
+      .record(z.string(), z.string())
+      .refine((env) => !("PLUGIN_ROOT" in env) && !("PLUGIN_DATA" in env), "PLUGIN_ROOT and PLUGIN_DATA are reserved")
+      .optional(),
+    cwd: Cwd.optional(),
+    extensions: Extensions.optional(),
+  }),
+  z.strictObject({ type: z.literal("streamable-http"), ...remote }),
+  z.strictObject({ type: z.literal("sse"), ...remote }),
+])
+export type ServerEntry = z.infer<typeof ServerEntry>
+
+/** `mcp.json` without its entries, so one bad server does not take the others with it. */
+export function parseMcp(value: unknown): { entries: [string, unknown][]; invalid: Issue[] } {
+  const parsed = McpDocument.safeParse(value)
+  return parsed.success
+    ? { entries: Object.entries(parsed.data.mcpServers), invalid: [] }
+    : { entries: [], invalid: issues("mcp.json", parsed.error) }
+}
+
+/** What became of one server entry. `paths` are the package paths it names, for the reader to check for links. */
+export type ParsedServer =
+  { invalid: Issue[] } | { server: Server; paths: string[] } | { skipped: Skipped; paths: string[] }
+
+/** One entry of `mcpServers`. */
+export function parseServer(name: string, value: unknown): ParsedServer {
+  const path = `mcp.json#mcpServers.${name}`
+  const parsed = ServerEntry.safeParse(value)
+  if (!parsed.success) return { invalid: issues(path, parsed.error) }
+  const entry = parsed.data
+  const skip = (reason: string, paths: string[] = []) => ({ skipped: { path, name, reason }, paths })
+  if (entry.type === "stdio")
+    return skip(
+      CODE_NOT_RUN,
+      [entry.command, entry.cwd?.replace("${PLUGIN_ROOT}", ".")].filter((found) => found?.startsWith(".") === true) as [
+        string,
+      ],
+    )
+  if (entry.type === "sse") return skip("The legacy HTTP+SSE transport is not supported")
+  const headers = entry.headers ?? {}
+  // A package's headers are literal text, but a toolbox would fill this in from the server's environment.
+  if ([entry.url, ...Object.values(headers)].some((text) => text.includes("${env:")))
+    return skip("${env:NAME} would read the server's environment, so it cannot be kept as literal text")
+  return { server: { name, url: entry.url, headers }, paths: [] }
+}
+
+const HooksDocument = z.strictObject({
+  $schema: z.literal(HOOKS_SCHEMA, `Unsupported or mismatched version; use ${HOOKS_SCHEMA}`),
+  hooks: z.record(z.string(), z.unknown()),
+})
+
+/** `hooks.json`: no handler is run, so each event is only reported. */
+export function parseHooks(value: unknown): { skipped: Skipped[]; invalid: Issue[] } {
+  const parsed = HooksDocument.safeParse(value)
+  return parsed.success
+    ? {
+        skipped: Object.keys(parsed.data.hooks).map((name) => ({
+          path: `hooks.json#hooks.${name}`,
+          name,
+          reason: CODE_NOT_RUN,
+        })),
+        invalid: [],
+      }
+    : { skipped: [], invalid: issues("hooks.json", parsed.error) }
+}
+
+/** What Agent Skills requires of frontmatter beyond what our registry's skill parser checks. */
+const Frontmatter = z.looseObject({
+  name: z
+    .string()
+    .max(64)
+    .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "Use lowercase letters, digits and single hyphens"),
+  description: z.string().min(1).max(1024),
+  compatibility: z.string().min(1).max(500).optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+})
+
+/**
+ * One skill, through the registry's `SKILL.md` parser. Its `metadata` belongs to the package's author (a `version` such
+ * as `1.0` is normal there), so only a category we understand is kept.
+ */
+export function parseSkill(
+  folder: string,
+  front: unknown,
+  body: string,
+  files: Manifest.SkillFile[],
+): { skill?: Manifest.Skill; invalid: Issue[] } {
+  const path = `skills/${folder}/SKILL.md`
+  const checked = Frontmatter.safeParse(front)
+  if (!checked.success) return { invalid: issues(path, checked.error) }
+  if (checked.data.name !== folder) return { invalid: [{ path: `${path}#name`, message: "Name it after its folder" }] }
+  const category = Registry.Category.safeParse(checked.data.metadata?.category)
+  const parsed = Manifest.Skill.safeParse({
+    ...checked.data,
+    metadata: category.success ? { category: category.data } : {},
+    body,
+    files,
+  })
+  return parsed.success ? { skill: parsed.data, invalid: [] } : { invalid: issues(path, parsed.error) }
+}
+
+function issues(path: string, error: z.ZodError): Issue[] {
+  return error.issues.map((issue) => ({
+    path: issue.path.length ? `${path}#${issue.path.join(".")}` : path,
+    message: issue.message,
+  }))
+}

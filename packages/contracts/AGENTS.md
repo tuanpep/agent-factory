@@ -30,6 +30,7 @@ parsing and framing.
 | `settings.ts`    | `Settings.Info`: persisted platform behavior settings, including registry env allowlist and egress approvals.                                                                                   |
 | `toolbox.ts`     | `Toolbox.Spec`, API and native sources, HTTP operation, `NATIVE_TOOLS`/`NativeTool`, versions, snapshots, tests, `ToolPin`, `FieldError`, `Conflict`.                                           |
 | `agent.ts`       | `Agent.Mode`, `Agent.Summary`: what clients may know about an agent.                                                                                                                            |
+| `agent-plugin.ts` | Agent Plugins 1.1.0 `plugin.json`, `mcp.json`, `hooks.json` and skill rules, and the report of what a package holds, breaks or has that we skip. |
 | `agent-release.ts` | Release policy, comparison report and label movement history.                                                                                                                                  |
 | `channel.ts`     | Messaging channel bindings, signed events, outbound messages and single-use actions. |
 | `integration.ts` | Integration bindings, the request ID header and the scoped status of a bound run.                                                                                                               |
