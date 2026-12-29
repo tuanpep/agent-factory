@@ -6,6 +6,8 @@ import { createContext, useContext } from "react";
 export type Session = {
   user: Auth.User;
   logout: () => Promise<void>;
+  /** Reads the account again after its workspace access changed. */
+  refresh?: () => Promise<void>;
 };
 
 const AuthContext = createContext<Session | undefined>(undefined);

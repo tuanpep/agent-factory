@@ -14,6 +14,7 @@ import type { Knowledge } from "@xone/contracts/knowledge";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
+import { mayBuild } from "@/lib/workspace-scope";
 import { client } from "@/modules/auth/client";
 
 import { errorMessage } from "../lib/format";
@@ -40,7 +41,11 @@ export function PromoteArtifactDialog({
       .then(([found, me]) => {
         if (cancelled) return;
         setBases(
-          found.filter((base) => me.role === "admin" || base.ownerID === me.id),
+          mayBuild(me)
+            ? found.filter(
+                (base) => me.role === "admin" || base.ownerID === me.id,
+              )
+            : [],
         );
       })
       .catch(() => {

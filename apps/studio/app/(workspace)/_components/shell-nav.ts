@@ -19,6 +19,8 @@ import {
   type Icon,
 } from "@tabler/icons-react";
 
+import { activeWorkspace } from "@/app/_lib/workspace-scope";
+
 import { AREAS, type AreaKey } from "@/app/_lib/areas";
 
 /** `label` is a key under `Shell.nav` in the app's messages. */
@@ -99,18 +101,22 @@ const NAVIGATION: {
   },
 ];
 
-type NavUser = Pick<Auth.User, "role"> & {
-  workspaces?: readonly Pick<Workspace.MembershipSummary, "role">[];
-};
+type NavUser = Pick<Auth.User, "role"> &
+  Partial<Pick<Workspace.Me, "workspaces" | "workspacesEnforced">>;
 
 /** Grouped navigation for the signed-in shell; admin-only items are omitted for contributors. */
 export function navigationGroups(
   role: Auth.User["role"] | NavUser,
+  workspaceID = activeWorkspace(),
 ): NavigationGroup[] {
-  const user = typeof role === "string" ? { role, workspaces: [] } : role;
-  const admin = user.role === "admin";
-  const workspaceAdmin =
-    admin || (user.workspaces ?? []).some((item) => item.role === "admin");
+  const admin = (typeof role === "string" ? role : role.role) === "admin";
+  const workspaces =
+    typeof role === "string" || !role.workspacesEnforced
+      ? []
+      : (role.workspaces ?? []);
+  const current =
+    workspaces.find((item) => item.id === workspaceID) ?? workspaces[0];
+  const workspaceAdmin = current?.role === "admin";
   return NAVIGATION.map((group) => ({
     key: group.key,
     labelKey: group.labelKey,
@@ -122,7 +128,11 @@ export function navigationGroups(
         ? [
             { href: "/members", label: "members", icon: IconUserCog },
             { href: "/teams", label: "teams", icon: IconUsersGroup },
-            { href: "/workspace-secrets", label: "workspaceSecrets", icon: IconKey },
+            {
+              href: "/workspace-secrets",
+              label: "workspaceSecrets",
+              icon: IconKey,
+            },
           ]
         : []),
     ],

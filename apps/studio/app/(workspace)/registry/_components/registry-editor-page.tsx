@@ -4,7 +4,7 @@ import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { useCallback } from "react";
 
-import { AdminOnly } from "@/app/_components/auth/admin-only";
+import { AuthorOnly } from "@/app/_components/auth/admin-only";
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { EmptyState } from "@/app/_components/empty-state";
 import { LoadState } from "@/app/_components/load-state";
@@ -24,12 +24,12 @@ function NewItemContent() {
   return <RegistryEditor key={kind} kind={kind} readOnly={false} />;
 }
 
-/** Create route: administrators only; `?kind=` picks the item kind. */
+/** Create route: admins and workspace builders only; `?kind=` picks the item kind. */
 export function RegistryNewPage() {
   return (
-    <AdminOnly>
+    <AuthorOnly>
       <NewItemContent />
-    </AdminOnly>
+    </AuthorOnly>
   );
 }
 

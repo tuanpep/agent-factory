@@ -2,6 +2,7 @@ import { Toolbox } from "@xone/contracts/toolbox";
 
 import { type Issues, toIssues } from "@/app/_lib/issues";
 import { isAdmin, type RoleUser } from "@/app/_lib/roles";
+import { mayBuild } from "@/app/_lib/workspace-scope";
 
 export function maintainersInput(
   maintainerIDs: readonly string[],
@@ -23,6 +24,7 @@ export function canMaintainToolbox(
   detail: Pick<Toolbox.Detail, "ownerID" | "maintainers">,
 ): boolean {
   if (isAdmin(user)) return true;
+  if (!mayBuild(user)) return false;
   if (detail.maintainers?.some((entry) => entry.id === user.id)) return true;
   return detail.ownerID !== null && detail.ownerID === user.id;
 }

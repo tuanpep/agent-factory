@@ -1,11 +1,13 @@
 import { Api } from "@xone/contracts/api"
 import { Access } from "@xone/builder/access"
 import type { Builder } from "@xone/builder/builder"
+import type { Auth } from "@xone/contracts/auth"
+import type { Permission } from "@xone/contracts/permission"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
-import { responderOf } from "./wait"
+import { reachableWait, reachableWaits, responderOf } from "./wait"
 
 /**
  * Approvals belong to the user who started the run, and saved approvals to the user who saved them: only that user
@@ -14,19 +16,31 @@ import { responderOf } from "./wait"
  */
 export function permissionHandlers(app: Builder.Info) {
   const store = app.engine.store
+  const owns = (rule: Permission.SavedRule, actor: Auth.Actor) => Access.canManage(rule.userID ?? null, actor)
   return new Hono()
     .get(Api.routes.permission.list.path, async (c) => {
-      const waits = await app.engine.pendingWaits(responderOf(Middleware.actorOf(c)))
+      const waits = await reachableWaits(app, Middleware.actorOf(c))
       return Http.json(waits.filter((wait) => wait.kind === "approval").map((wait) => wait.request))
     })
     .get(Api.routes.permission.rules.path, async (c) => {
       const actor = Middleware.actorOf(c)
-      return Http.json((await store.savedRules()).filter((rule) => Access.canManage(rule.userID ?? null, actor)))
+      const reachable = app.workspaces.reach("agent", actor)
+      return Http.json(
+        (await store.savedRules()).filter(
+          (rule) => owns(rule, actor) && (rule.agentID === null || reachable(rule.agentID)),
+        ),
+      )
     })
     .delete(Api.routes.permission.forget.path, async (c) => {
       const ruleID = c.req.param("ruleID")
       const rule = (await store.savedRules()).find((candidate) => candidate.id === ruleID)
-      if (!rule || !Access.canManage(rule.userID ?? null, Middleware.actorOf(c)) || !(await store.deleteRule(ruleID)))
+      const actor = Middleware.actorOf(c)
+      if (
+        !rule ||
+        !owns(rule, actor) ||
+        (rule.agentID !== null && app.workspaces.hides("agent", rule.agentID, actor)) ||
+        !(await store.deleteRule(ruleID))
+      )
         return Http.error("not_found", "No saved approval with that ID")
       return Http.empty()
     })
@@ -35,7 +49,7 @@ export function permissionHandlers(app: Builder.Info) {
       if ("response" in input) return input.response
       const requestID = c.req.param("requestID")
       const responder = responderOf(Middleware.actorOf(c))
-      const wait = await app.engine.getWait(requestID, responder)
+      const wait = await reachableWait(app, requestID, Middleware.actorOf(c))
       const { reply, message, remember, edit } = input.data
       const answered =
         wait?.kind === "approval" && wait.status === "pending"

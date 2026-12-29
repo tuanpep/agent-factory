@@ -45,6 +45,7 @@ export type Tool = z.infer<typeof Tool>
 export const Query = z.object({
   q: z.string().trim().max(200).optional(),
   category: z.string().trim().max(40).optional(),
+  workspaceID: z.string().optional(),
 })
 export type Query = z.infer<typeof Query>
 

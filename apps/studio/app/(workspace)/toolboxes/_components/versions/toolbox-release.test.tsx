@@ -6,6 +6,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
+import { inWorkspace, VIEWER_HINT } from "@/test/workspace";
 import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { clearClientCache, useResource } from "@/app/_lib/use-request";
 import { ToolboxEditor } from "../editor/toolbox-editor";
@@ -1198,4 +1199,17 @@ it("shows a contributor each referencing agent with its stored selector", async 
     await screen.findByRole("link", { name: "agent-one" }),
   ).toBeInTheDocument();
   expect(screen.getByText("^1.0.0")).toBeInTheDocument();
+});
+
+it("offers a workspace viewer no review or lifecycle actions on their toolbox", async () => {
+  mocks.versions.mockResolvedValue([versionSummary(1, "published")]);
+  renderEditor({
+    user: inWorkspace(alice, "viewer"),
+    initial: detail({ ownerID: ALICE_ID, reviewState: null, review: null }),
+  });
+  await listed();
+  expect(screen.getAllByText(VIEWER_HINT).length).toBeGreaterThan(0);
+  expect(
+    screen.queryByRole("button", { name: "Submit for review" }),
+  ).toBeNull();
 });

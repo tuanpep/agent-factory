@@ -266,8 +266,8 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["agentTest.list"]).toBe("authenticated")
   expect(Policy.MATRIX["agentTest.create"]).toBe("admin")
   expect(Policy.MATRIX["agentTest.generate"]).toBe("admin")
-  expect(Policy.MATRIX["agent.suggest"]).toBe("authenticated")
-  expect(Policy.MATRIX["agent.createDraft"]).toBe("recent")
+  expect(Policy.MATRIX["agent.suggest"]).toBe("admin")
+  expect(Policy.MATRIX["agent.createDraft"]).toBe("admin-recent")
   expect(Policy.MATRIX["agent.scoreRuns"]).toBe("authenticated")
   expect(Policy.MATRIX["agentTest.update"]).toBe("admin")
   expect(Policy.MATRIX["agentTest.remove"]).toBe("admin")
@@ -276,14 +276,12 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["agentTest.getRun"]).toBe("authenticated")
 })
 
-const ADMIN_ONLY_AGENT_READS = ["agent.specs"]
-const AUTOMATION_READS = ["trigger.list", "agentKey.list"]
+const ADMIN_ONLY_AGENT_READS = ["agent.specs", "trigger.list", "agentKey.list"]
 
 const MAINTAINER_AGENT_READS = ["agent.get", "agent.versions", "agent.version", "agent.diff", "agent.export"]
 
 test("full agent specs, history, triggers and key metadata are admin-only", async () => {
   for (const key of ADMIN_ONLY_AGENT_READS) expect(Policy.MATRIX[key], key).toBe("admin")
-  for (const key of AUTOMATION_READS) expect(Policy.MATRIX[key], key).toBe("authenticated")
   for (const key of MAINTAINER_AGENT_READS) expect(Policy.MATRIX[key], key).toBe("authenticated")
   expect(Policy.MATRIX["agent.list"]).toBe("authenticated")
 
@@ -291,13 +289,10 @@ test("full agent specs, history, triggers and key metadata are admin-only", asyn
   const contributor = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", role: "contributor" })
   const agent = await ctx.admin.client.agent.create({ name: "assistant" })
   const routes = Policy.all().filter(
-    (route) =>
-      ADMIN_ONLY_AGENT_READS.includes(route.key) ||
-      AUTOMATION_READS.includes(route.key) ||
-      MAINTAINER_AGENT_READS.includes(route.key),
+    (route) => ADMIN_ONLY_AGENT_READS.includes(route.key) || MAINTAINER_AGENT_READS.includes(route.key),
   )
   expect(routes.map((route) => route.key).toSorted()).toEqual(
-    [...ADMIN_ONLY_AGENT_READS, ...AUTOMATION_READS, ...MAINTAINER_AGENT_READS].toSorted(),
+    [...ADMIN_ONLY_AGENT_READS, ...MAINTAINER_AGENT_READS].toSorted(),
   )
 
   for (const route of routes) {

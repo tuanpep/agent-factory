@@ -202,6 +202,8 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
     .post(Api.routes.toolbox.importManifest.path, async (c) => {
       const parsed = await manifestBody(c.req.raw)
       if ("response" in parsed) return parsed.response
+      const target = importTarget(parsed.value)
+      if (target !== undefined && app.workspaces.hides("toolbox", target, Middleware.actorOf(c))) return missing()
       const saved = await ToolboxManifest.importDraft(toolboxes, parsed.value, Middleware.actorOf(c))
       if (!saved) return missing()
       if ("errors" in saved) return Http.invalid(saved.errors)
@@ -341,14 +343,21 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
     .get(Api.routes.review.queue.path, async (c) => {
       const query = Http.query(c.req.raw, Api.routes.review.queue.query)
       if ("response" in query) return query.response
-      return Http.json(await toolboxes.reviewQueue(query.data, Middleware.actorOf(c)))
+      const actor = Middleware.actorOf(c)
+      const { workspaceID, ...filters } = query.data
+      const listed = await toolboxes.reviewQueue(filters, actor)
+      return Http.json(app.workspaces.scoped("toolbox", listed, (review) => review.toolboxID, actor, workspaceID))
     })
     .get(Api.routes.catalog.tools.path, (c) => {
       const query = Http.query(c.req.raw, Api.routes.catalog.tools.query)
       if ("response" in query) return query.response
-      return Http.json(app.catalogTools(query.data))
+      return Http.json(app.catalogTools(query.data, Middleware.actorOf(c)))
     })
-    .get(Api.routes.catalog.categories.path, () => Http.json(app.catalogCategories()))
+    .get(Api.routes.catalog.categories.path, (c) => {
+      const query = Http.query(c.req.raw, Api.routes.catalog.categories.query)
+      if ("response" in query) return query.response
+      return Http.json(app.catalogCategories(Middleware.actorOf(c), query.data.workspaceID))
+    })
 }
 
 function named<T extends { ownerID: string | null; maintainers?: readonly Toolbox.Maintainer[] }>(

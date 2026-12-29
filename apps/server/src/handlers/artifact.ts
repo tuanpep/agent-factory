@@ -3,6 +3,7 @@ import { Artifacts } from "@xone/builder/artifacts"
 import type { Builder } from "@xone/builder/builder"
 import { Api } from "@xone/contracts/api"
 import type { Artifact } from "@xone/contracts/artifact"
+import type { Auth } from "@xone/contracts/auth"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
@@ -20,7 +21,7 @@ export function artifactHandlers(
       const since = timeSince(query.data.time)
       const actor = Middleware.actorOf(c)
       const admin = Access.isAdmin(actor)
-      const runIDs = admin ? undefined : await app.engine.store.runIDsByUser(actor.id)
+      const runIDs = await reachableRuns(app, actor, query.data.workspaceID)
       const result = await artifacts
         .search({
           ...(query.data.q ? { q: query.data.q } : {}),
@@ -70,7 +71,7 @@ export function artifactHandlers(
       if (found instanceof Response) return found
       if (!found) return Http.error("not_found", "No ready artifact with that ID")
       const run = await app.engine.store.get(found.runID)
-      if (!run || !Access.canManage(run.userID ?? null, actor))
+      if (!run || !app.workspaces.mayReadRun(run, actor))
         return Http.error("not_found", "No ready artifact with that ID")
       const { token, expiresAt } = artifacts.link(
         artifactID,
@@ -94,6 +95,19 @@ export function artifactHandlers(
         return downloadResponse(file.info, file.blob)
       })
     })
+}
+
+/** The runs whose artifacts this caller may search, or undefined for all of them. */
+export async function reachableRuns(
+  app: Builder.Info,
+  actor: Auth.Actor,
+  workspaceID?: string,
+): Promise<string[] | undefined> {
+  const store = app.engine.store
+  const reachable = app.workspaces.reach("run", actor, workspaceID)
+  if (!Access.isAdmin(actor)) return (await store.runIDsByUser(actor.id)).filter(reachable)
+  if ((workspaceID ?? app.workspaces.requested()) === undefined || !app.workspaces.enforced()) return undefined
+  return (await store.list(10_000)).map((run) => run.id).filter(reachable)
 }
 
 export function downloadResponse(info: Artifact.Info, blob: Blob) {

@@ -25,8 +25,11 @@ import Link from "next/link";
 import { fieldAnchorId } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
 import { PromptEditor } from "@/app/_components/prompt-editor";
+import { useOptionalAuth } from "@/app/_components/auth/auth-context";
 import { RulesEditor } from "@/app/_components/rules-editor";
 import { issueAt, type Issues } from "@/app/_lib/issues";
+import { isAdmin } from "@/app/_lib/roles";
+import { memberships } from "@/app/_lib/workspace-scope";
 import type {
   CommonFields,
   GuardrailDraft,
@@ -198,6 +201,18 @@ export function GuardrailSection({
   providers?: Provider.Info[];
 }) {
   const t = useTranslations("Registry");
+  const user = useOptionalAuth()?.user;
+  const guardTypes = (
+    ["pattern", "pii", "secrets", "schema", "classifier", "http"] as const
+  ).filter(
+    // The server lets only admins write HTTP guardrails in isolated workspaces.
+    (type) =>
+      type !== "http" ||
+      !user ||
+      isAdmin(user) ||
+      memberships(user).length === 0 ||
+      draft.guardrailType === "http",
+  );
   const hasAction =
     draft.guardrailType === "pattern" ||
     draft.guardrailType === "pii" ||
@@ -245,9 +260,7 @@ export function GuardrailSection({
       <Select
         id={fieldAnchorId("spec.type")}
         label={t("guardrail.type")}
-        data={(
-          ["pattern", "pii", "secrets", "schema", "classifier", "http"] as const
-        ).map((type) => ({
+        data={guardTypes.map((type) => ({
           value: type,
           label: t(`guardrail.types.${type}`),
         }))}

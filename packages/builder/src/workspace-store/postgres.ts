@@ -77,6 +77,7 @@ const STEPS = [
       revision         INTEGER NOT NULL DEFAULT 1,
       PRIMARY KEY (user_id, workspace_id)
     );`,
+  `CREATE TABLE workspace_removed_user (user_id TEXT COLLATE "C" PRIMARY KEY);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "workspace", steps: STEPS }
@@ -159,6 +160,13 @@ export function connect(sql: SQL): Store {
       const rows =
         await sql`DELETE FROM workspace_member WHERE workspace_id = ${workspaceID} AND user_id = ${userID} RETURNING user_id`
       return rows.length > 0
+    },
+    removedUsers: async () =>
+      (await sql`SELECT user_id FROM workspace_removed_user`).map((row: Record<string, unknown>) =>
+        String(row.user_id),
+      ),
+    markRemoved: async (userID) => {
+      await sql`INSERT INTO workspace_removed_user (user_id) VALUES (${userID}) ON CONFLICT DO NOTHING`
     },
     teams: async (workspaceID) =>
       (await sql`SELECT * FROM workspace_team WHERE workspace_id = ${workspaceID} ORDER BY id`).map(teamOf),

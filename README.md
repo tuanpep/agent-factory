@@ -1682,14 +1682,19 @@ active account when a mailer is configured.
 
 ### Workspaces and teams
 
-One install is one company. Every install has a default workspace, and every account is a member of it. `GET /api/auth/me`
-returns the account plus `installRole` and the workspaces that account may enter. Workspace roles are `viewer`, `builder`,
-`operator` and `admin`. Install admins can administer every workspace. Isolation stays off until an admin turns on
-`workspaces.enforce` in platform settings; a second workspace cannot be created while that setting is off. With isolation
-on, catalog lists, runs, search and MCP show only workspaces the caller belongs to, and a read of another workspace’s
-resource answers 404. A workspace admin manages that workspace’s members, teams, invites, shared connections, automation
+One install is one company. Every install has a default workspace, and every existing account becomes a member of it.
+`GET /api/auth/me` returns the account plus `installRole`, the workspaces that account may enter and
+`workspacesEnforced`. Workspace roles are `viewer`, `builder`, `operator` and `admin`. Install admins can administer
+every workspace. Isolation stays off until an admin turns on `workspaces.enforce` in platform settings; a second
+workspace cannot be created while that setting is off, and Studio and Chat show no workspace controls. With isolation
+on, install admins create workspaces in Studio settings. Catalog lists, runs, search and MCP show only workspaces the
+caller belongs to, and a read of another workspace’s resource answers 404. `?workspaceID=` selects the workspace for
+lists and for newly created or imported resources. Someone removed from their last workspace keeps their account and
+sees no catalog until invited again. A workspace admin manages that workspace’s members, teams, invites, shared connections, automation
 and write-only workspace secrets. A workspace operator reads the run audit projection, not another member’s transcript.
-New SSO users join the default workspace as viewer. Agent and toolbox names stay unique across the install.
+Workspace builders create, draft and import agents and registry items, in Studio as through the API. Changing, publishing or proposing a change to an agent, toolbox, registry item or knowledge base also needs at least the `builder` role in its workspace. A viewer who still maintains or owns one reads it, and Studio hides its write controls. `GET /api/agents?maintained=true` keeps the agents they maintain listed while those cannot run. HTTP guardrails
+stay with install admins, because they can send admin secrets. Runs, files, approvals, connections, knowledge search
+and automation follow the same workspace boundaries. New SSO users join the default workspace as viewer. Agent and toolbox names stay unique across the install.
 
 Mail is configured only through the environment: `XONE_MAILER=console` logs only that a mail was sent (never
 addresses, subject, body or links), and `XONE_MAILER=smtp` uses `XONE_SMTP_HOST`, `XONE_SMTP_PORT` (default 465 with

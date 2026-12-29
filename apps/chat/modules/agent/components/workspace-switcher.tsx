@@ -5,28 +5,27 @@ import type { Workspace } from "@xone/contracts/workspace";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
-import { client } from "@/modules/auth/client";
 import { activeWorkspace, setActiveWorkspace } from "@/lib/workspace-scope";
+import { sessionWorkspaces } from "@/modules/auth/client";
 
-/** Shown only when the signed-in account belongs to more than one workspace. */
+/** Shown only when isolation is on and the account belongs to more than one workspace. */
 export function ChatWorkspaceSwitcher() {
   const t = useTranslations("Workspace");
-  const [workspaces, setWorkspaces] = useState<Workspace.MembershipSummary[]>([]);
+  const [workspaces, setWorkspaces] = useState<Workspace.MembershipSummary[]>(
+    [],
+  );
   const [current, setCurrent] = useState<string | null>(null);
 
   useEffect(() => {
-    void client.auth.me().then((me) => {
-      setWorkspaces(me.workspaces);
-      const stored = activeWorkspace();
-      const next = stored && me.workspaces.some((item) => item.id === stored) ? stored : me.workspaces[0]?.id;
-      setCurrent(next ?? null);
-      if (me.workspaces.length <= 1) setActiveWorkspace(undefined);
-      else if (next && stored !== next) {
-        // The agent list may already have loaded without a workspace. Reload once the choice is stored.
-        setActiveWorkspace(next);
-        window.location.reload();
-      } else if (next) setActiveWorkspace(next);
+    let live = true;
+    void sessionWorkspaces().then((listed) => {
+      if (!live) return;
+      setWorkspaces(listed);
+      setCurrent(activeWorkspace() ?? null);
     });
+    return () => {
+      live = false;
+    };
   }, []);
 
   if (workspaces.length <= 1) return null;
@@ -35,10 +34,13 @@ export function ChatWorkspaceSwitcher() {
       aria-label={t("switch")}
       data={workspaces.map((item) => ({ value: item.id, label: item.name }))}
       value={current}
+      allowDeselect={false}
       onChange={(value) => {
-        if (!value) return;
+        if (!value || value === current) return;
         setActiveWorkspace(value);
         setCurrent(value);
+        // An open conversation belongs to the previous workspace.
+        window.history.replaceState(null, "", "/");
         window.location.reload();
       }}
       w={160}

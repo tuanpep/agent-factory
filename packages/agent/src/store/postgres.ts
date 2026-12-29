@@ -257,6 +257,8 @@ export function connect(sql: SQL): Store.Store {
       const bind = (value: string | number) => `$${values.push(value)}`
       const where = [
         query.userID !== undefined && `user_id = ${bind(query.userID)}`,
+        query.scope !== undefined &&
+          `agent_id ${query.scope.exclude ? "NOT IN" : "IN"} (SELECT jsonb_array_elements_text(${bind(JSON.stringify(query.scope.agentIDs))}::text::jsonb))`,
         query.agentID !== undefined && `agent_id = ${bind(query.agentID)}`,
         query.agentKeyID !== undefined && `key_id = ${bind(query.agentKeyID)}`,
         query.status !== undefined && `status = ${bind(query.status)}`,
@@ -449,7 +451,11 @@ export function connect(sql: SQL): Store.Store {
       const archived = query.archived === undefined ? null : query.archived
       const since = query.since ?? null
       const owner = query.userID ?? null
-      const owned = () => sql`( ${owner}::text IS NULL OR user_id = ${owner} )`
+      const scopeIDs = JSON.stringify(query.scope?.agentIDs ?? [])
+      const unscoped = query.scope === undefined
+      const exclude = query.scope?.exclude ?? false
+      const owned = () => sql`( ${owner}::text IS NULL OR user_id = ${owner} )
+        AND ( ${unscoped} OR (agent_id IN (SELECT jsonb_array_elements_text(${scopeIDs}::text::jsonb))) <> ${exclude} )`
       const where = () => sql`( ${archived}::boolean IS NULL OR archived = ${archived ?? false} )
         AND ( ${!term} OR strpos(lower(title), ${term}) > 0 OR strpos(lower(agent), ${term}) > 0 )
         AND ( ${!hasAgents} OR agent_id IN (SELECT jsonb_array_elements_text(${agentIDs}::text::jsonb)) )

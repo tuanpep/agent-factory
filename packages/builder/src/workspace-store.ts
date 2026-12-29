@@ -82,6 +82,9 @@ export interface Store {
   member(workspaceID: string, userID: string): Promise<MemberRecord | undefined>
   putMember(record: MemberRecord): Promise<void>
   removeMember(workspaceID: string, userID: string): Promise<boolean>
+  /** Users someone removed from a workspace; the default-membership backfill skips them. */
+  removedUsers(): Promise<string[]>
+  markRemoved(userID: string): Promise<void>
   teams(workspaceID: string): Promise<TeamRecord[]>
   team(id: string): Promise<TeamRecord | undefined>
   createTeam(record: TeamRecord): Promise<void>
@@ -112,6 +115,7 @@ export function memory(): Store {
   const placements = new Map<string, Placement>()
   const secrets = new Map<string, SecretRecord>()
   const preferences = new Map<string, PreferenceRecord>()
+  const removed = new Set<string>()
   const clone = <T>(value: T): T => structuredClone(value)
   const memberKey = (workspaceID: string, userID: string) => `${workspaceID}\0${userID}`
   const teamMemberKey = (teamID: string, userID: string) => `${teamID}\0${userID}`
@@ -138,6 +142,8 @@ export function memory(): Store {
     },
     putMember: async (record) => void members.set(memberKey(record.workspaceID, record.userID), clone(record)),
     removeMember: async (workspaceID, userID) => members.delete(memberKey(workspaceID, userID)),
+    removedUsers: async () => [...removed],
+    markRemoved: async (userID) => void removed.add(userID),
     teams: async (workspaceID) => [...teams.values()].filter((item) => item.workspaceID === workspaceID).map(clone),
     team: async (id) => {
       const found = teams.get(id)

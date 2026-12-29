@@ -15,10 +15,11 @@ import { Registry } from "../registry"
 import { Score } from "../score"
 
 export const agent = {
+  /** Runnable agents. `maintained=true` adds the ones the caller maintains that cannot run now. */
   list: {
     method: "GET",
     path: "/api/agents",
-    query: z.object({ workspaceID: Id.Workspace.optional() }),
+    query: z.object({ workspaceID: Id.Workspace.optional(), maintained: z.enum(["true"]).optional() }),
     response: z.array(Agent.Summary),
   },
   create: { method: "POST", path: "/api/agents", body: AgentSpec.Input, response: AgentSpec.Info },

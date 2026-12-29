@@ -278,6 +278,7 @@ export type Info = z.infer<typeof Info>
 /** Query for the own-memory list; `runID` lists every entry and revision that run produced. */
 export const ListQuery = z.object({
   runID: z.string().min(1).max(200).optional(),
+  workspaceID: z.string().optional(),
 })
 export type ListQuery = z.infer<typeof ListQuery>
 
@@ -359,6 +360,11 @@ export function namespace(settings: Settings, ids: { userID?: string; agentID?: 
 /** The single namespace holding an agent's shared memory. */
 export function sharedNamespace(agentID: string) {
   return `agent:${agentID}`
+}
+
+/** The agent a per-agent personal or shared namespace belongs to; undefined for user-wide memory. */
+export function agentOfNamespace(namespace: string) {
+  return /^(?:user:[^/]+\/)?agent:(.+)$/.exec(namespace)?.[1]
 }
 
 /** Whether a namespace belongs to this user's memory (shared with agents or per agent). */

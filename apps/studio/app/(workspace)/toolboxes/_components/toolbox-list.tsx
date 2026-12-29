@@ -9,6 +9,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import { AreaTabs } from "@/app/_components/area-tabs";
+import { useOptionalAuth } from "@/app/_components/auth/auth-context";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { ListPage } from "@/app/_components/list-page";
 import { ListToolbar } from "@/app/_components/list-toolbar";
@@ -17,6 +18,7 @@ import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
 import { invalidate, useResource } from "@/app/_lib/use-request";
+import { mayBuild } from "@/app/_lib/workspace-scope";
 import {
   activeFilterCount,
   EMPTY_TOOLBOX_LIST_QUERY,
@@ -42,6 +44,8 @@ function formatDate(value: string, locale: string): string {
 export function ToolboxList() {
   const t = useTranslations("Toolboxes");
   const tShell = useTranslations("Shell");
+  const user = useOptionalAuth()?.user;
+  const builds = !user || mayBuild(user);
   const locale = useLocale();
   const router = useRouter();
   const pathname = usePathname();
@@ -209,11 +213,15 @@ export function ToolboxList() {
       ? {
           title: t("list.emptyTitle"),
           tone: "global" as const,
-          action: {
-            label: t("new"),
-            href: "/toolboxes/new",
-            icon: <IconPlus size={16} aria-hidden />,
-          },
+          ...(builds
+            ? {
+                action: {
+                  label: t("new"),
+                  href: "/toolboxes/new",
+                  icon: <IconPlus size={16} aria-hidden />,
+                },
+              }
+            : {}),
         }
       : filtered.length === 0
         ? {
@@ -231,23 +239,25 @@ export function ToolboxList() {
         title={tShell("areas.tools")}
         tabs={<AreaTabs area="tools" active="/toolboxes" />}
         actions={
-          <Group gap="sm">
-            <Button
-              type="button"
-              variant="default"
-              leftSection={<IconUpload size={16} aria-hidden />}
-              onClick={() => setImportOpened(true)}
-            >
-              {t("manifestImport.open")}
-            </Button>
-            <Button
-              component={Link}
-              href="/toolboxes/new"
-              leftSection={<IconPlus size={16} aria-hidden />}
-            >
-              {t("new")}
-            </Button>
-          </Group>
+          builds && (
+            <Group gap="sm">
+              <Button
+                type="button"
+                variant="default"
+                leftSection={<IconUpload size={16} aria-hidden />}
+                onClick={() => setImportOpened(true)}
+              >
+                {t("manifestImport.open")}
+              </Button>
+              <Button
+                component={Link}
+                href="/toolboxes/new"
+                leftSection={<IconPlus size={16} aria-hidden />}
+              >
+                {t("new")}
+              </Button>
+            </Group>
+          )
         }
         toolbar={
           <ListToolbar

@@ -26,8 +26,8 @@ import { PageContainer } from "@/app/_components/page-container";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
-import { isAdmin } from "@/app/_lib/roles";
 import { invalidate, useResource } from "@/app/_lib/use-request";
+import { canAuthor } from "@/app/_lib/workspace-scope";
 import { RegistryManifestImportModal } from "./manifest-import";
 import {
   activeRegistryFilterCount,
@@ -61,7 +61,7 @@ export function RegistryListPage() {
   const t = useTranslations("Registry");
   const locale = useLocale();
   const { user } = useAuth();
-  const admin = isAdmin(user);
+  const author = canAuthor(user);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -189,7 +189,7 @@ export function RegistryListPage() {
       description={filtersActive ? t("filteredEmptyDescription") : undefined}
       onClearFilters={filtersActive ? clearFilters : undefined}
       action={
-        !filtersActive && admin
+        !filtersActive && author
           ? {
               label: t("new"),
               href: newHref,
@@ -214,7 +214,7 @@ export function RegistryListPage() {
         <PageHeader
           title={t("title")}
           actions={
-            admin ? (
+            author ? (
               <Group gap="sm">
                 <Button
                   type="button"

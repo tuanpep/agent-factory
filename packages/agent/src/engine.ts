@@ -2290,9 +2290,10 @@ export function create(options: Options) {
     createSession,
     branchSession,
     getSession: (sessionID: string) => options.store.getSession(sessionID),
-    listSessions: (query: Session.ListQuery = {}, userID?: string) => {
+    listSessions: (query: Session.ListQuery = {}, userID?: string, scope?: Store.AgentScope) => {
       const since = sessionSince(query.time)
       return options.store.listSessions({
+        ...(scope ? { scope } : {}),
         ...(query.q ? { q: query.q.trim() } : {}),
         ...(query.agentIDs
           ? {
