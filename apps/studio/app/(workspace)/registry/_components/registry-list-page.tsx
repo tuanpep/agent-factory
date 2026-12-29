@@ -12,7 +12,7 @@ import {
 } from "@mantine/core";
 import type { Registry } from "@xone/contracts/registry";
 import { PageHeader } from "@xone/ui/components/page-header";
-import { IconPlus, IconUpload } from "@tabler/icons-react";
+import { IconPackageImport, IconPlus, IconUpload } from "@tabler/icons-react";
 import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -216,6 +216,14 @@ export function RegistryListPage() {
           actions={
             author ? (
               <Group gap="sm">
+                <Button
+                  component={Link}
+                  href="/registry/import-plugin"
+                  variant="default"
+                  leftSection={<IconPackageImport size={16} aria-hidden />}
+                >
+                  {t("plugin.open")}
+                </Button>
                 <Button
                   type="button"
                   variant="default"

@@ -3535,6 +3535,68 @@
         "guardrail": "Trợ lý đã xuất bản giữ nguyên phiên bản guardrail tại thời điểm xuất bản, kể cả guardrail của nền tảng, cho đến khi bạn xuất bản lại. Guardrail mới được thêm vào nền tảng có hiệu lực ngay. Nhãn không quyết định trợ lý dùng phiên bản nào.",
         "ceiling": "Policy này là trần quyền hạn. Quy tắc chặt hơn áp dụng cho lượt chạy tiếp theo ngay khi xuất bản. Quy tắc lỏng hơn chỉ đến với trợ lý khi bạn xuất bản lại trợ lý đó."
       }
+    },
+    "plugin": {
+      "open": "Nhập plugin",
+      "title": "Nhập Agent Plugin",
+      "hint": "Chọn tệp zip plugin để xem nó sẽ thêm những gì. Chưa có gì được lưu cho đến khi bạn áp dụng, và việc nhập không bao giờ xuất bản. Kỹ năng trở thành bản nháp trong thư viện, máy chủ MCP từ xa trở thành bản nháp bộ công cụ. Mã trong gói không bao giờ được chạy.",
+      "chooseFile": "Chọn tệp zip",
+      "failed": "Không thể nhập plugin",
+      "reauth": "Hãy xác nhận danh tính rồi áp dụng lại.",
+      "pluginVersion": "{name}, phiên bản {version}",
+      "none": "Plugin này không có gì để nhập.",
+      "sections": {
+        "write": "Sẽ tạo hoặc cập nhật",
+        "conflict": "Xung đột",
+        "skipped": "Bị bỏ qua",
+        "unchanged": "Không thay đổi"
+      },
+      "kinds": {
+        "skill": "Kỹ năng",
+        "mcp": "Máy chủ MCP",
+        "hook": "Hook",
+        "file": "Tệp"
+      },
+      "actions": {
+        "create": "Mới",
+        "update": "Cập nhật",
+        "unchanged": "Không đổi",
+        "conflict": "Xung đột",
+        "skipped": "Bỏ qua"
+      },
+      "written": {
+        "create": "Đã tạo bản nháp",
+        "update": "Đã cập nhật bản nháp",
+        "not": "Chưa nhập"
+      },
+      "reasons": {
+        "code_not_run": "Không nhập: mã trong gói không được chạy.",
+        "sse_unsupported": "Không hỗ trợ giao thức HTTP+SSE cũ.",
+        "env_reference": "Có tham chiếu đến biến môi trường, tức là sẽ đọc môi trường của máy chủ.",
+        "credential_in_url": "URL chứa thứ trông giống thông tin xác thực.",
+        "invalid": "Không hợp lệ.",
+        "name_taken": "Một mục khác đã dùng tên này.",
+        "prefix_taken": "Một bộ công cụ khác đã dùng tiền tố công cụ này.",
+        "not_permitted": "Bạn không có quyền ghi mục này."
+      },
+      "files": "Tệp đính kèm (được lưu, không bao giờ chạy): {names}",
+      "secretHeaders": "Giá trị header trông giống thông tin xác thực không được nhập. Hãy thêm bí mật cho: {names}",
+      "previous": "Lần nhập trước từ {source}",
+      "previousVersion": "Lần nhập trước từ {source}, phiên bản {version}",
+      "edited": "Bản nháp này đã được sửa tại đây sau lần nhập trước. Chỉ chọn nếu bạn muốn bản nhập thay thế các thay đổi đó.",
+      "openDraft": "Mở bản nháp",
+      "apply": "Áp dụng (đã chọn {count})",
+      "done": "Số bản nháp đã ghi: {count}. Hãy xem lại trước khi xuất bản.",
+      "zipErrors": {
+        "invalidZip": "Tệp không phải kho zip hợp lệ.",
+        "unsupportedZip": "Tệp zip dùng mã hóa, ZIP64 hoặc cách nén không được hỗ trợ.",
+        "tooLarge": "Plugin lớn hơn 25 MB.",
+        "tooManyFiles": "Plugin có hơn 1000 tệp.",
+        "link": "Tệp zip chứa liên kết hoặc tệp đặc biệt.",
+        "unsafePath": "Tệp zip chứa đường dẫn tệp không an toàn.",
+        "duplicatePath": "Tệp zip chứa cùng một đường dẫn hai lần.",
+        "empty": "Tệp zip không chứa tệp nào."
+      }
     }
   },
   "Members": {

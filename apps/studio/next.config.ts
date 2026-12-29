@@ -53,6 +53,11 @@ const nextConfig: NextConfig = {
     ];
   },
   experimental: {
+    /**
+     * proxy.ts buffers each /api body and silently cuts it at 10MB by default. This fits a plugin upload
+     * (`AgentPlugin.MAX_UPLOAD_BODY_BYTES`); the server enforces the real per-route limits.
+     */
+    proxyClientMaxBodySize: "36mb",
     optimizePackageImports: [
       "@mantine/core",
       "@mantine/hooks",
