@@ -1,8 +1,8 @@
 # MCP sign-in: security design
 
-Status: proposed on 2026-12-29, waiting for approval. Nothing here is built. The choice to run our own authorization
-server is made; the rest is for review. It covers Linear AGE-32 and governs AGE-40, 48, 49, 56, 57 and 60. It builds on
-[open standards](open-standards.md) and the current [route policy](../../apps/server/src/auth/policy.ts).
+Status: approved on 2026-12-29, with the defaults below. Nothing here is built yet. It covers Linear AGE-32 and governs
+AGE-40, 48, 49, 56, 57 and 60. It builds on [open standards](open-standards.md) and the current
+[route policy](../../apps/server/src/auth/policy.ts).
 
 ## Goal
 
@@ -305,11 +305,10 @@ server-side requirements only.
 
 Everything stays behind the setting, which is off by default.
 
-## For the reviewer to settle
+## Settled at approval
 
-1. **Lifetimes:** 1 hour, 30 days unused, 90 days in all. Shorter is safer, but people sign in more often.
-2. **Client hosts:** listed only by default. `any` is easier for people and leaves more to their judgment.
-3. **Approvals:** apps may answer them if the person allows it. The stricter choice is never, so approvals happen only
-   in Yellow Duck.
-4. **Reviewer:** someone other than the author should approve this before AGE-40 starts, and review the code before the
-   setting can be turned on.
+1. **Lifetimes:** access tokens 1 hour, refresh tokens 30 days unused, grants 90 days in all.
+2. **Client hosts:** listed only by default. An admin can choose `any`.
+3. **Approvals:** an app may answer them only if the person allows it on the consent page. Off by default.
+
+Still required: a security review of the code, by someone other than its author, before the setting can be turned on.

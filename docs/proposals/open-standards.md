@@ -45,7 +45,7 @@ Sizes are relative guesses, not estimates.
 - This needs an authorization server. [Toolbox MCP endpoints](toolbox-v2-mcp-endpoints.md) put a new one, and dynamic
   client registration, out of scope. Client ID Metadata Documents avoid the second, not the first.
 - **Decided:** a small authorization server of our own, for the MCP endpoint only. The [security design](mcp-sign-in.md)
-  needs approval before any code.
+  is approved.
 - Later, for enterprise customers: the Enterprise-Managed Authorization extension, listed as stable. The DPoP and
   workload identity extensions are experimental.
 
@@ -138,7 +138,7 @@ lawyer whether this applies to us. C2PA is the main open standard for marking ge
 
 ## Decisions needed
 
-1. Decided: build our own authorization server for MCP. Its [security design](mcp-sign-in.md) needs approval.
+1. Decided: build our own authorization server for MCP. Its [security design](mcp-sign-in.md) is approved.
 2. Which published agent goes first over A2A, and who will call it?
 3. Which API routes are a public promise?
 4. Do we have EU users?
