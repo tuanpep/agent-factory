@@ -22,6 +22,8 @@ live registry, and wires the engine to it. Any save or settings update recompile
 - `toolbox-store.ts` and `toolbox-store/postgres.ts` own versioned toolboxes in the current per-scope pattern:
   `toolbox` head, immutable `toolbox_version`, `tool_definition_snapshot` and `toolbox_test` in scope `toolbox`.
   The unified `config`/`config_version` store proposal remains a future cross-cutting migration.
+- `agent-plugin-folder.ts` reads an untrusted Agent Plugins folder with `@xone/contracts/agent-plugin`. It saves, runs
+  and fetches nothing, and every path goes through its link check.
 - `secret-box.ts` seals with a purpose, owner and name. A new sealed field also goes into `rewrap.ts`, or key rotation
   misses it and removing the old key loses it.
 - `secrets.ts` holds Phase 1 environment-backed secret references and `values()` redaction; `hash.ts` owns canonical
