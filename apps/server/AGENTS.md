@@ -11,7 +11,7 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
   `engine.recover()` (resuming orphaned runs from their checkpoints) and listens. It repeats `recover` every
   `recovery.leaseSeconds / 3`, and renews its lease separately every `recovery.leaseSeconds / 6` (`Lease.keep`), so a
   slow sweep cannot let it lapse. It calls
-  `push.tick()` every second to send queued A2A push notifications. It also keeps definitions another process changed up to date (`DefinitionSync.keep`).
+  `a2aPush.check()` and `push.tick()` every second to queue and send A2A push notifications. It also keeps definitions another process changed up to date (`DefinitionSync.keep`).
   `Server.compose` binds one artifact service and live workspace/egress settings to the native core toolbox source and run HTTP handlers. `Server.listen(app,
 { port, hostname?, log? })` takes everything it needs as arguments, so tests can pass
   port 0. `main.ts` binds `XONE_HOST` (default `127.0.0.1`; containers set `0.0.0.0`).
@@ -96,6 +96,7 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 | `public-origin.ts`       | `PublicOrigin`: the origin of links in MCP and A2A answers: `XONE_PUBLIC_ORIGIN`, else an allowed forwarded host, else the request. |
 | `event-feed.ts`          | `EventFeed.response`: SSE response, heartbeat, disconnect signal.                                                                                                                                                                                                         |
 | `a2a/server.ts`          | A2A 1.0 Agent Card and JSON-RPC per agent; a task is a run. Questions and approvals are `INPUT_REQUIRED`, connections `AUTH_REQUIRED`; an agent key never approves. The only `@a2a-js/sdk` importer.                                                                     |
+| `a2a/push.ts`            | A2A push without an open request: `check` queues what `GetTask` would show, `allowed` gates each send.                                                                                                                                                                   |
 | `handlers/agent.ts`      | Agent create, read, update, delete and specs.                                                                                                                                                                                                                             |
 | `handlers/provider.ts`   | Model provider create, read, update and delete; API keys stay write-only.                                                                                                                                                                                                 |
 | `handlers/auth.ts`       | Login (cookie or MFA challenge), logout, me, password, reauth, session list/revoke, forgot-password, invite/reset accept, TOTP MFA enroll/confirm/disable/verify, passkey register/sign-in/MFA, SSO providers/start/callback and linked identities; throttling and audit. |

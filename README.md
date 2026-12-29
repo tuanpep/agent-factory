@@ -2152,14 +2152,34 @@ numbers are hidden. With `XONE_PUBLIC_URL` set, `url` names the page of Chat tha
 - The run's `permission.replied`, `input.replied` and `connection.resolved` events record who answered (`repliedBy`)
   and, over A2A, `via` (`transport`, and the agent key's ID).
 
-Not supported: push notifications, file parts in messages, data parts other than a decision, message history on a task,
-agent keys with an [integration binding](#bound-integrations), and calling other A2A agents. A run held for an admin
-review or an outside reply stays `WORKING` until that arrives.
+### Push notifications
 
-Push notifications are not offered yet. The queue behind them delivers at least once: a server that dies after a receiver
-took a notification, but before that was stored, sends it again about a minute later, so a duplicate is still possible
-after a crash. Otherwise each one is sent by one server only. A send must be HTTPS to a public address (internal-host
-approvals do not apply), follows no redirect, has 10 seconds, and is tried 8 times over about two and a half hours.
+A caller can be told about a task instead of polling it. Put `taskPushNotificationConfig` in the `configuration` of
+`SendMessage` or `SendStreamingMessage`, or use `CreateTaskPushNotificationConfig` for an existing task;
+`Get`, `List` and `DeleteTaskPushNotificationConfig` work too. A setting has a `url`, and may have an `id`, a `token`
+(sent as `X-A2A-Notification-Token`) and `authentication` (sent as `Authorization`). The token and credentials are stored
+encrypted, which needs the `XONE_SECRET_KEYS` keyring, and are never returned. A task takes at most 10 settings.
+
+- The receiver gets a `POST` with an A2A `StreamResponse` holding a `statusUpdate` when the task becomes
+  `INPUT_REQUIRED` or `AUTH_REQUIRED` (once per request), and once when it is `COMPLETED`, `FAILED` or `CANCELED`. The
+  status text is the one `GetTask` shows; the data part, the artifacts and the answer are not sent. Read the task to get
+  them.
+- A task that already waits or has ended is told at once. After the end has been delivered or given up, the task's
+  settings are removed. A change not yet delivered is replaced by a newer one.
+- The server looks at the tasks with a setting once a second, so nothing needs an open connection, and a restart or a
+  second server loses nothing. Deletes and reads are only for the caller that started the task. Agent API keys with an
+  [integration binding](#bound-integrations) cannot use notifications.
+- Before each send the server checks that whoever made the setting may still read the task: the account is enabled, the
+  agent key is live and unbound, the agent is still offered to them, their workspace still shows the run, and A2A is on.
+  Otherwise that notification is dropped. Revoking the personal access token used to make a setting does not end it.
+- The address must be HTTPS to a public address (internal-host approvals do not apply). A send follows no redirect, has
+  10 seconds, and is tried 8 times over about two and a half hours. A receiver that fails affects nothing else.
+- Delivery is at least once: a server that dies after a receiver took a notification, but before that was stored, sends
+  it again about a minute later, so receivers must tolerate a duplicate. Otherwise each one is sent by one server only.
+
+Not supported: file parts in messages, data parts other than a decision, message history on a task, agent keys with an
+[integration binding](#bound-integrations) answering or setting notifications, and calling other A2A agents. A run held
+for an admin review or an outside reply stays `WORKING` until that arrives.
 
 ## Bound integrations
 

@@ -2,6 +2,13 @@ export * as PushStore from "./push-store"
 
 import type { SecretBox } from "./secret-box"
 
+/** Who made a setting. A notification is sent only while that caller may still read the task. */
+export interface Owner {
+  userID: string
+  /** The agent API key it was made with, whose runs belong to `userID`. */
+  keyID?: string
+}
+
 /** Where to tell a caller about one task. The token and credentials are kept as ciphertext only. */
 export interface ConfigRecord {
   taskID: string
@@ -12,6 +19,7 @@ export interface ConfigRecord {
   scheme: string | null
   /** The token and credentials as one sealed value; null when the caller gave neither. */
   sealed: SecretBox.Sealed | null
+  owner?: Owner
   createdAt: string
 }
 

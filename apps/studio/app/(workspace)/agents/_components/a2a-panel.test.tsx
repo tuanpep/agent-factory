@@ -53,6 +53,7 @@ it("shows the card address, an example without a key, and what works", async () 
   expect(
     screen.getByText(/An agent key can never approve/),
   ).toBeInTheDocument();
+  expect(screen.getByText(/Push notifications: supported/)).toBeInTheDocument();
   expect(
     screen.getByRole("link", { name: "Create an agent key for the caller" }),
   ).toHaveAttribute("href", `/agents/${AGENT_ID}?tab=triggers#api-keys`);
