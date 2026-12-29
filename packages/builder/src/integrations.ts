@@ -155,11 +155,14 @@ export function create(options: {
       caller: RunCaller,
       request: RunRequest,
       admit: (caller: RunCaller, request: RunRequest) => Promise<Admission>,
+      /** Kept out of the request, so it never changes what makes two deliveries the same. */
+      traceLink?: Run.TraceLink,
     ): Promise<Started> {
       const bound = await constrain(caller, request)
       const found = bound && (await replay(bound))
       if (found) return found
-      return launch(bound, (await admit(caller, request)).start)
+      const { start } = await admit(caller, request)
+      return launch(bound, { ...start, ...(traceLink ? { traceLink } : {}) })
     },
 
     /**

@@ -47,6 +47,8 @@ export interface Options {
   agent: string
   /** ID of the running agent, for tools that scope by agent. */
   agentID?: string
+  /** The caller's span, recorded on `run.started`. */
+  traceLink?: Run.TraceLink
   /** Signed-in user who started the run, when there is one. */
   userID?: string
   /** Effective long-term memory settings for the running agent. */
@@ -567,7 +569,13 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     end(status, stopReasonOf(status), answer, extra)
   const cancel = () => stop("aborted", "The run was cancelled.")
   if (!options.resume) {
-    await options.publish({ type: "run.started", task, agent: options.agent, model: options.model.id })
+    await options.publish({
+      type: "run.started",
+      task,
+      agent: options.agent,
+      model: options.model.id,
+      ...(options.traceLink ? { traceLink: options.traceLink } : {}),
+    })
     if (input) await announce(options, input)
     await announceTransforms(options, input?.records)
     if (input && stopped(input.action)) return stop("blocked", blockedMessage(input))

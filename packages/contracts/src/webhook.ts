@@ -138,6 +138,16 @@ export const HEADERS = {
   signature: SIGNATURE_HEADER,
 } as const
 
+/**
+ * Standard Webhooks headers, sent beside the `X-Xone-*` ones. The ID names the event, the timestamp is the one in
+ * `TIMESTAMP_HEADER`, and the signature is `v1,` and the base64 HMAC-SHA256 of `${id}.${timestamp}.${rawBody}`.
+ */
+export const STANDARD_HEADERS = {
+  id: "webhook-id",
+  timestamp: "webhook-timestamp",
+  signature: "webhook-signature",
+} as const
+
 /** Canonical bytes covered by the HMAC: the timestamp, a dot and the exact request body. */
 export function signedText(timestamp: string, rawBody: string): string {
   return `${timestamp}.${rawBody}`

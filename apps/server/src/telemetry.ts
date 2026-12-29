@@ -4,6 +4,7 @@ import { createHash } from "node:crypto"
 
 import type { Event } from "@xone/contracts/event"
 import type { Provider } from "@xone/contracts/provider"
+import type { Run } from "@xone/contracts/run"
 import type { Score } from "@xone/contracts/score"
 import type { Settings } from "@xone/contracts/settings"
 import type { TokenUsage } from "@xone/contracts/token-usage"
@@ -212,6 +213,8 @@ export function start(
     setAttribute(state.root, "gen_ai.agent.name", event.agent)
     setAttribute(state.root, "gen_ai.request.model", event.model)
     setAttribute(state.root, "gen_ai.input.messages", messages("user", event.task))
+    // A link, never a parent: the trace ID stays the one derived from the run ID.
+    if (event.traceLink) state.root.links = [event.traceLink]
   }
 
   const resumeRun = (event: Event.Of<"run.resumed">) => {
@@ -422,6 +425,7 @@ interface Span {
   end?: number
   attributes: Map<string, AttributeValue>
   events?: SpanEvent[]
+  links?: Run.TraceLink[]
   status: Status
 }
 
@@ -467,6 +471,7 @@ interface OtlpSpan {
   endTimeUnixNano: string
   attributes: OtlpAttribute[]
   events?: OtlpEvent[]
+  links?: Run.TraceLink[]
   status?: { code: number; message?: string }
 }
 
@@ -544,6 +549,7 @@ function otlpSpan(span: Span, redact: Redactor, content: boolean): OtlpSpan {
     startTimeUnixNano: nano(span.start),
     endTimeUnixNano: nano(span.end ?? span.start),
     attributes: attributes(span.attributes),
+    ...(span.links ? { links: span.links } : {}),
     ...(span.events?.length
       ? {
           events: span.events.map((event) => ({

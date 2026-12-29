@@ -320,7 +320,7 @@ export async function exportAgent(source: AgentSource, id: string, query: unknow
   return { manifest, ...encodeAgent(manifest) }
 }
 
-/** Encode a skill as a folder zip with `<name>/SKILL.md` and its attached files beside it. */
+/** Encode a skill as a folder zip with `<name>/SKILL.md` and its attached files under `<name>/`. */
 export function encodeSkill(manifest: Manifest.Skill): Encoded {
   const encoder = new TextEncoder()
   const entries: ZipEntry[] = [
@@ -502,7 +502,7 @@ function crc32(data: Uint8Array) {
   return (crc ^ 0xffffffff) >>> 0
 }
 
-/** A minimal stored-entry ZIP writer, enough for the flat skill folder. Uses fixed timestamps so exports repeat. */
+/** A minimal stored-entry ZIP writer, enough for a skill folder. Uses fixed timestamps so exports repeat. */
 function zipEntries(entries: readonly ZipEntry[]): Uint8Array {
   const encoder = new TextEncoder()
   const chunks: Uint8Array[] = []

@@ -203,6 +203,8 @@ export interface StartInput {
    * and refused before anything is stored or called.
    */
   files?: readonly Input.FileInfo[]
+  /** The caller's span, recorded on `run.started`. A subagent run gets none. */
+  traceLink?: Run.TraceLink
 }
 
 /** What a child inherits from the run that started it. */
@@ -215,6 +217,7 @@ type Launch = {
   attachments?: readonly string[]
   /** Start tainted because the task came from an untrusted source such as a webhook body. */
   tainted?: boolean
+  traceLink?: Run.TraceLink
   resume?: Loop.Checkpoint
   /**
    * Usage of direct children that finished before a crash, folded back into a resumed run, the IDs it covers, and how
@@ -1151,6 +1154,7 @@ export function create(options: Options) {
       ...(session?.confirmTools ? { confirmTools: session.confirmTools } : {}),
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       ...(input.tainted ? { tainted: true } : {}),
+      ...(input.traceLink && !parent ? { traceLink: input.traceLink } : {}),
       settings,
       ...(freeSlot ? { freeSlot } : {}),
       ...(mode?.handoff ? { handoff: true } : {}),
@@ -1555,6 +1559,7 @@ export function create(options: Options) {
           task: info.task,
           agent: agent.name,
           agentID: info.agentID,
+          ...(launched.traceLink ? { traceLink: launched.traceLink } : {}),
           ...(info.userID === undefined ? {} : { userID: info.userID }),
           ...(agent.memory === undefined ? {} : { memory: agent.memory }),
           ...(agent.knowledgeBases === undefined ? {} : { knowledgeBases: agent.knowledgeBases }),

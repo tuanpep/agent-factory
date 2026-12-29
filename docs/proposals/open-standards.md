@@ -1,7 +1,8 @@
 # Open standards roadmap
 
-Research dated 2026-12-29, against `a48489a`. Status: recommendation. Only the first version of item 2 (A2A) is built;
-see [Serving agents over A2A](../../README.md#serving-agents-over-a2a). Nothing else here is approved, built or tested.
+Research dated 2026-12-29, against `a48489a`. Status: recommendation. Built: the first version of item 2
+([Serving agents over A2A](../../README.md#serving-agents-over-a2a)), the Agent Skills folders of item 3, and Standard
+Webhooks and W3C Trace Context from item 5. Nothing else here is approved, built or tested.
 
 Which open standards should Yellow Duck speak, in what order, and which should it leave alone? This covers protocols and
 formats. For products and libraries, see [Open source stack](open-source-stack.md).
@@ -30,7 +31,7 @@ Sizes are relative guesses, not estimates.
 | --- | --- | --- |
 | AG-UI 1.0 | `GET /api/runs/:runID/ag-ui`, `packages/contracts/src/ag-ui.ts` | A stock client can read a run but not start or resume one |
 | MCP 2026-07-28 and 2025 revisions | `packages/agent/src/tool/mcp.ts`, `apps/server/src/mcp/server.ts` | No OAuth discovery; the client reads no resources |
-| Agent Skills | `apps/cli/src/formats.ts` and registry import/export | Files must sit flat; other `metadata` keys are refused |
+| Agent Skills | `apps/cli/src/formats.ts` and registry import/export | Extra `metadata` is dropped; scripts are read, never run |
 | OpenTelemetry GenAI over OTLP | `apps/server/src/telemetry.ts` | Conventions are still "Development", so names can change |
 | OpenAPI 3.x and Overlay 1.0 | `packages/builder/src/toolbox-openapi.ts` | Import only |
 | OpenUI | `packages/builder/src/openui.ts`, Chat | None that matters here |
@@ -71,9 +72,10 @@ Built: the JSON-RPC server, without the input-required, auth-required and push n
 
 ## 3. Skills and plugins
 
-- **Agent Skills:** the spec allows `scripts/`, `references/`, `assets/` and arbitrary string `metadata`. Our import
-  refuses nested files and unknown metadata, so valid public skills can fail. Accepting `scripts/` must not mean running
-  them: [Phase 5](phase5-custom-code-decision.md) still rules out custom code.
+- **Agent Skills:** built. Import, export, the CLI and Studio's zip import keep nested files such as `scripts/`,
+  `references/` and `assets/`, and extra string `metadata` is accepted and dropped. Scripts are not run:
+  [Phase 5](phase5-custom-code-decision.md) still rules out custom code. See
+  [Manifest formats](../../README.md#manifest-formats).
 - **Agent Plugins 1.0** (**W**): a folder with `plugin.json`, `skills/` and `mcp.json`. Support import and export in the
   registry after nested skills work. Read the specification itself first; we have not.
 
@@ -84,10 +86,11 @@ The routes and Zod shapes in `packages/contracts` are the source. Generate the d
 
 ## 5. Small jobs
 
-- **Standard Webhooks:** also send `webhook-id`, `webhook-timestamp` and `webhook-signature`. Its signature covers the ID
-  as well, so it is a new signature and not an alias. Keep the `X-Xone-*` headers.
-- **W3C Trace Context:** accept and forward `traceparent`. Trace IDs are derived from the run ID today, so link the
-  caller's span and do not replace the ID. Do not forward it to third parties by default.
+- **Standard Webhooks:** built. Deliveries add `webhook-id`, `webhook-timestamp` and `webhook-signature` beside the
+  unchanged `X-Xone-*` headers. See [Outbound webhooks](../../README.md#outbound-webhooks).
+- **W3C Trace Context:** built for inbound `traceparent` on runs started over HTTP: the run span links the caller's span.
+  It is not forwarded anywhere. A2A and MCP starts do not read it yet, and a run finished after a restart loses the
+  link.
 - **SBOM and SLSA provenance:** `.github/workflows/deploy.yml` sets `provenance: false`. Find out why before changing it.
 
 ## Also worth doing later
