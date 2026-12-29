@@ -10,6 +10,7 @@ export const Purpose = z.enum([
   "connection",
   "mfa",
   "channel",
+  "push",
   "oauth-attempt",
 ])
 export type Purpose = z.infer<typeof Purpose>

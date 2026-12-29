@@ -13,6 +13,8 @@ import { IdentityStore } from "../src/identity-store"
 import { PostgresIdentityStore } from "../src/identity-store/postgres"
 import { ProviderStore } from "../src/provider-store"
 import { PostgresProviderStore } from "../src/provider-store/postgres"
+import { PushStore } from "../src/push-store"
+import { PostgresPushStore } from "../src/push-store/postgres"
 import { Rewrap } from "../src/rewrap"
 import { SecretBox } from "../src/secret-box"
 import { SecretStore } from "../src/secret-store"
@@ -51,11 +53,12 @@ async function memoryStores() {
     connections: ConnectionStore.memory(),
     identity: IdentityStore.memory(),
     channels: ChannelStore.memory(),
+    push: PushStore.memory(),
   }
   return { stores, async [Symbol.asyncDispose]() {} }
 }
 
-/** The five stores share one small pool: a pool each runs the test server out of connections. */
+/** The six stores share one small pool: a pool each runs the test server out of connections. */
 async function postgresStores() {
   const database = await tmpDatabase()
   const sql = new SQL({ url: database.url, max: 4 })
@@ -65,6 +68,7 @@ async function postgresStores() {
     PostgresConnectionStore.migration,
     PostgresIdentityStore.migration,
     PostgresChannelStore.migration,
+    PostgresPushStore.migration,
   ])
   const stores: Rewrap.Stores = {
     secrets: PostgresSecretStore.connect(sql),
@@ -72,6 +76,7 @@ async function postgresStores() {
     connections: PostgresConnectionStore.connect(sql),
     identity: PostgresIdentityStore.connect(sql),
     channels: PostgresChannelStore.connect(sql),
+    push: PostgresPushStore.connect(sql),
   }
   return {
     stores,
@@ -82,7 +87,7 @@ async function postgresStores() {
   }
 }
 
-/** One value in every place that keeps one, all under the old key and in the first format: eleven values. */
+/** One value in every place that keeps one, all under the old key and in the first format: twelve values. */
 async function fill(stores: Rewrap.Stores) {
   const userID = Id.create("user")
   const providerID = Id.create("provider")
@@ -164,7 +169,19 @@ async function fill(stores: Rewrap.Stores) {
     inbound: await sealV1(bindingID, "inbound", "inbound-secret"),
     outbound: await sealV1(bindingID, "outbound", "outbound-secret"),
   })
-  return { userID, providerID, connectionID, bindingID }
+  const taskID = Id.create("run")
+  await stores.push.putConfig(
+    {
+      taskID,
+      id: "hook",
+      url: "https://receiver.example.test",
+      scheme: "Bearer",
+      sealed: await sealV1(taskID, "hook", "push-secret"),
+      createdAt: now,
+    },
+    10,
+  )
+  return { userID, providerID, connectionID, bindingID, taskID }
 }
 
 /** Every plaintext, opened with a keyring that has only the new key and refuses the first format. */
@@ -185,6 +202,7 @@ async function readAll(stores: Rewrap.Stores, ids: Awaited<ReturnType<typeof fil
     box.open(ids.userID, "MFA_TOTP", SecretBox.parse(account.mfa?.pendingSecret)!, "mfa"),
     box.open(ids.bindingID, "inbound", binding.inbound, "channel"),
     box.open(ids.bindingID, "outbound", binding.outbound, "channel"),
+    box.open(ids.taskID, "hook", (await stores.push.config(ids.taskID, "hook"))!.sealed!, "push"),
   ])
 }
 
@@ -200,6 +218,7 @@ const VALUES = [
   "pending-seed",
   "inbound-secret",
   "outbound-secret",
+  "push-secret",
 ]
 
 const rotating = () => SecretBox.create({ active: "new", keys: { old: OLD, new: NEW } })
@@ -240,12 +259,13 @@ for (const [adapter, skip, make] of [
           { purpose: "connection", keyID: "old", format: 1, values: 3, available: true },
           { purpose: "mfa", keyID: "old", format: 1, values: 2, available: true },
           { purpose: "provider-key", keyID: "old", format: 1, values: 1, available: true },
+          { purpose: "push", keyID: "old", format: 1, values: 1, available: true },
           { purpose: "user-secret", keyID: "old", format: 1, values: 3, available: true },
         ],
-        remaining: 11,
+        remaining: 12,
       })
       const result = await Rewrap.run(stores, box, { limit: 500 })
-      expect(result).toMatchObject({ rewrapped: 8, skipped: 0, failed: 0, remaining: 0 })
+      expect(result).toMatchObject({ rewrapped: 9, skipped: 0, failed: 0, remaining: 0 })
       expect(result.usage.every((entry) => entry.keyID === "new" && entry.format === 2)).toBe(true)
       for (const value of [...VALUES, ids.userID, "FIRST"]) expect(JSON.stringify(result)).not.toContain(value)
       expect(await readAll(stores, ids)).toEqual(VALUES)
@@ -259,7 +279,7 @@ for (const [adapter, skip, make] of [
       const { stores } = made
       const ids = await fill(stores)
       const box = await rotating()
-      expect(await Rewrap.run(stores, box, { limit: 1 })).toMatchObject({ rewrapped: 1, remaining: 10 })
+      expect(await Rewrap.run(stores, box, { limit: 1 })).toMatchObject({ rewrapped: 1, remaining: 11 })
       const failing: Rewrap.Stores = {
         ...stores,
         connections: {
@@ -268,7 +288,7 @@ for (const [adapter, skip, make] of [
         },
       }
       await expect(Rewrap.run(failing, box, { limit: 500 })).rejects.toThrow("connection lost")
-      expect((await Rewrap.status(stores, box)).remaining).toBe(7)
+      expect((await Rewrap.status(stores, box)).remaining).toBe(8)
       expect(await Rewrap.run(stores, box, { limit: 500 })).toMatchObject({ failed: 0, remaining: 0 })
       expect(await readAll(stores, ids)).toEqual(VALUES)
     })
@@ -328,10 +348,10 @@ for (const [adapter, skip, make] of [
       await using other = await make()
       await fill(other.stores)
       const wrong = await SecretBox.create({ active: "new", keys: { old: randomKey(), new: NEW } })
-      expect(await Rewrap.run(other.stores, wrong, { limit: 500 })).toMatchObject({ rewrapped: 0, failed: 8 })
+      expect(await Rewrap.run(other.stores, wrong, { limit: 500 })).toMatchObject({ rewrapped: 0, failed: 9 })
       const missing = await SecretBox.create({ active: "new", keys: { new: NEW } })
       const result = await Rewrap.run(other.stores, missing, { limit: 500 })
-      expect(result).toMatchObject({ rewrapped: 0, failed: 8, remaining: 11 })
+      expect(result).toMatchObject({ rewrapped: 0, failed: 9, remaining: 12 })
       expect(result.usage.every((entry) => !entry.available)).toBe(true)
       expect(await Rewrap.run(other.stores, await rotating(), { limit: 500 })).toMatchObject({ remaining: 0 })
     })

@@ -20,6 +20,7 @@ import { Mailer } from "@xone/builder/mailer"
 import { MemoryExtraction } from "@xone/builder/memory-extraction"
 import { PostgresMemoryStore } from "@xone/builder/memory-store/postgres"
 import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
+import { PostgresPushStore } from "@xone/builder/push-store/postgres"
 import { PostgresRateLimitStore } from "@xone/builder/rate-limit/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
 import { PostgresScoreStore } from "@xone/builder/score-store/postgres"
@@ -61,6 +62,7 @@ const adapters = [
   PostgresChangeStore,
   PostgresConnectionStore,
   PostgresWorkspaceStore,
+  PostgresPushStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -89,6 +91,7 @@ const [
   changeAdapter,
   connectionAdapter,
   workspaceAdapter,
+  pushAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -109,6 +112,7 @@ const channelStore = channelAdapter.connect(sql)
 const changes = changeAdapter.connect(sql)
 const connections = connectionAdapter.connect(sql)
 const workspaceStore = workspaceAdapter.connect(sql)
+const pushStore = pushAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -148,6 +152,7 @@ const application = await Server.compose(config, {
   agentTests,
   knowledgeStore,
   channelStore,
+  pushStore,
   changes,
   connections,
   workspaceStore,
@@ -273,6 +278,15 @@ const channelSweep = async () => {
   if (!stopped) channelTimer = setTimeout(() => void channelSweep(), 1000)
 }
 void channelSweep()
+// Push notifications owed to A2A callers. Not tied to the channel loop, so a slow receiver delays nothing else.
+let pushTimer: ReturnType<typeof setTimeout> | undefined
+const pushSweep = async () => {
+  await application.push
+    .tick()
+    .catch((cause: unknown) => console.error("Could not deliver push notifications; trying again.", cause))
+  if (!stopped) pushTimer = setTimeout(() => void pushSweep(), 1000)
+}
+void pushSweep()
 // Extraction can make model calls for many finished runs, so it starts after the server is listening.
 void runMemoryExtraction()
 
@@ -286,6 +300,7 @@ const shutdown = () => {
   if (sweepTimer !== undefined) clearTimeout(sweepTimer)
   clearInterval(artifactSweep)
   if (channelTimer !== undefined) clearTimeout(channelTimer)
+  if (pushTimer !== undefined) clearTimeout(pushTimer)
   // Cancelled now, not after the drain, so no new model call starts while requests finish.
   const extractionClosed = memoryExtraction.close()
   void Shutdown.stop({
@@ -294,6 +309,7 @@ const shutdown = () => {
       // First: its last export still reads the queues from the stores.
       await metrics.close()
       await application.channels.close()
+      await application.push.close()
       await telemetry.close()
       await extractionClosed
       await app.close()
