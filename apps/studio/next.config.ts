@@ -55,7 +55,8 @@ const nextConfig: NextConfig = {
   experimental: {
     /**
      * proxy.ts buffers each /api body and silently cuts it at 10MB by default. This fits a plugin upload
-     * (`AgentPlugin.MAX_UPLOAD_BODY_BYTES`); the server enforces the real per-route limits.
+     * (`AgentPlugin.MAX_UPLOAD_BODY_BYTES`); the server enforces the real per-route limits. Next buffers up to this
+     * before proxy.ts can answer, so refusing by size there would not save the memory.
      */
     proxyClientMaxBodySize: "36mb",
     optimizePackageImports: [
