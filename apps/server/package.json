@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "bun --env-file=../../.env --watch src/main.ts",
     "start": "bun --env-file=../../.env src/main.ts",
+    "openapi": "bun src/openapi-cli.ts",
     "test": "bun test",
     "typecheck": "bun check",
     "typecheck:tsc": "tsc --noEmit"
@@ -33,6 +34,7 @@
     "@types/bun": "catalog:",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
+    "openapi-typescript-codegen": "0.32.0",
     "typescript": "catalog:"
   }
 }

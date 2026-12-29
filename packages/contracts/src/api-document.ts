@@ -34,7 +34,8 @@ export interface Route {
   summary?: string
   description?: string
   tag?: string
-  deprecated?: boolean
+  /** Set when the route is retiring: the day it was marked, as `YYYY-MM-DD`. See docs/public-api.md. */
+  deprecated?: { since: string }
   /** Success statuses. 200 when there is a response, 204 when there is none. */
   status?: number | readonly number[]
   /** Request headers the route reads. */
@@ -130,6 +131,8 @@ export function create(options: Options) {
   for (const [key, route] of ordered) {
     if (!route.summary) throw new Error(`Public route '${key}' needs a summary`)
     if (!route.tag) throw new Error(`Public route '${key}' needs a tag`)
+    if (route.deprecated && !/^\d{4}-\d{2}-\d{2}$/.test(route.deprecated.since))
+      throw new Error(`Public route '${key}' needs the day it was deprecated, as YYYY-MM-DD`)
     tags.add(route.tag)
     const path = route.path.replace(/:(\w+)/g, "{$1}")
     const parameters = [
@@ -176,7 +179,7 @@ export function create(options: Options) {
         summary: route.summary,
         ...(description ? { description } : {}),
         tags: [route.tag],
-        ...(route.deprecated ? { deprecated: true } : {}),
+        ...(route.deprecated ? { deprecated: true, "x-deprecated-since": route.deprecated.since } : {}),
         security: options.security.of(key),
         ...(parameters.length ? { parameters } : {}),
         ...(requestBody ? { requestBody } : {}),
