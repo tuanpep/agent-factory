@@ -14,6 +14,7 @@ export const prefixes = {
   prompt: "prm",
   file: "fil",
   run: "run",
+  webhookEvent: "evt",
   effect: "eff",
   wait: "wat",
   session: "session",

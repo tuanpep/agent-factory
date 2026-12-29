@@ -9,6 +9,10 @@ import { Presentation } from "./presentation"
 import { TokenUsage } from "./token-usage"
 import { Toolbox } from "./toolbox"
 
+/** A span of the caller that asked for a run, from its W3C `traceparent`. The run's trace links to it. */
+export const TraceLink = z.object({ traceId: z.string(), spanId: z.string() })
+export type TraceLink = z.infer<typeof TraceLink>
+
 /**
  * How a run ended. `interrupted` means its process died before it finished. `looped` means the model
  * repeated the same tool calls until the loop guard stopped it. `blocked` means a content guardrail

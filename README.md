@@ -26,6 +26,11 @@ turns on `telemetry.exportContent` (Studio Settings, or `PUT /api/settings`) to 
 and results, error messages and evaluation explanations. Upgrading installs that already export telemetry stop sending
 content until they turn it on.
 
+A W3C `traceparent` header on `POST /api/runs` (and on a session branch) links the caller's span from the run's span.
+The run keeps its own trace ID and has no parent there, and `tracestate` is dropped. An invalid header is ignored. The
+server never sends `traceparent` to a model, tool, MCP server or webhook, and delegated runs get no link. A run finished
+by another process, after a restart, is exported without it. Runs started over A2A or MCP have no link.
+
 The same variables also export service metrics (runs, durations, tool calls, tokens, queue depth, lease recoveries) to
 `/v1/metrics` every 60 seconds. Set `OTEL_METRICS_EXPORTER=none` for a collector that accepts only traces. Queue depth
 is read from shared stores, so do not sum it across replicas.
@@ -573,6 +578,22 @@ that delegates through the moved label would no longer compile.
 
 Subagent refs accept a bare agent ID (follows `production`), `{ "agent": "<agentID>", "label": "<label>" }` (follows
 that label), or `{ "agent": "<agentID>", "version": 3 }` (pins an exact published version).
+
+### Outbound webhooks
+
+The targets in settings `webhooks.targets` get a signed JSON POST when a registry item or an agent publishes or a label
+moves. Each target has a `url`, a `secretRef` naming an admin-owned secret, and optional `events`. A failed delivery
+never fails the publish and is not retried.
+
+Every request carries two signatures over the same body:
+
+- `X-Xone-Signature`: hex HMAC-SHA256 of `${timestamp}.${body}`, keyed by the secret as written, with the timestamp in
+  `X-Xone-Timestamp`.
+- [Standard Webhooks](https://www.standardwebhooks.com): `webhook-id`, `webhook-timestamp` and `webhook-signature`
+  (`v1,` and the base64 HMAC-SHA256 of `${id}.${timestamp}.${body}`). The ID names the event and is the same for every
+  target. A secret written as `whsec_` and padded base64 is decoded to get the key; store one of those (24 to 64 random
+  bytes) to verify with the Standard Webhooks libraries. Any other secret is the key as written, which those libraries
+  take as raw bytes.
 
 ### Delegation and handoff
 
@@ -1161,13 +1182,17 @@ is strict, so an unknown key fails validation with its field path.
       tools: [get_current_time]
   ```
 
-- **Skill**: a folder named after the item with `SKILL.md` at its root and attached files flat beside it, the exported
+- **Skill**: a folder named after the item with `SKILL.md` at its root and attached files beside it or in folders such
+  as `scripts/`, `references/` and `assets/`, the exported
   `.zip`, or a single `SKILL.md`. Frontmatter requires `name` and `description` and allows `metadata.category`
   (default `common`), `metadata.version` (decimal string for a published export, ignored on import) and
   `metadata.xone-id` (provenance only). Standard Agent Skills keys outside this mapping (`license`, `compatibility`,
-  `allowed-tools`) are accepted and dropped; any other key in the frontmatter or `metadata` is refused. The body after
-  the closing `---` is preserved byte for byte. Attached files keep their names and bytes, sit flat beside `SKILL.md`
-  with unique case-insensitive names, and import regenerates their IDs, sizes and extracted text.
+  `allowed-tools`) and other `metadata` keys with string values are accepted and dropped; other frontmatter keys and
+  non-string `metadata` values are refused. The body after the closing `---` is preserved byte for byte. Attached files
+  keep their bytes and relative paths, and import regenerates their IDs, sizes and extracted text. A path uses `/`, has
+  no `.`, `..` or empty parts, and is unique ignoring case. Symbolic links are refused. Scripts are never run: the
+  `skill` tool reads source files as text, and says so for a file with no readable text, such as an image. A permission
+  pattern such as `pdf-tools/*` on the `skill` tool covers files in subfolders too.
 
   ```markdown
   ---

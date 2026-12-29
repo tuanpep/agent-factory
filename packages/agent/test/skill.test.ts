@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 
+import { PermissionPolicy } from "../src/permission/policy"
 import { SkillTool } from "../src/tool/skill"
 
 const context = { runID: "r", callID: "c", step: 1 }
@@ -50,4 +51,33 @@ test("the prompt lists skills with their files", () => {
 
 test("labels skill instructions and files untrusted", () => {
   expect(tool.trust).toBe("untrusted")
+})
+
+test("a nested file is read by its path, and a file without text says so", async () => {
+  const nested = SkillTool.create([
+    {
+      name: "pdf",
+      description: "d",
+      body: "Body.",
+      files: [
+        { name: "scripts/fill.py", chars: 8, read: async () => "print(1)" },
+        { name: "assets/logo.png", chars: 0, read: async () => "" },
+      ],
+    },
+  ])
+  expect(await nested.execute({ name: "pdf" }, context)).toBe(
+    "Body.\n\nFiles, read with `file`:\n- scripts/fill.py (8 characters)\n- assets/logo.png (no readable text)",
+  )
+  expect(await nested.execute({ name: "pdf", file: "scripts/fill.py" }, context)).toStartWith("print(1)\n")
+  expect(await nested.execute({ name: "pdf", file: "assets/logo.png" }, context)).toBe(
+    "Skill file 'assets/logo.png' has no readable text.",
+  )
+  expect(nested.resources!({ name: "pdf", file: "scripts/fill.py" })).toEqual(["pdf/scripts/fill.py"])
+})
+
+test("a * in a resource pattern also covers folders", () => {
+  expect(PermissionPolicy.matches("pdf/*", "pdf/scripts/a/fill.py")).toBe(true)
+  expect(PermissionPolicy.matches("pdf/scripts/*", "pdf/scripts/a/fill.py")).toBe(true)
+  expect(PermissionPolicy.matches("pdf/*.py", "pdf/scripts/fill.py")).toBe(true)
+  expect(PermissionPolicy.matches("pdf/*", "pdf-other/a")).toBe(false)
 })
