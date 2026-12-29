@@ -83,262 +83,281 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("shows agent history with changelog and author and diffs any two versions side by side", async () => {
-  const versions = [
-    AgentSpec.VersionSummary.parse({
-      agentID: AGENT_ID,
-      version: 1,
-      hash: "a".repeat(64),
-      changelog: "First version",
-      author: "alice",
-      createdAt: STAMP,
-    }),
-    AgentSpec.VersionSummary.parse({
-      agentID: AGENT_ID,
-      version: 2,
-      hash: "b".repeat(64),
-      changelog: null,
-      author: "system",
-      createdAt: STAMP,
-    }),
-  ];
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-    const url = String(input);
-    if (url.endsWith(`/api/agents/${AGENT_ID}/versions`)) {
-      return json(versions);
-    }
-    if (url.endsWith(`/api/agents/${AGENT_ID}/draft`)) {
-      return json(draftRecord());
-    }
-    if (url.endsWith(`/api/agents/${AGENT_ID}/versions/1/diff/2`)) {
-      return json({
-        fields: [{ path: "prompt", before: "Old prompt", after: "New prompt" }],
-        files: [],
-      });
-    }
-    if (url.endsWith(`/api/agents/${AGENT_ID}/versions/2/diff/1`)) {
-      return json({
-        fields: [{ path: "prompt", before: "New prompt", after: "Old prompt" }],
-        files: [],
-      });
-    }
-    if (url.endsWith(`/api/agents/${AGENT_ID}/versions/2/diff/2`)) {
-      return json({ fields: [], files: [] });
-    }
-    throw new Error(`Unexpected fetch ${url}`);
-  });
-  vi.stubGlobal("fetch", fetchMock);
+// No race: the whole editor with menus and dialogs, about 0.7 s idle and over 5 s on a loaded machine.
+const SLOW_RENDER = 20_000;
 
-  renderEditor();
-
-  const history = await screen.findByRole("list", { name: "Versions" });
-  await within(history).findByText("v2");
-  expect(within(history).getByText("v1")).toBeInTheDocument();
-  expect(within(history).getByText("v2")).toBeInTheDocument();
-  expect(within(history).getByText("First version")).toBeInTheDocument();
-  // Hashes wait behind the version's details.
-  expect(screen.queryByText(/a{64}/)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Details of v1" }));
-  expect(screen.getByText(/a{64}/)).toBeInTheDocument();
-  expect(within(history).getByText(/alice/)).toBeInTheDocument();
-  expect(within(history).getByText(/system/)).toBeInTheDocument();
-
-  const diffTable = await screen.findByRole("table", {
-    name: "Version diff",
-  });
-  expect(within(diffTable).getByText("prompt")).toBeInTheDocument();
-  expect(within(diffTable).getByText("Old prompt")).toBeInTheDocument();
-  expect(within(diffTable).getByText("New prompt")).toBeInTheDocument();
-  expect(
-    within(diffTable).getByRole("columnheader", { name: "Version 1" }),
-  ).toBeInTheDocument();
-  expect(
-    within(diffTable).getByRole("columnheader", { name: "Version 2" }),
-  ).toBeInTheDocument();
-
-  fireEvent.change(screen.getByLabelText("From version"), {
-    target: { value: "2" },
-  });
-
-  await waitFor(() =>
-    expect(fetchMock).toHaveBeenCalledWith(
-      `/api/agents/${AGENT_ID}/versions/2/diff/2`,
-    ),
-  );
-  expect(
-    await screen.findByText("No differences between the selected versions."),
-  ).toBeInTheDocument();
-});
-
-it("publishes from the header only, with the changelog in its dialog and the expected revision", async () => {
-  const versions = [
-    AgentSpec.VersionSummary.parse({
-      agentID: AGENT_ID,
-      version: 1,
-      hash: "a".repeat(64),
-      changelog: "First",
-      author: "alice",
-      createdAt: STAMP,
-    }),
-    AgentSpec.VersionSummary.parse({
-      agentID: AGENT_ID,
-      version: 2,
-      hash: "b".repeat(64),
-      changelog: "Second",
-      author: "alice",
-      createdAt: STAMP,
-    }),
-  ];
-  const fetchMock = vi.fn(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
+it(
+  "shows agent history with changelog and author and diffs any two versions side by side",
+  async () => {
+    const versions = [
+      AgentSpec.VersionSummary.parse({
+        agentID: AGENT_ID,
+        version: 1,
+        hash: "a".repeat(64),
+        changelog: "First version",
+        author: "alice",
+        createdAt: STAMP,
+      }),
+      AgentSpec.VersionSummary.parse({
+        agentID: AGENT_ID,
+        version: 2,
+        hash: "b".repeat(64),
+        changelog: null,
+        author: "system",
+        createdAt: STAMP,
+      }),
+    ];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith(`/api/agents/${AGENT_ID}/versions`) && !init?.method) {
+      if (url.endsWith(`/api/agents/${AGENT_ID}/versions`)) {
         return json(versions);
       }
-      if (
-        url.endsWith(`/api/agents/${AGENT_ID}/versions`) &&
-        init?.method === "POST"
-      ) {
-        return json(
-          AgentSpec.Version.parse({
-            agentID: AGENT_ID,
-            version: 3,
-            hash: "c".repeat(64),
-            changelog: "Third",
-            author: "admin",
-            createdAt: STAMP,
-            spec: detail().spec,
-          }),
-        );
-      }
       if (url.endsWith(`/api/agents/${AGENT_ID}/draft`)) {
-        return json(
-          draftRecord({
-            revision: 8,
-            hash: "c".repeat(64),
-            labels: { latest: 3, production: 3 },
-          }),
-        );
+        return json(draftRecord());
+      }
+      if (url.endsWith(`/api/agents/${AGENT_ID}/versions/1/diff/2`)) {
+        return json({
+          fields: [
+            { path: "prompt", before: "Old prompt", after: "New prompt" },
+          ],
+          files: [],
+        });
+      }
+      if (url.endsWith(`/api/agents/${AGENT_ID}/versions/2/diff/1`)) {
+        return json({
+          fields: [
+            { path: "prompt", before: "New prompt", after: "Old prompt" },
+          ],
+          files: [],
+        });
       }
       if (url.endsWith(`/api/agents/${AGENT_ID}/versions/2/diff/2`)) {
         return json({ fields: [], files: [] });
       }
       throw new Error(`Unexpected fetch ${url}`);
-    },
-  );
-  vi.stubGlobal("fetch", fetchMock);
-  renderEditor(draftRecord({ revision: 7, hash: "c".repeat(64) }));
-
-  // The Release tab has no publish box of its own.
-  await screen.findByRole("list", { name: "Versions" });
-  expect(screen.queryByLabelText("Changelog (optional)")).toBeNull();
-  fireEvent.click(await screen.findByRole("button", { name: "Publish v3" }));
-  const dialog = await screen.findByRole("dialog", { name: "Publish v3" });
-  fireEvent.change(within(dialog).getByLabelText("Changelog (optional)"), {
-    target: { value: "  Third  " },
-  });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Publish v3" }));
-
-  await waitFor(() => {
-    const post = fetchMock.mock.calls.find(
-      ([, init]) => (init as RequestInit | undefined)?.method === "POST",
-    );
-    expect(post).toBeDefined();
-    expect(JSON.parse(String((post![1] as RequestInit).body))).toEqual({
-      changelog: "Third",
-      expectedDraftRevision: 7,
     });
-  });
-});
+    vi.stubGlobal("fetch", fetchMock);
 
-it("promotes a label and rolls a label back to its previous version", async () => {
-  const versions = [
-    AgentSpec.VersionSummary.parse({
-      agentID: AGENT_ID,
-      version: 1,
-      hash: "a".repeat(64),
-      changelog: "First",
-      author: "alice",
-      createdAt: STAMP,
-    }),
-    AgentSpec.VersionSummary.parse({
-      agentID: AGENT_ID,
-      version: 2,
-      hash: "b".repeat(64),
-      changelog: "Second",
-      author: "alice",
-      createdAt: STAMP,
-    }),
-  ];
-  const puts: {
-    url: string;
-    body: Record<string, unknown>;
-  }[] = [];
-  let labels: Record<string, number> = {
-    latest: 2,
-    production: 2,
-    staging: 1,
-  };
-  const fetchMock = vi.fn(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith(`/api/agents/${AGENT_ID}/versions`) && !init?.method) {
-        return json(versions);
-      }
-      if (url.endsWith(`/api/agents/${AGENT_ID}/draft`)) {
-        return json(draftRecord({ labels }));
-      }
-      if (
-        url.includes(`/api/agents/${AGENT_ID}/labels/`) &&
-        init?.method === "PUT"
-      ) {
-        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-        puts.push({ url, body });
-        const label = decodeURIComponent(url.split("/labels/")[1]!);
-        labels = { ...labels, [label]: Number(body.version) };
-        return json({ label, version: body.version });
-      }
-      if (url.endsWith(`/api/agents/${AGENT_ID}/versions/2/diff/2`)) {
-        return json({ fields: [], files: [] });
-      }
-      throw new Error(`Unexpected fetch ${url}`);
-    },
-  );
-  vi.stubGlobal("fetch", fetchMock);
-  renderEditor(
-    draftRecord({ labels: { latest: 2, production: 2, staging: 1 } }),
-  );
+    renderEditor();
 
-  await screen.findByRole("button", { name: "Details of v2" });
-  await choose("v2", "Point a label at v2");
-  const dialog = await screen.findByRole("dialog", {
-    name: "Point a label at v2",
-  });
-  fireEvent.change(within(dialog).getByLabelText("Label"), {
-    target: { value: "staging" },
-  });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Promote" }));
-  await waitFor(() => expect(puts).toHaveLength(1));
-  expect(puts[0]).toEqual({
-    url: `/api/agents/${AGENT_ID}/labels/staging`,
-    body: { version: 2, expectedVersion: 1 },
-  });
+    const history = await screen.findByRole("list", { name: "Versions" });
+    await within(history).findByText("v2");
+    expect(within(history).getByText("v1")).toBeInTheDocument();
+    expect(within(history).getByText("v2")).toBeInTheDocument();
+    expect(within(history).getByText("First version")).toBeInTheDocument();
+    // Hashes wait behind the version's details.
+    expect(screen.queryByText(/a{64}/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Details of v1" }));
+    expect(screen.getByText(/a{64}/)).toBeInTheDocument();
+    expect(within(history).getByText(/alice/)).toBeInTheDocument();
+    expect(within(history).getByText(/system/)).toBeInTheDocument();
 
-  // Rolling an agent back moves its label. Nothing is published.
-  await choose("v1", "Roll back production to v1");
-  await waitFor(() => expect(puts).toHaveLength(2));
-  expect(puts[1]).toEqual({
-    url: `/api/agents/${AGENT_ID}/labels/production`,
-    body: {
-      version: 1,
-      expectedVersion: 2,
-      reason: "Roll back to v1",
-    },
-  });
-  expect(
-    fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"),
-  ).toHaveLength(0);
-});
+    const diffTable = await screen.findByRole("table", {
+      name: "Version diff",
+    });
+    expect(within(diffTable).getByText("prompt")).toBeInTheDocument();
+    expect(within(diffTable).getByText("Old prompt")).toBeInTheDocument();
+    expect(within(diffTable).getByText("New prompt")).toBeInTheDocument();
+    expect(
+      within(diffTable).getByRole("columnheader", { name: "Version 1" }),
+    ).toBeInTheDocument();
+    expect(
+      within(diffTable).getByRole("columnheader", { name: "Version 2" }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("From version"), {
+      target: { value: "2" },
+    });
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/agents/${AGENT_ID}/versions/2/diff/2`,
+      ),
+    );
+    expect(
+      await screen.findByText("No differences between the selected versions."),
+    ).toBeInTheDocument();
+  },
+  SLOW_RENDER,
+);
+
+it(
+  "publishes from the header only, with the changelog in its dialog and the expected revision",
+  async () => {
+    const versions = [
+      AgentSpec.VersionSummary.parse({
+        agentID: AGENT_ID,
+        version: 1,
+        hash: "a".repeat(64),
+        changelog: "First",
+        author: "alice",
+        createdAt: STAMP,
+      }),
+      AgentSpec.VersionSummary.parse({
+        agentID: AGENT_ID,
+        version: 2,
+        hash: "b".repeat(64),
+        changelog: "Second",
+        author: "alice",
+        createdAt: STAMP,
+      }),
+    ];
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith(`/api/agents/${AGENT_ID}/versions`) && !init?.method) {
+          return json(versions);
+        }
+        if (
+          url.endsWith(`/api/agents/${AGENT_ID}/versions`) &&
+          init?.method === "POST"
+        ) {
+          return json(
+            AgentSpec.Version.parse({
+              agentID: AGENT_ID,
+              version: 3,
+              hash: "c".repeat(64),
+              changelog: "Third",
+              author: "admin",
+              createdAt: STAMP,
+              spec: detail().spec,
+            }),
+          );
+        }
+        if (url.endsWith(`/api/agents/${AGENT_ID}/draft`)) {
+          return json(
+            draftRecord({
+              revision: 8,
+              hash: "c".repeat(64),
+              labels: { latest: 3, production: 3 },
+            }),
+          );
+        }
+        if (url.endsWith(`/api/agents/${AGENT_ID}/versions/2/diff/2`)) {
+          return json({ fields: [], files: [] });
+        }
+        throw new Error(`Unexpected fetch ${url}`);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderEditor(draftRecord({ revision: 7, hash: "c".repeat(64) }));
+
+    // The Release tab has no publish box of its own.
+    await screen.findByRole("list", { name: "Versions" });
+    expect(screen.queryByLabelText("Changelog (optional)")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Publish v3" }));
+    const dialog = await screen.findByRole("dialog", { name: "Publish v3" });
+    fireEvent.change(within(dialog).getByLabelText("Changelog (optional)"), {
+      target: { value: "  Third  " },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Publish v3" }));
+
+    await waitFor(() => {
+      const post = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit | undefined)?.method === "POST",
+      );
+      expect(post).toBeDefined();
+      expect(JSON.parse(String((post![1] as RequestInit).body))).toEqual({
+        changelog: "Third",
+        expectedDraftRevision: 7,
+      });
+    });
+  },
+  SLOW_RENDER,
+);
+
+it(
+  "promotes a label and rolls a label back to its previous version",
+  async () => {
+    const versions = [
+      AgentSpec.VersionSummary.parse({
+        agentID: AGENT_ID,
+        version: 1,
+        hash: "a".repeat(64),
+        changelog: "First",
+        author: "alice",
+        createdAt: STAMP,
+      }),
+      AgentSpec.VersionSummary.parse({
+        agentID: AGENT_ID,
+        version: 2,
+        hash: "b".repeat(64),
+        changelog: "Second",
+        author: "alice",
+        createdAt: STAMP,
+      }),
+    ];
+    const puts: {
+      url: string;
+      body: Record<string, unknown>;
+    }[] = [];
+    let labels: Record<string, number> = {
+      latest: 2,
+      production: 2,
+      staging: 1,
+    };
+    const fetchMock = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith(`/api/agents/${AGENT_ID}/versions`) && !init?.method) {
+          return json(versions);
+        }
+        if (url.endsWith(`/api/agents/${AGENT_ID}/draft`)) {
+          return json(draftRecord({ labels }));
+        }
+        if (
+          url.includes(`/api/agents/${AGENT_ID}/labels/`) &&
+          init?.method === "PUT"
+        ) {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          puts.push({ url, body });
+          const label = decodeURIComponent(url.split("/labels/")[1]!);
+          labels = { ...labels, [label]: Number(body.version) };
+          return json({ label, version: body.version });
+        }
+        if (url.endsWith(`/api/agents/${AGENT_ID}/versions/2/diff/2`)) {
+          return json({ fields: [], files: [] });
+        }
+        throw new Error(`Unexpected fetch ${url}`);
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    renderEditor(
+      draftRecord({ labels: { latest: 2, production: 2, staging: 1 } }),
+    );
+
+    await screen.findByRole("button", { name: "Details of v2" });
+    await choose("v2", "Point a label at v2");
+    const dialog = await screen.findByRole("dialog", {
+      name: "Point a label at v2",
+    });
+    fireEvent.change(within(dialog).getByLabelText("Label"), {
+      target: { value: "staging" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Promote" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toEqual({
+      url: `/api/agents/${AGENT_ID}/labels/staging`,
+      body: { version: 2, expectedVersion: 1 },
+    });
+
+    // Rolling an agent back moves its label. Nothing is published.
+    await choose("v1", "Roll back production to v1");
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1]).toEqual({
+      url: `/api/agents/${AGENT_ID}/labels/production`,
+      body: {
+        version: 1,
+        expectedVersion: 2,
+        reason: "Roll back to v1",
+      },
+    });
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"),
+    ).toHaveLength(0);
+  },
+  SLOW_RENDER,
+);
 
 function stubDownload() {
   const blobs: Blob[] = [];
