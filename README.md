@@ -1883,8 +1883,8 @@ packages. Dependencies are installed from the committed `bun.lock`; CI uses `bun
 `bun run check` starts with the same frozen install, so a manifest change without a matching lockfile update fails
 before checks run and a fresh worktree can run the check without a separate install step.
 
-CI scans `bun.lock` with OSV-Scanner on every push, pull request and merge group, plus a weekly schedule. Run the same
-scan locally with `bun run security:scan` after installing `osv-scanner` v2 (for example
+CI scans `bun.lock` with OSV-Scanner on every push to `main`, pull request into `main` and merge group, plus a weekly
+schedule. Pull requests into `dev` skip the scan, so run it when you change a dependency. Run the same scan locally with `bun run security:scan` after installing `osv-scanner` v2 (for example
 `go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.8.0`, or download a release binary from
 [google/osv-scanner](https://github.com/google/osv-scanner/releases)).
 
