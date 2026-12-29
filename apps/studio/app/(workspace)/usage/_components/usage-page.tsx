@@ -4,6 +4,7 @@ import { Group, Select, SimpleGrid, Stack, Text } from "@mantine/core";
 import type { Usage } from "@xone/contracts/usage";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useFormatter, useTranslations } from "next-intl";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
@@ -29,7 +30,11 @@ export function UsagePage() {
   const t = useTranslations("Usage");
   const format = useFormatter();
   const [groupBy, setGroupBy] = useState<Usage.GroupBy>("agent");
-  const [origin, setOrigin] = useState<Usage.Query["origin"]>();
+  // A link may ask for one origin, as an agent's A2A section does. An unknown one shows every origin.
+  const asked = useSearchParams().get("origin");
+  const [origin, setOrigin] = useState<Usage.Query["origin"]>(() =>
+    ORIGINS.find((item) => item === asked),
+  );
   const load = useCallback(
     () =>
       client.usage.get({
