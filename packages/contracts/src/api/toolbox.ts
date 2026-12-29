@@ -55,7 +55,12 @@ export const marketplace = {
 } as const
 
 export const toolbox = {
-  list: { method: "GET", path: "/api/toolboxes", response: z.array(Toolbox.Summary) },
+  list: {
+    method: "GET",
+    path: "/api/toolboxes",
+    query: z.object({ workspaceID: z.string().optional() }),
+    response: z.array(Toolbox.Summary),
+  },
   create: { method: "POST", path: "/api/toolboxes", body: Toolbox.Input, response: Toolbox.Detail },
   get: { method: "GET", path: "/api/toolboxes/:toolboxID", response: Toolbox.Detail },
   update: {

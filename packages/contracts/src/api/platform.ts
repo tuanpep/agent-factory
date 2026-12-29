@@ -66,10 +66,16 @@ export const settings = {
     body: Registry.CeilingUpdate,
     response: Registry.CeilingDetail,
   },
-  preferences: { method: "GET", path: "/api/settings/preferences", response: Preferences.Detail },
+  preferences: {
+    method: "GET",
+    path: "/api/settings/preferences",
+    query: z.object({ workspaceID: z.string().optional() }),
+    response: Preferences.Detail,
+  },
   updatePreferences: {
     method: "PATCH",
     path: "/api/settings/preferences",
+    query: z.object({ workspaceID: z.string().optional() }),
     body: Preferences.UpdateInput,
     response: Preferences.Detail,
   },

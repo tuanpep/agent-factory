@@ -88,6 +88,7 @@ export const ListQuery = z.object({
   archived: z.enum(["true", "false"]).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
   offset: z.coerce.number().int().min(0).optional(),
+  workspaceID: z.string().optional(),
 })
 export type ListQuery = z.infer<typeof ListQuery>
 

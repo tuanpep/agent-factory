@@ -50,7 +50,17 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       const query = Http.query(c.req.raw, Api.routes.session.list.query)
       if ("response" in query) return query.response
       const actor = Middleware.actorOf(c)
-      return Http.json(await engine.listSessions(query.data, Access.isAdmin(actor) ? undefined : actor.id))
+      const { workspaceID, ...filters } = query.data
+      const page = await engine.listSessions(filters, Access.isAdmin(actor) ? undefined : actor.id)
+      const allowed = new Set(
+        app.workspaces.visible(
+          "session",
+          page.items.map((session) => session.id),
+          actor,
+          workspaceID,
+        ),
+      )
+      return Http.json({ ...page, items: page.items.filter((session) => allowed.has(session.id)) })
     })
     .post(Api.routes.session.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.session.create.body)

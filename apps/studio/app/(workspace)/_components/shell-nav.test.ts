@@ -53,6 +53,9 @@ it("shows admins exactly the twelve destinations", () => {
     "/providers",
     "/ceiling",
     "/settings",
+    "/members",
+    "/teams",
+    "/workspace-secrets",
   ]);
 });
 

@@ -9,6 +9,7 @@ import type { ProviderStore } from "./provider-store"
 import { Revision } from "./revision"
 import { SecretBox } from "./secret-box"
 import type { SecretStore } from "./secret-store"
+import type { WorkspaceStore } from "./workspace-store"
 
 /** Every store that keeps sealed values. A new sealed field must be listed in `records`. */
 export interface Stores {
@@ -17,6 +18,8 @@ export interface Stores {
   connections: ConnectionStore.Store
   identity: IdentityStore.Store
   channels: ChannelStore.Store
+  /** Workspace secrets, when the install stores them. */
+  workspaces?: WorkspaceStore.Store
 }
 
 interface Unit {
@@ -125,7 +128,18 @@ async function records(stores: Stores, box: SecretBox.Box): Promise<Unit[]> {
       return stores.channels.replaceSecrets(record.binding.id, record, next)
     },
   }))
-  return [...secrets, ...providers, ...connections, ...mfa, ...channels]
+  const workspaceSecrets = stores.workspaces
+    ? (await stores.workspaces.allSecrets()).map((record): Unit => ({
+        purpose: "workspace-secret",
+        sealed: [record.sealed],
+        async save() {
+          const sealed = await again(record.workspaceID, record.name, record.sealed, "workspace-secret")
+          await stores.workspaces!.putSecret({ ...record, sealed, revision: record.revision + 1 })
+          return true
+        },
+      }))
+    : []
+  return [...secrets, ...providers, ...connections, ...mfa, ...channels, ...workspaceSecrets]
 }
 
 function report(units: readonly Unit[], box: SecretBox.Box): Keyring.Status {

@@ -6,9 +6,10 @@ import { Auth } from "../auth"
 import { Connection } from "../connection"
 import { Secret } from "../secret"
 import { Keyring } from "../keyring"
+import { Workspace } from "../workspace"
 
 export const auth = {
-  me: { method: "GET", path: "/api/auth/me", response: Auth.User },
+  me: { method: "GET", path: "/api/auth/me", response: Workspace.Me },
   login: { method: "POST", path: "/api/auth/login", body: Auth.LoginInput, response: Auth.LoginResult },
   logout: { method: "POST", path: "/api/auth/logout" },
   sessions: { method: "GET", path: "/api/auth/sessions", response: z.array(Auth.Session) },

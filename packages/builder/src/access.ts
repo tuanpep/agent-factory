@@ -38,6 +38,16 @@ export function isAdmin(actor: Auth.Actor): boolean {
   return actor.role === "admin"
 }
 
+/** Workspace roles, lowest to highest. Install admin is treated as workspace admin by the workspace service. */
+export const WORKSPACE_RANK = { viewer: 1, builder: 2, operator: 3, admin: 4 } as const
+
+export function workspaceAtLeast(
+  role: keyof typeof WORKSPACE_RANK | undefined,
+  minimum: keyof typeof WORKSPACE_RANK,
+): boolean {
+  return role !== undefined && WORKSPACE_RANK[role] >= WORKSPACE_RANK[minimum]
+}
+
 export function isOwner(ownerID: string | null, actor: Auth.Actor): boolean {
   return ownerID !== null && ownerID === actor.id
 }

@@ -51,6 +51,7 @@ import { scoreHandlers } from "./handlers/score"
 import { searchHandlers } from "./handlers/search"
 import { keyringHandlers } from "./handlers/keyring"
 import { secretHandlers } from "./handlers/secret"
+import { workspaceHandlers } from "./handlers/workspace"
 import { sessionHandlers } from "./handlers/session"
 import { settingsHandlers } from "./handlers/settings"
 import { tokenHandlers } from "./handlers/token"
@@ -261,6 +262,15 @@ export async function compose(
     resolveSecret: (name) => resolveSecret(name),
     rateLimit,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
+    listAccounts: async () =>
+      (await identity.listUsers()).map((account) => ({
+        id: account.id,
+        name: account.name,
+        email: account.email,
+        role: account.role,
+        disabled: account.disabled,
+        ...(account.service ? { service: true } : {}),
+      })),
     isAdminOwner,
     authorizeRunAs,
     activeUser: async (userID: string) => {
@@ -291,6 +301,9 @@ export async function compose(
       return account && !account.disabled && !account.service ? Access.actor(account) : undefined
     },
     chatURL: publicUrl?.trim(),
+    mayManage: (agentID, actor) => builder.workspaces.mayManageAutomation(agentID, actor),
+    placed: (bindingID, agentID) =>
+      builder.workspaces.place("channel", bindingID, builder.workspaces.workspaceOf("agent", agentID)),
   })
   return {
     builder,
@@ -298,7 +311,14 @@ export async function compose(
     identity: liveIdentity,
     resolveSecret,
     holders,
-    sealedStores: { secrets: secretStore, providers, connections, identity, channels: channelStore },
+    sealedStores: {
+      secrets: secretStore,
+      providers,
+      connections,
+      identity,
+      channels: channelStore,
+      workspaces: builder.workspaces.store,
+    },
     secretBox,
     audit,
     rateLimit,
@@ -357,6 +377,11 @@ export function create(
           c.res.headers.set("Cache-Control", "no-store")
       })
       .use(Middleware.authenticate({ identity, allowedHosts, session: sessionSettings, agentKeys: app.agentKeys }))
+      .use(async (c, next) => {
+        await app.workspaces.refresh()
+        const workspaceID = new URL(c.req.url).searchParams.get("workspaceID") ?? undefined
+        await app.workspaces.within(workspaceID, next)
+      })
       .route("/", healthHandlers(app))
       .route(
         "/",
@@ -372,6 +397,10 @@ export function create(
           limits: () => app.settings.current().rateLimit,
           mailer,
           publicUrl,
+          me: (user) => app.workspaces.me(user),
+          joined: async (userID, created) => {
+            if (created) await app.workspaces.joinDefault(userID, "viewer")
+          },
         }),
       )
       .route("/", tokenHandlers(identity, { audit }))
@@ -385,8 +414,11 @@ export function create(
           secretUses,
           ownedSecretUses: (userID) => app.secrets.ownerUses(userID),
           purgeSecrets: (userID, actor) => app.secrets.purgeOwner(userID, actor),
+          joined: (userID, role) => app.workspaces.joinDefault(userID, role),
+          left: (userID) => app.workspaces.removeUser(userID),
         }),
       )
+      .route("/", workspaceHandlers(app, identity, { audit, mailer, publicUrl }))
       .route("/", runAsHandlers(identity))
       .route("/", secretHandlers(app, { secretUses }))
       .route("/", keyringHandlers(app, { stores: sealedStores, box: secretBox, audit }))
@@ -395,7 +427,7 @@ export function create(
       .route("/", agentHandlers(app, identity))
       .route("/", triggerHandlers(app, identity))
       .route("/", integrationHandlers(app))
-      .route("/", channelHandlers(channels))
+      .route("/", channelHandlers(channels, app))
       .route("/", providerHandlers(app))
       .route("/", artifactHandlers(app, artifacts, { publicUrl }))
       .route("/", runHandlers(app, artifacts))

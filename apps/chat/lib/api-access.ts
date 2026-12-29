@@ -2,6 +2,7 @@ import { Api } from "@xone/contracts/api";
 
 const {
   auth,
+  workspace,
   agent,
   artifact,
   connection,
@@ -46,6 +47,7 @@ const allowed = [
   auth.forgotPassword,
   auth.acceptInvite,
   auth.acceptReset,
+  workspace.list,
   agent.list,
   artifact.list,
   artifact.link,

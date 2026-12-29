@@ -79,7 +79,12 @@ export const agentMemory = {
 
 export const knowledge = {
   /** Knowledge bases the signed-in user can read: their own, org-visible ones and, for admins, all. */
-  list: { method: "GET", path: "/api/knowledge", response: z.array(Knowledge.Info) },
+  list: {
+    method: "GET",
+    path: "/api/knowledge",
+    query: z.object({ workspaceID: z.string().optional() }),
+    response: z.array(Knowledge.Info),
+  },
   create: { method: "POST", path: "/api/knowledge", body: Knowledge.Input, response: Knowledge.Info },
   /** Hybrid (keyword plus vector) search over readable knowledge bases, optionally one base. Declared before `get` because the paths overlap. */
   search: {

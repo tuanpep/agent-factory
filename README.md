@@ -1653,6 +1653,17 @@ the link atomically and revokes all sessions, personal access tokens and remaini
 /api/auth/forgot-password` always answers `200`; it processes lookup and mail asynchronously and only mails an existing
 active account when a mailer is configured.
 
+### Workspaces and teams
+
+One install is one company. Every install has a default workspace, and every account is a member of it. `GET /api/auth/me`
+returns the account plus `installRole` and the workspaces that account may enter. Workspace roles are `viewer`, `builder`,
+`operator` and `admin`. Install admins can administer every workspace. Isolation stays off until an admin turns on
+`workspaces.enforce` in platform settings; a second workspace cannot be created while that setting is off. With isolation
+on, catalog lists, runs, search and MCP show only workspaces the caller belongs to, and a read of another workspace’s
+resource answers 404. A workspace admin manages that workspace’s members, teams, invites, shared connections, automation
+and write-only workspace secrets. A workspace operator reads the run audit projection, not another member’s transcript.
+New SSO users join the default workspace as viewer. Agent and toolbox names stay unique across the install.
+
 Mail is configured only through the environment: `XONE_MAILER=console` logs only that a mail was sent (never
 addresses, subject, body or links), and `XONE_MAILER=smtp` uses `XONE_SMTP_HOST`, `XONE_SMTP_PORT` (default 465 with
 `XONE_SMTP_SECURE=1`, otherwise 587 with STARTTLS when offered), `XONE_SMTP_USER`, `XONE_SMTP_PASSWORD`,

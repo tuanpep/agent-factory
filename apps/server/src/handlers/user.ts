@@ -78,6 +78,8 @@ export function userHandlers(
     ownedSecretUses?: (userID: string) => Promise<string[]>
     /** Deletes the user's stored secrets and personal connections. */
     purgeSecrets?: (userID: string, actor: Auth.Actor) => Promise<void>
+    joined?: (userID: string, role: "admin" | "builder" | "viewer") => Promise<void>
+    left?: (userID: string) => Promise<void>
   } = {},
 ) {
   const audit = options.audit ?? AuditStore.memory()
@@ -100,6 +102,7 @@ export function userHandlers(
         updatedAt: now,
       }
       await identity.createUser(account)
+      await options.joined?.(account.id, account.role === "admin" ? "admin" : "viewer")
       const issued = await issueLink(identity, {
         userID: account.id,
         kind: "invite",
@@ -209,6 +212,7 @@ export function userHandlers(
       await identity.updateUserAndRevokeSessions({ ...account, disabled: true, updatedAt: new Date().toISOString() })
       await options.purgeSecrets?.(account.id, actor)
       await options.purgeMemory?.(account.id)
+      await options.left?.(account.id)
       await identity.deleteUser(account.id)
       const meta = AuditStore.requestMeta(c.req.raw, c.env)
       await audit.append({
@@ -266,6 +270,7 @@ export function userHandlers(
         updatedAt: now,
       }
       await identity.createUser(account)
+      await options.joined?.(account.id, "viewer")
       return Http.json(Account.publicUser(account), 201)
     })
 }

@@ -78,6 +78,7 @@ function SsoSettingsForm({
   const [total, setTotal] = useState<number | string>(
     settings.runLimits.total ?? "",
   );
+  const [enforceWorkspaces, setEnforceWorkspaces] = useState(settings.workspaces.enforce);
   const { issues, pending } = form;
 
   function updateReranker(patch: Partial<RerankerDraft>) {
@@ -139,6 +140,7 @@ function SsoSettingsForm({
         telemetry: { exportContent },
         knowledge: { ...settings.knowledge, reranker: ranking.reranker },
         runLimits: limits.runLimits,
+        workspaces: { enforce: enforceWorkspaces },
       });
     });
     if (!saved) return;
@@ -492,6 +494,18 @@ function SsoSettingsForm({
               disabled={pending}
             />
           ))}
+        </FormSection>
+        <FormSection id="workspace-settings" title={t("workspaces.title")}>
+          <Switch
+            label={t("workspaces.enforce")}
+            description={t("workspaces.enforceHint")}
+            checked={enforceWorkspaces}
+            onChange={(event) => {
+              form.touched();
+              setEnforceWorkspaces(event.currentTarget.checked);
+            }}
+            disabled={pending}
+          />
         </FormSection>
         <FormSection id="telemetry-settings" title={t("telemetry.title")}>
           <Switch

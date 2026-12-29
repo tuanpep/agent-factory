@@ -74,6 +74,12 @@ export interface Input {
     | "connectable"
     | "connectionState"
   >
+  /** Workspace that owns a toolbox, for workspace secret resolution. */
+  workspaceOf?: (toolboxID: string) => string | undefined
+  /** Hide a toolbox the caller cannot see because it belongs to another workspace. */
+  hidden?: (toolboxID: string, actor: Auth.Actor) => boolean
+  /** Called after a toolbox is stored so it is placed in a workspace. */
+  placed?: (toolboxID: string, actor: Auth.Actor | undefined) => Promise<void>
 }
 
 const BUMP_RANK: Record<Toolbox.Bump, number> = { patch: 0, minor: 1, major: 2 }
@@ -150,7 +156,7 @@ interface RedactionScope {
 export async function create(deps: Input) {
   const { options, releaseUsersOf, refresh, serialize, mcp, secrets, effectiveEnvFallback, redactionValues } = deps
   const { guardrailSecrets, runSecrets, sessionScoped, memoryStore, turnStartedAt, knowledge } = deps
-  const { approvedInternalHosts, ceiling, syncSecret } = deps
+  const { approvedInternalHosts, ceiling, syncSecret, workspaceOf, hidden, placed } = deps
   const { connectionRecords, refreshConnections, connectionValue, resolveAuthValue } = deps.connections
   const { pickConnection, connectable, connectionState, removeToolboxConnections } = deps.connections
 
@@ -687,9 +693,10 @@ export async function create(deps: Input) {
     for (const source of spec?.sources ?? []) {
       if (source.type === "native" || source.type === "mcp") continue
       for (const credential of source.credentials) {
-        if (!secrets.has(ownerID, credential.secret, fallback)) continue
+        const workspaceID = scope.toolboxID ? workspaceOf?.(scope.toolboxID) : undefined
+        if (!secrets.has(ownerID, credential.secret, fallback, workspaceID)) continue
         try {
-          values.add(secrets.resolve(ownerID, credential.secret, fallback))
+          values.add(secrets.resolve(ownerID, credential.secret, fallback, workspaceID))
         } catch {
           // An unresolved reference stays a name only; nothing to redact.
         }
@@ -782,10 +789,11 @@ export async function create(deps: Input) {
     }
   }
 
-  async function resolveSecretValue(name: string, ownerID: string | null, envFallback: boolean) {
+  async function resolveSecretValue(name: string, ownerID: string | null, envFallback: boolean, toolboxID?: string) {
     await syncSecret(ownerID, name)
     try {
-      return secrets.resolve(ownerID, name, effectiveEnvFallback(ownerID, envFallback))
+      const workspaceID = toolboxID ? workspaceOf?.(toolboxID) : undefined
+      return secrets.resolve(ownerID, name, effectiveEnvFallback(ownerID, envFallback), workspaceID)
     } catch (cause) {
       throw new Tool.Error(message(cause))
     }
@@ -935,7 +943,7 @@ export async function create(deps: Input) {
       prefix: safe.prefix,
       source: apiSource,
       category: safe.category,
-      resolveSecret: (name) => resolveSecretValue(name, ownerID, envFallback),
+      resolveSecret: (name) => resolveSecretValue(name, ownerID, envFallback, context.toolboxID),
       ...(auth.length ? { auth, resolveAuth: (scheme: Toolbox.AuthScheme) => resolveAuthValue(scheme, context) } : {}),
       approvedInternalHosts: approvedInternalHosts(),
       knownSecrets: knownSecrets(spec, ownerID, envFallback, scope),
@@ -1233,6 +1241,7 @@ export async function create(deps: Input) {
     )
     await startToolboxMcpVersion(head, version.version, spec)
     refresh()
+    if (!previous) await placed?.(head.id, actor)
     return { detail: detailOf(head) }
   }
 
@@ -1417,7 +1426,7 @@ export async function create(deps: Input) {
       source,
       operation,
       category: safe!.category,
-      resolveSecret: (name) => resolveSecretValue(name, ownerID, envFallback),
+      resolveSecret: (name) => resolveSecretValue(name, ownerID, envFallback, head.id),
       ...(safe!.auth?.length
         ? {
             auth: safe!.auth,
@@ -2775,14 +2784,19 @@ export async function create(deps: Input) {
     )
   }
 
-  const toolboxes: Builder.Info["toolboxes"] = {
+  const toolboxes: Builder.Info["toolboxes"] & { maintainerIDs(id: string): string[] } = {
+    maintainerIDs: (id) => {
+      const head = toolboxHeads.get(id)
+      return head ? maintainersOf(head) : []
+    },
     list: (actor) =>
       [...toolboxHeads.values()]
-        .filter((head) => !head.deletedAt && (!actor || canReadHead(head, actor)))
+        .filter((head) => !head.deletedAt && (!actor || (canReadHead(head, actor) && !hidden?.(head.id, actor))))
         .map(summarizeToolbox)
         .toSorted((a, b) => a.name.localeCompare(b.name)),
     get: (id, actor) => {
       const head = activeHead(id)
+      if (head && actor && hidden?.(id, actor)) return undefined
       return head && (!actor || canReadHead(head, actor)) ? detailOf(head) : undefined
     },
     create: (input, actor) => serialize(() => saveToolbox(input, undefined, actor)),
@@ -3031,7 +3045,7 @@ export async function create(deps: Input) {
               throw new Tool.Error(
                 `Secret '${name}' is not part of the base published version; change checks only resolve its secrets.`,
               )
-            return resolveSecretValue(name, head.ownerID, head.envFallback)
+            return resolveSecretValue(name, head.ownerID, head.envFallback, head.id)
           },
           ...(spec.auth?.length
             ? {
@@ -3086,6 +3100,10 @@ export async function create(deps: Input) {
     auditToolboxLifecycle,
     toolboxVersions,
     toolboxHeads,
+    maintainerIDs: (id: string) => {
+      const head = toolboxHeads.get(id)
+      return head ? maintainersOf(head) : []
+    },
     reconnectToolboxMcp,
     prepareReload,
     secretValuesForPins,

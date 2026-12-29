@@ -220,7 +220,11 @@ export const Diff = z.object({
 export type Diff = z.infer<typeof Diff>
 
 /** Filters for the list. Both optional. */
-export const ListQuery = z.object({ kind: Kind.optional(), category: z.string().optional() })
+export const ListQuery = z.object({
+  kind: Kind.optional(),
+  category: z.string().optional(),
+  workspaceID: Id.Workspace.optional(),
+})
 export type ListQuery = z.infer<typeof ListQuery>
 
 /** How an agent refers to a registry part: follow a label (a bare ID means `production`) or pin a version. */

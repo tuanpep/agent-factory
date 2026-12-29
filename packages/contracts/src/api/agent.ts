@@ -3,6 +3,7 @@ export * as AgentRoutes from "./agent"
 import { z } from "zod"
 
 import { Agent } from "../agent"
+import { Id } from "../id"
 import { AgentPreview } from "../agent-preview"
 import { AgentRelease } from "../agent-release"
 import { AgentSpec } from "../agent-spec"
@@ -14,7 +15,12 @@ import { Registry } from "../registry"
 import { Score } from "../score"
 
 export const agent = {
-  list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },
+  list: {
+    method: "GET",
+    path: "/api/agents",
+    query: z.object({ workspaceID: Id.Workspace.optional() }),
+    response: z.array(Agent.Summary),
+  },
   create: { method: "POST", path: "/api/agents", body: AgentSpec.Input, response: AgentSpec.Info },
   get: {
     method: "GET",
@@ -156,7 +162,12 @@ export const agent = {
   },
   remove: { method: "DELETE", path: "/api/agents/:agentID" },
   /** Every stored definition, those that cannot run included. `list` answers with the runnable ones only. */
-  specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
+  specs: {
+    method: "GET",
+    path: "/api/agent-specs",
+    query: z.object({ workspaceID: Id.Workspace.optional() }),
+    response: z.array(AgentSpec.Detail),
+  },
   /** Scores recorded for this agent's runs, oldest first. Non-admins see runs they may manage. */
   scores: { method: "GET", path: "/api/agents/:agentID/scores", response: z.array(Score.Info) },
   /** Run a configured scorer over chosen past runs, within a cost limit. Maintainers and admins. */

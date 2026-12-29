@@ -3,7 +3,15 @@ export * as Keyring from "./keyring"
 import { z } from "zod"
 
 /** What a sealed value is: each kind is bound into its encryption, so one can never be opened as another. */
-export const Purpose = z.enum(["user-secret", "provider-key", "connection", "mfa", "channel", "oauth-attempt"])
+export const Purpose = z.enum([
+  "user-secret",
+  "workspace-secret",
+  "provider-key",
+  "connection",
+  "mfa",
+  "channel",
+  "oauth-attempt",
+])
 export type Purpose = z.infer<typeof Purpose>
 
 /** Sealed values that share a kind, key and format. Counts only: never an owner, a name or a value. */

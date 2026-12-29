@@ -49,6 +49,8 @@ import { accountSettings } from "@/app/_components/account-source";
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { ReauthDialog } from "@/app/_components/auth/reauth-dialog";
 import { CommandPalette } from "./palette/palette";
+import { WorkspaceSwitcher } from "./workspace-switcher";
+import { memberships } from "@/app/_lib/workspace-scope";
 import {
   activeItem,
   navigationGroups,
@@ -307,7 +309,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const toggleLabel = collapsed
     ? t("expandNavigation")
     : t("collapseNavigation");
-  const groups = navigationGroups(user.role);
+  const groups = navigationGroups(user);
   const pathname = usePathname();
   const active = activeItem(
     pathname,
@@ -378,6 +380,11 @@ export function Shell({ children }: { children: ReactNode }) {
           }
           context={
             desktop !== false && (
+              <Group gap="sm" wrap="nowrap">
+              <WorkspaceSwitcher
+                workspaces={memberships(user)}
+                installAdmin={user.role === "admin"}
+              />
               <Button
                 type="button"
                 variant="default"
@@ -388,6 +395,7 @@ export function Shell({ children }: { children: ReactNode }) {
               >
                 {tPalette("open")}
               </Button>
+              </Group>
             )
           }
           trailing={

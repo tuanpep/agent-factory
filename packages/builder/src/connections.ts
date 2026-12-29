@@ -71,6 +71,10 @@ export interface Input {
   serialize: <T>(task: () => Promise<T>) => Promise<T>
   /** Records that a stored connection changed. */
   changed: () => Promise<void>
+  workspaceOf?: (toolboxID: string) => string | undefined
+  mayManageShared?: (toolboxID: string, actor: Auth.Actor) => boolean
+  placed?: (connectionID: string, toolboxID: string) => Promise<void>
+  hidden?: (toolboxID: string, actor: Auth.Actor) => boolean
 }
 
 type ConnectionListener = () => Promise<void>
@@ -102,6 +106,7 @@ function watchConnectionWrites(store: ConnectionStore.Store, listener: Connectio
 export async function create(deps: Input) {
   const { options, secretBox, effectiveEnvFallback, secrets, sessionScoped, runSecrets, approvedInternalHosts } = deps
   const { activeHead, publishedOf, draftOf, versionsOf, serialize, changed, syncSecret, recordConfig } = deps
+  const { workspaceOf, mayManageShared, placed, hidden } = deps
 
   const connectionStore = options.connections ?? options.connectionStore ?? ConnectionStore.memory()
   const connectionRecords = new Map<string, ConnectionStore.Record>()
@@ -150,9 +155,10 @@ export async function create(deps: Input) {
     if (!record.secret) return undefined
     if (record.scope === "personal" && record.secretOwnerID !== record.ownerID) return undefined
     const fallback = effectiveEnvFallback(ownerID, envFallback) && record.envFallback
-    if (!secrets.has(record.secretOwnerID, record.secret, fallback)) return undefined
+    const workspaceID = workspaceOf?.(record.toolboxID)
+    if (!secrets.has(record.secretOwnerID, record.secret, fallback, workspaceID)) return undefined
     try {
-      return secrets.resolve(record.secretOwnerID, record.secret, fallback)
+      return secrets.resolve(record.secretOwnerID, record.secret, fallback, workspaceID)
     } catch {
       return undefined
     }
@@ -495,7 +501,7 @@ export async function create(deps: Input) {
     const fallback = effectiveEnvFallback(context.ownerID ?? null, context.envFallback ?? true) && record.envFallback
     await syncSecret(record.secretOwnerID, record.secret)
     try {
-      return secrets.resolve(record.secretOwnerID, record.secret, fallback)
+      return secrets.resolve(record.secretOwnerID, record.secret, fallback, workspaceOf?.(record.toolboxID))
     } catch (cause) {
       throw new Tool.Error(message(cause))
     }
@@ -644,7 +650,9 @@ export async function create(deps: Input) {
     if (!record.secret) return "missing"
     if (record.scope === "personal" && record.secretOwnerID !== record.ownerID) return "unauthorized"
     const fallback = effectiveEnvFallback(context.ownerID ?? null, context.envFallback ?? true) && record.envFallback
-    return secrets.has(record.secretOwnerID, record.secret, fallback) ? "connected" : "missing"
+    return secrets.has(record.secretOwnerID, record.secret, fallback, workspaceOf?.(record.toolboxID))
+      ? "connected"
+      : "missing"
   }
 
   /** The `connect` mark of a target the run's user can fix by saving their own connection. */
@@ -675,6 +683,9 @@ export async function create(deps: Input) {
       scope: record.scope,
       status: record.status,
       ownerID: record.ownerID,
+      ...(record.scope === "shared" && workspaceOf?.(record.toolboxID)
+        ? { workspaceID: workspaceOf(record.toolboxID) as Connection.Metadata["workspaceID"] }
+        : {}),
       ownerName: record.ownerID === null ? null : (options.userName?.(record.ownerID) ?? null),
       scopes: record.scopes,
       tokenExpiresAt: record.tokenExpiresAt,
@@ -730,14 +741,22 @@ export async function create(deps: Input) {
   async function listConnections(actor: Auth.Actor): Promise<Connection.Metadata[]> {
     await refreshConnections()
     return [...connectionRecords.values()]
-      .filter((record) => (Access.isAdmin(actor) ? true : record.scope === "personal" && record.ownerID === actor.id))
+      .filter((record) => {
+        if (record.scope === "personal") return record.ownerID === actor.id || Access.isAdmin(actor)
+        if (hidden?.(record.toolboxID, actor)) return false
+        return mayManageShared ? mayManageShared(record.toolboxID, actor) : Access.isAdmin(actor)
+      })
       .map(connectionMetadata)
       .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))
   }
 
   async function getConnection(id: string, actor: Auth.Actor): Promise<Connection.Metadata | undefined> {
     const record = await connectionStore.get(id)
-    if (!record || !Access.canManage(record.ownerID, actor)) return undefined
+    if (!record) return undefined
+    if (record.scope === "shared") {
+      if (hidden?.(record.toolboxID, actor)) return undefined
+      if (!(mayManageShared ? mayManageShared(record.toolboxID, actor) : Access.isAdmin(actor))) return undefined
+    } else if (!Access.canManage(record.ownerID, actor)) return undefined
     return connectionMetadata(record)
   }
 
@@ -748,7 +767,11 @@ export async function create(deps: Input) {
     const found = schemeOf(input.toolboxID, input.authSchemeID)
     if ("error" in found) return { errors: [{ path: ["toolboxID"], message: found.error }] }
     const scheme = found.scheme
-    if (input.scope === "shared") Access.requireAdmin(actor)
+    if (input.scope === "shared") {
+      if (mayManageShared) {
+        if (!mayManageShared(input.toolboxID, actor)) throw new Access.ForbiddenError("Workspace admin role required")
+      } else Access.requireAdmin(actor)
+    }
     const ownerID = input.scope === "personal" ? actor.id : null
     const existing = await connectionStore.find({
       toolboxID: input.toolboxID,
@@ -858,7 +881,7 @@ export async function create(deps: Input) {
         return { errors: [{ path: ["secret"], message: "Choose a stored secret for this connection" }] }
       secretName = input.secret
       secretOwnerID = input.scope === "personal" ? ownerID : actor.id
-      if (secretOwnerID === null || !secrets.has(secretOwnerID, input.secret, false))
+      if (secretOwnerID === null || !secrets.has(secretOwnerID, input.secret, false, workspaceOf?.(input.toolboxID)))
         return { errors: [{ path: ["secret"], message: `Secret '${input.secret}' is not set` }] }
     }
     const record: ConnectionStore.Record = {
@@ -889,6 +912,7 @@ export async function create(deps: Input) {
         errors: [{ path: ["authSchemeID"], message: `A ${input.scope} connection for this scheme already exists` }],
       }
     }
+    await placed?.(record.id, record.toolboxID)
     await refreshConnections()
     await recordConnection("config.connection.created", record, actor.id)
     return { connection: connectionMetadata(record) }
@@ -1023,7 +1047,10 @@ export async function create(deps: Input) {
 
   async function removeConnection(id: string, actor: Auth.Actor): Promise<boolean> {
     const record = await connectionStore.get(id)
-    if (!record || !Access.canManage(record.ownerID, actor)) return false
+    if (!record) return false
+    if (record.scope === "shared") {
+      if (!(mayManageShared ? mayManageShared(record.toolboxID, actor) : Access.isAdmin(actor))) return false
+    } else if (!Access.canManage(record.ownerID, actor)) return false
     const removed = await deleteConnection(record, actor.id)
     if (removed) await refreshConnections()
     return removed
@@ -1041,7 +1068,11 @@ export async function create(deps: Input) {
       return {
         errors: [{ path: ["authSchemeID"], message: "OAuth start needs an authorization-code auth scheme" }],
       }
-    if (input.scope === "shared") Access.requireAdmin(actor)
+    if (input.scope === "shared") {
+      if (mayManageShared) {
+        if (!mayManageShared(input.toolboxID, actor)) throw new Access.ForbiddenError("Workspace admin role required")
+      } else Access.requireAdmin(actor)
+    }
     const configuredOrigin = options.env?.XONE_PUBLIC_ORIGIN?.trim()
     if (!configuredOrigin)
       return {

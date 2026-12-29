@@ -10,7 +10,8 @@ import { ClientTransport } from "./transport"
 export function create({ send, read }: ClientTransport.Transport) {
   return {
     agent: {
-      list: async () => read(await send(Api.routes.agent.list), Api.routes.agent.list.response),
+      list: async (query: { workspaceID?: string } = {}) =>
+        read(await send(Api.routes.agent.list, { query }), Api.routes.agent.list.response),
       /** Fields left out take the spec's defaults. */
       create: async (input: z.input<typeof AgentSpec.Input>) =>
         read(await send(Api.routes.agent.create, { body: input }), Api.routes.agent.create.response),
@@ -116,7 +117,8 @@ export function create({ send, read }: ClientTransport.Transport) {
           Api.routes.agent.rebaseChange.response,
         ),
       remove: async (agentID: string) => void (await send(Api.routes.agent.remove, { params: { agentID } })),
-      specs: async () => read(await send(Api.routes.agent.specs), Api.routes.agent.specs.response),
+      specs: async (query: { workspaceID?: string } = {}) =>
+        read(await send(Api.routes.agent.specs, { query }), Api.routes.agent.specs.response),
       scores: async (agentID: string) =>
         read(await send(Api.routes.agent.scores, { params: { agentID } }), Api.routes.agent.scores.response),
       scoreRuns: async (agentID: string, input: Score.RunsInput) =>

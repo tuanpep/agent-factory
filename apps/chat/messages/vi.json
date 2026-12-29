@@ -126,6 +126,9 @@
       "agent": "Trợ lý"
     }
   },
+  "Workspace": {
+    "switch": "Không gian"
+  },
   "Agent": {
     "title": "Trò chuyện",
     "newChat": "Cuộc trò chuyện mới",

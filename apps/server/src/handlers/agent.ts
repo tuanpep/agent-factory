@@ -15,7 +15,20 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
       : new Map<string, string>()
   return (
     new Hono()
-      .get(Api.routes.agent.list.path, () => Http.json(app.engine.summaries()))
+      .get(Api.routes.agent.list.path, async (c) => {
+        const query = Http.query(c.req.raw, Api.routes.agent.list.query)
+        if ("response" in query) return query.response
+        const actor = Middleware.actorOf(c)
+        const allowed = new Set(
+          app.workspaces.visible(
+            "agent",
+            app.engine.summaries().map((agent) => agent.id),
+            actor,
+            query.data.workspaceID,
+          ),
+        )
+        return Http.json(app.engine.summaries().filter((agent) => allowed.has(agent.id)))
+      })
       .post(Api.routes.agent.create.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.create.body)
         if ("response" in input) return input.response
@@ -145,9 +158,13 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         if (removed === false) return missing()
         return removed === true ? Http.empty() : Http.invalid(removed.errors)
       })
-      .get(Api.routes.agent.specs.path, async () => {
+      .get(Api.routes.agent.specs.path, async (c) => {
+        const query = Http.query(c.req.raw, Api.routes.agent.specs.query)
+        if ("response" in query) return query.response
         const lookup = await lookupNames()
-        return Http.json(app.agents.list().map((detail) => namedDetail(detail, lookup)))
+        return Http.json(
+          app.agents.list(Middleware.actorOf(c), query.data.workspaceID).map((detail) => namedDetail(detail, lookup)),
+        )
       })
       // Saved agent test cases and runs (registry v2 phase 4). `tests/run` is registered before `:testID`.
       .post(Api.routes.agentTest.generate.path, async (c) => {

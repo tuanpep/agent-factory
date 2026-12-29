@@ -48,6 +48,8 @@ export interface Input {
   /** Recompiles agents after a base is saved or removed. */
   refresh: () => void
   zodErrors: (issues: readonly { path: PropertyKey[]; message: string }[]) => AgentSpecContract.FieldError[]
+  hidden?: (baseID: string, actor: Auth.Actor) => boolean
+  placed?: (baseID: string, actor: Auth.Actor) => Promise<void>
 }
 
 export async function create(deps: Input) {
@@ -55,7 +57,8 @@ export async function create(deps: Input) {
   /** Compile cache of the stored bases: agents compile and the knowledge tool resolves access from it. */
   const records = new Map<string, Knowledge.Info>()
   for (const base of await store.listBases()) records.set(base.id, base)
-  const canRead = (base: Knowledge.Info, actor?: Auth.Actor) => !actor || Access.canReadKnowledge(base, actor)
+  const canRead = (base: Knowledge.Info, actor?: Auth.Actor) =>
+    (!actor || Access.canReadKnowledge(base, actor)) && !(actor && deps.hidden?.(base.id, actor))
   const requireManage = (base: Knowledge.Info, actor: Auth.Actor) => {
     if (!Access.canManage(base.ownerID, actor))
       throw new Access.ForbiddenError("Only the knowledge base owner or an admin may change it")
@@ -366,6 +369,7 @@ export async function create(deps: Input) {
         }
         const saved = await store.createBase(base)
         records.set(saved.id, saved)
+        await deps.placed?.(saved.id, actor)
         deps.refresh()
         return { base: structuredClone(saved) }
       }),

@@ -1,0 +1,160 @@
+export * as Workspace from "./workspace"
+
+import { z } from "zod"
+
+import { Auth } from "./auth"
+import { Id } from "./id"
+import { Secret } from "./secret"
+
+/** Workspace role, lowest to highest. A higher role includes the rights of the roles below it. */
+export const Role = z.enum(["viewer", "builder", "operator", "admin"])
+export type Role = z.infer<typeof Role>
+
+export const ROLE_RANK: Record<Role, number> = { viewer: 1, builder: 2, operator: 3, admin: 4 }
+
+export const State = z.enum(["active", "archived"])
+export type State = z.infer<typeof State>
+
+const Slug = z
+  .string()
+  .trim()
+  .regex(/^[a-z0-9][a-z0-9-]{0,39}$/, "Use a slug of lowercase letters, digits and -")
+
+const Name = z.string().trim().min(1, "Use a workspace name").max(80, "Use a workspace name of at most 80 characters")
+
+/** Optional overrides that may only narrow the install settings. */
+export const SettingsSubset = z
+  .object({
+    defaultAgent: z.string().min(1).optional(),
+    artifactRetentionDays: z.number().int().positive().optional(),
+  })
+  .strict()
+export type SettingsSubset = z.infer<typeof SettingsSubset>
+
+export const Info = z.object({
+  id: Id.Workspace,
+  slug: Slug,
+  name: Name,
+  state: State,
+  settings: SettingsSubset.default({}),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+export type Info = z.infer<typeof Info>
+
+export const CreateInput = z.object({
+  name: Name,
+  slug: Slug,
+})
+export type CreateInput = z.infer<typeof CreateInput>
+
+export const UpdateInput = z.object({
+  name: Name.optional(),
+  settings: SettingsSubset.optional(),
+})
+export type UpdateInput = z.infer<typeof UpdateInput>
+
+/** One workspace the signed-in account may enter, with the effective role. */
+export const MembershipSummary = z.object({
+  id: Id.Workspace,
+  slug: Slug,
+  name: Name,
+  role: Role,
+})
+export type MembershipSummary = z.infer<typeof MembershipSummary>
+
+export const Member = z.object({
+  userID: Id.User,
+  name: z.string(),
+  email: z.string(),
+  role: Role,
+  /** Direct membership role, absent when the role comes only from a team grant. */
+  directRole: Role.optional(),
+})
+export type Member = z.infer<typeof Member>
+
+export const MemberInput = z.object({
+  userID: Id.User,
+  role: Role,
+})
+export type MemberInput = z.infer<typeof MemberInput>
+
+export const MembersInput = z.object({
+  members: z.array(MemberInput).max(500),
+})
+export type MembersInput = z.infer<typeof MembersInput>
+
+export const InviteInput = z.object({
+  email: z.string().min(1),
+  name: z.string().min(1),
+  role: Role.default("viewer"),
+})
+export type InviteInput = z.infer<typeof InviteInput>
+
+export const InviteResult = z.object({
+  user: Auth.User,
+  membership: Member,
+  /** Present when the invite created an account that still has to accept the link. */
+  link: z.string().min(1).optional(),
+  expiresAt: z.string().optional(),
+})
+export type InviteResult = z.infer<typeof InviteResult>
+
+export const TeamRole = z.enum(["lead", "member"])
+export type TeamRole = z.infer<typeof TeamRole>
+
+export const Team = z.object({
+  id: Id.Team,
+  workspaceID: Id.Workspace,
+  name: Name,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+export type Team = z.infer<typeof Team>
+
+export const TeamCreateInput = z.object({
+  name: Name,
+  /** Workspace role every current team member receives. */
+  grant: Role.default("viewer"),
+})
+export type TeamCreateInput = z.infer<typeof TeamCreateInput>
+
+export const TeamMember = z.object({
+  userID: Id.User,
+  name: z.string(),
+  role: TeamRole,
+})
+export type TeamMember = z.infer<typeof TeamMember>
+
+export const TeamDetail = Team.extend({
+  grant: Role,
+  members: z.array(TeamMember),
+})
+export type TeamDetail = z.infer<typeof TeamDetail>
+
+export const TeamUpdateInput = z.object({
+  name: Name.optional(),
+  grant: Role.optional(),
+  members: z
+    .array(z.object({ userID: Id.User, role: TeamRole }))
+    .max(500)
+    .optional(),
+})
+export type TeamUpdateInput = z.infer<typeof TeamUpdateInput>
+
+export const SecretMetadata = Secret.Metadata.extend({
+  workspaceID: Id.Workspace,
+})
+export type SecretMetadata = z.infer<typeof SecretMetadata>
+
+/** `GET /api/auth/me`: the account plus the workspaces it may enter. */
+export const Me = Auth.User.extend({
+  installRole: Auth.Role,
+  workspaces: z.array(MembershipSummary),
+})
+export type Me = z.infer<typeof Me>
+
+export const ListQuery = z.object({
+  workspaceID: Id.Workspace.optional(),
+})
+export type ListQuery = z.infer<typeof ListQuery>

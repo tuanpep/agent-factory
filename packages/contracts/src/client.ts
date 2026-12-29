@@ -8,6 +8,7 @@ import { AutomationClient } from "./client/automation"
 import { ToolboxClient } from "./client/toolbox"
 import { RegistryClient } from "./client/registry"
 import { RunClient } from "./client/run"
+import { WorkspaceClient } from "./client/workspace"
 import { ClientTransport } from "./client/transport"
 
 export { Error, type ExportedFile, type Options } from "./client/transport"
@@ -23,12 +24,15 @@ export function create(options: ClientTransport.Options = {}) {
   const toolbox = ToolboxClient.create(transport)
   const registry = RegistryClient.create(transport)
   const run = RunClient.create(transport)
+  const workspace = WorkspaceClient.create(transport)
 
   return {
     health: platform.health,
     auth: identity.auth,
     token: identity.token,
     user: identity.user,
+    workspace: workspace.workspace,
+    team: workspace.team,
     runAs: identity.runAs,
     secret: identity.secret,
     keyring: identity.keyring,

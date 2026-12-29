@@ -39,8 +39,20 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
   return new Hono()
     .route("/", connectionHandlers(app, identity))
     .get(Api.routes.toolbox.list.path, async (c) => {
+      const query = Http.query(c.req.raw, Api.routes.toolbox.list.query)
+      if ("response" in query) return query.response
+      const actor = Middleware.actorOf(c)
       const lookup = await names()
-      return Http.json(toolboxes.list(Middleware.actorOf(c)).map((summary) => named(summary, lookup)))
+      const listed = toolboxes.list(actor)
+      const allowed = new Set(
+        app.workspaces.visible(
+          "toolbox",
+          listed.map((item) => item.id),
+          actor,
+          query.data.workspaceID,
+        ),
+      )
+      return Http.json(listed.filter((item) => allowed.has(item.id)).map((summary) => named(summary, lookup)))
     })
     .post(Api.routes.toolbox.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.toolbox.create.body)

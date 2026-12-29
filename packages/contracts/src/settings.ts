@@ -364,6 +364,15 @@ export const Info = z.object({
         .prefault({}),
     })
     .prefault({}),
+  /**
+   * Workspace isolation. Off (the default) keeps a single-workspace install behaving as it did before workspaces.
+   * A second workspace may be created only while this is on.
+   */
+  workspaces: z
+    .object({
+      enforce: z.boolean().default(false),
+    })
+    .prefault({}),
   /** Browser and bearer session lifetimes. Idle slides forward on use; absolute caps total age. */
   session: z
     .object({

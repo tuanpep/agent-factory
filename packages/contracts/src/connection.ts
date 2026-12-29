@@ -39,8 +39,10 @@ export const Metadata = z.strictObject({
   authSchemeID: Toolbox.AuthSchemeID,
   scope: Scope,
   status: Status,
-  /** The owning user of a personal connection; null for a shared org connection. */
+  /** The owning user of a personal connection; null for a shared connection. */
   ownerID: Id.User.nullable(),
+  /** Workspace of a shared connection. Absent on personal connections and on records stored before workspaces. */
+  workspaceID: Id.Workspace.nullable().optional(),
   ownerName: z.string().nullable(),
   /** Scopes the provider granted. Empty for non-OAuth schemes. */
   scopes: z.array(z.string()).default([]),

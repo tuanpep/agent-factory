@@ -360,6 +360,7 @@ export const ListQuery = z.object({
   topLevel: z.enum(["true"]).optional(),
   /** Only runs that belong to no session. */
   sessionless: z.enum(["true"]).optional(),
+  workspaceID: z.string().optional(),
 })
 export type ListQuery = z.infer<typeof ListQuery>
 

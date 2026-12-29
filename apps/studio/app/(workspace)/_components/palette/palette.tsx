@@ -65,7 +65,7 @@ function PaletteContent({ onClose }: { onClose: () => void }) {
     }));
   // A destination with tabs is listed tab by tab, so each page is found by its own name.
   const pages = [
-    ...navigationGroups(user.role).flatMap((group) =>
+    ...navigationGroups(user).flatMap((group) =>
       group.items.flatMap((item) =>
         item.area
           ? tabPages(item.area, tShell(`nav.${item.label}`))

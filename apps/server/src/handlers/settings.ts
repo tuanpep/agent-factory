@@ -40,11 +40,13 @@ export function settingsHandlers(app: Builder.Info, options: { holders: (name: s
         ? Http.error("bad_request", saved.errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
         : Http.json(saved)
     })
-    .get(Api.routes.settings.preferences.path, async () => Http.json(await app.preferences.get()))
+    .get(Api.routes.settings.preferences.path, async (c) =>
+      Http.json(await app.preferences.get(Middleware.actorOf(c), c.req.query("workspaceID"))),
+    )
     .patch(Api.routes.settings.updatePreferences.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.settings.updatePreferences.body)
       if ("response" in input) return input.response
-      const saved = await app.preferences.update(input.data)
+      const saved = await app.preferences.update(input.data, Middleware.actorOf(c), c.req.query("workspaceID"))
       return "conflict" in saved ? Http.conflict(saved.conflict.fields, saved.conflict.current) : Http.json(saved)
     })
 }

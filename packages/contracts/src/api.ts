@@ -8,6 +8,7 @@ import { AutomationRoutes } from "./api/automation"
 import { ToolboxRoutes } from "./api/toolbox"
 import { RegistryRoutes } from "./api/registry"
 import { RunRoutes } from "./api/run"
+import { WorkspaceRoutes } from "./api/workspace"
 
 export { SyncChange, SyncInput, SyncResult } from "./api/toolbox"
 
@@ -21,6 +22,8 @@ export const routes = {
   auth: IdentityRoutes.auth,
   token: IdentityRoutes.token,
   user: IdentityRoutes.user,
+  workspace: WorkspaceRoutes.workspace,
+  team: WorkspaceRoutes.team,
   runAs: IdentityRoutes.runAs,
   secret: IdentityRoutes.secret,
   keyring: IdentityRoutes.keyring,
