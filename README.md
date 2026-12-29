@@ -2058,6 +2058,11 @@ Downloading a linked file needs the same bearer token. A link starts with `XONE_
 it, with the address the client used (behind a proxy, `x-forwarded-host` when `XONE_ALLOWED_HOSTS` allows it, and
 `x-forwarded-proto`). The task is labelled as untrusted input.
 
+An app a person signed in to holds a token that cannot open those addresses, so its links read
+`xone://artifacts/<artifactID>` (the address for the person is in the link's `description`). It fetches the file with
+`resources/read` on this endpoint: only files written by runs that the same sign-in started, up to 10 MiB each.
+`resources/list` is empty, and other credentials are offered no resources.
+
 By default each call starts a run with no Yellow Duck session, and a permission `ask`, question or connection request is
 refused at once because no person is present. Add `?session=true` (or `?session=1`) to the endpoint URL to opt in to
 mapping one MCP session to one Yellow Duck session: the first `ask_<agent>` call creates it, and later calls in the same MCP
