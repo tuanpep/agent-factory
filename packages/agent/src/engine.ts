@@ -1467,6 +1467,8 @@ export function create(options: Options) {
         : isUnattendedOrigin(info.origin)
           ? (settings.unattendedOnAsk ?? "reject")
           : undefined
+    // An A2A caller may answer a question, but never approve a tool or connect an account.
+    const approvalsOnAsk = info.origin?.kind === "a2a" ? "reject" : unattendedOnAsk
     rulesets.set(info.id, rules)
     // A conversation's runs share one scope, as do an integration caller's, so an unresolved write is not sent again by
     // its next run.
@@ -1588,13 +1590,15 @@ export function create(options: Options) {
             noRemember,
             settings.permissionTimeoutMs,
             info.userID,
-            unattendedOnAsk,
+            approvalsOnAsk,
+            // Said outright: left out, questions would follow the approvals.
+            unattendedOnAsk ?? "wait",
           ),
           // A token client has no page to connect an account on, so its connect asks count as unattended.
           connection: connection.scoped(
             settings.permissionTimeoutMs,
             info.userID,
-            info.origin?.kind === "api" ? (settings.unattendedOnAsk ?? "reject") : unattendedOnAsk,
+            info.origin?.kind === "api" ? (settings.unattendedOnAsk ?? "reject") : approvalsOnAsk,
           ),
           authority: (approvedBy) => authorityOf(info, approvedBy),
           writes: {
@@ -2212,9 +2216,15 @@ export function create(options: Options) {
   /**
    * Accepts one reply to a pending wait. The decision is stored before the waiting call hears of it, so a lost
    * response or a restart shows the same decision, and no retry can continue the run twice. Replying again with the
-   * stored decision answers with it.
+   * stored decision answers with it. `key` names the delivery that carried the reply and is stored with the decision,
+   * so a caller that cannot name the wait again can still tell that its delivery was taken.
    */
-  async function answer(waitID: string, reply: WaitContract.Reply, responder: Responder): Promise<Answer> {
+  async function answer(
+    waitID: string,
+    reply: WaitContract.Reply,
+    responder: Responder,
+    key?: string,
+  ): Promise<Answer> {
     const wait = await getWait(waitID, responder)
     if (!wait) return { kind: "missing" }
     if (reply.attempt !== undefined && reply.attempt !== wait.attempt) return { kind: "closed", wait }
@@ -2240,6 +2250,7 @@ export function create(options: Options) {
         action: reply.action,
         ...(data === undefined ? {} : { data }),
         by: responder.id,
+        ...(key === undefined ? {} : { key }),
       },
       now(),
     )
@@ -2533,7 +2544,7 @@ function isUnattendedOrigin(origin: Run.Origin | undefined): boolean {
 
 /**
  * Whether a taken-over run's caller can no longer be asked. An MCP client is asked over its connection, which ended
- * with that process. An A2A task outlives it, so only a caller that never could answer is refused. A run stored without
+ * with that process. An A2A task outlives it, so only a caller that never could answer is refused its questions. A run stored without
  * the fact is left to wait.
  */
 function lostCaller(origin: Run.Origin | undefined): boolean {

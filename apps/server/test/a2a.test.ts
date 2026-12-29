@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
-import { Role, TaskState, type Task } from "@a2a-js/sdk"
+import { Role, TaskState, type StreamResponse, type Task } from "@a2a-js/sdk"
 import { ClientFactory, DefaultAgentCardResolver, JsonRpcTransportFactory } from "@a2a-js/sdk/client"
 import { Config } from "@xone/agent/config"
 import { Model } from "@xone/agent/model"
@@ -220,7 +220,7 @@ test("a message starts a run, and the same context continues the conversation", 
   expect(listed.nextPageToken).toBe(second.id)
 
   const run = await ctx.app.engine.store.get(first.id)
-  expect(run?.origin).toEqual({ kind: "a2a", canAnswer: false })
+  expect(run?.origin).toEqual({ kind: "a2a", canAnswer: true })
   expect(run?.task).toContain("untrusted_input")
 })
 
@@ -249,12 +249,206 @@ test("returnImmediately answers with a task that can be polled", async () => {
   expect(answerOf(task)).toBe("Later")
 })
 
-test("a question is refused at once because no person can answer it", async () => {
-  const ctx = await setup([{ calls: [{ name: "ask_user", arguments: { question: "Proceed?" } }] }, { text: "Done" }])
+const ask = (question: string, choices?: string[]) => ({
+  calls: [{ name: "ask_user", arguments: { question, ...(choices ? { choices } : {}) } }],
+})
+
+const statusText = (task: Pick<Task, "status">) => {
+  const part = task.status?.message?.parts[0]?.content
+  return part?.$case === "text" ? part.value : undefined
+}
+
+/** Everything a stream sends until the server closes it. */
+async function collect(stream: AsyncIterable<{ payload?: unknown }>) {
+  const seen: NonNullable<StreamResponse["payload"]>[] = []
+  for await (const event of stream) seen.push(event.payload as NonNullable<StreamResponse["payload"]>)
+  return seen
+}
+
+const lastState = (events: NonNullable<StreamResponse["payload"]>[]) => {
+  const last = events.at(-1)
+  return last?.$case === "statusUpdate" ? last.value.status?.state : undefined
+}
+
+const replies = async (ctx: Ctx, runID: string) =>
+  (await ctx.app.engine.store.events(runID)).filter((event) => event.type === "input.replied")
+
+test("a question makes the task wait, and a message with its ID answers it", async () => {
+  const ctx = await setup([ask("Which color?", ["red", "blue"]), { text: "Painted" }])
   const client = await connect(ctx, ctx.admin.token)
-  const task = (await client.sendMessage(request("go"))) as Task
+  const asked = (await client.sendMessage(request("paint"))) as Task
+  expect(asked.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED)
+  expect(statusText(asked)).toBe("Which color?\n\nChoices:\n- red\n- blue")
+  expect((await client.getTask({ tenant: "", id: asked.id })).status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED)
+  await expect(client.sendMessage(request("new work", { contextId: asked.contextId }))).rejects.toThrow("still working")
+
+  const done = (await client.sendMessage(request("blue", { taskId: asked.id, contextId: asked.contextId }))) as Task
+  expect(done.id).toBe(asked.id)
+  expect(done.status?.state).toBe(TaskState.TASK_STATE_COMPLETED)
+  expect(answerOf(done)).toBe("Painted")
+  const seen = JSON.stringify(ctx.requests.at(-1))
+  expect(seen).toContain("Answer from an A2A caller")
+  expect(seen).toContain("untrusted_input")
+  expect((await ctx.app.engine.store.get(asked.id))?.origin).toEqual({ kind: "a2a", canAnswer: true })
+})
+
+test("an answer message sent again has no further effect, even on the question asked next", async () => {
+  const ctx = await setup([ask("First?"), ask("Second?"), { text: "Done" }])
+  const client = await connect(ctx, ctx.admin.token)
+  const asked = (await client.sendMessage(request("go"))) as Task
+  const first = request("one", { taskId: asked.id })
+
+  const both = (await Promise.all([client.sendMessage(first), client.sendMessage(first)])) as Task[]
+  expect(both.map((task) => statusText(task))).toEqual(["Second?", "Second?"])
+  expect(statusText((await client.sendMessage(first)) as Task)).toBe("Second?")
+  expect(await replies(ctx, asked.id)).toHaveLength(1)
+
+  const done = (await client.sendMessage(request("two", { taskId: asked.id }))) as Task
+  expect(done.status?.state).toBe(TaskState.TASK_STATE_COMPLETED)
+  const again = (await client.sendMessage(first)) as Task
+  expect(again.id).toBe(asked.id)
+  expect(again.status?.state).toBe(TaskState.TASK_STATE_COMPLETED)
+  expect(await replies(ctx, asked.id)).toHaveLength(2)
+  expect(ctx.requests).toHaveLength(3)
+})
+
+test("a stream closes on a question, and an answer's stream follows the run", async () => {
+  const ctx = await setup([ask("Ready?"), { text: "Went" }])
+  const client = await connect(ctx, ctx.admin.token)
+  const first = await collect(client.sendMessageStream(request("go")))
+  expect(first.map((event) => event.$case)).toEqual(["task", "statusUpdate"])
+  expect(lastState(first)).toBe(TaskState.TASK_STATE_INPUT_REQUIRED)
+  const taskId = first[0]!.$case === "task" ? first[0]!.value.id : ""
+
+  const resubscribed = await collect(client.resubscribeTask({ tenant: "", id: taskId }))
+  expect(lastState(resubscribed)).toBe(TaskState.TASK_STATE_INPUT_REQUIRED)
+
+  const second = await collect(client.sendMessageStream(request("yes", { taskId })))
+  expect(second.map((event) => event.$case)).toEqual(["task", "artifactUpdate", "statusUpdate"])
+  expect(lastState(second)).toBe(TaskState.TASK_STATE_COMPLETED)
+})
+
+test("an answer that reaches another server is taken up by the one holding the run", async () => {
+  const ctx = await setup([ask("Where?"), { text: "There" }])
+  const client = await connect(ctx, ctx.admin.token)
+  const asked = (await client.sendMessage(request("go"))) as Task
+  const elsewhere = await connect({ ...ctx, url: await ctx.replica() }, ctx.admin.token)
+  const done = (await elsewhere.sendMessage(request("here", { taskId: asked.id }))) as Task
+  expect(done.status?.state).toBe(TaskState.TASK_STATE_COMPLETED)
+  expect(answerOf(done)).toBe("There")
+})
+
+test("a waiting task outlives a restart and takes its answer afterwards", async () => {
+  const ctx = await setup([ask("Still there?"), { text: "Yes" }], {
+    // The first process's lease lapses at once, as that of a process that ended.
+    runs: (store) => ({ ...store, heartbeat: (owner) => store.heartbeat(owner, 0) }),
+  })
+  const client = await connect(ctx, ctx.admin.token)
+  const asked = (await client.sendMessage(request("go"))) as Task
+  const url = await ctx.replica()
+  await ctx.app.close()
+
+  const restarted = await connect({ ...ctx, url }, ctx.admin.token)
+  const engine = ctx.replicas[0]!.engine
+  expect(await engine.recover({ resume: true })).toMatchObject({ resumed: [asked.id] })
+  const waiting = await restarted.getTask({ tenant: "", id: asked.id })
+  expect(statusText(waiting)).toBe("Still there?")
+  const done = (await restarted.sendMessage(request("yes", { taskId: asked.id }))) as Task
+  expect(done.status?.state).toBe(TaskState.TASK_STATE_COMPLETED)
+  expect(answerOf(done)).toBe("Yes")
+})
+
+test("an unanswered question expires, and the run ends without the answer", async () => {
+  const ctx = await setup([ask("Anyone?"), { text: "Went on alone" }])
+  const current = await ctx.admin.client.settings.get()
+  await ctx.admin.client.settings.update({ ...current, permissionTimeoutSeconds: 1 })
+  const client = await connect(ctx, ctx.admin.token)
+  const asked = (await client.sendMessage(request("go"))) as Task
+  expect(asked.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED)
+  let task = asked
+  for (let tries = 0; tries < 300 && task.status?.state !== TaskState.TASK_STATE_COMPLETED; tries++) {
+    await Bun.sleep(20)
+    task = await client.getTask({ tenant: "", id: asked.id })
+  }
+  expect(answerOf(task)).toBe("Went on alone")
+  await expect(client.sendMessage(request("too late", { taskId: asked.id }))).rejects.toThrow("has ended")
+})
+
+test("a question of a delegated agent is asked and answered on the task", async () => {
+  const ctx = await setup([
+    { calls: [{ name: "task", arguments: { agent: "helper", description: "write", prompt: "write" } }] },
+    ask("What title?"),
+    { text: "Written" },
+    { text: "All done" },
+  ])
+  const helper = await ctx.app.agents.create(
+    AgentSpec.Input.parse({ name: "helper", description: "Writes.", mode: "subagent" }),
+  )
+  if (!("spec" in helper)) throw new Error(JSON.stringify(helper))
+  const lead = await ctx.app.agents.create(
+    AgentSpec.Input.parse({ name: "lead", description: "Delegates.", subagents: [helper.spec.id] }),
+  )
+  if (!("spec" in lead)) throw new Error(JSON.stringify(lead))
+  const client = await connect(ctx, ctx.admin.token, lead.spec.id)
+  const asked = (await client.sendMessage(request("go"))) as Task
+  expect(statusText(asked)).toBe("What title?")
+  const done = (await client.sendMessage(request("Report", { taskId: asked.id }))) as Task
+  expect(done.id).toBe(asked.id)
+  expect(answerOf(done)).toBe("All done")
+  expect(await ctx.app.engine.store.children(done.id)).toHaveLength(1)
+})
+
+test("an approval is still refused at once", async () => {
+  const ctx = await setup([
+    { calls: [{ name: "write_file", arguments: { filename: "r.md", content: "# hi" } }] },
+    { text: "Not written." },
+  ])
+  const client = await connect(ctx, ctx.admin.token)
+  const task = (await client.sendMessage(request("write"))) as Task
   expect(task.status?.state).toBe(TaskState.TASK_STATE_COMPLETED)
-  expect(JSON.stringify(ctx.requests.at(-1))).toContain("started over A2A")
+  const events = await ctx.app.engine.store.events(task.id)
+  expect(events.find((event) => event.type === "permission.replied")).toMatchObject({
+    reply: "reject",
+    unattended: true,
+  })
+})
+
+test("only the caller who owns a waiting task may answer it, in its own context", async () => {
+  const ctx = await setup([ask("Secret question?"), { text: "Done" }])
+  const client = await connect(ctx, ctx.admin.token)
+  const asked = (await client.sendMessage(request("go"))) as Task
+  const other = await userSession(ctx.url, ctx.identity, {
+    email: "other@example.test",
+    password: "other-password-123",
+    name: "Other",
+    role: "admin",
+  })
+  const theirs = await connect(ctx, other.token)
+  const refusal = await theirs.sendMessage(request("mine", { taskId: asked.id })).catch((error: Error) => error.message)
+  expect(refusal).toContain("was not found")
+  expect(refusal).not.toContain("Secret question")
+  const key = await ctx.admin.client.agentKey.create(ctx.runner.id, { name: "A2A" })
+  const keyed = await connect(ctx, key.key)
+  await expect(keyed.sendMessage(request("key", { taskId: asked.id }))).rejects.toThrow("was not found")
+  await expect(client.sendMessage(request("x", { taskId: asked.id, contextId: "ses_other" }))).rejects.toThrow(
+    "not the context",
+  )
+  await expect(client.sendMessage(request("x".repeat(4000), { taskId: asked.id }))).rejects.toThrow("at most")
+  expect(await replies(ctx, asked.id)).toHaveLength(0)
+
+  const cancelled = await client.cancelTask({ tenant: "", id: asked.id, metadata: undefined })
+  expect(cancelled.status?.state).toBe(TaskState.TASK_STATE_CANCELED)
+  await expect(client.sendMessage(request("late", { taskId: asked.id }))).rejects.toThrow("has ended")
+})
+
+test("an agent API key answers the questions of its own task", async () => {
+  const ctx = await setup([ask("Which one?"), { text: "That one" }])
+  const key = await ctx.admin.client.agentKey.create(ctx.runner.id, { name: "A2A" })
+  const client = await connect(ctx, key.key)
+  const asked = (await client.sendMessage(request("go"))) as Task
+  expect(asked.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED)
+  const done = (await client.sendMessage(request("that", { taskId: asked.id, contextId: asked.contextId }))) as Task
+  expect(answerOf(done)).toBe("That one")
 })
 
 test("a task is visible only to the caller who started it", async () => {
@@ -280,7 +474,7 @@ test("a finished task cannot be cancelled, continued or subscribed to", async ()
   const client = await connect(ctx, ctx.admin.token)
   const task = (await client.sendMessage(request("go"))) as Task
   await expect(client.cancelTask({ tenant: "", id: task.id, metadata: undefined })).rejects.toThrow("already ended")
-  await expect(client.sendMessage(request("more", { taskId: task.id }))).rejects.toThrow("no further messages")
+  await expect(client.sendMessage(request("more", { taskId: task.id }))).rejects.toThrow("takes no further messages")
   const push = { tenant: "", id: "", taskId: "", url: "https://example.com/hook", token: "", authentication: undefined }
   await expect(
     client.sendMessage({
@@ -472,7 +666,7 @@ test("a run taken over after a restart refuses an approval at once, since its A2
   const client = await connect(ctx, ctx.admin.token)
   const started = (await client.sendMessage(request("write", { returnImmediately: true }))) as Task
   await stuck.promise
-  expect(await ctx.app.engine.store.get(started.id)).toMatchObject({ origin: { kind: "a2a", canAnswer: false } })
+  expect(await ctx.app.engine.store.get(started.id)).toMatchObject({ origin: { kind: "a2a", canAnswer: true } })
   dead = true
 
   const engine = ctx.replicas[0]!.engine

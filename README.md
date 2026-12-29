@@ -2106,17 +2106,31 @@ with `a2aServer.enabled` in the platform settings (`PUT /api/settings`).
   Duck session, so sending the returned `contextId` continues the conversation. Agent API keys get no session: each
   message is a new context.
 - A caller reads only the tasks it started over A2A. The task text is labelled as untrusted input.
-- `SendMessage` waits for the run unless `returnImmediately` is set. `SendStreamingMessage` and `SubscribeToTask` send
-  the task, then its artifacts and final status when the run ends; text is not streamed token by token. Disconnecting
-  does not cancel the run; `CancelTask` does.
+- `SendMessage` waits until the run ends or asks a question, unless `returnImmediately` is set.
+  `SendStreamingMessage` and `SubscribeToTask` send the task, then its artifacts and final status when the run ends, or
+  the question when it asks one, and close; text is not streamed token by token. Disconnecting does not cancel the run;
+  `CancelTask` does.
+- When the agent, or an agent it delegated to, asks a question, the task is `TASK_STATE_INPUT_REQUIRED` and its status
+  message holds the question, with any suggested choices listed in the text. Answer by sending a text message with that
+  `taskId` (the `contextId` may be left out, and must be the task's when given); `SendMessage` and `SendStreamingMessage`
+  then follow the same task. The answer may be free text of up to about 3,800 characters and is labelled as untrusted
+  input. Agent API keys answer the questions of their own tasks.
+- The same answer message sent again (same `messageId`) answers nothing else and returns the task. A message to a task
+  that has ended or asks nothing is `UnsupportedOperationError`, another caller's task is `TaskNotFoundError`, and a
+  `contextId` of another context is an invalid-params error.
+- A question stays open for `permissionTimeoutSeconds` (10 minutes by default), across restarts and on any server of
+  the same database (a restarted server resumes the run when run recovery resumes runs). Unanswered, it expires: the
+  agent is told there is no answer and the run goes on to its end. With several questions open, the oldest is shown and
+  answered first.
 - `CancelTask` also stops a run that another server on the same database holds. It waits up to 10 seconds for the run
   to end, then answers with the task as it stands, which may still be `WORKING`.
 - The answer is the artifact named `answer`. Each file the run wrote is another artifact with a download URL that takes
   the same token.
 
-Not supported yet: approvals and questions (no person is present, so they are refused at once; a task never enters
-`INPUT_REQUIRED` or `AUTH_REQUIRED`), push notifications, file and data parts in messages, message history on a task,
-agent keys with an [integration binding](#bound-integrations), and calling other A2A agents.
+Not supported yet: tool approvals and account connections (an A2A caller can grant neither, so they are refused at
+once and a task never enters `AUTH_REQUIRED`), push notifications, file and data parts in messages, message history on
+a task, agent keys with an [integration binding](#bound-integrations), and calling other A2A agents. A run held for an
+admin review or an outside reply stays `WORKING` until that arrives.
 
 ## Bound integrations
 

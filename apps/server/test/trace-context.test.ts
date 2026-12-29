@@ -80,7 +80,8 @@ const answering: Model.Info = {
 /** The first process takes one step, so there is a checkpoint, and then hangs. */
 function hanging() {
   const stuck = Promise.withResolvers<void>()
-  const first = ScriptedModel.create([{ calls: [{ name: "ask_user", arguments: { question: "Go?" } }] }])
+  // One step that waits for no one, so there is a checkpoint to take over from.
+  const first = ScriptedModel.create([{ calls: [{ name: "no_such_tool", arguments: {} }] }])
   let calls = 0
   const model: Model.Info = {
     id: "scripted",

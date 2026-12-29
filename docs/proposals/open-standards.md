@@ -17,11 +17,12 @@ every **W** claim at its source before building.
 | Item | Status |
 | --- | --- |
 | A2A 1.0 server: Agent Card, send, stream, get, list, cancel and subscribe | Built, off until an admin turns it on |
+| A2A `input-required` for `ask_user` questions | Built |
 | Agent Skills folders with nested files | Built; scripts are not run |
 | Standard Webhooks signatures | Built |
 | W3C Trace Context: inbound `traceparent` on runs started over HTTP, A2A and MCP | Built |
 | MCP sign-in (AGE-32; then AGE-40, 48, 49, 56, 57, 60) | Planned; design approved |
-| A2A `input-required`, `auth-required` and push notifications | Planned |
+| A2A `auth-required` and push notifications | Planned |
 | Calling external A2A agents | Planned, later |
 | Agent Plugins 1.1.0 import and export | Planned |
 | OpenAPI description of our API | Planned |
@@ -76,7 +77,7 @@ Sizes are relative guesses, not estimates.
 
 Serve one published agent first. Calling external A2A agents is a separate, later step.
 
-Built: the JSON-RPC server, without the input-required, auth-required and push notification rows below. The protocol
+Built: the JSON-RPC server, with input-required, without the auth-required and push notification rows below. The protocol
 version is `1.0`; the latest specification release is the patch 1.0.1.
 
 | A2A | Yellow Duck |

@@ -4,7 +4,7 @@ Start with [Agent expansion](proposals/agent-expansion.md) for the agent capabil
 
 1. For **current behavior**, use [the repository README](../README.md) for orientation and verify against [contracts](../packages/contracts/src/api.ts), [route policy](../apps/server/src/auth/policy.ts), handlers, service/store source and tests. Where descriptions disagree, the source at the revision in use governs.
 2. For **Studio design**, [Design language](proposals/studio-design-language.md) governs visual language and templates; [Form UX](proposals/studio-forms-ux.md) covers field behavior and interactions. Use the consolidation documents for Studio scope and rollout gates.
-3. For **API and recovery behavior**, see [HTTP API](../README.md#http-api) and [How a run flows](../README.md#how-a-run-flows). Security decisions apply within their stated scope.
+3. For **API and recovery behavior**, see [HTTP API](../README.md#http-api) and [How a run flows](../README.md#how-a-run-flows). Security decisions apply within their stated scope. The routes integrators may rely on, and the compatibility rule, are in [Public API](public-api.md).
 
 Other starting points: [Project profile](profile/README.md) (historical snapshot), [security notes](security/), and [use cases](usecases/).
 

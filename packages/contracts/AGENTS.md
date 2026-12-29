@@ -45,6 +45,7 @@ parsing and framing.
 | `token-usage.ts` | `TokenUsage.Info`, `empty`, `add`.                                                                                                                                                              |
 | `api.ts`         | `Api.routes` (method, path, body, response, stream), `Api.path`, `Api.STREAM_EVENT`. Composes the route table from the domain files in `api/`. |
 | `api/*.ts`       | The routes of each domain: `agent`, `automation`, `identity`, `memory`, `platform`, `registry`, `run`, `toolbox`. |
+| `api-document.ts` | `ApiDocument.create`: the OpenAPI 3.1 document of the routes marked `public` (`docs/public-api.md`). `openapi.ts` is for importing. |
 | `client.ts`      | `Client.create`: typed fetch client. `run.events` replays then follows, delivering each `seq` once with no gaps; aborting only stops listening. Composes the domain files in `client/`. |
 | `client/*.ts`    | The client methods, in the same domains as `api/`. `transport.ts` sends requests, reads responses and defines `Client.Error`. |
 | `sse.ts`         | `Sse.encode`, `Sse.heartbeat`, `Sse.parser`.                                                                                                                                                    |
