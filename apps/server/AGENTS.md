@@ -35,8 +35,13 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
   TOTP or a passkey, except enrollment/logout/me). `auth/password`, MFA, passkey, identity, secret, user and settings
   routes use `recent` or `admin-recent` (`401 reauth_required`). Resource ownership and admin role checks for toolbox
   writes stay in `@xone/builder`.
-- Auth persistence lives in `@xone/builder`: `identity-store` (accounts, sessions, personal access tokens, link
-  tokens, SSO identities, MFA state and passkeys), `rate-limit` (persisted email/IP throttling), `audit-store`
+- `auth/oauth.ts` issues, exchanges and renews what an app gets when a person signs it in to `/api/mcp` (design:
+  `docs/proposals/mcp-sign-in.md`; no route creates one yet). `auth/middleware.ts` recognizes the access token
+  (`xone_oat_`) before any other credential: it works on the three `mcp.*` routes only, 403 elsewhere, and only when it
+  was issued for `XONE_PUBLIC_ORIGIN` + `/api/mcp`. In `mcp/server.ts` such a caller owns its sessions by grant, its
+  streams close soon after the grant ends, and it approves tools one call at a time or, by default, not at all.
+- Auth persistence lives in `@xone/builder`: `identity-store` (accounts, sessions, personal access tokens, app sign-in
+  grants, link tokens, SSO identities, MFA state and passkeys), `rate-limit` (persisted email/IP throttling), `audit-store`
   (append-only auth audit) and `mailer` (console/SMTP adapter behind `Mailer.Port`).
 - `auth/oidc.ts` is the only `oauth4webapi` importer, `auth/github.ts` is the GitHub OAuth adapter, and `auth/webauthn.ts` is the only `@simplewebauthn/server` importer;
   `auth/totp.ts` uses `node:crypto`. SSO provider client secrets resolve from an admin-owned encrypted secret through the
@@ -74,6 +79,7 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 | `auth/account.ts`        | Email normalization and the public `Auth.User` shape without password hashes.                                                                                                                                                                                             |
 | `auth/password.ts`       | argon2id hashing/verification with a dummy verify for unknown accounts.                                                                                                                                                                                                   |
 | `auth/session.ts`        | Opaque session tokens and SHA-256 digests, idle and absolute expiry, session metadata, and `__Host-xone_session` (Secure) / legacy `xone_session` cookie helpers.                                                                                                         |
+| `auth/oauth.ts`          | Codes, access and refresh tokens and grants for apps signed in over MCP: lifetimes, PKCE and rotation.                                                                                                                                                                    |
 | `auth/throttle.ts`       | Email and IP throttling over the persisted rate-limit store for login, forgot-password, invite-accept and reset-accept attempts.                                                                                                                                          |
 | `auth/policy.ts`         | Central `Api.routes` access-policy matrix (`public`, `authenticated`, `recent`, `admin`, `admin-recent`) and route matching.                                                                                                                                              |
 | `auth/middleware.ts`     | Bearer personal-access-token/cookie actor resolution, token scope enforcement, policy and recent-auth enforcement, MFA enrollment grace gate, unsafe-method and login `Origin` checks, actor helper.                                                                      |

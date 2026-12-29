@@ -47,6 +47,8 @@ const SESSION_IDLE_MS = 60 * 60 * 1000
 const MAX_SESSIONS = 100
 /** How long a finished task and its result stay available unless the client asked for another TTL. */
 const TASK_TTL_MS = 60 * 60 * 1000
+/** How often an open stream checks that its app still has access. */
+const GRANT_CHECK_MS = 30 * 1000
 /** How often a client polling a task is asked to poll again. */
 const TASK_POLL_INTERVAL_MS = 250
 
@@ -56,6 +58,15 @@ const TASK_POLL_INTERVAL_MS = 250
  */
 const UNATTENDED =
   "This run was started from the MCP endpoint, where no person can approve tools or answer questions. Continue without this."
+
+const APPROVALS_REFUSED =
+  "This run was started by a connected app that may not approve tools for the person. Continue without this."
+
+/**
+ * Which approvals a client's answers may give: any the person could, one call at a time, or none. An app a person
+ * signed in to is a program of someone else, so it never gets `always`.
+ */
+type Approvals = "any" | "once" | "none"
 
 /** One 2026-07-28 call whose run may be waiting for the client's answer to come with a retry. */
 interface Pending {
@@ -76,7 +87,7 @@ interface SessionState {
 interface Session {
   transport: WebStandardStreamableHTTPServerTransport
   server: Server
-  /** The credential that opened the session: a token digest, or the agent key's ID. */
+  /** The credential that opened the session: a token digest, the agent key's ID or the app's grant. */
   owner: string
   /** The caller of the latest request, so a changed role counts in a session that is already open. */
   caller: Caller
@@ -88,6 +99,10 @@ interface Session {
 export interface Caller {
   actor: Auth.Actor
   agentKey?: { id: string; agentID: string }
+  /** The app a person signed in to. */
+  grant?: { id: string; clientID: string }
+  approvals: Approvals
+  /** Who MCP sessions and waiting calls belong to. An app's grant, not its token, which is replaced every hour. */
   owner: string
 }
 
@@ -101,7 +116,12 @@ type Elicitor = (params: ElicitRequestFormParams, signal?: AbortSignal) => Promi
  * session for follow-up calls; a client declaring elicitation answers asks and questions through `elicitation/create`;
  * a call with MCP `task` returns a pollable task backed by the run.
  */
-export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, allowedHosts: readonly string[]) {
+export function mcpHandlers(
+  app: Builder.Info,
+  artifacts: Artifacts.Service,
+  allowedHosts: readonly string[],
+  options: { grantLive: (id: string) => Promise<boolean>; grantCheckMs?: number },
+) {
   const sessions = new Map<string, Session>()
   const runTasks = McpTasks.create<Result>({ engine: app.engine })
   const taskMessages = new InMemoryTaskMessageQueue()
@@ -162,11 +182,51 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
 
   function callerOf(c: Context): Caller {
     const agentKey = Middleware.agentKeyOf(c)
+    const grant = Middleware.grantOf(c)
+    if (grant)
+      return {
+        actor: Middleware.actorOf(c),
+        grant: { id: grant.id, clientID: grant.clientID },
+        approvals: grant.approvals ? "once" : "none",
+        owner: `grant:${grant.id}`,
+      }
     return {
       actor: Middleware.actorOf(c),
+      approvals: "any",
       ...(agentKey ? { agentKey } : {}),
       owner: agentKey ? `agent-key:${agentKey.id}` : `credential:${Middleware.credentialHashOf(c)}`,
     }
+  }
+
+  /** Ends an app's response stream soon after its access does, since a stream is only authenticated when it opens. */
+  async function guarded(caller: Caller, answer: Response | Promise<Response>) {
+    const response = await answer
+    const grant = caller.grant
+    if (!grant || !response.body || !response.headers.get("content-type")?.includes("text/event-stream"))
+      return response
+    const reader = response.body.getReader()
+    // Cancelling the reader ends a pending read as if the stream had finished.
+    const stop = (reason?: unknown) => {
+      clearInterval(timer)
+      return reader.cancel(reason).catch(() => undefined)
+    }
+    const timer = setInterval(async () => {
+      if (!(await options.grantLive(grant.id).catch(() => false))) await stop()
+    }, options.grantCheckMs ?? GRANT_CHECK_MS)
+    timer.unref()
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const next = await reader.read().catch((cause: unknown) => {
+          clearInterval(timer)
+          throw cause
+        })
+        if (!next.done) return controller.enqueue(next.value)
+        clearInterval(timer)
+        controller.close()
+      },
+      cancel: stop,
+    })
+    return new Response(body, { status: response.status, headers: response.headers })
   }
 
   function originRefused(c: Context) {
@@ -226,11 +286,11 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
       if ("response" in query) return query.response
       sweep()
       const caller = callerOf(c)
-      if (!(await isLegacyRequest(c.req.raw))) return modern(c.req.raw, caller, query.data.session)
+      if (!(await isLegacyRequest(c.req.raw))) return guarded(caller, modern(c.req.raw, caller, query.data.session))
       const id = c.req.header(SESSION_HEADER)
       if (id !== undefined && !sessions.has(id)) return noSession()
-      if (id !== undefined) return resume(c, caller)
-      return open(c.req.raw, caller, query.data.label, query.data.session)
+      if (id !== undefined) return guarded(caller, resume(c, caller))
+      return guarded(caller, open(c.req.raw, caller, query.data.label, query.data.session))
     })
     .get(Api.routes.mcp.stream.path, (c) => {
       if (!app.settings.current().mcpServer.enabled)
@@ -238,7 +298,8 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
       const refused = originRefused(c)
       if (refused) return refused
       sweep()
-      return resume(c, callerOf(c))
+      const caller = callerOf(c)
+      return guarded(caller, resume(c, caller))
     })
     .delete(Api.routes.mcp.remove.path, (c) => {
       if (!app.settings.current().mcpServer.enabled)
@@ -246,7 +307,8 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
       const refused = originRefused(c)
       if (refused) return refused
       sweep()
-      return resume(c, callerOf(c))
+      const caller = callerOf(c)
+      return guarded(caller, resume(c, caller))
     })
 
   /** One MCP server for a session: its tools are the agents this caller may run right now. */
@@ -316,7 +378,17 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
           : undefined
         void (async () => {
           try {
-            const result = await finishRun(app, artifacts, spec, runID, origin, undefined, undefined, elicit)
+            const result = await finishRun(
+              app,
+              artifacts,
+              spec,
+              runID,
+              origin,
+              caller.approvals,
+              undefined,
+              undefined,
+              elicit,
+            )
             await taskMode.storeTaskResult(task.taskId, "completed", result)
           } catch (cause) {
             const message = cause instanceof Error ? cause.message : String(cause)
@@ -343,7 +415,7 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
               ...(signal ? { signal } : {}),
             })
         : undefined
-      return finishRun(app, artifacts, spec, runID, origin, extra.signal, progress, elicit)
+      return finishRun(app, artifacts, spec, runID, origin, caller.approvals, extra.signal, progress, elicit)
     })
     return server
   }
@@ -392,7 +464,8 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
       const runID = started.runID
       const timeoutMs = app.settings.current().permissionTimeoutSeconds * 1000
       const canElicit = supportsFormElicitation(mcp.server.getClientCapabilities())
-      if (declaresTasksExtension(ctx)) return taskCall(tasks, ctx, spec, runID, origin, canElicit, timeoutMs)
+      if (declaresTasksExtension(ctx))
+        return taskCall(tasks, ctx, spec, runID, origin, caller.approvals, canElicit, timeoutMs)
 
       const exchange: Pending["exchange"] = McpExchange.create(timeoutMs)
       const result = finishRun(
@@ -401,6 +474,7 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
         spec,
         runID,
         origin,
+        caller.approvals,
         undefined,
         exchange.progress,
         canElicit ? exchange.elicit : undefined,
@@ -462,6 +536,7 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
     spec: AgentSpec.Info,
     runID: string,
     origin: string,
+    approvals: Approvals,
     canElicit: boolean,
     timeoutMs: number,
   ) {
@@ -493,7 +568,7 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
       previous = answer.catch(() => undefined)
       return answer
     }
-    void finishRun(app, artifacts, spec, runID, origin, undefined, undefined, canElicit ? elicit : undefined)
+    void finishRun(app, artifacts, spec, runID, origin, approvals, undefined, undefined, canElicit ? elicit : undefined)
       .catch((cause: unknown) =>
         toolError(`The task failed: ${cause instanceof Error ? cause.message : String(cause)}`),
       )
@@ -724,6 +799,7 @@ export async function settle(
   progress?: Progress,
   elicit?: Elicitor,
   unattended = UNATTENDED,
+  approvals: Approvals = "any",
 ): Promise<void> {
   const ended = Promise.withResolvers<void>()
   const unsubscribes: (() => void)[] = []
@@ -752,8 +828,8 @@ export async function settle(
     void engine
       .subscribe(id, 0, (event) => {
         if (event.type === "permission.asked") {
-          if (elicit) void askPermission(engine, event.request, elicit, asked.signal)
-          else engine.permission.reply(event.request.id, "reject", unattended)
+          if (elicit && approvals !== "none") void askPermission(engine, event.request, elicit, asked.signal, approvals)
+          else engine.permission.reply(event.request.id, "reject", elicit ? APPROVALS_REFUSED : unattended)
         } else if (event.type === "input.requested") {
           if (elicit) void askQuestion(engine, event.request, elicit, asked.signal)
           else engine.permission.answerQuestion(event.request.id, unattended)
@@ -793,9 +869,10 @@ async function askPermission(
   request: Permission.Request,
   elicit: Elicitor,
   signal: AbortSignal,
+  approvals: Exclude<Approvals, "none">,
 ) {
   try {
-    const answer = permissionReply(await elicit(permissionForm(request), signal))
+    const answer = permissionReply(await elicit(permissionForm(request, approvals), signal), approvals)
     engine.permission.reply(request.id, answer.reply, answer.message, answer.remember)
   } catch {
     engine.permission.reply(request.id, "reject", UNATTENDED)
@@ -812,7 +889,8 @@ async function askQuestion(engine: Engine.Engine, request: Permission.Question, 
 }
 
 /** The elicitation form for a pending tool approval. */
-function permissionForm(request: Permission.Request): ElicitRequestFormParams {
+function permissionForm(request: Permission.Request, approvals: Exclude<Approvals, "none">): ElicitRequestFormParams {
+  const always = approvals === "any"
   const resources = request.resources.length ? request.resources.join(", ") : "none"
   return {
     mode: "form",
@@ -823,9 +901,11 @@ function permissionForm(request: Permission.Request): ElicitRequestFormParams {
         decision: {
           type: "string",
           title: "Decision",
-          description: "Allow this call once, allow it for the rest of the run, or reject it.",
-          enum: ["once", "always", "reject"],
-          enumNames: ["Allow once", "Always allow in this run", "Reject"],
+          description: always
+            ? "Allow this call once, allow it for the rest of the run, or reject it."
+            : "Allow this call once, or reject it.",
+          enum: always ? ["once", "always", "reject"] : ["once", "reject"],
+          enumNames: always ? ["Allow once", "Always allow in this run", "Reject"] : ["Allow once", "Reject"],
           default: "once",
         },
         message: {
@@ -833,12 +913,16 @@ function permissionForm(request: Permission.Request): ElicitRequestFormParams {
           title: "Reason",
           description: "Optional reason sent to the agent when you reject.",
         },
-        remember: {
-          type: "boolean",
-          title: "Remember approval",
-          description: "When allowing always, save this approval beyond this run.",
-          default: false,
-        },
+        ...(always
+          ? {
+              remember: {
+                type: "boolean" as const,
+                title: "Remember approval",
+                description: "When allowing always, save this approval beyond this run.",
+                default: false,
+              },
+            }
+          : {}),
       },
       required: ["decision"],
     },
@@ -868,12 +952,14 @@ type PermissionAnswer = {
 }
 
 /** Maps an elicitation result onto a permission reply, recording the same `permission.replied` fact as HTTP. */
-function permissionReply(result: ElicitResult): PermissionAnswer {
+function permissionReply(result: ElicitResult, approvals: Exclude<Approvals, "none">): PermissionAnswer {
   if (result.action === "decline") return { reply: "reject", message: "The user declined to approve this tool call." }
   if (result.action === "cancel") return { reply: "reject", message: "The user cancelled this approval request." }
   const content = result.content ?? {}
   const decision = content.decision
   if (decision === "once") return { reply: "once" }
+  if (decision === "always" && approvals === "once")
+    return { reply: "reject", message: "This app may only allow one call at a time." }
   if (decision === "always") return { reply: "always", ...(content.remember === true ? { remember: true } : {}) }
   if (decision === "reject") {
     const message = typeof content.message === "string" && content.message.trim() ? content.message.trim() : undefined
@@ -900,11 +986,12 @@ async function finishRun(
   spec: AgentSpec.Info,
   runID: string,
   origin: string,
+  approvals: Approvals,
   signal?: AbortSignal,
   progress?: Progress,
   elicit?: Elicitor,
 ): Promise<CallToolResult> {
-  await settle(app.engine, runID, signal, progress, elicit)
+  await settle(app.engine, runID, signal, progress, elicit, UNATTENDED, approvals)
   const info = await app.engine.store.get(runID)
   const status = info?.status === "running" ? (signal?.aborted ? "aborted" : "interrupted") : (info?.status ?? "failed")
   const answer = info?.answer ?? ""
