@@ -95,7 +95,7 @@ export function a2aHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
       return Http.error("forbidden", "Origin is required and must be allowed")
     const actor = Middleware.actorOf(c)
     const agentKey = Middleware.agentKeyOf(c)
-    const caller: Caller = { actor, agentKey, owner: agentKey?.id ?? actor.id }
+    const caller: Caller = { actor, agentKey, approvals: "none", owner: agentKey?.id ?? actor.id }
     const spec = runnable(app, caller).find((candidate) => candidate.id === c.req.param("agentID"))
     if (!spec) return Http.error("not_found", "No agent with that ID")
     return { caller, spec }

@@ -149,7 +149,12 @@ export type OriginKind = z.infer<typeof OriginKind>
 export const Origin = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("chat") }),
   z.object({ kind: z.literal("api") }),
-  z.object({ kind: z.literal("mcp") }),
+  /** An MCP call. The grant and client are set when an app a person signed in to made it. */
+  z.object({
+    kind: z.literal("mcp"),
+    grantID: z.string().min(1).optional(),
+    clientID: z.string().min(1).optional(),
+  }),
   /** An A2A task. `keyID` is set when an agent API key sent it: that key alone, besides people, may read it. */
   z.object({ kind: z.literal("a2a"), keyID: z.string().min(1).optional() }),
   z.object({ kind: z.literal("cron"), triggerID: z.string().min(1) }),

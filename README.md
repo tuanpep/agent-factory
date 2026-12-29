@@ -272,7 +272,7 @@ overlapping patterns: the last match wins. Restore your recovery setting before 
   `Database.transaction` with explicit local limits; artifact store transactions keep tighter limits (`3s`, `1s`,
   `5s`). Migrations intentionally use a larger budget (`5min`, `1min`, `1min`) because they may wait for another
   process migrating the same database. Password changes/resets and user disable revoke sessions, personal access
-  tokens and link tokens in the same identity-store transaction.
+  tokens, app sign-in grants and link tokens in the same identity-store transaction.
 - HTTP query parsing is centralized in `Http.query`. SSE `after` and `Last-Event-ID` must be non-negative integers or
   the server answers `400 bad_request`; it never silently coerces an invalid cursor. Authenticated API responses
   default to `Cache-Control: no-store`, while SSE keeps `no-cache, no-transform` and attachments keep their own

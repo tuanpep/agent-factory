@@ -32,6 +32,7 @@ import { requestId } from "hono/request-id"
 import { secureHeaders } from "hono/secure-headers"
 
 import { Middleware } from "./auth/middleware"
+import { OAuth } from "./auth/oauth"
 import { Policy } from "./auth/policy"
 import { SecretUses } from "./auth/secret-uses"
 import { Bootstrap } from "./bootstrap"
@@ -104,6 +105,8 @@ type Application = {
   rateLimit: RateLimit.Store
   mailer?: Mailer.Port
   publicUrl?: string
+  /** The address of the MCP endpoint that app tokens are for. Undefined when no trustworthy public origin is set. */
+  mcpResource?: string
   channels: Channels.Service
 }
 
@@ -228,6 +231,15 @@ export async function compose(
     listPersonalAccessTokensForUser: (userID) => identity.listPersonalAccessTokensForUser(userID),
     touchPersonalAccessToken: (tokenHash, now) => identity.touchPersonalAccessToken(tokenHash, now),
     deletePersonalAccessTokenForUser: (userID, id) => identity.deletePersonalAccessTokenForUser(userID, id),
+    createOAuthCode: (code) => identity.createOAuthCode(code),
+    exchangeOAuthCode: (input) => identity.exchangeOAuthCode(input),
+    rotateOAuthToken: (input) => identity.rotateOAuthToken(input),
+    oauthAccess: (accessHash, now) => identity.oauthAccess(accessHash, now),
+    oauthGrant: (id) => identity.oauthGrant(id),
+    listOAuthGrantsForUser: (userID) => identity.listOAuthGrantsForUser(userID),
+    touchOAuthGrant: (id, now) => identity.touchOAuthGrant(id, now),
+    revokeOAuthGrant: (id, now, reason) => identity.revokeOAuthGrant(id, now, reason),
+    deleteExpiredOAuth: (now) => identity.deleteExpiredOAuth(now),
     close: () => identity.close(),
   }
   // A deleted account is unknown, so it no longer lends its toolboxes the server's environment.
@@ -326,6 +338,7 @@ export async function compose(
     rateLimit,
     mailer,
     publicUrl,
+    mcpResource: OAuth.resourceOf(options.env?.XONE_PUBLIC_ORIGIN),
     channels,
   }
 }
@@ -347,9 +360,10 @@ export function create(
     rateLimit,
     mailer,
     publicUrl,
+    mcpResource,
     channels,
   }: Application,
-  options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean } = {},
+  options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean; grantCheckMs?: number } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
   const cookieSecure = options.cookieSecure ?? Bootstrap.defaultCookieSecure(allowedHosts)
@@ -384,6 +398,7 @@ export function create(
           allowedHosts,
           session: sessionSettings,
           agentKeys: app.agentKeys,
+          mcpResource,
           delegated: () => app.workspaces.enforced(),
         }),
       )
@@ -454,7 +469,16 @@ export function create(
       .route("/", artifactHandlers(app, artifacts, { publicUrl }))
       .route("/", runHandlers(app, artifacts))
       .route("/", scoreHandlers(app))
-      .route("/", mcpHandlers(app, artifacts, allowedHosts))
+      .route(
+        "/",
+        mcpHandlers(app, artifacts, allowedHosts, {
+          grantLive: async (id) => {
+            const grant = await identity.oauthGrant(id)
+            return grant !== undefined && grant.revokedAt === null && Date.parse(grant.expiresAt) > Date.now()
+          },
+          grantCheckMs: options.grantCheckMs,
+        }),
+      )
       .route("/", a2aHandlers(app, artifacts, allowedHosts))
       .route("/", searchHandlers(app, artifacts))
       .route("/", sessionHandlers(app, artifacts))
@@ -510,15 +534,19 @@ function refused(cause: MemoryStore.Refused) {
   return Http.conflict([{ path: [], message: cause.message }], undefined)
 }
 
-/** Deletes expired sessions now and on an hourly timer; returns the function that stops the timer. */
+/** Deletes expired sessions and app sign-ins now and on an hourly timer; returns the function that stops the timer. */
 export function cleanupExpiredSessions(
-  identity: Pick<IdentityStore.Store, "deleteExpiredSessions">,
+  identity: Pick<IdentityStore.Store, "deleteExpiredSessions" | "deleteExpiredOAuth">,
   intervalMs = SESSION_CLEANUP_MS,
 ) {
-  const sweep = () =>
+  const sweep = () => {
     void identity
       .deleteExpiredSessions()
       .catch((cause: unknown) => console.error("Could not delete expired sessions.", cause))
+    void identity
+      .deleteExpiredOAuth()
+      .catch((cause: unknown) => console.error("Could not delete expired app sign-ins.", cause))
+  }
   sweep()
   const timer = setInterval(sweep, intervalMs)
   timer.unref?.()
@@ -535,6 +563,8 @@ export function listen(
     allowedHosts?: readonly string[]
     cookieSecure?: boolean
     sessionCleanupMs?: number
+    /** How often an open MCP stream checks that its app still has access. */
+    grantCheckMs?: number
   },
 ) {
   const server = Bun.serve({
@@ -546,6 +576,7 @@ export function listen(
       log: options.log,
       allowedHosts: options.allowedHosts,
       cookieSecure: options.cookieSecure,
+      grantCheckMs: options.grantCheckMs,
     }).fetch,
   })
   const stopCleanup = cleanupExpiredSessions(app.identity, options.sessionCleanupMs)

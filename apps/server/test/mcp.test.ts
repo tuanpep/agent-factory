@@ -20,7 +20,7 @@ import { McpEndpoint } from "@xone/contracts/mcp-endpoint"
 import { RunTimeline } from "@xone/contracts/run-timeline"
 
 import { Server } from "../src/server"
-import { adminSession, cookieJar } from "./lib/client"
+import { adminSession, cookieJar, userSession } from "./lib/client"
 
 const cleanup: (() => unknown)[] = []
 afterEach(async () => {
@@ -433,6 +433,20 @@ test("unknown or misowned sessions are refused", async () => {
   const other = await ctx.admin.client.token.create({ name: "other", scopes: ["read", "write"] })
   const misowned = await post(ctx, other.token, { jsonrpc: "2.0", id: 9, method: "tools/list" }, session)
   expect(misowned.status).toBe(403)
+})
+
+test("an open session follows its person's current role", async () => {
+  const ctx = await setup([{ text: "Done." }])
+  // Only an admin or a maintainer may run an agent that was never published.
+  await ctx.admin.client.agent.createDraft({ name: "drafted", description: "Not published." })
+  const other = await userSession(ctx.url, ctx.identity, { email: "second@example.test", role: "admin" })
+  const session = await connect(ctx, other.token)
+  expect((await list(ctx, other.token, session)).map((tool) => tool.name)).toContain("ask_drafted")
+
+  await ctx.identity.updateUser({ ...other.account, role: "contributor" })
+  expect((await list(ctx, other.token, session)).map((tool) => tool.name).sort()).toEqual(["ask_runner", "ask_writer"])
+  expect((await call(ctx, other.token, session, "ask_drafted", { task: "hi" })).isError).toBe(true)
+  expect(ctx.requests).toHaveLength(0)
 })
 
 test("a personal access token can list and call tools", async () => {

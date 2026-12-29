@@ -7,6 +7,7 @@ import { Settings } from "@xone/contracts/settings"
 import type { Context, Next } from "hono"
 
 import { Http } from "../http"
+import { OAuth } from "./oauth"
 import { Policy } from "./policy"
 import { Session } from "./session"
 
@@ -33,13 +34,15 @@ type SessionSettings = Settings.Info["session"]
 export type AuthEnv = {
   Variables: {
     actor: Auth.Actor
-    authMethod: "bearer" | "cookie" | "pat" | "agentKey"
+    authMethod: "bearer" | "cookie" | "pat" | "agentKey" | "grant"
     credentialHash: string
     /** Whether the credential authenticated within the step-up window. */
     recent: boolean
     sessionTokenHash?: string
     tokenScopes?: Auth.Scope[]
     agentKey?: AgentKeyActor
+    /** The app sign-in behind an MCP access token. */
+    grant?: IdentityStore.OAuthGrant
   }
 }
 
@@ -130,7 +133,12 @@ export function agentKeyOf(c: Context): AgentKeyActor | undefined {
   return (c as unknown as Context<AuthEnv>).get("agentKey")
 }
 
-/** How this request authenticated: browser cookie, bearer session, personal access token or agent API key. */
+/** The app sign-in that authenticated this request, when there is one. */
+export function grantOf(c: Context): IdentityStore.OAuthGrant | undefined {
+  return (c as unknown as Context<AuthEnv>).get("grant")
+}
+
+/** How this request authenticated: browser cookie, bearer session, personal token, agent API key or app sign-in. */
 export function authMethodOf(c: Context): AuthEnv["Variables"]["authMethod"] {
   const method = (c as unknown as Context<AuthEnv>).get("authMethod")
   if (!method) throw new Error("The authentication method is missing")
@@ -177,6 +185,9 @@ const AGENT_KEY_ROUTES = new Set([
   "a2a.rpc",
 ])
 
+/** The only routes an app's access token may call, whatever the policy of another route is. */
+const MCP_TOKEN_ROUTES = new Set(["mcp.post", "mcp.stream", "mcp.remove"])
+
 /** True when `Origin` is present and its host passes the same allowed-host rules as `Host`. */
 export function originAllowed(req: Request, allowedHosts: readonly string[]) {
   const origin = req.headers.get("origin")
@@ -189,6 +200,7 @@ export function originAllowed(req: Request, allowedHosts: readonly string[]) {
  * cookies. An agent-scoped API key is accepted only as a bearer token and only to start or read runs of its agent
  * or use the MCP endpoint, which itself accepts bearer tokens only (never a cookie session). Unsafe
  * cookie-authenticated calls need an allowed `Origin` (server-side CSRF); login is origin-checked too.
+ * An app's access token (`xone_oat_`) is recognized first, works on the MCP endpoint only and never counts as recent.
  * Recent routes need a sign-in within 10 minutes; accounts past the MFA grace period may only enroll or sign out.
  * Sessions past idle or absolute expiry are rejected and removed; active sessions slide their idle expiry forward at
  * most once per five minutes.
@@ -197,6 +209,8 @@ export function authenticate(options: {
   identity: IdentityStore.Store
   allowedHosts?: readonly string[]
   agentKeys?: AgentKeyResolver
+  /** The address app access tokens must have been issued for. Without it none is accepted. */
+  mcpResource?: string
   /** Live session lifetimes from platform settings; defaults to the schema defaults. */
   session?: () => SessionSettings
   /** Whether workspace roles decide the delegated install-admin routes. */
@@ -209,15 +223,29 @@ export function authenticate(options: {
     const route = Policy.match(method, c.req.path)
     if (!route) return next()
     if (route.policy === undefined) return Http.error("forbidden", "This route has no access policy")
+    const accessToken = accessTokenOf(c.req.raw)
+    if (accessToken !== undefined && !MCP_TOKEN_ROUTES.has(route.key))
+      return Http.error("forbidden", "App access tokens may only use the MCP endpoint")
     if (route.policy === "public") {
       if (route.key === "auth.login" && UNSAFE.has(method) && !originAllowed(c.req.raw, allowedHosts))
         return Http.error("forbidden", "Origin is required and must be allowed")
       return next()
     }
-    const resolved = await resolve(c.req.raw, options.identity, options.agentKeys, sessionSettings)
+    const resolved =
+      accessToken === undefined
+        ? await resolve(c.req.raw, options.identity, options.agentKeys, sessionSettings)
+        : await resolveAccessToken(options.identity, accessToken, options.mcpResource)
+    if (!resolved && accessToken !== undefined)
+      return Http.error("unauthorized", "The access token is not valid", undefined, {
+        "WWW-Authenticate": 'Bearer error="invalid_token"',
+      })
     if (!resolved) return Http.error("unauthorized", "Sign in is required")
     if (resolved.method === "cookie" && UNSAFE.has(method) && !originAllowed(c.req.raw, allowedHosts))
       return Http.error("forbidden", "Origin is required and must be allowed")
+    if (resolved.method === "grant" && !resolved.grant.scopes.includes(OAuth.SCOPE))
+      return Http.error("forbidden", `This token lacks the ${OAuth.SCOPE} scope`, undefined, {
+        "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${OAuth.SCOPE}"`,
+      })
     if (resolved.method === "agentKey" && !AGENT_KEY_ROUTES.has(route.key))
       return Http.error(
         "forbidden",
@@ -235,8 +263,7 @@ export function authenticate(options: {
       if (!hasScope(resolved.token.scopes, required))
         return Http.error("forbidden", `This token lacks the ${required} scope`)
     }
-    const credential =
-      resolved.method === "pat" ? resolved.token : resolved.method === "agentKey" ? undefined : resolved.session
+    const credential = resolved.method === "pat" ? resolved.token : "session" in resolved ? resolved.session : undefined
     const recent = !!credential && isRecent(options.identity, credential)
     if (route.policy === "recent" || route.policy === "admin-recent") {
       if (!recent) return Http.error("reauth_required", "Confirm your identity to continue")
@@ -255,6 +282,7 @@ export function authenticate(options: {
     if (credential) context.set("credentialHash", credential.tokenHash)
     if (resolved.method === "pat") context.set("tokenScopes", resolved.token.scopes)
     else if (resolved.method === "agentKey") context.set("agentKey", resolved.agentKey)
+    else if (resolved.method === "grant") context.set("grant", resolved.grant)
     else context.set("sessionTokenHash", resolved.session.tokenHash)
     return next()
   }
@@ -276,6 +304,33 @@ type Resolved =
       method: "agentKey"
       agentKey: AgentKeyActor
     }
+  | {
+      account: IdentityStore.Account
+      method: "grant"
+      grant: IdentityStore.OAuthGrant
+    }
+
+/** The app access token a request carries. Its prefix decides, so it is never tried as another credential. */
+function accessTokenOf(req: Request) {
+  const token = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization")?.trim() ?? "")?.[1]
+  return token?.startsWith(OAuth.ACCESS_PREFIX) ? token : undefined
+}
+
+async function resolveAccessToken(
+  identity: IdentityStore.Store,
+  token: string,
+  resource: string | undefined,
+): Promise<Resolved | undefined> {
+  if (resource === undefined) return undefined
+  const now = new Date()
+  const grant = await identity.oauthAccess(Session.hashToken(token), now.toISOString())
+  if (!grant || grant.resource !== resource) return undefined
+  const account = await identity.user(grant.userID)
+  if (!account || account.disabled || account.service) return undefined
+  if (grant.lastUsedAt === null || now.getTime() - Date.parse(grant.lastUsedAt) >= SESSION_TOUCH_INTERVAL_MS)
+    await identity.touchOAuthGrant(grant.id, now.toISOString())
+  return { account, method: "grant", grant }
+}
 
 async function resolve(
   req: Request,
