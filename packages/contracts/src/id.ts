@@ -46,6 +46,7 @@ export const prefixes = {
   agentTestRun: "atr",
   releaseReport: "rrp",
   pat: "pat",
+  oauthGrant: "ogr",
   authToken: "atk",
   workspace: "wsp",
   team: "tem",
@@ -89,6 +90,7 @@ export const AgentTest = schema(prefixes.agentTest)
 export const AgentTestRun = schema(prefixes.agentTestRun)
 export const ReleaseReport = schema(prefixes.releaseReport)
 export const Token = schema(prefixes.pat)
+export const OAuthGrant = schema(prefixes.oauthGrant)
 export const AuthToken = schema(prefixes.authToken)
 export const Workspace = schema(prefixes.workspace)
 export const Team = schema(prefixes.team)
