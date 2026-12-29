@@ -64,7 +64,12 @@ export interface DeprecateOptions {
 /** The snapshotted spec for a version: a skill keeps its description next to its body and files. */
 export function versionSnapshot(item: Registry.Item): Record<string, unknown> {
   if (item.kind === "skill")
-    return structuredClone({ description: item.description, body: item.spec.body, files: item.spec.files })
+    return structuredClone({
+      description: item.description,
+      body: item.spec.body,
+      files: item.spec.files,
+      ...Registry.skillTerms(item.spec),
+    })
   return structuredClone(item.spec)
 }
 
@@ -125,6 +130,7 @@ export function versionHash(item: Registry.Item): string {
     return Hash.sha256({
       description: item.description,
       body: item.spec.body,
+      ...Registry.skillTerms(item.spec),
       files: item.spec.files
         .map((entry) => ({ name: entry.name, hash: Hash.sha256(entry) }))
         .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),

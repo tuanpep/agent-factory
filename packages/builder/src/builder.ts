@@ -96,6 +96,7 @@ import { MemorySemantic } from "./memory-semantic"
 import { KnowledgeStore } from "./knowledge-store"
 import { ManifestExport } from "./manifest-export"
 import { ManifestImport } from "./manifest-import"
+import { PluginExport } from "./plugin-export"
 import { PluginImport } from "./plugin-import"
 import { MarketplaceCatalog } from "./marketplace"
 import { Connections } from "./connections"
@@ -747,8 +748,8 @@ export interface Info extends Host.Info {
     runs(agentID: string, caseID: string): Promise<AgentTest.Run[] | undefined>
     getRun(agentID: string, runID: string): Promise<AgentTest.Run | undefined>
   }
-  /** Agent Plugins packages imported as skill and MCP server drafts. */
-  plugins: PluginImport.Info
+  /** Agent Plugins packages imported as skill and MCP server drafts, and exported from published ones. */
+  plugins: PluginImport.Info & PluginExport.Info
   /** Parts agents reuse: policies, guardrails, skills and prompt blocks. */
   registry: {
     list(query?: Registry.ListQuery, actor?: Auth.Actor): Registry.Summary[]
@@ -4020,24 +4021,36 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     connections: connections.connections,
     marketplace: marketplace.marketplace,
     toolboxes: toolboxes.toolboxes,
-    plugins: PluginImport.create({
-      links: options.registry,
-      sync: () => serialize(async () => {}),
-      skills: pluginSkills(),
-      servers: {
-        target: toolboxes.imports.target,
-        check: toolboxes.imports.check,
-        async save(spec, previous, actor) {
-          const saved = await toolboxes.imports.save(spec, previous, actor)
-          if (!saved) return undefined
-          if ("detail" in saved) {
-            const revision = toolboxes.imports.target(saved.detail.id)?.revision ?? 0
-            return { id: saved.detail.id, revision }
-          }
-          return { message: ("errors" in saved ? saved.errors : saved.conflict.fields)[0]?.message ?? "Refused" }
+    plugins: {
+      ...PluginImport.create({
+        links: options.registry,
+        sync: () => serialize(async () => {}),
+        skills: pluginSkills(),
+        servers: {
+          target: toolboxes.imports.target,
+          check: toolboxes.imports.check,
+          async save(spec, previous, actor) {
+            const saved = await toolboxes.imports.save(spec, previous, actor)
+            if (!saved) return undefined
+            if ("detail" in saved) {
+              const revision = toolboxes.imports.target(saved.detail.id)?.revision ?? 0
+              return { id: saved.detail.id, revision }
+            }
+            return { message: ("errors" in saved ? saved.errors : saved.conflict.fields)[0]?.message ?? "Refused" }
+          },
         },
-      },
-    }),
+      }),
+      ...PluginExport.create({
+        skill: pluginExportSkill,
+        toolbox: toolboxes.exports.published,
+        visible: (id, actor) =>
+          Boolean(
+            (items.has(id) && !workspaces.hides("registry", id, actor)) ||
+            (specs.has(id) && !workspaces.hides("agent", id, actor)),
+          ),
+        secretValues: (actor) => [...redactionValues(), ...secrets.valuesFor(actor.id)],
+      }),
+    },
     catalogTools: (query, actor) =>
       workspaces.scoped(
         "toolbox",
@@ -4564,7 +4577,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       return {
         ...common,
         kind: "skill",
-        spec: { body: input.spec.body, files: base.kind === "skill" ? base.spec.files : [] },
+        spec: {
+          body: input.spec.body,
+          files: base.kind === "skill" ? base.spec.files : [],
+          ...(base.kind === "skill" ? Registry.skillTerms(base.spec) : {}),
+        },
       } as Registry.Item
     }
     return { ...common, spec: input.spec } as Registry.Item
@@ -5527,7 +5544,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         item: {
           ...live,
           description,
-          spec: { body, files: SkillFiles.fromSnapshot(record.spec) },
+          spec: { body, files: SkillFiles.fromSnapshot(record.spec), ...Registry.skillTerms(record.spec) },
         },
       }
     }
@@ -6391,7 +6408,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       ...fields,
       // Files change only through uploads, so a skill keeps the ones it has.
       ...(fields.kind === "skill"
-        ? { spec: { ...fields.spec, files: previous?.kind === "skill" ? previous.spec.files : [] } }
+        ? {
+            spec: {
+              ...fields.spec,
+              files: previous?.kind === "skill" ? previous.spec.files : [],
+              ...(previous?.kind === "skill" ? Registry.skillTerms(previous.spec) : {}),
+            },
+          }
         : {}),
       id: previous?.id ?? Id.create(fields.kind),
       createdAt: previous?.createdAt ?? now,
@@ -6681,7 +6704,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
             name: parsed.input.manifest.name,
             description: parsed.input.manifest.description,
             category: parsed.input.manifest.metadata.category,
-            spec: { body: parsed.input.manifest.body, files },
+            spec: { body: parsed.input.manifest.body, files, ...Registry.skillTerms(parsed.input.manifest) },
           }
         : parsed.input.kind === "prompt"
           ? {
@@ -6722,6 +6745,23 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     if (!workspaces.enforced()) return Access.requireRegistryAdmin(actor)
     if (existing) workspaces.requireRole(workspaceID, actor, "builder")
     else workspaces.creationWorkspace(actor)
+  }
+
+  /** One published skill for an Agent Plugin export, read as its manifest is for a caller who can read the item. */
+  async function pluginExportSkill(
+    id: string,
+    requested: number | undefined,
+    actor: Auth.Actor,
+  ): ReturnType<PluginExport.Input["skill"]> {
+    const item = items.get(id)
+    if (item?.kind !== "skill" || workspaces.hides("registry", id, actor)) return undefined
+    const record = (await options.registry.versions(id)).findLast(
+      (entry) => requested === undefined || entry.version === requested,
+    )
+    if (!record) return { name: item.name }
+    const built = await ManifestExport.skillManifest(manifestItems, item, record.spec, undefined)
+    if ("errors" in built) return { name: item.name, error: built.errors[0]?.message ?? "Cannot be exported" }
+    return { name: item.name, version: record.version, manifest: built.manifest }
   }
 
   /** The skill half of an Agent Plugin import: `importItem`, its permissions, and a dry run of them. */
@@ -8441,7 +8481,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     }
     const spec =
       kind === "skill"
-        ? { body: typeof snapshot.body === "string" ? snapshot.body : "", files: snapshot.files ?? [] }
+        ? {
+            body: typeof snapshot.body === "string" ? snapshot.body : "",
+            files: snapshot.files ?? [],
+            ...Registry.skillTerms(snapshot),
+          }
         : snapshot
     const description =
       kind === "skill" && typeof snapshot.description === "string" ? snapshot.description : base.description

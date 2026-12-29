@@ -28,6 +28,9 @@ live registry, and wires the engine to it. Any save or settings update recompile
   hand, and records each draft's plugin in the registry store. An imported MCP draft is `held`: saving, starting,
   reloading and settings changes connect to none; only a test, sync or publish does. A new path that connects
   toolbox versions checks `held` too.
+- `plugin-export.ts` writes published skills and MCP servers as a package the reader takes back. It reads each item
+  with the caller's permissions and writes no header, query value or skill that is or looks like a secret; whatever it
+  leaves out it reports.
 - `secret-box.ts` seals with a purpose, owner and name. A new sealed field also goes into `rewrap.ts`, or key rotation
   misses it and removing the old key loses it.
 - `secrets.ts` holds Phase 1 environment-backed secret references and `values()` redaction; `hash.ts` owns canonical

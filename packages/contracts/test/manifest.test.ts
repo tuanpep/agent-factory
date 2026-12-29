@@ -95,7 +95,7 @@ describe("Manifest skill and prompt", () => {
     expect(Manifest.Skill.safeParse({ name: "plain", description: "Minimal skill", metadata: {} }).success).toBe(false)
   })
 
-  test("SKILL.md standard frontmatter keys outside the mapping are ignored rather than stored", () => {
+  test("keeps license and compatibility, and ignores other standard SKILL.md frontmatter keys", () => {
     const parsed = Manifest.Skill.parse({
       ...skill,
       license: "MIT",
@@ -103,8 +103,7 @@ describe("Manifest skill and prompt", () => {
       "allowed-tools": ["Read"],
       metadata: { ...skill.metadata, author: "Ada" },
     })
-    expect(parsed).not.toHaveProperty("license")
-    expect(parsed).not.toHaveProperty("compatibility")
+    expect(parsed).toMatchObject({ license: "MIT", compatibility: "works with xone" })
     expect(parsed).not.toHaveProperty("allowed-tools")
     expect(parsed.metadata).not.toHaveProperty("author")
   })

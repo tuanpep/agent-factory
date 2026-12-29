@@ -7,6 +7,12 @@ import { Http } from "../http"
 
 export function pluginHandlers(app: Builder.Info) {
   return new Hono()
+    .get(Api.routes.plugin.export.path, async (c) => {
+      const query = Http.query(c.req.raw, Api.routes.plugin.export.query)
+      if ("response" in query) return query.response
+      const exported = await app.plugins.export(query.data, Middleware.actorOf(c)!)
+      return "errors" in exported ? Http.invalid(exported.errors) : Http.json(exported)
+    })
     .post(Api.routes.plugin.preview.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.plugin.preview.body)
       if ("response" in input) return input.response
