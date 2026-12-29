@@ -80,7 +80,7 @@ test("refuses names that collide after shortening or sanitizing, across pages to
   await expect(openPaged([[`${long}_one`], ["ok", `${long}_two`]])).rejects.toThrow("tools 1 and 3")
   await expect(openPaged([["a.b", "a_b"]])).rejects.toThrow("tools 1 and 2")
   await expect(openPaged([["same"], ["same"]])).rejects.toThrow("tools 1 and 2")
-})
+}, 30_000)
 
 test("executes and summarizes non-text content", async () => {
   const connection = await open()

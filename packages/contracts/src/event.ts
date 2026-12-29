@@ -62,7 +62,8 @@ export const Info = z.discriminatedUnion("type", [
     finishReason: z
       .string()
       .nullable()
-      .transform((reason) => Run.normalizeFinishReason(reason)),
+      .transform((reason) => Run.normalizeFinishReason(reason))
+      .pipe(Run.FinishReason.nullable()),
     /** The reply reached the output limit and the next step carries its text on: both are parts of one answer. */
     continues: z.literal(true).optional(),
     usage: TokenUsage.Info.nullable(),
