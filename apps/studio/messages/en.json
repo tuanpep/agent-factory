@@ -3533,6 +3533,68 @@
         "guardrail": "Published agents, platform guardrails included, keep the guardrail version they were published with until you publish them again. A guardrail newly added to the platform applies at once. Labels do not change which version agents get.",
         "ceiling": "This policy is the permission ceiling. Stricter rules apply to the next run once published. Looser rules reach an agent only when you publish that agent again."
       }
+    },
+    "plugin": {
+      "open": "Import plugin",
+      "title": "Import an Agent Plugin",
+      "hint": "Choose a plugin zip to see what it would add. Nothing is saved until you apply, and import never publishes. Skills become drafts in the library and remote MCP servers become toolbox drafts. Package code is never run.",
+      "chooseFile": "Choose zip file",
+      "failed": "Could not import the plugin",
+      "reauth": "Confirm your identity, then apply again.",
+      "pluginVersion": "{name}, version {version}",
+      "none": "This plugin has nothing to import.",
+      "sections": {
+        "write": "To create or update",
+        "conflict": "Conflicts",
+        "skipped": "Skipped",
+        "unchanged": "Unchanged"
+      },
+      "kinds": {
+        "skill": "Skill",
+        "mcp": "MCP server",
+        "hook": "Hook",
+        "file": "File"
+      },
+      "actions": {
+        "create": "New",
+        "update": "Update",
+        "unchanged": "Unchanged",
+        "conflict": "Conflict",
+        "skipped": "Skipped"
+      },
+      "written": {
+        "create": "Draft created",
+        "update": "Draft updated",
+        "not": "Not imported"
+      },
+      "reasons": {
+        "code_not_run": "Not imported: package code is not run.",
+        "sse_unsupported": "The legacy HTTP+SSE transport is not supported.",
+        "env_reference": "It refers to an environment variable, which would read the server's environment.",
+        "credential_in_url": "The URL carries what looks like a credential.",
+        "invalid": "It is not valid.",
+        "name_taken": "Another item already uses this name.",
+        "prefix_taken": "Another toolbox already uses this tool prefix.",
+        "not_permitted": "You do not have permission to write this."
+      },
+      "files": "Attached files (stored, never run): {names}",
+      "secretHeaders": "Header values that look like credentials are not imported. Add a secret for: {names}",
+      "previous": "Last imported from {source}",
+      "previousVersion": "Last imported from {source}, version {version}",
+      "edited": "This draft was changed here since the last import. Select it only if you want the import to replace those changes.",
+      "openDraft": "Open draft",
+      "apply": "Apply ({count} selected)",
+      "done": "Drafts written: {count}. Review them before publishing.",
+      "zipErrors": {
+        "invalidZip": "The file is not a valid zip archive.",
+        "unsupportedZip": "The zip uses encryption, ZIP64 or an unsupported compression.",
+        "tooLarge": "The plugin is larger than 25 MB.",
+        "tooManyFiles": "The plugin has more than 1000 files.",
+        "link": "The zip contains a link or special file.",
+        "unsafePath": "The zip contains an unsafe file path.",
+        "duplicatePath": "The zip contains the same path twice.",
+        "empty": "The zip contains no files."
+      }
     }
   },
   "Members": {
