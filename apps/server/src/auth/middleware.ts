@@ -55,7 +55,10 @@ export function bindSettings(identity: IdentityStore.Store, settings: (() => Set
   else settingsBindings.delete(identity)
 }
 
-/** Records a fresh authentication for the credential, used by step-up re-authentication. */
+/**
+ * Records a fresh authentication for a credential that is not a session, such as a personal access token. A session
+ * keeps its own in the identity store, so every replica sees it.
+ */
 export function noteAuthenticated(identity: IdentityStore.Store, credentialHash: string, at = Date.now()) {
   const times = authenticatedAt.get(identity) ?? new Map<string, number>()
   times.set(credentialHash, at)
@@ -68,20 +71,16 @@ export function forgetAuthenticated(identity: IdentityStore.Store, credentialHas
   authenticatedAt.get(identity)?.delete(credentialHash)
 }
 
+type Credential = { tokenHash: string; createdAt: string; authenticatedAt?: string }
+
 /** The last time the credential authenticated: its creation time, or the later step-up confirmation. */
-export function sessionAuthenticatedAt(
-  identity: IdentityStore.Store,
-  credential: { tokenHash: string; createdAt: string },
-) {
+export function sessionAuthenticatedAt(identity: IdentityStore.Store, credential: Credential) {
+  if (credential.authenticatedAt !== undefined) return Date.parse(credential.authenticatedAt)
   return authenticatedAt.get(identity)?.get(credential.tokenHash) ?? Date.parse(credential.createdAt)
 }
 
 /** True when the credential authenticated within the last 10 minutes. */
-export function isRecent(
-  identity: IdentityStore.Store,
-  credential: { tokenHash: string; createdAt: string },
-  now = Date.now(),
-) {
+export function isRecent(identity: IdentityStore.Store, credential: Credential, now = Date.now()) {
   const at = sessionAuthenticatedAt(identity, credential)
   return Number.isFinite(at) && now - at <= RECENT_WINDOW_MS
 }

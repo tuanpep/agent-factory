@@ -1,9 +1,9 @@
 export * as RateLimit from "./rate-limit"
 
 /** The flows that share the rate-limit key layout, including inbound webhook triggers. */
-export const ACTIONS = ["login", "reset", "invite", "forgot", "webhook", "channel"] as const
+export const ACTIONS = ["login", "reset", "invite", "forgot", "webhook", "channel", "oauth"] as const
 export type Action = (typeof ACTIONS)[number]
-export type Dimension = "email" | "ip" | "trigger" | "binding"
+export type Dimension = "email" | "ip" | "trigger" | "binding" | "client" | "user"
 
 /**
  * Keys are `<action>:<dimension>:<value>`: `login:email:<normalized>`, `login:ip:<addr>`, `webhook:trigger:<id>`,

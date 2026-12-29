@@ -45,6 +45,16 @@ export const MATRIX: Record<string, Policy> = {
   "token.create": "authenticated",
   "token.revoke": "authenticated",
 
+  // An app signing a person in over MCP. The handlers answer 404 while `mcpServer.signIn.enabled` is off, and the two
+  // the consent page calls accept a browser cookie session only.
+  "oauth.request": "authenticated",
+  "oauth.decide": "recent",
+  // Public: the caller is an app without a secret. It proves itself with the single-use code and its PKCE verifier, or
+  // with its refresh token. No cookie or other ambient credential is read, so there is nothing to forge from a page.
+  "oauth.token": "public",
+  // Public for the same reason: holding the token is what allows ending it.
+  "oauth.revoke": "public",
+
   "oauthClient.list": "admin",
   "oauthClient.create": "admin-recent",
   "oauthClient.remove": "admin-recent",

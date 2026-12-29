@@ -234,5 +234,70 @@ adapters.forEach(([name, skip, open]) => {
         await dispose()
       }
     })
+
+    async function withPerson() {
+      const { store, dispose } = await open()
+      const now = "2026-01-01T00:00:00.000Z"
+      const account: IdentityStore.Account = {
+        id: Id.create("user"),
+        email: "person@example.test",
+        name: "Person",
+        role: "contributor",
+        passwordHash: "",
+        disabled: false,
+        createdAt: now,
+        updatedAt: now,
+      }
+      await store.createUser(account)
+      await store.createSession({
+        tokenHash: "session-a",
+        userID: account.id,
+        createdAt: now,
+        expiresAt: "2026-02-01T00:00:00.000Z",
+      })
+      return { store, account, now, [Symbol.asyncDispose]: dispose }
+    }
+
+    test("a session keeps when its person last confirmed their identity", async () => {
+      await using ctx = await withPerson()
+      expect(await ctx.store.session("session-a")).not.toHaveProperty("authenticatedAt")
+      const at = "2026-01-01T00:20:00.000Z"
+      expect(await ctx.store.confirmSession("session-a", at)).toBe(true)
+      expect(await ctx.store.confirmSession("session-unknown", at)).toBe(false)
+      await ctx.store.touchSession("session-a", at, "2026-01-02T00:00:00.000Z")
+      expect(await ctx.store.session("session-a")).toMatchObject({ authenticatedAt: at, createdAt: ctx.now })
+      expect(await ctx.store.listSessionsForUser(ctx.account.id)).toMatchObject([{ authenticatedAt: at }])
+    })
+
+    test("an app's request is taken once, only by the person and session that made it", async () => {
+      await using ctx = await withPerson()
+      const request: IdentityStore.OAuthRequest = {
+        id: Id.create("oauthRequest"),
+        userID: ctx.account.id,
+        sessionHash: "session-a",
+        clientID: "https://app.example.test/client.json",
+        clientName: "App",
+        redirectURI: "http://127.0.0.1:4567/callback",
+        codeChallenge: "c".repeat(43),
+        resource: "https://studio.example.test/api/mcp",
+        state: null,
+        createdAt: ctx.now,
+        expiresAt: "2026-01-01T00:10:00.000Z",
+      }
+      await ctx.store.createOAuthRequest(request)
+      const mine = { id: request.id, userID: ctx.account.id, sessionHash: "session-a", now: ctx.now }
+      expect(await ctx.store.takeOAuthRequest({ ...mine, userID: Id.create("user") })).toBeUndefined()
+      expect(await ctx.store.takeOAuthRequest({ ...mine, sessionHash: "session-b" })).toBeUndefined()
+      expect(await ctx.store.takeOAuthRequest({ ...mine, now: request.expiresAt })).toBeUndefined()
+      const taken = await Promise.all([ctx.store.takeOAuthRequest(mine), ctx.store.takeOAuthRequest(mine)])
+      expect(taken.filter(Boolean)).toEqual([request])
+
+      await ctx.store.createOAuthRequest({ ...request, state: "xyz" })
+      await ctx.store.updateUserAndRevokeSessions(ctx.account)
+      expect(await ctx.store.takeOAuthRequest(mine)).toBeUndefined()
+      await ctx.store.createOAuthRequest(request)
+      await ctx.store.deleteExpiredOAuth(request.expiresAt)
+      expect(await ctx.store.takeOAuthRequest(mine)).toBeUndefined()
+    })
   })
 })

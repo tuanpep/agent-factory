@@ -14,6 +14,7 @@ import type {
   Identity,
   OAuthCode,
   OAuthGrant,
+  OAuthRequest,
   OAuthTokens,
   Passkey,
   PersonalAccessToken,
@@ -155,6 +156,22 @@ const STEPS = [
       redirect_uris JSONB NOT NULL,
       created_at    TIMESTAMPTZ NOT NULL
     );`,
+  `ALTER TABLE auth_session ADD COLUMN authenticated_at TIMESTAMPTZ;
+    CREATE TABLE oauth_request (
+      id             TEXT COLLATE "C" PRIMARY KEY,
+      user_id        TEXT COLLATE "C" NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+      session_hash   TEXT COLLATE "C" NOT NULL,
+      client_id      TEXT NOT NULL,
+      client_name    TEXT NOT NULL,
+      redirect_uri   TEXT NOT NULL,
+      code_challenge TEXT NOT NULL,
+      resource       TEXT NOT NULL,
+      state          TEXT,
+      created_at     TIMESTAMPTZ NOT NULL,
+      expires_at     TIMESTAMPTZ NOT NULL
+    );
+    CREATE INDEX oauth_request_user ON oauth_request (user_id);
+    CREATE INDEX oauth_request_expires ON oauth_request (expires_at);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "identity", steps: STEPS }
@@ -208,6 +225,7 @@ interface SessionRow {
   idle_expires_at: Date | string
   ip: string | null
   user_agent: string | null
+  authenticated_at: Date | string | null
 }
 
 interface AuthTokenRow {
@@ -250,6 +268,20 @@ interface OAuthClientRow {
   name: string
   redirect_uris: unknown
   created_at: Date | string
+}
+
+interface OAuthRequestRow {
+  id: string
+  user_id: string
+  session_hash: string
+  client_id: string
+  client_name: string
+  redirect_uri: string
+  code_challenge: string
+  resource: string
+  state: string | null
+  created_at: Date | string
+  expires_at: Date | string
 }
 
 interface OAuthCodeRow {
@@ -386,7 +418,7 @@ function passkeyValues(account: Account) {
 }
 
 function readSession(row: SessionRow): Session {
-  return normalizeSession({
+  const session = normalizeSession({
     tokenHash: row.token_hash,
     userID: row.user_id,
     expiresAt: iso(row.expires_at),
@@ -396,6 +428,7 @@ function readSession(row: SessionRow): Session {
     ip: row.ip,
     userAgent: row.user_agent,
   })
+  return row.authenticated_at === null ? session : { ...session, authenticatedAt: iso(row.authenticated_at) }
 }
 
 function readAuthToken(row: AuthTokenRow): AuthToken {
@@ -452,6 +485,22 @@ function readOAuthClient(row: OAuthClientRow): OAuthClient.Info {
   }
 }
 
+function readOAuthRequest(row: OAuthRequestRow): OAuthRequest {
+  return {
+    id: row.id,
+    userID: row.user_id,
+    sessionHash: row.session_hash,
+    clientID: row.client_id,
+    clientName: row.client_name,
+    redirectURI: row.redirect_uri,
+    codeChallenge: row.code_challenge,
+    resource: row.resource,
+    state: row.state,
+    createdAt: iso(row.created_at),
+    expiresAt: iso(row.expires_at),
+  }
+}
+
 function readOAuthCode(row: OAuthCodeRow): OAuthCode {
   return {
     codeHash: row.code_hash,
@@ -485,6 +534,7 @@ async function addOAuthTokens(tx: SQL, grantID: string, tokens: OAuthTokens) {
  */
 async function revokeOAuthForUser(tx: SQL, userID: string, now: string) {
   await tx`DELETE FROM oauth_code WHERE user_id = ${userID}`
+  await tx`DELETE FROM oauth_request WHERE user_id = ${userID}`
   const rows = await tx<OAuthGrantRow[]>`UPDATE oauth_grant SET revoked_at = ${now}::timestamptz
     WHERE user_id = ${userID} AND revoked_at IS NULL RETURNING *`
   for (const row of rows) await addEvent(tx, oauthEvent("oauth.revoked", readOAuthGrant(row), now, "account_changed"))
@@ -631,6 +681,11 @@ export function connect(sql: SQL): Store {
         WHERE token_hash = ${tokenHash} RETURNING token_hash`
       return rows.length > 0
     },
+    async confirmSession(tokenHash, at) {
+      const rows: unknown[] = await sql`UPDATE auth_session SET authenticated_at = ${at}::timestamptz
+        WHERE token_hash = ${tokenHash} RETURNING token_hash`
+      return rows.length > 0
+    },
     async deleteSession(tokenHash) {
       const rows: unknown[] = await sql`DELETE FROM auth_session WHERE token_hash = ${tokenHash} RETURNING token_hash`
       return rows.length > 0
@@ -689,6 +744,19 @@ export function connect(sql: SQL): Store {
     async deleteOAuthClient(id) {
       const rows: unknown[] = await sql`DELETE FROM oauth_client WHERE id = ${id} RETURNING id`
       return rows.length > 0
+    },
+    async createOAuthRequest(request) {
+      await sql`INSERT INTO oauth_request (id, user_id, session_hash, client_id, client_name, redirect_uri,
+          code_challenge, resource, state, created_at, expires_at)
+        VALUES (${request.id}, ${request.userID}, ${request.sessionHash}, ${request.clientID}, ${request.clientName},
+          ${request.redirectURI}, ${request.codeChallenge}, ${request.resource}, ${request.state},
+          ${request.createdAt}::timestamptz, ${request.expiresAt}::timestamptz)`
+    },
+    async takeOAuthRequest({ id, userID, sessionHash, now }) {
+      const rows = await sql<OAuthRequestRow[]>`DELETE FROM oauth_request
+        WHERE id = ${id} AND user_id = ${userID} AND session_hash = ${sessionHash}
+          AND expires_at > ${now}::timestamptz RETURNING *`
+      return rows[0] ? readOAuthRequest(rows[0]) : undefined
     },
     async createOAuthCode(code) {
       await sql`INSERT INTO oauth_code
@@ -765,6 +833,11 @@ export function connect(sql: SQL): Store {
       const rows = await sql<OAuthGrantRow[]>`SELECT * FROM oauth_grant WHERE id = ${id}`
       return rows[0] ? readOAuthGrant(rows[0]) : undefined
     },
+    async oauthTokenGrant(tokenHash) {
+      const rows = await sql<OAuthGrantRow[]>`SELECT oauth_grant.* FROM oauth_token
+        JOIN oauth_grant ON oauth_grant.id = oauth_token.grant_id WHERE oauth_token.token_hash = ${tokenHash}`
+      return rows[0] ? readOAuthGrant(rows[0]) : undefined
+    },
     async listOAuthGrantsForUser(userID) {
       const rows = await sql<OAuthGrantRow[]>`SELECT * FROM oauth_grant
         WHERE user_id = ${userID} ORDER BY created_at, id`
@@ -786,6 +859,7 @@ export function connect(sql: SQL): Store {
     },
     async deleteExpiredOAuth(now = new Date().toISOString()) {
       await sql`DELETE FROM oauth_code WHERE expires_at <= ${now}::timestamptz`
+      await sql`DELETE FROM oauth_request WHERE expires_at <= ${now}::timestamptz`
       await sql`DELETE FROM oauth_token WHERE expires_at <= ${now}::timestamptz`
       await sql`DELETE FROM oauth_grant WHERE expires_at <= ${now}::timestamptz`
     },

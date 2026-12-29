@@ -21,6 +21,7 @@ export const routes = {
   health: PlatformRoutes.health,
   auth: IdentityRoutes.auth,
   token: IdentityRoutes.token,
+  oauth: IdentityRoutes.oauth,
   oauthClient: IdentityRoutes.oauthClient,
   user: IdentityRoutes.user,
   workspace: WorkspaceRoutes.workspace,
