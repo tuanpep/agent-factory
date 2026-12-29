@@ -69,12 +69,13 @@ export interface View {
 
 /** A change a caller is told about. `messageID` of a waiting task names the question, so each is told once. */
 export type Update = { taskID: string; contextID: string; timestamp: string } & (
-  | { state: "waiting"; message: { messageID: string; text: string } }
+  | { state: "waiting" | "auth_required"; message: { messageID: string; text: string } }
   | { state: "completed" | "failed" | "canceled"; message?: { messageID: string; text: string } }
 )
 
 const STATES = {
   waiting: "TASK_STATE_INPUT_REQUIRED",
+  auth_required: "TASK_STATE_AUTH_REQUIRED",
   completed: "TASK_STATE_COMPLETED",
   failed: "TASK_STATE_FAILED",
   canceled: "TASK_STATE_CANCELED",
@@ -129,6 +130,16 @@ export class RefusedError extends Error {
   override name = "PushRefusedError"
 }
 
+const full = () => new RefusedError(`A task takes at most ${MAX_CONFIGS_PER_TASK} notification settings`)
+
+/** A checked setting, not stored yet. `secrets` is still plain and never leaves the server's memory unsealed. */
+export interface Prepared {
+  id: string
+  url: string
+  scheme: string | null
+  secrets: string | null
+}
+
 /** What is sealed per setting. */
 const Secrets = z.object({ token: z.string().optional(), credentials: z.string().optional() })
 
@@ -141,6 +152,8 @@ export interface Options {
    * Egress rules for every address. Callers choose these addresses, so the server passes no internal-host approvals.
    */
   policy?: () => Egress.Policy
+  /** Asked before every send; a delivery it refuses is given up. Unset: every stored setting is sent to. */
+  allowed?: (config: PushStore.ConfigRecord) => Promise<boolean>
   /** The shared outbound transport; replaced only to reach a local receiver in tests. */
   transport?: (input: HttpRequest.RequestInput) => Promise<unknown>
   now?: () => number
@@ -216,6 +229,13 @@ export function create(options: Options) {
     // Claimed this often without a result: the sends keep taking their server down, so stop.
     if (due.attempts >= MAX_ATTEMPTS)
       return void (await store.saveDelivery({ ...claimed, attempts: due.attempts, state: "failed" }))
+    if (options.allowed && !(await options.allowed(config)))
+      return void (await store.saveDelivery({
+        ...claimed,
+        attempts: due.attempts,
+        state: "failed",
+        error: "no access",
+      }))
     const host = RateLimit.key("push", "host", new URL(config.url).hostname)
     const limit = await options.rateLimit.hit(host, RATE, now())
     if (limit.blocked)
@@ -249,32 +269,58 @@ export function create(options: Options) {
     if (failures.length) throw new AggregateError(failures.map((result) => result.reason))
   }
 
+  /**
+   * Checks everything about a setting that can be refused, storing nothing, so a caller can refuse before it starts the
+   * work to be told about. With a task, also that it can take one more. Throws `RefusedError`.
+   */
+  const prepare = async (input: Input, taskID?: string): Promise<Prepared> => {
+    const parsed = Input.safeParse(input)
+    if (!parsed.success) throw new RefusedError(parsed.error.issues.map((issue) => issue.message).join("; "))
+    const { url, authentication } = parsed.data
+    const token = parsed.data.token || undefined
+    const credentials = authentication?.credentials || undefined
+    await checkAddress(url)
+    const id = parsed.data.id || Id.create("pushConfig")
+    const secret = token !== undefined || credentials !== undefined
+    if (secret && !box) throw new RefusedError("This server cannot store a token or credentials")
+    if (taskID !== undefined) {
+      const existing = await store.configs(taskID)
+      if (existing.length >= MAX_CONFIGS_PER_TASK && !existing.some((config) => config.id === id)) throw full()
+    }
+    return {
+      id,
+      url,
+      scheme: authentication?.scheme ?? null,
+      secrets: secret ? JSON.stringify({ token, credentials }) : null,
+    }
+  }
+
+  /** Stores a prepared setting for a task the caller owns; the same ID replaces it. Throws `RefusedError`. */
+  const save = async (taskID: string, prepared: Prepared, owner?: PushStore.Owner): Promise<View> => {
+    const { id, url, scheme, secrets } = prepared
+    const record: PushStore.ConfigRecord = {
+      taskID,
+      id,
+      url,
+      scheme,
+      sealed: secrets === null ? null : await box!.seal(taskID, id, secrets, "push"),
+      ...(owner ? { owner } : {}),
+      createdAt: at(now()),
+    }
+    if (!(await store.putConfig(record, MAX_CONFIGS_PER_TASK))) throw full()
+    return view(record)
+  }
+
   return {
-    /**
-     * Stores a setting for a task the caller owns; the same ID replaces it. The caller of this function checks that
-     * ownership. Throws `RefusedError`.
-     */
-    async create(taskID: string, input: Input): Promise<View> {
-      const parsed = Input.safeParse(input)
-      if (!parsed.success) throw new RefusedError(parsed.error.issues.map((issue) => issue.message).join("; "))
-      const { url, authentication } = parsed.data
-      const token = parsed.data.token || undefined
-      const credentials = authentication?.credentials || undefined
-      await checkAddress(url)
-      const id = parsed.data.id || Id.create("pushConfig")
-      const secret = token !== undefined || credentials !== undefined
-      if (secret && !box) throw new RefusedError("This server cannot store a token or credentials")
-      const record: PushStore.ConfigRecord = {
-        taskID,
-        id,
-        url,
-        scheme: authentication?.scheme ?? null,
-        sealed: secret ? await box!.seal(taskID, id, JSON.stringify({ token, credentials }), "push") : null,
-        createdAt: at(now()),
-      }
-      if (!(await store.putConfig(record, MAX_CONFIGS_PER_TASK)))
-        throw new RefusedError(`A task takes at most ${MAX_CONFIGS_PER_TASK} notification settings`)
-      return view(record)
+    prepare,
+    save,
+    /** `prepare` and `save` in one. The caller of this function checks that the task is the owner's. */
+    async create(taskID: string, input: Input, owner?: PushStore.Owner): Promise<View> {
+      return save(taskID, await prepare(input), owner)
+    },
+    /** Every setting of the task and who made it, for a caller that tells each of them what it may see. */
+    async owners(taskID: string) {
+      return (await store.configs(taskID)).map((config) => ({ id: config.id, owner: config.owner }))
     },
     async get(taskID: string, id: string) {
       const found = await store.config(taskID, id)
@@ -290,19 +336,21 @@ export function create(options: Options) {
     /** Tasks whose end has not been queued for some setting, for a caller that checks them. */
     watched: () => store.watched(),
     /**
-     * Queues the change for every setting of the task. Safe to repeat and to call from several servers: each question,
+     * Queues the change for every setting of the task, or only the named one. Safe to repeat and to call from several servers: each question,
      * and the end of the task, is queued once per setting, and a newer change replaces one not yet delivered.
      */
-    async notify(update: Update) {
-      const identity = update.state === "waiting" ? `waiting:${update.message.messageID}` : "ended"
+    async notify(update: Update, configID?: string) {
+      const open = update.state === "waiting" || update.state === "auth_required"
+      const identity = open ? `waiting:${update.message.messageID}` : "ended"
       const body = JSON.stringify(payload(update))
-      for (const config of await store.configs(update.taskID))
+      const configs = await store.configs(update.taskID)
+      for (const config of configs.filter((entry) => configID === undefined || entry.id === configID))
         await store.enqueue({
           id: Id.create("pushDelivery"),
           taskID: config.taskID,
           configID: config.id,
           identity,
-          final: update.state !== "waiting",
+          final: !open,
           payload: body,
           state: "pending",
           attempts: 0,

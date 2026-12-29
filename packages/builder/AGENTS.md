@@ -86,7 +86,8 @@ live registry, and wires the engine to it. Any save or settings update recompile
 
 - `push.ts` owns A2A push notification settings and their delivery queue (`push-store.ts`). Delivery is at least once:
   a duplicate is still possible after a server crash. A claim is a compare-and-swap that moves `nextAt`. Addresses are
-  given by callers, so no internal-host approval applies, and tokens and credentials are sealed and never read back.
+  given by callers, so no internal-host approval applies, and tokens and credentials are sealed and never read back. A
+  setting records its owner, and `allowed` is asked before each send; the server's `a2a/push.ts` decides both.
 
 - `reranker.ts` is the port that reorders hybrid search hits (`knowledge.reranker`, unset by default), with its adapter
   in `reranker/`. Search must never fail or wait past the timeout because of it.

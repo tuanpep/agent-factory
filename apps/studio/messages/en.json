@@ -1517,7 +1517,7 @@
         "followUp": "Follow-ups: with a personal access token, send the returned contextId to continue. With an agent key, each message starts a new conversation.",
         "questions": "Questions: supported. The task becomes input required; answer with a message carrying its taskId.",
         "approvals": "Approvals and accounts: a signed-in user can approve their own task over A2A, by naming the request. An agent key can never approve; its requests are refused unless unattended runs are set to wait for a person in Chat. A missing account is connected in the browser, never by message.",
-        "notifications": "Push notifications: not supported. Poll with GetTask or use streaming.",
+        "notifications": "Push notifications: supported. Give a public https address, and it is told when the task needs input or an account, completes, fails or is canceled. It can arrive twice.",
         "files": "Files: files the agent writes come back with download links that need the same key. You cannot send files."
       }
     },

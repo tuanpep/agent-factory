@@ -281,6 +281,10 @@ void channelSweep()
 // Push notifications owed to A2A callers. Not tied to the channel loop, so a slow receiver delays nothing else.
 let pushTimer: ReturnType<typeof setTimeout> | undefined
 const pushSweep = async () => {
+  // Looks at every task with a setting, so a change is told whichever server the run is on, also after a restart.
+  await application.a2aPush
+    .check()
+    .catch((cause: unknown) => console.error("Could not check tasks for notifications; trying again.", cause))
   await application.push
     .tick()
     .catch((cause: unknown) => console.error("Could not deliver push notifications; trying again.", cause))
@@ -309,6 +313,7 @@ const shutdown = () => {
       // First: its last export still reads the queues from the stores.
       await metrics.close()
       await application.channels.close()
+      await application.a2aPush.close()
       await application.push.close()
       await telemetry.close()
       await extractionClosed

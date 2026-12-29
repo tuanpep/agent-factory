@@ -684,6 +684,8 @@ export interface Info extends Host.Info {
     revoke(agentID: string, keyID: string, actor: Auth.Actor): Promise<Trigger.Key | undefined>
     /** Resolves a live, unexpired key's plaintext token to its agent and run-as user. */
     authenticate(token: string): Promise<{ keyID: string; agentID: string; userID: string } | undefined>
+    /** The run-as user of an agent's key while it would still authenticate, for work done on its behalf later. */
+    runAs(agentID: string, keyID: string): Promise<string | undefined>
   }
   /**
    * Release gates: the optional per-agent policy, stored comparisons of a candidate with what a label points to, and
@@ -1236,6 +1238,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     options.authorizeRunAs ??
     (async (actorID: string, runAs: string) =>
       actorID === runAs ? undefined : "runAs must be yourself, a user who granted you run-as, or a service account")
+  /** Not revoked, not expired, and its creator may still run as its user. */
+  const liveKey = async (key: Trigger.Key) =>
+    key.revokedAt === null &&
+    (key.expiresAt === null || Date.parse(key.expiresAt) > Date.now()) &&
+    !(await authorizeRunAs(key.createdBy, key.runAs))
   const triggerRunAsError = async (trigger: Trigger.Info) => {
     if (trigger.runAsBy === undefined) return "Trigger has no recorded run-as authority; save it again"
     return (await authorizeRunAs(trigger.runAsBy, trigger.runAs)) ?? runAsWorkspaceError(trigger.agentID, trigger.runAs)
@@ -3486,12 +3493,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       authenticate: async (token) => {
         if (!token.startsWith("xak_")) return undefined
         const found = await triggerStore.keyByHash(Tokens.digest(token))
-        if (!found || found.revokedAt !== null) return undefined
-        const now = new Date()
-        if (found.expiresAt !== null && Date.parse(found.expiresAt) <= now.getTime()) return undefined
-        if (await authorizeRunAs(found.createdBy, found.runAs)) return undefined
-        await triggerStore.touchKey(found.id, now.toISOString())
+        if (!found || !(await liveKey(found))) return undefined
+        await triggerStore.touchKey(found.id, new Date().toISOString())
         return { keyID: found.id, agentID: found.agentID, userID: found.runAs }
+      },
+      runAs: async (agentID, keyID) => {
+        const found = (await triggerStore.listKeys(agentID)).find((key) => key.id === keyID)
+        return found && (await liveKey(found)) ? found.runAs : undefined
       },
     },
     registry: {

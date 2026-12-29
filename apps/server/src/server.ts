@@ -74,6 +74,7 @@ import { waitHandlers } from "./handlers/wait"
 import { writeHandlers } from "./handlers/write"
 import { runAsHandlers, userHandlers } from "./handlers/user"
 import { Http } from "./http"
+import { A2aPush } from "./a2a/push"
 import { a2aHandlers } from "./a2a/server"
 import { mcpHandlers } from "./mcp/server"
 import { PublicApi } from "./public-api"
@@ -129,6 +130,8 @@ type Application = {
   channels: Channels.Service
   /** A2A push notification settings and their delivery queue. */
   push: Push.Service
+  /** What queues the notifications of A2A tasks, whether or not a caller is connected. */
+  a2aPush: A2aPush.Service
 }
 
 type ComposeOptions = Omit<Builder.Options, "native" | "userName" | "isAdminOwner"> & {
@@ -141,6 +144,8 @@ type ComposeOptions = Omit<Builder.Options, "native" | "userName" | "isAdminOwne
   channelStore?: ChannelStore.Store
   /** A2A push notification settings and deliveries. Defaults to memory. */
   pushStore?: PushStore.Store
+  /** Changes how notifications are sent. Only tests set it, to reach a local receiver and to move the clock. */
+  pushSend?: Pick<Push.Options, "policy" | "transport" | "now">
 }
 
 type BuilderOptions = Builder.Options & { isAdminOwner?: (userID: string) => boolean }
@@ -159,6 +164,7 @@ export async function compose(
     publicUrl,
     channelStore = ChannelStore.memory(),
     pushStore = PushStore.memory(),
+    pushSend,
     ...options
   }: ComposeOptions,
 ): Promise<Application> {
@@ -352,7 +358,19 @@ export async function compose(
       builder.workspaces.place("channel", bindingID, builder.workspaces.workspaceOf("agent", agentID)),
   })
   // No internal-host approvals: any caller of an agent chooses these addresses.
-  const push = Push.create({ store: pushStore, rateLimit, box: secretBox })
+  const a2aPush: A2aPush.Service = A2aPush.create({
+    app: builder,
+    push: () => push,
+    identity: liveIdentity,
+    chatURL: publicUrl?.trim(),
+  })
+  const push: Push.Service = Push.create({
+    store: pushStore,
+    rateLimit,
+    box: secretBox,
+    allowed: (config) => a2aPush.allowed(config),
+    ...pushSend,
+  })
   return {
     builder,
     artifacts,
@@ -377,6 +395,7 @@ export async function compose(
     publicOrigin: PublicOrigin.configured(options.env?.XONE_PUBLIC_ORIGIN),
     channels,
     push,
+    a2aPush,
   }
 }
 
@@ -400,6 +419,8 @@ export function create(
     mcpResource,
     publicOrigin,
     channels,
+    push,
+    a2aPush,
   }: Application,
   options: {
     log?: boolean
@@ -542,6 +563,8 @@ export function create(
       .route(
         "/",
         a2aHandlers(app, artifacts, allowedHosts, {
+          push,
+          notifications: a2aPush,
           cancelWaitMs: options.cancelWaitMs,
           publicOrigin,
           chatURL: publicUrl?.trim(),

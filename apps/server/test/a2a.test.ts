@@ -478,13 +478,13 @@ test("a finished task cannot be cancelled, continued or subscribed to", async ()
   const task = (await client.sendMessage(request("go"))) as Task
   await expect(client.cancelTask({ tenant: "", id: task.id, metadata: undefined })).rejects.toThrow("already ended")
   await expect(client.sendMessage(request("more", { taskId: task.id }))).rejects.toThrow("takes no further messages")
-  const push = { tenant: "", id: "", taskId: "", url: "https://example.com/hook", token: "", authentication: undefined }
+  const push = { tenant: "", id: "", taskId: "", url: "https://10.0.0.1/hook", token: "", authentication: undefined }
   await expect(
     client.sendMessage({
       ...request("more"),
       configuration: { acceptedOutputModes: [], taskPushNotificationConfig: push, returnImmediately: false },
     }),
-  ).rejects.toThrow("Push notifications")
+  ).rejects.toThrow("public address")
   await expect(async () => {
     for await (const _ of client.resubscribeTask({ tenant: "", id: task.id })) void _
   }).toThrow()
