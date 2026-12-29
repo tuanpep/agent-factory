@@ -36,6 +36,9 @@ expose yet. Registry and agent manifests use the typed `Client` methods (`regist
 - `xone <kind> promote <name-or-id>` and `xone promote <kind> <name-or-id>` publish the server draft by saving it with
   the admin update route (the same rights as Studio) and optional `--changelog`. A contributor token gets the
   server's 403. `--id` targets an ID directly; names resolve case-insensitively and are refused when ambiguous.
+- `xone plugin preview|apply <folder>` imports an Agent Plugin through `client.plugin`: `apply` writes drafts (only
+  the named item keys, when given). `plugin.ts` sends only what the server reads, refuses links and leaves out `.git`.
+  Text from a package or the server goes through `Plugin.printable` before it reaches the terminal.
 - Errors and validation failures write to stderr and exit non-zero; `--json` writes structured success/validation
   results to stdout. Usage errors exit 2.
 
@@ -49,6 +52,7 @@ expose yet. Registry and agent manifests use the typed `Client` methods (`regist
 | `transport.ts`   | Manifest import/export through the contracts route table and typed error bodies.                                    |
 | `manifest.ts`    | Reads YAML/JSON toolbox manifests and adjacent OpenAPI documents; schema parse and raw lookup.                      |
 | `formats.ts`     | Parses skill/prompt/policy/agent files and exports (zip, Markdown, YAML), strict validation and diff normalization. |
+| `plugin.ts`      | Reads an Agent Plugin folder into an upload within its limits and formats the import preview.                       |
 | `validate.ts`    | Local validation with `@xone/builder/toolbox-manifest` and error formatting.                                        |
 | `diff.ts`        | Pure structural diff between published and local manifests; formatting paths.                                       |
 | `test-report.ts` | Agent test entries, counts and the text summary: trials, conversations and the gate.                                |
