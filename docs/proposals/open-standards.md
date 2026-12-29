@@ -1,6 +1,7 @@
 # Open standards roadmap
 
-Research dated 2026-12-29, against `a48489a`. Status: recommendation. Nothing here is approved, built or tested.
+Research dated 2026-12-29, against `a48489a`. Status: recommendation. Only the first version of item 2 (A2A) is built;
+see [Serving agents over A2A](../../README.md#serving-agents-over-a2a). Nothing else here is approved, built or tested.
 
 Which open standards should Yellow Duck speak, in what order, and which should it leave alone? This covers protocols and
 formats. For products and libraries, see [Open source stack](open-source-stack.md).
@@ -50,6 +51,8 @@ Sizes are relative guesses, not estimates.
 ## 2. A2A 1.0
 
 Serve one published agent first. Calling external A2A agents is a separate, later step.
+
+Built: the JSON-RPC server, without the input-required, auth-required and push notification rows below.
 
 | A2A | Yellow Duck |
 | --- | --- |

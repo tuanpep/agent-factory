@@ -733,6 +733,7 @@
         "chat": "Chat",
         "api": "API",
         "mcp": "MCP",
+        "a2a": "A2A",
         "cron": "Schedule {id}",
         "webhook": "Webhook {id}",
         "agent_key": "Agent key {id}"
@@ -3783,7 +3784,8 @@
       "cron": "Cron",
       "webhook": "Webhook",
       "agent_key": "Agent key",
-      "mcp": "MCP"
+      "mcp": "MCP",
+      "a2a": "A2A"
     }
   },
   "Security": {

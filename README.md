@@ -305,7 +305,7 @@ contracts  <-  apps/chat, apps/studio  ->  ui
 ```
 
 - Each provider SDK is imported by exactly one adapter file (`model/openai.ts`, `tool/mcp.ts` on the client,
-  `apps/server/src/mcp/server.ts` for the MCP server).
+  `apps/server/src/mcp/server.ts` for the MCP server, `apps/server/src/a2a/server.ts` for A2A).
 - Packages do not read the environment at import time and do not start servers. Apps do.
 
 ## Building an agent
@@ -613,8 +613,8 @@ Draft definitions are not retained, so an interrupted draft run is closed as `in
 
 ### Run admission
 
-Every start from outside the engine (the sites, personal access tokens, agent API keys, `/api/mcp`, cron and webhook
-triggers) takes the same decision before anything is stored or called (`Builder.admitRun`). The run's origin and user
+Every start from outside the engine (the sites, personal access tokens, agent API keys, `/api/mcp`, `/api/a2a`, cron and
+webhook triggers) takes the same decision before anything is stored or called (`Builder.admitRun`). The run's origin and user
 come from the authenticated transport, never from the request body. Session ownership and draft rights are checked
 first, then the session's pins, attachment ownership and the input contract of the agent that would run. After a
 conversation transfer all of these follow the agent the session is now with, and its pins are the version and policies
@@ -1550,6 +1550,8 @@ field is the agent's name at the time, for display.
 | `GET /api/runs/:runID/audit`                                   | The run and its delegated runs, explained without inputs or payloads. Its user or an admin only. |
 | `GET /api/runs/:runID/audit/export`                            | The same as a JSON attachment; access is decided again on each export. |
 | `POST/GET/DELETE /api/mcp`                                     | Streamable HTTP MCP endpoint: `ask_<agent>` tools for the agents the bearer token may run. Bearer tokens only; `?label=` defaults to `production`, `?session=true` maps the MCP session to one Yellow Duck session.          |
+| `GET /api/a2a/:agentID/.well-known/agent-card.json`            | A2A Agent Card of one published agent. Bearer tokens only; off until `a2aServer.enabled` is set.                                                                                                                             |
+| `POST /api/a2a/:agentID`                                       | A2A 1.0 JSON-RPC: send and stream messages, get, list, cancel and resubscribe to tasks. Bearer tokens only.                                                                                                                  |
 | `GET /api/sessions`                                            | One page of sessions, pinned first then newest. Query `q`, `agentIDs` (comma-separated), `time`, `archived`, `limit`, `offset`. Answers `{ items, total, counts }`.                                                   |
 | `GET /api/search`                                              | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                                                                  |
 | `POST /api/sessions`                                           | Start a session. Body `{ agentID?, label?, version?, title? }`; resolves `production` by default and pins the agent and policy versions. Answers `201`.                                                               |
@@ -2038,6 +2040,31 @@ agent key, and the `tools/list` definition the server shares from `@xone/contrac
 label serves the same agents. With a progress token, the endpoint forwards `step.finished` and `tool.called` run
 events as `notifications/progress`; `notifications/cancelled` cancels the run. `mcpServer.enabled` in the platform
 settings (default on) turns the endpoint off.
+
+## Serving agents over A2A
+
+Another agent or orchestrator can call a published Yellow Duck agent over
+[A2A 1.0](https://github.com/a2aproject/A2A) (JSON-RPC binding). The endpoint is off by default: an admin turns it on
+with `a2aServer.enabled` in the platform settings (`PUT /api/settings`).
+
+- The Agent Card is at `/api/a2a/:agentID/.well-known/agent-card.json` and the endpoint at `/api/a2a/:agentID`. Both
+  need `Authorization: Bearer` with a personal access token or that agent's API key, so give the client the full card
+  URL and the token. A site address works as well as the server's: behind a proxy the card uses `x-forwarded-host`
+  (when `XONE_ALLOWED_HOSTS` allows it) and `x-forwarded-proto`. An agent the token may not run, a subagent or one
+  without a description is `404`.
+- A task is a run: its ID is the run ID and it is stored like any other run, with origin `a2a`. A context is the Yellow
+  Duck session, so sending the returned `contextId` continues the conversation. Agent API keys get no session: each
+  message is a new context.
+- A caller reads only the tasks it started over A2A. The task text is labelled as untrusted input.
+- `SendMessage` waits for the run unless `returnImmediately` is set. `SendStreamingMessage` and `SubscribeToTask` send
+  the task, then its artifacts and final status when the run ends; text is not streamed token by token. Disconnecting
+  does not cancel the run; `CancelTask` does.
+- The answer is the artifact named `answer`. Each file the run wrote is another artifact with a download URL that takes
+  the same token.
+
+Not supported yet: approvals and questions (no person is present, so they are refused at once; a task never enters
+`INPUT_REQUIRED` or `AUTH_REQUIRED`), push notifications, file and data parts in messages, message history on a task,
+agent keys with an [integration binding](#bound-integrations), and calling other A2A agents.
 
 ## Bound integrations
 

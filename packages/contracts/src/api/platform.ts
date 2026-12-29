@@ -92,6 +92,15 @@ export const mcp = {
   remove: { method: "DELETE", path: "/api/mcp" },
 } as const
 
+/**
+ * The A2A 1.0 endpoint of one agent: its Agent Card and JSON-RPC. Bearer tokens only; the bodies are A2A messages,
+ * not the API's JSON shapes.
+ */
+export const a2a = {
+  card: { method: "GET", path: "/api/a2a/:agentID/.well-known/agent-card.json" },
+  rpc: { method: "POST", path: "/api/a2a/:agentID" },
+} as const
+
 /** The signed-in user's own consent to sampled evaluation of their runs. */
 export const evaluationConsent = {
   get: { method: "GET", path: "/api/evaluation-consent", response: Evaluation.Consent },

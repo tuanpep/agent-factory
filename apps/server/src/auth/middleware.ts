@@ -92,8 +92,8 @@ const ENROLLMENT_ROUTES = new Set([
   "auth.passkeyRegister",
 ])
 
-/** The MCP endpoint is for MCP clients: a browser cookie session would make it reachable from any page. */
-const MCP_ROUTES = new Set(["mcp.post", "mcp.stream", "mcp.remove"])
+/** Endpoints for protocol clients: a browser cookie session would make them reachable from any page. */
+const BEARER_ONLY_ROUTES = new Set(["mcp.post", "mcp.stream", "mcp.remove", "a2a.card", "a2a.rpc"])
 
 function hasMfa(account: IdentityStore.Account) {
   return Boolean(account.mfa?.secret) || (account.passkeys?.length ?? 0) > 0
@@ -160,7 +160,7 @@ function hasScope(scopes: readonly Auth.Scope[], required: Auth.Scope) {
 
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"])
 
-/** Routes an agent API key may call: start or read runs of its agent, and use the MCP endpoint that serves it. */
+/** Routes an agent API key may call: start or read runs of its agent, and use the MCP or A2A endpoint serving it. */
 const AGENT_KEY_ROUTES = new Set([
   "run.create",
   "run.list",
@@ -173,6 +173,8 @@ const AGENT_KEY_ROUTES = new Set([
   "mcp.post",
   "mcp.stream",
   "mcp.remove",
+  "a2a.card",
+  "a2a.rpc",
 ])
 
 /** True when `Origin` is present and its host passes the same allowed-host rules as `Host`. */
@@ -215,9 +217,12 @@ export function authenticate(options: {
     if (resolved.method === "cookie" && UNSAFE.has(method) && !originAllowed(c.req.raw, allowedHosts))
       return Http.error("forbidden", "Origin is required and must be allowed")
     if (resolved.method === "agentKey" && !AGENT_KEY_ROUTES.has(route.key))
-      return Http.error("forbidden", "Agent API keys may only start and read their own runs and use the MCP endpoint")
-    if (resolved.method === "cookie" && MCP_ROUTES.has(route.key))
-      return Http.error("forbidden", "The MCP endpoint accepts bearer tokens only")
+      return Http.error(
+        "forbidden",
+        "Agent API keys may only start and read their own runs and use the MCP and A2A endpoints",
+      )
+    if (resolved.method === "cookie" && BEARER_ONLY_ROUTES.has(route.key))
+      return Http.error("forbidden", "The MCP and A2A endpoints accept bearer tokens only")
     const needsAdmin = route.policy === "admin" || route.policy === "admin-recent"
     if (needsAdmin && resolved.account.role !== "admin") return Http.error("forbidden", "Admin role required")
     if (resolved.method === "pat") {

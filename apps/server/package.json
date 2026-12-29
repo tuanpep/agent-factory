@@ -13,6 +13,7 @@
     "typecheck:tsc": "tsc --noEmit"
   },
   "dependencies": {
+    "@a2a-js/sdk": "1.3.0",
     "@ag-ui/core": "1.0.9",
     "@modelcontextprotocol/sdk": "catalog:",
     "@modelcontextprotocol/server": "catalog:",

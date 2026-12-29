@@ -416,7 +416,7 @@ export type Removed = { errors: FieldError[] } | boolean
  * request.
  */
 export type RunCaller =
-  | { transport: "chat" | "api" | "mcp"; actor: Auth.Actor; agentKey?: { id: string; agentID: string } }
+  | { transport: "chat" | "api" | "mcp" | "a2a"; actor: Auth.Actor; agentKey?: { id: string; agentID: string } }
   | { transport: "cron" | "webhook"; triggerID: string; runAs: string }
 
 type PersonCaller = Extract<RunCaller, { actor: Auth.Actor }>
@@ -1828,8 +1828,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       if ((await options.activeUser(approvedBy))?.role !== "admin")
         return "The person who approved this call may no longer approve it."
     }
-    if (run.origin?.kind === "agent_key") {
-      const key = await triggerStore.getKey(run.origin.keyID)
+    const keyID = run.origin?.kind === "agent_key" || run.origin?.kind === "a2a" ? run.origin.keyID : undefined
+    if (keyID !== undefined) {
+      const key = await triggerStore.getKey(keyID)
       const expired = !!key?.expiresAt && Date.parse(key.expiresAt) <= Date.now()
       if (!key || key.revokedAt !== null || expired || (await authorizeRunAs(key.createdBy, key.runAs)))
         return "The API key that started this run is no longer valid."
@@ -8747,9 +8748,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         userID: person ? person.actor.id : trigger!.runAs,
         origin: trigger
           ? { kind: trigger.transport, triggerID: trigger.triggerID }
-          : key && (bound || person!.transport !== "mcp")
+          : key && (bound || (person!.transport !== "mcp" && person!.transport !== "a2a"))
             ? { kind: "agent_key", keyID: key.id }
-            : { kind: person!.transport },
+            : person!.transport === "a2a"
+              ? { kind: "a2a", ...(key ? { keyID: key.id } : {}) }
+              : { kind: person!.transport },
         ...(trigger ? { triggerID: trigger.triggerID } : {}),
         ...(trigger?.transport === "webhook" ? { tainted: true } : {}),
         ...(bound ? { request: bound.identity } : {}),

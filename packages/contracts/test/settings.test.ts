@@ -19,6 +19,7 @@ describe("Settings contracts", () => {
       registry: { allowEnv: [], autoPromote: true },
       egress: { approvedInternalHosts: [] },
       mcpServer: { enabled: true },
+      a2aServer: { enabled: false },
       knowledge: { context: true },
       recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },
       permissionTimeoutSeconds: 600,

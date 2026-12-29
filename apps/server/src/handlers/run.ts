@@ -21,7 +21,7 @@ import { responderOf } from "./wait"
 export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   const engine = app.engine
   const keyRun = (run: { origin?: RunContract.Origin }, key: { id: string }) =>
-    run.origin?.kind === "agent_key" && run.origin.keyID === key.id
+    (run.origin?.kind === "agent_key" || run.origin?.kind === "a2a") && run.origin.keyID === key.id
   const visible = (
     run: { id?: string; userID?: string; agentID?: string },
     actor: ReturnType<typeof Middleware.actorOf>,

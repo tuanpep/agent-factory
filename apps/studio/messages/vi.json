@@ -732,6 +732,7 @@
         "chat": "Chat",
         "api": "API",
         "mcp": "MCP",
+        "a2a": "A2A",
         "cron": "Lịch {id}",
         "webhook": "Webhook {id}",
         "agent_key": "Khóa trợ lý {id}"
@@ -3785,7 +3786,8 @@
       "cron": "Cron",
       "webhook": "Webhook",
       "agent_key": "Khóa trợ lý",
-      "mcp": "MCP"
+      "mcp": "MCP",
+      "a2a": "A2A"
     }
   },
   "Security": {

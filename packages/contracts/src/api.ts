@@ -49,6 +49,7 @@ export const routes = {
   artifact: RunRoutes.artifact,
   run: RunRoutes.run,
   mcp: PlatformRoutes.mcp,
+  a2a: PlatformRoutes.a2a,
   evaluationConsent: PlatformRoutes.evaluationConsent,
   search: PlatformRoutes.search,
   session: RunRoutes.session,

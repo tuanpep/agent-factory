@@ -5,7 +5,7 @@ import { z } from "zod"
 import { Id } from "./id"
 
 /** Where a run can be started from. `Run.OriginKind` is this list; it lives here so routing can name it. */
-export const ORIGINS = ["chat", "api", "mcp", "cron", "webhook", "agent_key"] as const
+export const ORIGINS = ["chat", "api", "mcp", "a2a", "cron", "webhook", "agent_key"] as const
 
 /** A stable author-chosen ID: of a routing rule, a model profile or a user's region. */
 export const Slug = z
