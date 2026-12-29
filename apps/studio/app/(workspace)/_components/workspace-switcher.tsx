@@ -24,15 +24,17 @@ export function WorkspaceSwitcher({
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const current =
-    picked && workspaces.some((item) => item.id === picked)
-      ? picked
-      : workspaces.length === 1
-        ? workspaces[0]?.id
-        : picked;
+    picked && workspaces.some((item) => item.id === picked) ? picked : workspaces[0]?.id;
 
   useEffect(() => {
-    if (workspaces.length <= 1) setActiveWorkspace(undefined);
-    else if (current) setActiveWorkspace(current);
+    if (workspaces.length <= 1) {
+      setActiveWorkspace(undefined);
+      return;
+    }
+    if (!current || activeWorkspace() === current) return;
+    // A multi-workspace account must name a workspace before catalog lists load unscoped.
+    setActiveWorkspace(current);
+    window.location.reload();
   }, [workspaces, current]);
 
   if (workspaces.length <= 1 && !installAdmin) return null;

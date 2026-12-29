@@ -23,6 +23,7 @@ export function setActiveWorkspace(workspaceID: string | undefined) {
 
 const LIST_PATHS = new Set([
   "/api/agents",
+  "/api/agent-specs",
   "/api/toolboxes",
   "/api/registry",
   "/api/registry-items",

@@ -21,7 +21,11 @@ export function ChatWorkspaceSwitcher() {
       const next = stored && me.workspaces.some((item) => item.id === stored) ? stored : me.workspaces[0]?.id;
       setCurrent(next ?? null);
       if (me.workspaces.length <= 1) setActiveWorkspace(undefined);
-      else if (next) setActiveWorkspace(next);
+      else if (next && stored !== next) {
+        // The agent list may already have loaded without a workspace. Reload once the choice is stored.
+        setActiveWorkspace(next);
+        window.location.reload();
+      } else if (next) setActiveWorkspace(next);
     });
   }, []);
 

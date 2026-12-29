@@ -158,9 +158,13 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         if (removed === false) return missing()
         return removed === true ? Http.empty() : Http.invalid(removed.errors)
       })
-      .get(Api.routes.agent.specs.path, async () => {
+      .get(Api.routes.agent.specs.path, async (c) => {
+        const query = Http.query(c.req.raw, Api.routes.agent.specs.query)
+        if ("response" in query) return query.response
         const lookup = await lookupNames()
-        return Http.json(app.agents.list().map((detail) => namedDetail(detail, lookup)))
+        return Http.json(
+          app.agents.list(Middleware.actorOf(c), query.data.workspaceID).map((detail) => namedDetail(detail, lookup)),
+        )
       })
       // Saved agent test cases and runs (registry v2 phase 4). `tests/run` is registered before `:testID`.
       .post(Api.routes.agentTest.generate.path, async (c) => {

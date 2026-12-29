@@ -162,7 +162,12 @@ export const agent = {
   },
   remove: { method: "DELETE", path: "/api/agents/:agentID" },
   /** Every stored definition, those that cannot run included. `list` answers with the runnable ones only. */
-  specs: { method: "GET", path: "/api/agent-specs", response: z.array(AgentSpec.Detail) },
+  specs: {
+    method: "GET",
+    path: "/api/agent-specs",
+    query: z.object({ workspaceID: Id.Workspace.optional() }),
+    response: z.array(AgentSpec.Detail),
+  },
   /** Scores recorded for this agent's runs, oldest first. Non-admins see runs they may manage. */
   scores: { method: "GET", path: "/api/agents/:agentID/scores", response: z.array(Score.Info) },
   /** Run a configured scorer over chosen past runs, within a cost limit. Maintainers and admins. */
