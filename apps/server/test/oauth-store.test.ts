@@ -13,6 +13,8 @@ const later = (ms: number) => new Date(NOW.getTime() + ms)
 const CLIENT = "https://app.example.test/client.json"
 const RETURN = "http://127.0.0.1:4567/callback"
 const RESOURCE = "https://studio.example.test/api/mcp"
+/** Which clients are accepted is tested in oauth-client.test.ts. */
+const ANY = async () => true
 const VERIFIER = "v".repeat(43)
 const CHALLENGE = new Bun.CryptoHasher("sha256").update(VERIFIER).digest("base64url")
 
@@ -79,15 +81,36 @@ adapters.forEach(([name, skip, open]) => {
         redirectURI: RETURN,
         codeVerifier: VERIFIER,
       })
-      const signIn = async () => (await OAuth.exchange(store, request(await code()), NOW))!
+      const signIn = async () => (await OAuth.exchange(store, request(await code()), ANY, NOW))!
       const access = (token: string, now = NOW) => store.oauthAccess(Session.hashToken(token), now.toISOString())
       const types = async () => (await store.authEvents()).map((event) => event.type)
       return { store, second, account, code, request, signIn, access, types, [Symbol.asyncDispose]: dispose }
     }
 
+    test("a client an admin added is kept until removed", async () => {
+      await using ctx = await setup()
+      const client = {
+        id: Id.create("oauthClient"),
+        name: "Desk app",
+        redirectURIs: ["https://app.example.test/callback", "http://127.0.0.1/callback"],
+        createdAt: NOW.toISOString(),
+      }
+      await ctx.store.createOAuthClient(client)
+      expect(await ctx.second.oauthClient(client.id)).toEqual(client)
+      expect(await ctx.second.listOAuthClients()).toEqual([client])
+      expect(await ctx.store.deleteOAuthClient(client.id)).toBe(true)
+      expect(await ctx.store.deleteOAuthClient(client.id)).toBe(false)
+      expect(await ctx.second.oauthClient(client.id)).toBeUndefined()
+    })
+
     test("a code becomes tokens for the approved grant", async () => {
       await using ctx = await setup()
-      const issued = (await OAuth.exchange(ctx.store, { ...ctx.request(await ctx.code()), resource: RESOURCE }, NOW))!
+      const issued = (await OAuth.exchange(
+        ctx.store,
+        { ...ctx.request(await ctx.code()), resource: RESOURCE },
+        ANY,
+        NOW,
+      ))!
       expect(issued.accessToken).toMatch(/^xone_oat_[A-Za-z0-9_-]{43}$/)
       expect(issued.refreshToken).toMatch(/^xone_ort_[A-Za-z0-9_-]{43}$/)
       expect(issued.expiresInSeconds).toBe(3600)
@@ -124,19 +147,19 @@ adapters.forEach(([name, skip, open]) => {
         { resource: "https://other.example.test/api/mcp" },
       ]) {
         const code = await ctx.code()
-        expect(await OAuth.exchange(ctx.store, { ...ctx.request(code), ...wrong }, NOW)).toBeUndefined()
-        expect(await OAuth.exchange(ctx.store, ctx.request(code), NOW)).toBeUndefined()
+        expect(await OAuth.exchange(ctx.store, { ...ctx.request(code), ...wrong }, ANY, NOW)).toBeUndefined()
+        expect(await OAuth.exchange(ctx.store, ctx.request(code), ANY, NOW)).toBeUndefined()
       }
       expect(await ctx.store.listOAuthGrantsForUser(ctx.account.id)).toEqual([])
-      expect(await OAuth.exchange(ctx.store, ctx.request(await ctx.code()), later(OAuth.CODE_MS))).toBeUndefined()
-      expect(await OAuth.exchange(ctx.store, ctx.request("xone_oac_unknown"), NOW)).toBeUndefined()
+      expect(await OAuth.exchange(ctx.store, ctx.request(await ctx.code()), ANY, later(OAuth.CODE_MS))).toBeUndefined()
+      expect(await OAuth.exchange(ctx.store, ctx.request("xone_oac_unknown"), ANY, NOW)).toBeUndefined()
     })
 
     test("a second use of a code ends its grant", async () => {
       await using ctx = await setup()
       const code = await ctx.code()
-      const issued = (await OAuth.exchange(ctx.store, ctx.request(code), NOW))!
-      expect(await OAuth.exchange(ctx.store, ctx.request(code), NOW)).toBeUndefined()
+      const issued = (await OAuth.exchange(ctx.store, ctx.request(code), ANY, NOW))!
+      expect(await OAuth.exchange(ctx.store, ctx.request(code), ANY, NOW)).toBeUndefined()
       expect(await ctx.access(issued.accessToken)).toBeUndefined()
       expect(await ctx.types()).toEqual(["oauth.granted", "oauth.code_reused"])
     })
@@ -144,7 +167,9 @@ adapters.forEach(([name, skip, open]) => {
     test("two servers racing on one code: one wins, and the grant ends", async () => {
       await using ctx = await setup()
       const code = await ctx.code()
-      const results = await Promise.all([ctx.store, ctx.second].map((s) => OAuth.exchange(s, ctx.request(code), NOW)))
+      const results = await Promise.all(
+        [ctx.store, ctx.second].map((s) => OAuth.exchange(s, ctx.request(code), ANY, NOW)),
+      )
       expect(results.filter(Boolean)).toHaveLength(1)
       expect(await ctx.access(results.find(Boolean)!.accessToken)).toBeUndefined()
       expect(await ctx.types()).toEqual(["oauth.granted", "oauth.code_reused"])
@@ -154,7 +179,7 @@ adapters.forEach(([name, skip, open]) => {
       await using ctx = await setup()
       const first = await ctx.signIn()
       const renew = (refreshToken: string, extra: object = {}, now = NOW) =>
-        OAuth.refresh(ctx.store, { refreshToken, clientID: CLIENT, ...extra }, now)
+        OAuth.refresh(ctx.store, { refreshToken, clientID: CLIENT, ...extra }, ANY, now)
       // Someone else's mistake does not cost the client its token.
       expect(await renew(first.refreshToken, { clientID: "https://other.example.test/client.json" })).toBeUndefined()
       expect(await renew(first.refreshToken, { resource: "https://other.example.test/api/mcp" })).toBeUndefined()
@@ -175,7 +200,7 @@ adapters.forEach(([name, skip, open]) => {
       await using ctx = await setup()
       const { refreshToken } = await ctx.signIn()
       const results = await Promise.all(
-        [ctx.store, ctx.second].map((s) => OAuth.refresh(s, { refreshToken, clientID: CLIENT }, NOW)),
+        [ctx.store, ctx.second].map((s) => OAuth.refresh(s, { refreshToken, clientID: CLIENT }, ANY, NOW)),
       )
       expect(results.filter(Boolean)).toHaveLength(1)
       expect(await ctx.access(results.find(Boolean)!.accessToken)).toBeUndefined()
@@ -184,7 +209,7 @@ adapters.forEach(([name, skip, open]) => {
     test("a refresh token ends after 30 unused days, and nothing outlives the grant", async () => {
       await using ctx = await setup()
       const renew = (refreshToken: string, now: Date) =>
-        OAuth.refresh(ctx.store, { refreshToken, clientID: CLIENT }, now)
+        OAuth.refresh(ctx.store, { refreshToken, clientID: CLIENT }, ANY, now)
       expect(await renew((await ctx.signIn()).refreshToken, later(OAuth.REFRESH_MS))).toBeUndefined()
 
       const day = 24 * 60 * 60 * 1000
@@ -202,7 +227,7 @@ adapters.forEach(([name, skip, open]) => {
       const waiting = await ctx.code()
       await ctx.store.updateUserAndRevokeSessions(ctx.account)
       expect(await ctx.access(first.accessToken)).toBeUndefined()
-      expect(await OAuth.exchange(ctx.store, ctx.request(waiting), NOW)).toBeUndefined()
+      expect(await OAuth.exchange(ctx.store, ctx.request(waiting), ANY, NOW)).toBeUndefined()
       expect(await ctx.types()).toEqual(["oauth.granted", "oauth.revoked"])
 
       const second = await ctx.signIn()
@@ -228,9 +253,9 @@ adapters.forEach(([name, skip, open]) => {
       await using ctx = await setup()
       const { refreshToken, accessToken } = await ctx.signIn()
       await ctx.store.updateUser({ ...ctx.account, disabled: true })
-      expect(await OAuth.refresh(ctx.store, { refreshToken, clientID: CLIENT }, NOW)).toBeUndefined()
+      expect(await OAuth.refresh(ctx.store, { refreshToken, clientID: CLIENT }, ANY, NOW)).toBeUndefined()
       expect(await ctx.access(accessToken)).toBeUndefined()
-      expect(await OAuth.exchange(ctx.store, ctx.request(await ctx.code()), NOW)).toBeUndefined()
+      expect(await OAuth.exchange(ctx.store, ctx.request(await ctx.code()), ANY, NOW)).toBeUndefined()
     })
 
     test("a grant is revoked once, touched, and cleaned up when it expires", async () => {
@@ -252,8 +277,8 @@ adapters.forEach(([name, skip, open]) => {
     test("no code or token reaches the records", async () => {
       await using ctx = await setup()
       const code = await ctx.code()
-      const issued = (await OAuth.exchange(ctx.store, ctx.request(code), NOW))!
-      await OAuth.exchange(ctx.store, ctx.request(code), NOW)
+      const issued = (await OAuth.exchange(ctx.store, ctx.request(code), ANY, NOW))!
+      await OAuth.exchange(ctx.store, ctx.request(code), ANY, NOW)
       const kept = JSON.stringify([
         await ctx.store.authEvents(),
         await ctx.store.listOAuthGrantsForUser(ctx.account.id),

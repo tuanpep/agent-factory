@@ -77,6 +77,16 @@ export const RunLimits = z.object({
 })
 export type RunLimits = z.infer<typeof RunLimits>
 
+/** A host name as a URL spells it: no scheme, port, path or wildcard. */
+const ClientHost = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine((value) => {
+    const url = `https://${value}`
+    return !value.includes("*") && URL.canParse(url) && new URL(url).hostname === value
+  }, "Use an exact host name, such as app.example.com")
+
 /** Persisted platform behavior settings, managed through the admin settings API. Secrets are never stored here. */
 /** The endpoint of an optional service the platform calls. */
 const ServiceUrl = z
@@ -177,6 +187,16 @@ export const Info = z.object({
   mcpServer: z
     .object({
       enabled: z.boolean().default(true),
+      /** Signing an app in to the endpoint as a person. Off until an admin turns it on. */
+      signIn: z
+        .object({
+          enabled: z.boolean().default(false),
+          /** `listed` accepts metadata documents from `allowedHosts` only. Admin-added clients are always accepted. */
+          clients: z.enum(["listed", "any"]).default("listed"),
+          /** Exact host names of client metadata documents. */
+          allowedHosts: z.array(ClientHost).default([]),
+        })
+        .prefault({}),
     })
     .prefault({}),
   /** Serving published agents over the A2A protocol at `/api/a2a/:agentID`. Off until an admin turns it on. */

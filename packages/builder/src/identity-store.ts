@@ -1,6 +1,7 @@
 export * as IdentityStore from "./identity-store"
 
 import type { Auth } from "@xone/contracts/auth"
+import type { OAuthClient } from "@xone/contracts/oauth-client"
 
 /** User agents longer than this are truncated; a request header is untrusted and can be huge. */
 export const USER_AGENT_MAX_LENGTH = 256
@@ -253,6 +254,13 @@ export interface Store {
   touchPersonalAccessToken(tokenHash: string, now: string): Promise<boolean>
   /** False when that user has no personal access token with that ID. */
   deletePersonalAccessTokenForUser(userID: string, id: string): Promise<boolean>
+  /** Clients an admin added for MCP sign-in. */
+  createOAuthClient(client: OAuthClient.Info): Promise<void>
+  oauthClient(id: string): Promise<OAuthClient.Info | undefined>
+  /** Oldest first. */
+  listOAuthClients(): Promise<OAuthClient.Info[]>
+  /** False when there is no such client. */
+  deleteOAuthClient(id: string): Promise<boolean>
   /** Every method below that creates or ends a grant also appends its audit event, in the same transaction. */
   createOAuthCode(code: OAuthCode): Promise<void>
   /**
@@ -296,6 +304,7 @@ export function memory(): Store {
   const grantKey = (userID: string, granteeID: string) => `${userID}\u0000${granteeID}`
   const tokens = new Map<string, PersonalAccessToken>()
   const authTokens = new Map<string, AuthToken>()
+  const oauthClients = new Map<string, OAuthClient.Info>()
   const oauthGrants = new Map<string, OAuthGrant>()
   const oauthCodes = new Map<string, OAuthCode & { used: boolean; grantID: string | null }>()
   const oauthTokens = new Map<
@@ -435,6 +444,13 @@ export function memory(): Store {
       if (!found || found.userID !== userID) return false
       return tokens.delete(id)
     },
+    createOAuthClient: async (client) => void oauthClients.set(client.id, clone(client)),
+    oauthClient: async (id) => {
+      const found = oauthClients.get(id)
+      return found ? clone(found) : undefined
+    },
+    listOAuthClients: async () => [...oauthClients.values()].sort((a, b) => a.id.localeCompare(b.id)).map(clone),
+    deleteOAuthClient: async (id) => oauthClients.delete(id),
     createOAuthCode: async (code) => void oauthCodes.set(code.codeHash, { ...clone(code), used: false, grantID: null }),
     exchangeOAuthCode: async ({ codeHash, now, accept }) => {
       const stored = oauthCodes.get(codeHash)
