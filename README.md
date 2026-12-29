@@ -2089,6 +2089,8 @@ with `a2aServer.enabled` in the platform settings (`PUT /api/settings`).
 - `SendMessage` waits for the run unless `returnImmediately` is set. `SendStreamingMessage` and `SubscribeToTask` send
   the task, then its artifacts and final status when the run ends; text is not streamed token by token. Disconnecting
   does not cancel the run; `CancelTask` does.
+- `CancelTask` also stops a run that another server on the same database holds. It waits up to 10 seconds for the run
+  to end, then answers with the task as it stands, which may still be `WORKING`.
 - The answer is the artifact named `answer`. Each file the run wrote is another artifact with a download URL that takes
   the same token.
 

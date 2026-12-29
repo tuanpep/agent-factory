@@ -44,6 +44,9 @@ import { type Caller, labelled, runnable, settle } from "../mcp/server"
 const UNATTENDED =
   "This run was started over A2A, where no person can approve tools or answer questions. Continue without this."
 
+/** How long a cancel waits for the run to end, which another server process may have to do. */
+const CANCEL_WAIT_MS = 10_000
+
 const PAGE_SIZE = 50
 const MAX_PAGE_SIZE = 100
 
@@ -53,7 +56,12 @@ const MAX_PAGE_SIZE = 100
  * agent API key gets no session, so its context is the run itself and takes no follow-up. A caller reads only tasks it
  * started over A2A: an agent key its own, a person their own.
  */
-export function a2aHandlers(app: Builder.Info, artifacts: Artifacts.Service, allowedHosts: readonly string[]) {
+export function a2aHandlers(
+  app: Builder.Info,
+  artifacts: Artifacts.Service,
+  allowedHosts: readonly string[],
+  options: { cancelWaitMs?: number } = {},
+) {
   return new Hono()
     .get(Api.routes.a2a.card.path, (c) => {
       const target = resolve(c)
@@ -76,7 +84,9 @@ export function a2aHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
           error: JsonRpcTransportHandler.mapToJSONRPCError(error),
         })
       }
-      const transport = new JsonRpcTransportHandler(handler(target.caller, target.spec, origin, agentCard))
+      const transport = new JsonRpcTransportHandler(
+        handler(target.caller, target.spec, origin, agentCard, options.cancelWaitMs ?? CANCEL_WAIT_MS),
+      )
       const answer = await transport.handle(text, context)
       if (!(Symbol.asyncIterator in answer)) return Http.json(answer)
       // The first event is read before answering, so a refused request is a plain JSON-RPC error, not a stream.
@@ -138,7 +148,13 @@ export function a2aHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
   }
 
   /** The A2A operations for one caller and agent. */
-  function handler(caller: Caller, spec: AgentSpec.Info, origin: string, agentCard: AgentCard): A2ARequestHandler {
+  function handler(
+    caller: Caller,
+    spec: AgentSpec.Info,
+    origin: string,
+    agentCard: AgentCard,
+    cancelWaitMs: number,
+  ): A2ARequestHandler {
     const owns = (run: Run.Info) =>
       run.agentID === spec.id &&
       run.origin?.kind === "a2a" &&
@@ -152,8 +168,8 @@ export function a2aHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
     }
 
     /** Refuses what a run would ask a person, and settles when the run has ended. */
-    const watch = (runID: string) =>
-      settle(app.engine, runID, undefined, undefined, undefined, UNATTENDED).catch((cause: unknown) =>
+    const watch = (runID: string, signal?: AbortSignal) =>
+      settle(app.engine, runID, signal, undefined, undefined, UNATTENDED).catch((cause: unknown) =>
         console.error("Watching an A2A run failed:", cause instanceof Error ? cause.message : cause),
       )
 
@@ -333,9 +349,16 @@ export function a2aHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
       async cancelTask(params: CancelTaskRequest) {
         const run = await owned(params.id)
         if (run.status !== "running") throw new TaskNotCancelableError("The task has already ended")
-        const ended = watch(run.id)
-        app.engine.cancel(run.id)
-        await ended
+        // Ending the wait also drops the subscriptions, so a run that never ends leaves nothing behind.
+        const waiting = new AbortController()
+        const limit = Promise.withResolvers<void>()
+        const timer = setTimeout(limit.resolve, cancelWaitMs)
+        const ended = watch(run.id, waiting.signal)
+        // The limit covers the cancel too: taking over a dead process's run can be slow.
+        await Promise.race([app.engine.cancelAnywhere(run.id).then(() => ended), limit.promise]).finally(() => {
+          clearTimeout(timer)
+          waiting.abort()
+        })
         return task(await owned(run.id))
       },
       async listTasks(params: ListTasksRequest): Promise<ListTasksResponse> {

@@ -363,7 +363,13 @@ export function create(
     mcpResource,
     channels,
   }: Application,
-  options: { log?: boolean; allowedHosts?: readonly string[]; cookieSecure?: boolean; grantCheckMs?: number } = {},
+  options: {
+    log?: boolean
+    allowedHosts?: readonly string[]
+    cookieSecure?: boolean
+    grantCheckMs?: number
+    cancelWaitMs?: number
+  } = {},
 ) {
   const allowedHosts = options.allowedHosts ?? Hosts.DEFAULT
   const cookieSecure = options.cookieSecure ?? Bootstrap.defaultCookieSecure(allowedHosts)
@@ -479,7 +485,7 @@ export function create(
           grantCheckMs: options.grantCheckMs,
         }),
       )
-      .route("/", a2aHandlers(app, artifacts, allowedHosts))
+      .route("/", a2aHandlers(app, artifacts, allowedHosts, { cancelWaitMs: options.cancelWaitMs }))
       .route("/", searchHandlers(app, artifacts))
       .route("/", sessionHandlers(app, artifacts))
       .route("/", permissionHandlers(app))
@@ -565,6 +571,8 @@ export function listen(
     sessionCleanupMs?: number
     /** How often an open MCP stream checks that its app still has access. */
     grantCheckMs?: number
+    /** How long an A2A cancel waits for the run to end. */
+    cancelWaitMs?: number
   },
 ) {
   const server = Bun.serve({
@@ -577,6 +585,7 @@ export function listen(
       allowedHosts: options.allowedHosts,
       cookieSecure: options.cookieSecure,
       grantCheckMs: options.grantCheckMs,
+      cancelWaitMs: options.cancelWaitMs,
     }).fetch,
   })
   const stopCleanup = cleanupExpiredSessions(app.identity, options.sessionCleanupMs)
