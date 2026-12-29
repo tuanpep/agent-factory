@@ -215,7 +215,7 @@ function portable(transport: Toolbox.McpSource["transport"], secrets: string[]) 
   const original = new URL(transport.url)
   const changed = unsafe.length || original.username || original.password || original.hash
   const address = changed ? url.href : transport.url
-  if (url.pathname.split("/").some((segment) => AgentPlugin.looksSecret("", segment)))
+  if (AgentPlugin.pathLooksSecret(url.href))
     return refuse("credential_in_url", "The address path looks like it holds a credential")
   if (Redact.contains(address, secrets)) return refuse("secret", "The address contains a secret value")
   if (!AgentPlugin.ServerUrl.safeParse(address).success)
