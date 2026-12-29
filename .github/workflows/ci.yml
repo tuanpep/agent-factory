@@ -1,5 +1,7 @@
 name: CI
 
+# A pull request into dev runs only "Check and test". Pull requests into main, pushes to main, merge groups,
+# the weekly schedule and manual runs also build the sites, run the browser tests and scan dependencies.
 on:
   push:
     branches: [main]
@@ -11,6 +13,11 @@ on:
 
 permissions:
   contents: read
+
+# A new push to a pull request cancels its older run. Every other run gets its own group and always finishes.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   check:
@@ -55,6 +62,7 @@ jobs:
 
   sites:
     name: Build sites and browser tests
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -88,6 +96,7 @@ jobs:
 
   osv-scanner:
     name: Dependency vulnerability scan
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
