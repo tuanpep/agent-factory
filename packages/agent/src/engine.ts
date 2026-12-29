@@ -431,6 +431,8 @@ export function create(options: Options) {
   const taking = new Map<string, Promise<Taken>>()
   // Delegation bookkeeping, kept while a run is active.
   const depths = new Map<string, number>()
+  /** The live runs that this process took over, or that such a run delegated to: nobody is listening for their asks. */
+  const takenOver = new Set<string>()
   const children = new Map<string, Set<string>>()
   const childUsage = new Map<string, TokenUsage.Info>()
   const rulesets = new Map<string, PermissionContract.Ruleset>()
@@ -1456,7 +1458,15 @@ export function create(options: Options) {
     const own = PermissionPolicy.merge(settings.ruleset, agent.permission)
     // A child may never be allowed more than the run that started it.
     const rules = parent?.rules ? PermissionPolicy.strictest(parent.rules, own) : own
-    const unattendedOnAsk = isUnattendedOrigin(info.origin) ? (settings.unattendedOnAsk ?? "reject") : undefined
+    const detached = recovery !== undefined || (parent !== undefined && takenOver.has(parent.runID))
+    if (detached) takenOver.add(info.id)
+    // A caller that could only be asked by the process that is gone cannot answer now, whatever the settings say.
+    const unattendedOnAsk =
+      detached && lostCaller(info.origin)
+        ? "reject"
+        : isUnattendedOrigin(info.origin)
+          ? (settings.unattendedOnAsk ?? "reject")
+          : undefined
     rulesets.set(info.id, rules)
     // A conversation's runs share one scope, as do an integration caller's, so an unresolved write is not sent again by
     // its next run.
@@ -1720,6 +1730,7 @@ export function create(options: Options) {
           taintedRuns,
           completions,
           correcting,
+          takenOver,
         ].forEach((map) => map.delete(info.id))
         pool.clear(info.id)
         // Before the last event is out, so whoever hears the run ended may start another.
@@ -2515,6 +2526,16 @@ function snapshot(options: Options, agent?: Agent.Info): Behavior {
 /** Runs from cron, webhook or agent-key origins have no person waiting to answer a pause. */
 function isUnattendedOrigin(origin: Run.Origin | undefined): boolean {
   return origin?.kind === "cron" || origin?.kind === "webhook" || origin?.kind === "agent_key"
+}
+
+/**
+ * Whether a taken-over run's caller can no longer be asked. An MCP client is asked over its connection, which ended
+ * with that process. An A2A task outlives it, so only a caller that never could answer is refused. A run stored without
+ * the fact is left to wait.
+ */
+function lostCaller(origin: Run.Origin | undefined): boolean {
+  if (origin?.kind === "mcp") return origin.canAnswer !== undefined
+  return origin?.kind === "a2a" && origin.canAnswer === false
 }
 
 /**

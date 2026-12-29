@@ -247,7 +247,7 @@ describe.each(["legacy", "auto"] as const)("client mode %s", (mode) => {
     const runID = await call((await connect(ctx, mode, issued)).client)
     expect(await ctx.app.engine.store.get(runID)).toMatchObject({
       userID: ctx.account.id,
-      origin: { kind: "mcp", grantID: issued.grant.id, clientID: CLIENT },
+      origin: { kind: "mcp", grantID: issued.grant.id, clientID: CLIENT, canAnswer: false },
     })
     expect((await ctx.identity.oauthGrant(issued.grant.id))?.lastUsedAt).not.toBeNull()
   })

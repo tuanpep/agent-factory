@@ -422,6 +422,8 @@ export type RunCaller =
       agentKey?: { id: string; agentID: string }
       /** The app a person signed in to, when it makes the call for them. */
       grant?: { id: string; clientID: string }
+      /** Over MCP and A2A, whether this caller can be asked to approve or answer. Stored with the run. */
+      canAnswer?: boolean
     }
   | { transport: "cron" | "webhook"; triggerID: string; runAs: string }
 
@@ -8946,11 +8948,16 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           ? { kind: trigger.transport, triggerID: trigger.triggerID }
           : key && (bound || (person!.transport !== "mcp" && person!.transport !== "a2a"))
             ? { kind: "agent_key", keyID: key.id }
-            : person!.transport === "a2a"
-              ? { kind: "a2a", ...(key ? { keyID: key.id } : {}) }
-              : person!.transport === "mcp" && person!.grant
-                ? { kind: "mcp", grantID: person!.grant.id, clientID: person!.grant.clientID }
-                : { kind: person!.transport },
+            : person!.transport === "a2a" || person!.transport === "mcp"
+              ? {
+                  kind: person!.transport,
+                  ...(person!.transport === "a2a" && key ? { keyID: key.id } : {}),
+                  ...(person!.transport === "mcp" && person!.grant
+                    ? { grantID: person!.grant.id, clientID: person!.grant.clientID }
+                    : {}),
+                  ...(person!.canAnswer === undefined ? {} : { canAnswer: person!.canAnswer }),
+                }
+              : { kind: person!.transport },
         ...(trigger ? { triggerID: trigger.triggerID } : {}),
         ...(trigger?.transport === "webhook" ? { tainted: true } : {}),
         ...(bound ? { request: bound.identity } : {}),

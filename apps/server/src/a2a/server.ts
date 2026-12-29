@@ -263,7 +263,8 @@ export function a2aHandlers(
 
       const admit = (sessionID: string | undefined) =>
         app.admitRun(
-          { transport: "a2a", ...caller },
+          // No question can be passed back to an A2A caller yet.
+          { transport: "a2a", ...caller, canAnswer: false },
           {
             task: labelled(input.data.task, "an A2A caller"),
             agentID: spec.id,
