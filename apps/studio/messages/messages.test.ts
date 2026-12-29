@@ -143,6 +143,9 @@ it.each([
       labelled: 1,
       falsePass: 1,
       falseFail: 1,
+      // MCP sign-in.
+      email: "x",
+      host: "x",
     }),
   );
   expect(failed).toEqual([]);

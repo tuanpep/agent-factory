@@ -47,6 +47,9 @@ export function create({ send, read }: ClientTransport.Transport) {
           await send(Api.routes.oauth.decide, { params: { requestID }, body: input }),
           Api.routes.oauth.decide.response,
         ),
+      grants: async (userID?: string) =>
+        read(await send(Api.routes.oauth.grants, { query: { userID } }), Api.routes.oauth.grants.response),
+      removeGrant: async (grantID: string) => void (await send(Api.routes.oauth.removeGrant, { params: { grantID } })),
     },
 
     oauthClient: {

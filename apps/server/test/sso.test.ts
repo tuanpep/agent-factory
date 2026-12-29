@@ -101,18 +101,18 @@ async function setup(options: { secret?: string | null; idp?: Partial<IdpOptions
   return { app, config, identity, admin, url, idp, configure }
 }
 
-function startSso(ctx: { url: string }, provider = "acme", origin: string | null = ctx.url) {
+function startSso(ctx: { url: string }, provider = "acme", origin: string | null = ctx.url, next?: string) {
   const headers: Record<string, string> = { "content-type": "application/json" }
   if (origin !== null) headers.origin = origin
   return fetch(`${ctx.url}/api/auth/sso/start`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ provider }),
+    body: JSON.stringify({ provider, next }),
   })
 }
 
-async function begin(ctx: { url: string }, provider = "acme") {
-  const response = await startSso(ctx, provider)
+async function begin(ctx: { url: string }, provider = "acme", next?: string) {
+  const response = await startSso(ctx, provider, ctx.url, next)
   expect(response.status).toBe(200)
   const setCookies = response.headers.getSetCookie()
   const correlation = setCookies.find((value) => value.startsWith("xone_sso="))
@@ -423,7 +423,7 @@ test("sso: an MFA-enrolled account receives a pending challenge instead of a ses
   })
   expect(confirmed.status).toBe(200)
 
-  const secondStart = await begin(ctx)
+  const secondStart = await begin(ctx, "acme", "/oauth/authorize?state=1")
   const secondAuthorized = ctx.idp.authorize(secondStart.authorizationUrl, {
     subject: "sub-mfa",
     email: "mfa-sso@example.test",
@@ -437,6 +437,7 @@ test("sso: an MFA-enrolled account receives a pending challenge instead of a ses
   expect(second.location).toStartWith(`${ctx.url}/login?mfaChallenge=`)
   const challenge = new URL(second.location!).searchParams.get("mfaChallenge")
   expect(challenge).toBeTruthy()
+  expect(new URL(second.location!).searchParams.get("next")).toBe("/oauth/authorize?state=1")
 
   const verified = await fetch(`${ctx.url}/api/auth/mfa/verify`, {
     method: "POST",
@@ -560,4 +561,22 @@ test("sso: falls back to client_secret_basic when discovery does not advertise c
   const call = ctx.idp.tokenCalls()[0]
   expect(call?.authorization?.startsWith("Basic ")).toBe(true)
   expect(call?.body.get("client_secret")).toBeNull()
+})
+
+test("sso: returns to the path it started from, and nowhere else", async () => {
+  const ctx = await setup()
+  await ctx.configure()
+  const finish = async (next: string) => {
+    const started = await begin(ctx, "acme", next)
+    const authorized = ctx.idp.authorize(started.authorizationUrl, {
+      subject: "sub-alice",
+      email: "alice@example.test",
+      emailVerified: true,
+    })
+    return (await callback(ctx, authorized.callbackUrl, started.cookie)).location
+  }
+  const request = "/oauth/authorize?client_id=ocl_one&redirect_uri=http%3A%2F%2F127.0.0.1%2Fcb&state=a%20b"
+  expect(await finish(request)).toBe(`${ctx.url}${request}`)
+  for (const next of ["https://evil.test/", "//evil.test/", "/\\evil.test", "/a/..//evil.test", "/login"])
+    expect(await finish(next)).toBe(`${ctx.url}/`)
 })

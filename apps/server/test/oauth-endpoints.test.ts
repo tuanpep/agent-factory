@@ -36,7 +36,7 @@ import { OAuth } from "../src/auth/oauth"
 import { Session } from "../src/auth/session"
 import { CLIENT_LIMIT } from "../src/handlers/oauth"
 import { Server } from "../src/server"
-import { adminSession, cookieJar, seedUser } from "./lib/client"
+import { adminSession, cookieJar, seedUser, userSession } from "./lib/client"
 
 const cleanup: (() => unknown)[] = []
 afterEach(async () => {
@@ -537,4 +537,49 @@ test("every route does nothing while signing in is off", async () => {
   expect((await ctx.decide(requestID)).status).toBe(404)
   expect((await ctx.exchange(code)).status).toBe(404)
   expect(await ctx.events()).toEqual([])
+})
+
+test("a person lists and removes their own connected apps, and an admin anyone's", async () => {
+  const ctx = await setup()
+  const first = await ctx.tokens()
+  const second = await ctx.tokens()
+  const other = await userSession(ctx.url, ctx.identity, { email: "other@example.test", role: "contributor" })
+  const mine = async () => (await (await ctx.person.request("/api/oauth/grants")).json()) as OAuthSignIn.Grant[]
+  const remove = (grantID: string) =>
+    ctx.person.request(`/api/oauth/grants/${grantID}`, { method: "DELETE", origin: ctx.url })
+
+  const listed = await mine()
+  expect(listed).toHaveLength(2)
+  expect(listed[0]).toMatchObject({
+    userID: ctx.account.id,
+    clientID: ctx.client.id,
+    clientName: "Desk app",
+    redirectHost: "127.0.0.1:4567",
+    approvals: false,
+  })
+  expect(JSON.stringify(listed)).not.toContain(Session.hashToken(first.access_token))
+
+  // Someone else sees nothing of it, and learns nothing by guessing an ID.
+  expect(await other.client.oauth.grants()).toEqual([])
+  await expect(other.client.oauth.grants(ctx.account.id)).rejects.toMatchObject({ status: 403 })
+  await expect(other.client.oauth.removeGrant(listed[0]!.id)).rejects.toMatchObject({ status: 404 })
+  // Another site cannot use the person's cookie to remove one.
+  expect(
+    (await ctx.person.request(`/api/oauth/grants/${listed[0]!.id}`, { method: "DELETE", origin: null })).status,
+  ).toBe(403)
+
+  // Removing still works with signing in turned off again, because the tokens do too.
+  await ctx.configure(false)
+  expect((await ctx.initialize(first.access_token)).status).toBe(200)
+  expect((await remove(listed[0]!.id)).status).toBe(204)
+  expect((await ctx.initialize(first.access_token)).status).toBe(401)
+  expect((await remove(listed[0]!.id)).status).toBe(404)
+  expect(await mine()).toHaveLength(1)
+
+  expect(await ctx.admin.client.oauth.grants(ctx.account.id)).toHaveLength(1)
+  await ctx.admin.client.oauth.removeGrant(listed[1]!.id)
+  expect((await ctx.initialize(second.access_token)).status).toBe(401)
+  expect(await mine()).toEqual([])
+  const revoked = (await ctx.identity.authEvents()).filter((event) => event.type === "oauth.revoked")
+  expect(revoked.map((event) => JSON.parse(event.detail!).reason)).toEqual(["person", "admin"])
 })
