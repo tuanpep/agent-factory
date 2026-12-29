@@ -55,7 +55,7 @@ export function A2aPanel({
     loadLive,
   );
   const blockers = a2aBlockers(
-    settings.data?.a2aServer.enabled,
+    settings.data?.a2aServer?.enabled,
     version.data?.spec,
   );
 
