@@ -29,7 +29,8 @@ export function RunProgress({
   const waiting = [run, ...delegated].some(
     (item) => currentActivity(item)?.kind === "waiting",
   );
-  if (waiting && !reconnecting && !stopping) return null;
+  // A wait ends the AG-UI stream and Chat opens it again. The prompt is the decision; do not call that reconnecting.
+  if (waiting && !stopping) return null;
 
   const settling = reconnecting || stopping;
   const call =
