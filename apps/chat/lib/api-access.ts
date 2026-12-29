@@ -53,7 +53,7 @@ const allowed = [
   run.list,
   run.create,
   run.get,
-  run.events,
+  run.agUi,
   run.artifacts,
   run.download,
   run.cancel,

@@ -1,5 +1,6 @@
 "use client";
 
+import { AgUi } from "@xone/contracts/ag-ui";
 import { Client } from "@xone/contracts/client";
 import type { Agent } from "@xone/contracts/agent";
 import { client } from "@/modules/auth/client";
@@ -395,23 +396,27 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       while (!finished && !controller.signal.aborted) {
         let received = false;
         await client.run
-          .events(runID, {
+          .agUi(runID, {
             after: seq.current.get(runID) ?? 0,
             signal: controller.signal,
-            onEvent(event) {
+            onEvent(item) {
               if (controller.signal.aborted) return;
               if (!received) {
                 received = true;
                 markReconnecting(runID, false);
               }
+              if (item.seq !== undefined) {
+                if (item.seq <= (seq.current.get(runID) ?? 0)) return;
+                seq.current.set(runID, item.seq);
+              }
+              const event = AgUi.fact(item.event);
+              if (!event) return;
               if (!RunTimeline.isStored(event)) {
                 pending.push(event);
                 frame ??= requestAnimationFrame(() => flush());
                 return;
               }
-              if (event.seq <= (seq.current.get(runID) ?? 0)) return;
-              seq.current.set(runID, event.seq);
-              if (event.type === "run.finished") {
+              if (event.type === "run.finished" || AgUi.terminal(item.event)) {
                 finished = true;
                 finishedRuns.current.add(runID);
                 // The title the model wrote arrives after the run started.

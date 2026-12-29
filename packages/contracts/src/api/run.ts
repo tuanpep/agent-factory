@@ -2,6 +2,7 @@ export * as RunRoutes from "./run"
 
 import { z } from "zod"
 
+import { AgUi } from "../ag-ui"
 import { Artifact } from "../artifact"
 import { Event } from "../event"
 import { Evaluation } from "../evaluation"
@@ -49,6 +50,12 @@ export const run = {
    * A missing cursor starts at 0; an invalid one answers `400 bad_request`.
    */
   events: { method: "GET", path: "/api/runs/:runID/events", stream: Event.Streamed },
+  /**
+   * AG-UI 1.0 event stream for the same run. SSE `data` is one AG-UI event. First-party Chat and Studio reconnect
+   * with `?after=<seq>` or `Last-Event-ID`; the expansion `seq` is the SSE `id`. A stock AG-UI client cannot resume.
+   * The stream ends at a terminal run or at an interrupt while the Yellow Duck run stays waiting.
+   */
+  agUi: { method: "GET", path: "/api/runs/:runID/ag-ui", stream: AgUi.Info },
   cancel: { method: "POST", path: "/api/runs/:runID/cancel" },
   /**
    * The run and what it delegated, explained without inputs or payloads. Only the run's user or an admin; anyone else

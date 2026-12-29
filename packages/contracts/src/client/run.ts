@@ -2,6 +2,7 @@ export * as RunClient from "./run"
 
 import type { z } from "zod"
 
+import { AgUi } from "../ag-ui"
 import { Api } from "../api"
 import type { Artifact } from "../artifact"
 import { Event } from "../event"
@@ -15,21 +16,27 @@ import { ClientTransport } from "./transport"
 
 export function create({ send, read }: ClientTransport.Transport) {
   /** One event stream. True when it ended by itself, false when `accept` refused an event and it was dropped. */
-  async function readEvents(runID: string, after: number, accept: (data: unknown) => boolean, signal?: AbortSignal) {
-    const response = await send(Api.routes.run.events, {
+  async function readStream(
+    route: typeof Api.routes.run.events | typeof Api.routes.run.agUi,
+    runID: string,
+    after: number,
+    accept: (data: unknown, id?: string) => boolean,
+    signal?: AbortSignal,
+  ) {
+    const response = await send(route, {
       params: { runID },
       query: { after: String(after) },
       signal,
     })
     if (!response.body) throw new ClientTransport.Error(response.status, "The server sent no stream")
-    const push = Sse.parser()
+    const push = Sse.parserFrames()
     const decoder = new TextDecoder()
     const reader = response.body.getReader()
     try {
       while (true) {
         const chunk = await reader.read()
         const text = chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true })
-        if (text && !push(text).every((data) => accept(JSON.parse(data)))) {
+        if (text && !push(text).every((frame) => accept(JSON.parse(frame.data), frame.id))) {
           void reader.cancel().catch(() => undefined)
           return false
         }
@@ -42,6 +49,10 @@ export function create({ send, read }: ClientTransport.Transport) {
     } finally {
       reader.releaseLock()
     }
+  }
+
+  async function readEvents(runID: string, after: number, accept: (data: unknown) => boolean, signal?: AbortSignal) {
+    return readStream(Api.routes.run.events, runID, after, (data) => accept(data), signal)
   }
 
   return {
@@ -86,7 +97,7 @@ export function create({ send, read }: ClientTransport.Transport) {
           signal: resolved.signal,
         })
       },
-      /** Starts a run on the server and returns at once. Follow it with `events`. */
+      /** Starts a run on the server and returns at once. Chat and Studio follow it with `agUi`. */
       create: async (input: Run.CreateInput) =>
         read(await send(Api.routes.run.create, { body: input }), Api.routes.run.create.response),
       cancel: async (runID: string) => void (await send(Api.routes.run.cancel, { params: { runID } })),
@@ -143,6 +154,32 @@ export function create({ send, read }: ClientTransport.Transport) {
         }
         while (!(await readEvents(runID, last, accept, handlers.signal))) {
           if (refetched === last) throw new globalThis.Error(`Run ${runID}: event ${last + 1} is missing`)
+          refetched = last
+        }
+      },
+      /**
+       * Follows the run's AG-UI stream. `after` is the expansion sequence from the SSE `id`. Interrupt finishes do
+       * not end the Yellow Duck run; the caller reconnects after a reply. Aborting only stops listening.
+       */
+      async agUi(
+        runID: string,
+        handlers: { after?: number; onEvent: (frame: AgUi.Frame) => void; signal?: AbortSignal },
+      ) {
+        let last = handlers.after ?? 0
+        let refetched: number | undefined
+        const accept = (data: unknown, id?: string) => {
+          const seq = id !== undefined && /^\d+$/.test(id) ? Number(id) : undefined
+          if (seq !== undefined) {
+            if (seq <= last) return true
+            if (seq > last + 1) return false
+            last = seq
+          }
+          const parsed = AgUi.Info.safeParse(data)
+          if (parsed.success) handlers.onEvent({ ...(seq === undefined ? {} : { seq }), event: parsed.data })
+          return true
+        }
+        while (!(await readStream(Api.routes.run.agUi, runID, last, accept, handlers.signal))) {
+          if (refetched === last) throw new globalThis.Error(`Run ${runID}: AG-UI event ${last + 1} is missing`)
           refetched = last
         }
       },

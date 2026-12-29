@@ -1,3 +1,4 @@
+import { AgUi } from "@xone/contracts/ag-ui";
 import { Client } from "@xone/contracts/client";
 import type { Event } from "@xone/contracts/event";
 import { Run } from "@xone/contracts/run";
@@ -15,7 +16,7 @@ import { render } from "@/test/render";
 import { RunOutcome } from "./run-outcome";
 
 const mocks = vi.hoisted(() => ({
-  events: vi.fn(),
+  agUi: vi.fn(),
   artifacts: vi.fn(),
   download: vi.fn(),
   writes: vi.fn(),
@@ -27,7 +28,11 @@ vi.mock("@/app/_lib/client", () => ({
   client: { run: mocks, wait: { settled: mocks.settled } },
 }));
 
-type Handlers = { after: number; onEvent: (event: Event.Streamed) => void };
+type Handlers = { after: number; onEvent: (frame: AgUi.Frame) => void };
+
+function frames(run: Run.Info, events: Event.Streamed[]) {
+  return AgUi.expand(run, events);
+}
 
 const names = Object.keys(RUNS) as RunName[];
 
@@ -73,7 +78,7 @@ async function expectFacts(container: HTMLElement, name: RunName) {
 }
 
 beforeEach(() => {
-  mocks.events.mockReset();
+  mocks.agUi.mockReset();
   mocks.artifacts.mockReset();
   mocks.download.mockReset();
 });
@@ -85,16 +90,19 @@ describe.each(names)("%s", (name) => {
   });
 
   it("shows the same facts as Chat while the events arrive", async () => {
-    mocks.events.mockImplementation(async (_: string, { onEvent }: Handlers) =>
-      events.forEach(onEvent),
+    mocks.agUi.mockImplementation(async (_: string, { onEvent }: Handlers) =>
+      frames(running, events).forEach(onEvent),
     );
     await expectFacts(render(<Harness run={running} />).container, name);
   });
 
   it("resumes after a dropped stream and ignores the overlap", async () => {
-    const stored = events.filter((event) => "seq" in event);
+    const stored = frames(
+      running,
+      events.filter((event) => "seq" in event),
+    );
     const half = Math.ceil(stored.length / 2);
-    mocks.events
+    mocks.agUi
       .mockImplementationOnce(async (_: string, { onEvent }: Handlers) => {
         stored.slice(0, half).forEach(onEvent);
         throw new TypeError("network");
@@ -103,15 +111,18 @@ describe.each(names)("%s", (name) => {
         stored.slice(Math.max(0, half - 2)).forEach(onEvent),
       );
     await expectFacts(render(<Harness run={running} />).container, name);
-    expect(mocks.events).toHaveBeenLastCalledWith(
+    expect(mocks.agUi).toHaveBeenLastCalledWith(
       info.id,
       expect.objectContaining({ after: half }),
     );
   });
 
   it("shows them after a reload", async () => {
-    mocks.events.mockImplementation(async (_: string, { onEvent }: Handlers) =>
-      events.filter((event) => "seq" in event).forEach(onEvent),
+    mocks.agUi.mockImplementation(async (_: string, { onEvent }: Handlers) =>
+      frames(
+        info,
+        events.filter((event) => "seq" in event),
+      ).forEach(onEvent),
     );
     await expectFacts(render(<Harness run={info} />).container, name);
   });
@@ -121,11 +132,11 @@ it("announces the end of a run without moving focus", async () => {
   const { running, events } = recorded("deniedTicket");
   mocks.artifacts.mockResolvedValue([]);
   let finish = () => {};
-  mocks.events.mockImplementation(
+  mocks.agUi.mockImplementation(
     (_: string, { onEvent }: Handlers) =>
       new Promise<void>((resolve) => {
         finish = () => {
-          events.forEach(onEvent);
+          frames(running, events).forEach(onEvent);
           resolve();
         };
       }),
@@ -148,7 +159,7 @@ it("announces the end of a run without moving focus", async () => {
 
 it("drops the download of a file that is gone and keeps focus on the reason", async () => {
   const { info } = recorded("success");
-  mocks.events.mockResolvedValue(undefined);
+  mocks.agUi.mockResolvedValue(undefined);
   mocks.artifacts.mockResolvedValue(RUNS.success.artifacts);
   mocks.download.mockRejectedValue(new Client.Error(404, "Not found"));
   render(<Harness run={info} />);

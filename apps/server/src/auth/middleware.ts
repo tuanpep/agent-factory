@@ -168,6 +168,7 @@ const AGENT_KEY_ROUTES = new Set([
   "run.artifacts",
   "run.download",
   "run.events",
+  "run.agUi",
   "integration.status",
   "mcp.post",
   "mcp.stream",
