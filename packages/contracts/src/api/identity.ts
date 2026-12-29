@@ -157,6 +157,10 @@ export const oauth = {
     body: OAuthSignIn.DecisionInput,
     response: OAuthSignIn.DecisionResult,
   },
+  /** Connected apps: the caller's own, or with `?userID=` another person's, for an admin. */
+  grants: { method: "GET", path: "/api/oauth/grants", response: z.array(OAuthSignIn.Grant) },
+  /** Ends an app's access. Its tokens stop working at once. */
+  removeGrant: { method: "DELETE", path: "/api/oauth/grants/:grantID" },
   token: { method: "POST", path: "/api/oauth/token", response: OAuthSignIn.TokenResponse },
   revoke: { method: "POST", path: "/api/oauth/revoke" },
 } as const

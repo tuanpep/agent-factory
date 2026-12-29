@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { Id } from "./id"
 import { ModelChoice } from "./model-choice"
+import { ReturnPath } from "./return-path"
 
 /** Password inputs are capped so an attacker cannot send huge strings to argon2. */
 const PASSWORD_MIN_LENGTH = 12
@@ -199,6 +200,8 @@ export type SsoProvider = z.infer<typeof SsoProvider>
 
 export const SsoStartInput = z.object({
   provider: z.string().min(1),
+  /** Where to send the person once signed in. The server keeps only a same-site path. */
+  next: z.string().max(ReturnPath.MAX_LENGTH).optional(),
 })
 export type SsoStartInput = z.infer<typeof SsoStartInput>
 

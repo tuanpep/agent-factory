@@ -53,6 +53,22 @@ export type DecisionInput = z.input<typeof DecisionInput>
 export const DecisionResult = z.object({ redirectTo: z.string() })
 export type DecisionResult = z.infer<typeof DecisionResult>
 
+/** A connected app: the access one person gave one client. Ended ones are not listed. */
+export const Grant = z.object({
+  id: Id.OAuthGrant,
+  userID: Id.User,
+  clientID: z.string(),
+  /** The app's own name for itself, as the person saw it. Show it as unverified. */
+  clientName: z.string(),
+  redirectHost: z.string(),
+  /** The app may answer approval requests for the person. */
+  approvals: z.boolean(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+  lastUsedAt: z.string().nullable(),
+})
+export type Grant = z.infer<typeof Grant>
+
 export const TokenResponse = z.object({
   access_token: z.string(),
   token_type: z.literal("Bearer"),

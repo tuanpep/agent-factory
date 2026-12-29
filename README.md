@@ -1431,6 +1431,8 @@ field is the agent's name at the time, for display.
 | `GET /api/tokens`                                              | Own personal access token metadata (`Auth.Token`, never raw tokens or digests).                                                                                                                                       |
 | `POST /api/tokens`                                             | Create a personal access token (`Auth.CreateTokenInput`); returns the raw `token` (`xone_pat_…`) once. Answers `201`.                                                                                                 |
 | `DELETE /api/tokens/:tokenID`                                  | Revoke an own personal access token.                                                                                                                                                                                  |
+| `GET /api/oauth/grants`                                        | Apps connected over MCP sign-in (`OAuthSignIn.Grant`); an admin may pass `?userID=` after a recent sign-in.                                                                                                           |
+| `DELETE /api/oauth/grants/:grantID`                            | Remove a connected app (own, or any for an admin after a recent sign-in); its tokens stop at once.                                                                                                                    |
 | `POST /api/auth/login`                                         | Browser sign-in (allowed `Origin` required); sets the HttpOnly session cookie (`__Host-xone_session` when Secure).                                                                                                    |
 | `POST /api/auth/logout`                                        | Revoke the current session and clear the cookie.                                                                                                                                                                      |
 | `GET /api/auth/sessions`                                             | Signed-in user's active sessions (`Auth.Session`, with metadata and `current`).                                                                                                                                                          |
@@ -1715,7 +1717,8 @@ is not stored in settings: `clientSecretRef` names an admin-owned encrypted secr
 `XONE_SECRET_KEYS`/`XONE_SECRET_KEY_ACTIVE` keyring. Saving pins it to the admin whose secret it is
 (`clientSecretOwner`); that admin and secret cannot be removed until the provider uses another. `GET /api/auth/sso/providers` returns provider IDs and names, plus
 `brand` `google` or `github` when that is the configured provider. `POST /api/auth/sso/start` requires an allowed
-`Origin`, derives the callback URI from it (`${origin}/api/auth/sso/callback`), and starts authorization code + PKCE
+`Origin`, derives the callback URI from it (`${origin}/api/auth/sso/callback`), keeps an optional same-site `next` path
+to return to, and starts authorization code + PKCE
 (S256). OIDC also uses discovery, state and nonce, and exchanges the code with `client_secret_post` when the provider
 advertises that method (Google does) or `client_secret_basic` otherwise. GitHub uses state and PKCE, then reads the
 GitHub user id and a verified email, ignoring `users.noreply.github.com` relay addresses. The pending transaction

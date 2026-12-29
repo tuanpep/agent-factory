@@ -9,6 +9,7 @@ import { Api } from "@xone/contracts/api"
 import { Auth } from "@xone/contracts/auth"
 import { Hosts } from "@xone/contracts/hosts"
 import { Id } from "@xone/contracts/id"
+import { ReturnPath } from "@xone/contracts/return-path"
 import { Settings } from "@xone/contracts/settings"
 import { Hono } from "hono"
 import type { Context } from "hono"
@@ -32,6 +33,8 @@ interface Pending {
   codeVerifier: string
   redirectUri: string
   origin: string
+  /** The same-site path the person was on their way to. */
+  next: string
   correlation: string
   expiresAt: number
 }
@@ -383,10 +386,14 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     await options.joined?.(account.id, linked.created)
     if (hasMfa(account)) {
       const challenge = issueMfaChallenge(account.id, "sso")
-      return redirectWithHeaders(`${transaction.origin}/login?mfaChallenge=${encodeURIComponent(challenge.challenge)}`)
+      const query = new URLSearchParams({
+        mfaChallenge: challenge.challenge,
+        ...(transaction.next === "/" ? {} : { next: transaction.next }),
+      })
+      return redirectWithHeaders(`${transaction.origin}/login?${query}`)
     }
     const cookies = await browserSession(c, account)
-    return redirectWithHeaders(`${transaction.origin}/`, cookies)
+    return redirectWithHeaders(`${transaction.origin}${transaction.next}`, cookies)
   }
 
   function createSession(userID: string, request: Request, policy: SessionSettings) {
@@ -502,6 +509,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
         codeVerifier: started.codeVerifier,
         redirectUri,
         origin: parsedOrigin,
+        next: ReturnPath.safe(input.data.next),
         correlation,
         expiresAt: started.expiresAt,
       })

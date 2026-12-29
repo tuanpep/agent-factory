@@ -30,7 +30,8 @@ const CHALLENGE = /^[A-Za-z0-9_-]{43}$/
 
 /**
  * The routes an app signs a person in through: the consent page checks a request and answers it, then the app trades
- * the code for tokens. All of them answer 404 while signing in is off.
+ * the code for tokens. Those answer 404 while signing in is off. Listing and removing connected apps always works,
+ * because turning signing in off does not end the access already given.
  */
 export function oauthHandlers(
   identity: IdentityStore.Store,
@@ -64,6 +65,16 @@ export function oauthHandlers(
       : undefined
   }
 
+  /** Why the caller may not act on the apps of `userID`: only their own, unless an admin who just signed in. */
+  const othersRefusal = (c: Context, userID: string) => {
+    const actor = Middleware.actorOf(c)
+    if (userID === actor.id) return undefined
+    const scopes = Middleware.tokenScopesOf(c)
+    if (actor.role !== "admin" || (scopes && !scopes.includes("admin")))
+      return Http.error("forbidden", "Only an admin may manage another person's connected apps")
+    return Middleware.stepUp(c)
+  }
+
   /** The form of a token or revocation call, or the OAuth error to answer with. */
   const form = async (request: Request, endpoint: "token" | "revoke") => {
     const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()
@@ -92,6 +103,39 @@ export function oauthHandlers(
   }
 
   return new Hono()
+    .get(Api.routes.oauth.grants.path, async (c) => {
+      const userID = c.req.query("userID") ?? Middleware.actorOf(c).id
+      const refusal = othersRefusal(c, userID)
+      if (refusal) return refusal
+      const now = Date.now()
+      const grants = (await identity.listOAuthGrantsForUser(userID)).filter(
+        (grant) => grant.revokedAt === null && Date.parse(grant.expiresAt) > now,
+      )
+      return Http.json(
+        grants.map((grant): OAuthSignIn.Grant => ({
+          id: grant.id as OAuthSignIn.Grant["id"],
+          userID: grant.userID as OAuthSignIn.Grant["userID"],
+          clientID: grant.clientID,
+          clientName: grant.clientName,
+          redirectHost: grant.redirectHost,
+          approvals: grant.approvals,
+          createdAt: grant.createdAt,
+          expiresAt: grant.expiresAt,
+          lastUsedAt: grant.lastUsedAt,
+        })),
+      )
+    })
+    .delete(Api.routes.oauth.removeGrant.path, async (c) => {
+      const actor = Middleware.actorOf(c)
+      const missing = () => Http.error("not_found", "No connected app with that ID")
+      const grant = await identity.oauthGrant(c.req.param("grantID"))
+      // Someone else's grant is no more visible than one that does not exist.
+      if (!grant || (grant.userID !== actor.id && actor.role !== "admin")) return missing()
+      const refusal = othersRefusal(c, grant.userID)
+      if (refusal) return refusal
+      const reason = grant.userID === actor.id ? "person" : "admin"
+      return (await identity.revokeOAuthGrant(grant.id, new Date().toISOString(), reason)) ? Http.empty() : missing()
+    })
     .post(Api.routes.oauth.request.path, async (c) => {
       const resource = available()
       if (!resource) return off()
