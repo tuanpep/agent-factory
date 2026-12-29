@@ -48,6 +48,9 @@ Manifest commands for skill, prompt, policy and agent:
 Agent Plugin folders (drafts only, nothing is published):
   xone plugin preview <folder> [--json]
   xone plugin apply <folder> [<item-key>...] [--json]
+  xone plugin export <item>... --name <plugin-name> --out <new-or-empty-folder> [--version <v>]
+                     [--description <text>] [--json]
+      <item> is an ID, skill:<name> or mcp:<toolbox-name>, each optionally @<version>
 
 Agent tests:
   xone agent test <name-or-id> [--id <agent-id>] [--version <n>|--draft] [--model scripted|agent]
@@ -108,7 +111,9 @@ export async function run(argv: string[], io: Io = defaultIo()): Promise<number>
 /** `preview` saves nothing; `apply` writes drafts, only the named items when any are. */
 async function pluginCommand(args: string[], io: Io, url?: string) {
   const command = args[0]
-  if (command !== "preview" && command !== "apply") throw new Errors.Usage("Expected 'xone plugin preview|apply'")
+  if (command === "export") return await exportPlugin(args.slice(1), io, url)
+  if (command !== "preview" && command !== "apply")
+    throw new Errors.Usage("Expected 'xone plugin preview|apply|export'")
   const options = parseOptions(args.slice(1), { flags: ["json"], values: [] })
   const [folder, ...keys] = options.positionals
   if (!folder || (command === "preview" && keys.length))
@@ -146,6 +151,46 @@ async function pluginCommand(args: string[], io: Io, url?: string) {
       : item.action === "conflict",
   )
   return failed ? 1 : 0
+}
+
+/** Writes published skills and MCP servers as a plugin folder. Exits 1 when a listed item is not in it at all. */
+async function exportPlugin(args: string[], io: Io, url?: string) {
+  const options = parseOptions(args, { flags: ["json"], values: ["name", "out", "version", "description"] })
+  const { name, out, version, description } = options.values
+  if (!options.positionals.length || !name || !out)
+    throw new Errors.Usage("plugin export takes items, --name <plugin-name> and --out <folder>")
+  const refs = options.positionals.map((ref) => {
+    const [, reference, at] = /^([^@]+)(?:@([1-9]\d*))?$/.exec(ref) ?? []
+    if (!reference) throw new Errors.Usage(`'${ref}' is not <item> or <item>@<version>`)
+    return { reference, version: at === undefined ? undefined : Number(at) }
+  })
+  const connection = await Connection.connect({ env: io.env, url })
+  const items: { id: string; version?: number }[] = []
+  for (const ref of refs) items.push({ id: await exportItemId(connection, ref.reference), version: ref.version })
+  const exported = await connection.client.plugin.export({ name, version, description, items })
+  const absent = items.some((item) => !exported.included.some((entry) => entry.id === item.id))
+  const written = exported.included.length > 0
+  if (written) await Plugin.write(exported.files, out, io.cwd)
+  if (options.flags.has("json")) {
+    const { plugin, included, omitted } = exported
+    io.stdout(`${JSON.stringify({ plugin, out: written ? out : null, included, omitted }, null, 2)}\n`)
+  } else {
+    io.stdout(Plugin.formatExport(exported))
+    io.stdout(
+      written
+        ? `Wrote ${exported.files.length} files to ${Plugin.printable(out)}.\n`
+        : "Nothing to export; nothing was written.\n",
+    )
+  }
+  return absent ? 1 : 0
+}
+
+/** `skill:<name>` and `mcp:<toolbox-name>` are looked up; anything else is an ID for the server to judge. */
+async function exportItemId(connection: Connection.Options, reference: string) {
+  const [, kind, name] = /^(skill|mcp):(.+)$/.exec(reference) ?? []
+  if (kind === "skill") return (await resolveTarget(connection, "skill", { name })).id
+  if (kind === "mcp") return requireToolboxId(connection, { name })
+  return reference
 }
 
 interface OptionSpec {

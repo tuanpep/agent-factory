@@ -39,6 +39,9 @@ expose yet. Registry and agent manifests use the typed `Client` methods (`regist
 - `xone plugin preview|apply <folder>` imports an Agent Plugin through `client.plugin`: `apply` writes drafts (only
   the named item keys, when given). `plugin.ts` sends only what the server reads, refuses links and leaves out `.git`.
   Text from a package or the server goes through `Plugin.printable` before it reaches the terminal.
+- `xone plugin export <item>... --name --out` writes published skills and HTTP MCP servers (`client.plugin.export`)
+  as a plugin folder. The folder must be new or empty (there is no overwrite flag), server paths are checked before
+  anything is written, every omission is printed, and it exits 1 when a listed item is not in the package at all.
 - Errors and validation failures write to stderr and exit non-zero; `--json` writes structured success/validation
   results to stdout. Usage errors exit 2.
 
@@ -52,7 +55,7 @@ expose yet. Registry and agent manifests use the typed `Client` methods (`regist
 | `transport.ts`   | Manifest import/export through the contracts route table and typed error bodies.                                    |
 | `manifest.ts`    | Reads YAML/JSON toolbox manifests and adjacent OpenAPI documents; schema parse and raw lookup.                      |
 | `formats.ts`     | Parses skill/prompt/policy/agent files and exports (zip, Markdown, YAML), strict validation and diff normalization. |
-| `plugin.ts`      | Reads an Agent Plugin folder into an upload within its limits and formats the import preview.                       |
+| `plugin.ts`      | Reads an Agent Plugin folder into an upload, writes an exported one and formats both reports.                       |
 | `validate.ts`    | Local validation with `@xone/builder/toolbox-manifest` and error formatting.                                        |
 | `diff.ts`        | Pure structural diff between published and local manifests; formatting paths.                                       |
 | `test-report.ts` | Agent test entries, counts and the text summary: trials, conversations and the gate.                                |
