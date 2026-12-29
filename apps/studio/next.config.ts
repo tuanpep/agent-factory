@@ -21,6 +21,15 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [
       { source: "/api/:path*", destination: `${xoneServerUrl}/api/:path*` },
+      /** How an MCP client finds the sign-in server. Exactly these paths; proxy.ts checks their `Host`. */
+      ...[
+        "/.well-known/oauth-protected-resource/api/mcp",
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-authorization-server",
+      ].map((source) => ({
+        source,
+        destination: `${xoneServerUrl}${source}`,
+      })),
     ];
   },
   /** Bottom-left would cover the navbar's collapse button in dev. */
@@ -53,6 +62,11 @@ const nextConfig: NextConfig = {
     ];
   },
   experimental: {
+    /**
+     * Without this a rewrite also forwards `/API/...`, which the matcher in proxy.ts does not match, so a prefetch
+     * header would skip the `Host` check.
+     */
+    caseSensitiveRoutes: true,
     /**
      * proxy.ts buffers each /api body and silently cuts it at 10MB by default. This fits a plugin upload
      * (`AgentPlugin.MAX_UPLOAD_BODY_BYTES`); the server enforces the real per-route limits. Next buffers up to this

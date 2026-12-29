@@ -55,6 +55,12 @@ export const MATRIX: Record<string, Policy> = {
   // Public for the same reason: holding the token is what allows ending it.
   "oauth.revoke": "public",
 
+  // Public: a client reads these before it has any credential, to learn where to sign in. They hold only addresses made
+  // from `XONE_PUBLIC_ORIGIN` and what the sign-in server supports, and answer 404 while signing in is off.
+  "oauthMetadata.resource": "public",
+  "oauthMetadata.resourceRoot": "public",
+  "oauthMetadata.server": "public",
+
   "oauthClient.list": "admin",
   "oauthClient.create": "admin-recent",
   "oauthClient.remove": "admin-recent",

@@ -2,6 +2,7 @@ export * as Middleware from "./middleware"
 
 import type { IdentityStore } from "@xone/builder/identity-store"
 import type { Auth } from "@xone/contracts/auth"
+import { Api } from "@xone/contracts/api"
 import { Hosts } from "@xone/contracts/hosts"
 import { Settings } from "@xone/contracts/settings"
 import type { Context, Next } from "hono"
@@ -200,6 +201,7 @@ export function originAllowed(req: Request, allowedHosts: readonly string[]) {
  * or use the MCP endpoint, which itself accepts bearer tokens only (never a cookie session). Unsafe
  * cookie-authenticated calls need an allowed `Origin` (server-side CSRF); login is origin-checked too.
  * An app's access token (`xone_oat_`) is recognized first, works on the MCP endpoint only and never counts as recent.
+ * While signing in apps is available, refusals on the MCP endpoint say in `WWW-Authenticate` where its metadata is.
  * Recent routes need a sign-in within 10 minutes; accounts past the MFA grace period may only enroll or sign out.
  * Sessions past idle or absolute expiry are rejected and removed; active sessions slide their idle expiry forward at
  * most once per five minutes.
@@ -210,6 +212,8 @@ export function authenticate(options: {
   agentKeys?: AgentKeyResolver
   /** The address app access tokens must have been issued for. Without it none is accepted. */
   mcpResource?: string
+  /** The same address while apps can sign in, so refusals on the MCP endpoint can say where to start. */
+  signInResource?: () => string | undefined
   /** Live session lifetimes from platform settings; defaults to the schema defaults. */
   session?: () => SessionSettings
   /** Whether workspace roles decide the delegated install-admin routes. */
@@ -234,17 +238,21 @@ export function authenticate(options: {
       accessToken === undefined
         ? await resolve(c.req.raw, options.identity, options.agentKeys, sessionSettings)
         : await resolveAccessToken(options.identity, accessToken, options.mcpResource)
+    // Undefined on every other route, and while signing in is off: those answer as if there were no sign-in.
+    const signIn = MCP_TOKEN_ROUTES.has(route.key) ? options.signInResource?.() : undefined
     if (!resolved && accessToken !== undefined)
-      return Http.error("unauthorized", "The access token is not valid", undefined, {
-        "WWW-Authenticate": 'Bearer error="invalid_token"',
-      })
-    if (!resolved) return Http.error("unauthorized", "Sign in is required")
+      return Http.error("unauthorized", "The access token is not valid", undefined, challenge(signIn, "invalid_token"))
+    if (!resolved)
+      return Http.error("unauthorized", "Sign in is required", undefined, signIn ? challenge(signIn) : undefined)
     if (resolved.method === "cookie" && UNSAFE.has(method) && !originAllowed(c.req.raw, allowedHosts))
       return Http.error("forbidden", "Origin is required and must be allowed")
     if (resolved.method === "grant" && !resolved.grant.scopes.includes(OAuth.SCOPE))
-      return Http.error("forbidden", `This token lacks the ${OAuth.SCOPE} scope`, undefined, {
-        "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${OAuth.SCOPE}"`,
-      })
+      return Http.error(
+        "forbidden",
+        `This token lacks the ${OAuth.SCOPE} scope`,
+        undefined,
+        challenge(signIn, "insufficient_scope"),
+      )
     if (resolved.method === "agentKey" && !AGENT_KEY_ROUTES.has(route.key))
       return Http.error(
         "forbidden",
@@ -260,7 +268,12 @@ export function authenticate(options: {
       // An install admin's token still acts with install-wide power there, so it keeps needing the admin scope.
       const required: Auth.Scope = needsAdmin && (admin || !delegated) ? "admin" : UNSAFE.has(method) ? "write" : "read"
       if (!hasScope(resolved.token.scopes, required))
-        return Http.error("forbidden", `This token lacks the ${required} scope`)
+        return Http.error(
+          "forbidden",
+          `This token lacks the ${required} scope`,
+          undefined,
+          signIn ? challenge(signIn, "insufficient_scope") : undefined,
+        )
     }
     const credential = resolved.method === "pat" ? resolved.token : "session" in resolved ? resolved.session : undefined
     const recent = !!credential && isRecent(options.identity, credential)
@@ -308,6 +321,16 @@ type Resolved =
       method: "grant"
       grant: IdentityStore.OAuthGrant
     }
+
+/** The `Bearer` challenge (RFC 6750), pointing to the resource metadata (RFC 9728) while signing in is available. */
+function challenge(signIn: string | undefined, error?: "invalid_token" | "insufficient_scope") {
+  const metadata = signIn && `${new URL(signIn).origin}${Api.routes.oauthMetadata.resource.path}`
+  const scope = metadata || error === "insufficient_scope" ? OAuth.SCOPE : undefined
+  const params = Object.entries({ error, resource_metadata: metadata, scope })
+    .flatMap(([name, value]) => (value ? [`${name}="${value}"`] : []))
+    .join(", ")
+  return { "WWW-Authenticate": `Bearer ${params}` }
+}
 
 /** The app access token a request carries. Its prefix decides, so it is never tried as another credential. */
 function accessTokenOf(req: Request) {
