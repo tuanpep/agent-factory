@@ -5,7 +5,7 @@ import { NextRequest } from "next/server";
 import { afterEach, expect, it, vi } from "vitest";
 
 import nextConfig from "./next.config";
-import { proxy } from "./proxy";
+import { config, proxy } from "./proxy";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -84,6 +84,31 @@ it("sends HSTS from next.config headers", async () => {
     (header) => header.key.toLowerCase() === "strict-transport-security",
   );
   expect(hsts?.value).toMatch(/max-age=\d+/);
+});
+
+const wellKnown = [
+  "/.well-known/oauth-protected-resource/api/mcp",
+  "/.well-known/oauth-protected-resource",
+  "/.well-known/oauth-authorization-server",
+];
+
+it("forwards exactly the sign-in metadata paths outside /api", async () => {
+  const rewrites = await nextConfig.rewrites?.();
+  const sources = (Array.isArray(rewrites) ? rewrites : []).map(
+    (rule) => rule.source,
+  );
+  expect(sources).toEqual(["/api/:path*", ...wellKnown]);
+  /** Named in the matcher too, so a prefetch header cannot skip the check. */
+  expect(config.matcher).toEqual(expect.arrayContaining(wellKnown));
+});
+
+it("checks the Host of the sign-in metadata like /api", () => {
+  for (const path of wellKnown) {
+    const call = (host: string) =>
+      proxy(new NextRequest(`http://internal${path}`, { headers: { host } }));
+    expect(call("rebind.example:3002").status).toBe(403);
+    expect(call("localhost:3002").status).toBe(200);
+  }
 });
 
 /** proxy.ts matches /api with case, so a rewrite that ignored it would forward /API/... unchecked. */

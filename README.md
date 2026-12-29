@@ -2051,6 +2051,12 @@ read-only; see [Migrate registry MCP servers to toolbox MCP sources](#migrate-re
 requires a bearer token (a personal access token, a bearer session token or an agent API key), never a browser
 cookie; an `Origin` header, when sent, must be an allowed host like every other call.
 
+While `mcpServer.signIn.enabled` is on and `XONE_PUBLIC_ORIGIN` is the Studio origin over HTTPS (or loopback), a client
+can find the sign-in server from the endpoint's address: a `401` carries `WWW-Authenticate` pointing to
+`/.well-known/oauth-protected-resource/api/mcp`, which names the authorization server described at
+`/.well-known/oauth-authorization-server`. Studio forwards these paths and the root form of the first. See the
+[design](docs/proposals/mcp-sign-in.md).
+
 `tools/list` answers one `ask_<agent name>` tool per agent the caller may run: an agent key sees only its own agent,
 while a signed-in caller sees every primary agent with a description that compiles. Each is described by the version a
 run would execute (`production`), never by unpublished draft edits; an agent with nothing published is listed only for

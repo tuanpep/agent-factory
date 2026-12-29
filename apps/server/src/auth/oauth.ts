@@ -2,6 +2,7 @@ export * as OAuth from "./oauth"
 
 import type { IdentityStore } from "@xone/builder/identity-store"
 import { Id } from "@xone/contracts/id"
+import type { Settings } from "@xone/contracts/settings"
 
 import { Session } from "./session"
 
@@ -52,6 +53,11 @@ export function resourceOf(publicOrigin: string | undefined): string | undefined
   const url = new URL(value)
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
   return url.protocol === "https:" || (url.protocol === "http:" && loopback) ? `${url.origin}/api/mcp` : undefined
+}
+
+/** The resource address while signing in is available: a trustworthy public origin and both settings on. */
+export function signInResource(settings: Settings.Info, resource: string | undefined): string | undefined {
+  return settings.mcpServer.enabled && settings.mcpServer.signIn.enabled ? resource : undefined
 }
 
 /** Stores an approval and returns the code to hand to the client, once. */

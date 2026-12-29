@@ -42,7 +42,8 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
   (`xone_oat_`) before any other credential: it works on the three `mcp.*` routes only, 403 elsewhere, and only when it
   was issued for `XONE_PUBLIC_ORIGIN` + `/api/mcp`. In `mcp/server.ts` such a caller owns its sessions by grant, its
   streams close soon after the grant ends, and it approves tools one call at a time or, by default, not at all. It reads
-  files with `resources/read`, only those written by runs of its own grant.
+  files with `resources/read`, only those written by runs of its own grant. `handlers/oauth-metadata.ts` serves the
+  `/.well-known` sign-in documents, the only routes outside `/api`; Studio forwards each one by name.
 - Auth persistence lives in `@xone/builder`: `identity-store` (accounts, sessions, personal access tokens, app sign-in
   grants, link tokens, SSO identities, MFA state and passkeys), `rate-limit` (persisted email/IP throttling), `audit-store`
   (append-only auth audit) and `mailer` (console/SMTP adapter behind `Mailer.Port`).

@@ -44,10 +44,7 @@ export function oauthHandlers(
   },
 ) {
   /** Our resource address, while signing in is available. */
-  const available = () => {
-    const { mcpServer } = options.settings()
-    return mcpServer.enabled && mcpServer.signIn.enabled ? options.resource : undefined
-  }
+  const available = () => OAuth.signInResource(options.settings(), options.resource)
   const off = () => Http.error("not_found", "Not found")
 
   /** The consent page's own session: a token, bearer session or agent key never asks or approves. */

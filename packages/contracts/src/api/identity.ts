@@ -7,6 +7,7 @@ import { Connection } from "../connection"
 import { Secret } from "../secret"
 import { Keyring } from "../keyring"
 import { OAuthClient } from "../oauth-client"
+import { OAuthMetadata } from "../oauth-metadata"
 import { OAuthSignIn } from "../oauth-sign-in"
 import { Workspace } from "../workspace"
 
@@ -163,6 +164,20 @@ export const oauth = {
   removeGrant: { method: "DELETE", path: "/api/oauth/grants/:grantID" },
   token: { method: "POST", path: "/api/oauth/token", response: OAuthSignIn.TokenResponse },
   revoke: { method: "POST", path: "/api/oauth/revoke" },
+} as const
+
+/**
+ * How an MCP client finds the sign-in server from the endpoint's address. The paths are fixed by RFC 9728 and RFC 8414,
+ * so they are the routes outside `/api`; Studio forwards exactly these.
+ */
+export const oauthMetadata = {
+  resource: {
+    method: "GET",
+    path: "/.well-known/oauth-protected-resource/api/mcp",
+    response: OAuthMetadata.Resource,
+  },
+  resourceRoot: { method: "GET", path: "/.well-known/oauth-protected-resource", response: OAuthMetadata.Resource },
+  server: { method: "GET", path: "/.well-known/oauth-authorization-server", response: OAuthMetadata.Server },
 } as const
 
 export const user = {

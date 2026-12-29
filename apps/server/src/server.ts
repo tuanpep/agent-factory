@@ -49,6 +49,7 @@ import { memoryHandlers } from "./handlers/memory"
 import { permissionHandlers } from "./handlers/permission"
 import { pluginHandlers } from "./handlers/plugin"
 import { oauthHandlers } from "./handlers/oauth"
+import { oauthMetadataHandlers } from "./handlers/oauth-metadata"
 import { oauthClientHandlers } from "./handlers/oauth-client"
 import { providerHandlers } from "./handlers/provider"
 import { registryHandlers } from "./handlers/registry"
@@ -429,6 +430,7 @@ export function create(
           session: sessionSettings,
           agentKeys: app.agentKeys,
           mcpResource,
+          signInResource: () => OAuth.signInResource(app.settings.current(), mcpResource),
           delegated: () => app.workspaces.enforced(),
         }),
       )
@@ -472,6 +474,7 @@ export function create(
       )
       .route("/", tokenHandlers(identity, { audit }))
       .route("/", oauthClientHandlers(identity, { audit }))
+      .route("/", oauthMetadataHandlers({ resource: mcpResource, settings: () => app.settings.current() }))
       .route(
         "/",
         oauthHandlers(identity, {

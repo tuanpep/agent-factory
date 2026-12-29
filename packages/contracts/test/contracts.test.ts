@@ -172,9 +172,13 @@ describe("Run.PartPin", () => {
 })
 
 describe("Api", () => {
-  test("every route lives under /api", () => {
+  test("every route lives under /api, except the sign-in metadata whose paths the RFCs fix", () => {
     const all = Object.values(Api.routes).flatMap((group) => Object.values(group))
-    expect(all.every((route) => route.path.startsWith("/api/"))).toBe(true)
+    expect(all.map((route) => route.path).filter((path) => !path.startsWith("/api/"))).toEqual([
+      "/.well-known/oauth-protected-resource/api/mcp",
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-authorization-server",
+    ])
   })
 
   test("path fills and encodes parameters", () => {
