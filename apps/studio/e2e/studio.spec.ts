@@ -18,7 +18,8 @@ test("lists the seeded agents and opens one", async ({ page }) => {
     main.getByRole("link", { name: "writer", exact: true }),
   ).toBeVisible();
   await main.getByRole("link", { name: "assistant", exact: true }).click();
-  await expect(page).toHaveURL(/\/agents\/agt_/);
+  // `next dev` compiles the detail route on this first visit: about 3 s idle, over the default 5 s under load.
+  await expect(page).toHaveURL(/\/agents\/agt_/, { timeout: 20_000 });
   await expect(
     page.getByRole("heading", { level: 1, name: /assistant/ }),
   ).toBeVisible();

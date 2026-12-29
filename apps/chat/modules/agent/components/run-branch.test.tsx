@@ -33,45 +33,54 @@ window.ResizeObserver = class {
 };
 afterEach(cleanup);
 
-it("sends an edited message or asks for the answer again", async () => {
-  const onBranch = vi.fn(async () => undefined);
-  const info = Run.Info.parse({
-    ...RUNS[Object.keys(RUNS)[0] as keyof typeof RUNS].run,
-    task: "Original",
-  });
-  render(
-    <BaseProviders>
-      <NextIntlClientProvider
-        locale="en"
-        messages={mergeMessages(sharedEn, en) as AbstractIntlMessages}
-      >
-        <RunCard
-          run={fromInfo(info)}
-          delegated={[]}
-          latest
-          onReply={async () => undefined}
-          onAnswer={async () => undefined}
-          stop={{ stopping: false, error: null, onStop: () => {} }}
-          reconnecting={false}
-          onRetryArtifacts={async () => {}}
-          onOpenActivity={() => {}}
-          onBranch={onBranch}
-        />
-      </NextIntlClientProvider>
-    </BaseProviders>,
-  );
+// No race: CPU-bound render and role queries, about 0.5 s idle and up to 5 s on a loaded machine.
+const SLOW_RENDER = 20_000;
 
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Regenerate answer" }));
-  });
-  expect(onBranch).toHaveBeenLastCalledWith(undefined);
+it(
+  "sends an edited message or asks for the answer again",
+  async () => {
+    const onBranch = vi.fn(async () => undefined);
+    const info = Run.Info.parse({
+      ...RUNS[Object.keys(RUNS)[0] as keyof typeof RUNS].run,
+      task: "Original",
+    });
+    render(
+      <BaseProviders>
+        <NextIntlClientProvider
+          locale="en"
+          messages={mergeMessages(sharedEn, en) as AbstractIntlMessages}
+        >
+          <RunCard
+            run={fromInfo(info)}
+            delegated={[]}
+            latest
+            onReply={async () => undefined}
+            onAnswer={async () => undefined}
+            stop={{ stopping: false, error: null, onStop: () => {} }}
+            reconnecting={false}
+            onRetryArtifacts={async () => {}}
+            onOpenActivity={() => {}}
+            onBranch={onBranch}
+          />
+        </NextIntlClientProvider>
+      </BaseProviders>,
+    );
 
-  fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
-  fireEvent.change(screen.getByRole("textbox", { name: "Edit message" }), {
-    target: { value: "Changed " },
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  });
-  expect(onBranch).toHaveBeenLastCalledWith("Changed");
-});
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Regenerate answer" }),
+      );
+    });
+    expect(onBranch).toHaveBeenLastCalledWith(undefined);
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Edit message" }), {
+      target: { value: "Changed " },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    });
+    expect(onBranch).toHaveBeenLastCalledWith("Changed");
+  },
+  SLOW_RENDER,
+);
