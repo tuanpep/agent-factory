@@ -3597,6 +3597,46 @@
         "duplicatePath": "Tệp zip chứa cùng một đường dẫn hai lần.",
         "empty": "Tệp zip không chứa tệp nào."
       }
+    },
+    "pluginExport": {
+      "open": "Xuất plugin",
+      "title": "Xuất Agent Plugin",
+      "hint": "Chọn kỹ năng đã xuất bản và máy chủ MCP HTTP để đóng gói thành tệp zip. Mỗi mục dùng phiên bản đã xuất bản mới nhất. Thông tin xác thực không bao giờ được ghi vào gói, và không có gì ở đây bị thay đổi.",
+      "name": "Tên plugin",
+      "nameHint": "Tối đa 64 ký tự: a-z, 0-9, - và ., bắt đầu và kết thúc bằng chữ cái hoặc chữ số.",
+      "nameError": "Dùng a-z, 0-9, - và ., bắt đầu và kết thúc bằng chữ cái hoặc chữ số, không lặp - hoặc .",
+      "version": "Phiên bản (không bắt buộc)",
+      "versionError": "Dùng tối đa 100 ký tự.",
+      "description": "Mô tả (không bắt buộc)",
+      "descriptionError": "Dùng tối đa 1024 ký tự.",
+      "search": "Lọc kỹ năng và máy chủ MCP",
+      "skills": "Kỹ năng",
+      "skillsEmpty": "Chưa có kỹ năng nào đã xuất bản.",
+      "servers": "Máy chủ MCP",
+      "serversEmpty": "Chưa có máy chủ MCP nào đã xuất bản.",
+      "noMatch": "Không có mục nào khớp bộ lọc.",
+      "selected": "Đã chọn: {count}",
+      "selectedFull": "Đã chọn: {count}. Mỗi lần xuất tối đa {max} mục.",
+      "export": "Tạo gói",
+      "failed": "Không thể xuất plugin",
+      "included": "Có trong gói ({count})",
+      "nothingIncluded": "Không mục nào bạn chọn có thể đưa vào gói, nên không có gì để tải xuống.",
+      "omitted": "Bị bỏ ra ({count})",
+      "versionNumber": "Phiên bản {version}",
+      "field": "Phần: {field}",
+      "download": "Tải tệp zip",
+      "reasons": {
+        "not_found": "Không có mục này, hoặc bạn không được xem.",
+        "not_published": "Không có phiên bản đã xuất bản dùng được.",
+        "unsupported_kind": "Gói chỉ chứa kỹ năng và máy chủ MCP.",
+        "unsupported_source": "Gói không chứa được loại nguồn công cụ này.",
+        "unsupported_setting": "Thiết lập này không được đưa vào gói.",
+        "invalid": "Không hợp lệ để đưa vào gói.",
+        "name_taken": "Một mục khác đã chọn đang dùng tên này.",
+        "secret": "Là hoặc có chứa bí mật.",
+        "env_reference": "Đọc từ môi trường của máy chủ.",
+        "credential_in_url": "Địa chỉ chứa thứ trông giống thông tin xác thực."
+      }
     }
   },
   "Members": {
