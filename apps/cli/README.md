@@ -110,6 +110,12 @@ minutes: unset `XONE_TOKEN` and set `XONE_EMAIL` and `XONE_PASSWORD`, or use a t
 Only `plugin.json`, `mcp.json`, `hooks.json` and the folders under `skills/` are sent, without `.git`. Symbolic links
 among them are refused, and the size and file limits are checked before files are read.
 
+`xone plugin export <item>... --name <plugin-name> --out <folder>` writes published skills and HTTP MCP servers as an
+Agent Plugin folder, with optional `--version` and `--description` for `plugin.json`. An item is an ID, `skill:<name>` or
+`mcp:<toolbox-name>`, each optionally `@<version>` (the newest published one otherwise). It prints what was included and
+everything left out with why, such as credentials. The folder must be new or empty; nothing is overwritten. It exits 1
+when a listed item is not in the package at all, and writes nothing when none is.
+
 ## Agent tests
 
 `xone agent test <name-or-id>` runs the agent's saved test cases against its newest published version (or

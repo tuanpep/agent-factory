@@ -1,9 +1,10 @@
 export * as Plugin from "./plugin"
 
-import { lstat, readFile, readdir, stat } from "node:fs/promises"
+import { lstat, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 
 import { AgentPlugin } from "@xone/contracts/agent-plugin"
+import { Manifest } from "@xone/contracts/manifest"
 
 import { Errors } from "./errors"
 
@@ -48,6 +49,52 @@ export async function read(folder: string, cwd: string): Promise<AgentPlugin.Upl
   for (const name of [...ROOT_FILES, "skills"].filter((entry) => names.includes(entry))) await add(name)
   // Only the folder's name is sent, not where it is on this machine.
   return { source: path.basename(root) || "plugin", files }
+}
+
+/**
+ * Writes an exported package into a folder that is new or empty, so nothing is overwritten and no link or old file
+ * becomes part of the package. The server's paths are checked before anything is written.
+ */
+export async function write(files: AgentPlugin.Export["files"], target: string, cwd: string) {
+  const names = files.map((file) => file.path)
+  const [issue] = Manifest.skillFileIssues(names)
+  const refused =
+    issue?.index ??
+    names.findIndex((name) => {
+      const [first, ...rest] = name.split("/")
+      const inPackage = rest.length ? first === "skills" && rest.length > 1 : ROOT_FILES.includes(name)
+      return !inPackage || rest.some((part) => part.toLowerCase() === ".git")
+    })
+  if (refused >= 0)
+    throw new Errors.Cli(`The server sent a file path that is not allowed, '${names[refused]}'; nothing was written`)
+  const directory = path.resolve(cwd, target)
+  const found = await lstat(directory).catch((cause: NodeJS.ErrnoException) => {
+    if (cause.code === "ENOENT") return undefined
+    throw cause
+  })
+  if (found && (!found.isDirectory() || (await readdir(directory)).length))
+    throw new Errors.Cli(`'${target}' exists and is not an empty folder; nothing was written`)
+  for (const file of files) {
+    const destination = path.join(directory, file.path)
+    await mkdir(path.dirname(destination), { recursive: true })
+    // Exclusive: an existing file or link is never written through.
+    await writeFile(destination, Buffer.from(file.content, "base64"), { flag: "wx" })
+  }
+}
+
+/** What the package holds and every part that was left out, with why. */
+export function formatExport(exported: AgentPlugin.Export) {
+  const { name, version } = exported.plugin
+  return [
+    `Plugin ${name}${version === undefined ? "" : ` ${version}`}`,
+    ...exported.included.map((item) => `included  ${item.kind}:${item.name}  version ${item.version}  (${item.id})`),
+    ...exported.omitted.flatMap((item) => [
+      `omitted   ${item.name === undefined ? item.id : `${item.name} (${item.id})`}${item.field ? `  ${item.field}` : ""}`,
+      `  ${item.reason}: ${item.message}`,
+    ]),
+  ]
+    .map((line) => `${printable(line)}\n`)
+    .join("")
 }
 
 /** One line per item, with what a reviewer has to act on under it. */
