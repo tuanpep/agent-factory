@@ -3,7 +3,15 @@ export * as Mcp from "./server"
 import { Server } from "@modelcontextprotocol/sdk/server/index.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js"
 import { InMemoryTaskMessageQueue, type TaskStore } from "@modelcontextprotocol/sdk/experimental/tasks"
-import { CallToolRequestSchema, ElicitResultSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js"
+import {
+  CallToolRequestSchema,
+  ElicitResultSchema,
+  ListResourcesRequestSchema,
+  ListResourceTemplatesRequestSchema,
+  ListToolsRequestSchema,
+  McpError,
+  ReadResourceRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js"
 import type {
   CallToolResult,
   ClientCapabilities,
@@ -18,6 +26,9 @@ import {
   inputRequired,
   isLegacyRequest,
   McpServer,
+  ProtocolError,
+  ProtocolErrorCode,
+  ResourceNotFoundError,
   type ServerContext,
 } from "@modelcontextprotocol/server"
 import { declaresTasksExtension, InMemoryTaskStore, TasksExtension } from "@modelcontextprotocol/server/ext/tasks"
@@ -55,6 +66,11 @@ const TASK_TTL_MS = 60 * 60 * 1000
 const GRANT_CHECK_MS = 30 * 1000
 /** How often a client polling a task is asked to poll again. */
 const TASK_POLL_INTERVAL_MS = 250
+/** The largest file a connected app may read; it travels as base64 inside one JSON-RPC answer. */
+const MAX_READ_BYTES = 10 * 1024 * 1024
+/** How a connected app names a run's file: its token cannot open the web address, so it reads this instead. */
+const FILE_URI = "xone://artifacts/"
+const TOO_LARGE = `The file is larger than the ${MAX_READ_BYTES / 1024 / 1024} MiB an app may read. The person can download it in a browser.`
 
 /**
  * The message a run gets instead of waiting for a person: an MCP caller cannot approve a tool or answer a
@@ -264,6 +280,7 @@ export function mcpHandlers(
         () => session.caller,
         () => session.origin,
         { followUp },
+        caller.grant !== undefined,
       ),
       owner: caller.owner,
       caller,
@@ -326,12 +343,13 @@ export function mcpHandlers(
     })
 
   /** One MCP server for a session: its tools are the agents this caller may run right now. */
-  function mcpServer(current: () => Caller, currentOrigin: () => string, state: SessionState) {
+  function mcpServer(current: () => Caller, currentOrigin: () => string, state: SessionState, files: boolean) {
     const server = new Server(
       { name: "xone", version: "0.1.0" },
       {
         capabilities: {
           tools: {},
+          ...(files ? { resources: {} } : {}),
           tasks: { list: {}, cancel: {}, requests: { tools: { call: {} } } },
         },
         instructions:
@@ -341,6 +359,19 @@ export function mcpHandlers(
       },
     )
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await listed(app, current()) }))
+    if (files) {
+      // Files are found through the links in results, so there is nothing to list.
+      server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [] }))
+      server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({ resourceTemplates: [] }))
+      server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+        const { uri } = request.params
+        const file = await readFile(app, artifacts, current(), uri)
+        // -32002 is the code this revision gives an unknown resource.
+        if (file === "not_found") throw new McpError(-32002, "Resource not found", { uri })
+        if (file === "too_large") throw new McpError(-32602, TOO_LARGE, { uri })
+        return { contents: [file] }
+      })
+    }
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       const caller = current()
       const origin = currentOrigin()
@@ -393,17 +424,7 @@ export function mcpHandlers(
           : undefined
         void (async () => {
           try {
-            const result = await finishRun(
-              app,
-              artifacts,
-              spec,
-              runID,
-              origin,
-              caller.approvals,
-              undefined,
-              undefined,
-              elicit,
-            )
+            const result = await finishRun(app, artifacts, spec, runID, origin, caller, undefined, undefined, elicit)
             await taskMode.storeTaskResult(task.taskId, "completed", result)
           } catch (cause) {
             const message = cause instanceof Error ? cause.message : String(cause)
@@ -430,7 +451,7 @@ export function mcpHandlers(
               ...(signal ? { signal } : {}),
             })
         : undefined
-      return finishRun(app, artifacts, spec, runID, origin, caller.approvals, extra.signal, progress, elicit)
+      return finishRun(app, artifacts, spec, runID, origin, caller, extra.signal, progress, elicit)
     })
     return server
   }
@@ -452,7 +473,7 @@ export function mcpHandlers(
     const mcp = new McpServer(
       { name: "xone", version: "0.1.0" },
       {
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, ...(caller.grant ? { resources: {} } : {}) },
         instructions: "Each ask_<agent> tool runs one stored agent on a task and answers with its result.",
         extensions: [tasks],
         requestState: { verify: stateCodec.verify },
@@ -461,6 +482,17 @@ export function mcpHandlers(
     mcp.server.setRequestHandler("tools/list", async () => ({
       tools: (await listed(app, caller)).map((item) => McpEndpoint.statelessTool(item, followUp)),
     }))
+    if (caller.grant) {
+      mcp.server.setRequestHandler("resources/list", async () => ({ resources: [] }))
+      mcp.server.setRequestHandler("resources/templates/list", async () => ({ resourceTemplates: [] }))
+      mcp.server.setRequestHandler("resources/read", async (request) => {
+        const { uri } = request.params
+        const file = await readFile(app, artifacts, caller, uri)
+        if (file === "not_found") throw new ResourceNotFoundError(uri, "Resource not found")
+        if (file === "too_large") throw new ProtocolError(ProtocolErrorCode.InvalidParams, TOO_LARGE, { uri })
+        return { contents: [file] }
+      })
+    }
     mcp.server.setRequestHandler("tools/call", async (request, ctx) => {
       const { name, arguments: args } = request.params
       const state = ctx.mcpReq.requestState<{ exchangeID: string }>()
@@ -483,8 +515,7 @@ export function mcpHandlers(
       if ("error" in started) return toolError(started.error)
       const runID = started.runID
       const timeoutMs = app.settings.current().permissionTimeoutSeconds * 1000
-      if (declaresTasksExtension(ctx))
-        return taskCall(tasks, ctx, spec, runID, origin, caller.approvals, canElicit, timeoutMs)
+      if (declaresTasksExtension(ctx)) return taskCall(tasks, ctx, spec, runID, origin, caller, canElicit, timeoutMs)
 
       const exchange: Pending["exchange"] = McpExchange.create(timeoutMs)
       const result = finishRun(
@@ -493,7 +524,7 @@ export function mcpHandlers(
         spec,
         runID,
         origin,
-        caller.approvals,
+        caller,
         undefined,
         exchange.progress,
         canElicit ? exchange.elicit : undefined,
@@ -555,7 +586,7 @@ export function mcpHandlers(
     spec: AgentSpec.Info,
     runID: string,
     origin: string,
-    approvals: Approvals,
+    caller: Caller,
     canElicit: boolean,
     timeoutMs: number,
   ) {
@@ -587,7 +618,7 @@ export function mcpHandlers(
       previous = answer.catch(() => undefined)
       return answer
     }
-    void finishRun(app, artifacts, spec, runID, origin, approvals, undefined, undefined, canElicit ? elicit : undefined)
+    void finishRun(app, artifacts, spec, runID, origin, caller, undefined, undefined, canElicit ? elicit : undefined)
       .catch((cause: unknown) =>
         toolError(`The task failed: ${cause instanceof Error ? cause.message : String(cause)}`),
       )
@@ -1030,12 +1061,12 @@ async function finishRun(
   spec: AgentSpec.Info,
   runID: string,
   origin: string,
-  approvals: Approvals,
+  caller: Caller,
   signal?: AbortSignal,
   progress?: Progress,
   elicit?: Elicitor,
 ): Promise<CallToolResult> {
-  await settle(app.engine, runID, signal, progress, elicit, UNATTENDED, approvals)
+  await settle(app.engine, runID, signal, progress, elicit, UNATTENDED, caller.approvals)
   const info = await app.engine.store.get(runID)
   const status = info?.status === "running" ? (signal?.aborted ? "aborted" : "interrupted") : (info?.status ?? "failed")
   const answer = info?.answer ?? ""
@@ -1048,7 +1079,9 @@ async function finishRun(
   const content: CallToolResult["content"] = [
     { type: "text", text: answer || `The run ended as ${status}.` },
     ...(flagged ? (info.warnings ?? []).map((warning) => ({ type: "text" as const, text: warning })) : []),
-    ...artifactsOfRun.map((artifact) => fileLink(origin, runID, artifact)),
+    ...artifactsOfRun.map((artifact) =>
+      caller.grant ? resourceLink(origin, runID, artifact) : fileLink(origin, runID, artifact),
+    ),
   ]
   const structuredContent: McpEndpoint.RunResult = {
     runID,
@@ -1076,6 +1109,36 @@ function fileLink(origin: string, runID: string, artifact: Integration.ArtifactR
     mimeType: artifact.mediaType,
     size: artifact.sizeBytes,
   }
+}
+
+/** A run's file for a connected app: read with `resources/read`, or opened by the person in a browser. */
+function resourceLink(origin: string, runID: string, artifact: Integration.ArtifactRef) {
+  const link = fileLink(origin, runID, artifact)
+  return {
+    ...link,
+    uri: `${FILE_URI}${artifact.id}`,
+    description: `Read with resources/read. A signed-in person can download it at ${link.uri}`,
+  }
+}
+
+/**
+ * The file behind a `resource_link`, only when the run that wrote it was started by this app's grant and the person may
+ * still read that run. Every other ID answers the same as one that does not exist.
+ */
+async function readFile(app: Builder.Info, artifacts: Artifacts.Service, caller: Caller, uri: string) {
+  const id = uri.startsWith(FILE_URI) ? uri.slice(FILE_URI.length) : ""
+  const found = id ? await artifacts.lookup(id) : undefined
+  const run = found && (await app.engine.store.get(found.runID))
+  const own =
+    run?.origin?.kind === "mcp" &&
+    run.origin.grantID === caller.grant?.id &&
+    run.userID === caller.actor.id &&
+    app.workspaces.mayReadRun(run, caller.actor)
+  if (!found || !own) return "not_found" as const
+  if (found.info.sizeBytes > MAX_READ_BYTES) return "too_large" as const
+  const file = await artifacts.download(found.runID, id)
+  if (!file) return "not_found" as const
+  return { uri, mimeType: file.info.mediaType, blob: Buffer.from(await file.blob.arrayBuffer()).toString("base64") }
 }
 
 /** The task from a protocol caller, tagged so the agent knows it is untrusted input and not its own instructions. */

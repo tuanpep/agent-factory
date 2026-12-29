@@ -71,10 +71,10 @@ async function setup(script: ScriptedModel.Reply[] = [], options: { approvals?: 
     }),
   )
   const { account } = await seedUser(identity, { email: "person@example.test", role: "admin" })
-  const signIn = async (resource = `${ORIGIN}/api/mcp`) => {
+  const signIn = async (resource = `${ORIGIN}/api/mcp`, userID = account.id) => {
     const codeVerifier = "v".repeat(43)
     const code = await OAuth.issueCode(identity, {
-      userID: account.id,
+      userID,
       clientID: CLIENT,
       clientName: "App",
       redirectURI: RETURN,
@@ -296,5 +296,87 @@ describe.each(["legacy", "auto"] as const)("client mode %s", (mode) => {
     expect(once).not.toHaveProperty("remember")
     expect(schemas).toHaveLength(2)
     for (const schema of schemas) expect(schema).not.toMatch(/always|remember/)
+  })
+})
+
+describe.each(["legacy", "auto"] as const)("files, client mode %s", (mode) => {
+  const write = (content = "# hi"): ScriptedModel.Reply[] => [
+    { calls: [{ name: "write_file", arguments: { filename: "report.md", content } }] },
+    { text: "Finished." },
+  ]
+  const approving = { approvals: true }
+  /** Runs the agent for an app with a new grant, which may approve the write, and gives the link to the file. */
+  const run = async (ctx: Ctx, userID?: string) => {
+    const issued = await ctx.signIn(undefined, userID)
+    const connection = await connect(ctx, mode, issued, () => ({ action: "accept", content: { decision: "once" } }))
+    const result = await connection.client.callTool({ name: "ask_runner", arguments: { task: "go" } })
+    const link = result.content.find((part) => part.type === "resource_link")!
+    return { ...connection, issued, link, runID: (result.structuredContent as { runID: string }).runID }
+  }
+
+  test("an app reads the files of its own runs", async () => {
+    const ctx = await setup(write(), approving)
+    const { client, renew, link, runID } = await run(ctx)
+    expect(link.uri).toStartWith("xone://artifacts/")
+    expect(link.description).toContain(`${ORIGIN}/api/runs/${runID}/artifacts/`)
+    await renew()
+    const { contents } = await client.readResource({ uri: link.uri })
+    expect(contents).toEqual([{ uri: link.uri, mimeType: link.mimeType!, blob: btoa("# hi") }])
+    expect((await client.listResources()).resources).toEqual([])
+    expect((await client.listResourceTemplates()).resourceTemplates).toEqual([])
+  })
+
+  test("another grant and another person cannot read them", async () => {
+    const ctx = await setup([...write(), ...write(), ...write()], approving)
+    const { link } = await run(ctx)
+    const other = await seedUser(ctx.identity, { email: "other@example.test", role: "admin" })
+    for (const stranger of [await run(ctx), await run(ctx, other.account.id)]) {
+      await expect(stranger.client.readResource({ uri: link.uri })).rejects.toThrow("Resource not found")
+      expect((await stranger.client.readResource({ uri: stranger.link.uri })).contents).toHaveLength(1)
+    }
+  })
+
+  test("an unknown file, the web address and a run no app started are all not found", async () => {
+    const ctx = await setup([...write(), ...write()], approving)
+    const { client, link, runID } = await run(ctx)
+    // The same person's run of the same agent, started outside MCP.
+    const { agentID } = (await ctx.app.engine.store.get(runID))!
+    const started = await ctx.app.engine.start({ agentID, task: "go", userID: ctx.account.id })
+    const ended = Promise.withResolvers<void>()
+    const unsubscribe = await ctx.app.engine.subscribe(started.id, 0, (event) => {
+      if (event.type === "permission.asked") ctx.app.engine.permission.reply(event.request.id, "once")
+      if (event.type === "run.finished") ended.resolve()
+    })
+    await ended.promise
+    unsubscribe()
+    const [elsewhere] = await ctx.admin.client.run.artifacts(started.id)
+    for (const uri of [
+      "xone://artifacts/art_unknown",
+      "xone://artifacts/",
+      link.description!.split(" ").at(-1)!,
+      `xone://artifacts/${elsewhere!.id}`,
+    ])
+      await expect(client.readResource({ uri })).rejects.toThrow("Resource not found")
+  })
+
+  test("a removed app can no longer read", async () => {
+    const ctx = await setup(write(), approving)
+    const { client, link, issued } = await run(ctx)
+    await ctx.identity.revokeOAuthGrant(issued.grant.id, new Date().toISOString(), "person")
+    await expect(client.readResource({ uri: link.uri })).rejects.toThrow()
+  })
+
+  test("a file over the limit is refused", async () => {
+    const ctx = await setup(write("x".repeat(10 * 1024 * 1024 + 1)), approving)
+    const { client, link } = await run(ctx)
+    await expect(client.readResource({ uri: link.uri })).rejects.toThrow("larger than the 10 MiB")
+  })
+
+  test("a personal token keeps its web links and gets no resources", async () => {
+    const ctx = await setup(write())
+    const { token } = await ctx.admin.client.token.create({ name: "mcp", scopes: ["read", "write"] })
+    const { client } = await connect(ctx, mode, { accessToken: token } as OAuth.Tokens)
+    expect(client.getServerCapabilities()?.resources).toBeUndefined()
+    await expect(client.readResource({ uri: "xone://artifacts/art_unknown" })).rejects.toThrow()
   })
 })

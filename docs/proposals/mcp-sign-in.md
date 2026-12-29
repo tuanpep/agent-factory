@@ -203,9 +203,10 @@ Reading `apps/server/src/mcp/server.ts` against this design shows four things th
 
 Runs started this way record the grant and client in `Run.Origin`, so history shows which app started them.
 
-File links in results point at `/api/runs/...`, which these tokens cannot open. The person can open them in a browser
-where they are signed in; the client cannot download them. Serving files through MCP resources would fix that and is a
-separate piece of work.
+These tokens cannot open `/api/runs/...`, so their file links are MCP resources (`xone://artifacts/<artifactID>`) that
+the client fetches with `resources/read` on `/api/mcp`. A grant reads only files written by runs it started, while the
+person may still read the run, up to 10 MiB each; anything else is "not found". The web address stays in the link's
+description for the person.
 
 ## Threats
 
