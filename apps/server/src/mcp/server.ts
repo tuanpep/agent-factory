@@ -78,6 +78,8 @@ interface Session {
   server: Server
   /** The credential that opened the session: a token digest, or the agent key's ID. */
   owner: string
+  /** The caller of the latest request, so a changed role counts in a session that is already open. */
+  caller: Caller
   label: string
   lastUsedAt: number
 }
@@ -190,8 +192,9 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
     })
     session = {
       transport,
-      server: mcpServer(caller, request.url, { followUp }),
+      server: mcpServer(() => session.caller, request.url, { followUp }),
       owner: caller.owner,
+      caller,
       label,
       lastUsedAt: Date.now(),
     }
@@ -209,6 +212,7 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
     if (!session) return noSession()
     if (session.owner !== caller.owner) return Http.error("forbidden", "This MCP session belongs to another caller")
     session.lastUsedAt = Date.now()
+    session.caller = caller
     return session.transport.handleRequest(c.req.raw)
   }
 
@@ -246,7 +250,7 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
     })
 
   /** One MCP server for a session: its tools are the agents this caller may run right now. */
-  function mcpServer(caller: Caller, requestUrl: string, state: SessionState) {
+  function mcpServer(current: () => Caller, requestUrl: string, state: SessionState) {
     const origin = new URL(requestUrl).origin
     const server = new Server(
       { name: "xone", version: "0.1.0" },
@@ -261,8 +265,9 @@ export function mcpHandlers(app: Builder.Info, artifacts: Artifacts.Service, all
         taskMessageQueue: taskMessages,
       },
     )
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await listed(app, caller) }))
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await listed(app, current()) }))
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+      const caller = current()
       const bound = await boundTo(app, caller)
       if (bound) {
         if (!bound.tool || request.params.name !== bound.tool.name) return unknownTool(request.params.name)
