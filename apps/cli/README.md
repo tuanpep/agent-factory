@@ -95,6 +95,21 @@ names the kind) publishes the current server draft through the admin update rout
 `--changelog <text>`. It needs the same admin rights as Studio, so a contributor token is refused with 403. Names
 resolve case-insensitively and are refused when more than one matches; `--id` targets an ID directly.
 
+## Agent Plugins
+
+`xone plugin preview <folder>` reads an [Agent Plugin](https://github.com/agentplugins/agent-plugins-spec) folder
+and prints what importing it would do: each skill, MCP server and hook as `create`, `update`, `unchanged`, `conflict`
+or `skipped` with the reason, the headers that need a secret, and drafts edited here since the last import. It saves
+nothing.
+
+`xone plugin apply <folder> [<item-key>...]` writes drafts and never publishes. Without keys (such as `skill:refunds`
+or `mcp:orders`) it writes everything to create or update except edited drafts; naming a key overwrites that one too.
+It exits 1 when an item is in conflict, or a named item is skipped. Writing a skill needs a sign-in within the last 10
+minutes: unset `XONE_TOKEN` and set `XONE_EMAIL` and `XONE_PASSWORD`, or use a token created just now.
+
+Only `plugin.json`, `mcp.json`, `hooks.json` and the folders under `skills/` are sent, without `.git`. Symbolic links
+among them are refused, and the size and file limits are checked before files are read.
+
 ## Agent tests
 
 `xone agent test <name-or-id>` runs the agent's saved test cases against its newest published version (or

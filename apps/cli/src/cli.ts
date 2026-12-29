@@ -14,6 +14,7 @@ import { Diff } from "./diff"
 import { Errors } from "./errors"
 import { Formats } from "./formats"
 import { Manifest } from "./manifest"
+import { Plugin } from "./plugin"
 import { TestCase } from "./test-case"
 import { TestReport } from "./test-report"
 import { Transport } from "./transport"
@@ -43,6 +44,10 @@ Manifest commands for skill, prompt, policy and agent:
                        [--out <file-or-folder>] [--lock]
   xone <kind> promote <name-or-id> [--id <item-id>] [--changelog <text>] [--json]
   xone promote <kind> <name-or-id> [--id <item-id>] [--changelog <text>] [--json]
+
+Agent Plugin folders (drafts only, nothing is published):
+  xone plugin preview <folder> [--json]
+  xone plugin apply <folder> [<item-key>...] [--json]
 
 Agent tests:
   xone agent test <name-or-id> [--id <agent-id>] [--version <n>|--draft] [--model scripted|agent]
@@ -87,14 +92,60 @@ export async function run(argv: string[], io: Io = defaultIo()): Promise<number>
     }
     const kind = Formats.KINDS.find((entry) => entry === first)
     if (kind) return await kindCommand(kind, args.slice(1), io, url)
+    if (first === "plugin") return await pluginCommand(args.slice(1), io, url)
     if (first === "promote") return await promoteCommand(args.slice(1), io, url)
     throw new Errors.Usage(`Unknown command '${first}'`)
   } catch (cause) {
-    io.stderr(`Error: ${Errors.message(cause)}\n`)
+    io.stderr(`Error: ${Plugin.printable(Errors.message(cause))}\n`)
     if (cause instanceof Client.Error && cause.fields?.length)
-      io.stderr(`${cause.fields.map((field) => `${field.path.join(".") || "value"}: ${field.message}`).join("\n")}\n`)
+      io.stderr(
+        `${cause.fields.map((field) => Plugin.printable(`${field.path.join(".") || "value"}: ${field.message}`)).join("\n")}\n`,
+      )
     return cause instanceof Errors.Usage ? 2 : 1
   }
+}
+
+/** `preview` saves nothing; `apply` writes drafts, only the named items when any are. */
+async function pluginCommand(args: string[], io: Io, url?: string) {
+  const command = args[0]
+  if (command !== "preview" && command !== "apply") throw new Errors.Usage("Expected 'xone plugin preview|apply'")
+  const options = parseOptions(args.slice(1), { flags: ["json"], values: [] })
+  const [folder, ...keys] = options.positionals
+  if (!folder || (command === "preview" && keys.length))
+    throw new Errors.Usage(`plugin ${command} takes one plugin folder${command === "apply" ? " and item keys" : ""}`)
+  const upload = await Plugin.read(folder, io.cwd)
+  const connection = await Connection.connect({ env: io.env, url })
+  const preview = await connection.client.plugin.preview(upload)
+  const unknown = keys.filter((key) => !preview.items.some((item) => item.key === key))
+  if (unknown.length) throw new Errors.Cli(`The plugin has no item ${unknown.join(", ")}; nothing was written`)
+  const result =
+    command === "preview"
+      ? preview
+      : await connection.client.plugin
+          .apply({ ...upload, ...(keys.length ? { items: keys } : {}) })
+          .catch((cause: unknown) => {
+            // The preview just accepted this token, so a 401 here is the step-up that writing a skill needs.
+            if (!(cause instanceof Client.Error) || cause.status !== 401) throw cause
+            throw new Errors.Cli(
+              "Nothing was written: writing skills needs a sign-in within the last 10 minutes. " +
+                "Unset XONE_TOKEN and set XONE_EMAIL and XONE_PASSWORD, or use a token created just now. " +
+                "To write only MCP servers, name their item keys.",
+            )
+          })
+  const written = result.items.filter((item) => item.applied).length
+  if (options.flags.has("json")) io.stdout(`${JSON.stringify(result, null, 2)}\n`)
+  else {
+    io.stdout(Plugin.format(result))
+    if (command === "apply") io.stdout(`Wrote ${written} drafts. Nothing was published.\n`)
+  }
+  if (command === "preview") return 0
+  // A named item that was skipped was asked for and not written, the same as a conflict.
+  const failed = result.items.some((item) =>
+    keys.length
+      ? keys.includes(item.key) && (item.action === "conflict" || item.action === "skipped")
+      : item.action === "conflict",
+  )
+  return failed ? 1 : 0
 }
 
 interface OptionSpec {
