@@ -20,8 +20,14 @@ import type { TokenUsage } from "@xone/contracts/token-usage"
 
 export interface Source {
   subscribeAll(listener: (event: Event.Streamed) => void): () => void
-  /** Optional run lookup so a run resumed without `run.started` can still name its agent and model. */
-  store?: { get(runID: string): Promise<{ agent: string; model: string } | undefined> }
+  /**
+   * Optional run lookup so a run resumed without `run.started` can still name its agent and model and link the
+   * caller's span.
+   */
+  store?: {
+    get(runID: string): Promise<{ agent: string; model: string } | undefined>
+    events(runID: string): Promise<Event.Info[]>
+  }
 }
 
 /** Where new scores arrive, so each one is exported onto the run's trace as an evaluation result. */
@@ -188,6 +194,13 @@ export function start(
     if (state.info || (state.agent !== undefined && state.model !== undefined)) return
     const store = source.store
     if (!store) return
+    const link = store
+      .events(state.runID)
+      .then((events) => {
+        const started = events.find((event) => event.type === "run.started")
+        if (started?.traceLink) state.root.links = [started.traceLink]
+      })
+      .catch(() => undefined)
     const lookup = store
       .get(state.runID)
       .then((info) => {
@@ -201,7 +214,7 @@ export function start(
         }
       })
       .catch(() => undefined)
-    state.info = lookup.then(() => undefined)
+    state.info = Promise.all([link, lookup]).then(() => undefined)
   }
 
   const startRun = (event: Event.Of<"run.started">) => {

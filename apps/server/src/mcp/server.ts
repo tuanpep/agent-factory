@@ -32,12 +32,14 @@ import type { Event } from "@xone/contracts/event"
 import type { Integration } from "@xone/contracts/integration"
 import { McpEndpoint } from "@xone/contracts/mcp-endpoint"
 import type { Permission } from "@xone/contracts/permission"
+import type { Run } from "@xone/contracts/run"
 import { Hono } from "hono"
 import type { Context } from "hono"
 
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
 import { PublicOrigin } from "../public-origin"
+import { TraceContext } from "../trace-context"
 import { McpExchange } from "./exchange"
 import { McpTasks } from "./tasks"
 
@@ -342,18 +344,19 @@ export function mcpHandlers(
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       const caller = current()
       const origin = currentOrigin()
+      const traceLink = linkOf(extra._meta, extra.requestInfo?.headers.traceparent)
       const bound = await boundTo(app, caller)
       if (bound) {
         if (!bound.tool || request.params.name !== bound.tool.name) return unknownTool(request.params.name)
         if (request.params.task) return toolError("This tool does not support MCP tasks. Send the request ID again.")
-        return boundCall(app, caller, request.params.arguments, origin, extra.signal)
+        return boundCall(app, caller, request.params.arguments, origin, extra.signal, traceLink)
       }
       const spec = await requested(app, caller, request.params.name)
       if (typeof spec === "string") return toolError(spec)
       const input = McpEndpoint.CallInput.safeParse(request.params.arguments ?? {})
       if (!input.success) return invalidInput(input.error.issues)
       const canElicit = supportsFormElicitation(server.getClientCapabilities())
-      const started = await startRun(app, spec, input.data, { ...caller, canAnswer: canElicit }, state)
+      const started = await startRun(app, spec, input.data, { ...caller, canAnswer: canElicit }, state, traceLink)
       if ("error" in started) return toolError(started.error)
       const runID = started.runID
       const timeoutMs = app.settings.current().permissionTimeoutSeconds * 1000
@@ -437,13 +440,14 @@ export function mcpHandlers(
     // `subscriptions/listen` is refused: this endpoint sends no change notifications.
     // An agent key may only start new runs, so it has nothing to follow up.
     const origin = originOf(request)
-    return createMcpHandler(() => modernServer(caller, origin, followUp && !caller.agentKey), {
+    const header = request.headers.get("traceparent")
+    return createMcpHandler(() => modernServer(caller, origin, followUp && !caller.agentKey, header), {
       legacy: "reject",
       maxSubscriptions: 0,
     }).fetch(request)
   }
 
-  function modernServer(caller: Caller, origin: string, followUp: boolean) {
+  function modernServer(caller: Caller, origin: string, followUp: boolean, header: string | null) {
     const tasks = new TasksExtension(modernTasks, { principal: () => caller.owner })
     const mcp = new McpServer(
       { name: "xone", version: "0.1.0" },
@@ -461,10 +465,11 @@ export function mcpHandlers(
       const { name, arguments: args } = request.params
       const state = ctx.mcpReq.requestState<{ exchangeID: string }>()
       if (state) return resumeCall(caller, name, state.exchangeID, ctx)
+      const traceLink = linkOf(ctx.mcpReq._meta, header)
       const bound = await boundTo(app, caller)
       if (bound) {
         if (!bound.tool || name !== bound.tool.name) return unknownTool(name)
-        return boundCall(app, caller, args, origin, ctx.mcpReq.signal)
+        return boundCall(app, caller, args, origin, ctx.mcpReq.signal, traceLink)
       }
       const spec = await requested(app, caller, name)
       if (typeof spec === "string") return toolError(spec)
@@ -473,7 +478,8 @@ export function mcpHandlers(
       const { sessionID } = input.data as McpEndpoint.FollowUpInput
       const canElicit = supportsFormElicitation(mcp.server.getClientCapabilities())
       const asking = { ...caller, canAnswer: canElicit }
-      const started = await startRun(app, spec, input.data, asking, { followUp, xoneSessionID: sessionID })
+      const mapping = { followUp, xoneSessionID: sessionID }
+      const started = await startRun(app, spec, input.data, asking, mapping, traceLink)
       if ("error" in started) return toolError(started.error)
       const runID = started.runID
       const timeoutMs = app.settings.current().permissionTimeoutSeconds * 1000
@@ -646,6 +652,7 @@ async function boundCall(
   args: unknown,
   origin: string,
   signal: AbortSignal,
+  traceLink: Run.TraceLink | undefined,
 ): Promise<CallToolResult> {
   const input = McpEndpoint.BoundCallInput.safeParse(args ?? {})
   if (!input.success)
@@ -657,6 +664,7 @@ async function boundCall(
     .start(
       { transport: "mcp", ...caller },
       { task: labelled(input.data.task), requestID: input.data.requestID, payload: { task: input.data.task } },
+      traceLink,
     )
     .catch((cause: unknown) => (cause instanceof Error ? cause : new Error("The run could not start.")))
   if (started instanceof Error) return toolError(started.message)
@@ -751,6 +759,11 @@ function sessionFor(app: Builder.Info, spec: AgentSpec.Info, actor: Auth.Actor, 
   return state.creatingSession
 }
 
+/** The caller's span: from the request's `_meta` (MCP 2026-07-28), else from the HTTP header. */
+function linkOf(meta: Record<string, unknown> | undefined, header: unknown) {
+  return TraceContext.parse(meta?.traceparent) ?? TraceContext.parse(header)
+}
+
 /** Starts the run, continuing the mapped Yellow Duck session when the MCP session opted in. */
 async function startRun(
   app: Builder.Info,
@@ -758,13 +771,17 @@ async function startRun(
   input: McpEndpoint.CallInput,
   caller: Caller & { canAnswer: boolean },
   state: SessionState,
+  traceLink: Run.TraceLink | undefined,
 ): Promise<{ runID: string } | { error: string }> {
   const admit = (sessionID: string | undefined) =>
     app.admitRun(
       { transport: "mcp", ...caller },
       { task: labelled(input.task), agentID: spec.id, ...(sessionID === undefined ? {} : { sessionID }) },
     )
-  const start = async (sessionID: string | undefined) => (await app.engine.start((await admit(sessionID)).start)).id
+  const start = async (sessionID: string | undefined) => {
+    const admitted = (await admit(sessionID)).start
+    return (await app.engine.start({ ...admitted, ...(traceLink ? { traceLink } : {}) })).id
+  }
   const refused = (cause: unknown) => ({ error: cause instanceof Error ? cause.message : "The run could not start." })
   let sessionID: string | undefined
   if (state.followUp) {
