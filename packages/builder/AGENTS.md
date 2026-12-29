@@ -84,6 +84,10 @@ live registry, and wires the engine to it. Any save or settings update recompile
   A new channel adapter implements `ChannelPort.Port` in `channel/`; it must be able to look a delivery up, and it
   reports `NotSent` only when the channel certainly took nothing. A channel action never carries admin rights.
 
+- `push.ts` owns A2A push notification settings and their delivery queue (`push-store.ts`). Delivery is at least once:
+  a duplicate is still possible after a server crash. A claim is a compare-and-swap that moves `nextAt`. Addresses are
+  given by callers, so no internal-host approval applies, and tokens and credentials are sealed and never read back.
+
 - `reranker.ts` is the port that reorders hybrid search hits (`knowledge.reranker`, unset by default), with its adapter
   in `reranker/`. Search must never fail or wait past the timeout because of it.
 

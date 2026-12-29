@@ -6,6 +6,7 @@ import type { ChannelStore } from "./channel-store"
 import { ConnectionStore } from "./connection-store"
 import type { IdentityStore } from "./identity-store"
 import type { ProviderStore } from "./provider-store"
+import type { PushStore } from "./push-store"
 import { Revision } from "./revision"
 import { SecretBox } from "./secret-box"
 import type { SecretStore } from "./secret-store"
@@ -18,6 +19,7 @@ export interface Stores {
   connections: ConnectionStore.Store
   identity: IdentityStore.Store
   channels: ChannelStore.Store
+  push: PushStore.Store
   /** Workspace secrets, when the install stores them. */
   workspaces?: WorkspaceStore.Store
 }
@@ -128,6 +130,20 @@ async function records(stores: Stores, box: SecretBox.Box): Promise<Unit[]> {
       return stores.channels.replaceSecrets(record.binding.id, record, next)
     },
   }))
+  const push = (await stores.push.sealedConfigs()).flatMap((record): Unit[] => {
+    const stored = record.sealed
+    if (!stored) return []
+    return [
+      {
+        purpose: "push",
+        sealed: [stored],
+        async save() {
+          const sealed = await again(record.taskID, record.id, stored, "push")
+          return stores.push.replaceSealed(record.taskID, record.id, stored, sealed)
+        },
+      },
+    ]
+  })
   const workspaceSecrets = stores.workspaces
     ? (await stores.workspaces.allSecrets()).map((record): Unit => ({
         purpose: "workspace-secret",
@@ -139,7 +155,7 @@ async function records(stores: Stores, box: SecretBox.Box): Promise<Unit[]> {
         },
       }))
     : []
-  return [...secrets, ...providers, ...connections, ...mfa, ...channels, ...workspaceSecrets]
+  return [...secrets, ...providers, ...connections, ...mfa, ...channels, ...push, ...workspaceSecrets]
 }
 
 function report(units: readonly Unit[], box: SecretBox.Box): Keyring.Status {

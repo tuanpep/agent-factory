@@ -2133,6 +2133,11 @@ once and a task never enters `AUTH_REQUIRED`), push notifications, file and data
 a task, agent keys with an [integration binding](#bound-integrations), and calling other A2A agents. A run held for an
 admin review or an outside reply stays `WORKING` until that arrives.
 
+Push notifications are not offered yet. The queue behind them delivers at least once: a server that dies after a receiver
+took a notification, but before that was stored, sends it again about a minute later, so a duplicate is still possible
+after a crash. Otherwise each one is sent by one server only. A send must be HTTPS to a public address (internal-host
+approvals do not apply), follows no redirect, has 10 seconds, and is tried 8 times over about two and a half hours.
+
 ## Bound integrations
 
 An external integration or orchestrator can be limited to one published agent version and to its own runs. An admin

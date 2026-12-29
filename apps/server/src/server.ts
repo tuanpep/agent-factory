@@ -14,6 +14,8 @@ import { ChannelStore } from "@xone/builder/channel-store"
 import { Channels } from "@xone/builder/channels"
 import { IdentityStore } from "@xone/builder/identity-store"
 import type { Mailer } from "@xone/builder/mailer"
+import { Push } from "@xone/builder/push"
+import { PushStore } from "@xone/builder/push-store"
 import { RateLimit } from "@xone/builder/rate-limit"
 import { ConnectionStore } from "@xone/builder/connection-store"
 import { ProviderStore } from "@xone/builder/provider-store"
@@ -125,6 +127,8 @@ type Application = {
   /** `XONE_PUBLIC_ORIGIN`, for links that clients open. Unset means the address each caller used. */
   publicOrigin?: string
   channels: Channels.Service
+  /** A2A push notification settings and their delivery queue. */
+  push: Push.Service
 }
 
 type ComposeOptions = Omit<Builder.Options, "native" | "userName" | "isAdminOwner"> & {
@@ -135,6 +139,8 @@ type ComposeOptions = Omit<Builder.Options, "native" | "userName" | "isAdminOwne
   publicUrl?: string
   /** Messaging channel bindings and their inbox and outbox. Defaults to memory. */
   channelStore?: ChannelStore.Store
+  /** A2A push notification settings and deliveries. Defaults to memory. */
+  pushStore?: PushStore.Store
 }
 
 type BuilderOptions = Builder.Options & { isAdminOwner?: (userID: string) => boolean }
@@ -152,6 +158,7 @@ export async function compose(
     mailer,
     publicUrl,
     channelStore = ChannelStore.memory(),
+    pushStore = PushStore.memory(),
     ...options
   }: ComposeOptions,
 ): Promise<Application> {
@@ -344,6 +351,8 @@ export async function compose(
     placed: (bindingID, agentID) =>
       builder.workspaces.place("channel", bindingID, builder.workspaces.workspaceOf("agent", agentID)),
   })
+  // No internal-host approvals: any caller of an agent chooses these addresses.
+  const push = Push.create({ store: pushStore, rateLimit, box: secretBox })
   return {
     builder,
     artifacts,
@@ -356,6 +365,7 @@ export async function compose(
       connections,
       identity,
       channels: channelStore,
+      push: pushStore,
       workspaces: builder.workspaces.store,
     },
     secretBox,
@@ -366,6 +376,7 @@ export async function compose(
     mcpResource: OAuth.resourceOf(options.env?.XONE_PUBLIC_ORIGIN),
     publicOrigin: PublicOrigin.configured(options.env?.XONE_PUBLIC_ORIGIN),
     channels,
+    push,
   }
 }
 

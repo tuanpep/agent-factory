@@ -42,6 +42,8 @@ export const prefixes = {
   channel: "chn",
   channelAction: "cha",
   channelDelivery: "chd",
+  pushConfig: "pnc",
+  pushDelivery: "pnd",
   agentTest: "ats",
   agentTestRun: "atr",
   releaseReport: "rrp",
