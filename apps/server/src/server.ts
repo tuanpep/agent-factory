@@ -303,6 +303,7 @@ export async function compose(
     },
     chatURL: publicUrl?.trim(),
     mayManage: (agentID, actor) => builder.workspaces.mayManageAutomation(agentID, actor),
+    mayAct: (agentID, actor) => builder.workspaces.mayRun(agentID, actor),
     placed: (bindingID, agentID) =>
       builder.workspaces.place("channel", bindingID, builder.workspaces.workspaceOf("agent", agentID)),
   })
@@ -377,9 +378,29 @@ export function create(
         if (route?.policy && route.policy !== "public" && !c.res.headers.has("Cache-Control"))
           c.res.headers.set("Cache-Control", "no-store")
       })
-      .use(Middleware.authenticate({ identity, allowedHosts, session: sessionSettings, agentKeys: app.agentKeys }))
+      .use(
+        Middleware.authenticate({
+          identity,
+          allowedHosts,
+          session: sessionSettings,
+          agentKeys: app.agentKeys,
+          delegated: () => app.workspaces.enforced(),
+        }),
+      )
       .use(async (c, next) => {
         await app.workspaces.refresh()
+        const route = app.workspaces.enforced() ? Policy.match(c.req.method, c.req.path) : undefined
+        const collection = route && route.policy !== "public" ? SCOPED_COLLECTIONS[route.key] : undefined
+        if (collection) {
+          const actor = Middleware.actorOf(c)
+          const id = c.req.path.split("/")[3] ?? ""
+          const target = collection === "session" ? (await app.engine.getSession(id))?.agentID : id
+          if (
+            target !== undefined &&
+            app.workspaces.hides(collection === "session" ? "agent" : collection, target, actor)
+          )
+            return Http.error("not_found", "Not found")
+        }
         const workspaceID = new URL(c.req.url).searchParams.get("workspaceID") ?? undefined
         await app.workspaces.within(workspaceID, next)
       })
@@ -457,6 +478,24 @@ export function create(
       })
   )
 }
+
+/** Routes under one resource's path. Every sub-route inherits the workspace boundary of that resource. */
+const SCOPED_COLLECTIONS: Record<string, "agent" | "toolbox" | "registry" | "knowledge" | "run" | "session"> =
+  Object.fromEntries(
+    Policy.all().flatMap((route) => {
+      const kind = (
+        [
+          ["/api/agents/:agentID", "agent"],
+          ["/api/toolboxes/:toolboxID", "toolbox"],
+          ["/api/registry/:itemID", "registry"],
+          ["/api/knowledge/:knowledgeBaseID", "knowledge"],
+          ["/api/runs/:runID", "run"],
+          ["/api/sessions/:sessionID", "session"],
+        ] as const
+      ).find(([prefix]) => route.path === prefix || route.path.startsWith(`${prefix}/`))?.[1]
+      return kind ? [[route.key, kind]] : []
+    }),
+  )
 
 /** One request log line without its query, which can hold a sign-in code or a signed download token. */
 export function logLine(line: string, ...rest: string[]) {

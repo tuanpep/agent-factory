@@ -1,5 +1,6 @@
 import { canMaintainItem, type Maintainer } from "@/app/_lib/maintainers";
 import { isAdmin, type RoleUser } from "@/app/_lib/roles";
+import { mayBuild } from "@/app/_lib/workspace-scope";
 import type { ChangeAdapter, ChangeEdit, ChangeView } from "./changes";
 
 export type MaintainedChangesApi<T extends ChangeView = ChangeView> = {
@@ -42,8 +43,9 @@ export function maintainedChanges<T extends ChangeView>({
   baseVersion: number;
 }): ChangeAdapter<T> {
   const maintains = canMaintainItem(user, maintainers);
+  const builds = mayBuild(user);
   const live = (change: T) =>
-    change.state !== "approved" && change.state !== "superseded";
+    builds && change.state !== "approved" && change.state !== "superseded";
   const edit = (change: T) => change.authorID === user.id && live(change);
   const decision = (change: T, note: string) => ({
     expectedRevision: change.revision,
@@ -51,6 +53,7 @@ export function maintainedChanges<T extends ChangeView>({
   });
   return {
     cacheKey,
+    readOnly: !builds,
     list: api.list,
     open: api.open,
     update: (change, { spec, ...rest }) =>

@@ -57,8 +57,10 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         const binding = await bindingOf(key, "status")
         const { topLevel, sessionless, workspaceID, ...filters } = parsed.data
         const operator = !key && app.workspaces.mayOperateRuns(actor, workspaceID)
+        const scope = key ? undefined : app.workspaces.agentScope(actor, workspaceID)
         const page = await engine.store.listPage({
           ...filters,
+          ...(scope ? { scope } : {}),
           sessionless: sessionless === "true",
           // A bound key sees no delegated run.
           topLevel: topLevel === "true" || binding !== undefined,
@@ -67,24 +69,13 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
           ...(key || (!Access.isAdmin(actor) && !operator) ? { userID: actor.id } : {}),
           ...(key ? { agentKeyID: key.id } : {}),
         })
-        const allowed = new Set(
-          app.workspaces.visible(
-            "run",
-            page.items.map((run) => run.id),
-            actor,
-            workspaceID,
-          ),
-        )
-        const items = page.items.filter(
-          (run) =>
-            allowed.has(run.id) &&
-            (key || app.workspaces.mayAuditRun(run, actor) || app.workspaces.mayReadRun(run, actor)),
-        )
-        const redacted = items.map((run) =>
-          key || app.workspaces.mayReadRun(run, actor)
-            ? run
-            : { ...run, task: "", inputs: undefined, attachments: undefined },
-        )
+        // An agent key is already limited to its own runs, whichever workspaces its owner belongs to.
+        const items = key
+          ? page.items
+          : app.workspaces
+              .scoped("run", page.items, (run) => run.id, actor, workspaceID)
+              .filter((run) => app.workspaces.mayAuditRun(run, actor) || app.workspaces.mayReadRun(run, actor))
+        const redacted = items.map((run) => (key || app.workspaces.mayReadRun(run, actor) ? run : auditOnly(run)))
         const shown = binding
           ? await Promise.all(redacted.map((run) => app.integrations.project(run, binding)))
           : redacted
@@ -185,7 +176,7 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
       /** Only the user who started the run, or an admin, may cancel it. Others are told it does not exist. */
       .post(Api.routes.run.cancel.path, async (c) => {
         const run = await engine.store.get(c.req.param("runID"))
-        const allowed = run && Access.canManage(run.userID ?? null, Middleware.actorOf(c))
+        const allowed = run && visible(run, Middleware.actorOf(c))
         // A run whose process died is cancelled too, before any sweep has continued it.
         if (!allowed || !(await engine.cancelAnywhere(run.id)))
           return Http.error("not_found", "No running run with that ID")
@@ -278,6 +269,31 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
     })
     await ended.promise
     unsubscribe()
+  }
+}
+
+/** What a workspace operator sees of someone else's run in a list: its state and cost, none of its content. */
+function auditOnly(run: RunContract.Info): RunContract.Info {
+  return {
+    id: run.id,
+    task: "",
+    agentID: run.agentID,
+    agent: run.agent,
+    model: run.model,
+    parentRunID: run.parentRunID,
+    sessionID: run.sessionID,
+    ...(run.userID === undefined ? {} : { userID: run.userID }),
+    ...(run.triggerID === undefined ? {} : { triggerID: run.triggerID }),
+    ...(run.origin === undefined ? {} : { origin: run.origin }),
+    status: run.status,
+    ...(run.stopReason === undefined ? {} : { stopReason: run.stopReason }),
+    createdAt: run.createdAt,
+    finishedAt: run.finishedAt,
+    answer: null,
+    steps: run.steps,
+    toolCalls: run.toolCalls,
+    toolErrors: run.toolErrors,
+    usage: run.usage,
   }
 }
 

@@ -53,10 +53,42 @@ it("shows admins exactly the twelve destinations", () => {
     "/providers",
     "/ceiling",
     "/settings",
-    "/members",
-    "/teams",
-    "/workspace-secrets",
   ]);
+});
+
+it("adds workspace administration once isolation is on", () => {
+  const membership = (id: string, role: "admin" | "builder") => ({
+    id,
+    slug: id,
+    name: id,
+    role,
+  });
+  const shown = (
+    user: Parameters<typeof navigationGroups>[0],
+    workspaceID?: string,
+  ) =>
+    navigationGroups(user, workspaceID)
+      .flatMap((group) => group.items)
+      .map((item) => item.href)
+      .filter((href) =>
+        ["/members", "/teams", "/workspace-secrets"].includes(href),
+      );
+  const workspaces = [membership("one", "admin"), membership("two", "builder")];
+  const all = ["/members", "/teams", "/workspace-secrets"];
+
+  expect(
+    shown({ role: "admin", workspaces, workspacesEnforced: false }),
+  ).toEqual([]);
+  expect(
+    shown({ role: "admin", workspaces, workspacesEnforced: true }),
+  ).toEqual(all);
+  const member = {
+    role: "contributor" as const,
+    workspaces,
+    workspacesEnforced: true,
+  };
+  expect(shown(member, "one")).toEqual(all);
+  expect(shown(member, "two")).toEqual([]);
 });
 
 it("gives every item a distinct icon", () => {

@@ -16,6 +16,8 @@ export interface Input {
   >
   /** The Builder's write queue. */
   serialize: <T>(task: () => Promise<T>) => Promise<T>
+  /** False when an existing toolbox of the same name belongs to another workspace. */
+  reusable?: (toolboxID: string, actor: Auth.Actor) => boolean
 }
 
 export function create(deps: Input) {
@@ -35,7 +37,7 @@ export function create(deps: Input) {
       (head) => !head.deletedAt && head.name.toLowerCase() === spec.name.toLowerCase(),
     )
     if (existing) {
-      if (!canReadHead(existing, actor))
+      if (!canReadHead(existing, actor) || deps.reusable?.(existing.id, actor) === false)
         return { errors: [{ path: ["name"], message: `A toolbox named '${spec.name}' already exists` }] }
       return { created: false, detail: detailOf(existing) }
     }

@@ -10,7 +10,7 @@ import { ClientTransport } from "./transport"
 export function create({ send, read }: ClientTransport.Transport) {
   return {
     agent: {
-      list: async (query: { workspaceID?: string } = {}) =>
+      list: async (query: z.input<typeof Api.routes.agent.list.query> = {}) =>
         read(await send(Api.routes.agent.list, { query }), Api.routes.agent.list.response),
       /** Fields left out take the spec's defaults. */
       create: async (input: z.input<typeof AgentSpec.Input>) =>

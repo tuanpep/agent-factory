@@ -38,6 +38,15 @@ describe("safeNext", () => {
     expect(safeNext("")).toBe("/");
   });
 
+  it("rejects paths that collapse into another host", () => {
+    for (const value of [
+      "/.//evil.example",
+      "/a/..//evil.example",
+      "/%2e//evil.example",
+    ])
+      expect(safeNext(value)).toBe("/");
+  });
+
   it("rejects control characters", () => {
     expect(safeNext("/\nnext")).toBe("/");
     expect(safeNext("/next\t")).toBe("/");

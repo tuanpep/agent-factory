@@ -11,7 +11,7 @@ import {
   Text,
 } from "@mantine/core";
 import type { AgentSpec } from "@xone/contracts/agent-spec";
-import { IconPlus, IconUpload } from "@tabler/icons-react";
+import { IconPlus } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -28,6 +28,7 @@ import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
 import { isAdmin } from "@/app/_lib/roles";
 import { invalidate, useResource } from "@/app/_lib/use-request";
+import { canAuthor, memberships } from "@/app/_lib/workspace-scope";
 import {
   activeFilterCount,
   agentCategories,
@@ -39,15 +40,22 @@ import {
   STATUSES,
   type AgentListQuery,
 } from "../_lib/list-query";
-import { AgentManifestImportModal } from "./manifest-import";
+import { AgentCreateActions } from "./agent-create-actions";
 import { RunnableAgentsList } from "./runnable-agents-list";
 
 const loadAgentSpecs = () => client.agent.specs();
 
-/** Administrators manage every definition; contributors see the agents they can run. */
+/** Administrators manage every definition; contributors see the agents they can run, and builders add to them. */
 export function AgentsListPage() {
   const { user } = useAuth();
-  return isAdmin(user) ? <AllAgentsList /> : <RunnableAgentsList />;
+  return isAdmin(user) ? (
+    <AllAgentsList />
+  ) : (
+    <RunnableAgentsList
+      canCreate={canAuthor(user)}
+      withMaintained={memberships(user).length > 0}
+    />
+  );
 }
 
 /** P1 agents catalog with URL-backed search, filters and sorting. */
@@ -63,7 +71,6 @@ function AllAgentsList() {
   const query = useMemo(() => parseAgentListQuery(params), [params]);
   const resource = useResource("agent.specs", loadAgentSpecs);
   const [deleteError, setDeleteError] = useState<string>();
-  const [importOpened, setImportOpened] = useState(false);
 
   const agents = useMemo(() => resource.data ?? [], [resource.data]);
   const visible = useMemo(
@@ -295,28 +302,7 @@ function AllAgentsList() {
       <ListPage
         title={t("title")}
         description={t("intro")}
-        actions={
-          <Group gap="sm">
-            <Button
-              type="button"
-              variant="default"
-              leftSection={<IconUpload size={16} aria-hidden />}
-              onClick={() => setImportOpened(true)}
-            >
-              {t("manifest.open")}
-            </Button>
-            <Button component={Link} href="/agents/draft" variant="default">
-              {t("suggest.open")}
-            </Button>
-            <Button
-              component={Link}
-              href="/agents/new"
-              leftSection={<IconPlus size={16} aria-hidden />}
-            >
-              {t("new")}
-            </Button>
-          </Group>
-        }
+        actions={<AgentCreateActions />}
         toolbar={toolbar}
         loading={firstLoad}
         error={loadError}
@@ -333,14 +319,6 @@ function AllAgentsList() {
           minWidth={760}
         />
       </ListPage>
-      <AgentManifestImportModal
-        opened={importOpened}
-        onClose={() => setImportOpened(false)}
-        onImported={(agent) => {
-          invalidate("agent");
-          router.push(`/agents/${agent.id}`);
-        }}
-      />
     </>
   );
 }

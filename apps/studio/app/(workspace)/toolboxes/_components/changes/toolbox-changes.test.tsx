@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FormEvent } from "react";
 
 import { render } from "@/test/render";
+import { inWorkspace } from "@/test/workspace";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { ToolboxChanges } from "./toolbox-changes";
 
@@ -733,4 +734,29 @@ it("keeps edit modal submits from bubbling and preserves the change description"
   expect(payload.title).toBe("Renamed request");
   expect(payload).not.toHaveProperty("description");
   expect(outerSubmit).not.toHaveBeenCalled();
+});
+
+it("lets a workspace viewer read change requests without acting on them", async () => {
+  mocks.changes.mockResolvedValue([
+    change({ state: "open", authorID: ALICE_ID }),
+  ]);
+  render(
+    <ToolboxChanges
+      detail={detail()}
+      user={inWorkspace(alice, "viewer")}
+      onDetailChange={vi.fn()}
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "View change request Better orders",
+    }),
+  );
+  for (const name of [
+    "Open change request",
+    "Edit change request",
+    "Submit for review",
+    "Run checks",
+  ])
+    expect(screen.queryByRole("button", { name })).toBeNull();
 });

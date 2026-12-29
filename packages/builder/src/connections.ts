@@ -107,6 +107,9 @@ export async function create(deps: Input) {
   const { options, secretBox, effectiveEnvFallback, secrets, sessionScoped, runSecrets, approvedInternalHosts } = deps
   const { activeHead, publishedOf, draftOf, versionsOf, serialize, changed, syncSecret, recordConfig } = deps
   const { workspaceOf, mayManageShared, placed, hidden } = deps
+  /** Only shared connections resolve workspace secrets; a personal one uses its owner's own. */
+  const vaultOf = (record: Pick<ConnectionStore.Record, "scope" | "toolboxID">) =>
+    record.scope === "shared" ? workspaceOf?.(record.toolboxID) : undefined
 
   const connectionStore = options.connections ?? options.connectionStore ?? ConnectionStore.memory()
   const connectionRecords = new Map<string, ConnectionStore.Record>()
@@ -155,7 +158,7 @@ export async function create(deps: Input) {
     if (!record.secret) return undefined
     if (record.scope === "personal" && record.secretOwnerID !== record.ownerID) return undefined
     const fallback = effectiveEnvFallback(ownerID, envFallback) && record.envFallback
-    const workspaceID = workspaceOf?.(record.toolboxID)
+    const workspaceID = vaultOf(record)
     if (!secrets.has(record.secretOwnerID, record.secret, fallback, workspaceID)) return undefined
     try {
       return secrets.resolve(record.secretOwnerID, record.secret, fallback, workspaceID)
@@ -501,7 +504,7 @@ export async function create(deps: Input) {
     const fallback = effectiveEnvFallback(context.ownerID ?? null, context.envFallback ?? true) && record.envFallback
     await syncSecret(record.secretOwnerID, record.secret)
     try {
-      return secrets.resolve(record.secretOwnerID, record.secret, fallback, workspaceOf?.(record.toolboxID))
+      return secrets.resolve(record.secretOwnerID, record.secret, fallback, vaultOf(record))
     } catch (cause) {
       throw new Tool.Error(message(cause))
     }
@@ -650,9 +653,7 @@ export async function create(deps: Input) {
     if (!record.secret) return "missing"
     if (record.scope === "personal" && record.secretOwnerID !== record.ownerID) return "unauthorized"
     const fallback = effectiveEnvFallback(context.ownerID ?? null, context.envFallback ?? true) && record.envFallback
-    return secrets.has(record.secretOwnerID, record.secret, fallback, workspaceOf?.(record.toolboxID))
-      ? "connected"
-      : "missing"
+    return secrets.has(record.secretOwnerID, record.secret, fallback, vaultOf(record)) ? "connected" : "missing"
   }
 
   /** The `connect` mark of a target the run's user can fix by saving their own connection. */
@@ -717,6 +718,16 @@ export async function create(deps: Input) {
     return { scheme }
   }
 
+  function visibleSchemeOf(
+    actor: Auth.Actor,
+    toolboxID: string,
+    authSchemeID: string,
+    source: "draft" | "published" = "draft",
+  ): { scheme: Toolbox.AuthScheme } | { error: string } {
+    if (hidden?.(toolboxID, actor)) return { error: `Unknown toolbox '${toolboxID}'` }
+    return schemeOf(toolboxID, authSchemeID, source)
+  }
+
   function expiresAtFrom(seconds: number | undefined): string | null {
     return seconds === undefined ? null : new Date(Date.now() + seconds * 1000).toISOString()
   }
@@ -742,8 +753,8 @@ export async function create(deps: Input) {
     await refreshConnections()
     return [...connectionRecords.values()]
       .filter((record) => {
-        if (record.scope === "personal") return record.ownerID === actor.id || Access.isAdmin(actor)
         if (hidden?.(record.toolboxID, actor)) return false
+        if (record.scope === "personal") return record.ownerID === actor.id || Access.isAdmin(actor)
         return mayManageShared ? mayManageShared(record.toolboxID, actor) : Access.isAdmin(actor)
       })
       .map(connectionMetadata)
@@ -752,9 +763,8 @@ export async function create(deps: Input) {
 
   async function getConnection(id: string, actor: Auth.Actor): Promise<Connection.Metadata | undefined> {
     const record = await connectionStore.get(id)
-    if (!record) return undefined
+    if (!record || hidden?.(record.toolboxID, actor)) return undefined
     if (record.scope === "shared") {
-      if (hidden?.(record.toolboxID, actor)) return undefined
       if (!(mayManageShared ? mayManageShared(record.toolboxID, actor) : Access.isAdmin(actor))) return undefined
     } else if (!Access.canManage(record.ownerID, actor)) return undefined
     return connectionMetadata(record)
@@ -764,7 +774,7 @@ export async function create(deps: Input) {
     await refreshConnections()
     if (!secretBox)
       return { errors: [{ path: ["scope"], message: "No secret keyring is configured for connection writes" }] }
-    const found = schemeOf(input.toolboxID, input.authSchemeID)
+    const found = visibleSchemeOf(actor, input.toolboxID, input.authSchemeID)
     if ("error" in found) return { errors: [{ path: ["toolboxID"], message: found.error }] }
     const scheme = found.scheme
     if (input.scope === "shared") {
@@ -881,7 +891,7 @@ export async function create(deps: Input) {
         return { errors: [{ path: ["secret"], message: "Choose a stored secret for this connection" }] }
       secretName = input.secret
       secretOwnerID = input.scope === "personal" ? ownerID : actor.id
-      if (secretOwnerID === null || !secrets.has(secretOwnerID, input.secret, false, workspaceOf?.(input.toolboxID)))
+      if (secretOwnerID === null || !secrets.has(secretOwnerID, input.secret, false, vaultOf(input)))
         return { errors: [{ path: ["secret"], message: `Secret '${input.secret}' is not set` }] }
     }
     const record: ConnectionStore.Record = {
@@ -929,7 +939,10 @@ export async function create(deps: Input) {
     const entry = await connectionEntry(id)
     if (!entry) return undefined
     const record = entry.value
-    if (!Access.canManage(record.ownerID, actor)) return undefined
+    if (hidden?.(record.toolboxID, actor)) return undefined
+    if (record.scope === "shared") {
+      if (!(mayManageShared ? mayManageShared(record.toolboxID, actor) : Access.isAdmin(actor))) return undefined
+    } else if (!Access.canManage(record.ownerID, actor)) return undefined
     if (record.disabled && input.disabled === false && !Access.isAdmin(actor))
       throw new Access.ForbiddenError("Only an admin may re-enable a disabled connection")
     const found = schemeOf(record.toolboxID, record.authSchemeID)
@@ -1005,7 +1018,7 @@ export async function create(deps: Input) {
         }
       if (input.secret !== undefined) {
         const secretOwnerID = record.scope === "personal" ? record.ownerID : actor.id
-        if (secretOwnerID === null || !secrets.has(secretOwnerID, input.secret, false))
+        if (secretOwnerID === null || !secrets.has(secretOwnerID, input.secret, false, vaultOf(record)))
           return { errors: [{ path: ["secret"], message: `Secret '${input.secret}' is not set` }] }
         next.secret = input.secret
         next.secretOwnerID = secretOwnerID
@@ -1047,7 +1060,7 @@ export async function create(deps: Input) {
 
   async function removeConnection(id: string, actor: Auth.Actor): Promise<boolean> {
     const record = await connectionStore.get(id)
-    if (!record) return false
+    if (!record || hidden?.(record.toolboxID, actor)) return false
     if (record.scope === "shared") {
       if (!(mayManageShared ? mayManageShared(record.toolboxID, actor) : Access.isAdmin(actor))) return false
     } else if (!Access.canManage(record.ownerID, actor)) return false
@@ -1061,7 +1074,7 @@ export async function create(deps: Input) {
     if (!secretBox)
       return { errors: [{ path: ["authSchemeID"], message: "No secret keyring is configured for OAuth attempts" }] }
     const approvedOnly = !Access.isAdmin(actor) && input.scope === "personal"
-    const found = schemeOf(input.toolboxID, input.authSchemeID, approvedOnly ? "published" : "draft")
+    const found = visibleSchemeOf(actor, input.toolboxID, input.authSchemeID, approvedOnly ? "published" : "draft")
     if ("error" in found) return { errors: [{ path: ["toolboxID"], message: found.error }] }
     const scheme = found.scheme
     if (scheme.type !== "oauth2" || scheme.flow !== "authorizationCode")

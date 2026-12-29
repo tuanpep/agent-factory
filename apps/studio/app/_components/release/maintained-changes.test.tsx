@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { clearClientCache } from "@/app/_lib/use-request";
+import { inWorkspace } from "@/test/workspace";
 import { render } from "@/test/render";
 import { ChangeRequests, type ChangeView } from "./changes";
 import {
@@ -152,4 +153,33 @@ describe("change requests on maintained resources", () => {
       screen.queryByRole("button", { name: "Submit for review" }),
     ).not.toBeInTheDocument();
   });
+});
+
+it("lets a workspace viewer read change requests without acting on them", async () => {
+  const open = change({ state: "open", review: null });
+  const adapterFor = (enforced: boolean) =>
+    maintainedChanges({
+      cacheKey: `test:changes:${enforced}`,
+      api: makeApi(async () => [open]),
+      user: inWorkspace(user, "viewer", enforced),
+      maintainers: [{ id: AUTHOR_ID, name: "Alice" }],
+      baseVersion: 1,
+    });
+  const actions = (enforced: boolean) => {
+    const { can } = adapterFor(enforced);
+    return [
+      can.edit(open),
+      can.submit(open),
+      can.rebase(open),
+      can.decide(change({ authorID: "usr_other" })),
+    ];
+  };
+  expect(actions(true)).toEqual([false, false, false, false]);
+  expect(actions(false)).toEqual([true, true, true, true]);
+
+  render(<ChangeRequests adapter={adapterFor(true)} />);
+  await screen.findByRole("button", { name: "View change request Sketch" });
+  expect(
+    screen.queryByRole("button", { name: "Open change request" }),
+  ).toBeNull();
 });

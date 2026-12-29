@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { inWorkspace } from "@/test/workspace";
 
 import {
   canApprove,
@@ -67,4 +68,14 @@ it("lets only admins decide a pending review", () => {
   expect(canApprove(admin, null)).toBe(false);
   expect(canApprove(admin, undefined)).toBe(false);
   expect(canApprove(alice, { state: "pending" })).toBe(false);
+});
+
+it("withholds toolbox management from an owner who is a workspace viewer", () => {
+  const viewer = inWorkspace(alice, "viewer");
+  const off = inWorkspace(alice, "viewer", false);
+  expect(canManageToolbox(viewer, alice.id)).toBe(false);
+  expect(canSubmit(viewer, { ownerID: alice.id, reviewState: null })).toBe(
+    false,
+  );
+  expect(canSubmit(off, { ownerID: alice.id, reviewState: null })).toBe(true);
 });

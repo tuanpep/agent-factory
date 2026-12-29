@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
+import { inWorkspace, VIEWER_HINT } from "@/test/workspace";
 import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { AgentEditPage, AgentNewPage } from "./agent-editor-page";
@@ -194,3 +195,38 @@ it("explains to a contributor that only maintainers can open an agent", async ()
     "/agents",
   );
 });
+
+it("shows a maintained agent read-only to a workspace viewer", async () => {
+  mocks.get.mockResolvedValue({
+    ...detail,
+    maintainers: [{ id: ALICE_ID, name: "Alice" }],
+  });
+  renderPage(
+    <AgentEditPage id={AGENT_ID} />,
+    inWorkspace(contributor, "viewer"),
+  );
+  expect(await screen.findByText(VIEWER_HINT)).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Agent prompt" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: /^Publish/ })).toBeNull();
+});
+
+it.each([
+  ["builder", true],
+  ["viewer", false],
+] as const)(
+  "lets a %s maintainer edit the agent with isolation %s",
+  async (role, enforced) => {
+    mocks.get.mockResolvedValue({
+      ...detail,
+      maintainers: [{ id: ALICE_ID, name: "Alice" }],
+    });
+    renderPage(
+      <AgentEditPage id={AGENT_ID} />,
+      inWorkspace(contributor, role, enforced),
+    );
+    expect(
+      await screen.findByRole("textbox", { name: "Agent prompt" }),
+    ).toBeEnabled();
+    expect(screen.queryByText(VIEWER_HINT)).toBeNull();
+  },
+);

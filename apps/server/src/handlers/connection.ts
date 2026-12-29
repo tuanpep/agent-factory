@@ -42,8 +42,18 @@ export function connectionHandlers(app: Builder.Info, identity: IdentityStore.St
     (await connections.get(id, Middleware.actorOf(c)))?.scope === "shared" ? Middleware.stepUp(c) : undefined
   return new Hono()
     .get(Api.routes.connection.list.path, async (c) => {
+      const query = Http.query(c.req.raw, Api.routes.connection.list.query)
+      if ("response" in query) return query.response
+      const actor = Middleware.actorOf(c)
       const lookup = await names()
-      return Http.json((await connections.list(Middleware.actorOf(c))).map((entry) => named(entry, lookup)))
+      const listed = app.workspaces.scoped(
+        "toolbox",
+        await connections.list(actor),
+        (entry) => entry.toolboxID,
+        actor,
+        query.data.workspaceID,
+      )
+      return Http.json(listed.map((entry) => named(entry, lookup)))
     })
     .post(Api.routes.connection.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.connection.create.body)

@@ -12,7 +12,7 @@ const TOOLBOX_ID = "tbx_01900000-0000-7000-8000-000000000001";
 const push = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/app/_components/auth/admin-only", () => ({
-  AdminOnly: ({ children }: { children: React.ReactNode }) => children,
+  AuthorOnly: ({ children }: { children: React.ReactNode }) => children,
 }));
 
 function json(data: unknown, status = 200): Response {

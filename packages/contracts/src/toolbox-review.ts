@@ -49,6 +49,7 @@ export type DecideInput = z.infer<typeof DecideInput>
 
 export const ListQuery = z.object({
   state: State.optional(),
+  workspaceID: z.string().optional(),
 })
 export type ListQuery = z.infer<typeof ListQuery>
 

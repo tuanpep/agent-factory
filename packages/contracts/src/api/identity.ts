@@ -178,7 +178,7 @@ export const secret = {
 } as const
 
 export const connection = {
-  list: { method: "GET", path: "/api/connections", response: z.array(Connection.Metadata) },
+  list: { method: "GET", path: "/api/connections", query: Workspace.ListQuery, response: z.array(Connection.Metadata) },
   create: {
     method: "POST",
     path: "/api/connections",

@@ -3,6 +3,7 @@ import { ErrorBody } from "@xone/contracts/error";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxManifest } from "@xone/contracts/toolbox-manifest";
 
+import { withWorkspaceQuery } from "@/app/_lib/workspace-scope";
 import { fieldErrorsFromMessage, filenameFromDisposition } from "./manifest";
 
 export type ExportedManifest = { blob: Blob; filename: string };
@@ -44,7 +45,7 @@ async function readError(response: Response): Promise<ManifestApiError> {
 export const manifestApi = {
   async import(manifest: ToolboxManifest.Info): Promise<Toolbox.Detail> {
     const route = Api.routes.toolbox.importManifest;
-    const response = await fetch(route.path, {
+    const response = await fetch(withWorkspaceQuery(route.path), {
       method: route.method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ manifest }),

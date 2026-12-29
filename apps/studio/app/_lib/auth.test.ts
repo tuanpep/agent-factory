@@ -27,6 +27,15 @@ it("accepts only relative same-site next paths", () => {
   expect(safeNext("/secrets", "/fallback")).toBe("/secrets");
 });
 
+it("refuses next paths that collapse into another host", () => {
+  for (const value of [
+    "/.//evil.example",
+    "/a/..//evil.example",
+    "/%2e//evil.example",
+  ])
+    expect(safeNext(value)).toBe("/");
+});
+
 it("builds login paths with an encoded safe next target", () => {
   expect(loginPath("/toolboxes/tbx_1?tab=versions")).toBe(
     "/login?next=%2Ftoolboxes%2Ftbx_1%3Ftab%3Dversions",

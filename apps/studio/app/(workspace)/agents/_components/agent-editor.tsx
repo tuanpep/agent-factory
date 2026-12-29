@@ -22,6 +22,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 
+import { useReadOnlyHint } from "@/app/_components/auth/admin-only";
 import { useOptionalAuth } from "@/app/_components/auth/auth-context";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { MaintainersPanel } from "@/app/_components/maintainers-panel";
@@ -98,6 +99,7 @@ export function AgentEditor({
   const id = detail?.spec.id ?? draftRecord?.agentID;
   const versioned = detail !== undefined;
   const admin = user.role === "admin";
+  const readOnlyHint = useReadOnlyHint(user, t("readOnlyHint"));
   const wide = useMediaQuery("(min-width: 75em)") ?? false;
   const requested = parseAgentEditorTab(searchParams.get("tab"), versioned);
   // Triggers and shared memory are admin-only on the server. Beside the form, "What will run" needs no section.
@@ -245,7 +247,7 @@ export function AgentEditor({
     <>
       {readOnly && (
         <Alert color="blue" title={t("readOnlyTitle")}>
-          {t("readOnlyHint")}
+          {readOnlyHint}
         </Alert>
       )}
       {agentMenu.notice}

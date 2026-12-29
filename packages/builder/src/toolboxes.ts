@@ -80,6 +80,10 @@ export interface Input {
   hidden?: (toolboxID: string, actor: Auth.Actor) => boolean
   /** Called after a toolbox is stored so it is placed in a workspace. */
   placed?: (toolboxID: string, actor: Auth.Actor | undefined) => Promise<void>
+  /** Throws when the caller may not create a toolbox in the target workspace. */
+  authorizeCreate?: (actor: Auth.Actor) => void
+  /** Throws when the caller's workspace role forbids changing this toolbox or proposing changes to it. */
+  authorizeWrite?: (toolboxID: string, actor: Auth.Actor) => void
 }
 
 const BUMP_RANK: Record<Toolbox.Bump, number> = { patch: 0, minor: 1, major: 2 }
@@ -302,6 +306,16 @@ export async function create(deps: Input) {
 
   function canReadHead(head: ToolboxStore.HeadRecord, actor: Auth.Actor): boolean {
     return Access.canRead(maintainersOf(head), visibilityOf(head), actor)
+  }
+
+  function requireMaintain(head: ToolboxStore.HeadRecord, actor: Auth.Actor): void {
+    Access.requireMaintain(maintainersOf(head), actor)
+    deps.authorizeWrite?.(head.id, actor)
+  }
+
+  function requirePropose(head: ToolboxStore.HeadRecord, actor: Auth.Actor): void {
+    Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
+    deps.authorizeWrite?.(head.id, actor)
   }
 
   function maintainerInfos(head: ToolboxStore.HeadRecord): Toolbox.Maintainer[] {
@@ -1118,6 +1132,7 @@ export async function create(deps: Input) {
     previous: ToolboxStore.HeadRecord | undefined,
     actor: Auth.Actor,
   ): Promise<Builder.SavedToolbox> {
+    if (!previous && actor) deps.authorizeCreate?.(actor)
     await refreshConnections()
     const expectedDraftVersion = "expectedDraftVersion" in input ? input.expectedDraftVersion : undefined
     if (previous && expectedDraftVersion !== undefined && expectedDraftVersion !== previous.draftVersion) {
@@ -1678,7 +1693,7 @@ export async function create(deps: Input) {
   ): Promise<Builder.SavedVersion | undefined> {
     const head = activeHead(id)
     if (!head) return undefined
-    Access.requireMaintain(maintainersOf(head), actor)
+    requireMaintain(head, actor)
     const record = versionsOf(id).find((entry) => entry.version === versionNumber)
     if (!record) return undefined
     if (record.status !== "published")
@@ -1746,7 +1761,7 @@ export async function create(deps: Input) {
       const head = activeHead(id)
       if (!head) return undefined
       if (!actor) return { errors: [{ path: ["actor"], message: "An actor is required to sync a source" }] }
-      Access.requireMaintain(maintainersOf(head), actor)
+      requireMaintain(head, actor)
       const stale = expectedConflict(head, input)
       if (stale) return stale
       const draft = draftOf(head)
@@ -2162,7 +2177,7 @@ export async function create(deps: Input) {
     spec.sources.forEach((source, sourceIndex) => {
       if (source.type === "native" || source.type === "mcp") return
       source.credentials.forEach((credential, credentialIndex) => {
-        if (secrets.has(head.ownerID, credential.secret, envFallback)) return
+        if (secrets.has(head.ownerID, credential.secret, envFallback, workspaceOf?.(head.id))) return
         missingSecrets.push({
           path: ["sources", sourceIndex, "credentials", credentialIndex, "secret"],
           message: `Secret '${credential.secret}' is not set for this toolbox owner`,
@@ -2177,7 +2192,7 @@ export async function create(deps: Input) {
     rawInput: Toolbox.OpenChangeInput,
     actor: Auth.Actor,
   ): Promise<Builder.SavedChange> {
-    Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
+    requirePropose(head, actor)
     const parsed = Toolbox.OpenChangeInput.safeParse(rawInput)
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
     const base = versionsOf(head.id).find((entry) => entry.version === parsed.data.baseVersion)
@@ -2215,7 +2230,7 @@ export async function create(deps: Input) {
     rawInput: Toolbox.UpdateChangeInput,
     actor: Auth.Actor,
   ): Promise<Builder.SavedChange | undefined> {
-    Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
+    requirePropose(head, actor)
     const change = changeByID(head.id, changeID)
     if (!change) return undefined
     if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may edit this change request")
@@ -2276,7 +2291,7 @@ export async function create(deps: Input) {
     rawInput: ToolboxReview.ChangeSubmitInput,
     actor: Auth.Actor,
   ): Promise<Builder.SavedChange | undefined> {
-    Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
+    requirePropose(head, actor)
     const change = changeByID(head.id, changeID)
     if (!change) return undefined
     if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may submit this change request")
@@ -2330,7 +2345,7 @@ export async function create(deps: Input) {
     rawInput: ToolboxReview.ChangeDecideInput,
     actor: Auth.Actor,
   ): Promise<Builder.SavedChange | undefined> {
-    Access.requireMaintain(maintainersOf(head), actor)
+    requireMaintain(head, actor)
     const change = changeByID(head.id, changeID)
     if (!change) return undefined
     if (change.authorID === actor.id && !Access.isAdmin(actor))
@@ -2422,7 +2437,7 @@ export async function create(deps: Input) {
     rawInput: ToolboxReview.ChangeDecideInput,
     actor: Auth.Actor,
   ): Promise<Builder.SavedChange | undefined> {
-    Access.requireMaintain(maintainersOf(head), actor)
+    requireMaintain(head, actor)
     const change = changeByID(head.id, changeID)
     if (!change) return undefined
     const parsed = ToolboxReview.ChangeDecideInput.safeParse(rawInput)
@@ -2479,8 +2494,8 @@ export async function create(deps: Input) {
   ): Promise<Builder.SavedChange | undefined> {
     const change = changeByID(head.id, changeID)
     if (!change) return undefined
-    if (change.authorID === actor.id) Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
-    else Access.requireMaintain(maintainersOf(head), actor)
+    if (change.authorID === actor.id) requirePropose(head, actor)
+    else requireMaintain(head, actor)
     const parsed = ToolboxReview.ChangeRebaseInput.safeParse(rawInput)
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
     const stale = expectedChangeConflict(change, parsed.data.expectedRevision, actor)
@@ -2804,7 +2819,7 @@ export async function create(deps: Input) {
       serialize(async () => {
         const head = activeHead(id)
         if (!head) return undefined
-        Access.requireMaintain(maintainersOf(head), actor)
+        requireMaintain(head, actor)
         return saveToolbox(input, head, actor)
       }),
     fork: (id, input, actor) =>
@@ -2817,7 +2832,7 @@ export async function create(deps: Input) {
       serialize(async () => {
         const head = activeHead(id)
         if (!head) return undefined
-        Access.requireMaintain(maintainersOf(head), actor)
+        requireMaintain(head, actor)
         const parsed = Toolbox.MaintainersInput.safeParse(input)
         if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
         const maintainers = [...new Set(parsed.data.maintainers)]
@@ -2835,7 +2850,7 @@ export async function create(deps: Input) {
       serialize(async () => {
         const head = activeHead(id)
         if (!head) return false
-        Access.requireMaintain(maintainersOf(head), actor)
+        requireMaintain(head, actor)
         const users = [
           ...new Set([
             ...[...deps.agents()].filter((spec) => spec.tools.some((ref) => "toolbox" in ref && ref.toolbox === id)),
@@ -2859,13 +2874,13 @@ export async function create(deps: Input) {
     test: async (id, input, actor) => {
       const head = activeHead(id)
       if (!head) return undefined
-      Access.requireMaintain(maintainersOf(head), actor)
+      requireMaintain(head, actor)
       return testToolbox(head, input, actor)
     },
     testSource: async (id, input, actor) => {
       const head = activeHead(id)
       if (!head) return undefined
-      Access.requireMaintain(maintainersOf(head), actor)
+      requireMaintain(head, actor)
       return testMcpSource(head, input, actor)
     },
     publish: (id, input, actor) =>
@@ -2917,7 +2932,7 @@ export async function create(deps: Input) {
       serialize(async () => {
         const head = activeHead(id)
         if (!head) return undefined
-        Access.requireMaintain(maintainersOf(head), actor)
+        requireMaintain(head, actor)
         return importToolbox(head, input, actor)
       }),
     sync: syncToolbox,
@@ -2925,14 +2940,14 @@ export async function create(deps: Input) {
       serialize(async () => {
         const head = activeHead(id)
         if (!head) return undefined
-        Access.requireMaintain(maintainersOf(head), actor)
+        requireMaintain(head, actor)
         return syncSourceToolbox(head, sourceID, input, actor)
       }),
     submit: (id, input, actor) =>
       serialize(async () => {
         const head = activeHead(id)
         if (!head) return undefined
-        Access.requireMaintain(maintainersOf(head), actor)
+        requireMaintain(head, actor)
         return submitToolbox(head, input, actor)
       }),
     approve: (id, reviewID, input, actor) =>
@@ -3010,14 +3025,13 @@ export async function create(deps: Input) {
       serialize(async () => {
         const head = activeHead(id)
         if (!head || !canReadHead(head, actor)) return undefined
-        Access.requirePropose(maintainersOf(head), visibilityOf(head), actor)
+        requirePropose(head, actor)
         const change = changeByID(id, changeID)
         if (!change) return undefined
         const parsed = Toolbox.CheckInput.safeParse(input)
         if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
         // Write and destructive saved tests run only when a maintainer confirms the previewed token.
-        if (parsed.data.confirm || parsed.data.confirmationToken !== undefined)
-          Access.requireMaintain(maintainersOf(head), actor)
+        if (parsed.data.confirm || parsed.data.confirmationToken !== undefined) requireMaintain(head, actor)
         const base = versionsOf(head.id).find((entry) => entry.version === change.baseVersion)
         const baseSource = base?.spec.sources.find((source): source is Toolbox.ApiSource => source.type === "api")
         const baseSecrets = new Set(baseSource?.credentials.map((credential) => credential.secret) ?? [])

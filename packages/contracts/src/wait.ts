@@ -58,5 +58,5 @@ export const Reply = z.object({
 })
 export type Reply = z.infer<typeof Reply>
 
-export const Query = z.object({ runID: z.string().optional() })
+export const Query = z.object({ runID: z.string().optional(), workspaceID: z.string().optional() })
 export type Query = z.infer<typeof Query>

@@ -21,8 +21,10 @@ import { useId, useState, type KeyboardEvent } from "react";
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { areaTabs, type AreaKey } from "@/app/_lib/areas";
 import { client } from "@/app/_lib/client";
+import { memberAgents } from "@/app/_lib/member-agents";
 import { isAdmin } from "@/app/_lib/roles";
 import { useResource } from "@/app/_lib/use-request";
+import { memberships } from "@/app/_lib/workspace-scope";
 import { navigationGroups } from "../shell-nav";
 import {
   buildPaletteItems,
@@ -49,9 +51,10 @@ function PaletteContent({ onClose }: { onClose: () => void }) {
 
   // Definitions are admin-only, so contributors search the agents they can run.
   const admin = isAdmin(user);
+  const member = memberships(user).length > 0;
   const agents = useResource<(AgentSpec.Detail | Agent.Summary)[]>(
-    admin ? "agent.specs" : "agent.list",
-    admin ? loadDefinitions : loadRunnableAgents,
+    admin ? "agent.specs" : member ? "agent.member-list" : "agent.list",
+    admin ? loadDefinitions : member ? memberAgents : loadRunnableAgents,
   );
   const toolboxes = useResource("toolbox.list", loadToolboxes);
   const registry = useResource("registry.list", loadRegistry);

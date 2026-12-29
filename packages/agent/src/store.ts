@@ -108,7 +108,23 @@ export interface CostQuery {
   excludeRunID?: string
 }
 
+/**
+ * Limits a list to records of some agents, or leaves those agents' records out. Applied before paging, totals and
+ * counts.
+ */
+export interface AgentScope {
+  agentIDs: readonly string[]
+  exclude?: boolean
+}
+
+export function inAgentScope(scope: AgentScope | undefined): (agentID: string) => boolean {
+  if (!scope) return () => true
+  const ids = new Set(scope.agentIDs)
+  return (agentID) => ids.has(agentID) !== (scope.exclude ?? false)
+}
+
 export interface ListSessionsQuery {
+  scope?: AgentScope
   /** Matches title or agent name, ignoring case. */
   q?: string
   agentIDs?: string[]
@@ -123,6 +139,7 @@ export interface ListSessionsQuery {
 
 /** One page of runs, newest first. Filters combine. */
 export interface RunPageQuery {
+  scope?: AgentScope
   userID?: string
   agentID?: string
   /** Only runs started with this agent key. */
@@ -526,10 +543,12 @@ export function memory(): Store {
         .slice(0, limit),
     listPage: async (query = {}) => {
       const limit = query.limit ?? RUN_PAGE_LIMIT
+      const inScope = inAgentScope(query.scope)
       const found = [...runs.values()]
         .map((run) => run.info)
         .filter(
           (info) =>
+            inScope(info.agentID) &&
             (query.userID === undefined || info.userID === query.userID) &&
             (query.agentID === undefined || info.agentID === query.agentID) &&
             (query.agentKeyID === undefined ||
@@ -659,8 +678,9 @@ export function memory(): Store {
       return true
     },
     async listSessions(query = {}) {
+      const inScope = inAgentScope(query.scope)
       const all = [...sessions.values()].filter(
-        (session) => query.userID === undefined || session.userID === query.userID,
+        (session) => (query.userID === undefined || session.userID === query.userID) && inScope(session.agentID),
       )
       const counts = { active: 0, archived: 0 }
       all.forEach((session) => (session.archived ? counts.archived++ : counts.active++))
