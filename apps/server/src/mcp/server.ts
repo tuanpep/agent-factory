@@ -352,11 +352,11 @@ export function mcpHandlers(
       if (typeof spec === "string") return toolError(spec)
       const input = McpEndpoint.CallInput.safeParse(request.params.arguments ?? {})
       if (!input.success) return invalidInput(input.error.issues)
-      const started = await startRun(app, spec, input.data, caller, state)
+      const canElicit = supportsFormElicitation(server.getClientCapabilities())
+      const started = await startRun(app, spec, input.data, { ...caller, canAnswer: canElicit }, state)
       if ("error" in started) return toolError(started.error)
       const runID = started.runID
       const timeoutMs = app.settings.current().permissionTimeoutSeconds * 1000
-      const canElicit = supportsFormElicitation(server.getClientCapabilities())
 
       if (request.params.task) {
         const taskMode = extra.taskStore
@@ -471,11 +471,12 @@ export function mcpHandlers(
       const input = (followUp ? McpEndpoint.FollowUpInput : McpEndpoint.CallInput).safeParse(args ?? {})
       if (!input.success) return invalidInput(input.error.issues)
       const { sessionID } = input.data as McpEndpoint.FollowUpInput
-      const started = await startRun(app, spec, input.data, caller, { followUp, xoneSessionID: sessionID })
+      const canElicit = supportsFormElicitation(mcp.server.getClientCapabilities())
+      const asking = { ...caller, canAnswer: canElicit }
+      const started = await startRun(app, spec, input.data, asking, { followUp, xoneSessionID: sessionID })
       if ("error" in started) return toolError(started.error)
       const runID = started.runID
       const timeoutMs = app.settings.current().permissionTimeoutSeconds * 1000
-      const canElicit = supportsFormElicitation(mcp.server.getClientCapabilities())
       if (declaresTasksExtension(ctx))
         return taskCall(tasks, ctx, spec, runID, origin, caller.approvals, canElicit, timeoutMs)
 
@@ -755,7 +756,7 @@ async function startRun(
   app: Builder.Info,
   spec: AgentSpec.Info,
   input: McpEndpoint.CallInput,
-  caller: Caller,
+  caller: Caller & { canAnswer: boolean },
   state: SessionState,
 ): Promise<{ runID: string } | { error: string }> {
   const admit = (sessionID: string | undefined) =>

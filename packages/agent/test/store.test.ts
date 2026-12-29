@@ -131,6 +131,20 @@ for (const [name, make] of Object.entries(adapters)) {
         origin,
       })
       expect(await store.get("run_origin")).toMatchObject({ origin })
+      // Recovery reads whether the caller can be asked, so both values survive storage.
+      for (const canAnswer of [true, false]) {
+        const asking = { kind: "a2a" as const, canAnswer }
+        await store.create({
+          id: `run_answers_${canAnswer}`,
+          task: "t",
+          agentID: "a",
+          agent: "a",
+          model: "m",
+          owner: "proc_1",
+          origin: asking,
+        })
+        expect((await store.get(`run_answers_${canAnswer}`))?.origin).toEqual(asking)
+      }
     })
 
     test("records the agent and the parent run", async () => {

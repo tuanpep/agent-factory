@@ -3,6 +3,7 @@ export * as PostgresIdentityStore from "./postgres"
 import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { Auth } from "@xone/contracts/auth"
+import type { OAuthClient } from "@xone/contracts/oauth-client"
 import { SQL } from "bun"
 import { z } from "zod"
 
@@ -148,6 +149,12 @@ const STEPS = [
     );
     CREATE INDEX oauth_token_grant ON oauth_token (grant_id);
     CREATE INDEX oauth_token_expires ON oauth_token (expires_at);`,
+  `CREATE TABLE oauth_client (
+      id            TEXT COLLATE "C" PRIMARY KEY,
+      name          TEXT NOT NULL,
+      redirect_uris JSONB NOT NULL,
+      created_at    TIMESTAMPTZ NOT NULL
+    );`,
 ]
 
 export const migration: Migrations.Plan = { scope: "identity", steps: STEPS }
@@ -236,6 +243,13 @@ interface OAuthGrantRow {
   expires_at: Date | string
   last_used_at: Date | string | null
   revoked_at: Date | string | null
+}
+
+interface OAuthClientRow {
+  id: string
+  name: string
+  redirect_uris: unknown
+  created_at: Date | string
 }
 
 interface OAuthCodeRow {
@@ -408,7 +422,7 @@ function readPersonalAccessToken(row: PersonalAccessTokenRow): PersonalAccessTok
   }
 }
 
-function readScopes(raw: unknown): string[] {
+function readStrings(raw: unknown): string[] {
   return z.array(z.string()).parse(typeof raw === "string" ? JSON.parse(raw) : raw)
 }
 
@@ -420,12 +434,21 @@ function readOAuthGrant(row: OAuthGrantRow): OAuthGrant {
     clientName: row.client_name,
     redirectHost: row.redirect_host,
     resource: row.resource,
-    scopes: readScopes(row.scopes),
+    scopes: readStrings(row.scopes),
     approvals: row.approvals,
     createdAt: iso(row.created_at),
     expiresAt: iso(row.expires_at),
     lastUsedAt: row.last_used_at === null ? null : iso(row.last_used_at),
     revokedAt: row.revoked_at === null ? null : iso(row.revoked_at),
+  }
+}
+
+function readOAuthClient(row: OAuthClientRow): OAuthClient.Info {
+  return {
+    id: row.id,
+    name: row.name,
+    redirectURIs: readStrings(row.redirect_uris),
+    createdAt: iso(row.created_at),
   }
 }
 
@@ -438,7 +461,7 @@ function readOAuthCode(row: OAuthCodeRow): OAuthCode {
     redirectURI: row.redirect_uri,
     codeChallenge: row.code_challenge,
     resource: row.resource,
-    scopes: readScopes(row.scopes),
+    scopes: readStrings(row.scopes),
     approvals: row.approvals,
     createdAt: iso(row.created_at),
     expiresAt: iso(row.expires_at),
@@ -648,6 +671,23 @@ export function connect(sql: SQL): Store {
     async deletePersonalAccessTokenForUser(userID, id) {
       const rows: unknown[] = await sql`DELETE FROM personal_access_token
         WHERE user_id = ${userID} AND id = ${id} RETURNING id`
+      return rows.length > 0
+    },
+    async createOAuthClient(client) {
+      await sql`INSERT INTO oauth_client (id, name, redirect_uris, created_at)
+        VALUES (${client.id}, ${client.name}, ${JSON.stringify(client.redirectURIs)}::text::jsonb,
+          ${client.createdAt}::timestamptz)`
+    },
+    async oauthClient(id) {
+      const rows = await sql<OAuthClientRow[]>`SELECT * FROM oauth_client WHERE id = ${id}`
+      return rows[0] ? readOAuthClient(rows[0]) : undefined
+    },
+    async listOAuthClients() {
+      const rows = await sql<OAuthClientRow[]>`SELECT * FROM oauth_client ORDER BY id`
+      return rows.map(readOAuthClient)
+    },
+    async deleteOAuthClient(id) {
+      const rows: unknown[] = await sql`DELETE FROM oauth_client WHERE id = ${id} RETURNING id`
       return rows.length > 0
     },
     async createOAuthCode(code) {

@@ -63,6 +63,8 @@ export const AuthType = z.enum([
   "user.deleted",
   "token.created",
   "token.revoked",
+  "oauth.client_added",
+  "oauth.client_removed",
   "auth.rate_limited",
   "workspace.created",
   "workspace.archived",
