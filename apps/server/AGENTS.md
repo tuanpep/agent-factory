@@ -36,7 +36,9 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
   routes use `recent` or `admin-recent` (`401 reauth_required`). Resource ownership and admin role checks for toolbox
   writes stay in `@xone/builder`.
 - `auth/oauth.ts` issues, exchanges and renews what an app gets when a person signs it in to `/api/mcp` (design:
-  `docs/proposals/mcp-sign-in.md`; no route creates one yet). `auth/middleware.ts` recognizes the access token
+  `docs/proposals/mcp-sign-in.md`; no route creates one yet). `auth/oauth-client.ts` says
+  which apps may ask under `mcpServer.signIn`: by published metadata document, fetched with no internal-host approvals,
+  or added by an admin. `exchange` and `refresh` take its `accepted` check. `auth/middleware.ts` recognizes the access token
   (`xone_oat_`) before any other credential: it works on the three `mcp.*` routes only, 403 elsewhere, and only when it
   was issued for `XONE_PUBLIC_ORIGIN` + `/api/mcp`. In `mcp/server.ts` such a caller owns its sessions by grant, its
   streams close soon after the grant ends, and it approves tools one call at a time or, by default, not at all.
@@ -80,6 +82,7 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
 | `auth/password.ts`       | argon2id hashing/verification with a dummy verify for unknown accounts.                                                                                                                                                                                                   |
 | `auth/session.ts`        | Opaque session tokens and SHA-256 digests, idle and absolute expiry, session metadata, and `__Host-xone_session` (Secure) / legacy `xone_session` cookie helpers.                                                                                                         |
 | `auth/oauth.ts`          | Codes, access and refresh tokens and grants for apps signed in over MCP: lifetimes, PKCE and rotation.                                                                                                                                                                    |
+| `auth/oauth-client.ts`   | Which clients may sign a person in: metadata documents (fetch, checks, cache) and admin-added ones.                                                                                                                                                                       |
 | `auth/throttle.ts`       | Email and IP throttling over the persisted rate-limit store for login, forgot-password, invite-accept and reset-accept attempts.                                                                                                                                          |
 | `auth/policy.ts`         | Central `Api.routes` access-policy matrix (`public`, `authenticated`, `recent`, `admin`, `admin-recent`) and route matching.                                                                                                                                              |
 | `auth/middleware.ts`     | Bearer personal-access-token/cookie actor resolution, token scope enforcement, policy and recent-auth enforcement, MFA enrollment grace gate, unsafe-method and login `Origin` checks, actor helper.                                                                      |

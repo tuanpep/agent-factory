@@ -82,7 +82,11 @@ async function setup(script: ScriptedModel.Reply[] = [], options: { approvals?: 
       resource,
       approvals: options.approvals ?? false,
     })
-    return (await OAuth.exchange(identity, { code, clientID: CLIENT, redirectURI: RETURN, codeVerifier }))!
+    return (await OAuth.exchange(
+      identity,
+      { code, clientID: CLIENT, redirectURI: RETURN, codeVerifier },
+      async () => true,
+    ))!
   }
   return { app, url: server.url.origin, identity, admin, account, requests: scripted.requests, signIn }
 }
@@ -140,7 +144,11 @@ async function connect(
   cleanup.push(() => client.close())
   /** Renews the way a client does: later requests carry the new access token. */
   const renew = async () => {
-    const next = await OAuth.refresh(ctx.identity, { refreshToken: state.refreshToken, clientID: CLIENT })
+    const next = await OAuth.refresh(
+      ctx.identity,
+      { refreshToken: state.refreshToken, clientID: CLIENT },
+      async () => true,
+    )
     if (!next) throw new Error("The renewal was refused")
     Object.assign(state, next)
   }

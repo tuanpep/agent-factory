@@ -39,6 +39,9 @@ export interface Tokens {
 /** Undefined means `invalid_grant`: which check failed is not told to the client. */
 export type Issued = Tokens | undefined
 
+/** Whether the client is still one we accept (`OAuthClient.create(...).accepted`). Asked before every issue. */
+export type Accepts = (clientID: string) => Promise<boolean>
+
 /**
  * The address tokens are for, or undefined when the server has no public origin a client could trust: HTTPS, or HTTP on
  * a loopback host for development. It never comes from a request.
@@ -68,15 +71,18 @@ export async function issueCode(identity: IdentityStore.Store, approved: Approve
 export async function exchange(
   identity: IdentityStore.Store,
   input: { code: string; clientID: string; redirectURI: string; codeVerifier: string; resource?: string },
+  accepts: Accepts,
   now = new Date(),
 ): Promise<Issued> {
   const pair = tokens()
   const challenge = new Bun.CryptoHasher("sha256").update(input.codeVerifier).digest("base64url")
+  const accepted = await accepts(input.clientID)
   const outcome = await identity.exchangeOAuthCode({
     codeHash: Session.hashToken(input.code),
     now: now.toISOString(),
     accept: (code) => {
       if (
+        !accepted ||
         code.clientID !== input.clientID ||
         code.redirectURI !== input.redirectURI ||
         code.codeChallenge !== challenge ||
@@ -107,14 +113,19 @@ export async function exchange(
 export async function refresh(
   identity: IdentityStore.Store,
   input: { refreshToken: string; clientID: string; resource?: string },
+  accepts: Accepts,
   now = new Date(),
 ): Promise<Issued> {
   const pair = tokens()
+  // Refused inside `accept`, so that a second use of a token still ends its grant.
+  const accepted = await accepts(input.clientID)
   const outcome = await identity.rotateOAuthToken({
     refreshHash: Session.hashToken(input.refreshToken),
     now: now.toISOString(),
     accept: (grant) =>
-      grant.clientID === input.clientID && (input.resource === undefined || grant.resource === input.resource)
+      accepted &&
+      grant.clientID === input.clientID &&
+      (input.resource === undefined || grant.resource === input.resource)
         ? stored(pair, grant, now)
         : undefined,
   })

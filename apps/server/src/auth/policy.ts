@@ -45,6 +45,10 @@ export const MATRIX: Record<string, Policy> = {
   "token.create": "authenticated",
   "token.revoke": "authenticated",
 
+  "oauthClient.list": "admin",
+  "oauthClient.create": "admin-recent",
+  "oauthClient.remove": "admin-recent",
+
   "user.list": "admin-recent",
   "user.invite": "admin-recent",
   "user.update": "admin-recent",

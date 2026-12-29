@@ -6,6 +6,7 @@ import { Auth } from "../auth"
 import { Connection } from "../connection"
 import { Secret } from "../secret"
 import { Keyring } from "../keyring"
+import { OAuthClient } from "../oauth-client"
 import { Workspace } from "../workspace"
 
 export const auth = {
@@ -132,6 +133,13 @@ export const token = {
   list: { method: "GET", path: "/api/tokens", response: z.array(Auth.Token) },
   create: { method: "POST", path: "/api/tokens", body: Auth.CreateTokenInput, response: Auth.CreatedToken },
   revoke: { method: "DELETE", path: "/api/tokens/:tokenID" },
+} as const
+
+/** Clients an admin adds by hand for MCP sign-in. */
+export const oauthClient = {
+  list: { method: "GET", path: "/api/oauth/clients", response: z.array(OAuthClient.Info) },
+  create: { method: "POST", path: "/api/oauth/clients", body: OAuthClient.CreateInput, response: OAuthClient.Info },
+  remove: { method: "DELETE", path: "/api/oauth/clients/:clientID" },
 } as const
 
 export const user = {

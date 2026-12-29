@@ -45,6 +45,7 @@ import { healthHandlers } from "./handlers/health"
 import { knowledgeHandlers } from "./handlers/knowledge"
 import { memoryHandlers } from "./handlers/memory"
 import { permissionHandlers } from "./handlers/permission"
+import { oauthClientHandlers } from "./handlers/oauth-client"
 import { providerHandlers } from "./handlers/provider"
 import { registryHandlers } from "./handlers/registry"
 import { runHandlers } from "./handlers/run"
@@ -234,6 +235,10 @@ export async function compose(
     listPersonalAccessTokensForUser: (userID) => identity.listPersonalAccessTokensForUser(userID),
     touchPersonalAccessToken: (tokenHash, now) => identity.touchPersonalAccessToken(tokenHash, now),
     deletePersonalAccessTokenForUser: (userID, id) => identity.deletePersonalAccessTokenForUser(userID, id),
+    createOAuthClient: (client) => identity.createOAuthClient(client),
+    oauthClient: (id) => identity.oauthClient(id),
+    listOAuthClients: () => identity.listOAuthClients(),
+    deleteOAuthClient: (id) => identity.deleteOAuthClient(id),
     createOAuthCode: (code) => identity.createOAuthCode(code),
     exchangeOAuthCode: (input) => identity.exchangeOAuthCode(input),
     rotateOAuthToken: (input) => identity.rotateOAuthToken(input),
@@ -452,6 +457,7 @@ export function create(
         }),
       )
       .route("/", tokenHandlers(identity, { audit }))
+      .route("/", oauthClientHandlers(identity, { audit }))
       .route(
         "/",
         userHandlers(identity, {
