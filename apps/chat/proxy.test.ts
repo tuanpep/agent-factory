@@ -1,3 +1,4 @@
+import { buildCustomRoute } from "next/dist/server/lib/router-utils/filesystem";
 import { NextRequest } from "next/server";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -81,4 +82,20 @@ it("sends HSTS from next.config headers", async () => {
     (header) => header.key.toLowerCase() === "strict-transport-security",
   );
   expect(hsts?.value).toMatch(/max-age=\d+/);
+});
+
+/** proxy.ts matches /api with case, so a rewrite that ignored it would forward /API/... unchecked. */
+it("does not rewrite a differently cased /api path to the server", async () => {
+  const rewrites = await nextConfig.rewrites?.();
+  if (!Array.isArray(rewrites)) throw new Error("expected a list of rewrites");
+  /** Compiled the way the Next server compiles it. */
+  const { match } = buildCustomRoute(
+    "rewrite",
+    rewrites[0],
+    undefined,
+    nextConfig.experimental?.caseSensitiveRoutes,
+  );
+  expect(match("/api/runs")).toBeTruthy();
+  expect(match("/API/runs")).toBe(false);
+  expect(match("/Api/runs")).toBe(false);
 });
