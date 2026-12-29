@@ -33,6 +33,8 @@ export function safeNext(
   try {
     const parsed = new URL(value, "http://studio.invalid");
     if (parsed.origin !== "http://studio.invalid") return fallback;
+    // Dot segments can collapse into `//host`, which a browser reads as another site.
+    if (parsed.pathname.startsWith("//")) return fallback;
     return `${parsed.pathname}${parsed.search}${parsed.hash}`;
   } catch {
     return fallback;
