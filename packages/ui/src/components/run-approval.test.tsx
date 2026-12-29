@@ -62,6 +62,33 @@ describe("RunApproval", () => {
     ).toBeDisabled();
   });
 
+  it("keeps the end-user prompt to the decision and the values it depends on", () => {
+    const onReply = vi.fn().mockResolvedValue(undefined);
+    render(
+      <RunApproval
+        tool="write_file"
+        agentName="assistant"
+        resources={["note.md"]}
+        arguments={'{"filename":"note.md","content":"# Note"}'}
+        simple
+        onReply={onReply}
+      />,
+    );
+    const prompt = screen.getByRole("group", { name: "Approval needed" });
+    expect(prompt).toHaveTextContent("run write_file on note.md");
+    expect(prompt).toHaveTextContent("# Note");
+    expect(prompt).not.toHaveTextContent("filename");
+    expect(screen.queryByRole("button", { name: "Edit arguments" })).toBeNull();
+    expect(screen.queryByText("Details and permission options")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    expect(onReply).toHaveBeenCalledWith(
+      "reject",
+      undefined,
+      undefined,
+      undefined,
+    );
+  });
+
   it("says that an edited call was not sent, and takes the focus its old prompt lost", () => {
     render(<RunApproval {...ask} edited onReply={vi.fn()} />);
     const prompt = screen.getByRole("group", { name: "Approval needed" });

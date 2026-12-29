@@ -36,6 +36,7 @@ export function RunApprovals({
               resources={item.permission.request.resources}
               arguments={item.permission.request.arguments}
               edited={(item.permission.request.attempt ?? 1) > 1}
+              simple
               onReply={replyTo(item.permission.request.id, onReply)}
               load={loadOf(item.permission.request.id)}
             />,

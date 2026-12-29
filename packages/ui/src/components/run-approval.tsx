@@ -31,6 +31,7 @@ export function RunApproval({
   resources,
   arguments: args,
   edited = false,
+  simple = false,
   onReply,
   load,
 }: {
@@ -40,6 +41,8 @@ export function RunApproval({
   arguments: string;
   /** The person changed the call, so it is asked about again. */
   edited?: boolean;
+  /** Chat's end-user prompt: the decision and the values it depends on, without builder controls. */
+  simple?: boolean;
   /** Reads the stored decision, should the request have been closed already. */
   load?: () => Promise<RunSettled | undefined>;
   /** Resolves with the stored decision when the reply found the request closed. */
@@ -126,55 +129,67 @@ export function RunApproval({
           })}
         </Text>
         {edited && <Text size="sm">{t("approval.edited")}</Text>}
-        <Stack gap={4}>
-          <Group justify="space-between" gap="xs">
-            <Text size="xs" fw={500}>
-              {t("arguments")}
+        {simple ? (
+          decisionValues(args, resources).map((value, index) => (
+            <Text
+              key={index}
+              size="sm"
+              style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
+            >
+              {value}
             </Text>
-            {onReply && !settled && (
-              <Button
-                size="compact-xs"
-                variant="subtle"
+          ))
+        ) : (
+          <Stack gap={4}>
+            <Group justify="space-between" gap="xs">
+              <Text size="xs" fw={500}>
+                {t("arguments")}
+              </Text>
+              {onReply && !settled && (
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  disabled={sending !== null}
+                  onClick={() => setEditing(!editing)}
+                >
+                  {editing
+                    ? t("approval.previewArguments")
+                    : t("approval.editArguments")}
+                </Button>
+              )}
+            </Group>
+            {editing ? (
+              <Textarea
+                size="xs"
+                aria-label={t("approval.editArguments")}
+                autosize
+                minRows={3}
+                maxRows={10}
+                value={editedArguments}
+                onChange={(event) =>
+                  setEditedArguments(event.currentTarget.value)
+                }
                 disabled={sending !== null}
-                onClick={() => setEditing(!editing)}
-              >
-                {editing
-                  ? t("approval.previewArguments")
-                  : t("approval.editArguments")}
-              </Button>
+              />
+            ) : (
+              args.trim() !== "{}" && (
+                <Code
+                  block
+                  mah="9rem"
+                  tabIndex={0}
+                  aria-label={t("arguments")}
+                  style={{ overflow: "auto" }}
+                >
+                  {prettyJson(args)}
+                </Code>
+              )
             )}
-          </Group>
-          {editing ? (
-            <Textarea
-              size="xs"
-              aria-label={t("approval.editArguments")}
-              autosize
-              minRows={3}
-              maxRows={10}
-              value={editedArguments}
-              onChange={(event) =>
-                setEditedArguments(event.currentTarget.value)
-              }
-              disabled={sending !== null}
-            />
-          ) : (
-            args.trim() !== "{}" && (
-              <Code
-                block
-                mah="9rem"
-                tabIndex={0}
-                aria-label={t("arguments")}
-                style={{ overflow: "auto" }}
-              >
-                {prettyJson(args)}
-              </Code>
-            )
-          )}
-          {onReply && args.includes("***") && (
-            <Text size="xs">{t("approval.hiddenValue")}</Text>
-          )}
-          {changed && <Text size="xs">{t("approval.editNote")}</Text>}
-        </Stack>
+            {changed && <Text size="xs">{t("approval.editNote")}</Text>}
+          </Stack>
+        )}
+        {onReply && args.includes("***") && (
+          <Text size="xs">{t("approval.hiddenValue")}</Text>
+        )}
         {settled && <RunSettledNotice settled={settled} />}
         {onReply && !settled && (
           <>
@@ -201,46 +216,50 @@ export function RunApproval({
                 {t("approval.reject")}
               </Button>
             </Group>
-            <details>
-              <summary>{t("approval.options")}</summary>
-              <Stack gap="sm" mt="xs">
-                <TextInput
-                  size="xs"
-                  aria-label={t("approval.feedbackLabel")}
-                  placeholder={t("approval.feedbackPlaceholder")}
-                  maxLength={2000}
-                  value={feedback}
-                  onChange={(event) => setFeedback(event.currentTarget.value)}
-                  disabled={sending !== null}
-                />
-                <Text size="xs">{t("approval.scope")}</Text>
-                {resources.length === 0 && (
-                  <Text size="xs">{t("approval.savedToolScope")}</Text>
-                )}
-                {hasWildcard && (
-                  <Text size="xs">{t("approval.savedPatternScope")}</Text>
-                )}
-                <Checkbox
-                  size="xs"
-                  label={t("approval.savedScope", { agent: agentName })}
-                  checked={remember}
-                  onChange={(event) => setRemember(event.currentTarget.checked)}
-                  disabled={sending !== null || hasWildcard || changed}
-                />
-                <Button
-                  size="xs"
-                  variant="default"
-                  leftSection={<IconChecks size={14} aria-hidden />}
-                  loading={sending === "always"}
-                  disabled={
-                    changed || (sending !== null && sending !== "always")
-                  }
-                  onClick={() => void reply("always")}
-                >
-                  {t("approval.approveAlways")}
-                </Button>
-              </Stack>
-            </details>
+            {!simple && (
+              <details>
+                <summary>{t("approval.options")}</summary>
+                <Stack gap="sm" mt="xs">
+                  <TextInput
+                    size="xs"
+                    aria-label={t("approval.feedbackLabel")}
+                    placeholder={t("approval.feedbackPlaceholder")}
+                    maxLength={2000}
+                    value={feedback}
+                    onChange={(event) => setFeedback(event.currentTarget.value)}
+                    disabled={sending !== null}
+                  />
+                  <Text size="xs">{t("approval.scope")}</Text>
+                  {resources.length === 0 && (
+                    <Text size="xs">{t("approval.savedToolScope")}</Text>
+                  )}
+                  {hasWildcard && (
+                    <Text size="xs">{t("approval.savedPatternScope")}</Text>
+                  )}
+                  <Checkbox
+                    size="xs"
+                    label={t("approval.savedScope", { agent: agentName })}
+                    checked={remember}
+                    onChange={(event) =>
+                      setRemember(event.currentTarget.checked)
+                    }
+                    disabled={sending !== null || hasWildcard || changed}
+                  />
+                  <Button
+                    size="xs"
+                    variant="default"
+                    leftSection={<IconChecks size={14} aria-hidden />}
+                    loading={sending === "always"}
+                    disabled={
+                      changed || (sending !== null && sending !== "always")
+                    }
+                    onClick={() => void reply("always")}
+                  >
+                    {t("approval.approveAlways")}
+                  </Button>
+                </Stack>
+              </details>
+            )}
           </>
         )}
         {error && (
@@ -251,4 +270,27 @@ export function RunApproval({
       </Stack>
     </Paper>
   );
+}
+
+/** Values the person has to see to decide, without repeating a resource already named in the prompt. */
+function decisionValues(args: string, resources: readonly string[]) {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(args);
+  } catch {
+    const text = args.trim();
+    return text && text !== "{}" ? [text] : [];
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    const text = args.trim();
+    return text && text !== "{}" ? [text] : [];
+  }
+  const named = new Set(resources);
+  const seen = new Set<string>();
+  return Object.values(parsed).flatMap((value) => {
+    const text = typeof value === "string" ? value : JSON.stringify(value);
+    if (!text || named.has(text) || seen.has(text)) return [];
+    seen.add(text);
+    return [text];
+  });
 }

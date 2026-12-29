@@ -700,7 +700,7 @@ test("first message, keyboard approval, reconnect and reload preserve the conver
   await expect(page).toHaveURL(/\?chat=session_1/);
   const approval = page.getByRole("group", { name: en.Agent.approvalTitle });
   await expect(approval).toBeVisible();
-  await expect(page.getByText(en.Agent.reconnecting)).toBeVisible();
+  await expect(page.getByText(en.Agent.reconnecting)).toHaveCount(0);
   const allow = approval.getByRole("button", {
     name: en.RunOutcome.approval.approve,
     exact: true,
