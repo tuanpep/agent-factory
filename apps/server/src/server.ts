@@ -67,6 +67,7 @@ import { runAsHandlers, userHandlers } from "./handlers/user"
 import { Http } from "./http"
 import { a2aHandlers } from "./a2a/server"
 import { mcpHandlers } from "./mcp/server"
+import { PublicOrigin } from "./public-origin"
 import { Unique } from "./unique"
 
 /** Largest request body a JSON route accepts. Responses, including event streams, are not limited. */
@@ -107,6 +108,8 @@ type Application = {
   publicUrl?: string
   /** The address of the MCP endpoint that app tokens are for. Undefined when no trustworthy public origin is set. */
   mcpResource?: string
+  /** `XONE_PUBLIC_ORIGIN`, for links that clients open. Unset means the address each caller used. */
+  publicOrigin?: string
   channels: Channels.Service
 }
 
@@ -339,6 +342,7 @@ export async function compose(
     mailer,
     publicUrl,
     mcpResource: OAuth.resourceOf(options.env?.XONE_PUBLIC_ORIGIN),
+    publicOrigin: PublicOrigin.configured(options.env?.XONE_PUBLIC_ORIGIN),
     channels,
   }
 }
@@ -361,6 +365,7 @@ export function create(
     mailer,
     publicUrl,
     mcpResource,
+    publicOrigin,
     channels,
   }: Application,
   options: {
@@ -478,6 +483,7 @@ export function create(
       .route(
         "/",
         mcpHandlers(app, artifacts, allowedHosts, {
+          publicOrigin,
           grantLive: async (id) => {
             const grant = await identity.oauthGrant(id)
             return grant !== undefined && grant.revokedAt === null && Date.parse(grant.expiresAt) > Date.now()
@@ -485,7 +491,7 @@ export function create(
           grantCheckMs: options.grantCheckMs,
         }),
       )
-      .route("/", a2aHandlers(app, artifacts, allowedHosts, { cancelWaitMs: options.cancelWaitMs }))
+      .route("/", a2aHandlers(app, artifacts, allowedHosts, { cancelWaitMs: options.cancelWaitMs, publicOrigin }))
       .route("/", searchHandlers(app, artifacts))
       .route("/", sessionHandlers(app, artifacts))
       .route("/", permissionHandlers(app))

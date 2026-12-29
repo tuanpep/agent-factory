@@ -29,7 +29,6 @@ import type { Artifacts } from "@xone/builder/artifacts"
 import type { Builder } from "@xone/builder/builder"
 import type { AgentSpec } from "@xone/contracts/agent-spec"
 import { Api } from "@xone/contracts/api"
-import { Hosts } from "@xone/contracts/hosts"
 import { McpEndpoint } from "@xone/contracts/mcp-endpoint"
 import type { Run } from "@xone/contracts/run"
 import { Sse } from "@xone/contracts/sse"
@@ -39,6 +38,7 @@ import type { Context } from "hono"
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
 import { type Caller, labelled, runnable, settle } from "../mcp/server"
+import { PublicOrigin } from "../public-origin"
 
 /** What a run gets instead of waiting for a person: this version of the endpoint cannot pass a question back. */
 const UNATTENDED =
@@ -60,20 +60,21 @@ export function a2aHandlers(
   app: Builder.Info,
   artifacts: Artifacts.Service,
   allowedHosts: readonly string[],
-  options: { cancelWaitMs?: number } = {},
+  options: { cancelWaitMs?: number; publicOrigin?: string } = {},
 ) {
   return new Hono()
     .get(Api.routes.a2a.card.path, (c) => {
       const target = resolve(c)
       if (target instanceof Response) return target
-      return Http.json(AgentCard.toJSON(card(target.spec, publicOrigin(c.req.raw, allowedHosts))))
+      const origin = PublicOrigin.of(c.req.raw, allowedHosts, options.publicOrigin)
+      return Http.json(AgentCard.toJSON(card(target.spec, origin)))
     })
     .post(Api.routes.a2a.rpc.path, async (c) => {
       const target = resolve(c)
       if (target instanceof Response) return target
       const text = await c.req.text()
       const context = new ServerCallContext({ requestedVersion: c.req.header(A2A_VERSION_HEADER) })
-      const origin = publicOrigin(c.req.raw, allowedHosts)
+      const origin = PublicOrigin.of(c.req.raw, allowedHosts, options.publicOrigin)
       const agentCard = card(target.spec, origin)
       try {
         validateVersion(context.requestedVersion, agentCard, "JSONRPC")
@@ -391,19 +392,6 @@ export function a2aHandlers(
       deleteTaskPushNotificationConfig: noPush,
     }
   }
-}
-
-/**
- * The origin the caller reached us at. Behind a site's `/api` rewrite or a TLS proxy the request names the server's own
- * address, so the forwarded one is used, and only for a host this deployment already allows.
- */
-function publicOrigin(request: Request, allowedHosts: readonly string[]) {
-  const url = new URL(request.url)
-  const first = (name: string) => request.headers.get(name)?.split(",")[0]?.trim()
-  const forwarded = first("x-forwarded-host")
-  const host = forwarded && Hosts.allowed(forwarded, allowedHosts) ? forwarded : url.host
-  const proto = first("x-forwarded-proto")
-  return `${proto === "https" || proto === "http" ? `${proto}:` : url.protocol}//${host}`
 }
 
 function text(value: string): Task["artifacts"][number]["parts"][number] {

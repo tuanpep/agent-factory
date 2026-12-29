@@ -24,6 +24,19 @@ describe("Hosts", () => {
       expect(Hosts.allowed(host, list)).toBe(false)
   })
 
+  test("a value that would name another host in a URL never matches", () => {
+    for (const host of [
+      "localhost:80@evil.example",
+      "localhost:@evil.example",
+      "localhost:1/../x",
+      "localhost:1#x",
+      "localhost:1?x",
+      "[::1]@evil.example",
+      "[::1]:1@evil.example",
+    ])
+      expect(Hosts.allowed(host, Hosts.DEFAULT)).toBe(false)
+  })
+
   test("an entry with a port matches only that port", () => {
     expect(Hosts.allowed("app.example:8080", ["app.example:8080"])).toBe(true)
     expect(Hosts.allowed("app.example:9", ["app.example:8080"])).toBe(false)

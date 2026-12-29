@@ -16,11 +16,17 @@ export function parse(value: string | undefined): string[] {
   return entries.length ? entries : DEFAULT
 }
 
-/** True when `host` (a `Host` header: name and optional port) matches an entry. A missing host never matches. */
+/** A name or bracketed IPv6 address with an optional numeric port, and nothing that would change the host in a URL. */
+const HOST = /^(\[[0-9a-f:.]+\]|[^\s/\\?#@:[\]]+)(:\d{1,5})?$/
+
+/**
+ * True when `host` (a `Host` header: name and optional port) matches an entry. A missing or malformed host never
+ * matches.
+ */
 export function allowed(host: string | null | undefined, list: readonly string[]): boolean {
   if (!host) return false
   const value = host.trim().toLowerCase()
-  return list.includes(value) || list.includes(split(value).name)
+  return HOST.test(value) && (list.includes(value) || list.includes(split(value).name))
 }
 
 /**

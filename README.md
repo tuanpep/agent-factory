@@ -2051,7 +2051,9 @@ its maintainers and admins. Agents in `subagent` mode and agents without a descr
 does not satisfy the agent is a tool error. Each tool takes `{ "task": "..." }` and starts one run: the answer is the
 run's text plus one `resource_link` per output artifact, and `structuredContent` carries the run's ID, status,
 answer, presentation and, for a mapped session, the session ID. A run that does not complete answers with `isError`.
-The task is labelled as untrusted input.
+Downloading a linked file needs the same bearer token. A link starts with `XONE_PUBLIC_ORIGIN` when it is set; without
+it, with the address the client used (behind a proxy, `x-forwarded-host` when `XONE_ALLOWED_HOSTS` allows it, and
+`x-forwarded-proto`). The task is labelled as untrusted input.
 
 By default each call starts a run with no Yellow Duck session, and a permission `ask`, question or connection request is
 refused at once because no person is present. Add `?session=true` (or `?session=1`) to the endpoint URL to opt in to
@@ -2079,8 +2081,8 @@ with `a2aServer.enabled` in the platform settings (`PUT /api/settings`).
 
 - The Agent Card is at `/api/a2a/:agentID/.well-known/agent-card.json` and the endpoint at `/api/a2a/:agentID`. Both
   need `Authorization: Bearer` with a personal access token or that agent's API key, so give the client the full card
-  URL and the token. A site address works as well as the server's: behind a proxy the card uses `x-forwarded-host`
-  (when `XONE_ALLOWED_HOSTS` allows it) and `x-forwarded-proto`. An agent the token may not run, a subagent or one
+  URL and the token. A site address works as well as the server's: the card and file URLs use `XONE_PUBLIC_ORIGIN` when
+  it is set, else behind a proxy `x-forwarded-host` (when `XONE_ALLOWED_HOSTS` allows it) and `x-forwarded-proto`. An agent the token may not run, a subagent or one
   without a description is `404`.
 - A task is a run: its ID is the run ID and it is stored like any other run, with origin `a2a`. A context is the Yellow
   Duck session, so sending the returned `contextId` continues the conversation. Agent API keys get no session: each
@@ -2126,6 +2128,9 @@ one behave as before.
 | Webhook     | `Idempotency-Key` header                                      | send the same request again                |
 | MCP         | `requestID` argument of the one tool, named by the binding ID | the call's `structuredContent`             |
 | Cron        | the occurrence's due time                                     | no external caller                         |
+
+A bound MCP call whose binding allows `outcome` also answers with one `resource_link` per artifact, which the same key
+downloads.
 
 A bound MCP call never elicits approvals, does not support MCP tasks or `?session=true`, and a dropped connection
 leaves the run going. Branching, joining and retries belong to the caller.
