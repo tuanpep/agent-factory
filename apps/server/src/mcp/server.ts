@@ -29,6 +29,7 @@ import type { AgentSpec } from "@xone/contracts/agent-spec"
 import { Api } from "@xone/contracts/api"
 import type { Auth } from "@xone/contracts/auth"
 import type { Event } from "@xone/contracts/event"
+import type { Integration } from "@xone/contracts/integration"
 import { McpEndpoint } from "@xone/contracts/mcp-endpoint"
 import type { Permission } from "@xone/contracts/permission"
 import { Hono } from "hono"
@@ -36,6 +37,7 @@ import type { Context } from "hono"
 
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
+import { PublicOrigin } from "../public-origin"
 import { McpExchange } from "./exchange"
 import { McpTasks } from "./tasks"
 
@@ -91,6 +93,8 @@ interface Session {
   owner: string
   /** The caller of the latest request, so a changed role counts in a session that is already open. */
   caller: Caller
+  /** Where the latest request reached us, for the links in its results. */
+  origin: string
   label: string
   lastUsedAt: number
 }
@@ -120,7 +124,7 @@ export function mcpHandlers(
   app: Builder.Info,
   artifacts: Artifacts.Service,
   allowedHosts: readonly string[],
-  options: { grantLive: (id: string) => Promise<boolean>; grantCheckMs?: number },
+  options: { grantLive: (id: string) => Promise<boolean>; grantCheckMs?: number; publicOrigin?: string },
 ) {
   const sessions = new Map<string, Session>()
   const runTasks = McpTasks.create<Result>({ engine: app.engine })
@@ -229,6 +233,8 @@ export function mcpHandlers(
     return new Response(body, { status: response.status, headers: response.headers })
   }
 
+  const originOf = (request: Request) => PublicOrigin.of(request, allowedHosts, options.publicOrigin)
+
   function originRefused(c: Context) {
     const origin = c.req.header("origin")
     return origin !== undefined && !Middleware.originAllowed(c.req.raw, allowedHosts)
@@ -252,9 +258,14 @@ export function mcpHandlers(
     })
     session = {
       transport,
-      server: mcpServer(() => session.caller, request.url, { followUp }),
+      server: mcpServer(
+        () => session.caller,
+        () => session.origin,
+        { followUp },
+      ),
       owner: caller.owner,
       caller,
+      origin: originOf(request),
       label,
       lastUsedAt: Date.now(),
     }
@@ -273,6 +284,7 @@ export function mcpHandlers(
     if (session.owner !== caller.owner) return Http.error("forbidden", "This MCP session belongs to another caller")
     session.lastUsedAt = Date.now()
     session.caller = caller
+    session.origin = originOf(c.req.raw)
     return session.transport.handleRequest(c.req.raw)
   }
 
@@ -312,8 +324,7 @@ export function mcpHandlers(
     })
 
   /** One MCP server for a session: its tools are the agents this caller may run right now. */
-  function mcpServer(current: () => Caller, requestUrl: string, state: SessionState) {
-    const origin = new URL(requestUrl).origin
+  function mcpServer(current: () => Caller, currentOrigin: () => string, state: SessionState) {
     const server = new Server(
       { name: "xone", version: "0.1.0" },
       {
@@ -330,11 +341,12 @@ export function mcpHandlers(
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: await listed(app, current()) }))
     server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       const caller = current()
+      const origin = currentOrigin()
       const bound = await boundTo(app, caller)
       if (bound) {
         if (!bound.tool || request.params.name !== bound.tool.name) return unknownTool(request.params.name)
         if (request.params.task) return toolError("This tool does not support MCP tasks. Send the request ID again.")
-        return boundCall(app, caller, request.params.arguments, extra.signal)
+        return boundCall(app, caller, request.params.arguments, origin, extra.signal)
       }
       const spec = await requested(app, caller, request.params.name)
       if (typeof spec === "string") return toolError(spec)
@@ -424,14 +436,14 @@ export function mcpHandlers(
   function modern(request: Request, caller: Caller, followUp: boolean) {
     // `subscriptions/listen` is refused: this endpoint sends no change notifications.
     // An agent key may only start new runs, so it has nothing to follow up.
-    return createMcpHandler(() => modernServer(caller, request.url, followUp && !caller.agentKey), {
+    const origin = originOf(request)
+    return createMcpHandler(() => modernServer(caller, origin, followUp && !caller.agentKey), {
       legacy: "reject",
       maxSubscriptions: 0,
     }).fetch(request)
   }
 
-  function modernServer(caller: Caller, requestUrl: string, followUp: boolean) {
-    const origin = new URL(requestUrl).origin
+  function modernServer(caller: Caller, origin: string, followUp: boolean) {
     const tasks = new TasksExtension(modernTasks, { principal: () => caller.owner })
     const mcp = new McpServer(
       { name: "xone", version: "0.1.0" },
@@ -452,7 +464,7 @@ export function mcpHandlers(
       const bound = await boundTo(app, caller)
       if (bound) {
         if (!bound.tool || name !== bound.tool.name) return unknownTool(name)
-        return boundCall(app, caller, args, ctx.mcpReq.signal)
+        return boundCall(app, caller, args, origin, ctx.mcpReq.signal)
       }
       const spec = await requested(app, caller, name)
       if (typeof spec === "string") return toolError(spec)
@@ -631,6 +643,7 @@ async function boundCall(
   app: Builder.Info,
   caller: Caller,
   args: unknown,
+  origin: string,
   signal: AbortSignal,
 ): Promise<CallToolResult> {
   const input = McpEndpoint.BoundCallInput.safeParse(args ?? {})
@@ -657,7 +670,11 @@ async function boundCall(
   if (!status) return { content: [{ type: "text", text: "The request was accepted." }] }
   const run = status.outcome && (await app.engine.store.get(status.runID))
   return {
-    content: [{ type: "text", text: run?.answer || `The run is ${status.status}.` }],
+    content: [
+      { type: "text", text: run?.answer || `The run is ${status.status}.` },
+      // Only a binding that allows the outcome lists files, and the same operation lets its key download them.
+      ...(status.outcome?.artifacts ?? []).map((artifact) => fileLink(origin, status.runID, artifact)),
+    ],
     structuredContent: { ...status },
     ...(status.status === "completed" &&
     !status.unresolved &&
@@ -1004,13 +1021,7 @@ async function finishRun(
   const content: CallToolResult["content"] = [
     { type: "text", text: answer || `The run ended as ${status}.` },
     ...(flagged ? (info.warnings ?? []).map((warning) => ({ type: "text" as const, text: warning })) : []),
-    ...artifactsOfRun.map((artifact) => ({
-      type: "resource_link" as const,
-      uri: `${origin}${Api.path(Api.routes.run.download.path, { runID, artifactID: artifact.id })}`,
-      name: artifact.filename,
-      mimeType: artifact.mediaType,
-      size: artifact.sizeBytes,
-    })),
+    ...artifactsOfRun.map((artifact) => fileLink(origin, runID, artifact)),
   ]
   const structuredContent: McpEndpoint.RunResult = {
     runID,
@@ -1026,6 +1037,17 @@ async function finishRun(
     content,
     structuredContent: { ...structuredContent },
     ...(status === "completed" && !flagged ? {} : { isError: true }),
+  }
+}
+
+/** A run's file as a link the caller downloads with the token it called with. */
+function fileLink(origin: string, runID: string, artifact: Integration.ArtifactRef) {
+  return {
+    type: "resource_link" as const,
+    uri: `${origin}${Api.path(Api.routes.run.download.path, { runID, artifactID: artifact.id })}`,
+    name: artifact.filename,
+    mimeType: artifact.mediaType,
+    size: artifact.sizeBytes,
   }
 }
 
