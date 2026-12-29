@@ -694,8 +694,10 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
         if (checked.kind === "recovery") await recordAuthEvent("mfa.recovery_code_used", account.id, "reauth")
       }
       const now = Date.now()
-      Middleware.noteAuthenticated(identity, Middleware.credentialHashOf(c), now)
       const result: Auth.ReauthResult = { authenticatedAt: new Date(now).toISOString() }
+      const session = Middleware.sessionHashOf(c)
+      if (session) await identity.confirmSession(session, result.authenticatedAt)
+      else Middleware.noteAuthenticated(identity, Middleware.credentialHashOf(c), now)
       return Http.json(result)
     })
     .post(Api.routes.auth.mfaEnroll.path, async (c) => {

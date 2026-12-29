@@ -7,6 +7,7 @@ import { Connection } from "../connection"
 import { Secret } from "../secret"
 import { Keyring } from "../keyring"
 import { OAuthClient } from "../oauth-client"
+import { OAuthSignIn } from "../oauth-sign-in"
 import { Workspace } from "../workspace"
 
 export const auth = {
@@ -140,6 +141,24 @@ export const oauthClient = {
   list: { method: "GET", path: "/api/oauth/clients", response: z.array(OAuthClient.Info) },
   create: { method: "POST", path: "/api/oauth/clients", body: OAuthClient.CreateInput, response: OAuthClient.Info },
   remove: { method: "DELETE", path: "/api/oauth/clients/:clientID" },
+} as const
+
+/** Signing an app in over MCP. `token` and `revoke` take `application/x-www-form-urlencoded` and answer as OAuth does. */
+export const oauth = {
+  request: {
+    method: "POST",
+    path: "/api/oauth/requests",
+    body: OAuthSignIn.RequestInput,
+    response: OAuthSignIn.RequestResult,
+  },
+  decide: {
+    method: "POST",
+    path: "/api/oauth/requests/:requestID/decision",
+    body: OAuthSignIn.DecisionInput,
+    response: OAuthSignIn.DecisionResult,
+  },
+  token: { method: "POST", path: "/api/oauth/token", response: OAuthSignIn.TokenResponse },
+  revoke: { method: "POST", path: "/api/oauth/revoke" },
 } as const
 
 export const user = {
