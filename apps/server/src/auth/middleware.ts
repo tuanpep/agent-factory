@@ -169,7 +169,7 @@ function hasScope(scopes: readonly Auth.Scope[], required: Auth.Scope) {
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"])
 
 /** Routes an agent API key may call: start or read runs of its agent, and use the MCP or A2A endpoint serving it. */
-const AGENT_KEY_ROUTES = new Set([
+export const AGENT_KEY_ROUTES = new Set([
   "run.create",
   "run.list",
   "run.get",

@@ -21,12 +21,18 @@ export const agent = {
     path: "/api/agents",
     query: z.object({ workspaceID: Id.Workspace.optional(), maintained: z.enum(["true"]).optional() }),
     response: z.array(Agent.Summary),
+    public: true,
+    tag: "Agents",
+    summary: "List the agents you can run",
   },
   create: { method: "POST", path: "/api/agents", body: AgentSpec.Input, response: AgentSpec.Info },
   get: {
     method: "GET",
     path: "/api/agents/:agentID",
     response: AgentSpec.Detail.extend({ effective: Agent.Effective.optional() }),
+    public: true,
+    tag: "Agents",
+    summary: "Read one agent",
   },
   update: { method: "PUT", path: "/api/agents/:agentID", body: AgentSpec.UpdateInput, response: AgentSpec.Info },
   /** Proposes a spec, tools and test cases from a description, limited to what the caller can use. Saves nothing. */
