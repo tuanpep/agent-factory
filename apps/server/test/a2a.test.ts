@@ -28,21 +28,28 @@ afterEach(async () => {
 })
 
 /** The real server on a free port with a scripted model and two agents, with the endpoint turned on. */
-async function setup(script: ScriptedModel.Reply[] = [], options: { model?: Model.Info } = {}) {
+async function setup(
+  script: ScriptedModel.Reply[] = [],
+  options: { model?: Model.Info; runs?: (store: Store.Store) => Store.Store } = {},
+) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-a2a-server-"))
   const config = await Config.load({ directory })
   const files = FileStore.memory()
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const identity = IdentityStore.memory()
   const scripted = ScriptedModel.create(script)
-  const application = await Server.compose(config, {
+  const runs = Store.memory()
+  const shared = {
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
     identity,
     files,
     artifacts,
-    runs: Store.memory(),
+  }
+  const application = await Server.compose(config, {
+    ...shared,
+    runs: options.runs?.(runs) ?? runs,
     model: options.model ?? scripted.model,
   })
   const app = application.builder
@@ -73,7 +80,20 @@ async function setup(script: ScriptedModel.Reply[] = [], options: { model?: Mode
     await admin.client.settings.update({ ...current, a2aServer: { enabled } })
   }
   await enable(true)
-  return { app, url: server.url.origin, identity, admin, runner, writer, enable, requests: scripted.requests }
+  /**
+   * A second server process on the same runs and agents, which holds none of the first one's runs. Toolboxes are not
+   * shared, so only the agent without tools may run there.
+   */
+  const replica = async (listen: { cancelWaitMs?: number } = {}) => {
+    const other = await Server.compose(config, { ...shared, runs, model: scripted.model })
+    const second = Server.listen(other, { port: 0, ...listen })
+    cleanup.unshift(
+      () => second.stop(true),
+      () => other.builder.close(),
+    )
+    return second.url.origin
+  }
+  return { replica, app, url: server.url.origin, identity, admin, runner, writer, enable, requests: scripted.requests }
 }
 
 type Ctx = Awaited<ReturnType<typeof setup>>
@@ -332,6 +352,56 @@ test("cancelling a working task stops its run", async () => {
   await expect(client.sendMessage(request("more", { contextId: started.contextId }))).rejects.toThrow("still working")
   const cancelled = await client.cancelTask({ tenant: "", id: started.id, metadata: undefined })
   expect(cancelled.status?.state).toBe(TaskState.TASK_STATE_CANCELED)
+})
+
+/** A model that answers only when its request is aborted. */
+function held() {
+  const waiting = Promise.withResolvers<void>()
+  const model: Model.Info = {
+    id: "scripted",
+    generate: (request) => {
+      waiting.resolve()
+      return new Promise((_, reject) => {
+        const abort = () => reject(new Model.Error("aborted", "The request was cancelled"))
+        if (request.signal?.aborted) abort()
+        else request.signal?.addEventListener("abort", abort, { once: true })
+      })
+    },
+  }
+  return { model, waiting: waiting.promise }
+}
+
+test("a cancel sent to a server that does not hold the run stops it", async () => {
+  const { model, waiting } = held()
+  const ctx = await setup([], { model })
+  const client = await connect(ctx, ctx.admin.token, ctx.writer.id)
+  const started = (await client.sendMessage(request("go", { returnImmediately: true }))) as Task
+  await waiting
+  const elsewhere = await connect({ ...ctx, url: await ctx.replica() }, ctx.admin.token, ctx.writer.id)
+  const cancelled = await elsewhere.cancelTask({ tenant: "", id: started.id, metadata: undefined })
+  expect(cancelled.status?.state).toBe(TaskState.TASK_STATE_CANCELED)
+})
+
+test("a cancel the holding server never acts on answers with the task still working", async () => {
+  const { model, waiting } = held()
+  // The holder neither hears nor looks for cancel requests, as one that hangs.
+  const deaf = (store: Store.Store): Store.Store => ({
+    ...store,
+    watch: async () => async () => {},
+    cancelRequested: async () => [],
+  })
+  const ctx = await setup([], { model, runs: deaf })
+  const client = await connect(ctx, ctx.admin.token, ctx.writer.id)
+  const started = (await client.sendMessage(request("go", { returnImmediately: true }))) as Task
+  await waiting
+  const elsewhere = await connect(
+    { ...ctx, url: await ctx.replica({ cancelWaitMs: 100 }) },
+    ctx.admin.token,
+    ctx.writer.id,
+  )
+  const answer = await elsewhere.cancelTask({ tenant: "", id: started.id, metadata: undefined })
+  expect(answer.status?.state).toBe(TaskState.TASK_STATE_WORKING)
+  ctx.app.engine.cancel(started.id)
 })
 
 test("a file the run wrote is an artifact the same agent key can download", async () => {
