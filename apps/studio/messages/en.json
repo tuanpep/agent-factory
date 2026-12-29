@@ -3595,6 +3595,46 @@
         "duplicatePath": "The zip contains the same path twice.",
         "empty": "The zip contains no files."
       }
+    },
+    "pluginExport": {
+      "open": "Export plugin",
+      "title": "Export an Agent Plugin",
+      "hint": "Choose published skills and HTTP MCP servers to package as a zip. The newest published version of each is used. Credentials are never written into the package, and nothing here is changed.",
+      "name": "Plugin name",
+      "nameHint": "Up to 64 characters: a-z, 0-9, - and ., starting and ending with a letter or digit.",
+      "nameError": "Use a-z, 0-9, - and ., starting and ending with a letter or digit, without repeating - or .",
+      "version": "Version (optional)",
+      "versionError": "Use at most 100 characters.",
+      "description": "Description (optional)",
+      "descriptionError": "Use at most 1024 characters.",
+      "search": "Filter skills and MCP servers",
+      "skills": "Skills",
+      "skillsEmpty": "No published skills.",
+      "servers": "MCP servers",
+      "serversEmpty": "No published MCP servers.",
+      "noMatch": "Nothing matches the filter.",
+      "selected": "Selected: {count}",
+      "selectedFull": "Selected: {count}. One export takes at most {max}.",
+      "export": "Build package",
+      "failed": "Could not export the plugin",
+      "included": "Included ({count})",
+      "nothingIncluded": "Nothing you chose can be put in a package, so there is nothing to download.",
+      "omitted": "Left out ({count})",
+      "versionNumber": "Version {version}",
+      "field": "Part: {field}",
+      "download": "Download zip",
+      "reasons": {
+        "not_found": "There is no such item, or you cannot see it.",
+        "not_published": "It has no usable published version.",
+        "unsupported_kind": "A package holds only skills and MCP servers.",
+        "unsupported_source": "A package cannot hold this kind of tool source.",
+        "unsupported_setting": "This setting is not carried into a package.",
+        "invalid": "It is not valid for a package.",
+        "name_taken": "Another chosen item already uses this name.",
+        "secret": "It is or contains a secret.",
+        "env_reference": "It reads from the server's environment.",
+        "credential_in_url": "The address carries what looks like a credential."
+      }
     }
   },
   "Members": {

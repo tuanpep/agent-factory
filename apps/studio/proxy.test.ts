@@ -1,5 +1,6 @@
 // @vitest-environment node
 
+import { buildCustomRoute } from "next/dist/server/lib/router-utils/filesystem";
 import { NextRequest } from "next/server";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -110,7 +111,18 @@ it("checks the Host of the sign-in metadata like /api", () => {
   }
 });
 
-/** The matcher in proxy.ts is case sensitive, so what it forwards must be too. */
-it("forwards no path in another case", () => {
-  expect(nextConfig.experimental?.caseSensitiveRoutes).toBe(true);
+/** proxy.ts matches /api with case, so a rewrite that ignored it would forward /API/... unchecked. */
+it("does not rewrite a differently cased /api path to the server", async () => {
+  const rewrites = await nextConfig.rewrites?.();
+  if (!Array.isArray(rewrites)) throw new Error("expected a list of rewrites");
+  /** Compiled the way the Next server compiles it. */
+  const { match } = buildCustomRoute(
+    "rewrite",
+    rewrites[0],
+    undefined,
+    nextConfig.experimental?.caseSensitiveRoutes,
+  );
+  expect(match("/api/agents")).toBeTruthy();
+  expect(match("/API/agents")).toBe(false);
+  expect(match("/Api/agents")).toBe(false);
 });

@@ -184,8 +184,17 @@ export const registry = {
   },
 } as const
 
-/** Agent Plugins packages imported as drafts. Neither route publishes or contacts a server the package names. */
+/**
+ * Agent Plugins packages: imported as drafts, or exported from published skills and MCP servers. No route here
+ * publishes or contacts a server a package names.
+ */
 export const plugin = {
   preview: { method: "POST", path: "/api/plugins/preview", body: AgentPlugin.Upload, response: AgentPlugin.Preview },
   apply: { method: "POST", path: "/api/plugins/apply", body: AgentPlugin.ApplyInput, response: AgentPlugin.Preview },
+  export: {
+    method: "GET",
+    path: "/api/plugins/export",
+    query: AgentPlugin.ExportQuery,
+    response: AgentPlugin.Export,
+  },
 } as const

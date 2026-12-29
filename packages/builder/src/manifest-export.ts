@@ -6,7 +6,7 @@ import { Manifest } from "@xone/contracts/manifest"
 import { Registry } from "@xone/contracts/registry"
 
 import type { AgentStore } from "./agent-store"
-import type { RegistryStore } from "./registry-store"
+import { type RegistryStore, versionSnapshot } from "./registry-store"
 
 type FieldError = AgentSpecContract.FieldError
 
@@ -63,11 +63,7 @@ export async function exportItem(source: ItemSource, id: string, query: unknown 
   const record = requested === undefined ? undefined : await source.version(id, requested)
   if (requested !== undefined && !record) return undefined
   const version = record?.version
-  const snapshot =
-    record?.spec ??
-    (item.kind === "skill"
-      ? { description: item.description, body: item.spec.body, files: item.spec.files }
-      : item.spec)
+  const snapshot = record?.spec ?? (item.kind === "skill" ? versionSnapshot(item) : item.spec)
   if (item.kind === "skill") {
     const built = await skillManifest(source, item, snapshot, version)
     if ("errors" in built) return built
@@ -364,12 +360,13 @@ export function encodeAgent(manifest: Manifest.AgentInfo): Encoded {
   }
 }
 
-function skillMarkdown(manifest: Manifest.Skill) {
+export function skillMarkdown(manifest: Manifest.Skill) {
   const metadata: Record<string, string> = {}
   if (manifest.metadata.version !== undefined) metadata.version = manifest.metadata.version
   metadata.category = manifest.metadata.category
   if (manifest.metadata["xone-id"] !== undefined) metadata["xone-id"] = manifest.metadata["xone-id"]
-  return markdown({ name: manifest.name, description: manifest.description, metadata }, manifest.body)
+  const front = { name: manifest.name, description: manifest.description, ...Registry.skillTerms(manifest), metadata }
+  return markdown(front, manifest.body)
 }
 
 function promptMarkdown(manifest: Manifest.Prompt) {
@@ -389,7 +386,7 @@ function yaml(value: unknown) {
   return `${Bun.YAML.stringify(value, null, 2).trimEnd()}\n`
 }
 
-async function skillManifest(
+export async function skillManifest(
   source: ItemSource,
   item: Registry.Of<"skill">,
   snapshot: Record<string, unknown>,
@@ -422,6 +419,7 @@ async function skillManifest(
     metadata,
     body,
     files: encoded,
+    ...Registry.skillTerms(snapshot),
   })
   if (!parsed.success) return { errors: issuesToFieldErrors(parsed.error.issues) }
   return { manifest: parsed.data }

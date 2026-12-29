@@ -2106,6 +2106,25 @@ registryAdapters.forEach(([name, skip, open]) => {
       expect(await store.pluginLinks("another")).toEqual([])
     })
 
+    test("keeps a skill's license and compatibility on the item and in its versions", async () => {
+      await using store = await open()
+      const id = Id.create("skill")
+      const now = new Date().toISOString()
+      const terms = { license: "Apache-2.0", compatibility: "Needs a shell." }
+      const info = Registry.Item.parse({
+        id,
+        kind: "skill",
+        name: id,
+        spec: { body: "Ask.", files: [], ...terms },
+        createdAt: now,
+        updatedAt: now,
+      })
+      await store.create(info)
+      expect((await store.list()).find((found) => found.id === id)).toEqual(info)
+      const published = await store.publish(id, { author: "system" })
+      expect((await store.version(id, published.version))?.spec).toMatchObject(terms)
+    })
+
     test("keeps items across create, update and remove, and keeps the ceiling", async () => {
       await using store = await open()
       const id = Id.create("policy")

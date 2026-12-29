@@ -177,6 +177,17 @@ export function create({ send, read }: ClientTransport.Transport) {
         read(await send(Api.routes.plugin.preview, { body: input }), Api.routes.plugin.preview.response),
       apply: async (input: AgentPlugin.ApplyInput) =>
         read(await send(Api.routes.plugin.apply, { body: input }), Api.routes.plugin.apply.response),
+      export: async (input: Omit<AgentPlugin.ExportQuery, "items"> & { items: { id: string; version?: number }[] }) =>
+        read(
+          await send(Api.routes.plugin.export, {
+            query: {
+              ...ClientTransport.defined({ version: input.version, description: input.description }),
+              name: input.name,
+              items: input.items.map((item) => (item.version ? `${item.id}@${item.version}` : item.id)).join(","),
+            },
+          }),
+          Api.routes.plugin.export.response,
+        ),
     },
   }
 }

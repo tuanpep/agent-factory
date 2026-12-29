@@ -188,3 +188,82 @@ function base64(bytes: Uint8Array): string {
     ),
   ).join("");
 }
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, index) => {
+  let value = index;
+  for (let bit = 0; bit < 8; bit++)
+    value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+  return value >>> 0;
+});
+
+function crc32(data: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of data) crc = CRC_TABLE[(crc ^ byte) & 0xff]! ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+async function deflate(
+  data: Uint8Array<ArrayBuffer>,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const stream = new ReadableStream<BufferSource>({
+    start(controller) {
+      controller.enqueue(data);
+      controller.close();
+    },
+  }).pipeThrough(new CompressionStream("deflate-raw"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/** An export's files as a zip that archivers and `readPluginZip` open. An entry is deflated when that is smaller. */
+export async function writePluginZip(
+  files: AgentPlugin.Upload["files"],
+): Promise<Blob> {
+  const encoder = new TextEncoder();
+  const local: BlobPart[] = [];
+  const central: BlobPart[] = [];
+  let offset = 0;
+  let directorySize = 0;
+  for (const file of files) {
+    const name = encoder.encode(file.path);
+    const data = Uint8Array.from(atob(file.content), (char) =>
+      char.charCodeAt(0),
+    );
+    const deflated = await deflate(data);
+    const method = deflated.length < data.length ? 8 : 0;
+    const body = method === 8 ? deflated : data;
+    // The fields the local header and the directory record share, from "version needed" to "extra length".
+    const shared = new Uint8Array(26);
+    const fields = new DataView(shared.buffer);
+    fields.setUint16(0, 20, true);
+    fields.setUint16(2, 0x0800, true); // UTF-8 names
+    fields.setUint16(4, method, true);
+    fields.setUint16(8, 0x21, true); // 1980-01-01, the earliest DOS date
+    fields.setUint32(10, crc32(data), true);
+    fields.setUint32(14, body.length, true);
+    fields.setUint32(18, data.length, true);
+    fields.setUint16(22, name.length, true);
+
+    const head = new Uint8Array(30);
+    new DataView(head.buffer).setUint32(0, 0x04034b50, true);
+    head.set(shared, 4);
+    const record = new Uint8Array(46);
+    const view = new DataView(record.buffer);
+    view.setUint32(0, 0x02014b50, true);
+    view.setUint16(4, 20, true);
+    record.set(shared, 6);
+    view.setUint32(42, offset, true);
+
+    local.push(head, name, body);
+    central.push(record, name);
+    offset += head.length + name.length + body.length;
+    directorySize += record.length + name.length;
+  }
+  const end = new Uint8Array(22);
+  const view = new DataView(end.buffer);
+  view.setUint32(0, 0x06054b50, true);
+  view.setUint16(8, files.length, true);
+  view.setUint16(10, files.length, true);
+  view.setUint32(12, directorySize, true);
+  view.setUint32(16, offset, true);
+  return new Blob([...local, ...central, end], { type: "application/zip" });
+}

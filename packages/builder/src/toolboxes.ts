@@ -2857,6 +2857,27 @@ export async function create(deps: Input) {
       }),
   }
 
+  /**
+   * What an Agent Plugin export needs of one toolbox the actor can read: the published build, and every secret value
+   * that must not appear in it. Undefined when the actor cannot see the toolbox; no `spec` when nothing is published.
+   */
+  const exports = {
+    async published(id: string, version: number | undefined, actor: Auth.Actor) {
+      const head = activeHead(id)
+      if (!head || !canReadHead(head, actor) || hidden?.(id, actor)) return undefined
+      const build = version ?? head.publishedVersion
+      const record = versionsOf(id).find((entry) => entry.version === build && entry.status === "published")
+      if (!record || record.yankedAt) return { name: head.name }
+      await refreshConnections()
+      const scope = { toolboxID: id, users: [record.ownerID, actor.id] }
+      const secretValues = [
+        ...knownSecrets(record.spec, record.ownerID, record.envFallback, scope),
+        ...[record.ownerID, actor.id].flatMap((userID) => (userID ? secrets.valuesFor(userID) : [])),
+      ]
+      return { name: record.spec.name, version: record.version, spec: structuredClone(record.spec), secretValues }
+    },
+  }
+
   const toolboxes: Builder.Info["toolboxes"] & { maintainerIDs(id: string): string[] } = {
     maintainerIDs: (id) => {
       const head = toolboxHeads.get(id)
@@ -3167,6 +3188,7 @@ export async function create(deps: Input) {
   return {
     toolboxes,
     imports,
+    exports,
     catalogTools,
     catalogCategories,
     auditToolboxCalls,

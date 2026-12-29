@@ -118,8 +118,9 @@ function metadata<T extends z.ZodType<string>>(id: T) {
 }
 
 /**
- * A skill folder with `SKILL.md` at its root and attached files beside it or in folders under it. Standard Agent Skills
- * frontmatter keys outside this mapping are ignored rather than stored; any other unknown key is refused.
+ * A skill folder with `SKILL.md` at its root and attached files beside it or in folders under it. `license` and
+ * `compatibility` are kept when they are text; other standard Agent Skills frontmatter keys outside this mapping are
+ * ignored rather than stored; any other unknown key is refused.
  */
 export const Skill = z
   .strictObject({
@@ -131,7 +132,7 @@ export const Skill = z
     files: SkillFiles,
     ...FrontmatterExtras,
   })
-  .transform(withoutFrontmatterExtras)
+  .transform((value) => ({ ...withoutFrontmatterExtras(value), ...Registry.skillTerms(value) }))
 export type Skill = z.output<typeof Skill>
 
 /**

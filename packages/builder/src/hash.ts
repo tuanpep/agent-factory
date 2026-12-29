@@ -1,7 +1,7 @@
 export * as Hash from "./hash"
 
 import type { AgentSpec } from "@xone/contracts/agent-spec"
-import type { Registry } from "@xone/contracts/registry"
+import { Registry } from "@xone/contracts/registry"
 
 /** Registry kinds that carry immutable versions and content hashes. */
 export type VersionedKind = Registry.Kind
@@ -12,6 +12,8 @@ export interface SkillSnapshot {
   description: string
   body: string
   files: Registry.SkillFile[]
+  license?: string
+  compatibility?: string
 }
 
 /** Canonical JSON: object keys sorted, so equal values always hash the same. */
@@ -35,11 +37,11 @@ export function file(entry: Registry.SkillFile): string {
 
 /** A skill's content hash: description, body and each file's name and content hash. */
 export function skill(input: Registry.Of<"skill"> | SkillSnapshot): string {
-  const snapshot: SkillSnapshot =
-    "spec" in input ? { description: input.description, body: input.spec.body, files: input.spec.files } : input
+  const snapshot: SkillSnapshot = "spec" in input ? { ...input.spec, description: input.description } : input
   return sha256({
     description: snapshot.description,
     body: snapshot.body,
+    ...Registry.skillTerms(snapshot),
     files: snapshot.files
       .map((entry) => ({ name: entry.name, hash: file(entry) }))
       .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),

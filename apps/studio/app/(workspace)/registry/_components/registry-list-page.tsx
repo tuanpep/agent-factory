@@ -12,7 +12,12 @@ import {
 } from "@mantine/core";
 import type { Registry } from "@xone/contracts/registry";
 import { PageHeader } from "@xone/ui/components/page-header";
-import { IconPackageImport, IconPlus, IconUpload } from "@tabler/icons-react";
+import {
+  IconPackageExport,
+  IconPackageImport,
+  IconPlus,
+  IconUpload,
+} from "@tabler/icons-react";
 import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -214,33 +219,44 @@ export function RegistryListPage() {
         <PageHeader
           title={t("title")}
           actions={
-            author ? (
-              <Group gap="sm">
-                <Button
-                  component={Link}
-                  href="/registry/import-plugin"
-                  variant="default"
-                  leftSection={<IconPackageImport size={16} aria-hidden />}
-                >
-                  {t("plugin.open")}
-                </Button>
-                <Button
-                  type="button"
-                  variant="default"
-                  leftSection={<IconUpload size={16} aria-hidden />}
-                  onClick={() => setImportOpened(true)}
-                >
-                  {t("manifest.open")}
-                </Button>
-                <Button
-                  component={Link}
-                  href={newHref}
-                  leftSection={<IconPlus size={16} aria-hidden />}
-                >
-                  {t("new")}
-                </Button>
-              </Group>
-            ) : undefined
+            <Group gap="sm">
+              {/* Exporting only reads, so it is offered to everyone. */}
+              <Button
+                component={Link}
+                href="/registry/export-plugin"
+                variant="default"
+                leftSection={<IconPackageExport size={16} aria-hidden />}
+              >
+                {t("pluginExport.open")}
+              </Button>
+              {author && (
+                <>
+                  <Button
+                    component={Link}
+                    href="/registry/import-plugin"
+                    variant="default"
+                    leftSection={<IconPackageImport size={16} aria-hidden />}
+                  >
+                    {t("plugin.open")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="default"
+                    leftSection={<IconUpload size={16} aria-hidden />}
+                    onClick={() => setImportOpened(true)}
+                  >
+                    {t("manifest.open")}
+                  </Button>
+                  <Button
+                    component={Link}
+                    href={newHref}
+                    leftSection={<IconPlus size={16} aria-hidden />}
+                  >
+                    {t("new")}
+                  </Button>
+                </>
+              )}
+            </Group>
           }
         />
         <Tabs value={activeKind} onChange={handleTabChange}>
