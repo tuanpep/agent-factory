@@ -11,6 +11,7 @@ export type Policy = "public" | "authenticated" | "admin" | "recent" | "admin-re
 
 export const MATRIX: Record<string, Policy> = {
   "health.get": "public",
+  "apiDocument.get": "authenticated",
 
   "auth.me": "authenticated",
   "auth.login": "public",

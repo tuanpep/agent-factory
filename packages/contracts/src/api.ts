@@ -19,6 +19,7 @@ export { SyncChange, SyncInput, SyncResult } from "./api/toolbox"
  */
 export const routes = {
   health: PlatformRoutes.health,
+  apiDocument: PlatformRoutes.apiDocument,
   auth: IdentityRoutes.auth,
   token: IdentityRoutes.token,
   oauth: IdentityRoutes.oauth,

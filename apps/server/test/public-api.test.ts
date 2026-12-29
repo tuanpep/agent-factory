@@ -15,12 +15,15 @@ import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
 import { ToolboxOpenApi } from "@xone/builder/toolbox-openapi"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import { Api } from "@xone/contracts/api"
 import { ApiDocument } from "@xone/contracts/api-document"
 import { Sse } from "@xone/contracts/sse"
 import { Validator } from "@seriousme/openapi-schema-validator"
 import Ajv2020 from "ajv/dist/2020"
 import addFormats from "ajv-formats"
+import { generate } from "openapi-typescript-codegen"
 
+import { tmpProject } from "../../../packages/agent/test/lib/project"
 import { adminActor } from "../../../packages/builder/test/lib/native"
 import { Policy } from "../src/auth/policy"
 import { PublicApi } from "../src/public-api"
@@ -52,6 +55,7 @@ const cleanup: (() => unknown)[] = []
 let origin = ""
 let token = ""
 let agentID = ""
+let application: Awaited<ReturnType<typeof Server.compose>>
 
 beforeAll(async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-public-api-"))
@@ -60,7 +64,7 @@ beforeAll(async () => {
   const write = (name: string) => ({
     calls: [{ name: "write_file", arguments: { filename: name, content: "# hi" } }],
   })
-  const application = await Server.compose(await Config.load({ directory }), {
+  application = await Server.compose(await Config.load({ directory }), {
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
@@ -68,7 +72,14 @@ beforeAll(async () => {
     files,
     artifacts: Artifacts.create({ store: ArtifactStore.memory(), files, writes: true }),
     runs: Store.memory(),
-    model: ScriptedModel.create([write("r.md"), { text: "Done." }, { text: "Again." }, write("s.md")]).model,
+    model: ScriptedModel.create([
+      write("r.md"),
+      { text: "Done." },
+      { text: "Again." },
+      write("s.md"),
+      { text: "Hello from the run." },
+    ]).model,
+    env: { XONE_PUBLIC_ORIGIN: "https://duck.example.test" },
   })
   const server = Server.listen(application, { port: 0 })
   cleanup.push(
@@ -230,4 +241,65 @@ test("real responses match the documented schemas", async () => {
   expect([...new Set([...checked].map((entry) => entry.split(" ")[0]!))].toSorted()).toEqual(
     operations.map((entry) => entry.operation.operationId).toSorted(),
   )
+})
+
+const committed = () => Bun.file(path.join(import.meta.dir, "../../../docs/openapi.json")).json()
+const served = (headers: Record<string, string> = { authorization: `Bearer ${token}` }) =>
+  fetch(`${origin}${Api.routes.apiDocument.get.path}`, { headers })
+
+test("the committed document is the generated one (regenerate with `bun run --cwd apps/server openapi write`)", async () => {
+  expect(await committed()).toEqual(JSON.parse(JSON.stringify(document)))
+})
+
+test("a signed-in caller reads the document, with the configured origin as its server", async () => {
+  expect((await served({})).status).toBe(401)
+  const spoofed = await served({ authorization: `Bearer ${token}`, "x-forwarded-host": "internal.example.test" })
+  expect(spoofed.status).toBe(200)
+  const { servers, ...rest } = (await spoofed.json()) as typeof document
+  expect(servers).toEqual([{ url: "https://duck.example.test" }])
+  const { servers: _, ...stored } = await committed()
+  expect(rest).toEqual(stored)
+})
+
+test("without a configured origin the server address is relative, whatever the request names", async () => {
+  const app = Server.create({ ...application, publicOrigin: undefined })
+  const response = await app.request("http://localhost/api/openapi.json", {
+    headers: { authorization: `Bearer ${token}`, host: "localhost", "x-forwarded-host": "internal.example.test" },
+  })
+  expect(((await response.json()) as typeof document).servers).toEqual([{ url: "/" }])
+})
+
+test("the committed document names no host", async () => {
+  const text = JSON.stringify(await committed())
+  expect(text).not.toMatch(/https?:\/\/|localhost|127\.0\.0\.1|\.internal\b|\.local\b/)
+})
+
+test("a retiring public route is marked and answers with a Deprecation header", async () => {
+  const route: ApiDocument.Route = Api.routes.agent.list
+  const list = () => fetch(`${origin}/api/agents`, { headers: { authorization: `Bearer ${token}` } })
+  expect((await list()).headers.has("deprecation")).toBe(false)
+  route.deprecated = { since: "2026-12-01" }
+  try {
+    expect((await list()).headers.get("deprecation")).toBe(`@${Date.UTC(2026, 11, 1) / 1000}`)
+    expect((PublicApi.document().paths["/api/agents"] as { get: object }).get).toMatchObject({ deprecated: true })
+  } finally {
+    delete route.deprecated
+  }
+})
+
+test("a client generated from the served document starts a run and reads its result", async () => {
+  await using directory = await tmpProject()
+  const output = path.join(directory.directory, "client")
+  await generate({ input: await (await served()).json(), output, httpClient: "fetch" })
+  const client = await import(path.join(output, "index.ts"))
+  client.OpenAPI.BASE = origin
+  client.OpenAPI.TOKEN = token
+
+  const started = await client.RunsService.runCreate({ task: "Say hello" })
+  let run = await client.RunsService.runGet(started.id)
+  while (run.status === "running") {
+    await Bun.sleep(10)
+    run = await client.RunsService.runGet(started.id)
+  }
+  expect(run).toMatchObject({ status: "completed", answer: "Hello from the run." })
 })

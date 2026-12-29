@@ -42,6 +42,19 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Typecheck, lint and auth dependency pins
         run: bun run check
+      # Fails when the change breaks a public route without following the rule in docs/public-api.md.
+      - name: Check the public API against the base branch
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          if git cat-file -e "$BASE_SHA:docs/openapi.json" 2>/dev/null; then
+            git show "$BASE_SHA:docs/openapi.json" > "$RUNNER_TEMP/base-openapi.json"
+            bun run --cwd apps/server openapi check "$RUNNER_TEMP/base-openapi.json"
+          else
+            echo "The base branch has no docs/openapi.json yet."
+          fi
       # A step rather than a service: a service cannot pass the `server` command MinIO needs.
       - name: Start MinIO and create the test bucket
         run: |

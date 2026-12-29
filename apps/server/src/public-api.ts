@@ -1,5 +1,6 @@
 export * as PublicApi from "./public-api"
 
+import { Api } from "@xone/contracts/api"
 import { ApiDocument } from "@xone/contracts/api-document"
 
 import { AGENT_KEY_ROUTES, PAT_PREFIX } from "./auth/middleware"
@@ -43,4 +44,11 @@ export function document(options: { server?: string } = {}) {
       },
     },
   })
+}
+
+/** The `Deprecation` header (RFC 9745) of a route that is public and retiring. */
+export function deprecation(key: string): string | undefined {
+  const [domain, name] = key.split(".") as [string, string]
+  const route = (Api.routes as Record<string, Record<string, ApiDocument.Route>>)[domain]?.[name]
+  return route?.public && route.deprecated ? `@${Date.parse(route.deprecated.since) / 1000}` : undefined
 }
