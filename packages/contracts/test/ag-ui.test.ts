@@ -74,6 +74,44 @@ test("a wait expands to an interrupt and the reply continues the same run", () =
   expect(AgUi.terminal(frames.find((frame) => frame.event.type === "RUN_FINISHED")!.event)).toBe(false)
 })
 
+test("a recovery after an interrupt still carries the native fact", () => {
+  const frames = AgUi.expand(run, [
+    { ...base, seq: 1, type: "run.started", task: run.task, agent: run.agent, model: run.model },
+    {
+      ...base,
+      seq: 2,
+      type: "permission.asked",
+      request: {
+        id: "per_1",
+        runID: run.id,
+        callID: "call_1",
+        tool: "write_file",
+        resources: ["note.txt"],
+        arguments: "{}",
+      },
+    },
+    { ...base, seq: 3, type: "run.resumed", fromStep: 1, interruptedCalls: ["call_1"] },
+    {
+      ...base,
+      seq: 4,
+      type: "run.finished",
+      status: "aborted",
+      answer: "",
+      steps: 1,
+      toolCalls: 1,
+      toolErrors: 0,
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+    },
+  ])
+  expect(AgUi.facts(frames.map((frame) => frame.event)).map((event) => event.type)).toEqual([
+    "run.started",
+    "permission.asked",
+    "run.resumed",
+    "run.finished",
+  ])
+  expect(frames.at(-1)?.event).toMatchObject({ type: "RUN_FINISHED", outcome: { type: "cancelled" } })
+})
+
 test("tool errors stay in TOOL_CALL_RESULT content and do not add an error field", () => {
   const frames = AgUi.expand(run, [
     {

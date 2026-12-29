@@ -382,7 +382,20 @@ export function translator(run: RunRef) {
         event.type === "input.replied" ||
         event.type === "connection.resolved" ||
         event.type === "wait.closed"
-      if (closed && !reply && event.type !== "run.finished" && event.type !== "run.failed") return this.take()
+      // An interrupt ends the AG-UI run, but the Yellow Duck run can still publish facts: a recovery `run.resumed`
+      // reopens Stop, and the reply or finish that follows has to reach Chat and Studio.
+      if (event.type === "run.resumed") {
+        ensureStarted()
+        waiting = false
+        closed = false
+        pushFact(event)
+        return this.take()
+      }
+      if (closed && !reply && event.type !== "run.finished" && event.type !== "run.failed") {
+        ensureStarted()
+        pushFact(event)
+        return this.take()
+      }
       ensureStarted()
       if (event.type === "text.delta") {
         writeText(event.step, event.delta)
