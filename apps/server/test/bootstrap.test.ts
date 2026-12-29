@@ -7,6 +7,7 @@ import { Bootstrap } from "../src/bootstrap"
 
 const KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("bootstrap admin requires env on an empty store and never overwrites existing accounts", async () => {
   const identity = IdentityStore.memory()
   await expect(Bootstrap.admin(identity, {})).rejects.toThrow("No accounts exist yet")
@@ -35,7 +36,7 @@ test("bootstrap admin requires env on an empty store and never overwrites existi
   })
   expect(again).toBe(false)
   expect((await identity.listUsers()).map((user) => user.email)).toEqual(["admin@example.test"])
-})
+}, 30_000)
 
 test("secret keyring and cookie secure env parsing validate strictly", async () => {
   expect(await Bootstrap.secretKeyring({})).toBeUndefined()

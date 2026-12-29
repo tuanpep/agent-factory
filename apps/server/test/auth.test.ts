@@ -343,6 +343,7 @@ test("HEAD requests take the GET route's policy", async () => {
   expect((await fetch(`${ctx.url}/api/not-a-route`, { method: "HEAD" })).status).toBe(404)
 })
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("auth: public health, protected routes, removed password grant, cookie login/origin/rotation, logout and password change", async () => {
   const ctx = await setup()
   expect((await fetch(`${ctx.url}/api/health`)).status).toBe(200)
@@ -443,7 +444,7 @@ test("auth: public health, protected routes, removed password grant, cookie logi
   await expect(tokenFor(ctx.url, ADMIN.email, ADMIN.password)).rejects.toThrow()
   const newToken = await tokenFor(ctx.url, ADMIN.email, "new-admin-password-456")
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${newToken}` } })).status).toBe(200)
-})
+}, 30_000)
 
 test("personal access tokens: raw token shown once, digest stored, scopes enforced, last use tracked and revoked", async () => {
   const ctx = await setup()
@@ -633,6 +634,7 @@ test("expired sessions are rejected and removed", async () => {
   expect(await ctx.identity.session(hash)).toBeUndefined()
 })
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("disabling a user or resetting a password revokes sessions; sign-in is throttled", async () => {
   const ctx = await setup()
   const contributor = await userSession(ctx.url, ctx.identity, {
@@ -690,7 +692,7 @@ test("disabling a user or resetting a password revokes sessions; sign-in is thro
     headers: { "x-forwarded-for": "203.0.113.9", "x-real-ip": "203.0.113.10" },
   })
   expect(other.status).toBe(429)
-})
+}, 30_000)
 
 test("admin users: create/list/update/reset, unique email, no hashes and self-lockout protection", async () => {
   const ctx = await setup()
@@ -742,6 +744,7 @@ test("admin users: create/list/update/reset, unique email, no hashes and self-lo
   ).rejects.toMatchObject({ status: 404 })
 })
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("demoting an admin disables environment secret fallback for toolboxes they own", async () => {
   const api = capture()
   const ctx = await setup({ keyring: KEYRING, env: { ENV_DEMOTION_TOKEN: "env-demotion-secret" } })
@@ -777,7 +780,7 @@ test("demoting an admin disables environment secret fallback for toolboxes they 
     passed: false,
     error: expect.stringContaining("not set for this toolbox owner"),
   })
-})
+}, 30_000)
 
 test("contributors manage their own toolboxes and submit reviews; admins approve/reject and publish", async () => {
   const ctx = await setup()
