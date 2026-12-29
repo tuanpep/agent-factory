@@ -77,6 +77,8 @@ export interface Session {
   idleExpiresAt: string
   ip: string | null
   userAgent: string | null
+  /** When the person last confirmed their identity again in this session. Absent until they do. */
+  authenticatedAt?: string
 }
 
 /** Input to `createSession`; metadata omitted by older callers defaults to the creation and expiry times. */
@@ -127,6 +129,20 @@ export interface OAuthGrant {
   expiresAt: string
   lastUsedAt: string | null
   revokedAt: string | null
+}
+
+/** An app's request waiting for the person to approve or deny it, in the browser session that made it. */
+export interface OAuthRequest extends Pick<OAuthGrant, "userID" | "clientID" | "clientName" | "resource"> {
+  id: string
+  /** The digest of the session token. Only that session may answer. */
+  sessionHash: string
+  redirectURI: string
+  /** The PKCE `S256` challenge. */
+  codeChallenge: string
+  /** The client's own value, returned to it with the answer. */
+  state: string | null
+  createdAt: string
+  expiresAt: string
 }
 
 /** An approved sign-in waiting for its client. Only the digest of the code is stored. */
@@ -220,6 +236,8 @@ export interface Store {
   listSessionsForUser(userID: string): Promise<Session[]>
   /** Updates the last-seen and idle-expiry times. False when no session has that token hash. */
   touchSession(tokenHash: string, now: string, idleExpiresAt: string): Promise<boolean>
+  /** Records that the person confirmed their identity again. False when no session has that token hash. */
+  confirmSession(tokenHash: string, at: string): Promise<boolean>
   /** False when that user has no session with that token hash. */
   deleteSession(tokenHash: string): Promise<boolean>
   deleteSessionForUser(userID: string, tokenHash: string): Promise<boolean>
@@ -261,6 +279,17 @@ export interface Store {
   listOAuthClients(): Promise<OAuthClient.Info[]>
   /** False when there is no such client. */
   deleteOAuthClient(id: string): Promise<boolean>
+  createOAuthRequest(request: OAuthRequest): Promise<void>
+  /**
+   * Removes and returns one unexpired request, only for the person and session that made it. Nothing changes for
+   * anyone else.
+   */
+  takeOAuthRequest(input: {
+    id: string
+    userID: string
+    sessionHash: string
+    now: string
+  }): Promise<OAuthRequest | undefined>
   /** Every method below that creates or ends a grant also appends its audit event, in the same transaction. */
   createOAuthCode(code: OAuthCode): Promise<void>
   /**
@@ -284,6 +313,8 @@ export interface Store {
   /** The live grant behind an access token digest: neither has expired and the grant was not revoked. */
   oauthAccess(accessHash: string, now: string): Promise<OAuthGrant | undefined>
   oauthGrant(id: string): Promise<OAuthGrant | undefined>
+  /** The grant an access or refresh token belongs to, whether or not either still works. For revocation. */
+  oauthTokenGrant(tokenHash: string): Promise<OAuthGrant | undefined>
   /** Oldest first, revoked ones included until they are cleaned up. */
   listOAuthGrantsForUser(userID: string): Promise<OAuthGrant[]>
   touchOAuthGrant(id: string, now: string): Promise<boolean>
@@ -306,6 +337,7 @@ export function memory(): Store {
   const authTokens = new Map<string, AuthToken>()
   const oauthClients = new Map<string, OAuthClient.Info>()
   const oauthGrants = new Map<string, OAuthGrant>()
+  const oauthRequests = new Map<string, OAuthRequest>()
   const oauthCodes = new Map<string, OAuthCode & { used: boolean; grantID: string | null }>()
   const oauthTokens = new Map<
     string,
@@ -320,7 +352,11 @@ export function memory(): Store {
     if (reason) events.push(oauthEvent("oauth.revoked", grant, now, reason))
     return true
   }
+  const deleteRequests = (userID: string) => {
+    for (const [id, request] of oauthRequests) if (request.userID === userID) oauthRequests.delete(id)
+  }
   const revokeOAuthForUser = (userID: string, now: string) => {
+    deleteRequests(userID)
     for (const [hash, code] of oauthCodes) if (code.userID === userID) oauthCodes.delete(hash)
     for (const grant of oauthGrants.values()) if (grant.userID === userID) revokeGrant(grant.id, now, "account_changed")
   }
@@ -366,6 +402,7 @@ export function memory(): Store {
       for (const [tokenHash, token] of authTokens) if (token.userID === userID) authTokens.delete(tokenHash)
       for (const [key, identity] of identities) if (identity.userID === userID) identities.delete(key)
       for (const [hash, code] of oauthCodes) if (code.userID === userID) oauthCodes.delete(hash)
+      deleteRequests(userID)
       for (const [hash, token] of oauthTokens)
         if (oauthGrants.get(token.grantID)?.userID === userID) oauthTokens.delete(hash)
       for (const [id, grant] of oauthGrants) if (grant.userID === userID) oauthGrants.delete(id)
@@ -411,6 +448,12 @@ export function memory(): Store {
       sessions.set(tokenHash, clone({ ...found, lastSeenAt: now, idleExpiresAt }))
       return true
     },
+    confirmSession: async (tokenHash, at) => {
+      const found = sessions.get(tokenHash)
+      if (!found) return false
+      sessions.set(tokenHash, { ...found, authenticatedAt: at })
+      return true
+    },
     deleteSession: async (tokenHash) => sessions.delete(tokenHash),
     deleteSessionForUser: async (userID, tokenHash) => {
       const found = sessions.get(tokenHash)
@@ -451,6 +494,14 @@ export function memory(): Store {
     },
     listOAuthClients: async () => [...oauthClients.values()].sort((a, b) => a.id.localeCompare(b.id)).map(clone),
     deleteOAuthClient: async (id) => oauthClients.delete(id),
+    createOAuthRequest: async (request) => void oauthRequests.set(request.id, clone(request)),
+    takeOAuthRequest: async ({ id, userID, sessionHash, now }) => {
+      const found = oauthRequests.get(id)
+      if (!found || found.userID !== userID || found.sessionHash !== sessionHash || past(found.expiresAt, now))
+        return undefined
+      oauthRequests.delete(id)
+      return clone(found)
+    },
     createOAuthCode: async (code) => void oauthCodes.set(code.codeHash, { ...clone(code), used: false, grantID: null }),
     exchangeOAuthCode: async ({ codeHash, now, accept }) => {
       const stored = oauthCodes.get(codeHash)
@@ -496,6 +547,10 @@ export function memory(): Store {
       const found = oauthGrants.get(id)
       return found ? clone(found) : undefined
     },
+    oauthTokenGrant: async (tokenHash) => {
+      const grant = oauthGrants.get(oauthTokens.get(tokenHash)?.grantID ?? "")
+      return grant ? clone(grant) : undefined
+    },
     listOAuthGrantsForUser: async (userID) =>
       [...oauthGrants.values()]
         .filter((grant) => grant.userID === userID)
@@ -511,6 +566,7 @@ export function memory(): Store {
     deleteExpiredOAuth: async (now = new Date().toISOString()) => {
       for (const [id, grant] of oauthGrants) if (past(grant.expiresAt, now)) oauthGrants.delete(id)
       for (const [hash, code] of oauthCodes) if (past(code.expiresAt, now)) oauthCodes.delete(hash)
+      for (const [id, request] of oauthRequests) if (past(request.expiresAt, now)) oauthRequests.delete(id)
       for (const [hash, token] of oauthTokens)
         if (past(token.expiresAt, now) || !oauthGrants.has(token.grantID)) oauthTokens.delete(hash)
     },

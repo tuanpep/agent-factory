@@ -30,6 +30,7 @@ export function create(options: ClientTransport.Options = {}) {
     health: platform.health,
     auth: identity.auth,
     token: identity.token,
+    oauth: identity.oauth,
     oauthClient: identity.oauthClient,
     user: identity.user,
     workspace: workspace.workspace,

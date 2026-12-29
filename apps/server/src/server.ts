@@ -34,6 +34,7 @@ import { secureHeaders } from "hono/secure-headers"
 
 import { Middleware } from "./auth/middleware"
 import { OAuth } from "./auth/oauth"
+import { OAuthClient } from "./auth/oauth-client"
 import { Policy } from "./auth/policy"
 import { SecretUses } from "./auth/secret-uses"
 import { Bootstrap } from "./bootstrap"
@@ -47,6 +48,7 @@ import { knowledgeHandlers } from "./handlers/knowledge"
 import { memoryHandlers } from "./handlers/memory"
 import { permissionHandlers } from "./handlers/permission"
 import { pluginHandlers } from "./handlers/plugin"
+import { oauthHandlers } from "./handlers/oauth"
 import { oauthClientHandlers } from "./handlers/oauth-client"
 import { providerHandlers } from "./handlers/provider"
 import { registryHandlers } from "./handlers/registry"
@@ -225,6 +227,7 @@ export async function compose(
     session: (tokenHash) => identity.session(tokenHash),
     listSessionsForUser: (userID) => identity.listSessionsForUser(userID),
     touchSession: (tokenHash, now, idleExpiresAt) => identity.touchSession(tokenHash, now, idleExpiresAt),
+    confirmSession: (tokenHash, at) => identity.confirmSession(tokenHash, at),
     deleteSession: (tokenHash) => identity.deleteSession(tokenHash),
     deleteSessionForUser: (userID, tokenHash) => identity.deleteSessionForUser(userID, tokenHash),
     deleteExpiredSessions: (now) => identity.deleteExpiredSessions(now),
@@ -247,6 +250,9 @@ export async function compose(
     oauthClient: (id) => identity.oauthClient(id),
     listOAuthClients: () => identity.listOAuthClients(),
     deleteOAuthClient: (id) => identity.deleteOAuthClient(id),
+    createOAuthRequest: (request) => identity.createOAuthRequest(request),
+    takeOAuthRequest: (input) => identity.takeOAuthRequest(input),
+    oauthTokenGrant: (tokenHash) => identity.oauthTokenGrant(tokenHash),
     createOAuthCode: (code) => identity.createOAuthCode(code),
     exchangeOAuthCode: (input) => identity.exchangeOAuthCode(input),
     rotateOAuthToken: (input) => identity.rotateOAuthToken(input),
@@ -466,6 +472,15 @@ export function create(
       )
       .route("/", tokenHandlers(identity, { audit }))
       .route("/", oauthClientHandlers(identity, { audit }))
+      .route(
+        "/",
+        oauthHandlers(identity, {
+          resource: mcpResource,
+          settings: () => app.settings.current(),
+          clients: OAuthClient.create({ identity, settings: () => app.settings.current() }),
+          rateLimit,
+        }),
+      )
       .route(
         "/",
         userHandlers(identity, {

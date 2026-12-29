@@ -234,6 +234,8 @@ test("every API route has an explicit access policy", () => {
     "channel.events",
     "connection.oauthCallback",
     "health.get",
+    "oauth.revoke",
+    "oauth.token",
     "trigger.webhook",
   ])
   expect(Policy.match("GET", "/api/not-a-route")).toBeUndefined()

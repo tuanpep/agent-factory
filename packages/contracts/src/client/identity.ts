@@ -39,6 +39,16 @@ export function create({ send, read }: ClientTransport.Transport) {
       revoke: async (tokenID: string) => void (await send(Api.routes.token.revoke, { params: { tokenID } })),
     },
 
+    oauth: {
+      request: async (input: z.input<typeof Api.routes.oauth.request.body>) =>
+        read(await send(Api.routes.oauth.request, { body: input }), Api.routes.oauth.request.response),
+      decide: async (requestID: string, input: z.input<typeof Api.routes.oauth.decide.body>) =>
+        read(
+          await send(Api.routes.oauth.decide, { params: { requestID }, body: input }),
+          Api.routes.oauth.decide.response,
+        ),
+    },
+
     oauthClient: {
       list: async () => read(await send(Api.routes.oauthClient.list), Api.routes.oauthClient.list.response),
       create: async (input: z.input<typeof Api.routes.oauthClient.create.body>) =>
