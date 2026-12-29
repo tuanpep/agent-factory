@@ -32,3 +32,4 @@ Other starting points: [Project profile](profile/README.md) (historical snapshot
 | [Knowledge and artifacts](proposals/knowledge-and-artifacts.md) | Research and design with current backend and UI scope notes | 2026-12-20 |
 | [Platform gap review](proposals/platform-gap-review.md) | Historical broad comparison; retains cross-cutting follow-ups | 2026-12-19 |
 | [Mastra gaps](proposals/mastra-gaps.md) | Focused research and proposals: MCP serving, providers and live scoring | 2026-12-20 · `111c95b` |
+| [Open standards](proposals/open-standards.md) | Research and recommendation: which open protocols and formats to adopt, defer or skip | 2026-12-29 · `a48489a` |
