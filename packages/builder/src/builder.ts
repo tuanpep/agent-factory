@@ -416,7 +416,13 @@ export type Removed = { errors: FieldError[] } | boolean
  * request.
  */
 export type RunCaller =
-  | { transport: "chat" | "api" | "mcp" | "a2a"; actor: Auth.Actor; agentKey?: { id: string; agentID: string } }
+  | {
+      transport: "chat" | "api" | "mcp" | "a2a"
+      actor: Auth.Actor
+      agentKey?: { id: string; agentID: string }
+      /** The app a person signed in to, when it makes the call for them. */
+      grant?: { id: string; clientID: string }
+    }
   | { transport: "cron" | "webhook"; triggerID: string; runAs: string }
 
 type PersonCaller = Extract<RunCaller, { actor: Auth.Actor }>
@@ -8942,7 +8948,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
             ? { kind: "agent_key", keyID: key.id }
             : person!.transport === "a2a"
               ? { kind: "a2a", ...(key ? { keyID: key.id } : {}) }
-              : { kind: person!.transport },
+              : person!.transport === "mcp" && person!.grant
+                ? { kind: "mcp", grantID: person!.grant.id, clientID: person!.grant.clientID }
+                : { kind: person!.transport },
         ...(trigger ? { triggerID: trigger.triggerID } : {}),
         ...(trigger?.transport === "webhook" ? { tainted: true } : {}),
         ...(bound ? { request: bound.identity } : {}),
