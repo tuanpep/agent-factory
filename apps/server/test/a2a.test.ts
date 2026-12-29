@@ -16,6 +16,7 @@ import { FileStore } from "@xone/builder/file-store"
 import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
+import { ToolboxStore } from "@xone/builder/toolbox-store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 
 import { Policy } from "../src/auth/policy"
@@ -43,6 +44,7 @@ async function setup(
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
+    toolboxes: ToolboxStore.memory(),
     identity,
     files,
     artifacts,
@@ -80,20 +82,30 @@ async function setup(
     await admin.client.settings.update({ ...current, a2aServer: { enabled } })
   }
   await enable(true)
-  /**
-   * A second server process on the same runs and agents, which holds none of the first one's runs. Toolboxes are not
-   * shared, so only the agent without tools may run there.
-   */
+  const replicas: (typeof app)[] = []
+  /** A second server process on the same stored data, which holds none of the first one's runs. */
   const replica = async (listen: { cancelWaitMs?: number } = {}) => {
     const other = await Server.compose(config, { ...shared, runs, model: scripted.model })
     const second = Server.listen(other, { port: 0, ...listen })
+    replicas.push(other.builder)
     cleanup.unshift(
       () => second.stop(true),
       () => other.builder.close(),
     )
     return second.url.origin
   }
-  return { replica, app, url: server.url.origin, identity, admin, runner, writer, enable, requests: scripted.requests }
+  return {
+    replica,
+    replicas,
+    app,
+    url: server.url.origin,
+    identity,
+    admin,
+    runner,
+    writer,
+    enable,
+    requests: scripted.requests,
+  }
 }
 
 type Ctx = Awaited<ReturnType<typeof setup>>
@@ -208,7 +220,7 @@ test("a message starts a run, and the same context continues the conversation", 
   expect(listed.nextPageToken).toBe(second.id)
 
   const run = await ctx.app.engine.store.get(first.id)
-  expect(run?.origin).toEqual({ kind: "a2a" })
+  expect(run?.origin).toEqual({ kind: "a2a", canAnswer: false })
   expect(run?.task).toContain("untrusted_input")
 })
 
@@ -434,4 +446,41 @@ test("an agent key with an integration binding cannot start A2A tasks", async ()
   const client = await connect(ctx, key.key)
   await expect(client.sendMessage(request("go"))).rejects.toThrow()
   expect(ctx.requests).toHaveLength(0)
+})
+
+test("a run taken over after a restart refuses an approval at once, since its A2A caller cannot be asked", async () => {
+  const write = { calls: [{ name: "write_file", arguments: { filename: "r.md", content: "# hi" } }] }
+  const before = ScriptedModel.create([write])
+  const stuck = Promise.withResolvers<void>()
+  let calls = 0
+  let dead = false
+  const ctx = await setup([write, { text: "Not written." }], {
+    // The first process takes one step, so there is a checkpoint, and then hangs.
+    model: {
+      id: "scripted",
+      generate: (next) => (calls++ ? (stuck.resolve(), new Promise<never>(() => {})) : before.model.generate(next)),
+    },
+    // It also stops renewing its lease and, once dead, hears nothing more about the run.
+    runs: (store) => ({
+      ...store,
+      heartbeat: (owner) => store.heartbeat(owner, 0),
+      watch: (listener) => store.watch((signal) => void (dead || listener(signal))),
+      events: (runID, after) => (dead ? Promise.resolve([]) : store.events(runID, after)),
+    }),
+  })
+  await ctx.replica()
+  const client = await connect(ctx, ctx.admin.token)
+  const started = (await client.sendMessage(request("write", { returnImmediately: true }))) as Task
+  await stuck.promise
+  expect(await ctx.app.engine.store.get(started.id)).toMatchObject({ origin: { kind: "a2a", canAnswer: false } })
+  dead = true
+
+  const engine = ctx.replicas[0]!.engine
+  expect(await engine.recover({ resume: true })).toMatchObject({ resumed: [started.id] })
+  const ended = Promise.withResolvers<void>()
+  await engine.subscribe(started.id, 0, (event) => event.type === "run.finished" && ended.resolve())
+  await ended.promise
+
+  const replies = (await engine.store.events(started.id)).filter((event) => event.type === "permission.replied")
+  expect(replies.at(-1)).toMatchObject({ reply: "reject", timedOut: false, unattended: true })
 })
