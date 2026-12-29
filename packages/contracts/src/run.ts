@@ -161,7 +161,8 @@ export const Origin = z.discriminatedUnion("kind", [
   }),
   /**
    * An A2A task. `keyID` is set when an agent API key sent it: that key alone, besides people, may read it. `canAnswer`
-   * says whether the caller can be asked; a run taken over after a restart waits for one that can.
+   * says whether the caller can be asked a question; a run taken over after a restart waits for one that can. It never
+   * approves a tool or connects an account, whatever this says.
    */
   z.object({
     kind: z.literal("a2a"),
