@@ -2,6 +2,7 @@ export * as RegistryRoutes from "./registry"
 
 import { z } from "zod"
 
+import { AgentPlugin } from "../agent-plugin"
 import { Audit } from "../audit"
 import { Guardrail } from "../guardrail"
 import { Manifest } from "../manifest"
@@ -181,4 +182,10 @@ export const registry = {
     body: Manifest.RegistryImportInput,
     response: Registry.Item,
   },
+} as const
+
+/** Agent Plugins packages imported as drafts. Neither route publishes or contacts a server the package names. */
+export const plugin = {
+  preview: { method: "POST", path: "/api/plugins/preview", body: AgentPlugin.Upload, response: AgentPlugin.Preview },
+  apply: { method: "POST", path: "/api/plugins/apply", body: AgentPlugin.ApplyInput, response: AgentPlugin.Preview },
 } as const

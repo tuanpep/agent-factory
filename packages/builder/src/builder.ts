@@ -96,6 +96,7 @@ import { MemorySemantic } from "./memory-semantic"
 import { KnowledgeStore } from "./knowledge-store"
 import { ManifestExport } from "./manifest-export"
 import { ManifestImport } from "./manifest-import"
+import { PluginImport } from "./plugin-import"
 import { MarketplaceCatalog } from "./marketplace"
 import { Connections } from "./connections"
 import { Toolboxes } from "./toolboxes"
@@ -744,6 +745,8 @@ export interface Info extends Host.Info {
     runs(agentID: string, caseID: string): Promise<AgentTest.Run[] | undefined>
     getRun(agentID: string, runID: string): Promise<AgentTest.Run | undefined>
   }
+  /** Agent Plugins packages imported as skill and MCP server drafts. */
+  plugins: PluginImport.Info
   /** Parts agents reuse: policies, guardrails, skills and prompt blocks. */
   registry: {
     list(query?: Registry.ListQuery, actor?: Auth.Actor): Registry.Summary[]
@@ -4015,6 +4018,24 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     connections: connections.connections,
     marketplace: marketplace.marketplace,
     toolboxes: toolboxes.toolboxes,
+    plugins: PluginImport.create({
+      links: options.registry,
+      sync: () => serialize(async () => {}),
+      skills: pluginSkills(),
+      servers: {
+        target: toolboxes.imports.target,
+        check: toolboxes.imports.check,
+        async save(spec, previous, actor) {
+          const saved = await toolboxes.imports.save(spec, previous, actor)
+          if (!saved) return undefined
+          if ("detail" in saved) {
+            const revision = toolboxes.imports.target(saved.detail.id)?.revision ?? 0
+            return { id: saved.detail.id, revision }
+          }
+          return { message: ("errors" in saved ? saved.errors : saved.conflict.fields)[0]?.message ?? "Refused" }
+        },
+      },
+    }),
     catalogTools: (query, actor) =>
       workspaces.scoped(
         "toolbox",
@@ -6584,10 +6605,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     )
     if (actor && !workspaces.enforced()) Access.requireRegistryAdmin(actor)
     if (itemID !== undefined && !existing) return undefined
-    if (actor && workspaces.enforced()) {
-      if (existing) workspaces.requireRole(workspaceID, actor, "builder")
-      else workspaces.creationWorkspace(actor)
-    }
+    if (actor) requireImportRole(existing, workspaceID, actor)
     if (taken) return { errors: [{ path: ["name"], message: `A ${kind} named '${manifest.name}' already exists` }] }
     if (existing && actor) requireItemMaintainer(existing.id, actor)
     if (existing && existing.kind !== kind)
@@ -6696,6 +6714,63 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     if (kind === "skill" && existing?.kind === "skill")
       await releaseUnreferencedFiles(existing.spec.files.filter((file) => !files.some((entry) => entry.id === file.id)))
     return { item: itemView(saved.item) }
+  }
+
+  function requireImportRole(existing: Registry.Item | undefined, workspaceID: string, actor: Auth.Actor): void {
+    if (!workspaces.enforced()) return Access.requireRegistryAdmin(actor)
+    if (existing) workspaces.requireRole(workspaceID, actor, "builder")
+    else workspaces.creationWorkspace(actor)
+  }
+
+  /** The skill half of an Agent Plugin import: `importItem`, its permissions, and a dry run of them. */
+  function pluginSkills(): PluginImport.Input["skills"] {
+    return {
+      target(id) {
+        const item = items.get(id)
+        return item?.kind === "skill"
+          ? { name: item.name, category: item.category, revision: itemRevisions.get(id) ?? 0 }
+          : undefined
+      },
+      check(name, targetID, actor) {
+        const { existing, workspaceID, taken } = importTarget(
+          "registry",
+          targetID !== undefined
+            ? items.get(targetID)
+            : [...items.values()].find(
+                (item) => item.kind === "skill" && item.name.toLowerCase() === name.toLowerCase(),
+              ),
+          targetID !== undefined,
+          actor,
+        )
+        const named = { reason: "name_taken" as const, message: "A skill with this name already exists" }
+        // An item of that name which no earlier import of this entry wrote is someone else's.
+        if (taken || (targetID === undefined ? existing : !existing)) return named
+        const others = [...items.values()].filter((item) => item.id !== targetID && item.kind === "skill")
+        if (others.some((item) => item.name.toLowerCase() === name.toLowerCase())) return named
+        try {
+          requireImportRole(existing, workspaceID, actor)
+          if (existing) requireItemMaintainer(existing.id, actor)
+        } catch (cause) {
+          if (cause instanceof Access.ForbiddenError) return { reason: "not_permitted", message: cause.message }
+          throw cause
+        }
+      },
+      async save(manifest, previous, actor) {
+        const saved = await serialize(() =>
+          importItem(
+            {
+              kind: "skill",
+              manifest,
+              ...(previous ? { itemID: previous.id, expectedDraftRevision: previous.revision } : {}),
+            },
+            actor,
+          ),
+        )
+        if (!saved) return undefined
+        if ("item" in saved) return { id: saved.item.id, revision: itemRevisions.get(saved.item.id) ?? 0 }
+        return { message: ("errors" in saved ? saved.errors : saved.conflict.fields)[0]?.message ?? "Refused" }
+      },
+    }
   }
 
   /** Resolves a Studio provider and model choice through the Model port. */

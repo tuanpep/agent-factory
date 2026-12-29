@@ -2,6 +2,7 @@ export * as RegistryClient from "./registry"
 
 import type { z } from "zod"
 
+import type { AgentPlugin } from "../agent-plugin"
 import { Api } from "../api"
 import type { Registry } from "../registry"
 import { ClientTransport } from "./transport"
@@ -170,6 +171,12 @@ export function create({ send, read }: ClientTransport.Transport) {
           created: response.status === 201,
         }
       },
+    },
+    plugin: {
+      preview: async (input: AgentPlugin.Upload) =>
+        read(await send(Api.routes.plugin.preview, { body: input }), Api.routes.plugin.preview.response),
+      apply: async (input: AgentPlugin.ApplyInput) =>
+        read(await send(Api.routes.plugin.apply, { body: input }), Api.routes.plugin.apply.response),
     },
   }
 }

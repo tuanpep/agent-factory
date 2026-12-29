@@ -51,6 +51,90 @@ export const PluginManifest = z.strictObject({
 })
 export type PluginManifest = z.infer<typeof PluginManifest>
 
+/** Why a preview leaves an item out or cannot write it. Clients translate the code; `message` is English detail. */
+export const Reason = z.enum([
+  "code_not_run",
+  "sse_unsupported",
+  "env_reference",
+  "credential_in_url",
+  "invalid",
+  "name_taken",
+  "prefix_taken",
+  "not_permitted",
+])
+export type Reason = z.infer<typeof Reason>
+
+/** Most bytes of an upload body: the package limit as base64, plus room for the paths. */
+export const MAX_UPLOAD_BODY_BYTES = Math.ceil((MAX_PACKAGE_BYTES * 4) / 3) + 2 * MAX_DOCUMENT_BYTES
+
+/**
+ * A package as a list of its regular files, so it cannot hold links. `source` says where it came from (a folder or
+ * archive name) and is only recorded.
+ */
+export const Upload = z.strictObject({
+  source: z.string().min(1).max(500),
+  files: z
+    .array(z.strictObject({ path: z.string().min(1).max(500), content: z.base64() }))
+    .min(1)
+    .max(MAX_ENTRIES),
+})
+export type Upload = z.infer<typeof Upload>
+
+/**
+ * `items` names the preview keys to write. Without it everything to create or update is written, except updates that
+ * would overwrite a draft changed here since the last import (`edited`).
+ */
+export const ApplyInput = Upload.extend({
+  items: z
+    .array(z.string())
+    .max(MAX_ENTRIES * 2)
+    .optional(),
+})
+export type ApplyInput = z.infer<typeof ApplyInput>
+
+export const Item = z.object({
+  /** `<kind>:<name>`, what `ApplyInput.items` selects. */
+  key: z.string(),
+  kind: z.enum(["skill", "mcp", "hook", "file"]),
+  name: z.string(),
+  path: z.string(),
+  action: z.enum(["create", "update", "unchanged", "conflict", "skipped"]),
+  reason: Reason.optional(),
+  message: z.string().optional(),
+  /** The draft an update, unchanged or written item points at. */
+  targetID: z.string().optional(),
+  /** Skills: the attached files. They are stored and never run. */
+  files: z.array(z.string()).optional(),
+  /** MCP servers: the address. It is not contacted until someone tests, syncs or publishes the draft. */
+  url: z.string().optional(),
+  /** MCP servers: headers whose values were dropped as credentials; ask for a secret for each. */
+  secretHeaders: z.array(z.string()).optional(),
+  /** The draft was changed here since the last import, and an update would replace that. */
+  edited: z.boolean().optional(),
+  /** What the draft was last imported from. */
+  previous: z.object({ version: z.string().optional(), source: z.string() }).optional(),
+  /** Set by apply on what it wrote. */
+  applied: z.boolean().optional(),
+})
+export type Item = z.infer<typeof Item>
+
+export const Preview = z.object({
+  plugin: z.object({ name: z.string(), version: z.string().optional(), source: z.string() }),
+  items: z.array(Item),
+})
+export type Preview = z.infer<typeof Preview>
+
+const CREDENTIAL_HEADER = /auth|cookie|token|key|secret|passw|credential|session|signature|bearer|(^|-)pat($|-)/i
+const CREDENTIAL_VALUE =
+  /^(bearer|basic|token|apikey|digest)\s+\S|(sk[-_]|gh[opsur]_|github_pat_|glpat-|xox[abprs]-|xone_pat_|AKIA|AIza|eyJ)[\w-]{8,}/i
+
+/** Whether a header or query value looks like a credential. It errs towards yes: asking again costs little. */
+export function looksSecret(name: string, value: string) {
+  if (value === "") return false
+  if (CREDENTIAL_HEADER.test(name) || CREDENTIAL_VALUE.test(value)) return true
+  return /^[\w+=.-]{24,}$/.test(value) && /[a-z]/i.test(value) && /\d/.test(value)
+}
+
 /** A remote MCP server we could use: Streamable HTTP with literal headers. */
 export interface Server {
   name: string
@@ -68,6 +152,7 @@ export interface Issue {
 export interface Skipped {
   path: string
   name: string
+  code: Reason
   reason: string
 }
 
@@ -189,19 +274,28 @@ export function parseServer(name: string, value: unknown): ParsedServer {
   const parsed = ServerEntry.safeParse(value)
   if (!parsed.success) return { invalid: issues(path, parsed.error) }
   const entry = parsed.data
-  const skip = (reason: string, paths: string[] = []) => ({ skipped: { path, name, reason }, paths })
+  const skip = (code: Reason, reason: string, paths: string[] = []) => ({
+    skipped: { path, name, code, reason },
+    paths,
+  })
   if (entry.type === "stdio")
     return skip(
+      "code_not_run",
       CODE_NOT_RUN,
       [entry.command, entry.cwd?.replace("${PLUGIN_ROOT}", ".")].filter((found) => found?.startsWith(".") === true) as [
         string,
       ],
     )
-  if (entry.type === "sse") return skip("The legacy HTTP+SSE transport is not supported")
+  if (entry.type === "sse") return skip("sse_unsupported", "The legacy HTTP+SSE transport is not supported")
   const headers = entry.headers ?? {}
   // A package's headers are literal text, but a toolbox would fill this in from the server's environment.
   if ([entry.url, ...Object.values(headers)].some((text) => text.includes("${env:")))
-    return skip("${env:NAME} would read the server's environment, so it cannot be kept as literal text")
+    return skip(
+      "env_reference",
+      "${env:NAME} would read the server's environment, so it cannot be kept as literal text",
+    )
+  if ([...new URL(entry.url).searchParams].some(([key, value]) => looksSecret(key, value)))
+    return skip("credential_in_url", "The URL carries what looks like a credential")
   return { server: { name, url: entry.url, headers }, paths: [] }
 }
 
@@ -218,6 +312,7 @@ export function parseHooks(value: unknown): { skipped: Skipped[]; invalid: Issue
         skipped: Object.keys(parsed.data.hooks).map((name) => ({
           path: `hooks.json#hooks.${name}`,
           name,
+          code: "code_not_run" as const,
           reason: CODE_NOT_RUN,
         })),
         invalid: [],

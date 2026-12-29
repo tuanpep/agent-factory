@@ -1938,8 +1938,16 @@ adapters.forEach(([name, skip, open]) => {
         }
         await store.create(head, draft)
         const draftHead = { ...head, draftVersion: 2, updatedAt: now }
-        const updatedDraft = { ...draft, version: 2, hash: "d".repeat(64), spec: { ...input, description: "Updated." } }
+        const updatedDraft = {
+          ...draft,
+          version: 2,
+          hash: "d".repeat(64),
+          spec: { ...input, description: "Updated." },
+          held: true,
+        }
         await store.save(draftHead, updatedDraft)
+        // A held draft stays held after a reload, or a restart would contact an imported server.
+        expect((await store.load()).versions.find((found) => found.version === 2)?.held).toBe(true)
         const publishedHead = { ...draftHead, publishedVersion: 3, updatedAt: now }
         const published = {
           ...updatedDraft,
@@ -1947,6 +1955,7 @@ adapters.forEach(([name, skip, open]) => {
           hash: "b".repeat(64),
           status: "published" as const,
           publishedAt: now,
+          held: undefined,
         }
         const snapshots = [
           {
@@ -2505,7 +2514,8 @@ test("toolbox migrations keep the shipped semver step at version 4 and append ma
   const steps = PostgresToolboxStore.migration.steps
   expect(steps[3]).toContain("ADD COLUMN semver")
   expect(steps[4]).toContain("CREATE TABLE toolbox_maintainer")
-  expect(steps.at(-1)).toContain("DROP TABLE IF EXISTS mcp_tool_review")
+  expect(steps[8]).toContain("DROP TABLE IF EXISTS mcp_tool_review")
+  expect(steps[9]).toContain("ADD COLUMN held")
 })
 
 test.skipIf(!databaseURL)(

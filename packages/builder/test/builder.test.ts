@@ -2092,6 +2092,20 @@ const registryAdapters: [string, boolean, () => Promise<RegistryStore.Store & As
 
 registryAdapters.forEach(([name, skip, open]) => {
   describe.skipIf(skip)(`registry store: ${name}`, () => {
+    test("keeps one plugin link per plugin entry", async () => {
+      await using store = await open()
+      const plugin = Id.create("policy")
+      const link = { plugin, kind: "skill" as const, name: "refunds", targetID: "a", source: "a.zip", digest: "1" }
+      await store.savePluginLink({ ...link, revision: 1 })
+      await store.savePluginLink({ ...link, kind: "mcp", revision: 1, version: "1.0" })
+      await store.savePluginLink({ ...link, targetID: "b", digest: "2", revision: 2 })
+      expect((await store.pluginLinks(plugin)).toSorted((a, b) => a.kind.localeCompare(b.kind))).toEqual([
+        { ...link, kind: "mcp", revision: 1, version: "1.0" },
+        { ...link, targetID: "b", digest: "2", revision: 2 },
+      ])
+      expect(await store.pluginLinks("another")).toEqual([])
+    })
+
     test("keeps items across create, update and remove, and keeps the ceiling", async () => {
       await using store = await open()
       const id = Id.create("policy")

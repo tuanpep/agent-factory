@@ -38,6 +38,11 @@ export interface VersionRecord {
   envFallback: boolean
   createdAt: string
   publishedAt: string | null
+  /**
+   * An imported draft whose MCP server has not been contacted: it is connected by nothing but a person testing,
+   * syncing or publishing it.
+   */
+  held?: boolean
 }
 
 export interface SnapshotRecord {

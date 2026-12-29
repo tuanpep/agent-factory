@@ -277,6 +277,9 @@ export const MATRIX: Record<string, Policy> = {
   "registry.removeFile": "authenticated",
   "registry.export": "authenticated",
   "registry.import": "admin-recent",
+  // The handler adds what writing a skill by hand needs; MCP server drafts need what creating a toolbox does.
+  "plugin.preview": "authenticated",
+  "plugin.apply": "authenticated",
   "registry.maintainers": "authenticated",
   "registry.changes": "authenticated",
   "registry.openChange": "authenticated",

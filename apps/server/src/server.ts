@@ -23,6 +23,7 @@ import { SecretStore } from "@xone/builder/secret-store"
 import { Artifact } from "@xone/contracts/artifact"
 import { Hosts } from "@xone/contracts/hosts"
 import { Knowledge } from "@xone/contracts/knowledge"
+import { AgentPlugin } from "@xone/contracts/agent-plugin"
 import { Registry } from "@xone/contracts/registry"
 import { Trigger } from "@xone/contracts/trigger"
 import { Hono } from "hono"
@@ -45,6 +46,7 @@ import { healthHandlers } from "./handlers/health"
 import { knowledgeHandlers } from "./handlers/knowledge"
 import { memoryHandlers } from "./handlers/memory"
 import { permissionHandlers } from "./handlers/permission"
+import { pluginHandlers } from "./handlers/plugin"
 import { providerHandlers } from "./handlers/provider"
 import { registryHandlers } from "./handlers/registry"
 import { runHandlers } from "./handlers/run"
@@ -77,6 +79,9 @@ export const SESSION_CLEANUP_MS = 60 * 60 * 1000
 /** File uploads and manifest imports, which may carry files as large as a skill upload. */
 const UPLOAD =
   /^\/api\/(registry\/(?:[^/]+\/files|import)|agents\/import|sessions\/[^/]+\/files|knowledge\/[^/]+\/documents)$/
+/** Agent Plugin packages arrive as base64 file lists. */
+const PLUGIN = /^\/api\/plugins\/(preview|apply)$/
+
 /** Inbound webhook and channel calls get a much smaller JSON body cap than the rest of the API. */
 const WEBHOOK = /^\/api\/(triggers\/webhook\/[^/]+|channels\/[^/]+\/events)$/
 
@@ -85,12 +90,15 @@ const limit = (maxSize: number) =>
 const jsonLimit = limit(MAX_BODY_BYTES)
 const uploadLimit = limit(Math.max(Registry.MAX_FILE_BYTES, Artifact.MAX_UPLOAD_BYTES, Knowledge.MAX_DOCUMENT_BYTES))
 const webhookLimit = limit(Trigger.WEBHOOK_MAX_BODY_BYTES)
+const pluginLimit = limit(AgentPlugin.MAX_UPLOAD_BODY_BYTES)
 const routeLimit = (method: string, path: string) =>
   method === "POST" && UPLOAD.test(path)
     ? uploadLimit
-    : method === "POST" && WEBHOOK.test(path)
-      ? webhookLimit
-      : jsonLimit
+    : method === "POST" && PLUGIN.test(path)
+      ? pluginLimit
+      : method === "POST" && WEBHOOK.test(path)
+        ? webhookLimit
+        : jsonLimit
 
 type Application = {
   builder: Builder.Info
@@ -498,6 +506,7 @@ export function create(
       .route("/", waitHandlers(app))
       .route("/", writeHandlers(app))
       .route("/", registryHandlers(app, identity))
+      .route("/", pluginHandlers(app))
       .route("/", settingsHandlers(app, { holders }))
       .route("/", usageHandlers(app))
       .route("/", marketplaceHandlers(app, identity))

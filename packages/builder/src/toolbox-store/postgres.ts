@@ -273,6 +273,8 @@ const STEPS = [
   END
   $cleanup$;
   DROP TABLE IF EXISTS mcp_tool_review;`,
+  // Imported MCP drafts must not be connected on their own, in this process or after a restart.
+  `ALTER TABLE toolbox_version ADD COLUMN held BOOLEAN NOT NULL DEFAULT false;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "toolbox", steps: STEPS }
@@ -311,6 +313,7 @@ interface VersionRow {
   reverted_from: number | null
   deprecated_at: Date | string | null
   yanked_at: Date | string | null
+  held: boolean
   owner_id: string | null
   env_fallback: boolean
   created_at: Date | string
@@ -413,6 +416,7 @@ function readVersion(row: VersionRow): VersionRecord {
     envFallback: row.env_fallback,
     createdAt: iso(row.created_at),
     publishedAt: row.published_at === null ? null : iso(row.published_at),
+    ...(row.held ? { held: true } : {}),
   }
 }
 
@@ -492,11 +496,11 @@ export function connect(sql: SQL): Store {
     const semver = version.status === "draft" ? null : (version.semver ?? null)
     await executor`INSERT INTO toolbox_version
       (id, version, semver, spec, hash, status, note, reverted_from, deprecated_at, yanked_at, owner_id, env_fallback,
-        created_at, published_at)
+        created_at, published_at, held)
       VALUES (${version.id}, ${version.version}, ${semver}, ${json(version.spec)}::text::json, ${version.hash},
         ${version.status}, ${version.note}, ${version.revertedFrom}, ${version.deprecatedAt ?? null}::timestamptz,
         ${version.yankedAt ?? null}::timestamptz, ${version.ownerID}, ${version.envFallback},
-        ${version.createdAt}::timestamptz, ${version.publishedAt}::timestamptz)`
+        ${version.createdAt}::timestamptz, ${version.publishedAt}::timestamptz, ${version.held ?? false})`
     for (const snapshot of snapshots) {
       await executor`INSERT INTO tool_definition_snapshot (toolbox_id, version, tool_name, definition, hash)
         VALUES (${snapshot.toolboxID}, ${snapshot.version}, ${snapshot.toolName},
@@ -580,7 +584,7 @@ export function connect(sql: SQL): Store {
         sql<
           VersionRow[]
         >`SELECT id, version, semver, spec::text AS spec, hash, status, note, reverted_from, deprecated_at, yanked_at,
-              owner_id, env_fallback, created_at, published_at
+              owner_id, env_fallback, created_at, published_at, held
             FROM toolbox_version ORDER BY id, version`,
         sql<SnapshotRow[]>`SELECT toolbox_id, version, tool_name, definition::text AS definition, hash
             FROM tool_definition_snapshot ORDER BY toolbox_id, version, tool_name`,
