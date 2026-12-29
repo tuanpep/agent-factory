@@ -100,6 +100,20 @@ export interface LabelGateRecord {
   gate: Registry.LabelGate
 }
 
+/** The draft an Agent Plugin entry was imported into, so that importing it again updates the same one. */
+export interface PluginLink {
+  plugin: string
+  kind: "skill" | "mcp"
+  /** The entry's name in the package. */
+  name: string
+  targetID: string
+  version?: string
+  source: string
+  /** Hash of what the import wrote, and the draft revision it left. */
+  digest: string
+  revision: number
+}
+
 /** Thrown by the store when a change request write loses a revision race. */
 export class ConflictError extends Error {
   override name = "RegistryChangeConflict"
@@ -153,6 +167,9 @@ export interface Store {
   /** Every label gate, regardless of item. */
   labelGates(): Promise<LabelGateRecord[]>
   saveLabelGate(record: LabelGateRecord): Promise<void>
+  pluginLinks(plugin: string): Promise<PluginLink[]>
+  /** Inserts, or replaces the link with the same plugin, kind and name. */
+  savePluginLink(link: PluginLink): Promise<void>
   /** The policy item that caps every agent, or null for the platform settings `permission`. */
   ceiling(): Promise<string | null>
   setCeiling(policyID: string | null, expectedRevision: number): Promise<Revision.Entry<string | null>>
@@ -175,6 +192,7 @@ export function memory(): Store {
   const maintainerRecords = new Map<string, string[]>()
   const changeRecords = new Map<string, ChangeRequestRecord>()
   const gates = new Map<string, LabelGateRecord>()
+  const pluginLinks = new Map<string, PluginLink>()
   const config = {
     ceiling: { value: null as string | null, revision: 0 },
     preferences: { value: { pinnedAgentIDs: [] } as Preferences.Info, revision: 0 },
@@ -215,6 +233,10 @@ export function memory(): Store {
     settings: { value: clone(config.settings.value), revision: config.settings.revision },
   })
   return {
+    pluginLinks: async (plugin) => clone([...pluginLinks.values()].filter((link) => link.plugin === plugin)),
+    async savePluginLink(link) {
+      pluginLinks.set(JSON.stringify([link.plugin, link.kind, link.name]), clone(link))
+    },
     list: async () => [...records.values()].map((entry) => withLabels(entry.value)),
     entries: async () => [...records.values()].map(cloneItem),
     async create(item) {

@@ -24,6 +24,10 @@ live registry, and wires the engine to it. Any save or settings update recompile
   The unified `config`/`config_version` store proposal remains a future cross-cutting migration.
 - `agent-plugin-folder.ts` reads an untrusted Agent Plugins folder with `@xone/contracts/agent-plugin`. It saves, runs
   and fetches nothing, and every path goes through its link check.
+- `plugin-import.ts` previews and applies an uploaded package as drafts, through the same writes and permissions as by
+  hand, and records each draft's plugin in the registry store. An imported MCP draft is `held`: saving, starting,
+  reloading and settings changes connect to none; only a test, sync or publish does. A new path that connects
+  toolbox versions checks `held` too.
 - `secret-box.ts` seals with a purpose, owner and name. A new sealed field also goes into `rewrap.ts`, or key rotation
   misses it and removing the old key loses it.
 - `secrets.ts` holds Phase 1 environment-backed secret references and `values()` redaction; `hash.ts` owns canonical

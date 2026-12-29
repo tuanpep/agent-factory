@@ -224,11 +224,16 @@ export async function create(deps: Input) {
     }
   }
 
+  /** An imported draft that nobody has tested, synced or published yet. Nothing here connects to it. */
+  function isHeld(version: ToolboxStore.VersionRecord | undefined) {
+    return version?.held === true && version.status === "draft"
+  }
+
   function mcpTargets(heads: ToolboxStore.HeadRecord[], versions: ToolboxStore.VersionRecord[]) {
     const active = new Set(heads.flatMap((head) => (head.deletedAt ? [] : [head.id])))
     return new Map(
       versions.flatMap((version) => {
-        const found = active.has(version.id) ? mcpSourceOf(version.spec) : undefined
+        const found = active.has(version.id) && !isHeld(version) ? mcpSourceOf(version.spec) : undefined
         if (!found) return []
         const target = mcpTargetOf(version.spec, found.source, version, version.version)
         return [[target.id, target] as const]
@@ -1131,6 +1136,7 @@ export async function create(deps: Input) {
     input: Toolbox.Input | Toolbox.UpdateInput,
     previous: ToolboxStore.HeadRecord | undefined,
     actor: Auth.Actor,
+    imported = false,
   ): Promise<Builder.SavedToolbox> {
     if (!previous && actor) deps.authorizeCreate?.(actor)
     await refreshConnections()
@@ -1228,6 +1234,8 @@ export async function create(deps: Input) {
       envFallback,
       createdAt: now,
       publishedAt: null,
+      // Editing a held draft keeps it held while the server it names stays the same.
+      ...(imported || (previous && isHeld(draftOf(previous)) && sameServer(previousSpec, spec)) ? { held: true } : {}),
     }
     if (previous) {
       const failed = await toolboxStore.save(head, version, expectedOf(previous)).then(
@@ -1254,10 +1262,41 @@ export async function create(deps: Input) {
       id,
       [...versionsOf(id), version].sort((a, b) => a.version - b.version),
     )
-    await startToolboxMcpVersion(head, version.version, spec)
+    if (!isHeld(version)) await startToolboxMcpVersion(head, version.version, spec)
     refresh()
     if (!previous) await placed?.(head.id, actor)
     return { detail: detailOf(head) }
+  }
+
+  function sameServer(before: Toolbox.Spec | undefined, after: Toolbox.Spec) {
+    const found = before && mcpSourceOf(before)
+    const next = mcpSourceOf(after)
+    return !!found && !!next && Hash.sha256(found.source.transport) === Hash.sha256(next.source.transport)
+  }
+
+  /** Why an imported draft could not be saved, checked without saving it or contacting its server. */
+  function importCheck(spec: Toolbox.Spec, toolboxID: string | undefined, actor: Auth.Actor) {
+    const previous = toolboxID === undefined ? undefined : activeHead(toolboxID)
+    try {
+      if (previous && (hidden?.(previous.id, actor) || !canReadHead(previous, actor)))
+        return { reason: "name_taken" as const, message: "A toolbox with this name already exists" }
+      if (previous) requireMaintain(previous, actor)
+      else deps.authorizeCreate?.(actor)
+    } catch (cause) {
+      if (cause instanceof Access.ForbiddenError) return { reason: "not_permitted" as const, message: cause.message }
+      throw cause
+    }
+    const others = [...toolboxHeads.values()].filter((head) => !head.deletedAt && head.id !== previous?.id)
+    if (others.some((head) => head.name.toLowerCase() === spec.name.toLowerCase()))
+      return { reason: "name_taken" as const, message: `A toolbox named '${spec.name}' already exists` }
+    if (others.some((head) => draftOf(head)?.spec.prefix === spec.prefix))
+      return { reason: "prefix_taken" as const, message: `Another toolbox uses the prefix '${spec.prefix}'` }
+    const owner = previous ? previous.ownerID : actor.id
+    const errors = validateSpec(spec, owner, previous ? previous.envFallback : actor.role === "admin", previous?.id)
+    const [error] = previous
+      ? [...credentialErrors(spec, previous, actor, [draftOf(previous)?.spec, publishedOf(previous)?.spec]), ...errors]
+      : errors
+    return error ? { reason: "invalid" as const, message: error.message } : undefined
   }
 
   async function forkToolbox(
@@ -1292,7 +1331,8 @@ export async function create(deps: Input) {
       prefix: parsed.data.prefix,
       description: parsed.data.description,
     }
-    return saveToolbox(spec, undefined, actor)
+    // A copy of a held draft is held too: forking is no more a test or a review than importing was.
+    return saveToolbox(spec, undefined, actor, isHeld(source))
   }
 
   function validateToolbox(head: ToolboxStore.HeadRecord): Toolbox.Validation {
@@ -2776,7 +2816,7 @@ export async function create(deps: Input) {
     if (!head || head.deletedAt) return
     await Promise.all(
       versionsOf(toolboxID).flatMap((version) => {
-        if (version.version === skipVersion) return []
+        if (version.version === skipVersion || isHeld(version)) return []
         const found = mcpSourceOf(version.spec)
         if (!found) return []
         return [mcp.start(mcpTargetOf(version.spec, found.source, version, version.version))]
@@ -2797,6 +2837,24 @@ export async function create(deps: Input) {
         return found ? [mcp.close(mcpSourceKey(toolboxID, version.version, found.source.id))] : []
       }),
     )
+  }
+
+  /** What an Agent Plugin import needs: the draft it wrote before, a dry run, and a save that connects to nothing. */
+  const imports = {
+    target(toolboxID: string) {
+      const head = activeHead(toolboxID)
+      const draft = head && draftOf(head)
+      return head && draft ? { spec: draft.spec, revision: head.draftVersion } : undefined
+    },
+    check: importCheck,
+    save: (spec: Toolbox.Spec, previous: { id: string; revision: number } | undefined, actor: Auth.Actor) =>
+      serialize(async (): Promise<Builder.SavedToolbox | undefined> => {
+        if (!previous) return saveToolbox(spec, undefined, actor, true)
+        const head = activeHead(previous.id)
+        if (!head) return undefined
+        requireMaintain(head, actor)
+        return saveToolbox({ ...spec, expectedDraftVersion: previous.revision }, head, actor, true)
+      }),
   }
 
   const toolboxes: Builder.Info["toolboxes"] & { maintainerIDs(id: string): string[] } = {
@@ -3108,6 +3166,7 @@ export async function create(deps: Input) {
 
   return {
     toolboxes,
+    imports,
     catalogTools,
     catalogCategories,
     auditToolboxCalls,

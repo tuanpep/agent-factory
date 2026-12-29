@@ -179,6 +179,19 @@ const STEPS = [
       gate    JSON NOT NULL,
       PRIMARY KEY (item_id, label)
     );`,
+  // Which draft each Agent Plugin entry was imported into. A skill or toolbox, so no foreign key: a link to a deleted
+  // draft is replaced by the next import.
+  `CREATE TABLE registry_plugin_link (
+      plugin    TEXT NOT NULL,
+      kind      TEXT NOT NULL,
+      name      TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      version   TEXT,
+      source    TEXT NOT NULL,
+      digest    TEXT NOT NULL,
+      revision  INTEGER NOT NULL,
+      PRIMARY KEY (plugin, kind, name)
+    );`,
 ]
 
 export const migration: Migrations.Plan = { scope: "registry", steps: STEPS }
@@ -586,6 +599,25 @@ export function connect(sql: SQL): RegistryStore.Store {
         label: row.label,
         gate: Registry.LabelGate.parse(JSON.parse(row.gate)),
       }))
+    },
+    async pluginLinks(plugin) {
+      const rows: (Omit<RegistryStore.PluginLink, "targetID" | "version"> & {
+        target_id: string
+        version: string | null
+      })[] = await sql`SELECT plugin, kind, name, target_id, version, source, digest, revision::int AS revision
+        FROM registry_plugin_link WHERE plugin = ${plugin}`
+      return rows.map(({ target_id, version, ...row }) => ({
+        ...row,
+        targetID: target_id,
+        ...(version === null ? {} : { version }),
+      }))
+    },
+    async savePluginLink(link) {
+      await sql`INSERT INTO registry_plugin_link (plugin, kind, name, target_id, version, source, digest, revision)
+        VALUES (${link.plugin}, ${link.kind}, ${link.name}, ${link.targetID}, ${link.version ?? null}, ${link.source},
+          ${link.digest}, ${link.revision})
+        ON CONFLICT (plugin, kind, name) DO UPDATE SET target_id = excluded.target_id, version = excluded.version,
+          source = excluded.source, digest = excluded.digest, revision = excluded.revision`
     },
     async saveLabelGate({ itemID, label, gate }) {
       await sql`INSERT INTO registry_label_gate (item_id, label, gate)

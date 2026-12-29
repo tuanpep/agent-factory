@@ -45,6 +45,7 @@ export const routes = {
   review: ToolboxRoutes.review,
   audit: PlatformRoutes.audit,
   registry: RegistryRoutes.registry,
+  plugin: RegistryRoutes.plugin,
   usage: PlatformRoutes.usage,
   settings: PlatformRoutes.settings,
   artifact: RunRoutes.artifact,
