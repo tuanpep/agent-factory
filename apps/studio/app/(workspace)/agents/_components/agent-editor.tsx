@@ -43,6 +43,7 @@ import { withQuery, writeParam } from "@/app/_lib/list-search";
 import { agentPathLabels, outputIssues } from "../_lib/agent-form";
 import { parseAgentEditorTab, type AgentEditorTab } from "../_lib/history";
 import { BUILD_SECTIONS, issueCounts, issueSection } from "../_lib/workbench";
+import { A2aPanel } from "./a2a-panel";
 import { AgentChanges } from "./agent-changes";
 import { AgentMemoryPanel } from "./agent-memory-panel";
 import { useAgentMenu } from "./agent-menu";
@@ -420,6 +421,7 @@ export function AgentEditor({
       )}
       <EffectiveConfiguration effective={detail.effective} saved />
       {id && <McpPanel agentID={id} spec={detail.spec} />}
+      {id && <A2aPanel agentID={id} live={state.live} admin={admin} />}
     </Stack>
   );
   const tryIt = (side: boolean) => (

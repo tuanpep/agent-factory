@@ -1489,6 +1489,38 @@
       "createKey": "Create an agent key",
       "tool": "Tool as MCP clients see it"
     },
+    "a2a": {
+      "title": "Use from other agents",
+      "description": "Another agent or orchestrator can call this agent over A2A 1.0 (JSON-RPC).",
+      "usage": "A2A runs in Usage",
+      "blocked": "Other agents cannot call this agent yet",
+      "blockers": {
+        "disabled": "A2A is turned off. An administrator turns it on with a2aServer.enabled in the platform settings (PUT /api/settings).",
+        "subagent": "The live version is a subagent, which is not offered over A2A.",
+        "description": "The live version has no description. Add one, then publish.",
+        "inputs": "The live version requires input fields, and an A2A message carries only text.",
+        "files": "The live version requires files, and an A2A message carries only text."
+      },
+      "unpublishedTitle": "Publish this agent first",
+      "unpublished": "Nothing is live yet, so an agent key cannot call it. Publish a version and make it live, then come back for the card address and an example.",
+      "card": "Agent card address",
+      "copyCard": "Copy address",
+      "authentication": "Authentication",
+      "authenticationHint": "Send Authorization: Bearer with an agent key on every request. The agent card needs it too, so configure the caller to send the key when it reads the card. A personal access token with read and write access also works. A key is shown only once, when it is created.",
+      "createKey": "Create an agent key for the caller",
+      "askAdmin": "Ask an administrator for an agent key.",
+      "example": "Example: read the card and send a message",
+      "copyExample": "Copy example",
+      "works": "What works over A2A",
+      "capabilities": {
+        "answers": "Answers: SendMessage waits for the result. SendStreamingMessage sends the task, then the result when the run ends, not word by word. GetTask and CancelTask work too.",
+        "followUp": "Follow-ups: with a personal access token, send the returned contextId to continue. With an agent key, each message starts a new conversation.",
+        "questions": "Questions: supported. The task becomes input required; answer with a message carrying its taskId.",
+        "approvals": "Approvals: not supported. A tool that needs approval is refused and the run continues without it.",
+        "notifications": "Push notifications: not supported. Poll with GetTask or use streaming.",
+        "files": "Files: files the agent writes come back with download links that need the same key. You cannot send files."
+      }
+    },
     "versionMode": "Version range",
     "versionModes": {
       "exact": "Exact",

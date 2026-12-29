@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
+import { Suspense } from "react";
 
+import { LoadState } from "@/app/_components/load-state";
+import { PageContainer } from "@/app/_components/page-container";
 import { UsagePage } from "./_components/usage-page";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -9,5 +12,15 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default function Page() {
-  return <UsagePage />;
+  return (
+    <Suspense
+      fallback={
+        <PageContainer variant="full">
+          <LoadState />
+        </PageContainer>
+      }
+    >
+      <UsagePage />
+    </Suspense>
+  );
 }

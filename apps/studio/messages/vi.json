@@ -1491,6 +1491,38 @@
       "createKey": "Tạo khóa cho trợ lý",
       "tool": "Công cụ như ứng dụng khách MCP thấy"
     },
+    "a2a": {
+      "title": "Dùng từ trợ lý khác",
+      "description": "Trợ lý hoặc hệ thống điều phối khác có thể gọi trợ lý này qua A2A 1.0 (JSON-RPC).",
+      "usage": "Lượt chạy A2A trong Mức sử dụng",
+      "blocked": "Trợ lý khác chưa thể gọi trợ lý này",
+      "blockers": {
+        "disabled": "A2A đang tắt. Quản trị viên bật bằng a2aServer.enabled trong cài đặt nền tảng (PUT /api/settings).",
+        "subagent": "Phiên bản đang dùng là trợ lý phụ, không được cung cấp qua A2A.",
+        "description": "Phiên bản đang dùng chưa có mô tả. Hãy thêm mô tả rồi xuất bản.",
+        "inputs": "Phiên bản đang dùng yêu cầu các trường đầu vào, còn tin nhắn A2A chỉ chứa văn bản.",
+        "files": "Phiên bản đang dùng yêu cầu tệp, còn tin nhắn A2A chỉ chứa văn bản."
+      },
+      "unpublishedTitle": "Hãy xuất bản trợ lý này trước",
+      "unpublished": "Chưa có phiên bản nào được đưa vào sử dụng nên khóa của trợ lý không gọi được. Hãy xuất bản và đưa một phiên bản vào sử dụng, rồi quay lại để lấy địa chỉ thẻ và ví dụ.",
+      "card": "Địa chỉ thẻ trợ lý (agent card)",
+      "copyCard": "Sao chép địa chỉ",
+      "authentication": "Xác thực",
+      "authenticationHint": "Gửi Authorization: Bearer kèm khóa của trợ lý trong mọi yêu cầu. Việc đọc thẻ trợ lý cũng cần xác thực, nên hãy cấu hình bên gọi gửi khóa khi đọc thẻ. Mã truy cập cá nhân có quyền đọc và ghi cũng dùng được. Khóa chỉ hiển thị một lần, khi được tạo.",
+      "createKey": "Tạo khóa cho bên gọi",
+      "askAdmin": "Hãy nhờ quản trị viên cấp khóa của trợ lý.",
+      "example": "Ví dụ: đọc thẻ và gửi một tin nhắn",
+      "copyExample": "Sao chép ví dụ",
+      "works": "Những gì hoạt động qua A2A",
+      "capabilities": {
+        "answers": "Trả lời: SendMessage chờ đến khi có kết quả. SendStreamingMessage gửi tác vụ, rồi gửi kết quả khi lượt chạy kết thúc, không gửi từng chữ. GetTask và CancelTask cũng dùng được.",
+        "followUp": "Trao đổi tiếp: với mã truy cập cá nhân, gửi lại contextId nhận được để tiếp tục. Với khóa của trợ lý, mỗi tin nhắn bắt đầu một cuộc trò chuyện mới.",
+        "questions": "Câu hỏi: được hỗ trợ. Tác vụ chuyển sang trạng thái cần thông tin; trả lời bằng tin nhắn kèm taskId của tác vụ.",
+        "approvals": "Phê duyệt: chưa hỗ trợ. Công cụ cần phê duyệt sẽ bị từ chối và lượt chạy tiếp tục mà không dùng công cụ đó.",
+        "notifications": "Thông báo đẩy: chưa hỗ trợ. Hãy hỏi bằng GetTask hoặc dùng truyền trực tiếp (streaming).",
+        "files": "Tệp: tệp do trợ lý tạo được trả về kèm liên kết tải xuống, cần cùng khóa đó. Bạn không thể gửi tệp."
+      }
+    },
     "versionMode": "Dải phiên bản",
     "versionModes": {
       "exact": "Chính xác",
