@@ -93,6 +93,7 @@ test("audit.auth route is admin-only and validates its query", async () => {
   expect(invalidType.status).toBe(400)
 })
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("login, logout, password change and user update emit safe audit facts with filters", async () => {
   const ctx = await setup()
   const alice = await userSession(ctx.url, ctx.identity, {
@@ -202,7 +203,7 @@ test("login, logout, password change and user update emit safe audit facts with 
   ]) {
     expect(serialized).not.toContain(secret)
   }
-})
+}, 30_000)
 
 test("rate-limited sign-in attempts emit auth.rate_limited", async () => {
   const ctx = await setup()

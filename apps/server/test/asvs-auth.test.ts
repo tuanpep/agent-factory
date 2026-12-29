@@ -224,6 +224,7 @@ test("cookie-authenticated unsafe routes require an allowed Origin (CSRF), while
   expect(bearerWrite.status).toBe(200)
 })
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("sign-in failures are indistinguishable across unknown, wrong-password and disabled accounts", async () => {
   const ctx = await setup()
   const active = await createUser(ctx, {
@@ -254,8 +255,9 @@ test("sign-in failures are indistinguishable across unknown, wrong-password and 
     expect(body).toEqual({ error: { code: "unauthorized", message: "Invalid email or password" } })
     expect(JSON.stringify(body)).not.toContain(entry.password)
   }
-})
+}, 30_000)
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("sign-in timing does not reveal whether an account exists (dummy hash verify)", async () => {
   const ctx = await setup()
   // Created through the API so the stored hash uses production argon2id parameters, like the dummy hash.
@@ -295,8 +297,9 @@ test("sign-in timing does not reveal whether an account exists (dummy hash verif
   // A missing dummy verify returns almost immediately; both paths must spend comparable argon2id time.
   expect(ratio).toBeGreaterThan(0.25)
   expect(ratio).toBeLessThan(4)
-})
+}, 30_000)
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("public recovery, MFA and SSO routes fail closed and cannot link or overwrite accounts", async () => {
   const ctx = await setup()
   const existing = await createUser(ctx, {
@@ -371,8 +374,9 @@ test("public recovery, MFA and SSO routes fail closed and cannot link or overwri
   )
   expect((await signIn(ctx.url, { email: existing.email, password: "link-password-123" })).status).toBe(200)
   expect((await signIn(ctx.url, { email: existing.email, password: "attacker-password-123" })).status).toBe(401)
-})
+}, 30_000)
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("password sign-in is the only credential exchange; empty requests never create a session", async () => {
   const ctx = await setup()
   const contributor = await createUser(ctx, {
@@ -428,7 +432,7 @@ test("password sign-in is the only credential exchange; empty requests never cre
   })
   expect(emptyLogin.status).toBe(400)
   expect(emptyLogin.headers.get("set-cookie")).toBeNull()
-})
+}, 30_000)
 
 test("session tokens are 256-bit opaque reference tokens stored only as digests with a seven-day absolute lifetime", async () => {
   const ctx = await setup()
@@ -455,6 +459,7 @@ test("session tokens are 256-bit opaque reference tokens stored only as digests 
   expect(Session.MAX_AGE_SECONDS).toBe(7 * 24 * 60 * 60)
 })
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("logout revokes only the current session; password change, reset and disable revoke every session", async () => {
   const ctx = await setup()
   const created = await createUser(ctx, {
@@ -550,8 +555,9 @@ test("logout revokes only the current session; password change, reset and disabl
     (await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${sealedCookieToken}` } })).status,
   ).toBe(401)
   expect((await signIn(ctx.url, { email: credentials.email, password: "reset-sessions-pass-789" })).status).toBe(401)
-})
+}, 30_000)
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("password policy accepts any composition and 64+ characters, preserves exact input, and rejects short passwords", async () => {
   const ctx = await setup()
   const longSimple = "a".repeat(64)
