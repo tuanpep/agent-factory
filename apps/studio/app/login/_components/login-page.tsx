@@ -268,7 +268,7 @@ export function LoginPage() {
               </Button>
             </Stack>
           </form>
-          <SsoProviders />
+          <SsoProviders next={next === "/" ? undefined : next} />
           <Button
             type="button"
             variant="default"

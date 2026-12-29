@@ -1,6 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
-import { sessionFile } from "./e2e/seed";
+import { idpPort, sessionFile } from "./e2e/seed";
 
 const port = Number(process.env.PORT ?? 3102);
 const baseURL = `http://localhost:${port}`;
@@ -28,7 +28,11 @@ export default defineConfig({
   webServer: [
     {
       command: "bun run ../server/test/fixtures/chat-server.ts",
-      env: { CHAT_FIXTURE_PORT: String(serverPort) },
+      env: {
+        CHAT_FIXTURE_PORT: String(serverPort),
+        STUDIO_FIXTURE_ORIGIN: baseURL,
+        STUDIO_FIXTURE_IDP_PORT: String(idpPort),
+      },
       port: serverPort,
       reuseExistingServer: !process.env.CI,
       gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },

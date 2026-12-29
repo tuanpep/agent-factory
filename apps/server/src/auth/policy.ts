@@ -49,6 +49,9 @@ export const MATRIX: Record<string, Policy> = {
   // the consent page calls accept a browser cookie session only.
   "oauth.request": "authenticated",
   "oauth.decide": "recent",
+  // Own apps for anyone; the handlers let only an admin with a recent sign-in name another person's.
+  "oauth.grants": "authenticated",
+  "oauth.removeGrant": "authenticated",
   // Public: the caller is an app without a secret. It proves itself with the single-use code and its PKCE verifier, or
   // with its refresh token. No cookie or other ambient credential is read, so there is nothing to forge from a page.
   "oauth.token": "public",
