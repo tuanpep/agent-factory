@@ -26,10 +26,11 @@ turns on `telemetry.exportContent` (Studio Settings, or `PUT /api/settings`) to 
 and results, error messages and evaluation explanations. Upgrading installs that already export telemetry stop sending
 content until they turn it on.
 
-A W3C `traceparent` header on `POST /api/runs` (and on a session branch) links the caller's span from the run's span.
-The run keeps its own trace ID and has no parent there, and `tracestate` is dropped. An invalid header is ignored. The
-server never sends `traceparent` to a model, tool, MCP server or webhook, and delegated runs get no link. A run finished
-by another process, after a restart, is exported without it. Runs started over A2A or MCP have no link.
+A W3C `traceparent` header on `POST /api/runs` (and on a session branch) links the caller's span from the run's span,
+as does one on an A2A request that starts a task. On an MCP tool call the request's `_meta.traceparent` does, else the
+header. The run keeps its own trace ID and has no parent there, and `tracestate` is dropped. An invalid value is
+ignored. The server never sends `traceparent` to a model, tool, MCP server or webhook, and delegated runs get no link.
+A run finished by another process, after a restart, keeps the link.
 
 The same variables also export service metrics (runs, durations, tool calls, tokens, queue depth, lease recoveries) to
 `/v1/metrics` every 60 seconds. Set `OTEL_METRICS_EXPORTER=none` for a collector that accepts only traces. Queue depth

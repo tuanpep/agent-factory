@@ -39,6 +39,7 @@ import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
 import { type Caller, labelled, runnable, settle } from "../mcp/server"
 import { PublicOrigin } from "../public-origin"
+import { TraceContext } from "../trace-context"
 
 /** What a run gets instead of waiting for a person: this version of the endpoint cannot pass a question back. */
 const UNATTENDED =
@@ -86,7 +87,10 @@ export function a2aHandlers(
         })
       }
       const transport = new JsonRpcTransportHandler(
-        handler(target.caller, target.spec, origin, agentCard, options.cancelWaitMs ?? CANCEL_WAIT_MS),
+        handler(target.caller, target.spec, origin, agentCard, {
+          cancelWaitMs: options.cancelWaitMs ?? CANCEL_WAIT_MS,
+          traceLink: TraceContext.parse(c.req.header("traceparent")),
+        }),
       )
       const answer = await transport.handle(text, context)
       if (!(Symbol.asyncIterator in answer)) return Http.json(answer)
@@ -154,7 +158,7 @@ export function a2aHandlers(
     spec: AgentSpec.Info,
     origin: string,
     agentCard: AgentCard,
-    cancelWaitMs: number,
+    { cancelWaitMs, traceLink }: { cancelWaitMs: number; traceLink?: Run.TraceLink },
   ): A2ARequestHandler {
     const owns = (run: Run.Info) =>
       run.agentID === spec.id &&
@@ -280,7 +284,7 @@ export function a2aHandlers(
         const session = await app.engine.createSession({ agentID: spec.id }, caller.actor.id)
         admitted = await admit(session.id).catch(refused)
       }
-      return (await app.engine.start(admitted.start).catch(refused)).id
+      return (await app.engine.start({ ...admitted.start, ...(traceLink ? { traceLink } : {}) }).catch(refused)).id
     }
 
     /** A context is continued only by its owner, and only when A2A made it and it is idle. */
