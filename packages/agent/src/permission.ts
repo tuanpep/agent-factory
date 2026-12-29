@@ -481,12 +481,13 @@ export function create(options: Options): Gate {
     timeoutMs?: number,
     userID?: string,
     onAsk?: OnAsk,
+    onQuestion: OnAsk | undefined = onAsk,
   ): Gate {
     return {
       ...base,
       ask: (input, signal) => ask(input, ruleset, agentID, noRemember, signal, timeoutMs, userID, onAsk),
       standing: (input) => decide(input, ruleset, agentID, noRemember.includes(input.tool), userID),
-      askQuestion: (input, signal) => askQuestion(input, signal, timeoutMs, onAsk, userID),
+      askQuestion: (input, signal) => askQuestion(input, signal, timeoutMs, onQuestion, userID),
       reconfirm: (tool) =>
         scopedGate(
           base,
@@ -496,6 +497,7 @@ export function create(options: Options): Gate {
           timeoutMs,
           userID,
           onAsk,
+          onQuestion,
         ),
     }
   }
@@ -508,8 +510,8 @@ export function create(options: Options): Gate {
     askQuestion: (input, signal) => askQuestion(input, signal, options.timeoutMs),
 
     /** The same gate (shared pending requests and grants) deciding by `ruleset`, for the agent's saved approvals. */
-    scoped: (ruleset, agentID, noRemember, timeoutMs, userID, onAsk) =>
-      scopedGate(gate, ruleset, agentID ?? null, noRemember ?? [], timeoutMs, userID, onAsk),
+    scoped: (ruleset, agentID, noRemember, timeoutMs, userID, onAsk, onQuestion) =>
+      scopedGate(gate, ruleset, agentID ?? null, noRemember ?? [], timeoutMs, userID, onAsk, onQuestion),
 
     reconfirm: (tool) =>
       scopedGate(gate, PermissionPolicy.strictest(options.ruleset, { "*": "ask" }), null, [tool], undefined, undefined),
@@ -599,6 +601,8 @@ export interface Gate {
     userID?: string,
     /** Set to `reject` for an unattended run: asks are answered immediately with feedback instead of waiting. */
     onAsk?: OnAsk,
+    /** The same for questions, when a caller may answer those but approve nothing. Defaults to `onAsk`. */
+    onQuestion?: OnAsk,
   ): Gate
   /**
    * The same gate (shared pending requests and grants) for re-confirming a call that may already have run: asks

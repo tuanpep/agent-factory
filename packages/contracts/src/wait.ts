@@ -17,6 +17,8 @@ export const Decision = z.object({
   data: z.unknown().optional(),
   /** The user who decided, when a person did. */
   by: z.string().optional(),
+  /** Names the delivery that carried the reply, so that a repeat of it is known. */
+  key: z.string().optional(),
   at: z.string(),
 })
 export type Decision = z.infer<typeof Decision>
