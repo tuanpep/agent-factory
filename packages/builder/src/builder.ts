@@ -426,6 +426,8 @@ export type RunCaller =
       grant?: { id: string; clientID: string }
       /** Over MCP and A2A, whether this caller can be asked to approve or answer. Stored with the run. */
       canAnswer?: boolean
+      /** Over A2A, whether approvals and account connections wait for a person. Stored with the run. */
+      asksWait?: boolean
     }
   | { transport: "cron" | "webhook"; triggerID: string; runAs: string }
 
@@ -9075,6 +9077,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
                     ? { grantID: person!.grant.id, clientID: person!.grant.clientID }
                     : {}),
                   ...(person!.canAnswer === undefined ? {} : { canAnswer: person!.canAnswer }),
+                  ...(person!.transport === "a2a" && person!.asksWait !== undefined
+                    ? { asksWait: person!.asksWait }
+                    : {}),
                 }
               : { kind: person!.transport },
         ...(trigger ? { triggerID: trigger.triggerID } : {}),

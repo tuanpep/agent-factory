@@ -161,13 +161,15 @@ export const Origin = z.discriminatedUnion("kind", [
   }),
   /**
    * An A2A task. `keyID` is set when an agent API key sent it: that key alone, besides people, may read it. `canAnswer`
-   * says whether the caller can be asked a question; a run taken over after a restart waits for one that can. It never
-   * approves a tool or connects an account, whatever this says.
+   * says whether the caller can be asked a question; a run taken over after a restart waits for one that can.
+   * `asksWait` says that a tool approval or an account connection waits for a person, who may be the caller when it is
+   * signed in as the run's user. Without it both are refused at once. An agent key never approves, whatever this says.
    */
   z.object({
     kind: z.literal("a2a"),
     keyID: z.string().min(1).optional(),
     canAnswer: z.boolean().optional(),
+    asksWait: z.boolean().optional(),
   }),
   z.object({ kind: z.literal("cron"), triggerID: z.string().min(1) }),
   z.object({ kind: z.literal("webhook"), triggerID: z.string().min(1) }),

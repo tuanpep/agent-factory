@@ -26,10 +26,14 @@ import {
   UnsupportedOperationError,
 } from "@a2a-js/sdk/errors"
 import { type A2ARequestHandler, JsonRpcTransportHandler, ServerCallContext, validateVersion } from "@a2a-js/sdk/server"
+import { Guardrail } from "@xone/agent/guardrail"
+import { Screen } from "@xone/agent/screen"
 import type { Artifacts } from "@xone/builder/artifacts"
 import type { Builder } from "@xone/builder/builder"
+import { A2aTask } from "@xone/contracts/a2a-task"
 import type { AgentSpec } from "@xone/contracts/agent-spec"
 import { Api } from "@xone/contracts/api"
+import { Id } from "@xone/contracts/id"
 import { McpEndpoint } from "@xone/contracts/mcp-endpoint"
 import type { Run } from "@xone/contracts/run"
 import { Sse } from "@xone/contracts/sse"
@@ -52,20 +56,59 @@ const CANCEL_WAIT_MS = 10_000
 const PAGE_SIZE = 50
 const MAX_PAGE_SIZE = 100
 
+/** What is hidden in text about a waiting request, over the redaction it was stored with. */
+const OUTBOUND = [
+  Guardrail.compile(
+    {
+      type: "secrets",
+      action: "redact",
+      formats: ["sk", "aws", "jwt", "private_key"],
+      stages: ["memory.write"],
+      onError: "block",
+    },
+    { id: "a2a-secrets" },
+  ),
+  Guardrail.compile(
+    {
+      type: "pii",
+      action: "redact",
+      types: ["card", "iban", "national_id"],
+      stages: ["memory.write"],
+      onError: "block",
+    },
+    { id: "a2a-pii" },
+  ),
+]
+
+/** The exact text that decides a request: the word, one space and its ID. Anything else decides nothing. */
+const DECISION = new RegExp(`^(approve|reject) ((?:${Id.prefixes.permission}|${Id.prefixes.connection})_[0-9a-f-]+)$`)
+
+const HOW_TO_REPLY = "Send exactly `approve <requestID>` or `reject <requestID>`, or the same as a data part"
+
 /**
  * The A2A 1.0 JSON-RPC endpoint of one published agent. A task is a run, read from the engine's own store, so tasks
  * survive restarts and there is no second copy to keep in step. A context is the Yellow Duck session of its runs; an
  * agent API key gets no session, so its context is the run itself and takes no follow-up. A caller reads only tasks it
  * started over A2A: an agent key its own, a person their own.
  *
- * A run that asks a question is `INPUT_REQUIRED` until a message with its task ID answers the stored wait. The engine
- * refuses the approvals and account connections of an A2A run itself, so they never wait for anyone here.
+ * A run that asks a question or an approval is `INPUT_REQUIRED`, and one that needs an account connected is
+ * `AUTH_REQUIRED`, until the stored wait is decided. A message with the task ID answers a question. An approval takes
+ * only a decision that names the request, and only from the signed-in user of the run; an agent key may only decline.
+ * An account is connected in the browser, never by a message. An agent key's run waits for a person only when the
+ * platform lets unattended runs wait and its run-as account can sign in to Chat; otherwise the engine refuses at once.
  */
 export function a2aHandlers(
   app: Builder.Info,
   artifacts: Artifacts.Service,
   allowedHosts: readonly string[],
-  options: { cancelWaitMs?: number; publicOrigin?: string } = {},
+  options: {
+    cancelWaitMs?: number
+    publicOrigin?: string
+    /** Where Chat is. Without it a waiting request names no page. */
+    chatURL?: string
+    /** Whether a person can sign in as this account. Unset: nobody can, so an agent key's run waits for nobody. */
+    signsIn?: (userID: string) => Promise<boolean>
+  } = {},
 ) {
   return new Hono()
     .get(Api.routes.a2a.card.path, (c) => {
@@ -186,22 +229,91 @@ export function a2aHandlers(
     const waitsOf = async (runID: string) =>
       (await Promise.all((await family(runID)).map((id) => app.engine.store.waits({ runID: id })))).flat()
 
-    /** The oldest question this caller can still answer. Waits are named in the order they were made. */
-    const openQuestion = (run: Run.Info, waits: Wait.Info[]) =>
-      run.status !== "running" || (run.origin?.kind === "a2a" && run.origin.canAnswer === false)
-        ? undefined
-        : waits
-            .filter(
-              (wait) =>
-                wait.kind === "question" &&
-                wait.status === "pending" &&
-                Date.parse(wait.expiresAt) > Date.now() &&
-                wait.actor === caller.actor.id,
-            )
-            .sort((left, right) => left.id.localeCompare(right.id))[0]
+    /** What the task still waits for that a message of this caller could move on, oldest first. */
+    const openWaits = (run: Run.Info, waits: Wait.Info[]) => {
+      if (run.status !== "running" || run.origin?.kind !== "a2a" || run.origin.canAnswer === false) return []
+      const { asksWait } = run.origin
+      return waits
+        .filter(
+          (wait) =>
+            (wait.kind === "question" || (asksWait && (wait.kind === "approval" || wait.kind === "connection"))) &&
+            !wait.role &&
+            wait.status === "pending" &&
+            Date.parse(wait.expiresAt) > Date.now() &&
+            wait.actor === caller.actor.id,
+        )
+        .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id))
+    }
+
+    /** Approving is for the signed-in user of the run, as in Chat. An agent key never does, whatever it sends. */
+    const mayApprove = (run: Run.Info) => !caller.agentKey && run.userID === caller.actor.id
+
+    /** The page of Chat that shows what this run waits for. */
+    const chatPage = (run: Run.Info) =>
+      options.chatURL
+        ? `${options.chatURL.replace(/\/+$/, "")}/${run.sessionID ? `?chat=${encodeURIComponent(run.sessionID)}` : "?view=runs"}`
+        : undefined
+
+    const redacted = (run: Run.Info, value: string) =>
+      Screen.scrub({ guards: OUTBOUND, secrets: () => [] }, value, { runID: run.id })
+
+    /** The status message's parts for one wait: the text, and for a decision what a program needs to make it. */
+    const waitParts = async (run: Run.Info, wait: Wait.Info) => {
+      if (wait.kind === "question") return [text(await redacted(run, questionText(wait)))]
+      const url = chatPage(run)
+      const decline = `To decline, send exactly: reject ${wait.id}`
+      if (wait.kind === "connection") {
+        const request = wait.request as { tool: string; toolbox: string }
+        const pending: A2aTask.Pending = {
+          type: "connection",
+          requestID: wait.id,
+          tool: request.tool,
+          toolbox: await redacted(run, request.toolbox),
+          expiresAt: wait.expiresAt,
+          ...(url ? { url } : {}),
+        }
+        const where = url ?? "Yellow Duck Chat"
+        return [
+          text(
+            [
+              `The ${pending.toolbox} account is not connected, and ${pending.tool} needs it.`,
+              `A person signed in as the run's user connects it here: ${where}`,
+              "Do not send a password, key or token in a message. The task continues once the account is connected.",
+              decline,
+            ].join("\n"),
+          ),
+          data(pending),
+        ]
+      }
+      const request = wait.request as { tool: string; arguments: string; resources: string[] }
+      const pending: A2aTask.Pending = {
+        type: "approval",
+        requestID: wait.id,
+        tool: request.tool,
+        resources: await Promise.all(request.resources.map((resource) => redacted(run, resource))),
+        arguments: await redacted(run, request.arguments),
+        expiresAt: wait.expiresAt,
+        canApprove: mayApprove(run),
+        ...(url ? { url } : {}),
+      }
+      return [
+        text(
+          [
+            `Approval is needed to run ${pending.tool}.`,
+            `Resources: ${pending.resources.join(", ") || "none"}`,
+            `Arguments: ${pending.arguments}`,
+            ...(pending.canApprove
+              ? [`To approve this one call, send exactly: approve ${wait.id}`]
+              : [`You cannot approve it. A person can, here: ${url ?? "Yellow Duck Chat"}`]),
+            decline,
+          ].join("\n"),
+        ),
+        data(pending),
+      ]
+    }
 
     /**
-     * The task once it stops: its run has ended, or (unless `untilEnded`) it asks something only an answer moves on.
+     * The task once it stops: its run has ended, or (unless `untilEnded`) it asks something only a person moves on.
      * Watches the run wherever it is held, and stops watching when `signal` aborts.
      */
     const stopped = async (runID: string, options: { signal?: AbortSignal; untilEnded?: boolean } = {}) => {
@@ -213,7 +325,10 @@ export function a2aHandlers(
         void owned(runID)
           .then(task)
           .then((now) => {
-            if (ended || now.status!.state === TaskState.TASK_STATE_INPUT_REQUIRED) result.resolve(now)
+            const { state } = now.status!
+            const interrupted =
+              state === TaskState.TASK_STATE_INPUT_REQUIRED || state === TaskState.TASK_STATE_AUTH_REQUIRED
+            if (ended || interrupted) result.resolve(now)
           })
           .catch(result.reject)
       const watch = (id: string) => {
@@ -223,7 +338,7 @@ export function a2aHandlers(
           .subscribe(id, 0, (event) => {
             if (event.type === "subagent.started") watch(event.childRunID)
             else if (event.type === "run.finished" && id === runID) check(true)
-            else if (event.type === "input.requested" && !options.untilEnded) check(false)
+            else if (ASKS.has(event.type) && !options.untilEnded) check(false)
           })
           .then((unsubscribe) => {
             if (state.done) unsubscribe()
@@ -247,11 +362,13 @@ export function a2aHandlers(
         run.stopReason === "criteria_unmet" ||
         run.stopReason === "criteria_unverified" ||
         run.stopReason === "output_limit"
-      const question = run.status === "running" ? openQuestion(run, await waitsOf(run.id)) : undefined
+      const waiting = run.status === "running" ? openWaits(run, await waitsOf(run.id))[0] : undefined
       const state =
         run.status === "running"
-          ? question
-            ? TaskState.TASK_STATE_INPUT_REQUIRED
+          ? waiting
+            ? waiting.kind === "connection"
+              ? TaskState.TASK_STATE_AUTH_REQUIRED
+              : TaskState.TASK_STATE_INPUT_REQUIRED
             : TaskState.TASK_STATE_WORKING
           : run.status === "completed" && !flagged
             ? TaskState.TASK_STATE_COMPLETED
@@ -259,24 +376,27 @@ export function a2aHandlers(
               ? TaskState.TASK_STATE_CANCELED
               : TaskState.TASK_STATE_FAILED
       const contextId = run.sessionID ?? run.id
-      const note = question
-        ? { id: question.id, text: questionText(question) }
+      const note = waiting
+        ? { id: waiting.id, parts: await waitParts(run, waiting) }
         : state === TaskState.TASK_STATE_FAILED
-          ? { id: `${run.id}-status`, text: [`The run ended as ${run.status}.`, ...(run.warnings ?? [])].join(" ") }
+          ? {
+              id: `${run.id}-status`,
+              parts: [text([`The run ended as ${run.status}.`, ...(run.warnings ?? [])].join(" "))],
+            }
           : undefined
       return {
         id: run.id,
         contextId,
         status: {
           state,
-          timestamp: question?.createdAt ?? run.finishedAt ?? run.createdAt,
+          timestamp: waiting?.createdAt ?? run.finishedAt ?? run.createdAt,
           message: note
             ? {
                 messageId: note.id,
                 contextId,
                 taskId: run.id,
                 role: Role.ROLE_AGENT,
-                parts: [text(note.text)],
+                parts: note.parts,
                 metadata: undefined,
                 extensions: [],
                 referenceTaskIds: [],
@@ -327,10 +447,15 @@ export function a2aHandlers(
       const input = textOf(message)
       if (message.contextId) await assertContinuable(message.contextId)
 
+      // A person who started the run can decide in Chat or here. For an agent key only the platform setting that lets
+      // unattended runs wait says someone will, and only an account a person signs in to can be that someone.
+      const asksWait = caller.agentKey
+        ? app.settings.current().unattended.onAsk === "wait" && (await options.signsIn?.(caller.actor.id)) === true
+        : true
       const admit = (sessionID: string | undefined) =>
         app.admitRun(
-          // A question is passed back as INPUT_REQUIRED; the engine refuses every approval of an A2A run.
-          { transport: "a2a", ...caller, canAnswer: true },
+          // A question is passed back as INPUT_REQUIRED; `asksWait` says whether the other asks wait too.
+          { transport: "a2a", ...caller, canAnswer: true, asksWait },
           {
             task: labelled(input, "an A2A caller"),
             agentID: spec.id,
@@ -359,8 +484,8 @@ export function a2aHandlers(
     }
 
     /**
-     * Answers the open question of a task with a message. The message ID is kept with the decision, so the same message
-     * sent again answers nothing else, not even a question the run asked since.
+     * Answers what a task waits for with a message. The message ID is kept with the decision, so the same message sent
+     * again decides nothing else, not even a request the run made since.
      */
     const answer = async (message: Message) => {
       const run = await owned(message.taskId)
@@ -370,32 +495,92 @@ export function a2aHandlers(
         throw new RequestMalformedError("message.contextId is not the context of this task")
       const key = new Bun.CryptoHasher("sha256").update(message.messageId).digest("hex")
       const waits = await waitsOf(run.id)
-      if (waits.some((wait) => wait.kind === "question" && wait.decision?.key === key)) return run.id
+      if (waits.some((wait) => wait.decision?.key === key)) return run.id
       if (run.status !== "running")
         throw new UnsupportedOperationError(
           "The task has ended and takes no further messages. Send a new one with its contextId.",
         )
       if (await boundKey())
         throw new UnsupportedOperationError("Agent API keys with an integration binding cannot answer over A2A")
-      const question = openQuestion(run, waits)
-      const notWaiting = "The task takes no further messages until it asks a question"
-      if (!question) throw new UnsupportedOperationError(notWaiting)
+      const open = openWaits(run, waits)
+      const reply = replyOf(message)
+      if (reply) return decide(run, open, reply, key)
+      const question = open.find((wait) => wait.kind === "question")
+      if (!question)
+        throw new UnsupportedOperationError(
+          open.length
+            ? `The task waits for a decision, and this message is none. ${HOW_TO_REPLY}.`
+            : "The task takes no further messages until it asks a question",
+        )
       const given = labelled(textOf(message), "an A2A caller", "Answer")
       if (given.length > MAX_ANSWER_CHARS)
         throw new RequestMalformedError(
           `Use an answer of at most ${MAX_ANSWER_CHARS - labelled("", "an A2A caller", "Answer").length} characters`,
         )
+      return accept(run, question, { action: "answer", data: { answer: given } }, key)
+    }
+
+    /**
+     * The decision a message makes, when it is one: a single data part, or the exact text. Such a message is never taken
+     * as the answer to a question.
+     */
+    const replyOf = (message: Message): A2aTask.Reply | undefined => {
+      const contents = message.parts.map((part) => part.content)
+      if (contents.some((content) => content?.$case === "data")) {
+        const [content] = contents
+        const parsed =
+          contents.length === 1 && content?.$case === "data" ? A2aTask.Reply.safeParse(content.value) : undefined
+        if (!parsed?.success) throw new RequestMalformedError(`Not a decision. ${HOW_TO_REPLY}.`)
+        return parsed.data
+      }
+      const match = DECISION.exec(textOf(message).trim())
+      return match ? { decision: match[1] as A2aTask.Reply["decision"], requestID: match[2]! } : undefined
+    }
+
+    /** Decides the one request the reply names, if it is still open and this caller may. */
+    const decide = async (run: Run.Info, open: Wait.Info[], reply: A2aTask.Reply, key: string) => {
+      const wait = open.find((candidate) => candidate.id === reply.requestID && candidate.kind !== "question")
+      if (!wait) throw new UnsupportedOperationError("The task has no open request with that ID")
+      if (reply.decision === "reject") {
+        const why = reply.message
+          ? labelled(reply.message, "an A2A caller", "Reason")
+          : "The A2A caller declined this call."
+        return accept(
+          run,
+          wait,
+          wait.kind === "connection" ? { action: "rejected" } : { action: "reject", data: { message: why } },
+          key,
+        )
+      }
+      if (wait.kind === "connection")
+        throw new UnsupportedOperationError("An account is connected in the browser, not by a message")
+      if (!mayApprove(run))
+        throw new UnsupportedOperationError("This caller cannot approve tool calls. A person can, in Chat.")
+      const edit = reply.arguments
+      const stored = (wait.request as { arguments: string }).arguments
+      // What was hidden only here would come back as the literal mask.
+      if (edit?.includes("***") && (await redacted(run, stored)) !== stored)
+        throw new RequestMalformedError("Arguments with a hidden value (***) cannot be edited over A2A")
+      return accept(run, wait, { action: "once", data: edit ? { edit: { arguments: edit } } : {} }, key)
+    }
+
+    /** Stores one reply to a wait, recording that it came over A2A. */
+    const accept = async (run: Run.Info, wait: Wait.Info, reply: Wait.Reply, key: string) => {
       // Never as an admin: a caller answers only for the runs it owns.
       const answered = await app.engine.answer(
-        question.id,
-        { action: "answer", data: { answer: given } },
-        { id: caller.actor.id, admin: false },
+        wait.id,
+        reply,
+        {
+          id: caller.actor.id,
+          admin: false,
+          via: { transport: "a2a", ...(caller.agentKey ? { keyID: caller.agentKey.id } : {}) },
+        },
         key,
       )
       if (answered.kind === "invalid") throw new RequestMalformedError(answered.error)
-      // Refused when something else closed the question first, unless that was another delivery of this message.
+      // Refused when something else closed the request first, unless that was another delivery of this message.
       if (answered.kind === "missing" || (answered.kind === "closed" && answered.wait.decision?.key !== key))
-        throw new UnsupportedOperationError(notWaiting)
+        throw new UnsupportedOperationError("That request is already closed")
       return run.id
     }
 
@@ -521,6 +706,9 @@ export function a2aHandlers(
   }
 }
 
+/** The events after which a task may be waiting for a person. */
+const ASKS: ReadonlySet<string> = new Set(["input.requested", "permission.asked", "connection.required"])
+
 /** The question, and its choices when the agent gave some; any text answers it. */
 function questionText(wait: Wait.Info) {
   const { question, choices } = wait.request as { question: string; choices?: string[] }
@@ -529,6 +717,10 @@ function questionText(wait: Wait.Info) {
 
 function text(value: string): Task["artifacts"][number]["parts"][number] {
   return { content: { $case: "text", value }, filename: "", mediaType: "text/plain", metadata: undefined }
+}
+
+function data(value: A2aTask.Pending): Task["artifacts"][number]["parts"][number] {
+  return { content: { $case: "data", value }, filename: "", mediaType: "application/json", metadata: undefined }
 }
 
 /** The JSON-RPC ID of a request body, for an error raised before the SDK reads it. */

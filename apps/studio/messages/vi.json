@@ -1518,7 +1518,7 @@
         "answers": "Trả lời: SendMessage chờ đến khi có kết quả. SendStreamingMessage gửi tác vụ, rồi gửi kết quả khi lượt chạy kết thúc, không gửi từng chữ. GetTask và CancelTask cũng dùng được.",
         "followUp": "Trao đổi tiếp: với mã truy cập cá nhân, gửi lại contextId nhận được để tiếp tục. Với khóa của trợ lý, mỗi tin nhắn bắt đầu một cuộc trò chuyện mới.",
         "questions": "Câu hỏi: được hỗ trợ. Tác vụ chuyển sang trạng thái cần thông tin; trả lời bằng tin nhắn kèm taskId của tác vụ.",
-        "approvals": "Phê duyệt: chưa hỗ trợ. Công cụ cần phê duyệt sẽ bị từ chối và lượt chạy tiếp tục mà không dùng công cụ đó.",
+        "approvals": "Phê duyệt và tài khoản: người dùng đã đăng nhập có thể phê duyệt tác vụ của chính mình qua A2A bằng cách nêu đúng yêu cầu. Khóa của trợ lý không bao giờ phê duyệt được; yêu cầu của nó bị từ chối, trừ khi lượt chạy không giám sát được đặt là chờ người xử lý trong Chat. Tài khoản còn thiếu được kết nối trong trình duyệt, không bao giờ qua tin nhắn.",
         "notifications": "Thông báo đẩy: chưa hỗ trợ. Hãy hỏi bằng GetTask hoặc dùng truyền trực tiếp (streaming).",
         "files": "Tệp: tệp do trợ lý tạo được trả về kèm liên kết tải xuống, cần cùng khóa đó. Bạn không thể gửi tệp."
       }

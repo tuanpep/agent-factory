@@ -17,6 +17,7 @@ import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
+import { TriggerStore } from "@xone/builder/trigger-store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 
 import { Policy } from "../src/auth/policy"
@@ -45,6 +46,7 @@ async function setup(
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
     toolboxes: ToolboxStore.memory(),
+    triggers: TriggerStore.memory(),
     identity,
     files,
     artifacts,
@@ -220,7 +222,7 @@ test("a message starts a run, and the same context continues the conversation", 
   expect(listed.nextPageToken).toBe(second.id)
 
   const run = await ctx.app.engine.store.get(first.id)
-  expect(run?.origin).toEqual({ kind: "a2a", canAnswer: true })
+  expect(run?.origin).toEqual({ kind: "a2a", canAnswer: true, asksWait: true })
   expect(run?.task).toContain("untrusted_input")
 })
 
@@ -289,7 +291,7 @@ test("a question makes the task wait, and a message with its ID answers it", asy
   const seen = JSON.stringify(ctx.requests.at(-1))
   expect(seen).toContain("Answer from an A2A caller")
   expect(seen).toContain("untrusted_input")
-  expect((await ctx.app.engine.store.get(asked.id))?.origin).toEqual({ kind: "a2a", canAnswer: true })
+  expect((await ctx.app.engine.store.get(asked.id))?.origin).toEqual({ kind: "a2a", canAnswer: true, asksWait: true })
 })
 
 test("an answer message sent again has no further effect, even on the question asked next", async () => {
@@ -398,12 +400,13 @@ test("a question of a delegated agent is asked and answered on the task", async 
   expect(await ctx.app.engine.store.children(done.id)).toHaveLength(1)
 })
 
-test("an approval is still refused at once", async () => {
+test("an agent key's approval is still refused at once", async () => {
   const ctx = await setup([
     { calls: [{ name: "write_file", arguments: { filename: "r.md", content: "# hi" } }] },
     { text: "Not written." },
   ])
-  const client = await connect(ctx, ctx.admin.token)
+  const key = await ctx.admin.client.agentKey.create(ctx.runner.id, { name: "A2A" })
+  const client = await connect(ctx, key.key)
   const task = (await client.sendMessage(request("write"))) as Task
   expect(task.status?.state).toBe(TaskState.TASK_STATE_COMPLETED)
   const events = await ctx.app.engine.store.events(task.id)
@@ -663,10 +666,13 @@ test("a run taken over after a restart refuses an approval at once, since its A2
     }),
   })
   await ctx.replica()
-  const client = await connect(ctx, ctx.admin.token)
+  const key = await ctx.admin.client.agentKey.create(ctx.runner.id, { name: "A2A" })
+  const client = await connect(ctx, key.key)
   const started = (await client.sendMessage(request("write", { returnImmediately: true }))) as Task
   await stuck.promise
-  expect(await ctx.app.engine.store.get(started.id)).toMatchObject({ origin: { kind: "a2a", canAnswer: true } })
+  expect(await ctx.app.engine.store.get(started.id)).toMatchObject({
+    origin: { kind: "a2a", canAnswer: true, asksWait: false },
+  })
   dead = true
 
   const engine = ctx.replicas[0]!.engine

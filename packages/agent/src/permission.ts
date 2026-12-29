@@ -3,6 +3,7 @@ export * as Permission from "./permission"
 import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
 import type { Permission as PermissionContract } from "@xone/contracts/permission"
+import type { Wait as WaitContract } from "@xone/contracts/wait"
 
 import { PermissionPolicy } from "./permission/policy"
 import type { Wait } from "./wait"
@@ -46,6 +47,8 @@ export interface AskInput {
   review?: (edited: string) => Promise<{ changed: boolean; recorded: string }>
   /** The edit that made this request, recorded again when the edited call is approved. */
   priorEdit?: { original: string; edited: string }
+  /** Called when nobody answered in time, before the rejection is returned. */
+  expired?: () => void
   /** Called when a person allows the call. */
   approved?: (repliedBy: string | undefined) => void
   /** Stores the ask as a durable wait. Absent: it lives only in this process. */
@@ -118,6 +121,7 @@ type Replied = {
   remember: boolean
   edit?: PermissionContract.Edit
   repliedBy?: string
+  via?: WaitContract.Via
   /** Set when the run ended or was cancelled, so nobody gave this reply. */
   cancelled?: boolean
 }
@@ -199,7 +203,7 @@ export function create(options: Options): Gate {
     // Cancelled while the rules were read: `release` has run already and would not find this request.
     if (signal?.aborted) return { allowed: false, reason: "rejected" }
 
-    const { shown, current: _current, confirm: _confirm, review, priorEdit, approved, wait, ...asked } = input
+    const { shown, current: _current, confirm: _confirm, review, priorEdit, approved, expired, wait, ...asked } = input
     const fresh: PermissionContract.Request = { id: Id.create("permission"), ...asked, ...shown }
     const limit = timeoutMs ?? options.timeoutMs
     const durable = wait && options.waits
@@ -303,6 +307,7 @@ export function create(options: Options): Gate {
       input.resources.forEach((resource) => approvedResources.add(resource))
       always.set(input.runID, tools.set(input.tool, approvedResources))
     }
+    if (result.timedOut) expired?.()
     if (result.reply === "reject")
       return { allowed: false, reason: "rejected", ...(result.message ? { message: result.message } : {}) }
     if (changed) return { allowed: true, arguments: edit!.arguments }
@@ -357,6 +362,8 @@ export function create(options: Options): Gate {
       }
       pendingQuestions.set(request.id, { request, settle })
     })
+    /** Who answered a stored question, for its record only. */
+    let answeredBy: { repliedBy?: string; via?: WaitContract.Via } = {}
     const answer: Promise<QuestionResult> = stored
       ? options
           .waits!.settle(
@@ -378,6 +385,8 @@ export function create(options: Options): Gate {
           .then(({ wait, raw }) => {
             pendingQuestions.get(request.id)?.settle(null, false)
             const data = (raw ?? wait.decision?.data) as { answer?: string } | undefined
+            const { by, via } = wait.decision ?? {}
+            answeredBy = { ...(by ? { repliedBy: by } : {}), ...(via ? { via } : {}) }
             return {
               answer: wait.status === "resolved" ? (data?.answer ?? null) : null,
               timedOut: wait.status === "expired",
@@ -401,6 +410,7 @@ export function create(options: Options): Gate {
       callID: input.callID,
       answer: result.answer,
       timedOut: result.timedOut,
+      ...answeredBy,
       ...(autoRejected ? { unattended: true } : {}),
     })
     return autoRejected ? { ...result, unattended: true } : result
@@ -429,6 +439,7 @@ export function create(options: Options): Gate {
       remember: false,
       ...(message ? { message } : {}),
       ...(wait.decision?.by ? { repliedBy: wait.decision.by } : {}),
+      ...(wait.decision?.via ? { via: wait.decision.via } : {}),
     })
     if (wait.status === "expired") return rejected(undefined, true)
     const data = (wait.decision?.data ?? {}) as StoredReply
@@ -445,6 +456,7 @@ export function create(options: Options): Gate {
       remember: reply === "always" && data.remember === true && options.saved !== undefined,
       ...(edit ? { edit } : {}),
       ...(wait.decision?.by ? { repliedBy: wait.decision.by } : {}),
+      ...(wait.decision?.via ? { via: wait.decision.via } : {}),
     }
   }
 

@@ -3524,6 +3524,9 @@
                   },
                   "canAnswer": {
                     "type": "boolean"
+                  },
+                  "asksWait": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -4599,6 +4602,24 @@
                   },
                   "connectionID": {
                     "type": "string"
+                  },
+                  "repliedBy": {
+                    "type": "string"
+                  },
+                  "via": {
+                    "type": "object",
+                    "properties": {
+                      "transport": {
+                        "type": "string",
+                        "const": "a2a"
+                      },
+                      "keyID": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "transport"
+                    ]
                   }
                 },
                 "required": [
@@ -4657,6 +4678,21 @@
                   },
                   "repliedBy": {
                     "type": "string"
+                  },
+                  "via": {
+                    "type": "object",
+                    "properties": {
+                      "transport": {
+                        "type": "string",
+                        "const": "a2a"
+                      },
+                      "keyID": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "transport"
+                    ]
                   },
                   "invalidated": {
                     "type": "boolean"
@@ -4887,6 +4923,24 @@
                   },
                   "unattended": {
                     "type": "boolean"
+                  },
+                  "repliedBy": {
+                    "type": "string"
+                  },
+                  "via": {
+                    "type": "object",
+                    "properties": {
+                      "transport": {
+                        "type": "string",
+                        "const": "a2a"
+                      },
+                      "keyID": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "transport"
+                    ]
                   }
                 },
                 "required": [
@@ -6527,6 +6581,21 @@
               "data": {},
               "by": {
                 "type": "string"
+              },
+              "via": {
+                "type": "object",
+                "properties": {
+                  "transport": {
+                    "type": "string",
+                    "const": "a2a"
+                  },
+                  "keyID": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "transport"
+                ]
               },
               "key": {
                 "type": "string"
