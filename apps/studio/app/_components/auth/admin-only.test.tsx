@@ -2,7 +2,8 @@ import { screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
-import { AdminOnly, AuthorOnly } from "./admin-only";
+import { inWorkspace, MEMBER } from "@/test/workspace";
+import { AdminOnly, AuthorOnly, BuilderOnly } from "./admin-only";
 import { AuthProvider } from "./auth-context";
 
 function renderAs(
@@ -49,3 +50,22 @@ it("keeps the administrator refusal while isolation is off", () => {
     screen.getByText("This page is limited to administrators."),
   ).toBeInTheDocument();
 });
+
+it.each([
+  ["viewer", true, false],
+  ["builder", true, true],
+  ["viewer", false, true],
+] as const)(
+  "opens builder pages to a %s with isolation %s: %s",
+  (role, enforced, open) => {
+    render(
+      <AuthProvider
+        value={{ user: inWorkspace(MEMBER, role, enforced), logout: vi.fn() }}
+      >
+        <BuilderOnly>Editor</BuilderOnly>
+      </AuthProvider>,
+    );
+    expect(screen.queryByText("Editor") !== null).toBe(open);
+    expect(screen.queryByText("Builder role required") !== null).toBe(!open);
+  },
+);

@@ -13,9 +13,11 @@ import {
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect } from "react";
 
+import { useOptionalAuth } from "@/app/_components/auth/auth-context";
 import { LoadState } from "@/app/_components/load-state";
 import { client } from "@/app/_lib/client";
 import { useAction, useLoad } from "@/app/_lib/use-request";
+import { mayBuild } from "@/app/_lib/workspace-scope";
 
 export function IndexStatus({ id, name }: { id: string; name: string }) {
   const t = useTranslations("Knowledge");
@@ -23,6 +25,8 @@ export function IndexStatus({ id, name }: { id: string; name: string }) {
   const load = useCallback(() => client.knowledge.index(id), [id]);
   const status = useLoad(load);
   const retry = useAction();
+  const user = useOptionalAuth()?.user;
+  const builds = !user || mayBuild(user);
   const { data, reload } = status;
   // Indexing finishes on the server: ask again while any document is still in it.
   useEffect(() => {
@@ -81,7 +85,7 @@ export function IndexStatus({ id, name }: { id: string; name: string }) {
                               <Loader size="xs" />
                             )}
                             <Text size="sm">{t(document.embedding)}</Text>
-                            {document.embedding === "failed" && (
+                            {builds && document.embedding === "failed" && (
                               <Button
                                 size="compact-xs"
                                 variant="light"

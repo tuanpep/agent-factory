@@ -2,7 +2,9 @@ import { Toolbox } from "@xone/contracts/toolbox";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { render } from "@/test/render";
+import { inWorkspace, MEMBER } from "@/test/workspace";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { ToolboxList } from "./toolbox-list";
 
@@ -180,4 +182,18 @@ it("shows a filtered empty state and clears filters back to the list URL", async
   await waitFor(() =>
     expect(nav.replace).toHaveBeenCalledWith("/toolboxes", { scroll: false }),
   );
+});
+
+it("offers a workspace viewer no way to create or import toolboxes", async () => {
+  mocks.list.mockResolvedValueOnce([]);
+  render(
+    <AuthProvider
+      value={{ user: inWorkspace(MEMBER, "viewer"), logout: vi.fn() }}
+    >
+      <ToolboxList />
+    </AuthProvider>,
+  );
+  expect(await screen.findByText("No toolboxes yet")).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "New toolbox" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Import manifest" })).toBeNull();
 });

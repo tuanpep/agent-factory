@@ -29,7 +29,8 @@
     "adminOnly": "Admin role required",
     "adminOnlyHint": "This page is limited to administrators.",
     "builderOnly": "Builder role required",
-    "builderOnlyHint": "Ask a workspace admin for the builder role to create agents and library items here.",
+    "builderOnlyHint": "Ask a workspace admin for the builder role to create or change anything here.",
+    "viewerHint": "You are a viewer in this workspace. Ask a workspace admin for the builder role to make changes.",
     "backHome": "Go home",
     "required": "Required",
     "mfa": {

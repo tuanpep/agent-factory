@@ -6,6 +6,7 @@ import path from "node:path"
 import { Config } from "@xone/agent/config"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
+import { Access } from "@xone/builder/access"
 import { AgentStore } from "@xone/builder/agent-store"
 import { Artifacts } from "@xone/builder/artifacts"
 import { ArtifactStore } from "@xone/builder/artifact-store"
@@ -665,4 +666,145 @@ test("a refused team update changes nothing", async () => {
     }),
   ).rejects.toMatchObject({ status: 403 })
   expect((await admin.client.team.get(team.id)).grant).toBe("viewer")
+})
+
+/** One of each resource the member maintains, an open change request on each, and every way to write to them. */
+async function maintained() {
+  const ctx = await isolated()
+  const { app, admin, member, inFinance } = ctx
+  const me = member.client
+  const actor = Access.actor(member.account)
+  const agent = await me.agent.create({ name: "ledger", prompt: "One." })
+  const voice = { kind: "skill" as const, name: "voice", spec: { body: "Be brief." } }
+  const item = await me.registry.create(voice)
+  // Contributor toolboxes are published through review, so an admin's toolbox lists the member instead.
+  const box = {
+    name: "core",
+    prefix: "core",
+    sources: [{ type: "native" as const, tools: ["get_current_time" as const] }],
+  }
+  const created = await inFinance.toolbox.create(box)
+  const live = (await admin.client.toolbox.publish(created.id, {})).publishedVersion!
+  await admin.client.toolbox.maintainers(created.id, { maintainers: [member.account.id], visibility: "org" })
+  const base = await me.knowledge.create({ name: "notes", visibility: "org" })
+  const file = new Blob(["Payroll closes monthly."], { type: "text/plain" })
+  const document = await me.knowledge.upload(base.id, file, "p.txt")
+
+  const at = { expectedRevision: 1 }
+  const users = { maintainers: [member.account.id] }
+  const changes = async (
+    api: typeof me.agent | typeof me.registry | typeof me.toolbox,
+    id: string,
+    baseVersion = 1,
+  ) => {
+    const { id: change } = await api.openChange(id, { baseVersion })
+    const kind = api === me.agent ? "agent" : api === me.registry ? "registry" : "toolbox"
+    return {
+      [`${kind}.openChange`]: () => api.openChange(id, { baseVersion }),
+      [`${kind}.submitChange`]: () => api.submitChange(id, change, at),
+      [`${kind}.approveChange`]: () => api.approveChange(id, change, at),
+      [`${kind}.rejectChange`]: () => api.rejectChange(id, change, at),
+      [`${kind}.rebaseChange`]: () => api.rebaseChange(id, change, at),
+      ...(kind === "agent"
+        ? { "agent.updateChange": () => me.agent.updateChange(id, change, { ...agent, ...at }) }
+        : {}),
+      ...(kind === "registry"
+        ? { "registry.updateChange": () => me.registry.updateChange(id, change, { ...voice, ...at }) }
+        : {}),
+      ...(kind === "toolbox"
+        ? {
+            "toolbox.updateChange": () => me.toolbox.updateChange(id, change, { ...box, ...at }),
+            "toolbox.runChecks": () => me.toolbox.runChecks(id, change),
+          }
+        : {}),
+    }
+  }
+  const writes: Record<string, () => Promise<unknown>> = {
+    ...(await changes(me.agent, agent.id)),
+    ...(await changes(me.registry, item.id)),
+    ...(await changes(me.toolbox, created.id, live)),
+    "agent.update": () => me.agent.update(agent.id, { ...agent, revision: 1 }),
+    "agent.saveDraft": () => me.agent.saveDraft(agent.id, { ...agent, prompt: "Two." }),
+    "agent.publish": () => me.agent.publish(agent.id),
+    "agent.promote": () => me.agent.promote(agent.id, "production", { version: 1 }),
+    "agent.maintainers": () => me.agent.maintainers(agent.id, users),
+    "agent.updatePin": () => app.agents.updatePin(agent.id, item.id, 1, actor),
+    "agent.scoreRuns": () => me.agent.scoreRuns(agent.id, { scorerID: "s", runIDs: ["run_1"], maxCost: 1 }),
+    "agent.import": () => me.agent.import({ manifest: { apiVersion: "xone.dev/agent/v1", name: "ledger" } }),
+    "agent.remove": () => me.agent.remove(agent.id),
+    "registry.update": () => me.registry.update(item.id, { ...voice, revision: item.revision }),
+    "registry.publish": () => me.registry.publish(item.id),
+    "registry.promote": () => me.registry.promote(item.id, "production", { version: 1 }),
+    "registry.deprecate": () => me.registry.deprecate(item.id, 1, {}),
+    "registry.maintainers": () => me.registry.maintainers(item.id, users),
+    "registry.upload": () => me.registry.upload(item.id, file, "a.txt"),
+    "registry.removeFile": () => app.registry.removeFile(item.id, "fil_1", actor),
+    "registry.remove": () => me.registry.remove(item.id),
+    "toolbox.update": () => me.toolbox.update(created.id, { ...box, description: "Two." }),
+    "toolbox.maintainers": () => me.toolbox.maintainers(created.id, { ...users, visibility: "private" }),
+    "toolbox.test": () =>
+      app.toolboxes.test(created.id, { operation: "get_current_time", arguments: {}, confirm: false }, actor),
+    "toolbox.testSource": () => me.toolbox.testSource(created.id),
+    "toolbox.sync": () => me.toolbox.sync(created.id),
+    "toolbox.submit": () => me.toolbox.submit(created.id, { expectedDraftVersion: 1 }),
+    "toolbox.deprecate": () => app.toolboxes.deprecate(created.id, live, actor),
+    "toolbox.remove": () => me.toolbox.remove(created.id),
+    "knowledge.update": () => me.knowledge.update(base.id, { name: "renamed" }),
+    "knowledge.upload": () => me.knowledge.upload(base.id, file, "q.txt"),
+    "knowledge.removeDocument": () => me.knowledge.removeDocument(base.id, document.id),
+    "knowledge.retryIndexing": () => me.knowledge.retryIndexing(base.id, document.id),
+    "knowledge.reindex": () => me.knowledge.reindex(base.id),
+    "knowledge.remove": () => me.knowledge.remove(base.id),
+  }
+  const expectRefused = async () => {
+    for (const [name, write] of Object.entries(writes))
+      expect(
+        await write().then(
+          () => "allowed",
+          (cause: Error) => cause.message,
+        ),
+        name,
+      ).toBe("Workspace role required")
+  }
+  return { ...ctx, agent, item, expectRefused }
+}
+
+test("a maintainer demoted to viewer keeps reading and loses every write", async () => {
+  const { admin, member, agent, role, expectRefused } = await maintained()
+  await role("viewer")
+  await expectRefused()
+  expect((await member.client.agent.draft(agent.id)).spec.prompt).toBe("One.")
+  expect(await member.client.agent.changes(agent.id)).toHaveLength(1)
+
+  for (const granted of ["builder", "operator", "admin"] as const) {
+    await role(granted)
+    expect((await member.client.agent.saveDraft(agent.id, { ...agent, prompt: granted })).spec.prompt).toBe(granted)
+  }
+
+  await role("viewer")
+  const settings = await admin.client.settings.get()
+  await admin.client.settings.update({ ...settings, workspaces: { enforce: false } })
+  expect(
+    (
+      await member.client.agent.update(agent.id, {
+        ...agent,
+        name: "renamed",
+        revision: (await member.client.agent.get(agent.id)).revision,
+      })
+    ).name,
+  ).toBe("renamed")
+})
+
+test("losing a team's builder grant takes a maintainer's writes away", async () => {
+  const { admin, member, finance, agent, role, expectRefused } = await maintained()
+  const team = await admin.client.workspace.createTeam(finance.id, { name: "Payables", grant: "builder" })
+  await admin.client.team.update(team.id, { members: [{ userID: member.account.id, role: "member" }] })
+  await role("viewer")
+  expect((await member.client.agent.saveDraft(agent.id, { ...agent, prompt: "Team." })).spec.prompt).toBe("Team.")
+  await admin.client.team.update(team.id, { grant: "viewer" })
+  await expectRefused()
+  await admin.client.team.update(team.id, { grant: "builder" })
+  expect((await member.client.agent.saveDraft(agent.id, { ...agent, prompt: "Back." })).spec.prompt).toBe("Back.")
+  await admin.client.team.update(team.id, { members: [] })
+  await expectRefused()
 })

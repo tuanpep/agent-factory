@@ -39,6 +39,14 @@ export function canAuthor(user: Auth.User): boolean {
   return Workspace.canAuthor(user, currentMembership(user)?.role);
 }
 
+/**
+ * Whether the role in the current workspace allows writing resources or proposing changes. Always true while
+ * isolation is off, so the owner and maintainer rules that call it decide alone.
+ */
+export function mayBuild(user: Pick<Auth.User, "role">): boolean {
+  return Workspace.mayBuild(user, activeWorkspace());
+}
+
 const SCOPED_PATHS = new Set([
   "/api/agents",
   "/api/agent-specs",

@@ -4,6 +4,7 @@ import { screen, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
+import { inWorkspace, VIEWER_HINT } from "@/test/workspace";
 import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { RegistryEditPage, RegistryNewPage } from "./registry-editor-page";
@@ -164,3 +165,31 @@ it("renders read-only for contributors and editable for admins", async () => {
     await screen.findByRole("menuitem", { name: /^Delete/ }),
   ).toBeInTheDocument();
 });
+
+it.each([
+  ["viewer", true, false],
+  ["builder", true, true],
+  ["viewer", false, true],
+] as const)(
+  "offers item writes to a %s maintainer with isolation %s: %s",
+  async (role, enforced, writable) => {
+    mocks.get.mockResolvedValue({
+      ...policy(),
+      maintainers: [{ id: ALICE_ID, name: "Alice" }],
+    });
+    mocks.usage.mockResolvedValue({ agents: [], ceiling: false });
+    render(
+      <AuthProvider
+        value={{
+          user: inWorkspace(contributor, role, enforced),
+          logout: vi.fn(),
+        }}
+      >
+        <RegistryEditPage id={POLICY_ID} />
+      </AuthProvider>,
+    );
+    await screen.findByRole("heading", { name: "safety" });
+    expect(screen.queryByText(VIEWER_HINT) === null).toBe(writable);
+    expect(screen.queryByLabelText(/Changelog/) !== null).toBe(writable);
+  },
+);

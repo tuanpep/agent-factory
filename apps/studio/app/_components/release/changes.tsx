@@ -73,6 +73,8 @@ export type ChangeAdapter<T extends ChangeView> = {
     rebase: (change: T) => boolean;
     decide: (change: T) => boolean;
   };
+  /** True when the reader may look but change nothing. */
+  readOnly?: boolean;
   /** The published versions a change may start from. Without options the number is typed. */
   base: { initial: number; options?: number[]; unavailable?: string };
   /** False when the description is part of the definition rather than a field of its own. */
@@ -204,21 +206,23 @@ export function ChangeRequests<T extends ChangeView>({
         title={t("listTitle")}
         description={t("description")}
       >
-        <Group gap="sm">
-          <Button
-            type="button"
-            variant="default"
-            disabled={adapter.base.unavailable !== undefined}
-            onClick={() => setOpening(true)}
-          >
-            {t("open")}
-          </Button>
-          {adapter.base.unavailable !== undefined && (
-            <Text size="sm" c="dimmed">
-              {adapter.base.unavailable}
-            </Text>
-          )}
-        </Group>
+        {!adapter.readOnly && (
+          <Group gap="sm">
+            <Button
+              type="button"
+              variant="default"
+              disabled={adapter.base.unavailable !== undefined}
+              onClick={() => setOpening(true)}
+            >
+              {t("open")}
+            </Button>
+            {adapter.base.unavailable !== undefined && (
+              <Text size="sm" c="dimmed">
+                {adapter.base.unavailable}
+              </Text>
+            )}
+          </Group>
+        )}
         <DataTable
           caption={t("caption")}
           columns={columns}

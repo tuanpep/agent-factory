@@ -171,6 +171,16 @@ export function canAuthor(user: Pick<Auth.User, "role">, role: Role | undefined)
   return user.role === "admin" || (role !== undefined && ROLE_RANK[role] >= ROLE_RANK.builder)
 }
 
+/**
+ * Whether workspace roles let this account build in the stored workspace, or its only one. True while isolation is
+ * off, where the ordinary owner and maintainer rules decide alone.
+ */
+export function mayBuild(user: Partial<Me> & Pick<Auth.User, "role">, stored: string | undefined): boolean {
+  if (!user.workspacesEnforced || user.role === "admin") return true
+  const workspaces = user.workspaces ?? []
+  return canAuthor(user, (workspaces.find((item) => item.id === stored) ?? workspaces[0])?.role)
+}
+
 /** The workspace lists are limited to: the stored one while it is still offered, else the first. Only multi-workspace accounts name one. */
 export function selection(workspaces: readonly MembershipSummary[], stored: string | undefined): string | undefined {
   if (workspaces.length <= 1) return undefined

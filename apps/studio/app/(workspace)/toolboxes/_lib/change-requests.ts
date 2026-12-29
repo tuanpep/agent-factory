@@ -3,6 +3,7 @@ import { ToolboxReview } from "@xone/contracts/toolbox-review";
 
 import { type Issues, toIssues } from "@/app/_lib/issues";
 import { isAdmin, type RoleUser } from "@/app/_lib/roles";
+import { mayBuild } from "@/app/_lib/workspace-scope";
 
 export const BUMPS = ["major", "minor", "patch", "none"] as const;
 export type Bump = (typeof BUMPS)[number];
@@ -391,6 +392,7 @@ export function canDecideChange(
   maintainers: readonly string[],
 ): boolean {
   if (isAdmin(user)) return true;
+  if (!mayBuild(user)) return false;
   return maintainers.includes(user.id) && change.authorID !== user.id;
 }
 
@@ -399,6 +401,7 @@ export function canEditChange(
   change: Pick<Toolbox.ChangeRequest, "authorID" | "state">,
 ): boolean {
   return (
+    mayBuild(user) &&
     change.authorID === user.id &&
     change.state !== "approved" &&
     change.state !== "superseded"
@@ -410,7 +413,11 @@ export function canRebaseChange(
   change: Pick<Toolbox.ChangeRequest, "authorID" | "state">,
   maintainers: readonly string[],
 ): boolean {
-  if (change.state === "approved" || change.state === "superseded") {
+  if (
+    !mayBuild(user) ||
+    change.state === "approved" ||
+    change.state === "superseded"
+  ) {
     return false;
   }
   return (

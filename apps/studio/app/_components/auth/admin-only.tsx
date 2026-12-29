@@ -1,11 +1,12 @@
 "use client";
 
 import { Alert, Anchor, Stack, Text, Title } from "@mantine/core";
+import type { Auth } from "@xone/contracts/auth";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { canAuthor, memberships } from "@/app/_lib/workspace-scope";
+import { canAuthor, mayBuild, memberships } from "@/app/_lib/workspace-scope";
 import { useAuth } from "./auth-context";
 
 /** Renders creation pages for those who may author in the current workspace. */
@@ -48,4 +49,19 @@ function Refusal({ builder }: { builder: boolean }) {
       </Alert>
     </Stack>
   );
+}
+
+/** Renders pages for what any member could build before workspaces; only viewers of an isolated workspace are out. */
+export function BuilderOnly({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  return mayBuild(user) ? <>{children}</> : <Refusal builder />;
+}
+
+/** Replaces the usual read-only explanation when the workspace role is what stands in the way. */
+export function useReadOnlyHint(
+  user: Pick<Auth.User, "role">,
+  usual: string,
+): string {
+  const t = useTranslations("Auth");
+  return mayBuild(user) ? usual : t("viewerHint");
 }

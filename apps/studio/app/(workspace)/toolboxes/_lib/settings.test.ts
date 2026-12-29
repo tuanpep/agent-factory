@@ -1,5 +1,6 @@
 import { Toolbox } from "@xone/contracts/toolbox";
 import { expect, it } from "vitest";
+import { inWorkspace } from "@/test/workspace";
 
 import {
   canMaintainToolbox,
@@ -64,4 +65,17 @@ it("builds fork defaults and validates fork input", () => {
   expect(Toolbox.ForkInput.parse({ name: "a", prefix: "b" })).toMatchObject({
     description: "",
   });
+});
+
+it("withholds toolbox maintenance from a workspace viewer", () => {
+  const detail = {
+    ownerID: OWNER_ID,
+    maintainers: [{ id: OWNER_ID, name: "Owner" }],
+  };
+  const owner = { id: OWNER_ID, role: "contributor" as const };
+  expect(canMaintainToolbox(inWorkspace(owner, "viewer"), detail)).toBe(false);
+  expect(canMaintainToolbox(inWorkspace(owner, "builder"), detail)).toBe(true);
+  expect(canMaintainToolbox(inWorkspace(owner, "viewer", false), detail)).toBe(
+    true,
+  );
 });

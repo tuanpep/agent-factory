@@ -1,5 +1,6 @@
 import { Toolbox } from "@xone/contracts/toolbox";
 import { expect, it } from "vitest";
+import { inWorkspace } from "@/test/workspace";
 
 import {
   canDecideChange,
@@ -334,4 +335,28 @@ it("checks review staleness and permissions", () => {
       [author.id],
     ),
   ).toBe(false);
+});
+
+it("withholds every change request action from a workspace viewer", () => {
+  const author = {
+    id: "usr_01900000-0000-7000-8000-000000000002",
+    role: "contributor" as const,
+  };
+  const reviewer = {
+    id: "usr_01900000-0000-7000-8000-000000000003",
+    role: "contributor" as const,
+  };
+  const change = { authorID: author.id, state: "open" as const };
+  const actions = (enforced: boolean) => {
+    const one = inWorkspace(author, "viewer", enforced);
+    const other = inWorkspace(reviewer, "viewer", enforced);
+    return [
+      canEditChange(one, change),
+      canRebaseChange(one, change, [reviewer.id]),
+      canRebaseChange(other, change, [reviewer.id]),
+      canDecideChange(other, change, [reviewer.id]),
+    ];
+  };
+  expect(actions(true)).toEqual([false, false, false, false]);
+  expect(actions(false)).toEqual([true, true, true, true]);
 });

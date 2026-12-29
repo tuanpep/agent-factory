@@ -55,6 +55,7 @@ export interface Input {
   mayPromote?: (run: { id: string; userID?: string }, baseID: string, actor: Auth.Actor) => boolean
   placed?: (baseID: string, actor: Auth.Actor) => Promise<void>
   authorizeCreate?: (actor: Auth.Actor) => void
+  authorizeWrite?: (baseID: string, actor: Auth.Actor) => void
 }
 
 export async function create(deps: Input) {
@@ -67,6 +68,7 @@ export async function create(deps: Input) {
   const requireManage = (base: Knowledge.Info, actor: Auth.Actor) => {
     if (!Access.canManage(base.ownerID, actor))
       throw new Access.ForbiddenError("Only the knowledge base owner or an admin may change it")
+    deps.authorizeWrite?.(base.id, actor)
   }
   async function ingest(
     base: Knowledge.Info,

@@ -1665,7 +1665,7 @@ caller belongs to, and a read of another workspace’s resource answers 404. `?w
 lists and for newly created or imported resources. Someone removed from their last workspace keeps their account and
 sees no catalog until invited again. A workspace admin manages that workspace’s members, teams, invites, shared connections, automation
 and write-only workspace secrets. A workspace operator reads the run audit projection, not another member’s transcript.
-Workspace builders create, draft and import agents and registry items, in Studio as through the API. `GET /api/agents?maintained=true` keeps the agents they maintain listed while those cannot run. HTTP guardrails
+Workspace builders create, draft and import agents and registry items, in Studio as through the API. Changing, publishing or proposing a change to an agent, toolbox, registry item or knowledge base also needs at least the `builder` role in its workspace. A viewer who still maintains or owns one reads it, and Studio hides its write controls. `GET /api/agents?maintained=true` keeps the agents they maintain listed while those cannot run. HTTP guardrails
 stay with install admins, because they can send admin secrets. Runs, files, approvals, connections, knowledge search
 and automation follow the same workspace boundaries. New SSO users join the default workspace as viewer. Agent and toolbox names stay unique across the install.
 

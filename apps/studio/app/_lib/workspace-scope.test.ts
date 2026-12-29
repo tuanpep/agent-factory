@@ -1,8 +1,11 @@
 import { afterEach, expect, it } from "vitest";
+import { inWorkspace, MEMBER } from "@/test/workspace";
 
+import { canMaintainItem } from "./maintainers";
 import {
   activeWorkspace,
   canAuthor,
+  mayBuild,
   setActiveWorkspace,
   settleWorkspace,
   withWorkspaceQuery,
@@ -71,4 +74,28 @@ it("lets builders of the current workspace author only while isolation is on", (
   expect(canAuthor(shared)).toBe(true);
   expect(canAuthor(member([{ ...one, role: "operator" }]))).toBe(true);
   expect(canAuthor(member([{ ...one, role: "builder" }], false))).toBe(false);
+});
+
+it("gates maintainer writes by the current workspace role only while isolation is on", () => {
+  const maintainers = [{ id: MEMBER.id, name: MEMBER.name }];
+  const member = {
+    ...MEMBER,
+    workspacesEnforced: true,
+    workspaces: [
+      { ...one, role: "viewer" },
+      { ...two, role: "builder" },
+    ],
+  };
+  expect(mayBuild(member)).toBe(false);
+  setActiveWorkspace("wsp_two");
+  expect(mayBuild(member)).toBe(true);
+  for (const role of ["builder", "operator", "admin"] as const)
+    expect(canMaintainItem(inWorkspace(MEMBER, role), maintainers)).toBe(true);
+  expect(canMaintainItem(inWorkspace(MEMBER, "viewer"), maintainers)).toBe(
+    false,
+  );
+  expect(
+    canMaintainItem(inWorkspace(MEMBER, "viewer", false), maintainers),
+  ).toBe(true);
+  expect(canMaintainItem(inWorkspace(user, "viewer"), maintainers)).toBe(true);
 });

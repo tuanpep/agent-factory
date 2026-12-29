@@ -63,6 +63,11 @@ export interface Service {
   inWorkspace(workspaceID: string, actor: Auth.Actor): boolean
   requireRole(workspaceID: string, actor: Auth.Actor, minimum: Workspace.Role): void
   hides(kind: WorkspaceStore.ResourceKind, id: string, actor: Auth.Actor): boolean
+  /**
+   * Refuses a write to a resource unless the caller is at least a builder in its workspace. Maintainer and owner
+   * checks still apply. Does nothing while isolation is off.
+   */
+  requireBuilder(kind: WorkspaceStore.ResourceKind, id: string, actor: Auth.Actor): void
   workspaceOf(kind: WorkspaceStore.ResourceKind, id: string): string
   place(kind: WorkspaceStore.ResourceKind, id: string, workspaceID?: string): Promise<void>
   drop(kind: WorkspaceStore.ResourceKind, id: string): Promise<void>
@@ -679,6 +684,9 @@ export async function create(deps: Deps): Promise<Service> {
     agentScope,
     targetWorkspace,
     creationWorkspace,
+    requireBuilder(kind, id, actor) {
+      if (deps.settings().workspaces.enforce) requireRole(workspaceOf(kind, id), actor, "builder")
+    },
     assertWritable,
     mayRun(agentID, actor) {
       if (!deps.settings().workspaces.enforce || !actor) return true

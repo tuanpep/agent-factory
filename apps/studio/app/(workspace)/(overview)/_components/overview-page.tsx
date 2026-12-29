@@ -23,7 +23,7 @@ import { LoadState } from "@/app/_components/load-state";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { isAdmin } from "@/app/_lib/roles";
-import { canAuthor } from "@/app/_lib/workspace-scope";
+import { canAuthor, mayBuild } from "@/app/_lib/workspace-scope";
 import { useResource } from "@/app/_lib/use-request";
 import {
   attentionNotice,
@@ -289,14 +289,16 @@ export function OverviewPage() {
           title={t("title")}
           actions={
             <>
-              <Button
-                component={Link}
-                href="/toolboxes/new"
-                variant={author ? "default" : "filled"}
-                className="studio-touch"
-              >
-                {t("actions.newToolbox")}
-              </Button>
+              {mayBuild(user) && (
+                <Button
+                  component={Link}
+                  href="/toolboxes/new"
+                  variant={author ? "default" : "filled"}
+                  className="studio-touch"
+                >
+                  {t("actions.newToolbox")}
+                </Button>
+              )}
               {author && (
                 <Button
                   component={Link}

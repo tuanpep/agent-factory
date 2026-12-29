@@ -29,7 +29,8 @@
     "adminOnly": "Cần quyền quản trị",
     "adminOnlyHint": "Trang này chỉ dành cho quản trị viên.",
     "builderOnly": "Cần quyền xây dựng",
-    "builderOnlyHint": "Hãy nhờ quản trị viên của không gian làm việc cấp quyền xây dựng để tạo trợ lý và mục thư viện tại đây.",
+    "builderOnlyHint": "Hãy nhờ quản trị viên của không gian làm việc cấp quyền xây dựng để tạo hoặc thay đổi nội dung tại đây.",
+    "viewerHint": "Bạn là người xem trong không gian làm việc này. Hãy nhờ quản trị viên của không gian cấp quyền xây dựng để thay đổi.",
     "backHome": "Về trang chủ",
     "required": "Bắt buộc",
     "mfa": {

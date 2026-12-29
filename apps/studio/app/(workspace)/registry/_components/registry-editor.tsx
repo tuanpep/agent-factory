@@ -25,6 +25,7 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import { useReadOnlyHint } from "@/app/_components/auth/admin-only";
 import { useOptionalAuth } from "@/app/_components/auth/auth-context";
 import { ChangeRequests } from "@/app/_components/release/changes";
 import {
@@ -151,6 +152,7 @@ export function RegistryEditor({
     [id],
   );
   const locked = readOnly;
+  const readOnlyHint = useReadOnlyHint(user, t("readOnlyHint"));
   const versioned = detail !== undefined;
   const guardrail = kind === "guardrail" || detail?.kind === "guardrail";
   const tab = parseRegistryEditorTab(
@@ -729,7 +731,7 @@ export function RegistryEditor({
           <>
             {readOnly && (
               <Alert color="blue" title={t("readOnlyTitle")}>
-                {t("readOnlyHint")}
+                {readOnlyHint}
               </Alert>
             )}
             {exportError && (

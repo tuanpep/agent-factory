@@ -1313,6 +1313,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       )
     },
     authorizeCreate: (actor) => void workspaceRef.current?.creationWorkspace(actor),
+    authorizeWrite: (baseID, actor) => workspaceRef.current?.requireBuilder("knowledge", baseID, actor),
     placed: async (baseID, actor) => {
       const workspaceID = workspaceRef.current?.targetWorkspace(actor)
       await workspaceRef.current?.place("knowledge", baseID, workspaceID)
@@ -1663,6 +1664,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     workspaceOf: (toolboxID) => workspaceRef.current?.workspaceOf("toolbox", toolboxID),
     hidden: (toolboxID, actor) => workspaceRef.current?.hides("toolbox", toolboxID, actor) ?? false,
     authorizeCreate: (actor) => void workspaceRef.current?.creationWorkspace(actor),
+    authorizeWrite: (toolboxID, actor) => workspaceRef.current?.requireBuilder("toolbox", toolboxID, actor),
     placed: async (toolboxID, actor) => {
       const workspaceID = actor ? workspaceRef.current?.targetWorkspace(actor) : workspaceRef.current?.defaultID()
       await workspaceRef.current?.place("toolbox", toolboxID, workspaceID)
@@ -4384,6 +4386,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
 
   function requireItemMaintainer(itemID: string, actor: Auth.Actor): void {
     if (workspaces.hides("registry", itemID, actor)) throw new Access.ForbiddenError("Workspace role required")
+    workspaces.requireBuilder("registry", itemID, actor)
     Access.requireItemMaintainer(itemMaintainers.get(itemID) ?? [], actor)
   }
 
@@ -4552,6 +4555,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     rawInput: Registry.OpenChangeInput,
     actor: Auth.Actor,
   ): Promise<SavedRegistryChange> {
+    workspaces.requireBuilder("registry", item.id, actor)
     const parsed = Registry.OpenChangeInput.safeParse(rawInput)
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
     const base = itemHistory.get(item.id)?.get(parsed.data.baseVersion)
@@ -4593,6 +4597,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   ): Promise<SavedRegistryChange | undefined> {
     const change = registryChangeByID(item.id, changeID)
     if (!change) return undefined
+    workspaces.requireBuilder("registry", item.id, actor)
     if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may edit this change request")
     const parsed = Registry.UpdateChangeInput.safeParse(rawInput)
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
@@ -4636,6 +4641,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   ): Promise<SavedRegistryChange | undefined> {
     const change = registryChangeByID(item.id, changeID)
     if (!change) return undefined
+    workspaces.requireBuilder("registry", item.id, actor)
     if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may submit this change request")
     const parsed = Registry.ChangeSubmitInput.safeParse(rawInput)
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
@@ -4817,6 +4823,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   ): Promise<SavedRegistryChange | undefined> {
     const change = registryChangeByID(item.id, changeID)
     if (!change) return undefined
+    workspaces.requireBuilder("registry", item.id, actor)
     if (change.authorID !== actor.id) requireItemMaintainer(item.id, actor)
     const parsed = Registry.ChangeRebaseInput.safeParse(rawInput)
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
@@ -4862,6 +4869,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
 
   function requireAgentMaintainer(agentID: string, actor: Auth.Actor): void {
     if (workspaces.hides("agent", agentID, actor)) throw new Access.ForbiddenError("Workspace role required")
+    workspaces.requireBuilder("agent", agentID, actor)
     Access.requireAgentMaintainer(agentMaintainers.get(agentID) ?? [], actor)
   }
 
@@ -4985,6 +4993,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   ): Promise<SavedAgentChange | undefined> {
     if (!specs.has(agentID)) return undefined
     requireAgentRead(agentID, actor)
+    workspaces.requireBuilder("agent", agentID, actor)
     const parsed = AgentSpecContract.OpenChangeInput.safeParse(rawInput)
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
     const base = versionRecordOfAgent(agentID, parsed.data.baseVersion)
@@ -5022,6 +5031,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   ): Promise<SavedAgentChange | undefined> {
     const change = agentChangeByID(agentID, changeID)
     if (!change) return undefined
+    workspaces.requireBuilder("agent", agentID, actor)
     if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may edit this change request")
     const parsed = AgentSpecContract.UpdateChangeInput.safeParse(rawInput)
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
@@ -5063,6 +5073,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   ): Promise<SavedAgentChange | undefined> {
     const change = agentChangeByID(agentID, changeID)
     if (!change) return undefined
+    workspaces.requireBuilder("agent", agentID, actor)
     if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may submit this change request")
     const parsed = AgentSpecContract.ChangeSubmitInput.safeParse(rawInput)
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
@@ -5268,6 +5279,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   ): Promise<SavedAgentChange | undefined> {
     const change = agentChangeByID(agentID, changeID)
     if (!change) return undefined
+    workspaces.requireBuilder("agent", agentID, actor)
     if (change.authorID !== actor.id) requireAgentMaintainer(agentID, actor)
     const parsed = AgentSpecContract.ChangeRebaseInput.safeParse(rawInput)
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }

@@ -21,6 +21,11 @@ export function settleWorkspace(
   return workspaces;
 }
 
+/** Whether the role in the current workspace allows writing its resources. */
+export function mayBuild(me: Workspace.Me): boolean {
+  return Workspace.mayBuild(me, activeWorkspace());
+}
+
 const LIST_PATHS = new Set([
   "/api/agents",
   "/api/runs",

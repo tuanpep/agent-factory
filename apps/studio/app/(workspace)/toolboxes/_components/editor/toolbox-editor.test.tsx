@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
+import { inWorkspace, VIEWER_HINT } from "@/test/workspace";
 import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { ToolboxEditor } from "./toolbox-editor";
@@ -905,4 +906,19 @@ it("saves edited MCP source URL, headers and tool allowlist", async () => {
     },
     tools: ["ping"],
   });
+});
+
+it("shows an owned toolbox read-only to a workspace viewer", async () => {
+  renderEditor({
+    user: inWorkspace(alice, "viewer"),
+    initial: detail({ ownerID: ALICE_ID }),
+  });
+  expect(await screen.findByText(VIEWER_HINT)).toBeInTheDocument();
+  expect(screen.getByLabelText(/^Name/)).toHaveAttribute("readonly");
+  expect(
+    screen.queryByRole("button", { name: "Submit for review" }),
+  ).toBeNull();
+  await menuItem("Export");
+  expect(screen.queryByRole("menuitem", { name: /^Fork/ })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
 });
