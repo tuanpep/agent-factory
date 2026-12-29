@@ -10,6 +10,14 @@ export type Kind = z.infer<typeof Kind>
 export const Status = z.enum(["pending", "resolved", "denied", "expired", "cancelled"])
 export type Status = z.infer<typeof Status>
 
+/** The caller a decision came through, when it was not one of the sites or the HTTP API. */
+export const Via = z.object({
+  transport: z.literal("a2a"),
+  /** Set when an agent API key sent it. */
+  keyID: z.string().optional(),
+})
+export type Via = z.infer<typeof Via>
+
 export const Decision = z.object({
   /** One of the wait's `actions`. Absent when the wait expired or was cancelled. */
   action: z.string().optional(),
@@ -17,6 +25,7 @@ export const Decision = z.object({
   data: z.unknown().optional(),
   /** The user who decided, when a person did. */
   by: z.string().optional(),
+  via: Via.optional(),
   /** Names the delivery that carried the reply, so that a repeat of it is known. */
   key: z.string().optional(),
   at: z.string(),

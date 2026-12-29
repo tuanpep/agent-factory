@@ -22,7 +22,8 @@ every **W** claim at its source before building.
 | Standard Webhooks signatures | Built |
 | W3C Trace Context: inbound `traceparent` on runs started over HTTP, A2A and MCP | Built |
 | MCP sign-in (AGE-32; then AGE-40, 48, 49, 56, 57, 60) | Planned; design approved |
-| A2A `auth-required` and push notifications | Planned |
+| A2A approvals and account connections (`auth-required`) | Built |
+| A2A push notifications | Planned |
 | Calling external A2A agents | Planned, later |
 | Agent Plugins 1.1.0 import and export | Planned |
 | OpenAPI description of our API | Planned |
@@ -77,7 +78,7 @@ Sizes are relative guesses, not estimates.
 
 Serve one published agent first. Calling external A2A agents is a separate, later step.
 
-Built: the JSON-RPC server, with input-required, without the auth-required and push notification rows below. The protocol
+Built: the JSON-RPC server, with input-required and auth-required, without the push notification row below. The protocol
 version is `1.0`; the latest specification release is the patch 1.0.1.
 
 | A2A | Yellow Duck |
@@ -85,8 +86,8 @@ version is `1.0`; the latest specification release is the patch 1.0.1.
 | Agent Card | Published agent version |
 | `contextId` | Session |
 | Task | Run |
-| `TASK_STATE_INPUT_REQUIRED` | `ask_user` question |
-| `TASK_STATE_AUTH_REQUIRED` | Tool approval or missing connection |
+| `TASK_STATE_INPUT_REQUIRED` | `ask_user` question or tool approval |
+| `TASK_STATE_AUTH_REQUIRED` | Missing account connection |
 | Artifact | Run artifact |
 | Push notification | New: needs its own stored delivery queue |
 

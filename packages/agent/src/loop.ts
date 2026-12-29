@@ -302,6 +302,7 @@ type Completion =
 type Visual = ({ kind: "single"; tool: string } & Tool.Visual) | { kind: "withheld" }
 
 export const REJECTED = "The user rejected this action."
+const EXPIRED = "The user rejected this action: nobody answered the approval request before it expired."
 export const INTERRUPTED =
   "Interrupted: the process restarted before this call finished. Call it again if it is still needed."
 export const CANCELLED = "Cancelled: the run was cancelled before this call ran."
@@ -2447,6 +2448,7 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
     if (shown.arguments !== target.arguments) state.hidden = [...new Set([...(state.hidden ?? []), call.id])]
     let judged: Judged | undefined
     let person: { repliedBy?: string } | undefined
+    let expired = false
     const asked = target
     const decision = await asker.ask(
       {
@@ -2454,6 +2456,9 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
         // An edited call is asked about even where the rules would allow it.
         ...(attempt > 1 ? { confirm: true } : {}),
         ...(priorEdit ? { priorEdit } : {}),
+        expired: () => {
+          expired = true
+        },
         approved: (repliedBy) => {
           person = repliedBy === undefined ? {} : { repliedBy }
         },
@@ -2480,7 +2485,11 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
       return refused(
         "rejected",
         {
-          output: decision.message ? `The user rejected this action: ${decision.message}` : REJECTED,
+          output: decision.message
+            ? `The user rejected this action: ${decision.message}`
+            : expired
+              ? EXPIRED
+              : REJECTED,
           isError: false,
         },
         { ...audit, approval: "rejected" },
@@ -2697,7 +2706,13 @@ async function connectMissing(
       return {
         notRun: "rejected" as const,
         outcome: Tool.failure(
-          `Nothing was sent: the user's ${connect!.toolbox} account is not connected. Ask them to connect it, then try again.`,
+          `Nothing was sent: the user's ${connect!.toolbox} account is not connected.${
+            decision.outcome === "rejected"
+              ? " The request to connect it was refused."
+              : decision.outcome === "timed_out"
+                ? " Nobody connected it before the request expired."
+                : ""
+          } Ask them to connect it, then try again.`,
         ),
       }
   }

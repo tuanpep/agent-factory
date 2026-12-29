@@ -95,6 +95,9 @@ export const Info = z.discriminatedUnion("type", [
     outcome: Connection.Outcome,
     /** The connection that satisfied the ask, when the outcome is `connected`. */
     connectionID: z.string().optional(),
+    /** The user who declined, when a person did and is known. */
+    repliedBy: z.string().optional(),
+    via: Wait.Via.optional(),
   }),
   z.object({
     ...base,
@@ -112,6 +115,7 @@ export const Info = z.discriminatedUnion("type", [
     remembered: z.boolean().optional(),
     /** The user who answered, when a person did and is known. */
     repliedBy: z.string().optional(),
+    via: Wait.Via.optional(),
     /** True when the edit changed the call, so this reply authorized nothing and the call is asked about again. */
     invalidated: z.boolean().optional(),
     /**
@@ -142,7 +146,13 @@ export const Info = z.discriminatedUnion("type", [
     /** The user who decided, when a person did. */
     repliedBy: z.string().optional(),
   }),
-  z.object({ ...base, type: z.literal("input.replied"), ...Permission.Answer.shape }),
+  z.object({
+    ...base,
+    type: z.literal("input.replied"),
+    ...Permission.Answer.shape,
+    repliedBy: z.string().optional(),
+    via: Wait.Via.optional(),
+  }),
   z.object({
     ...base,
     type: z.literal("tool.finished"),

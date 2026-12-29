@@ -523,7 +523,18 @@ export function create(
           grantCheckMs: options.grantCheckMs,
         }),
       )
-      .route("/", a2aHandlers(app, artifacts, allowedHosts, { cancelWaitMs: options.cancelWaitMs, publicOrigin }))
+      .route(
+        "/",
+        a2aHandlers(app, artifacts, allowedHosts, {
+          cancelWaitMs: options.cancelWaitMs,
+          publicOrigin,
+          chatURL: publicUrl?.trim(),
+          signsIn: async (userID) => {
+            const account = await identity.user(userID)
+            return account !== undefined && !account.disabled && !account.service
+          },
+        }),
+      )
       .route("/", searchHandlers(app, artifacts))
       .route("/", sessionHandlers(app, artifacts))
       .route("/", permissionHandlers(app))

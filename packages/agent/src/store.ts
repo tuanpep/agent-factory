@@ -188,6 +188,7 @@ export interface WaitDecision {
   action?: string
   data?: unknown
   by?: string
+  via?: Wait.Via
   key?: string
 }
 
@@ -209,7 +210,7 @@ export function decided(
       : answered && at >= Date.parse(wait.expiresAt)
         ? { status: "expired" }
         : decision
-  const { status, action, data, by, key } = applied
+  const { status, action, data, by, via, key } = applied
   return {
     won: applied === decision,
     wait: {
@@ -219,6 +220,7 @@ export function decided(
         ...(action === undefined ? {} : { action }),
         ...(data === undefined ? {} : { data }),
         ...(by === undefined ? {} : { by }),
+        ...(via === undefined ? {} : { via }),
         ...(key === undefined ? {} : { key }),
         at: new Date(at).toISOString(),
       },

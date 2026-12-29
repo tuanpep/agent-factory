@@ -50,7 +50,9 @@ it("shows the card address, an example without a key, and what works", async () 
   expect(example).toContain(`'${base}'`);
   expect(example).not.toContain("xak_");
   expect(screen.getByText(/The agent card needs it too/)).toBeInTheDocument();
-  expect(screen.getByText(/^Approvals: not supported/)).toBeInTheDocument();
+  expect(
+    screen.getByText(/An agent key can never approve/),
+  ).toBeInTheDocument();
   expect(
     screen.getByRole("link", { name: "Create an agent key for the caller" }),
   ).toHaveAttribute("href", `/agents/${AGENT_ID}?tab=triggers#api-keys`);

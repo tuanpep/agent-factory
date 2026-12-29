@@ -1516,7 +1516,7 @@
         "answers": "Answers: SendMessage waits for the result. SendStreamingMessage sends the task, then the result when the run ends, not word by word. GetTask and CancelTask work too.",
         "followUp": "Follow-ups: with a personal access token, send the returned contextId to continue. With an agent key, each message starts a new conversation.",
         "questions": "Questions: supported. The task becomes input required; answer with a message carrying its taskId.",
-        "approvals": "Approvals: not supported. A tool that needs approval is refused and the run continues without it.",
+        "approvals": "Approvals and accounts: a signed-in user can approve their own task over A2A, by naming the request. An agent key can never approve; its requests are refused unless unattended runs are set to wait for a person in Chat. A missing account is connected in the browser, never by message.",
         "notifications": "Push notifications: not supported. Poll with GetTask or use streaming.",
         "files": "Files: files the agent writes come back with download links that need the same key. You cannot send files."
       }

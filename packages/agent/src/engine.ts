@@ -309,6 +309,8 @@ type Recovery = {
 export interface Responder {
   id: string
   admin: boolean
+  /** Recorded with the decision, when the reply came through another caller than the sites or the HTTP API. */
+  via?: WaitContract.Via
 }
 
 /** `closed` names the decision already made; `invalid` says what is wrong with the reply. */
@@ -1467,8 +1469,13 @@ export function create(options: Options) {
         : isUnattendedOrigin(info.origin)
           ? (settings.unattendedOnAsk ?? "reject")
           : undefined
-    // An A2A caller may answer a question, but never approve a tool or connect an account.
-    const approvalsOnAsk = info.origin?.kind === "a2a" ? "reject" : unattendedOnAsk
+    // An A2A run's approvals and account connections wait for a person only when its caller was admitted so.
+    const approvalsOnAsk =
+      info.origin?.kind !== "a2a"
+        ? unattendedOnAsk
+        : info.origin.asksWait && info.origin.canAnswer !== false
+          ? undefined
+          : "reject"
     rulesets.set(info.id, rules)
     // A conversation's runs share one scope, as do an integration caller's, so an unresolved write is not sent again by
     // its next run.
@@ -2250,6 +2257,7 @@ export function create(options: Options) {
         action: reply.action,
         ...(data === undefined ? {} : { data }),
         by: responder.id,
+        ...(responder.via ? { via: responder.via } : {}),
         ...(key === undefined ? {} : { key }),
       },
       now(),
