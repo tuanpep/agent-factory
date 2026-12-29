@@ -126,13 +126,24 @@ export type Preview = z.infer<typeof Preview>
 
 const CREDENTIAL_HEADER = /auth|cookie|token|key|secret|passw|credential|session|signature|bearer|(^|-)pat($|-)/i
 const CREDENTIAL_VALUE =
-  /^(bearer|basic|token|apikey|digest)\s+\S|(sk[-_]|gh[opsur]_|github_pat_|glpat-|xox[abprs]-|xone_pat_|AKIA|AIza|eyJ)[\w-]{8,}/i
+  /^(bearer|basic|token|apikey|digest)\s+\S|((?<![a-z])sk[-_]|gh[opsur]_|github_pat_|glpat-|xox[abprs]-|xone_pat_|AKIA|AIza|eyJ)[\w-]{8,}/i
 
 /** Whether a header or query value looks like a credential. It errs towards yes: asking again costs little. */
 export function looksSecret(name: string, value: string) {
   if (value === "") return false
   if (CREDENTIAL_HEADER.test(name) || CREDENTIAL_VALUE.test(value)) return true
   return /^[\w+=.-]{24,}$/.test(value) && /[a-z]/i.test(value) && /\d/.test(value)
+}
+
+/**
+ * Whether a segment of a URL's path looks like a credential, percent-encoded or not. A long ID with letters and digits,
+ * such as a UUID, counts too: a path that holds the key to a server looks just like that.
+ */
+export function pathLooksSecret(url: string) {
+  return new URL(url).pathname.split("/").some((segment) => {
+    const decoded = segment.replace(/(%[0-9a-f]{2})+/gi, (encoded) => new URLSearchParams(`v=${encoded}`).get("v")!)
+    return looksSecret("", segment) || looksSecret("", decoded)
+  })
 }
 
 /** Most items one export takes. */
@@ -356,7 +367,8 @@ export function parseServer(name: string, value: unknown): ParsedServer {
       "env_reference",
       "${env:NAME} would read the server's environment, so it cannot be kept as literal text",
     )
-  if ([...new URL(entry.url).searchParams].some(([key, value]) => looksSecret(key, value)))
+  const query = [...new URL(entry.url).searchParams]
+  if (query.some(([key, value]) => looksSecret(key, value)) || pathLooksSecret(entry.url))
     return skip("credential_in_url", "The URL carries what looks like a credential")
   return { server: { name, url: entry.url, headers }, paths: [] }
 }

@@ -333,6 +333,32 @@ describe("containment", () => {
   })
 })
 
+describe("a credential in the address path", () => {
+  const load = (url: string) => loaded({ "mcp.json": mcp({ api: { type: "streamable-http", url } }) })
+
+  test.each([
+    ["a long token", "synthetic0token0value0for0tests"],
+    ["a known prefix", "sk-synthetic0000"],
+    ["a percent-encoded token", "synthetic%30token%30value%30for%30tests"],
+    ["a UUID", "00000000-aaaa-4bbb-8ccc-000000000000"],
+  ])("%s skips the server without repeating it", async (_, segment) => {
+    const result = await load(`https://deploy.example.com/s/${segment}/mcp`)
+    expect(result.servers).toEqual([])
+    expect(result.skipped.map((skip) => skip.code)).toEqual(["credential_in_url"])
+    expect(JSON.stringify(result)).not.toContain(segment)
+  })
+
+  test.each([
+    ["short IDs", "/v2/projects/48213/mcp"],
+    ["a long word", "/model-context-protocol-server/mcp"],
+    ["a long number", "/tenants/123456789012345678901234/mcp"],
+    ["a word ending in sk", "/task-management/risk-assessment/mcp"],
+  ])("%s are kept", async (_, path) => {
+    const url = `https://deploy.example.com${path}`
+    expect((await load(url)).servers.map((server) => server.url)).toEqual([url])
+  })
+})
+
 test("reading makes no network request", async () => {
   let requests = 0
   using server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(String(++requests)) })
