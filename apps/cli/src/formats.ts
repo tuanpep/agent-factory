@@ -162,7 +162,7 @@ async function listFolder(root: string, prefix = ""): Promise<string[]> {
   const listed = await readdir(path.join(root, prefix), { withFileTypes: true })
   const entries = listed.filter((entry) => entry.name !== ".git")
   const found = await Promise.all(
-    entries.map((entry) => {
+    entries.map(async (entry) => {
       const name = prefix + entry.name
       if (entry.isSymbolicLink()) throw new Errors.Cli(`Skill file '${name}' is a symbolic link; copy the file instead`)
       if (entry.isDirectory()) return listFolder(root, `${name}/`)
