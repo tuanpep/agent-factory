@@ -2069,8 +2069,11 @@ export function create(options: Options) {
    * process that holds it is asked through the store. False when the run has ended.
    */
   async function cancelAnywhere(runID: string): Promise<boolean> {
-    if (active.has(runID)) return cancel(runID)
-    return (await cancelOrphan(runID)) || options.store.requestCancel(runID, await liveSince())
+    if (!active.has(runID)) return (await cancelOrphan(runID)) || options.store.requestCancel(runID, await liveSince())
+    if (!cancel(runID)) return false
+    // Another process may have taken it over after the lease here lapsed, before this loop noticed.
+    await options.store.requestCancel(runID, await liveSince())
+    return true
   }
 
   /** `send`, or through the store to the process that runs it. */

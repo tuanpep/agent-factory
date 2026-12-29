@@ -28,21 +28,28 @@ afterEach(async () => {
 })
 
 /** The real server on a free port with a scripted model, its agents and one native toolbox. */
-async function setup(script: ScriptedModel.Reply[] = [], options: { model?: Model.Info } = {}) {
+async function setup(
+  script: ScriptedModel.Reply[] = [],
+  options: { model?: Model.Info; runs?: (store: Store.Store) => Store.Store } = {},
+) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-mcp-server-"))
   const config = await Config.load({ directory })
   const files = FileStore.memory()
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const identity = IdentityStore.memory()
   const scripted = ScriptedModel.create(script)
-  const application = await Server.compose(config, {
+  const runs = Store.memory()
+  const shared = {
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
     identity,
     files,
     artifacts,
-    runs: Store.memory(),
+  }
+  const application = await Server.compose(config, {
+    ...shared,
+    runs: options.runs?.(runs) ?? runs,
     model: options.model ?? scripted.model,
   })
   const app = application.builder
@@ -75,7 +82,14 @@ async function setup(script: ScriptedModel.Reply[] = [], options: { model?: Mode
   const writer = await add({ name: "writer", description: "Writes documents." })
   await add({ name: "silent" })
   const helper = await add({ name: "helper", description: "Helps another agent.", mode: "subagent" })
+  /** The engine of a second server process on the same stores. */
+  const replica = async (model: Model.Info) => {
+    const other = await Server.compose(config, { ...shared, runs, model })
+    cleanup.unshift(() => other.builder.close())
+    return other.builder.engine
+  }
   return {
+    replica,
     app,
     artifacts,
     url: server.url.origin,
@@ -829,6 +843,104 @@ test("tasks/cancel cancels the run behind the task", async () => {
     await Bun.sleep(10)
   }
   expect((await ctx.app.engine.store.get(task.taskId))?.status).toBe("aborted")
+})
+
+/** A model that answers `replies`, then only when its request is aborted. */
+function held(...replies: Model.Response[]) {
+  const waiting = Promise.withResolvers<void>()
+  const stopped = Promise.withResolvers<void>()
+  const model: Model.Info = {
+    id: "scripted",
+    generate: (request) => {
+      const reply = replies.shift()
+      if (reply) return Promise.resolve(reply)
+      waiting.resolve()
+      return new Promise((_, reject) => {
+        const abort = () => {
+          stopped.resolve()
+          reject(new Model.Error("aborted", "The request was cancelled"))
+        }
+        if (request.signal?.aborted) abort()
+        else request.signal?.addEventListener("abort", abort, { once: true })
+      })
+    },
+  }
+  return { model, waiting: waiting.promise, stopped: stopped.promise }
+}
+
+/**
+ * A run started through one server's MCP endpoint and then taken over by a second engine, because the first one's
+ * lease reads as expired. The first server has not noticed and still holds its session and its own loop.
+ */
+async function takenOver(task?: { ttl: number }) {
+  // One finished step, so there is a checkpoint the other engine can resume from.
+  const first = held({
+    message: { role: "assistant", content: "", toolCalls: [{ id: "call_1", name: "missing", arguments: "{}" }] },
+    finishReason: "tool_calls",
+    usage: { input: 1, output: 1, total: 2 },
+  })
+  const second = held()
+  const ctx = await setup([], {
+    model: first.model,
+    runs: (store) => ({ ...store, heartbeat: (owner, now) => store.heartbeat(owner, now - 3_600_000) }),
+  })
+  // Without tools: toolboxes are not shared, so the other engine could not resume a run that pins one.
+  await ctx.app.agents.create(AgentSpec.Input.parse({ name: "bare", description: "Has no tools." }))
+  const session = await connect(ctx, ctx.token)
+  const started = Promise.withResolvers<string>()
+  const stopWatching = ctx.app.engine.subscribeAll((event) => {
+    if (event.type === "run.started") started.resolve(event.runID)
+  })
+  cleanup.unshift(stopWatching)
+  // Without a task the call only answers when the run has ended.
+  const response = post(
+    ctx,
+    ctx.token,
+    {
+      jsonrpc: "2.0",
+      id: 77,
+      method: "tools/call",
+      params: { name: "ask_bare", arguments: { task: "wait" }, ...(task ? { task } : {}) },
+    },
+    session,
+  ).catch(() => undefined)
+  const runID = await started.promise
+  await first.waiting
+  const other = await ctx.replica(second.model)
+  expect((await other.recover({ resume: true })).resumed).toEqual([runID])
+  await second.waiting
+  return { ctx, session, runID, first, second, response }
+}
+
+async function ended(ctx: Ctx, runID: string) {
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline && (await ctx.app.engine.store.get(runID))?.status === "running") await Bun.sleep(10)
+  return ctx.app.engine.store.get(runID)
+}
+
+test("tasks/cancel stops a run another engine has taken over", async () => {
+  const { ctx, session, runID, first, second } = await takenOver({ ttl: 5000 })
+  const stranger = await connect(ctx, ctx.token)
+  const refused = await rpc(ctx, ctx.token, stranger, 21, "tasks/cancel", { taskId: runID })
+  expect(refused.error).toBeDefined()
+  expect(await ctx.app.engine.store.cancelRequested([runID])).toEqual([])
+  const cancelled = await rpc(ctx, ctx.token, session, 22, "tasks/cancel", { taskId: runID })
+  expect(cancelled.result).toMatchObject({ taskId: runID, status: "cancelled" })
+  await Promise.all([first.stopped, second.stopped])
+  expect(await ended(ctx, runID)).toMatchObject({ status: "aborted", stopReason: "cancelled" })
+})
+
+test("notifications/cancelled stops a run another engine has taken over", async () => {
+  const { ctx, session, runID, first, second } = await takenOver()
+  const cancelled = await post(
+    ctx,
+    ctx.token,
+    { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 77, reason: "stop" } },
+    session,
+  )
+  expect(cancelled.status).toBe(202)
+  await Promise.all([first.stopped, second.stopped])
+  expect(await ended(ctx, runID)).toMatchObject({ status: "aborted", stopReason: "cancelled" })
 })
 
 test("a task run asks for permission through elicitation and delivers its result through tasks/result", async () => {
