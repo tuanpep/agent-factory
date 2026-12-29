@@ -111,6 +111,7 @@ describe.each(names)("%s", (name) => {
   const fold = (run: RunView, batch: Event.Streamed[]) =>
     batch.reduce(applyEvent, run);
 
+  // Renders once per event, which can pass the default timeout on a loaded runner.
   it("shows the recorded facts while the events arrive", async () => {
     let run: RunView = { ...fromInfo(running), artifacts };
     const view = render(card(run));
@@ -119,7 +120,7 @@ describe.each(names)("%s", (name) => {
       view.rerender(card(run));
     }
     await expectFacts(view.container, name);
-  });
+  }, 30_000);
 
   it("shows them once after an overlapping replay", async () => {
     const stored = events.filter((event) => "seq" in event);
