@@ -1,14 +1,34 @@
 # Open standards roadmap
 
-Research dated 2026-12-29, against `a48489a`. Status: recommendation. Built: the first version of item 2
-([Serving agents over A2A](../../README.md#serving-agents-over-a2a)), the Agent Skills folders of item 3, and Standard
-Webhooks and W3C Trace Context from item 5. Nothing else here is approved, built or tested.
+Research dated 2026-12-29, against `a48489a`. Versions and the [status of each item](#status) were checked again on
+2026-12-29, against `dcaa041`. Status: recommendation; only the [MCP sign-in design](mcp-sign-in.md) is approved. Work
+is tracked in the Linear project "Open standards".
 
 Which open standards should Yellow Duck speak, in what order, and which should it leave alone? This covers protocols and
 formats. For products and libraries, see [Open source stack](open-source-stack.md).
 
 Evidence is marked **S** (read in the standard's own repository) or **W** (web search results, often secondary). Confirm
 every **W** claim at its source before building.
+
+## Status
+
+**Built** is in the code. **Planned** is on the roadmap and not built. **Trigger only** waits for the named need.
+
+| Item | Status |
+| --- | --- |
+| A2A 1.0 server: Agent Card, send, stream, get, list, cancel and subscribe | Built, off until an admin turns it on |
+| Agent Skills folders with nested files | Built; scripts are not run |
+| Standard Webhooks signatures | Built |
+| W3C Trace Context: inbound `traceparent` on runs started over HTTP | Built |
+| MCP sign-in (AGE-32; then AGE-40, 48, 49, 56, 57, 60) | Planned; design approved |
+| A2A `input-required`, `auth-required` and push notifications | Planned |
+| Calling external A2A agents | Planned, later |
+| Agent Plugins 1.1.0 import and export | Planned |
+| OpenAPI description of our API | Planned |
+| `traceparent` on A2A and MCP starts, and forwarding it | Planned |
+| SBOM and SLSA provenance | Planned |
+| AG-UI input, MCP Apps | Planned, later |
+| SCIM, SAML, AuthZEN, OCSF, CloudEvents, AsyncAPI, AI Catalog, MCP Registry, Arazzo, Problem Details, OWASP agentic list | [Trigger only](#when-a-customer-or-feature-needs-it) |
 
 ## Verdict
 
@@ -19,7 +39,7 @@ or call an agent in a standard way. Close those first, then packaging, then smal
 | --- | --- | --- | --- | --- |
 | 1 | MCP authorization: RFC 9728 and Client ID Metadata Documents | MCP clients sign users in without a pasted token | S | Large |
 | 2 | A2A 1.0, server side | Agents from other vendors find and call ours | S | Medium |
-| 3 | Agent Skills folders, then Agent Plugins 1.0 | Portable skills, and skills plus MCP servers in one package | S, W | Small, then medium |
+| 3 | Agent Skills folders, then Agent Plugins 1.1.0 | Portable skills, and skills plus MCP servers in one package | S | Small, then medium |
 | 4 | OpenAPI description of our API | Generated clients, and import into other tools | S | Medium |
 | 5 | Standard Webhooks, W3C Trace Context, SBOM and SLSA provenance | Three independent small jobs | S, W | Small each |
 
@@ -33,7 +53,7 @@ Sizes are relative guesses, not estimates.
 | MCP 2026-07-28 and 2025 revisions | `packages/agent/src/tool/mcp.ts`, `apps/server/src/mcp/server.ts` | No OAuth discovery; the client reads no resources |
 | Agent Skills | `apps/cli/src/formats.ts` and registry import/export | Extra `metadata` is dropped; scripts are read, never run |
 | OpenTelemetry GenAI over OTLP | `apps/server/src/telemetry.ts` | Conventions are still "Development", so names can change |
-| OpenAPI 3.x and Overlay 1.0 | `packages/builder/src/toolbox-openapi.ts` | Import only |
+| OpenAPI 3.x and Overlay 1.0 | `packages/builder/src/toolbox-openapi.ts` | Import only; newer Overlay versions (1.1.0, 1.2.0) are refused |
 | OpenUI | `packages/builder/src/openui.ts`, Chat | None that matters here |
 | OAuth 2 with PKCE, OIDC, WebAuthn | `packages/builder/src/oauth.ts`, `apps/server/src/auth/` | We are a client only, never an authorization server |
 
@@ -44,8 +64,11 @@ Sizes are relative guesses, not estimates.
   a `WWW-Authenticate` challenge, so callers of `/api/mcp` need a personal access token or an agent key.
 - This needs an authorization server. [Toolbox MCP endpoints](toolbox-v2-mcp-endpoints.md) put a new one, and dynamic
   client registration, out of scope. Client ID Metadata Documents avoid the second, not the first.
-- **Decided:** a small authorization server of our own, for the MCP endpoint only. The [security design](mcp-sign-in.md)
-  is approved.
+- `/.well-known/*` does not reach the server today: Studio forwards only `/api/*`. MCP sign-in needs its metadata
+  documents there, so Studio must forward them, with the same `Host` check as `/api`, and their routes must be in
+  `Api.routes`. See [the security design](mcp-sign-in.md#parts-and-addresses).
+- **Decided** on 2026-12-29 (AGE-32): our own OAuth authorization server, small and for the MCP endpoint only. The
+  [security design](mcp-sign-in.md) is approved.
 - Later, for enterprise customers: the Enterprise-Managed Authorization extension, listed as stable. The DPoP and
   workload identity extensions are experimental.
 
@@ -53,7 +76,8 @@ Sizes are relative guesses, not estimates.
 
 Serve one published agent first. Calling external A2A agents is a separate, later step.
 
-Built: the JSON-RPC server, without the input-required, auth-required and push notification rows below.
+Built: the JSON-RPC server, without the input-required, auth-required and push notification rows below. The protocol
+version is `1.0`; the latest specification release is the patch 1.0.1.
 
 | A2A | Yellow Duck |
 | --- | --- |
@@ -63,8 +87,11 @@ Built: the JSON-RPC server, without the input-required, auth-required and push n
 | `TASK_STATE_INPUT_REQUIRED` | `ask_user` question |
 | `TASK_STATE_AUTH_REQUIRED` | Tool approval or missing connection |
 | Artifact | Run artifact |
-| Push notification | New: outbound webhooks today cover publishing and labels, not runs |
+| Push notification | New: needs its own stored delivery queue |
 
+- Push notifications need their own stored delivery queue. Do not build them on the existing
+  [outbound webhooks](../../README.md#outbound-webhooks): those are best effort, are not retried and carry no run
+  events, only publishing and label moves.
 - `@a2a-js/sdk` 1.3.0 is Apache-2.0. Its server integration targets Express and we use Hono, so expect an adapter. Under
   the provider SDK rule in `AGENTS.md`, one file should import it.
 - Reuse the access, binding and unattended-run rules of the MCP endpoint. Do not add a second policy path.
@@ -76,13 +103,19 @@ Built: the JSON-RPC server, without the input-required, auth-required and push n
   `references/` and `assets/`, and extra string `metadata` is accepted and dropped. Scripts are not run:
   [Phase 5](phase5-custom-code-decision.md) still rules out custom code. See
   [Manifest formats](../../README.md#manifest-formats).
-- **Agent Plugins 1.0** (**W**): a folder with `plugin.json`, `skills/` and `mcp.json`. Support import and export in the
-  registry after nested skills work. Read the specification itself first; we have not.
+- **Agent Plugins 1.1.0** (published): a folder with `plugin.json` and any of `skills/`, `mcp.json` and `hooks.json`.
+  Support import and export in the registry.
+  - `hooks.json` is new in 1.1.0. Its entries run commands on agent events. Yellow Duck does not run package code, so
+    hooks are reported and skipped, and so are `stdio` servers in `mcp.json`. The rest of the package still loads.
+  - The specification allows this: a client need not support every component type, ignores those it does not, and
+    skips a server whose transport it does not support, which it should report.
+  - The `$schema` of `mcp.json` and `hooks.json` must name the same version as that of `plugin.json`.
 
 ## 4. OpenAPI for our own API
 
 The routes and Zod shapes in `packages/contracts` are the source. Generate the document from them and test that every
-`Api.routes` entry appears. Mark admin routes, and decide which routes are a public promise before publishing.
+`Api.routes` entry appears. Mark admin routes, and decide which routes are a public promise before publishing (AGE-34).
+The latest published OpenAPI version is 3.2.1.
 
 ## 5. Small jobs
 
@@ -136,12 +169,37 @@ EU AI Act Article 50 transparency rules are reported to apply from 2026-08-02, w
 older systems that ended 2026-12-02 (**W**). A narrow search found no AI-generated label in Chat's English messages. Ask a
 lawyer whether this applies to us. C2PA is the main open standard for marking generated files.
 
-## Decisions needed
+## Decisions
 
-1. Decided: build our own authorization server for MCP. Its [security design](mcp-sign-in.md) is approved.
-2. Which published agent goes first over A2A, and who will call it?
-3. Which API routes are a public promise?
-4. Do we have EU users?
+Tracked in the Linear project "Open standards".
+
+| Decision | Issue | State |
+| --- | --- | --- |
+| Who authorizes MCP clients? | AGE-32 | Decided 2026-12-29: our own OAuth authorization server ([security design](mcp-sign-in.md)) |
+| Which agent is offered over A2A first, and who calls it? | AGE-33 | Open |
+| Which API routes are a public promise? | AGE-34 | Open |
+| Does the product have EU users? | AGE-35 | Open |
+
+## Versions checked
+
+Checked on 2026-12-29. agent-plugins.org, modelcontextprotocol.io, docs.ag-ui.com, openid.net, spec.openapis.org and
+aaif.io could not be reached, so GitHub copies were read instead where one exists.
+
+| Standard | Version | Read at |
+| --- | --- | --- |
+| MCP | 2026-07-28 | [Releases](https://github.com/modelcontextprotocol/modelcontextprotocol/releases) |
+| A2A | Protocol 1.0, release 1.0.1 | [Releases](https://github.com/a2aproject/A2A/releases) |
+| AG-UI | 1.0 | [Repository](https://github.com/ag-ui-protocol/ag-ui) |
+| Agent Plugins | 1.1.0, published | [Specification](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.1.0.md) |
+| Agent Skills | No version number | [Specification](https://github.com/agentskills/agentskills/blob/main/docs/specification.mdx) |
+| Standard Webhooks | 1.0.0 | [Specification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) |
+| W3C Trace Context | Level 1 is the Recommendation | [Repository](https://github.com/w3c/trace-context) |
+| OpenTelemetry GenAI | Still "Development" | [Model](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/model/gen-ai/spans.yaml) |
+| OpenAPI, Overlay | 3.2.1, 1.2.0 | [OpenAPI](https://github.com/OAI/OpenAPI-Specification/releases), [Overlay](https://github.com/OAI/Overlay-Specification/releases) |
+| Arazzo | 1.1.0 | [Releases](https://github.com/OAI/Arazzo-Specification/releases) |
+| AI Catalog | 0.9, release candidate | [Repository](https://github.com/Agent-Card/ai-catalog) |
+| MCP Registry API | v0.1, not yet v1 | [Repository](https://github.com/modelcontextprotocol/registry) |
+| AuthZEN Authorization API | 1.0 final (**W**: search result only) | [Announcement](https://openid.net/authorization-api-1-0-final-specification-approved/) |
 
 ## Sources
 
@@ -156,7 +214,7 @@ lawyer whether this applies to us. C2PA is the main open standard for marking ge
   [Open Responses](https://github.com/openresponses/openresponses), [Agent Client Protocol](https://zed.dev/acp),
   [IBM ACP](https://www.ibm.com/think/topics/agent-communication-protocol)
 - [Agent Skills](https://github.com/agentskills/agentskills/blob/main/docs/specification.mdx),
-  [Agent Plugins](https://aaif.io/blog/from-skills-and-tools-to-portable-agent-plugins),
+  [Agent Plugins](https://github.com/agentplugins/agent-plugins-spec),
   [AI Catalog](https://github.com/Agent-Card/ai-catalog), [Open Agent Spec](https://github.com/oracle/agent-spec),
   [Open Knowledge Format](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md),
   [agent memory](https://dev.to/gosen/there-is-no-agent-memory-format-standard-i-counted-what-my-agent-remembers-instead-4b38)
