@@ -179,6 +179,8 @@ export function safeNext(
   try {
     const parsed = new URL(value, "http://chat.invalid");
     if (parsed.origin !== "http://chat.invalid") return fallback;
+    // Dot segments can collapse into `//host`, which a browser reads as another site.
+    if (parsed.pathname.startsWith("//")) return fallback;
     if (parsed.pathname === "/login" || parsed.pathname.startsWith("/login/"))
       return fallback;
     return `${parsed.pathname}${parsed.search}${parsed.hash}`;
