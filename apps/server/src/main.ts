@@ -26,6 +26,7 @@ import { PostgresScoreStore } from "@xone/builder/score-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
 import { PostgresTriggerStore } from "@xone/builder/trigger-store/postgres"
+import { PostgresWorkspaceStore } from "@xone/builder/workspace-store/postgres"
 import { Hosts } from "@xone/contracts/hosts"
 import { Bootstrap } from "./bootstrap"
 import { DefinitionSync } from "./definition-sync"
@@ -59,6 +60,7 @@ const adapters = [
   PostgresChannelStore,
   PostgresChangeStore,
   PostgresConnectionStore,
+  PostgresWorkspaceStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -86,6 +88,7 @@ const [
   channelAdapter,
   changeAdapter,
   connectionAdapter,
+  workspaceAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -105,6 +108,7 @@ const knowledgeStore = knowledgeAdapter.connect(sql)
 const channelStore = channelAdapter.connect(sql)
 const changes = changeAdapter.connect(sql)
 const connections = connectionAdapter.connect(sql)
+const workspaceStore = workspaceAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -146,6 +150,7 @@ const application = await Server.compose(config, {
   channelStore,
   changes,
   connections,
+  workspaceStore,
   files,
   artifacts,
   env: process.env,

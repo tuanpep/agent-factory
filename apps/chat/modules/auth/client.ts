@@ -2,6 +2,8 @@
 
 import { Client } from "@xone/contracts/client";
 
+import { withWorkspaceQuery } from "@/lib/workspace-scope";
+
 import { authMethods } from "./api";
 import { loginPath, responseErrorCode, shouldRedirectToLogin } from "./lib";
 
@@ -23,7 +25,7 @@ function requestUrl(input: RequestInfo | URL): string {
 }
 
 const sessionFetch: typeof fetch = async (input, init) => {
-  const response = await fetch(input, init);
+  const response = await fetch(withWorkspaceQuery(input), init);
   if (typeof window === "undefined") return response;
   if (
     response.status === 401 &&

@@ -115,6 +115,8 @@ export interface Options {
   limits?: () => Throttle.Limits
   mailer?: Mailer.Port
   publicUrl?: string
+  me?: (user: Auth.User) => Promise<unknown>
+  joined?: (userID: string, created: boolean) => Promise<void>
 }
 
 export function authHandlers(identity: IdentityStore.Store, options: Options = {}) {
@@ -375,8 +377,10 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
       () => undefined,
     )
     if (!claims) return ssoFailed()
-    const account = await linkAccount(identity, provider, claims)
-    if (!account) return ssoRefused()
+    const linked = await linkAccount(identity, provider, claims)
+    if (!linked) return ssoRefused()
+    const account = linked.account
+    await options.joined?.(account.id, linked.created)
     if (hasMfa(account)) {
       const challenge = issueMfaChallenge(account.id, "sso")
       return redirectWithHeaders(`${transaction.origin}/login?mfaChallenge=${encodeURIComponent(challenge.challenge)}`)
@@ -461,7 +465,9 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
   return new Hono()
     .get(Api.routes.auth.me.path, async (c) => {
       const account = await identity.user(Middleware.actorOf(c).id)
-      return account ? Http.json(Account.publicUser(account)) : Http.error("unauthorized", "Sign in is required")
+      if (!account) return Http.error("unauthorized", "Sign in is required")
+      const me = options.me ? await options.me(Account.publicUser(account)) : Account.publicUser(account)
+      return Http.json(me)
     })
     .post(Api.routes.auth.login.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.auth.login.body)
@@ -1080,11 +1086,11 @@ async function linkAccount(
   identity: IdentityStore.Store,
   provider: Settings.SsoProvider,
   claims: Oidc.Claims,
-): Promise<IdentityStore.Account | undefined> {
+): Promise<{ account: IdentityStore.Account; created: boolean } | undefined> {
   const linked = await identity.identity(provider.id, claims.subject)
   if (linked) {
     const account = await identity.user(linked.userID)
-    return account && !account.disabled ? account : undefined
+    return account && !account.disabled ? { account, created: false } : undefined
   }
   if (!claims.emailVerified || !claims.email || !emailDomainAllowed(provider, claims.email)) return undefined
   const email = Account.normalizeEmail(claims.email)
@@ -1092,7 +1098,7 @@ async function linkAccount(
   if (existing) {
     if (existing.disabled || existing.service) return undefined
     await identity.createIdentity({ provider: provider.id, subject: claims.subject, userID: existing.id })
-    return existing
+    return { account: existing, created: false }
   }
   if (!provider.autoProvision) return undefined
   const now = new Date().toISOString()
@@ -1108,5 +1114,5 @@ async function linkAccount(
   }
   await identity.createUser(account)
   await identity.createIdentity({ provider: provider.id, subject: claims.subject, userID: account.id })
-  return account
+  return { account, created: true }
 }

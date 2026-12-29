@@ -69,7 +69,10 @@
       "users": "Người dùng",
       "models": "Mô hình",
       "limits": "Giới hạn",
-      "settings": "Cài đặt"
+      "settings": "Cài đặt",
+      "members": "Thành viên",
+      "teams": "Nhóm",
+      "workspaceSecrets": "Bí mật không gian"
     },
     "groups": {
       "overview": "Tổng quan",
@@ -958,6 +961,21 @@
         "token": {
           "created": "Tạo token",
           "revoked": "Thu hồi token"
+        },
+        "workspace": {
+          "created": "Tạo không gian",
+          "archived": "Lưu trữ không gian",
+          "member_added": "Thêm thành viên không gian",
+          "member_removed": "Gỡ thành viên không gian",
+          "role_changed": "Đổi vai trò không gian",
+          "invite_created": "Tạo lời mời không gian",
+          "invite_accepted": "Chấp nhận lời mời không gian"
+        },
+        "team": {
+          "created": "Tạo nhóm",
+          "member_added": "Thêm thành viên nhóm",
+          "member_removed": "Gỡ thành viên nhóm",
+          "grant_changed": "Đổi quyền nhóm"
         }
       }
     },
@@ -3515,6 +3533,41 @@
       }
     }
   },
+  "Members": {
+    "title": "Thành viên",
+    "invite": "Mời",
+    "email": "Email",
+    "name": "Tên",
+    "role": "Vai trò",
+    "save": "Lưu thành viên",
+    "empty": "Chưa có thành viên.",
+    "link": "Liên kết mời",
+    "remove": "Gỡ"
+  },
+  "Teams": {
+    "title": "Nhóm",
+    "create": "Tạo nhóm",
+    "name": "Tên",
+    "grant": "Vai trò không gian",
+    "empty": "Chưa có nhóm.",
+    "save": "Lưu nhóm",
+    "add": "Thêm thành viên",
+    "remove": "Gỡ"
+  },
+  "WorkspaceSecrets": {
+    "title": "Bí mật không gian",
+    "name": "Tên",
+    "value": "Giá trị",
+    "save": "Lưu bí mật",
+    "empty": "Chưa có bí mật không gian.",
+    "remove": "Xóa"
+  },
+  "Workspace": {
+    "switch": "Không gian",
+    "create": "Tạo không gian",
+    "slug": "Đường dẫn",
+    "name": "Tên"
+  },
   "Settings": {
     "intro": "Cấu hình đăng nhập một lần cho Studio và Chat, và nội dung mà dữ liệu đo từ xa xuất ra.",
     "title": "Cài đặt",
@@ -3524,6 +3577,11 @@
       "perUser": "Mỗi người dùng",
       "total": "Tất cả người dùng",
       "unlimited": "Không giới hạn"
+    },
+    "workspaces": {
+      "title": "Không gian làm việc",
+      "enforce": "Tách không gian làm việc",
+      "enforceHint": "Khi tắt, bản cài đặt giữ một danh mục. Bật mục này trước khi tạo không gian thứ hai."
     },
     "telemetry": {
       "title": "Dữ liệu đo từ xa",

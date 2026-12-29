@@ -1,4 +1,5 @@
 import type { Auth } from "@xone/contracts/auth";
+import type { Workspace } from "@xone/contracts/workspace";
 import {
   IconBooks,
   IconChartBar,
@@ -12,6 +13,9 @@ import {
   IconSettings,
   IconTools,
   IconUsers,
+  IconUserCog,
+  IconUsersGroup,
+  IconKey,
   type Icon,
 } from "@tabler/icons-react";
 
@@ -95,15 +99,33 @@ const NAVIGATION: {
   },
 ];
 
+type NavUser = Pick<Auth.User, "role"> & {
+  workspaces?: readonly Pick<Workspace.MembershipSummary, "role">[];
+};
+
 /** Grouped navigation for the signed-in shell; admin-only items are omitted for contributors. */
-export function navigationGroups(role: Auth.User["role"]): NavigationGroup[] {
-  const admin = role === "admin";
+export function navigationGroups(
+  role: Auth.User["role"] | NavUser,
+): NavigationGroup[] {
+  const user = typeof role === "string" ? { role, workspaces: [] } : role;
+  const admin = user.role === "admin";
+  const workspaceAdmin =
+    admin || (user.workspaces ?? []).some((item) => item.role === "admin");
   return NAVIGATION.map((group) => ({
     key: group.key,
     labelKey: group.labelKey,
-    items: group.items
-      .filter((item) => admin || !item.adminOnly)
-      .map(({ href, label, icon, area }) => ({ href, label, icon, area })),
+    items: [
+      ...group.items
+        .filter((item) => admin || !item.adminOnly)
+        .map(({ href, label, icon, area }) => ({ href, label, icon, area })),
+      ...(group.key === "govern" && workspaceAdmin
+        ? [
+            { href: "/members", label: "members", icon: IconUserCog },
+            { href: "/teams", label: "teams", icon: IconUsersGroup },
+            { href: "/workspace-secrets", label: "workspaceSecrets", icon: IconKey },
+          ]
+        : []),
+    ],
   }));
 }
 

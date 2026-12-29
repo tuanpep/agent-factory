@@ -20,8 +20,10 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   const engine = app.engine
   const keyRun = (run: { origin?: RunContract.Origin }, key: { id: string }) =>
     run.origin?.kind === "agent_key" && run.origin.keyID === key.id
-  const visible = (run: { userID?: string }, actor: ReturnType<typeof Middleware.actorOf>) =>
-    Access.canManage(run.userID ?? null, actor)
+  const visible = (
+    run: { id?: string; userID?: string; agentID?: string },
+    actor: ReturnType<typeof Middleware.actorOf>,
+  ) => (run.id ? app.workspaces.mayReadRun({ ...run, id: run.id }, actor) : Access.canManage(run.userID ?? null, actor))
   /** Citations are checked against the viewer's access on every read, not once when the run recorded them. */
   /** The binding an agent key reads through. Undefined for everyone else, who see runs as before. */
   const bindingOf = async (key: ReturnType<typeof Middleware.agentKeyOf>, operation: "status" | "outcome") =>
@@ -50,19 +52,39 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         const actor = Middleware.actorOf(c)
         const key = Middleware.agentKeyOf(c)
         const binding = await bindingOf(key, "status")
-        const { topLevel, sessionless, ...filters } = parsed.data
+        const { topLevel, sessionless, workspaceID, ...filters } = parsed.data
+        const operator = !key && app.workspaces.mayOperateRuns(actor, workspaceID)
         const page = await engine.store.listPage({
           ...filters,
           sessionless: sessionless === "true",
           // A bound key sees no delegated run.
           topLevel: topLevel === "true" || binding !== undefined,
           // Only an admin's own browser or token sees other people's runs, and legacy unowned ones.
-          ...(key || !Access.isAdmin(actor) ? { userID: actor.id } : {}),
+          // A workspace operator may list that workspace's runs; the transcript stays with the owner.
+          ...(key || (!Access.isAdmin(actor) && !operator) ? { userID: actor.id } : {}),
           ...(key ? { agentKeyID: key.id } : {}),
         })
+        const allowed = new Set(
+          app.workspaces.visible(
+            "run",
+            page.items.map((run) => run.id),
+            actor,
+            workspaceID,
+          ),
+        )
+        const items = page.items.filter(
+          (run) =>
+            allowed.has(run.id) &&
+            (key || app.workspaces.mayAuditRun(run, actor) || app.workspaces.mayReadRun(run, actor)),
+        )
+        const redacted = items.map((run) =>
+          key || app.workspaces.mayReadRun(run, actor)
+            ? run
+            : { ...run, task: "", inputs: undefined, attachments: undefined },
+        )
         const shown = binding
-          ? await Promise.all(page.items.map((run) => app.integrations.project(run, binding)))
-          : page.items
+          ? await Promise.all(redacted.map((run) => app.integrations.project(run, binding)))
+          : redacted
         return Http.json({ ...page, items: await served(shown, actor) })
       })
       /** Starts a run that lives on the server, and answers at once. */

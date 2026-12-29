@@ -126,6 +126,9 @@
       "agent": "Agent"
     }
   },
+  "Workspace": {
+    "switch": "Workspace"
+  },
   "Agent": {
     "title": "Chat",
     "newChat": "New chat",

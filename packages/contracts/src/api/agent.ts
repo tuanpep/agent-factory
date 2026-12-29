@@ -3,6 +3,7 @@ export * as AgentRoutes from "./agent"
 import { z } from "zod"
 
 import { Agent } from "../agent"
+import { Id } from "../id"
 import { AgentPreview } from "../agent-preview"
 import { AgentRelease } from "../agent-release"
 import { AgentSpec } from "../agent-spec"
@@ -14,7 +15,12 @@ import { Registry } from "../registry"
 import { Score } from "../score"
 
 export const agent = {
-  list: { method: "GET", path: "/api/agents", response: z.array(Agent.Summary) },
+  list: {
+    method: "GET",
+    path: "/api/agents",
+    query: z.object({ workspaceID: Id.Workspace.optional() }),
+    response: z.array(Agent.Summary),
+  },
   create: { method: "POST", path: "/api/agents", body: AgentSpec.Input, response: AgentSpec.Info },
   get: {
     method: "GET",

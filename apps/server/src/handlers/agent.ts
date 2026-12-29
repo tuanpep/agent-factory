@@ -15,7 +15,20 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
       : new Map<string, string>()
   return (
     new Hono()
-      .get(Api.routes.agent.list.path, () => Http.json(app.engine.summaries()))
+      .get(Api.routes.agent.list.path, async (c) => {
+        const query = Http.query(c.req.raw, Api.routes.agent.list.query)
+        if ("response" in query) return query.response
+        const actor = Middleware.actorOf(c)
+        const allowed = new Set(
+          app.workspaces.visible(
+            "agent",
+            app.engine.summaries().map((agent) => agent.id),
+            actor,
+            query.data.workspaceID,
+          ),
+        )
+        return Http.json(app.engine.summaries().filter((agent) => allowed.has(agent.id)))
+      })
       .post(Api.routes.agent.create.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.create.body)
         if ("response" in input) return input.response

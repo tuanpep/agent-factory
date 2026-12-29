@@ -128,6 +128,8 @@ import { Webhooks } from "./webhooks"
 import { Integrations } from "./integrations"
 import { TriggerStore } from "./trigger-store"
 import { Tokens } from "./trigger-store/tokens"
+import { WorkspaceStore } from "./workspace-store"
+import { Workspaces } from "./workspaces"
 
 type CompiledInfo = Extract<AgentSpec.Compiled, { agent: Agent.Info }> & {
   ceilingSource: AgentContract.Effective["ceiling"]
@@ -220,6 +222,12 @@ export interface Options {
   oauthRefreshSkewMs?: number
   /** Append-only auth audit store. Defaults to memory. */
   audit?: AuditStore.Store
+  /** Workspace, team, and membership storage. Defaults to memory. */
+  workspaceStore?: WorkspaceStore.Store
+  /** Accounts used to backfill the default workspace. */
+  listAccounts?: () => Promise<
+    { id: string; name: string; email: string; role: Auth.Role; disabled: boolean; service?: boolean }[]
+  >
   /** In place of the model the config names, for tests. */
   model?: Model.Info
   /** In place of the configured embedding model, for tests. */
@@ -469,7 +477,7 @@ export interface Info extends Host.Info {
       actor?: Auth.Actor,
     ): (AgentSpecContract.Detail & { effective?: AgentContract.Effective; warnings?: FieldError[] }) | undefined
     /** Every stored agent, broken ones included, by name. */
-    list(): (AgentSpecContract.Detail & { warnings?: FieldError[] })[]
+    list(actor?: Auth.Actor, workspaceID?: string): (AgentSpecContract.Detail & { warnings?: FieldError[] })[]
     create(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
     /** Proposes a spec, tools and test cases from a description, limited to what the actor can use. Saves nothing. */
     suggest(
@@ -609,7 +617,7 @@ export interface Info extends Host.Info {
   }
   /** Cron and webhook triggers that start runs for an agent. */
   triggers: {
-    list(agentID: string): Promise<Trigger.Info[]>
+    list(agentID: string, actor?: Auth.Actor): Promise<Trigger.Info[]>
     create(agentID: string, input: Trigger.CreateInput, actor: Auth.Actor): Promise<SavedTrigger>
     /** Undefined when there is no such trigger on that agent. */
     update(
@@ -630,7 +638,7 @@ export interface Info extends Host.Info {
   /** Agent-scoped API keys: hashed at rest, revocable, and only able to start and read runs of their agent. */
   /** Bindings that limit an agent key or trigger to one published version and its own runs. None by default. */
   integrations: {
-    list(agentID: string): Promise<Integration.Binding[]>
+    list(agentID: string, actor?: Auth.Actor): Promise<Integration.Binding[]>
     create(
       agentID: string,
       input: Integration.BindingInput,
@@ -652,7 +660,7 @@ export interface Info extends Host.Info {
     status(caller: Integration.Caller, requestID: string): Promise<Integration.Status | undefined>
   }
   agentKeys: {
-    list(agentID: string): Promise<Trigger.Key[]>
+    list(agentID: string, actor?: Auth.Actor): Promise<Trigger.Key[]>
     create(
       agentID: string,
       input: Trigger.KeyCreateInput,
@@ -730,8 +738,8 @@ export interface Info extends Host.Info {
   }
   /** Parts agents reuse: policies, guardrails, skills and prompt blocks. */
   registry: {
-    list(query?: Registry.ListQuery): Registry.Summary[]
-    get(id: string): Registry.Item | undefined
+    list(query?: Registry.ListQuery, actor?: Auth.Actor): Registry.Summary[]
+    get(id: string, actor?: Auth.Actor): Registry.Item | undefined
     create(input: Registry.Input, actor?: Auth.Actor): Promise<SavedItem>
     /** Undefined when there is no such item. */
     update(
@@ -857,11 +865,15 @@ export interface Info extends Host.Info {
   }
   /** Chat preferences stored on the server, so every browser sees the same pins. */
   preferences: {
-    get(): Promise<Preferences.Detail>
-    update(input: {
-      pinnedAgentIDs?: string[]
-      revision?: number
-    }): Promise<Preferences.Detail | { conflict: Conflict<Preferences.Detail> }>
+    get(actor?: Auth.Actor, workspaceID?: string): Promise<Preferences.Detail>
+    update(
+      input: {
+        pinnedAgentIDs?: string[]
+        revision?: number
+      },
+      actor?: Auth.Actor,
+      workspaceID?: string,
+    ): Promise<Preferences.Detail | { conflict: Conflict<Preferences.Detail> }>
   }
   /** Persisted platform behavior settings, managed through the admin settings API. */
   settings: {
@@ -1102,6 +1114,7 @@ export interface Info extends Host.Info {
    * One run and what it delegated, explained without its inputs or payloads, as the actor may read it now. Undefined
    * when there is no such run or it is not theirs.
    */
+  workspaces: Workspaces.Service
   auditRun(runID: string, actor: Auth.Actor): Promise<RunAuditContract.Info | undefined>
   /** Admin audit export of toolbox calls from stored runs. */
   auditToolboxCalls(query?: Audit.Query): Promise<Audit.Export>
@@ -1168,6 +1181,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     if (next === seen + 1) seen = next
   }
   const options = trackWrites(input, changed)
+  const workspaceRef: { current?: Workspaces.Service } = {}
   const agentMaps = await Definitions.agents(options.agents)
   const { specs, specRevisions, agentMaintainers, agentVersionRecords, agentLabels, agentRouting, agentChanges } =
     agentMaps
@@ -1282,6 +1296,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     serialize,
     refresh,
     zodErrors,
+    hidden: (baseID, actor) => workspaceRef.current?.hides("knowledge", baseID, actor) ?? false,
+    placed: async (baseID, actor) => {
+      const workspaceID = workspaceRef.current?.targetWorkspace(actor)
+      await workspaceRef.current?.place("knowledge", baseID, workspaceID)
+    },
   })
   const knowledgeRecords = knowledge.records
   const knowledgeCanRead = knowledge.canRead
@@ -1447,20 +1466,28 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   }
   await refreshSecrets()
   const envResolver = options.secrets ?? Secrets.fromEnv(options.env ?? {}, secretNames)
-  const secrets = Secrets.scoped(envResolver, {
-    get(ownerID, name) {
-      if (ownerID === null) return undefined
-      const key = secretKey(ownerID, name)
-      const value = secretPlaintexts.get(key)
-      if (value !== undefined) return { value }
-      const error = secretErrors.get(key)
-      return error === undefined ? undefined : { error }
+  const secrets = Secrets.scoped(
+    envResolver,
+    {
+      get(ownerID, name) {
+        if (ownerID === null) return undefined
+        const key = secretKey(ownerID, name)
+        const value = secretPlaintexts.get(key)
+        if (value !== undefined) return { value }
+        const error = secretErrors.get(key)
+        return error === undefined ? undefined : { error }
+      },
+      valuesFor(ownerID) {
+        const prefix = `${ownerID}:`
+        return [...secretPlaintexts.entries()].filter(([key]) => key.startsWith(prefix)).map(([, value]) => value)
+      },
     },
-    valuesFor(ownerID) {
-      const prefix = `${ownerID}:`
-      return [...secretPlaintexts.entries()].filter(([key]) => key.startsWith(prefix)).map(([, value]) => value)
+    {
+      get(workspaceID, name) {
+        return workspaceRef.current?.secretValue(workspaceID, name)
+      },
     },
-  })
+  )
   const redactionValues = () =>
     [
       ...new Set([
@@ -1489,6 +1516,14 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     versionsOf: (id) => toolboxes.versionsOf(id),
     serialize,
     changed,
+    workspaceOf: (toolboxID) => workspaceRef.current?.workspaceOf("toolbox", toolboxID),
+    mayManageShared: (toolboxID, actor) =>
+      workspaceRef.current?.mayManageShared(toolboxID, actor) ?? Access.isAdmin(actor),
+    placed: async (connectionID, toolboxID) => {
+      const workspaceID = workspaceRef.current?.workspaceOf("toolbox", toolboxID)
+      await workspaceRef.current?.place("connection", connectionID, workspaceID)
+    },
+    hidden: (toolboxID, actor) => workspaceRef.current?.hides("toolbox", toolboxID, actor) ?? false,
   })
   const { connectionRecords, refreshConnections, unwatchConnections, pickConnection, connectionState } = connections
   /** Resolves one webhook target's signing secret from the server resolver, then the environment. */
@@ -1608,12 +1643,55 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     knowledge,
     approvedInternalHosts,
     connections,
+    workspaceOf: (toolboxID) => workspaceRef.current?.workspaceOf("toolbox", toolboxID),
+    hidden: (toolboxID, actor) => workspaceRef.current?.hides("toolbox", toolboxID, actor) ?? false,
+    placed: async (toolboxID, actor) => {
+      const workspaceID = actor ? workspaceRef.current?.targetWorkspace(actor) : workspaceRef.current?.defaultID()
+      await workspaceRef.current?.place("toolbox", toolboxID, workspaceID)
+    },
   })
   const { toolboxVersions, toolboxHeads, reconnectToolboxMcp } = toolboxes
   const { secretValuesForPins, runSecretValues, semverOf, versionsOf, canReadHead } = toolboxes
   const { toolboxCatalog, toolboxVersionCatalog, recoverPins, operationNameForPin } = toolboxes
   const marketplace = MarketplaceCatalog.create({ toolboxes, serialize })
   await reconnectToolboxMcp()
+  const workspaces = await Workspaces.create({
+    store: options.workspaceStore ?? WorkspaceStore.memory(),
+    audit: auditStore,
+    settings: () => state.settings,
+    accounts: async () => (await options.listAccounts?.()) ?? [],
+    maintainers: () => [
+      ...[...agentMaintainers.values()].flat(),
+      ...[...itemMaintainers.values()].flat(),
+      ...[...toolboxHeads.values()].flatMap((head) => [
+        ...(head.ownerID ? [head.ownerID] : []),
+        ...toolboxes.maintainerIDs(head.id),
+      ]),
+    ],
+    ...(secretBox ? { secretBox } : {}),
+  })
+  workspaceRef.current = workspaces
+  await workspaces.backfill("agent", [...specs.keys()])
+  await workspaces.backfill("registry", [...items.keys()])
+  await workspaces.backfill(
+    "toolbox",
+    [...toolboxHeads.values()].filter((head) => !head.deletedAt).map((head) => head.id),
+  )
+  await workspaces.backfill(
+    "knowledge",
+    [...knowledgeRecords.values()].map((base) => base.id),
+  )
+  await workspaces.backfill("connection", [...connectionRecords.keys()])
+  const requireAutomation = (agentID: string, actor: Auth.Actor) => {
+    if (!workspaces.mayManageAutomation(agentID, actor)) throw new Access.ForbiddenError("Admin role required")
+  }
+  const requireRunAsMember = async (agentID: string, runAs: string) => {
+    if (!workspaces.enforced()) return
+    const account = (await (options.listAccounts?.() ?? Promise.resolve([]))).find((item) => item.id === runAs)
+    if (account?.role === "admin") return
+    if (!workspaces.memberOfAgent(agentID, runAs))
+      throw new Access.ForbiddenError("runAs must be a member of this workspace")
+  }
   const compiled = new Map<string, CompiledInfo>()
   const pinnedCompiled = new Map<string, CompiledInfo | null>()
   /** What each compiled `route` selects from, so a preview can ask it about another region or role. */
@@ -1654,16 +1732,20 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     create: async (input) => {
       const values = await secretValuesForPins(input.pins, input.userID ?? null)
       runSecrets.set(input.id, values)
-      return options.runs.create(Redact.value(input, values) as Store.CreateInput)
+      const created = await options.runs.create(Redact.value(input, values) as Store.CreateInput)
+      await workspaces.place("run", created.id, workspaces.workspaceOf("agent", created.agentID))
+      return created
     },
     continueSession: async (input, previousRunID, title) => {
       const values = await secretValuesForPins(input.pins, input.userID ?? null)
       runSecrets.set(input.id, values)
-      return options.runs.continueSession(
+      const created = await options.runs.continueSession(
         Redact.value(input, values) as Parameters<Store.Store["continueSession"]>[0],
         previousRunID,
         title === undefined ? undefined : Redact.text(title, values),
       )
+      if (created) await workspaces.place("run", created.id, workspaces.workspaceOf("agent", created.agentID))
+      return created
     },
     append: async (runID, input, owner) => {
       const values = await runSecretValues(runID)
@@ -2099,6 +2181,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     await refreshConnections()
     const parsed = AgentSuggestionContract.Input.safeParse(raw)
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    if (actor) {
+      if (!workspaces.enforced()) Access.requireAdmin(actor)
+      else workspaces.requireRole(workspaces.targetWorkspace(actor), actor, "builder")
+    }
     const { provider } = parsed.data
     if (provider !== undefined && !providerKeys.has(provider))
       return { errors: [{ path: ["provider"], message: "That model provider cannot be used" }] }
@@ -2180,7 +2266,21 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const usageReport = async (query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report> => {
     const parsed = Usage.Query.parse(query ?? {})
     const { groupBy } = parsed
-    const all = actor && !Access.isAdmin(actor) ? await runs.listByUser(actor.id) : await runs.list(10_000)
+    const listed =
+      !actor || Access.isAdmin(actor)
+        ? await runs.list(10_000)
+        : workspaces.enforced()
+          ? (await runs.list(10_000)).filter((run) => workspaces.mayAuditRun(run, actor))
+          : await runs.listByUser(actor.id)
+    const visibleRuns = new Set(
+      workspaces.visible(
+        "run",
+        listed.map((run) => run.id),
+        actor ?? { id: "", email: "", name: "", role: "admin" },
+        parsed.workspaceID,
+      ),
+    )
+    const all = actor ? listed.filter((run) => visibleRuns.has(run.id) || !workspaces.enforced()) : listed
     const source = parsed.origin === undefined ? all : all.filter((run) => run.origin?.kind === parsed.origin)
     const own = Store.ownUsage(source)
     const buckets = new Map<string, Usage.Row>()
@@ -2225,14 +2325,18 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const baseCreateSession = host.engine.createSession
   host.engine.createSession = async (input = {}, userID) => {
     const route = pickSessionRoute(input)
-    if (!route) return baseCreateSession(input, userID)
-    const created = await baseCreateSession({ ...input, version: route.version }, userID)
-    await options.agents.recordSessionLabel(created.id, route.label)
-    return { ...created, label: route.label }
+    const created = route
+      ? await baseCreateSession({ ...input, version: route.version }, userID)
+      : await baseCreateSession(input, userID)
+    if (route) await options.agents.recordSessionLabel(created.id, route.label)
+    const agentID = created.agentID ?? input.agentID
+    if (agentID) await workspaces.place("session", created.id, workspaces.workspaceOf("agent", agentID))
+    return route ? { ...created, label: route.label } : created
   }
 
   return {
     ...host,
+    workspaces,
     scores: {
       listByAgent: (agentID) => scoreStore.listByAgent(agentID),
       listByRun: (runID) => scoreStore.listByRun(runID),
@@ -2495,6 +2599,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       get(id, actor) {
         const spec = specs.get(id)
         if (!spec) return undefined
+        if (actor && workspaces.hides("agent", id, actor)) return undefined
         if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
         const maintainers = agentMaintainerInfos(id)
         const key = compileKey(id, "draft")
@@ -2541,8 +2646,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           },
         }
       },
-      list: () =>
+      list: (actor?: Auth.Actor, workspaceID?: string) =>
         [...specs.values()]
+          .filter((spec) => !actor || workspaces.visible("agent", [spec.id], actor, workspaceID).includes(spec.id))
           .map((spec) => {
             const key = compileKey(spec.id, "draft")
             const warnings = compiled.get(key)?.warnings ?? []
@@ -2567,6 +2673,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         }),
       draft: (id, actor) =>
         serialize(async () => {
+          if (actor && workspaces.hides("agent", id, actor)) return undefined
           if (actor && specs.has(id)) requireAgentRead(id, actor)
           return agentDraftView(id)
         }),
@@ -2915,16 +3022,20 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         }),
     },
     triggers: {
-      list: (agentID) => triggerStore.list(agentID),
+      list: async (agentID, actor) => {
+        if (actor) requireAutomation(agentID, actor)
+        return triggerStore.list(agentID)
+      },
       create: (agentID, input, actor) =>
         serialize(async () => {
-          Access.requireAdmin(actor)
+          requireAutomation(agentID, actor)
           const parsed = Trigger.Input.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           if (!specs.has(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
           const data = parsed.data
           const runAsError = await authorizeRunAs(actor.id, data.runAs)
           if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
+          await requireRunAsMember(agentID, data.runAs)
           const now = new Date().toISOString()
           const secret = data.kind === "webhook" ? Tokens.secret("xwh_") : undefined
           const nextRunAt =
@@ -2943,6 +3054,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
             nextRunAt,
             lastRunAt: null,
           })
+          await workspaces.place("trigger", trigger.id, workspaces.workspaceOf("agent", agentID))
           await recordConfig(
             "config.trigger.created",
             actor.id,
@@ -2954,7 +3066,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         }),
       update: (agentID, triggerID, input, actor) =>
         serialize(async () => {
-          Access.requireAdmin(actor)
+          requireAutomation(agentID, actor)
           const current = await triggerStore.record(triggerID)
           if (!current || current.value.trigger.agentID !== agentID) return undefined
           const parsed = Trigger.Input.safeParse(input)
@@ -3012,7 +3124,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         }),
       remove: (agentID, triggerID, actor) =>
         serialize(async () => {
-          Access.requireAdmin(actor)
+          requireAutomation(agentID, actor)
           const current = await triggerStore.record(triggerID)
           if (!current || current.value.trigger.agentID !== agentID) return false
           const removed = await triggerStore.remove(triggerID)
@@ -3028,7 +3140,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         }),
       rotateSecret: (agentID, triggerID, actor) =>
         serialize(async () => {
-          Access.requireAdmin(actor)
+          requireAutomation(agentID, actor)
           const current = await triggerStore.record(triggerID)
           if (!current || current.value.trigger.agentID !== agentID || current.value.trigger.kind !== "webhook")
             return undefined
@@ -3183,10 +3295,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         }),
     },
     integrations: {
-      list: (agentID) => triggerStore.listBindings(agentID),
+      list: async (agentID, actor) => {
+        if (actor) requireAutomation(agentID, actor)
+        return triggerStore.listBindings(agentID)
+      },
       create: (agentID, input, actor) =>
         serialize(async () => {
-          Access.requireAdmin(actor)
+          requireAutomation(agentID, actor)
           const parsed = Integration.BindingInput.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           if (!specs.has(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
@@ -3209,12 +3324,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           })
           if (!(await triggerStore.createBinding(binding)))
             return { errors: [{ path: ["caller"], message: "This caller already has a binding; revoke it first" }] }
+          await workspaces.place("binding", binding.id, workspaces.workspaceOf("agent", agentID))
           await recordConfig("config.binding.created", actor.id, binding.id, version, Hash.sha256(binding))
           return { binding }
         }),
       revoke: (agentID, bindingID, actor) =>
         serialize(async () => {
-          Access.requireAdmin(actor)
+          requireAutomation(agentID, actor)
           const at = new Date().toISOString()
           const revoked = await triggerStore.revokeBinding(agentID, bindingID, at)
           if (revoked && revoked.revokedAt === at)
@@ -3227,16 +3343,20 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       status: integrations.status,
     },
     agentKeys: {
-      list: (agentID) => triggerStore.listKeys(agentID),
+      list: async (agentID, actor) => {
+        if (actor) requireAutomation(agentID, actor)
+        return triggerStore.listKeys(agentID)
+      },
       create: (agentID, input, actor) =>
         serialize(async () => {
-          Access.requireAdmin(actor)
+          requireAutomation(agentID, actor)
           const parsed = Trigger.KeyCreateInput.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           if (!specs.has(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
           const runAs = parsed.data.runAs ?? actor.id
           const runAsError = await authorizeRunAs(actor.id, runAs)
           if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
+          await requireRunAsMember(agentID, runAs)
           const key = Tokens.secret("xak_")
           const now = new Date()
           const createdAt = now.toISOString()
@@ -3256,12 +3376,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
             revokedAt: null,
           })
           await triggerStore.createKey(info, Tokens.digest(key))
+          await workspaces.place("agentKey", info.id, workspaces.workspaceOf("agent", agentID))
           await recordConfig("config.key.created", actor.id, info.id, null, Hash.sha256(info))
           return { key, info }
         }),
       revoke: (agentID, keyID, actor) =>
         serialize(async () => {
-          Access.requireAdmin(actor)
+          requireAutomation(agentID, actor)
           const at = new Date().toISOString()
           const revoked = await triggerStore.revokeKey(agentID, keyID, at)
           if (revoked && revoked.revokedAt === at)
@@ -3280,11 +3401,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       },
     },
     registry: {
-      list: (query = {}) =>
+      list: (query = {}, actor?: Auth.Actor) =>
         [...items.values()]
           .filter(
             (item) =>
-              (!query.kind || item.kind === query.kind) && (!query.category || item.category === query.category),
+              (!query.kind || item.kind === query.kind) &&
+              (!query.category || item.category === query.category) &&
+              (!actor || workspaces.visible("registry", [item.id], actor, query.workspaceID).includes(item.id)),
           )
           .map(({ id, kind, name, category, description, updatedAt }) => ({
             id,
@@ -3295,13 +3418,17 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
             maintainers: itemMaintainerInfos(id),
             updatedAt,
           })),
-      get: (id) => {
+      get: (id, actor?: Auth.Actor) => {
         const item = items.get(id)
+        if (item && actor && workspaces.hides("registry", id, actor)) return undefined
         return item ? itemView(item) : undefined
       },
       create: (input, actor) =>
         serialize(async () => {
-          if (actor) Access.requireRegistryAdmin(actor)
+          if (actor) {
+            if (!workspaces.enforced()) Access.requireRegistryAdmin(actor)
+            else workspaces.requireRole(workspaces.targetWorkspace(actor), actor, "builder")
+          }
           return saveItem(input, undefined, actor)
         }),
       update: (id, input, actor) =>
@@ -3641,9 +3768,31 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         }),
     },
     preferences: {
-      get: async () => ({ ...(await options.registry.preferences()), revision: state.preferencesRevision }),
-      update: (input) =>
+      get: async (actor, workspaceID) => {
+        if (!actor || !workspaces.enforced())
+          return { ...(await options.registry.preferences()), revision: state.preferencesRevision }
+        const workspace = workspaces.targetWorkspace(actor, workspaceID)
+        const stored = await workspaces.preferences(actor.id, workspace)
+        if (stored) return { pinnedAgentIDs: stored.pinnedAgentIDs, revision: stored.revision }
+        return { ...(await options.registry.preferences()), revision: 0 }
+      },
+      update: (input, actor, workspaceID) =>
         serialize(async () => {
+          if (actor && workspaces.enforced()) {
+            const workspace = workspaces.targetWorkspace(actor, workspaceID)
+            const stored = await workspaces.preferences(actor.id, workspace)
+            const revision = (stored?.revision ?? 0) + 1
+            if (input.revision !== undefined && stored && input.revision !== stored.revision)
+              return {
+                conflict: {
+                  fields: conflictFields("Chat preferences changed in storage; reload and retry."),
+                  current: { pinnedAgentIDs: stored.pinnedAgentIDs, revision: stored.revision },
+                },
+              }
+            const pinnedAgentIDs = input.pinnedAgentIDs ?? stored?.pinnedAgentIDs ?? []
+            await workspaces.putPreferences({ userID: actor.id, workspaceID: workspace, pinnedAgentIDs, revision })
+            return { pinnedAgentIDs, revision }
+          }
           const next = { pinnedAgentIDs: input.pinnedAgentIDs ?? state.preferences.pinnedAgentIDs }
           const expectedRevision = input.revision ?? state.preferencesRevision
           let entry: Revision.Entry<Preferences.Info>
@@ -3777,8 +3926,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     toolboxes: toolboxes.toolboxes,
     catalogTools: toolboxes.catalogTools,
     catalogCategories: toolboxes.catalogCategories,
-    auditRun: (runID, actor) =>
-      RunAudit.read(
+    auditRun: async (runID, actor) => {
+      const run = await runs.get(runID)
+      if (!run || !workspaces.mayAuditRun(run, actor)) return undefined
+      const reader = Access.canManage(run.userID ?? null, actor) ? actor : { ...actor, role: "admin" as const }
+      return RunAudit.read(
         {
           runs,
           release: (agentID, version) => versionRecordOfAgent(agentID, version)?.release,
@@ -3791,8 +3943,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           secrets: runSecretValues,
         },
         runID,
-        actor,
-      ),
+        reader,
+      )
+    },
     auditToolboxCalls: toolboxes.auditToolboxCalls,
     auditToolboxLifecycle: toolboxes.auditToolboxLifecycle,
     auditAuth: (query = {}) => AuditReport.auth(auditStore, query),
@@ -3813,6 +3966,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       await host.engine.close()
       await mcp.closeAll()
       await agentTestStore.close()
+      await workspaces.store.close()
     },
   }
 
@@ -4612,6 +4766,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   }
 
   function requireAgentRead(agentID: string, actor: Auth.Actor): void {
+    if (workspaces.hides("agent", agentID, actor)) throw new Access.ForbiddenError("No agent with that ID")
     Access.requireAgentRead(agentMaintainers.get(agentID) ?? [], actor)
   }
 
@@ -5345,10 +5500,39 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   ): Promise<Saved> {
     await refreshConnections()
     const { changelog, revision: _revision, ...fields } = input
+    if (!existing && actor) {
+      if (!workspaces.enforced()) Access.requireAdmin(actor)
+      else {
+        const workspaceID = workspaces.targetWorkspace(actor)
+        workspaces.requireRole(workspaceID, actor, "builder")
+        workspaces.assertWritable(workspaceID)
+      }
+    }
     const rawSpec = { ...fields, id: existing?.id ?? Id.agent() } as AgentSpecContract.Info
     const spec = existing === undefined ? pinNewPolicyRefs(rawSpec) : rawSpec
     const boundErrors = AgentSpecContract.boundViolations(spec)
     if (boundErrors.length) return { errors: boundErrors }
+    if (workspaces.enforced()) {
+      const workspaceID = existing
+        ? workspaces.workspaceOf("agent", spec.id)
+        : actor
+          ? workspaces.targetWorkspace(actor)
+          : workspaces.defaultID()
+      const foreignToolbox = spec.tools.some(
+        (ref) => "toolbox" in ref && workspaces.workspaceOf("toolbox", ref.toolbox) !== workspaceID,
+      )
+      const foreignKnowledge = (spec.knowledgeBases ?? []).some(
+        (id) => workspaces.workspaceOf("knowledge", id) !== workspaceID,
+      )
+      const foreignRegistry = [...AgentSpecContract.promptRefs(spec), ...spec.skills, ...spec.policies].some(
+        (ref) => workspaces.workspaceOf("registry", AgentSpec.partID(ref)) !== workspaceID,
+      )
+      const foreignSubagent = spec.subagents.some(
+        (ref) => workspaces.workspaceOf("agent", subagentRefID(ref)) !== workspaceID,
+      )
+      if (foreignToolbox || foreignKnowledge || foreignRegistry || foreignSubagent)
+        return { errors: [{ path: ["tools"], message: "An agent may use only resources in its own workspace" }] }
+    }
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
@@ -5387,6 +5571,12 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     specs.set(entry.value.id, entry.value)
     specRevisions.set(entry.value.id, entry.revision)
     if (existing === undefined && actor) await saveAgentMaintainers(entry.value.id, [actor.id])
+    if (existing === undefined)
+      await workspaces.place(
+        "agent",
+        entry.value.id,
+        actor ? workspaces.targetWorkspace(actor) : workspaces.defaultID(),
+      )
     if (!agentVersionRecords.has(entry.value.id)) agentVersionRecords.set(entry.value.id, [])
     if (!agentLabels.has(entry.value.id)) agentLabels.set(entry.value.id, {})
     if (!agentRouting.has(entry.value.id)) agentRouting.set(entry.value.id, {})
@@ -6018,7 +6208,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       ...(requestedRevision === undefined ? {} : { expectedRevision: requestedRevision }),
     })
     if (!saved.ok) return { conflict: saved.conflict }
-    if (previous === undefined && actor) await saveItemMaintainers(saved.item.id, [actor.id])
+    if (previous === undefined && actor) {
+      await saveItemMaintainers(saved.item.id, [actor.id])
+      await workspaces.place("registry", saved.item.id, workspaces.targetWorkspace(actor))
+    }
     return { item: itemView(saved.item) }
   }
 
@@ -6210,7 +6403,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         : [...items.values()].find(
             (item) => item.kind === kind && item.name.toLowerCase() === manifest.name.toLowerCase(),
           )
+    if (actor && !workspaces.enforced()) Access.requireRegistryAdmin(actor)
+    else if (actor)
+      workspaces.requireRole(
+        existing ? workspaces.workspaceOf("registry", existing.id) : workspaces.targetWorkspace(actor),
+        actor,
+        "builder",
+      )
     if (itemID !== undefined && !existing) return undefined
+    if (existing && actor) requireItemMaintainer(existing.id, actor)
     if (existing && existing.kind !== kind)
       return { errors: [{ path: ["kind"], message: `Cannot change '${existing.kind}' to '${kind}'` }] }
     if (expectedDraftRevision !== undefined) {
@@ -6310,7 +6511,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       if (kind === "skill") await releaseUnreferencedFiles(files)
       return { conflict: saved.conflict }
     }
-    if (existing === undefined && actor) await saveItemMaintainers(saved.item.id, [actor.id])
+    if (existing === undefined && actor) {
+      await saveItemMaintainers(saved.item.id, [actor.id])
+      await workspaces.place("registry", saved.item.id, workspaces.targetWorkspace(actor))
+    }
     if (kind === "skill" && existing?.kind === "skill")
       await releaseUnreferencedFiles(existing.spec.files.filter((file) => !files.some((entry) => entry.id === file.id)))
     return { item: itemView(saved.item) }
@@ -8110,6 +8314,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     draft: boolean | undefined,
   ) {
     const maintainers = agentMaintainers.get(spec.id) ?? []
+    if (person && !workspaces.mayRun(spec.id, person.actor))
+      throw new Access.ForbiddenError("This agent belongs to another workspace")
+    if (person && workspaces.enforced()) workspaces.assertWritable(workspaces.workspaceOf("agent", spec.id))
     const mayRunDraft = !!person && !person.agentKey && Access.canMaintain(maintainers, person.actor)
     if (draft && person) Access.requireAgentRead(maintainers, person.actor)
     // With nothing published, a run that names no draft would still execute the draft.
@@ -8587,6 +8794,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     }
     const stored = withItemRevision(entry.value, entry.revision)
     items.set(item.id, stored)
+    if (!previous) await workspaces.place("registry", stored.id, workspaces.defaultID())
     itemRevisions.set(item.id, entry.revision)
     if (meta.publish === false) {
       const versions = await options.registry.versions(stored.id)
@@ -9071,6 +9279,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     const stamp = await changes.stamp()
     if (!force && stamp === seen) return false
     await reload()
+    await workspaces.refresh()
     seen = stamp
     return true
   }

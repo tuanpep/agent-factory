@@ -1,0 +1,698 @@
+export * as Workspaces from "./workspaces"
+
+import { AsyncLocalStorage } from "node:async_hooks"
+
+import type { Auth } from "@xone/contracts/auth"
+import { Id } from "@xone/contracts/id"
+import type { Secret } from "@xone/contracts/secret"
+import type { Settings } from "@xone/contracts/settings"
+import { Workspace } from "@xone/contracts/workspace"
+
+import { Access } from "./access"
+import type { AuditStore } from "./audit-store"
+import { Revision } from "./revision"
+import { SecretBox } from "./secret-box"
+import type { WorkspaceStore } from "./workspace-store"
+
+export const DEFAULT_SLUG = "default"
+
+export interface Account {
+  id: string
+  name: string
+  email: string
+  role: Auth.Role
+  disabled: boolean
+  service?: boolean
+}
+
+export interface Deps {
+  store: WorkspaceStore.Store
+  audit: AuditStore.Store
+  settings: () => Settings.Info
+  accounts: () => Promise<Account[]>
+  /** User ids that maintain any agent, toolbox, or registry item. */
+  maintainers: () => Iterable<string>
+  secretBox?: SecretBox.Box
+  now?: () => string
+}
+
+export interface Service {
+  refresh(): Promise<void>
+  enforced(): boolean
+  defaultID(): string
+  list(actor: Auth.Actor): Promise<Workspace.Info[]>
+  get(workspaceID: string, actor: Auth.Actor): Promise<Workspace.Info | undefined>
+  create(input: Workspace.CreateInput, actor: Auth.Actor): Promise<Workspace.Info>
+  update(workspaceID: string, input: Workspace.UpdateInput, actor: Auth.Actor): Promise<Workspace.Info | undefined>
+  archive(workspaceID: string, actor: Auth.Actor): Promise<Workspace.Info | undefined>
+  me(user: Auth.User): Promise<Workspace.Me>
+  members(workspaceID: string, actor: Auth.Actor): Promise<Workspace.Member[] | undefined>
+  setMembers(workspaceID: string, input: Workspace.MembersInput, actor: Auth.Actor): Promise<Workspace.Member[]>
+  addMember(workspaceID: string, userID: string, role: Workspace.Role, actor: Auth.Actor | null): Promise<void>
+  joinDefault(userID: string, role: Workspace.Role): Promise<void>
+  removeUser(userID: string): Promise<void>
+  teams(workspaceID: string, actor: Auth.Actor): Promise<Workspace.TeamDetail[] | undefined>
+  createTeam(workspaceID: string, input: Workspace.TeamCreateInput, actor: Auth.Actor): Promise<Workspace.TeamDetail>
+  team(teamID: string, actor: Auth.Actor): Promise<Workspace.TeamDetail | undefined>
+  updateTeam(
+    teamID: string,
+    input: Workspace.TeamUpdateInput,
+    actor: Auth.Actor,
+  ): Promise<Workspace.TeamDetail | undefined>
+  roleOf(workspaceID: string, actor: Auth.Actor): Workspace.Role | undefined
+  inWorkspace(workspaceID: string, actor: Auth.Actor): boolean
+  requireRole(workspaceID: string, actor: Auth.Actor, minimum: Workspace.Role): void
+  hides(kind: WorkspaceStore.ResourceKind, id: string, actor: Auth.Actor): boolean
+  workspaceOf(kind: WorkspaceStore.ResourceKind, id: string): string
+  place(kind: WorkspaceStore.ResourceKind, id: string, workspaceID?: string): Promise<void>
+  drop(kind: WorkspaceStore.ResourceKind, id: string): Promise<void>
+  backfill(kind: WorkspaceStore.ResourceKind, ids: readonly string[]): Promise<void>
+  visible(kind: WorkspaceStore.ResourceKind, ids: readonly string[], actor: Auth.Actor, workspaceID?: string): string[]
+  targetWorkspace(actor: Auth.Actor, requested?: string): string
+  assertWritable(workspaceID: string): void
+  mayRun(agentID: string, actor: Auth.Actor | undefined): boolean
+  mayReadRun(run: { id: string; userID?: string; agentID?: string }, actor: Auth.Actor): boolean
+  mayAuditRun(run: { id: string; userID?: string; agentID?: string }, actor: Auth.Actor): boolean
+  mayOperateRuns(actor: Auth.Actor, workspaceID?: string): boolean
+  within<T>(workspaceID: string | undefined, run: () => Promise<T>): Promise<T>
+  mayManageAutomation(agentID: string, actor: Auth.Actor): boolean
+  mayManageShared(toolboxID: string, actor: Auth.Actor): boolean
+  memberOfAgent(agentID: string, userID: string): boolean
+  listSecrets(workspaceID: string, actor: Auth.Actor): Promise<Workspace.SecretMetadata[] | undefined>
+  putSecret(
+    workspaceID: string,
+    name: string,
+    input: Secret.PutInput,
+    actor: Auth.Actor,
+  ): Promise<Workspace.SecretMetadata>
+  removeSecret(workspaceID: string, name: string, actor: Auth.Actor): Promise<boolean>
+  secretValue(workspaceID: string, name: string): string | undefined
+  preferences(userID: string, workspaceID: string): Promise<WorkspaceStore.PreferenceRecord | undefined>
+  putPreferences(record: WorkspaceStore.PreferenceRecord): Promise<void>
+  store: WorkspaceStore.Store
+}
+
+export async function create(deps: Deps): Promise<Service> {
+  const now = () => deps.now?.() ?? new Date().toISOString()
+  const requestWorkspace = new AsyncLocalStorage<string | undefined>()
+  let workspaces = new Map<string, WorkspaceStore.WorkspaceRecord>()
+  let members = new Map<string, WorkspaceStore.MemberRecord>()
+  let teams = new Map<string, WorkspaceStore.TeamRecord>()
+  let teamMembers: WorkspaceStore.TeamMemberRecord[] = []
+  let placements = new Map<string, string>()
+  let secrets = new Map<string, { value?: string; error?: string }>()
+  let defaultID = ""
+
+  const memberKey = (workspaceID: string, userID: string) => `${workspaceID}\0${userID}`
+  const placeKey = (kind: WorkspaceStore.ResourceKind, id: string) => `${kind}\0${id}`
+  const secretKey = (workspaceID: string, name: string) => `${workspaceID}\0${name}`
+
+  const info = (record: WorkspaceStore.WorkspaceRecord): Workspace.Info =>
+    Workspace.Info.parse({
+      id: record.id,
+      slug: record.slug,
+      name: record.name,
+      state: record.state,
+      settings: record.settings,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    })
+
+  async function refresh() {
+    const listed = await deps.store.list()
+    workspaces = new Map(listed.map((item) => [item.id, item]))
+    const found = listed.find((item) => item.slug === DEFAULT_SLUG)
+    if (found) defaultID = found.id
+    const nextMembers = new Map<string, WorkspaceStore.MemberRecord>()
+    const nextTeams = new Map<string, WorkspaceStore.TeamRecord>()
+    const nextTeamMembers: WorkspaceStore.TeamMemberRecord[] = []
+    for (const workspace of listed) {
+      for (const member of await deps.store.members(workspace.id))
+        nextMembers.set(memberKey(workspace.id, member.userID), member)
+      for (const team of await deps.store.teams(workspace.id)) {
+        nextTeams.set(team.id, team)
+        nextTeamMembers.push(...(await deps.store.teamMembers(team.id)))
+      }
+    }
+    members = nextMembers
+    teams = nextTeams
+    teamMembers = nextTeamMembers
+    const nextPlacements = new Map<string, string>()
+    for (const kind of [
+      "agent",
+      "toolbox",
+      "registry",
+      "knowledge",
+      "connection",
+      "trigger",
+      "agentKey",
+      "binding",
+      "channel",
+      "run",
+      "session",
+    ] as const) {
+      for (const placement of await deps.store.placements(kind))
+        nextPlacements.set(placeKey(kind, placement.id), placement.workspaceID)
+    }
+    placements = nextPlacements
+    const opened = new Map<string, { value?: string; error?: string }>()
+    for (const record of await deps.store.allSecrets()) {
+      if (!deps.secretBox) {
+        opened.set(secretKey(record.workspaceID, record.name), { error: "no keyring" })
+        continue
+      }
+      const value = await deps.secretBox.open(record.workspaceID, record.name, record.sealed, "workspace-secret").then(
+        (plain) => ({ value: plain }),
+        () => ({ error: "unreadable" }),
+      )
+      opened.set(secretKey(record.workspaceID, record.name), value)
+    }
+    secrets = opened
+  }
+
+  async function ensureDefault() {
+    const existing = await deps.store.bySlug(DEFAULT_SLUG)
+    if (existing) {
+      defaultID = existing.id
+      return
+    }
+    const stamp = now()
+    const record: WorkspaceStore.WorkspaceRecord = {
+      id: Id.create("workspace"),
+      slug: DEFAULT_SLUG,
+      name: "Default",
+      state: "active",
+      settings: {},
+      createdAt: stamp,
+      updatedAt: stamp,
+    }
+    await deps.store.create(record)
+    defaultID = record.id
+  }
+
+  function mappedRole(account: Account): Workspace.Role {
+    if (account.role === "admin") return "admin"
+    const maintainers = new Set(deps.maintainers())
+    return maintainers.has(account.id) ? "builder" : "viewer"
+  }
+
+  async function ensureMembership(actor: Auth.Actor) {
+    const held = [...members.values()].filter((item) => item.userID === actor.id)
+    if (held.length) return
+    const accounts = await deps.accounts()
+    const account = accounts.find((item) => item.id === actor.id)
+    if (!account || account.disabled) return
+    await deps.store.putMember({
+      workspaceID: defaultID,
+      userID: actor.id,
+      role: mappedRole(account),
+      createdAt: now(),
+    })
+    await refresh()
+  }
+
+  function roleOf(workspaceID: string, actor: Auth.Actor): Workspace.Role | undefined {
+    if (Access.isAdmin(actor)) return "admin"
+    const workspace = workspaces.get(workspaceID)
+    if (!workspace || workspace.state !== "active") return undefined
+    const direct = members.get(memberKey(workspaceID, actor.id))?.role
+    const granted = teamMembers
+      .filter((item) => item.userID === actor.id)
+      .flatMap((item) => {
+        const team = teams.get(item.teamID)
+        return team && team.workspaceID === workspaceID ? [team.grant] : []
+      })
+    const roles = [direct, ...granted].filter((role): role is Workspace.Role => role !== undefined)
+    return roles.toSorted((a, b) => Workspace.ROLE_RANK[b] - Workspace.ROLE_RANK[a])[0]
+  }
+
+  function inWorkspace(workspaceID: string, actor: Auth.Actor) {
+    return Access.isAdmin(actor) || roleOf(workspaceID, actor) !== undefined
+  }
+
+  function requireRole(workspaceID: string, actor: Auth.Actor, minimum: Workspace.Role) {
+    if (!Access.workspaceAtLeast(roleOf(workspaceID, actor), minimum))
+      throw new Access.ForbiddenError("Workspace role required")
+  }
+
+  function workspaceOf(kind: WorkspaceStore.ResourceKind, id: string) {
+    return placements.get(placeKey(kind, id)) ?? defaultID
+  }
+
+  function hides(kind: WorkspaceStore.ResourceKind, id: string, actor: Auth.Actor) {
+    if (!deps.settings().workspaces.enforce) return false
+    return !inWorkspace(workspaceOf(kind, id), actor)
+  }
+
+  function visible(kind: WorkspaceStore.ResourceKind, ids: readonly string[], actor: Auth.Actor, workspaceID?: string) {
+    if (!deps.settings().workspaces.enforce) return [...ids]
+    const allowed = new Set(
+      Access.isAdmin(actor)
+        ? [...workspaces.values()].filter((item) => item.state === "active").map((item) => item.id)
+        : [...workspaces.values()]
+            .filter((item) => item.state === "active" && inWorkspace(item.id, actor))
+            .map((item) => item.id),
+    )
+    if (workspaceID !== undefined) {
+      if (!allowed.has(workspaceID) && !Access.isAdmin(actor)) return []
+      return ids.filter((id) => workspaceOf(kind, id) === workspaceID)
+    }
+    if (!Access.isAdmin(actor)) {
+      const mine = [...allowed]
+      if (mine.length > 1) throw new Access.ForbiddenError("Choose a workspace. This account belongs to more than one.")
+    }
+    return ids.filter((id) => allowed.has(workspaceOf(kind, id)))
+  }
+
+  function targetWorkspace(actor: Auth.Actor, requested?: string) {
+    const chosen = requested ?? requestWorkspace.getStore()
+    if (chosen) {
+      if (deps.settings().workspaces.enforce && !inWorkspace(chosen, actor))
+        throw new Access.ForbiddenError("Workspace role required")
+      return chosen
+    }
+    if (!deps.settings().workspaces.enforce || Access.isAdmin(actor)) return defaultID
+    const mine = [...workspaces.values()].filter((item) => item.state === "active" && inWorkspace(item.id, actor))
+    if (mine.length === 1) return mine[0]!.id
+    if (mine.length === 0) throw new Access.ForbiddenError("Workspace role required")
+    throw new Access.ForbiddenError("Choose a workspace. This account belongs to more than one.")
+  }
+
+  function assertWritable(workspaceID: string) {
+    const workspace = workspaces.get(workspaceID)
+    if (!workspace || workspace.state !== "active") throw new Access.ForbiddenError("This workspace is archived")
+  }
+
+  async function audit(type: AuditStore.Entry["type"], actor: string | null, subject: string | null, reason: string) {
+    await deps.audit.append({
+      type,
+      actor,
+      subject,
+      ip: null,
+      userAgent: null,
+      outcome: "ok",
+      reason,
+    })
+  }
+
+  async function memberViews(workspaceID: string): Promise<Workspace.Member[]> {
+    const accounts = new Map((await deps.accounts()).map((account) => [account.id, account]))
+    const ids = new Set<string>()
+    for (const member of members.values()) if (member.workspaceID === workspaceID) ids.add(member.userID)
+    for (const item of teamMembers) {
+      const team = teams.get(item.teamID)
+      if (team?.workspaceID === workspaceID) ids.add(item.userID)
+    }
+    return [...ids].flatMap((userID) => {
+      const account = accounts.get(userID)
+      if (!account) return []
+      const actor = Access.actor({ ...account, createdAt: "", updatedAt: "" } as Auth.User)
+      const role = roleOf(workspaceID, { ...actor, role: account.role === "admin" ? "contributor" : account.role })
+      const direct = members.get(memberKey(workspaceID, userID))?.role
+      if (!role && !direct) return []
+      return [
+        {
+          userID: userID as Workspace.Member["userID"],
+          name: account.name,
+          email: account.email,
+          role: role ?? direct ?? "viewer",
+          ...(direct ? { directRole: direct } : {}),
+        },
+      ]
+    })
+  }
+
+  async function teamDetail(team: WorkspaceStore.TeamRecord): Promise<Workspace.TeamDetail> {
+    const accounts = new Map((await deps.accounts()).map((account) => [account.id, account]))
+    const roster = (await deps.store.teamMembers(team.id)).flatMap((item) => {
+      const account = accounts.get(item.userID)
+      return account
+        ? [{ userID: item.userID as Workspace.TeamMember["userID"], name: account.name, role: item.role }]
+        : []
+    })
+    return Workspace.TeamDetail.parse({
+      id: team.id,
+      workspaceID: team.workspaceID,
+      name: team.name,
+      grant: team.grant,
+      members: roster,
+      createdAt: team.createdAt,
+      updatedAt: team.updatedAt,
+    })
+  }
+
+  async function installAdminRemains() {
+    return (await deps.accounts()).some((account) => account.role === "admin" && !account.disabled)
+  }
+
+  await ensureDefault()
+  await refresh()
+  for (const account of await deps.accounts()) {
+    if (account.disabled) continue
+    const held = await deps.store.membershipsForUser(account.id)
+    if (held.length) continue
+    await deps.store.putMember({
+      workspaceID: defaultID,
+      userID: account.id,
+      role: mappedRole(account),
+      createdAt: now(),
+    })
+  }
+  await refresh()
+
+  const service: Service = {
+    store: deps.store,
+    refresh,
+    enforced: () => deps.settings().workspaces.enforce,
+    defaultID: () => defaultID,
+    async list(actor) {
+      await ensureMembership(actor)
+      const listed = [...workspaces.values()].filter((item) => item.state === "active" || Access.isAdmin(actor))
+      return listed
+        .filter((item) => Access.isAdmin(actor) || inWorkspace(item.id, actor))
+        .map(info)
+        .toSorted((a, b) => a.id.localeCompare(b.id))
+    },
+    async get(workspaceID, actor) {
+      await ensureMembership(actor)
+      const record = workspaces.get(workspaceID)
+      if (!record || (!Access.isAdmin(actor) && !inWorkspace(workspaceID, actor))) return undefined
+      return info(record)
+    },
+    async create(input, actor) {
+      Access.requireAdmin(actor)
+      const parsed = Workspace.CreateInput.parse(input)
+      if (!deps.settings().workspaces.enforce && [...workspaces.values()].some((item) => item.state === "active"))
+        throw new Access.ForbiddenError("Turn on workspace isolation before creating another workspace")
+      if ([...workspaces.values()].some((item) => item.slug === parsed.slug))
+        throw new Access.ForbiddenError("A workspace with that slug already exists")
+      const stamp = now()
+      const record: WorkspaceStore.WorkspaceRecord = {
+        id: Id.create("workspace"),
+        slug: parsed.slug,
+        name: parsed.name,
+        state: "active",
+        settings: {},
+        createdAt: stamp,
+        updatedAt: stamp,
+      }
+      await deps.store.create(record)
+      await deps.store.putMember({ workspaceID: record.id, userID: actor.id, role: "admin", createdAt: stamp })
+      await audit("workspace.created", actor.id, record.id, record.slug)
+      await refresh()
+      return info(record)
+    },
+    async update(workspaceID, input, actor) {
+      const record = workspaces.get(workspaceID)
+      if (!record || !inWorkspace(workspaceID, actor)) return undefined
+      requireRole(workspaceID, actor, "admin")
+      const parsed = Workspace.UpdateInput.parse(input)
+      const next = {
+        ...record,
+        name: parsed.name ?? record.name,
+        settings: parsed.settings ?? record.settings,
+        updatedAt: now(),
+      }
+      await deps.store.update(next)
+      await refresh()
+      return info(next)
+    },
+    async archive(workspaceID, actor) {
+      Access.requireAdmin(actor)
+      const record = workspaces.get(workspaceID)
+      if (!record) return undefined
+      if (record.slug === DEFAULT_SLUG) throw new Access.ForbiddenError("The default workspace cannot be archived")
+      const next = { ...record, state: "archived" as const, updatedAt: now() }
+      await deps.store.update(next)
+      await audit("workspace.archived", actor.id, workspaceID, record.slug)
+      await refresh()
+      return info(next)
+    },
+    async me(user) {
+      const actor = Access.actor(user)
+      await ensureMembership(actor)
+      const summaries = (await service.list(actor))
+        .filter((item) => item.state === "active")
+        .map((item) => ({
+          id: item.id,
+          slug: item.slug,
+          name: item.name,
+          role: roleOf(item.id, actor) ?? "viewer",
+        }))
+      return Workspace.Me.parse({ ...user, installRole: user.role, workspaces: summaries })
+    },
+    async members(workspaceID, actor) {
+      await ensureMembership(actor)
+      if (!workspaces.has(workspaceID) || !inWorkspace(workspaceID, actor)) return undefined
+      requireRole(workspaceID, actor, "admin")
+      return memberViews(workspaceID)
+    },
+    async setMembers(workspaceID, input, actor) {
+      requireRole(workspaceID, actor, "admin")
+      assertWritable(workspaceID)
+      const parsed = Workspace.MembersInput.parse(input)
+      const accounts = new Map((await deps.accounts()).map((account) => [account.id, account]))
+      for (const member of parsed.members) {
+        const account = accounts.get(member.userID)
+        if (!account || account.disabled) throw new Access.ForbiddenError("Unknown member")
+      }
+      const nextAdmins = parsed.members.filter((member) => member.role === "admin")
+      if (!nextAdmins.length && !(await installAdminRemains()))
+        throw new Access.ForbiddenError("A workspace needs an admin while no install admin remains")
+      const previous = await deps.store.members(workspaceID)
+      const wanted = new Set(parsed.members.map((member) => member.userID))
+      for (const member of previous) {
+        if (wanted.has(member.userID)) continue
+        await deps.store.removeMember(workspaceID, member.userID)
+        await deps.store.removeTeamMembersForUser(workspaceID, member.userID)
+        await audit("workspace.member_removed", actor.id, member.userID, workspaceID)
+      }
+      for (const member of parsed.members) {
+        const before = previous.find((item) => item.userID === member.userID)
+        await deps.store.putMember({
+          workspaceID,
+          userID: member.userID,
+          role: member.role,
+          createdAt: before?.createdAt ?? now(),
+        })
+        if (!before) await audit("workspace.member_added", actor.id, member.userID, workspaceID)
+        else if (before.role !== member.role)
+          await audit("workspace.role_changed", actor.id, member.userID, member.role)
+      }
+      await refresh()
+      return memberViews(workspaceID)
+    },
+    async addMember(workspaceID, userID, role, actor) {
+      if (actor) requireRole(workspaceID, actor, "admin")
+      assertWritable(workspaceID)
+      const before = await deps.store.member(workspaceID, userID)
+      await deps.store.putMember({
+        workspaceID,
+        userID,
+        role,
+        createdAt: before?.createdAt ?? now(),
+      })
+      await audit(before ? "workspace.role_changed" : "workspace.member_added", actor?.id ?? null, userID, workspaceID)
+      await refresh()
+    },
+    async joinDefault(userID, role) {
+      const before = await deps.store.member(defaultID, userID)
+      if (before) return
+      await deps.store.putMember({ workspaceID: defaultID, userID, role, createdAt: now() })
+      await refresh()
+    },
+    async removeUser(userID) {
+      for (const workspace of workspaces.values()) {
+        await deps.store.removeMember(workspace.id, userID)
+        await deps.store.removeTeamMembersForUser(workspace.id, userID)
+      }
+      await refresh()
+    },
+    async teams(workspaceID, actor) {
+      if (!workspaces.has(workspaceID) || !inWorkspace(workspaceID, actor)) return undefined
+      requireRole(workspaceID, actor, "builder")
+      return Promise.all((await deps.store.teams(workspaceID)).map(teamDetail))
+    },
+    async createTeam(workspaceID, input, actor) {
+      requireRole(workspaceID, actor, "admin")
+      assertWritable(workspaceID)
+      const parsed = Workspace.TeamCreateInput.parse(input)
+      const stamp = now()
+      const record: WorkspaceStore.TeamRecord = {
+        id: Id.create("team"),
+        workspaceID,
+        name: parsed.name,
+        grant: parsed.grant,
+        createdAt: stamp,
+        updatedAt: stamp,
+      }
+      await deps.store.createTeam(record)
+      await audit("team.created", actor.id, record.id, workspaceID)
+      await refresh()
+      return teamDetail(record)
+    },
+    async team(teamID, actor) {
+      const record = teams.get(teamID) ?? (await deps.store.team(teamID))
+      if (!record || !inWorkspace(record.workspaceID, actor)) return undefined
+      return teamDetail(record)
+    },
+    async updateTeam(teamID, input, actor) {
+      const record = teams.get(teamID) ?? (await deps.store.team(teamID))
+      if (!record || !inWorkspace(record.workspaceID, actor)) return undefined
+      const lead = teamMembers.some(
+        (item) => item.teamID === teamID && item.userID === actor.id && item.role === "lead",
+      )
+      if (!Access.workspaceAtLeast(roleOf(record.workspaceID, actor), "admin") && !lead)
+        throw new Access.ForbiddenError("Workspace admin or team lead required")
+      const parsed = Workspace.TeamUpdateInput.parse(input)
+      if ((parsed.name !== undefined || parsed.grant !== undefined) && !Access.isAdmin(actor))
+        requireRole(record.workspaceID, actor, "admin")
+      const next = {
+        ...record,
+        name: parsed.name ?? record.name,
+        grant: parsed.grant ?? record.grant,
+        updatedAt: now(),
+      }
+      await deps.store.updateTeam(next)
+      if (parsed.grant && parsed.grant !== record.grant)
+        await audit("team.grant_changed", actor.id, teamID, parsed.grant)
+      if (parsed.members) {
+        const current = await deps.store.teamMembers(teamID)
+        const wanted = new Set(parsed.members.map((member) => member.userID))
+        for (const member of current) {
+          if (wanted.has(member.userID)) continue
+          if (!inWorkspace(record.workspaceID, { id: member.userID, email: "", name: "", role: "contributor" }))
+            continue
+          await deps.store.removeTeamMember(teamID, member.userID)
+          await audit("team.member_removed", actor.id, member.userID, teamID)
+        }
+        for (const member of parsed.members) {
+          if (!members.get(memberKey(record.workspaceID, member.userID)) && !Access.isAdmin(actor))
+            throw new Access.ForbiddenError("Team members must already belong to the workspace")
+          const before = current.find((item) => item.userID === member.userID)
+          await deps.store.putTeamMember({ teamID, userID: member.userID, role: member.role })
+          if (!before) await audit("team.member_added", actor.id, member.userID, teamID)
+        }
+      }
+      await refresh()
+      return teamDetail(next)
+    },
+    roleOf,
+    inWorkspace,
+    requireRole,
+    hides,
+    workspaceOf,
+    async place(kind, id, workspaceID) {
+      await deps.store.place({ kind, id, workspaceID: workspaceID ?? defaultID })
+      placements.set(placeKey(kind, id), workspaceID ?? defaultID)
+    },
+    async drop(kind, id) {
+      await deps.store.drop(kind, id)
+      placements.delete(placeKey(kind, id))
+    },
+    async backfill(kind, ids) {
+      for (const id of ids) {
+        if (placements.has(placeKey(kind, id))) continue
+        await deps.store.place({ kind, id, workspaceID: defaultID })
+        placements.set(placeKey(kind, id), defaultID)
+      }
+    },
+    visible,
+    targetWorkspace,
+    assertWritable,
+    mayRun(agentID, actor) {
+      if (!deps.settings().workspaces.enforce || !actor) return true
+      return inWorkspace(workspaceOf("agent", agentID), actor)
+    },
+    mayReadRun(run, actor) {
+      if (Access.canManage(run.userID ?? null, actor)) {
+        if (!deps.settings().workspaces.enforce || Access.isAdmin(actor)) return true
+        return inWorkspace(workspaceOf("run", run.id), actor)
+      }
+      return false
+    },
+    mayAuditRun(run, actor) {
+      if (Access.canManage(run.userID ?? null, actor)) return service.mayReadRun(run, actor) || Access.isAdmin(actor)
+      if (!deps.settings().workspaces.enforce) return false
+      const workspaceID = workspaceOf("run", run.id)
+      return Access.workspaceAtLeast(roleOf(workspaceID, actor), "operator")
+    },
+    mayOperateRuns(actor, workspaceID) {
+      if (!deps.settings().workspaces.enforce || Access.isAdmin(actor)) return false
+      try {
+        return Access.workspaceAtLeast(roleOf(targetWorkspace(actor, workspaceID), actor), "operator")
+      } catch {
+        return false
+      }
+    },
+    within: (workspaceID, run) => requestWorkspace.run(workspaceID, run),
+    mayManageAutomation(agentID, actor) {
+      if (!deps.settings().workspaces.enforce) return Access.isAdmin(actor)
+      return Access.workspaceAtLeast(roleOf(workspaceOf("agent", agentID), actor), "admin")
+    },
+    mayManageShared(toolboxID, actor) {
+      if (!deps.settings().workspaces.enforce) return Access.isAdmin(actor)
+      return Access.workspaceAtLeast(roleOf(workspaceOf("toolbox", toolboxID), actor), "admin")
+    },
+    memberOfAgent(agentID, userID) {
+      if (!deps.settings().workspaces.enforce) return true
+      const workspaceID = workspaceOf("agent", agentID)
+      if (members.get(memberKey(workspaceID, userID))) return true
+      return teamMembers.some((item) => item.userID === userID && teams.get(item.teamID)?.workspaceID === workspaceID)
+    },
+    async listSecrets(workspaceID, actor) {
+      if (!workspaces.has(workspaceID) || !inWorkspace(workspaceID, actor)) return undefined
+      requireRole(workspaceID, actor, "admin")
+      return (await deps.store.listSecrets(workspaceID)).map((record) => ({
+        workspaceID: workspaceID as Workspace.SecretMetadata["workspaceID"],
+        name: record.name as Workspace.SecretMetadata["name"],
+        updatedAt: record.updatedAt,
+        revision: record.revision,
+        ...(record.lastUsedAt ? { lastUsedAt: record.lastUsedAt } : {}),
+      }))
+    },
+    async putSecret(workspaceID, name, input, actor) {
+      requireRole(workspaceID, actor, "admin")
+      assertWritable(workspaceID)
+      if (!deps.secretBox) throw new Access.ForbiddenError("Secret storage is not configured")
+      const parsed = Workspace.SecretMetadata.shape.name.parse(name)
+      const value = input.value
+      const existing = await deps.store.secret(workspaceID, parsed)
+      if (existing && input.revision !== undefined && input.revision !== existing.revision)
+        throw new Revision.ConflictError("Workspace secret changed; reload and retry.", {
+          value: existing,
+          revision: existing.revision,
+        })
+      const stamp = now()
+      const sealed = await deps.secretBox.seal(workspaceID, parsed, value, "workspace-secret")
+      const record: WorkspaceStore.SecretRecord = {
+        workspaceID,
+        name: parsed,
+        sealed,
+        revision: (existing?.revision ?? 0) + 1,
+        createdAt: existing?.createdAt ?? stamp,
+        updatedAt: stamp,
+      }
+      await deps.store.putSecret(record)
+      await refresh()
+      return {
+        workspaceID: workspaceID as Workspace.SecretMetadata["workspaceID"],
+        name: parsed,
+        updatedAt: stamp,
+        revision: record.revision,
+      }
+    },
+    async removeSecret(workspaceID, name, actor) {
+      requireRole(workspaceID, actor, "admin")
+      const removed = await deps.store.removeSecret(workspaceID, name)
+      await refresh()
+      return removed
+    },
+    secretValue(workspaceID, name) {
+      return secrets.get(secretKey(workspaceID, name))?.value
+    },
+    preferences: (userID, workspaceID) => deps.store.preferences(userID, workspaceID),
+    putPreferences: (record) => deps.store.putPreferences(record),
+  }
+  return service
+}

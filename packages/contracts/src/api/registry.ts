@@ -15,7 +15,12 @@ export const registry = {
     response: z.array(Registry.Summary),
   },
   /** Every item with its spec and labels in one response. Outside `/api/registry/` so it is never read as an ID. */
-  items: { method: "GET", path: "/api/registry-items", response: z.array(Registry.Item) },
+  items: {
+    method: "GET",
+    path: "/api/registry-items",
+    query: z.object({ workspaceID: Registry.ListQuery.shape.workspaceID }),
+    response: z.array(Registry.Item),
+  },
   create: { method: "POST", path: "/api/registry", body: Registry.Input, response: Registry.Item },
   get: { method: "GET", path: "/api/registry/:itemID", response: Registry.Item },
   /** Refused when `kind` or an MCP server's `prefix` changes. */

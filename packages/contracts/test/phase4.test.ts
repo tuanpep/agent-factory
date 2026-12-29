@@ -247,7 +247,7 @@ describe("Phase 4 contracts", () => {
         authorization: headers.get("authorization"),
         body: typeof init?.body === "string" ? init.body : null,
       })
-      if (url.pathname === "/api/auth/me") return Response.json(user)
+      if (url.pathname === "/api/auth/me") return Response.json({ ...user, installRole: user.role, workspaces: [] })
       if (url.pathname === "/api/secrets/ORDERS_TOKEN") return Response.json({ name: "ORDERS_TOKEN", updatedAt: now })
       if (url.pathname === "/api/tokens" && init?.method === "POST")
         return Response.json({

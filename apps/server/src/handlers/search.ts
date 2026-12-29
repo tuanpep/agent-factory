@@ -26,11 +26,20 @@ export function searchHandlers(app: Builder.Info, artifacts: Artifacts.Service) 
         ...(runIDs === undefined ? {} : { runIDs }),
       }),
     ])
+    const allowed = new Set(
+      app.workspaces.visible(
+        "agent",
+        app.engine.summaries().map((agent) => agent.id),
+        actor,
+        parsed.data.workspaceID,
+      ),
+    )
     const agents = app.engine
       .summaries()
       .filter(
         (agent) =>
-          !needle || agent.name.toLowerCase().includes(needle) || agent.description.toLowerCase().includes(needle),
+          allowed.has(agent.id) &&
+          (!needle || agent.name.toLowerCase().includes(needle) || agent.description.toLowerCase().includes(needle)),
       )
       .slice(0, limit)
     const runs = await app.engine.store.getRuns([...new Set(files.items.map((hit) => hit.runID))])

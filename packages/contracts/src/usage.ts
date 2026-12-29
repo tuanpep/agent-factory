@@ -13,6 +13,7 @@ export const Query = z.object({
   groupBy: GroupBy.default("agent"),
   /** Only count runs started from this origin. */
   origin: Run.OriginKind.optional(),
+  workspaceID: z.string().optional(),
 })
 export type Query = z.infer<typeof Query>
 

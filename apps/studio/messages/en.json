@@ -69,7 +69,10 @@
       "users": "People",
       "models": "Models",
       "limits": "Limits",
-      "settings": "Settings"
+      "settings": "Settings",
+      "members": "Members",
+      "teams": "Teams",
+      "workspaceSecrets": "Workspace secrets"
     },
     "groups": {
       "overview": "Overview",
@@ -958,6 +961,21 @@
         "token": {
           "created": "Token created",
           "revoked": "Token revoked"
+        },
+        "workspace": {
+          "created": "Workspace created",
+          "archived": "Workspace archived",
+          "member_added": "Workspace member added",
+          "member_removed": "Workspace member removed",
+          "role_changed": "Workspace role changed",
+          "invite_created": "Workspace invite created",
+          "invite_accepted": "Workspace invite accepted"
+        },
+        "team": {
+          "created": "Team created",
+          "member_added": "Team member added",
+          "member_removed": "Team member removed",
+          "grant_changed": "Team grant changed"
         }
       }
     },
@@ -3513,6 +3531,41 @@
       }
     }
   },
+  "Members": {
+    "title": "Members",
+    "invite": "Invite",
+    "email": "Email",
+    "name": "Name",
+    "role": "Role",
+    "save": "Save members",
+    "empty": "No members yet.",
+    "link": "Invite link",
+    "remove": "Remove"
+  },
+  "Teams": {
+    "title": "Teams",
+    "create": "Create team",
+    "name": "Name",
+    "grant": "Workspace role",
+    "empty": "No teams yet.",
+    "save": "Save team",
+    "add": "Add member",
+    "remove": "Remove"
+  },
+  "WorkspaceSecrets": {
+    "title": "Workspace secrets",
+    "name": "Name",
+    "value": "Value",
+    "save": "Save secret",
+    "empty": "No workspace secrets yet.",
+    "remove": "Remove"
+  },
+  "Workspace": {
+    "switch": "Workspace",
+    "create": "Create workspace",
+    "slug": "Slug",
+    "name": "Name"
+  },
   "Settings": {
     "title": "Settings",
     "intro": "Configure single sign-on for Studio and Chat, and what telemetry exports.",
@@ -3522,6 +3575,11 @@
       "perUser": "Per user",
       "total": "All users together",
       "unlimited": "No limit"
+    },
+    "workspaces": {
+      "title": "Workspaces",
+      "enforce": "Isolate workspaces",
+      "enforceHint": "When off, this install keeps one catalog. Turn this on before creating a second workspace."
     },
     "telemetry": {
       "title": "Telemetry",

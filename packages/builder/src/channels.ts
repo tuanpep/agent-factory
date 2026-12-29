@@ -60,6 +60,9 @@ export interface Options {
   /** Where Chat is served. Replies link there, so without it no binding can be made. */
   chatURL?: string
   now?: () => number
+  /** When set, channel administration uses this instead of install admin. */
+  mayManage?: (agentID: string, actor: Auth.Actor) => boolean
+  placed?: (bindingID: string, agentID: string) => Promise<void>
 }
 
 export type Service = ReturnType<typeof create>
@@ -72,6 +75,13 @@ export type Service = ReturnType<typeof create>
 export function create(options: Options) {
   const { store, port, box } = options
   const engine = options.builder.engine
+  const requireManage = (agentID: string, actor: Auth.Actor) => {
+    if (options.mayManage) {
+      if (!options.mayManage(agentID, actor)) throw new Access.ForbiddenError("Admin role required")
+      return
+    }
+    Access.requireAdmin(actor)
+  }
   const now = options.now ?? Date.now
   const time = (at = now()) => new Date(at).toISOString()
   // One dispatch or collection at a time in this process; across processes the run store's request identity decides.
@@ -420,8 +430,8 @@ export function create(options: Options) {
       input: Channel.BindingInput,
       actor: Auth.Actor,
     ): Promise<{ binding: Channel.Binding } | { errors: FieldError[] }> {
-      Access.requireAdmin(actor)
       const { inboundSecret, outboundSecret, ...fields } = Channel.BindingInput.parse(input)
+      requireManage(fields.agentID, actor)
       const refused = (path: string, message: string) => ({ errors: [{ path: [path], message }] })
       if (!options.builder.agents.get(fields.agentID)) return refused("agentID", `Unknown agent '${fields.agentID}'`)
       if (!box) return refused("inboundSecret", "Secret storage is not configured: the server needs a secret keyring")
@@ -438,12 +448,15 @@ export function create(options: Options) {
         inbound: await box.seal(binding.id, "inbound", inboundSecret, "channel"),
         outbound: await box.seal(binding.id, "outbound", outboundSecret, "channel"),
       })
+      await options.placed?.(binding.id, binding.agentID)
       await audit("config.channel.created", actor, binding.id, binding)
       return { binding }
     },
 
     async setDisabled(bindingID: string, disabled: boolean, actor: Auth.Actor) {
-      Access.requireAdmin(actor)
+      const current = await store.binding(bindingID)
+      if (current) requireManage(current.binding.agentID, actor)
+      else Access.requireAdmin(actor)
       const record = await store.setDisabled(bindingID, disabled ? time() : null)
       if (record)
         await audit(disabled ? "config.channel.disabled" : "config.channel.enabled", actor, bindingID, record.binding)
@@ -460,8 +473,10 @@ export function create(options: Options) {
       input: Channel.SenderInput,
       actor: Auth.Actor,
     ): Promise<{ sender: Channel.Sender } | { errors: FieldError[] } | undefined> {
-      Access.requireAdmin(actor)
-      if (!(await store.binding(bindingID))) return undefined
+      const current = await store.binding(bindingID)
+      if (current) requireManage(current.binding.agentID, actor)
+      else Access.requireAdmin(actor)
+      if (!current) return undefined
       if (!(await options.actor(input.userID)))
         return { errors: [{ path: ["userID"], message: "Name an enabled user" }] }
       const sender = { ...input, createdBy: actor.id, createdAt: time() }
@@ -472,7 +487,9 @@ export function create(options: Options) {
     },
 
     async removeSender(bindingID: string, senderID: string, actor: Auth.Actor) {
-      Access.requireAdmin(actor)
+      const current = await store.binding(bindingID)
+      if (current) requireManage(current.binding.agentID, actor)
+      else Access.requireAdmin(actor)
       const removed = await store.removeSender(bindingID, senderID)
       if (removed) await audit("config.channel.sender_removed", actor, bindingID, { senderID })
       return removed

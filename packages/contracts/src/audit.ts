@@ -64,6 +64,17 @@ export const AuthType = z.enum([
   "token.created",
   "token.revoked",
   "auth.rate_limited",
+  "workspace.created",
+  "workspace.archived",
+  "workspace.member_added",
+  "workspace.member_removed",
+  "workspace.role_changed",
+  "workspace.invite_created",
+  "workspace.invite_accepted",
+  "team.created",
+  "team.member_added",
+  "team.member_removed",
+  "team.grant_changed",
 ])
 export type AuthType = z.infer<typeof AuthType>
 

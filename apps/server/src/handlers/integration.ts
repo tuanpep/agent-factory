@@ -15,7 +15,7 @@ export function integrationHandlers(app: Builder.Info) {
     .get(Api.routes.integration.list.path, async (c) => {
       const agentID = c.req.param("agentID")
       if (!app.agents.get(agentID)) return missingAgent()
-      return Http.json(await app.integrations.list(agentID))
+      return Http.json(await app.integrations.list(agentID, Middleware.actorOf(c)))
     })
     .post(Api.routes.integration.create.path, async (c) => {
       const agentID = c.req.param("agentID")

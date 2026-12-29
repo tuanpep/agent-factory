@@ -34,6 +34,7 @@ import { errorMessage, sessionAgentLabel } from "../lib/format";
 import { RunTimeline } from "@xone/contracts/run-timeline";
 import { useAgentRuns } from "../lib/use-agent-runs";
 import { ChatFooter } from "./chat-footer";
+import { ChatWorkspaceSwitcher } from "./workspace-switcher";
 import { ConversationHistory } from "./conversation-history";
 import { LibraryPage } from "./library";
 import { MasterSearch } from "./master-search";
@@ -318,6 +319,7 @@ export function AgentConsole() {
           }`}
         >
           <Group className={classes["chat-header"]} gap="xs" wrap="nowrap">
+            <ChatWorkspaceSwitcher />
             <ActionIcon
               variant="subtle"
               color="gray"

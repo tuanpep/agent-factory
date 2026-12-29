@@ -26,7 +26,7 @@ export function triggerHandlers(app: Builder.Info, identity: IdentityStore.Store
     .get(Api.routes.trigger.list.path, async (c) => {
       const agentID = c.req.param("agentID")
       if (!app.agents.get(agentID)) return missingAgent()
-      return Http.json(await app.triggers.list(agentID))
+      return Http.json(await app.triggers.list(agentID, Middleware.actorOf(c)))
     })
     .post(Api.routes.trigger.create.path, async (c) => {
       const agentID = c.req.param("agentID")
@@ -83,7 +83,7 @@ export function triggerHandlers(app: Builder.Info, identity: IdentityStore.Store
     .get(Api.routes.agentKey.list.path, async (c) => {
       const agentID = c.req.param("agentID")
       if (!app.agents.get(agentID)) return missingAgent()
-      return Http.json(await app.agentKeys.list(agentID))
+      return Http.json(await app.agentKeys.list(agentID, Middleware.actorOf(c)))
     })
     .post(Api.routes.agentKey.create.path, async (c) => {
       const agentID = c.req.param("agentID")
