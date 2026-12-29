@@ -15,13 +15,14 @@ import type { Context } from "hono"
 import { Middleware } from "../auth/middleware"
 import { EventFeed } from "../event-feed"
 import { Http } from "../http"
+import { TraceContext } from "../trace-context"
 import { artifactResponse, downloadResponse } from "./artifact"
 import { responderOf } from "./wait"
 
 export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   const engine = app.engine
   const keyRun = (run: { origin?: RunContract.Origin }, key: { id: string }) =>
-    run.origin?.kind === "agent_key" && run.origin.keyID === key.id
+    (run.origin?.kind === "agent_key" || run.origin?.kind === "a2a") && run.origin.keyID === key.id
   const visible = (
     run: { id?: string; userID?: string; agentID?: string },
     actor: ReturnType<typeof Middleware.actorOf>,
@@ -91,19 +92,21 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
           actor: Middleware.actorOf(c),
           ...(key ? { agentKey: key } : {}),
         }
+        const traceLink = TraceContext.parse(c.req.header("traceparent"))
         try {
           const binding =
             key && (await app.integrations.authorize({ kind: "agent_key", keyID: key.id as never }, "start"))
           if (binding) {
-            const { run, replayed } = await app.integrations.start(caller, {
-              ...input.data,
-              requestID: c.req.header(Integration.REQUEST_ID_HEADER),
-            })
+            const { run, replayed } = await app.integrations.start(
+              caller,
+              { ...input.data, requestID: c.req.header(Integration.REQUEST_ID_HEADER) },
+              traceLink,
+            )
             const shown = await served([await app.integrations.project(run, binding)], caller.actor)
             return Http.json(shown[0], replayed ? 200 : 201)
           }
           const { start } = await app.admitRun(caller, input.data)
-          return Http.json(await engine.start(start), 201)
+          return Http.json(await engine.start({ ...start, ...(traceLink ? { traceLink } : {}) }), 201)
         } catch (cause) {
           return refusal(cause)
         }

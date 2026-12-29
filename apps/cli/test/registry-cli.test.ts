@@ -333,3 +333,18 @@ test("skill, prompt, policy and agent validate, push, diff, pull and promote", a
   expect(denied.exitCode).toBe(1)
   expect(denied.stderr).toContain("Admin role required")
 }, 30000)
+
+test("a skill folder with subfolders survives push and pull", async () => {
+  await using factory = await startFactory()
+  const dir = factory.directory
+  await mkdir(path.join(dir, "leave-policy/scripts"), { recursive: true })
+  await Bun.write(path.join(dir, "leave-policy/SKILL.md"), skillMarkdown("Ask HR.\n"))
+  await Bun.write(path.join(dir, "leave-policy/scripts/days.py"), "print(20)\n")
+
+  expect((await runCli(factory, dir, ["skill", "push", "leave-policy"])).exitCode).toBe(0)
+  expect((await runCli(factory, dir, ["skill", "promote", "leave-policy"])).exitCode).toBe(0)
+  expect((await runCli(factory, dir, ["skill", "diff", "leave-policy"])).exitCode).toBe(0)
+  const pulled = await runCli(factory, dir, ["skill", "pull", "leave-policy", "--out", "pulled"])
+  expect(pulled.exitCode).toBe(0)
+  expect(await readFile(path.join(dir, "pulled/scripts/days.py"), "utf8")).toBe("print(20)\n")
+})

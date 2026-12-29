@@ -179,6 +179,12 @@ export const Info = z.object({
       enabled: z.boolean().default(true),
     })
     .prefault({}),
+  /** Serving published agents over the A2A protocol at `/api/a2a/:agentID`. Off until an admin turns it on. */
+  a2aServer: z
+    .object({
+      enabled: z.boolean().default(false),
+    })
+    .prefault({}),
   /**
    * The OTLP exporter the server enables from its environment. It always sends run metadata: agent, model, tool
    * names, token counts, status and scores.

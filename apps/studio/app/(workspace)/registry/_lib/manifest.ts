@@ -256,7 +256,7 @@ function inflate(data: Uint8Array): Promise<Uint8Array> {
     .then((buffer) => new Uint8Array(buffer));
 }
 
-/** Read a stored or deflated zip skill archive: `<name>/SKILL.md` and the sibling attached files. */
+/** Read a stored or deflated zip skill archive: `<name>/SKILL.md` and the files under its folder. */
 export async function readSkillZip(bytes: Uint8Array): Promise<SkillArchive> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const searchStart = Math.max(0, bytes.length - 22 - 0xffff);
@@ -339,12 +339,10 @@ export async function readSkillZip(bytes: Uint8Array): Promise<SkillArchive> {
   const skillBytes = await readEntry(skillEntry);
   if ("error" in skillBytes) return { ok: false, error: skillBytes.error };
   const siblings: Manifest.SkillFile[] = [];
+  const prefix = directory ? `${directory}/` : "";
   for (const entry of files) {
-    if (entry === skillEntry) continue;
-    const slash = entry.name.lastIndexOf("/");
-    const entryDirectory = slash < 0 ? "" : entry.name.slice(0, slash);
-    if (entryDirectory !== directory) continue;
-    const name = entry.name.slice(slash + 1);
+    if (entry === skillEntry || !entry.name.startsWith(prefix)) continue;
+    const name = entry.name.slice(prefix.length);
     if (name.toLowerCase() === "skill.md") continue;
     const data = await readEntry(entry);
     if ("error" in data) return { ok: false, error: data.error };

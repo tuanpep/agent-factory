@@ -31,7 +31,15 @@ export type NotRun = z.infer<typeof NotRun>
  * Events record facts only; views are built by folding them.
  */
 export const Info = z.discriminatedUnion("type", [
-  z.object({ ...base, type: z.literal("run.started"), task: z.string(), agent: z.string(), model: z.string() }),
+  z.object({
+    ...base,
+    type: z.literal("run.started"),
+    task: z.string(),
+    agent: z.string(),
+    model: z.string(),
+    /** The caller's span, when the request that started the run named one. */
+    traceLink: Run.TraceLink.optional(),
+  }),
   z.object({
     ...base,
     type: z.literal("run.resumed"),

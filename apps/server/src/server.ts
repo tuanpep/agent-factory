@@ -64,6 +64,7 @@ import { waitHandlers } from "./handlers/wait"
 import { writeHandlers } from "./handlers/write"
 import { runAsHandlers, userHandlers } from "./handlers/user"
 import { Http } from "./http"
+import { a2aHandlers } from "./a2a/server"
 import { mcpHandlers } from "./mcp/server"
 import { Unique } from "./unique"
 
@@ -454,6 +455,7 @@ export function create(
       .route("/", runHandlers(app, artifacts))
       .route("/", scoreHandlers(app))
       .route("/", mcpHandlers(app, artifacts, allowedHosts))
+      .route("/", a2aHandlers(app, artifacts, allowedHosts))
       .route("/", searchHandlers(app, artifacts))
       .route("/", sessionHandlers(app, artifacts))
       .route("/", permissionHandlers(app))

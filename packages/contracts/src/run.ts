@@ -9,6 +9,10 @@ import { Presentation } from "./presentation"
 import { TokenUsage } from "./token-usage"
 import { Toolbox } from "./toolbox"
 
+/** A span of the caller that asked for a run, from its W3C `traceparent`. The run's trace links to it. */
+export const TraceLink = z.object({ traceId: z.string(), spanId: z.string() })
+export type TraceLink = z.infer<typeof TraceLink>
+
 /**
  * How a run ended. `interrupted` means its process died before it finished. `looped` means the model
  * repeated the same tool calls until the loop guard stopped it. `blocked` means a content guardrail
@@ -146,6 +150,8 @@ export const Origin = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("chat") }),
   z.object({ kind: z.literal("api") }),
   z.object({ kind: z.literal("mcp") }),
+  /** An A2A task. `keyID` is set when an agent API key sent it: that key alone, besides people, may read it. */
+  z.object({ kind: z.literal("a2a"), keyID: z.string().min(1).optional() }),
   z.object({ kind: z.literal("cron"), triggerID: z.string().min(1) }),
   z.object({ kind: z.literal("webhook"), triggerID: z.string().min(1) }),
   z.object({ kind: z.literal("agent_key"), keyID: z.string().min(1) }),

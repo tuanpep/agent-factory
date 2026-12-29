@@ -574,6 +574,25 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       expect((await clerk.client.run.get(first.structuredContent.runID)).sessionID).toBeNull()
     })
 
+    test("a repeated request keeps the first caller span and adds no other", async () => {
+      const ctx = await setup(adapter)
+      const clerk = await ctx.agent("traced")
+      await clerk.bind()
+      const span = (spanId: string) => ({
+        [Integration.REQUEST_ID_HEADER]: "t-1",
+        traceparent: `00-4bf92f3577b34da6a3ce929d0e0e4736-${spanId}-01`,
+      })
+      const first = await ctx.request(clerk.key, "/api/runs", { task: "hello" }, span("00f067aa0ba902b7"))
+      await ended(clerk.client, "t-1")
+      const again = await ctx.request(clerk.key, "/api/runs", { task: "hello" }, span("b7ad6b7169203331"))
+
+      expect([first.status, again.status]).toEqual([201, 200])
+      const { id } = (await first.json()) as { id: string }
+      expect(((await again.json()) as { id: string }).id).toBe(id)
+      const started = (await ctx.app.engine.store.events(id)).filter((event) => event.type === "run.started")
+      expect(started.map((event) => event.traceLink?.spanId)).toEqual(["00f067aa0ba902b7"])
+    })
+
     test("a bound webhook runs each request once, at the approved version", async () => {
       const ctx = await setup(adapter)
       const clerk = await ctx.agent("hook")

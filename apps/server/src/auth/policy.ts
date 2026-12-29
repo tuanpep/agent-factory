@@ -324,6 +324,9 @@ export const MATRIX: Record<string, Policy> = {
   "mcp.stream": "authenticated",
   "mcp.remove": "authenticated",
 
+  "a2a.card": "authenticated",
+  "a2a.rpc": "authenticated",
+
   "search.query": "authenticated",
 
   "session.list": "authenticated",

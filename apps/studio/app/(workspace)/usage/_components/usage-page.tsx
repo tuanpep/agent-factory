@@ -19,6 +19,7 @@ const ORIGINS: NonNullable<Usage.Query["origin"]>[] = [
   "chat",
   "api",
   "mcp",
+  "a2a",
   "cron",
   "webhook",
   "agent_key",

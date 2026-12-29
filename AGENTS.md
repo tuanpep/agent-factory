@@ -18,6 +18,7 @@ headers, the `xone` CLI, and image and volume names. Never show it to people as 
 - Each provider SDK is imported by exactly one adapter file: `openai` by `packages/agent/src/model/openai.ts`,
   `@anthropic-ai/sdk` by `packages/agent/src/model/anthropic.ts`, `@modelcontextprotocol/sdk` by
   `packages/agent/src/tool/mcp.ts` (client) and `apps/server/src/mcp/server.ts` (streamable HTTP server),
+  `@a2a-js/sdk` by `apps/server/src/a2a/server.ts` (and its client by that endpoint's test),
   `oauth4webapi` by `apps/server/src/auth/oidc.ts`, and `@simplewebauthn/server` by
   `apps/server/src/auth/webauthn.ts`. Everything else uses the `Model` and `Tool` ports.
 - Passkeys are WebAuthn credentials with single-use server-side challenges (5 minutes). RP ID and expected origins

@@ -7,6 +7,8 @@ import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs"
 const PLAIN = new Set(["txt", "text", "md", "markdown", "json", "yaml", "yml", "xml", "log", "csv", "tsv"])
 /** Formats without magic bytes, so the parser must be told what they are. */
 const NAMED = new Set(["html", "htm", "rtf", "tex"])
+/** Documents the parser finds by their magic bytes. */
+const DETECTED = new Set(["pdf", "docx", "xlsx", "pptx", "odt", "odp", "ods", "epub"])
 
 export class Error extends globalThis.Error {
   override name = "ExtractError"
@@ -23,9 +25,26 @@ export async function text(bytes: Uint8Array, name: string): Promise<string> {
   return (await document(bytes, name)).text
 }
 
+/**
+ * The text of a file in an imported skill folder, which may hold source code and assets: empty when it has none.
+ * A file named as a document that cannot be read is still refused.
+ */
+export async function skillFile(bytes: Uint8Array, name: string): Promise<string> {
+  const extension = extensionOf(name)
+  const known = PLAIN.has(extension) || NAMED.has(extension) || DETECTED.has(extension)
+  if (!known) {
+    const plain = utf8(bytes)
+    if (plain !== undefined) return plain.replace(/\r\n/g, "\n").trim()
+  }
+  return text(bytes, name).catch((cause: unknown) => {
+    if (cause instanceof NoText || (!known && cause instanceof Error)) return ""
+    throw cause
+  })
+}
+
 /** `text`, and for a PDF also the text of each page, in order, so passages can say where they are. */
 export async function document(bytes: Uint8Array, name: string): Promise<{ text: string; pages?: string[] }> {
-  const extension = name.toLowerCase().split(".").at(-1) ?? ""
+  const extension = extensionOf(name)
   const pages = extension === "pdf" ? await pdf(bytes, name) : undefined
   const extracted = pages
     ? pages.join("\n\n")
@@ -35,6 +54,20 @@ export async function document(bytes: Uint8Array, name: string): Promise<{ text:
   const trimmed = extracted.replace(/\r\n/g, "\n").trim()
   if (!trimmed) throw new NoText(`No text found in '${name}'. A scanned document needs a text layer first.`)
   return { text: trimmed, ...(pages ? { pages } : {}) }
+}
+
+function extensionOf(name: string) {
+  return name.toLowerCase().split(".").at(-1) ?? ""
+}
+
+/** The bytes as text, when they are valid UTF-8 without NUL. */
+function utf8(bytes: Uint8Array) {
+  if (bytes.includes(0)) return undefined
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  } catch {
+    return undefined
+  }
 }
 
 /** PDF goes straight to pdf.js: officeparser's PDF path never settles under Bun. Returns one text per page. */

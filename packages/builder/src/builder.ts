@@ -43,7 +43,7 @@ import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
 import { Inputs } from "@xone/contracts/inputs"
 import { Knowledge } from "@xone/contracts/knowledge"
-import type { Manifest } from "@xone/contracts/manifest"
+import { Manifest } from "@xone/contracts/manifest"
 import { Marketplace } from "@xone/contracts/marketplace"
 import type { ModelChoice } from "@xone/contracts/model-choice"
 import { Memory } from "@xone/contracts/memory"
@@ -416,7 +416,7 @@ export type Removed = { errors: FieldError[] } | boolean
  * request.
  */
 export type RunCaller =
-  | { transport: "chat" | "api" | "mcp"; actor: Auth.Actor; agentKey?: { id: string; agentID: string } }
+  | { transport: "chat" | "api" | "mcp" | "a2a"; actor: Auth.Actor; agentKey?: { id: string; agentID: string } }
   | { transport: "cron" | "webhook"; triggerID: string; runAs: string }
 
 type PersonCaller = Extract<RunCaller, { actor: Auth.Actor }>
@@ -656,7 +656,7 @@ export interface Info extends Host.Info {
      * Admits and starts a run. A bound caller's request ID is stored with its run, so the same request answers with
      * the same run. Throws what `admitRun` does, and `Integrations.RequestConflictError`.
      */
-    start(caller: RunCaller, request: RunRequest): Promise<Integrations.Started>
+    start(caller: RunCaller, request: RunRequest, traceLink?: Run.TraceLink): Promise<Integrations.Started>
     project(run: Run.Info, binding: Integration.Binding): Promise<Run.Info>
     /** Undefined when this caller has no run under that request ID. */
     status(caller: Integration.Caller, requestID: string): Promise<Integration.Status | undefined>
@@ -1607,6 +1607,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         ...(fact.reason === undefined ? {} : { reason: fact.reason }),
       })
       const rawBody = Webhooks.encode(payload)
+      const eventID = Id.create("webhookEvent")
       const timestamp = String(Math.floor(Date.now() / 1000))
       await Promise.allSettled(
         targets.map(async (target) => {
@@ -1618,7 +1619,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           await HttpRequest.send({
             url,
             method: "POST",
-            headers: Webhooks.headers(target, secret, fact.event, rawBody, timestamp),
+            headers: Webhooks.headers(target, secret, fact.event, rawBody, eventID, timestamp),
             body: rawBody,
             policy: {
               allowHosts: [url.hostname],
@@ -1874,8 +1875,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       if ((await options.activeUser(approvedBy))?.role !== "admin")
         return "The person who approved this call may no longer approve it."
     }
-    if (run.origin?.kind === "agent_key") {
-      const key = await triggerStore.getKey(run.origin.keyID)
+    const keyID = run.origin?.kind === "agent_key" || run.origin?.kind === "a2a" ? run.origin.keyID : undefined
+    if (keyID !== undefined) {
+      const key = await triggerStore.getKey(keyID)
       const expired = !!key?.expiresAt && Date.parse(key.expiresAt) <= Date.now()
       if (!key || key.revokedAt !== null || expired || (await authorizeRunAs(key.createdBy, key.runAs)))
         return "The API key that started this run is no longer valid."
@@ -3416,7 +3418,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           return revoked
         }),
       authorize: integrations.authorize,
-      start: (caller, request) => integrations.start(caller, request, admitRun),
+      start: (caller, request, traceLink) => integrations.start(caller, request, admitRun, traceLink),
       project: integrations.project,
       status: integrations.status,
     },
@@ -3700,6 +3702,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           if (skill?.kind !== "skill") return undefined
           if (skill.spec.files.some((file) => file.name.toLowerCase() === upload.name.toLowerCase()))
             return { errors: [{ path: ["name"], message: `The skill already has a file named '${upload.name}'` }] }
+          // An imported skill has folders, so a new name must not clash with one of them.
+          const names = [...skill.spec.files.map((file) => file.name), upload.name]
+          const issue = Manifest.skillFileIssues(names).find((entry) => entry.index === names.length - 1)
+          if (issue) return { errors: [{ path: ["name"], message: issue.message }] }
           // Extract first: a file the model cannot read is stored nowhere.
           const text = await Extract.text(upload.bytes, upload.name).catch((cause: unknown) => cause as Error)
           if (text instanceof Error) return { errors: [{ path: ["file"], message: text.message }] }
@@ -6622,7 +6628,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           })
           continue
         }
-        const text = await Extract.text(bytes, file.name).catch((cause: unknown) => cause as Error)
+        const text = await Extract.skillFile(bytes, file.name).catch((cause: unknown) => cause as Error)
         if (text instanceof Error) {
           errors.push({ path: ["files", index], message: text.message })
           continue
@@ -8932,9 +8938,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         userID: person ? person.actor.id : trigger!.runAs,
         origin: trigger
           ? { kind: trigger.transport, triggerID: trigger.triggerID }
-          : key && (bound || person!.transport !== "mcp")
+          : key && (bound || (person!.transport !== "mcp" && person!.transport !== "a2a"))
             ? { kind: "agent_key", keyID: key.id }
-            : { kind: person!.transport },
+            : person!.transport === "a2a"
+              ? { kind: "a2a", ...(key ? { keyID: key.id } : {}) }
+              : { kind: person!.transport },
         ...(trigger ? { triggerID: trigger.triggerID } : {}),
         ...(trigger?.transport === "webhook" ? { tainted: true } : {}),
         ...(bound ? { request: bound.identity } : {}),

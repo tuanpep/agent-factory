@@ -14,6 +14,7 @@ import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
+import { TraceContext } from "../trace-context"
 import { refusal } from "./run"
 
 export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
@@ -111,7 +112,8 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
             ...(turn.attachments ? { attachments: turn.attachments.map((id) => copies.get(id)!) } : {}),
           },
         )
-        const run = await engine.start({ ...start, copiedAttachments: copies })
+        const traceLink = TraceContext.parse(c.req.header("traceparent"))
+        const run = await engine.start({ ...start, copiedAttachments: copies, ...(traceLink ? { traceLink } : {}) })
         return Http.json({ session: await engine.getSession(session.id), run }, 201)
       } catch (cause) {
         // Nothing ran, so no empty branch is left behind.

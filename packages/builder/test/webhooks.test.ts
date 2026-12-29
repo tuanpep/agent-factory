@@ -16,6 +16,7 @@ import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
 import { RegistryStore } from "../src/registry-store"
 import { WebhookSignature } from "../src/webhook-signature"
+import { Webhooks } from "../src/webhooks"
 import { adminActor } from "./lib/native"
 
 const item = (input: object) => Registry.Input.parse(input)
@@ -91,11 +92,73 @@ function expectSigned(request: Received, secret: string) {
   expect(WebhookSignature.verify("wrong-secret", timestamp, request.rawBody, signature)).toBe(false)
   expect(WebhookSignature.verify(secret, timestamp, `${request.rawBody} `, signature)).toBe(false)
   expect(request.headers["x-xone-signature-256"]).toBe(`sha256=${signature}`)
+  const id = request.headers["webhook-id"]!
+  expect(id).toMatch(/^evt_[0-9a-f-]{36}$/)
+  expect(request.headers["webhook-timestamp"]).toBe(timestamp)
+  expect(timestamp).toMatch(/^\d+$/)
+  const key = secret.startsWith("whsec_") ? Buffer.from(secret.slice("whsec_".length), "base64") : secret
+  const signed = createHmac("sha256", key).update(`${id}.${timestamp}.${request.rawBody}`).digest("base64")
+  expect(request.headers["webhook-signature"]).toBe(`v1,${signed}`)
   expect(JSON.stringify(request.headers)).not.toContain(secret)
   expect(request.rawBody).not.toContain(secret)
 }
 
 describe("Builder webhooks", () => {
+  test("adds Standard Webhooks headers and leaves the earlier ones as they were", () => {
+    const secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+    const body = '{"test": 2432232314}'
+    const hex = createHmac("sha256", secret).update(`1614265330.${body}`).digest("hex")
+    expect(
+      Webhooks.headers(
+        { id: "ci", url: "https://example.com", secretRef: "S" },
+        secret,
+        "agent.published",
+        body,
+        "msg_p5jXN8AQM9LWM0D4loKWxJek",
+        "1614265330",
+      ),
+    ).toEqual({
+      "content-type": "application/json",
+      accept: "application/json",
+      "user-agent": "xone-webhooks/1",
+      "X-Xone-Event": "agent.published",
+      "X-Xone-Timestamp": "1614265330",
+      "X-Xone-Signature": hex,
+      "X-Webhook-Event": "agent.published",
+      "X-Webhook-Timestamp": "1614265330",
+      "X-Webhook-Signature": hex,
+      "X-Xone-Signature-256": `sha256=${hex}`,
+      "X-Hub-Signature-256": `sha256=${hex}`,
+      "X-Trigger-Timestamp": "1614265330",
+      "X-Trigger-Signature": hex,
+      "X-Xone-Webhook": "ci",
+      "webhook-id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+      "webhook-timestamp": "1614265330",
+      // The example published with the Standard Webhooks libraries.
+      "webhook-signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=",
+    })
+  })
+
+  test("a secret that is not whsec_ base64 is the key as written", () => {
+    for (const secret of ["plain-secret", "whsec_not base64!", "whsec_", "whsec_abc"])
+      expect(WebhookSignature.standard(secret, "evt_1", "1", "{}")).toBe(
+        `v1,${createHmac("sha256", secret).update("evt_1.1.{}").digest("base64")}`,
+      )
+  })
+
+  test("a whsec_ secret signs a delivery with its decoded key", async () => {
+    const secret = `whsec_${Buffer.from("0123456789abcdef0123456789abcdef").toString("base64")}`
+    await using ctx = await setup({
+      secretName: "STANDARD_SECRET",
+      secret,
+      targets: (url) => [{ url: `${url}/standard`, secretRef: "STANDARD_SECRET" }],
+    })
+    const created = await ctx.builder.registry.create(item({ kind: "prompt", name: "voice", spec: { body: "One." } }))
+    if (!("item" in created)) throw new Error(JSON.stringify(created))
+    expect(ctx.received.length).toBeGreaterThan(0)
+    ctx.received.forEach((request) => expectSigned(request, secret))
+  })
+
   test("registry publish and label moves send signed facts with item, version, label and hash", async () => {
     const secret = "registry-webhook-signing-secret-0123456789"
     await using ctx = await setup({
@@ -327,6 +390,11 @@ describe("Builder webhooks", () => {
       from: 2,
       reason: "Roll back",
     })
+    // Every target of one event gets its ID, and every event its own.
+    expect(moves.map((request) => request.headers["webhook-id"])).toEqual(
+      agent.slice(2).map((request) => request.headers["webhook-id"]),
+    )
+    expect(new Set(agent.map((request) => request.headers["webhook-id"])).size).toBe(agent.length)
     expect(moves[0]!.payload).toEqual(agent[2]!.payload)
     expect(moves[1]!.payload).toEqual(agent[3]!.payload)
     expect(moves[2]!.payload).toEqual(agent[4]!.payload)

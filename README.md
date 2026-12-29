@@ -26,6 +26,11 @@ turns on `telemetry.exportContent` (Studio Settings, or `PUT /api/settings`) to 
 and results, error messages and evaluation explanations. Upgrading installs that already export telemetry stop sending
 content until they turn it on.
 
+A W3C `traceparent` header on `POST /api/runs` (and on a session branch) links the caller's span from the run's span.
+The run keeps its own trace ID and has no parent there, and `tracestate` is dropped. An invalid header is ignored. The
+server never sends `traceparent` to a model, tool, MCP server or webhook, and delegated runs get no link. A run finished
+by another process, after a restart, is exported without it. Runs started over A2A or MCP have no link.
+
 The same variables also export service metrics (runs, durations, tool calls, tokens, queue depth, lease recoveries) to
 `/v1/metrics` every 60 seconds. Set `OTEL_METRICS_EXPORTER=none` for a collector that accepts only traces. Queue depth
 is read from shared stores, so do not sum it across replicas.
@@ -305,7 +310,7 @@ contracts  <-  apps/chat, apps/studio  ->  ui
 ```
 
 - Each provider SDK is imported by exactly one adapter file (`model/openai.ts`, `tool/mcp.ts` on the client,
-  `apps/server/src/mcp/server.ts` for the MCP server).
+  `apps/server/src/mcp/server.ts` for the MCP server, `apps/server/src/a2a/server.ts` for A2A).
 - Packages do not read the environment at import time and do not start servers. Apps do.
 
 ## Building an agent
@@ -574,6 +579,22 @@ that delegates through the moved label would no longer compile.
 Subagent refs accept a bare agent ID (follows `production`), `{ "agent": "<agentID>", "label": "<label>" }` (follows
 that label), or `{ "agent": "<agentID>", "version": 3 }` (pins an exact published version).
 
+### Outbound webhooks
+
+The targets in settings `webhooks.targets` get a signed JSON POST when a registry item or an agent publishes or a label
+moves. Each target has a `url`, a `secretRef` naming an admin-owned secret, and optional `events`. A failed delivery
+never fails the publish and is not retried.
+
+Every request carries two signatures over the same body:
+
+- `X-Xone-Signature`: hex HMAC-SHA256 of `${timestamp}.${body}`, keyed by the secret as written, with the timestamp in
+  `X-Xone-Timestamp`.
+- [Standard Webhooks](https://www.standardwebhooks.com): `webhook-id`, `webhook-timestamp` and `webhook-signature`
+  (`v1,` and the base64 HMAC-SHA256 of `${id}.${timestamp}.${body}`). The ID names the event and is the same for every
+  target. A secret written as `whsec_` and padded base64 is decoded to get the key; store one of those (24 to 64 random
+  bytes) to verify with the Standard Webhooks libraries. Any other secret is the key as written, which those libraries
+  take as raw bytes.
+
 ### Delegation and handoff
 
 An agent with `subagents` gets a `task` tool. With the default mode, `delegate`, the other agent runs as a child run and
@@ -613,8 +634,8 @@ Draft definitions are not retained, so an interrupted draft run is closed as `in
 
 ### Run admission
 
-Every start from outside the engine (the sites, personal access tokens, agent API keys, `/api/mcp`, cron and webhook
-triggers) takes the same decision before anything is stored or called (`Builder.admitRun`). The run's origin and user
+Every start from outside the engine (the sites, personal access tokens, agent API keys, `/api/mcp`, `/api/a2a`, cron and
+webhook triggers) takes the same decision before anything is stored or called (`Builder.admitRun`). The run's origin and user
 come from the authenticated transport, never from the request body. Session ownership and draft rights are checked
 first, then the session's pins, attachment ownership and the input contract of the agent that would run. After a
 conversation transfer all of these follow the agent the session is now with, and its pins are the version and policies
@@ -1161,13 +1182,17 @@ is strict, so an unknown key fails validation with its field path.
       tools: [get_current_time]
   ```
 
-- **Skill**: a folder named after the item with `SKILL.md` at its root and attached files flat beside it, the exported
+- **Skill**: a folder named after the item with `SKILL.md` at its root and attached files beside it or in folders such
+  as `scripts/`, `references/` and `assets/`, the exported
   `.zip`, or a single `SKILL.md`. Frontmatter requires `name` and `description` and allows `metadata.category`
   (default `common`), `metadata.version` (decimal string for a published export, ignored on import) and
   `metadata.xone-id` (provenance only). Standard Agent Skills keys outside this mapping (`license`, `compatibility`,
-  `allowed-tools`) are accepted and dropped; any other key in the frontmatter or `metadata` is refused. The body after
-  the closing `---` is preserved byte for byte. Attached files keep their names and bytes, sit flat beside `SKILL.md`
-  with unique case-insensitive names, and import regenerates their IDs, sizes and extracted text.
+  `allowed-tools`) and other `metadata` keys with string values are accepted and dropped; other frontmatter keys and
+  non-string `metadata` values are refused. The body after the closing `---` is preserved byte for byte. Attached files
+  keep their bytes and relative paths, and import regenerates their IDs, sizes and extracted text. A path uses `/`, has
+  no `.`, `..` or empty parts, and is unique ignoring case. Symbolic links are refused. Scripts are never run: the
+  `skill` tool reads source files as text, and says so for a file with no readable text, such as an image. A permission
+  pattern such as `pdf-tools/*` on the `skill` tool covers files in subfolders too.
 
   ```markdown
   ---
@@ -1550,6 +1575,8 @@ field is the agent's name at the time, for display.
 | `GET /api/runs/:runID/audit`                                   | The run and its delegated runs, explained without inputs or payloads. Its user or an admin only. |
 | `GET /api/runs/:runID/audit/export`                            | The same as a JSON attachment; access is decided again on each export. |
 | `POST/GET/DELETE /api/mcp`                                     | Streamable HTTP MCP endpoint: `ask_<agent>` tools for the agents the bearer token may run. Bearer tokens only; `?label=` defaults to `production`, `?session=true` maps the MCP session to one Yellow Duck session.          |
+| `GET /api/a2a/:agentID/.well-known/agent-card.json`            | A2A Agent Card of one published agent. Bearer tokens only; off until `a2aServer.enabled` is set.                                                                                                                             |
+| `POST /api/a2a/:agentID`                                       | A2A 1.0 JSON-RPC: send and stream messages, get, list, cancel and resubscribe to tasks. Bearer tokens only.                                                                                                                  |
 | `GET /api/sessions`                                            | One page of sessions, pinned first then newest. Query `q`, `agentIDs` (comma-separated), `time`, `archived`, `limit`, `offset`. Answers `{ items, total, counts }`.                                                   |
 | `GET /api/search`                                              | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                                                                  |
 | `POST /api/sessions`                                           | Start a session. Body `{ agentID?, label?, version?, title? }`; resolves `production` by default and pins the agent and policy versions. Answers `201`.                                                               |
@@ -2043,6 +2070,31 @@ agent key, and the `tools/list` definition the server shares from `@xone/contrac
 label serves the same agents. With a progress token, the endpoint forwards `step.finished` and `tool.called` run
 events as `notifications/progress`; `notifications/cancelled` cancels the run. `mcpServer.enabled` in the platform
 settings (default on) turns the endpoint off.
+
+## Serving agents over A2A
+
+Another agent or orchestrator can call a published Yellow Duck agent over
+[A2A 1.0](https://github.com/a2aproject/A2A) (JSON-RPC binding). The endpoint is off by default: an admin turns it on
+with `a2aServer.enabled` in the platform settings (`PUT /api/settings`).
+
+- The Agent Card is at `/api/a2a/:agentID/.well-known/agent-card.json` and the endpoint at `/api/a2a/:agentID`. Both
+  need `Authorization: Bearer` with a personal access token or that agent's API key, so give the client the full card
+  URL and the token. A site address works as well as the server's: behind a proxy the card uses `x-forwarded-host`
+  (when `XONE_ALLOWED_HOSTS` allows it) and `x-forwarded-proto`. An agent the token may not run, a subagent or one
+  without a description is `404`.
+- A task is a run: its ID is the run ID and it is stored like any other run, with origin `a2a`. A context is the Yellow
+  Duck session, so sending the returned `contextId` continues the conversation. Agent API keys get no session: each
+  message is a new context.
+- A caller reads only the tasks it started over A2A. The task text is labelled as untrusted input.
+- `SendMessage` waits for the run unless `returnImmediately` is set. `SendStreamingMessage` and `SubscribeToTask` send
+  the task, then its artifacts and final status when the run ends; text is not streamed token by token. Disconnecting
+  does not cancel the run; `CancelTask` does.
+- The answer is the artifact named `answer`. Each file the run wrote is another artifact with a download URL that takes
+  the same token.
+
+Not supported yet: approvals and questions (no person is present, so they are refused at once; a task never enters
+`INPUT_REQUIRED` or `AUTH_REQUIRED`), push notifications, file and data parts in messages, message history on a task,
+agent keys with an [integration binding](#bound-integrations), and calling other A2A agents.
 
 ## Bound integrations
 

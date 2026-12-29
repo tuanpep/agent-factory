@@ -27,7 +27,7 @@ expose yet. Registry and agent manifests use the typed `Client` methods (`regist
 - `validate` without `--server` runs local schema and builder validation, resolving relative OpenAPI documents next to
   the manifest. `--server` also validates the stored draft for `--id` or the manifest's toolbox name.
 - `xone skill|prompt|policy|agent validate|diff|push|pull` reads the portable formats: a skill folder with
-  `SKILL.md` and flat files beside it (or the exported zip), a prompt Markdown file with YAML frontmatter, and
+  `SKILL.md` and files beside it or in subfolders (or the exported zip), a prompt Markdown file with YAML frontmatter, and
   policy/agent YAML with their `apiVersion`. `diff` compares against the latest published version (or `--version`)
   and ignores round-trip metadata (`version`, `xone-id`, and `lock` unless `--lock`). `push` imports a draft and never
   publishes; `--expected-draft-revision` guards it, and `agent --locked` verifies the lock. `pull` exports the draft

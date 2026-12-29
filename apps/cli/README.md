@@ -72,9 +72,10 @@ server's `409 conflict`.
 
 `xone skill|prompt|policy|agent <command>` reads the portable formats from proposal 4.8:
 
-- **skill**: a folder named after the item with `SKILL.md` and its attached files flat beside it, or the exported
-  `.zip` (or a `SKILL.md` alone). Frontmatter has `name`, `description` and optional `metadata.{category,version,xone-id}`;
-  the body is everything after the closing `---`.
+- **skill**: a folder named after the item with `SKILL.md` and its attached files beside it or in subfolders, or the
+  exported `.zip` (or a `SKILL.md` alone). Symbolic links are refused and `.git` is skipped. Frontmatter has `name`, `description` and
+  optional `metadata.{category,version,xone-id}` (other string keys are dropped); the body is everything after the
+  closing `---`.
 - **prompt**: one Markdown file with the same frontmatter mapping and a non-empty body.
 - **policy**: YAML/JSON with `apiVersion: xone.dev/policy/v1`, head fields, `rules` and `noRemember`.
 - **agent**: YAML/JSON with `apiVersion: xone.dev/agent/v1`, head fields, refs by `name` plus `label` or `version`, and

@@ -12,13 +12,15 @@ export function encode(payload: Webhook.Payload): string {
 /**
  * Headers for one signed webhook request. The canonical `X-Xone-*` headers carry the event name, unix-seconds
  * timestamp and bare hex HMAC-SHA256 of `${timestamp}.${rawBody}`. Compatibility aliases are sent for generic
- * receivers; no header ever carries the signing secret itself.
+ * receivers, and the Standard Webhooks `webhook-*` headers for receivers that verify with its libraries. No header
+ * ever carries the signing secret itself.
  */
 export function headers(
   target: Webhook.Target,
   secret: string,
   event: Webhook.Event,
   rawBody: string,
+  id: string,
   timestamp = String(Math.floor(Date.now() / 1000)),
 ): Record<string, string> {
   const signature = WebhookSignature.sign(secret, timestamp, rawBody)
@@ -31,6 +33,9 @@ export function headers(
     [Webhook.TIMESTAMP_HEADER]: timestamp,
     [Webhook.SIGNATURE_HEADER]: signature,
   }
+  base[Webhook.STANDARD_HEADERS.id] = id
+  base[Webhook.STANDARD_HEADERS.timestamp] = timestamp
+  base[Webhook.STANDARD_HEADERS.signature] = WebhookSignature.standard(secret, id, timestamp, rawBody)
   // Generic aliases keep simple consumers working without knowing the X-Xone names.
   base["X-Webhook-Event"] = event
   base["X-Webhook-Timestamp"] = timestamp
