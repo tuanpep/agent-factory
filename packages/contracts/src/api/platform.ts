@@ -17,6 +17,11 @@ export const health = {
   get: { method: "GET", path: "/api/health", response: Health.Info },
 } as const
 
+/** The OpenAPI document of the public routes (`docs/public-api.md`). */
+export const apiDocument = {
+  get: { method: "GET", path: "/api/openapi.json" },
+} as const
+
 export const provider = {
   list: { method: "GET", path: "/api/providers", response: z.array(Provider.Detail) },
   create: { method: "POST", path: "/api/providers", body: Provider.CreateInput, response: Provider.Detail },

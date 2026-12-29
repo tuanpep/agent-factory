@@ -39,6 +39,7 @@ import { Policy } from "./auth/policy"
 import { SecretUses } from "./auth/secret-uses"
 import { Bootstrap } from "./bootstrap"
 import { agentHandlers } from "./handlers/agent"
+import { apiDocumentHandlers } from "./handlers/api-document"
 import { artifactHandlers } from "./handlers/artifact"
 import { auditHandlers } from "./handlers/audit"
 import { authHandlers } from "./handlers/auth"
@@ -73,6 +74,7 @@ import { runAsHandlers, userHandlers } from "./handlers/user"
 import { Http } from "./http"
 import { a2aHandlers } from "./a2a/server"
 import { mcpHandlers } from "./mcp/server"
+import { PublicApi } from "./public-api"
 import { PublicOrigin } from "./public-origin"
 import { Unique } from "./unique"
 
@@ -422,6 +424,8 @@ export function create(
         const route = Policy.match(c.req.method.toUpperCase(), c.req.path)
         if (route?.policy && route.policy !== "public" && !c.res.headers.has("Cache-Control"))
           c.res.headers.set("Cache-Control", "no-store")
+        const deprecation = route && PublicApi.deprecation(route.key)
+        if (deprecation) c.res.headers.set("Deprecation", deprecation)
       })
       .use(
         Middleware.authenticate({
@@ -452,6 +456,7 @@ export function create(
         await app.workspaces.within(workspaceID, next)
       })
       .route("/", healthHandlers(app))
+      .route("/", apiDocumentHandlers(publicOrigin))
       .route(
         "/",
         authHandlers(identity, {
