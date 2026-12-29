@@ -26,7 +26,7 @@ const CODE_NOT_RUN = "Package code is not run (docs/proposals/phase5-custom-code
 /** A namespace's contents are not ours to check; it only has to be an object. */
 const Extensions = z.record(z.string(), z.record(z.string(), z.unknown()))
 
-const PluginName = z
+export const PluginName = z
   .string()
   .max(64)
   .regex(/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/, "Use a-z, 0-9, - and ., starting and ending with a letter or digit")
@@ -135,6 +135,68 @@ export function looksSecret(name: string, value: string) {
   return /^[\w+=.-]{24,}$/.test(value) && /[a-z]/i.test(value) && /\d/.test(value)
 }
 
+/** Most items one export takes. */
+export const MAX_EXPORT_ITEMS = 100
+
+/**
+ * What to export, in a query so that it needs only what reading does. `items` is a comma-separated list of IDs, each
+ * optionally `@<version>`: a skill or toolbox without one is taken at its newest published version.
+ */
+export const ExportQuery = z.object({
+  name: PluginName,
+  version: z.string().min(1).max(100).optional(),
+  description: z.string().min(1).max(1024).optional(),
+  items: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]+(@[1-9]\d{0,8})?(,[A-Za-z0-9_-]+(@[1-9]\d{0,8})?)*$/, "List IDs as id or id@version")
+    .refine((items) => items.split(",").length <= MAX_EXPORT_ITEMS, `List at most ${MAX_EXPORT_ITEMS} items`),
+})
+export type ExportQuery = z.infer<typeof ExportQuery>
+
+/** Why an export leaves something out. Clients translate the code; `message` is English detail. */
+export const OmitReason = z.enum([
+  "not_found",
+  "not_published",
+  "unsupported_kind",
+  "unsupported_source",
+  "unsupported_setting",
+  "invalid",
+  "name_taken",
+  "secret",
+  "env_reference",
+  "credential_in_url",
+])
+export type OmitReason = z.infer<typeof OmitReason>
+
+export const Export = z.object({
+  plugin: z.object({ name: z.string(), version: z.string().optional() }),
+  /** The package, as `Upload.files`. */
+  files: Upload.shape.files,
+  included: z.array(
+    z.object({
+      id: z.string(),
+      kind: z.enum(["skill", "mcp"]),
+      /** The skill folder or the `mcpServers` key. */
+      name: z.string(),
+      version: z.number().int().positive(),
+    }),
+  ),
+  /** Everything asked for, or part of it, that the package does not hold. */
+  omitted: z.array(
+    z.object({
+      id: z.string(),
+      /** Set only for an item the caller may see. */
+      name: z.string().optional(),
+      /** The part left out of an item that is otherwise included or not, such as `headers.Authorization`. */
+      field: z.string().optional(),
+      reason: OmitReason,
+      message: z.string(),
+    }),
+  ),
+})
+export type Export = z.infer<typeof Export>
+export type Omitted = Export["omitted"][number]
+
 /** A remote MCP server we could use: Streamable HTTP with literal headers. */
 export interface Server {
   name: string
@@ -219,7 +281,7 @@ const Cwd = z.string().refine((cwd) => {
 }, "Use ./, ${PLUGIN_ROOT} or ${PLUGIN_DATA} and stay inside it")
 
 /** Absolute HTTP or HTTPS without user information or a fragment; plain HTTP only on loopback. */
-const ServerUrl = z.string().refine((value) => {
+export const ServerUrl = z.string().refine((value) => {
   if (!/^https?:\/\/[^/?#@]+([/?][^#]*)?$/i.test(value) || /[\u0000-\u0020\\]/.test(value) || !URL.canParse(value))
     return false
   const url = new URL(value)
@@ -227,7 +289,7 @@ const ServerUrl = z.string().refine((value) => {
   return url.protocol === "https:" || loopback
 }, "Use an HTTPS URL without user information or a fragment (HTTP only for loopback)")
 
-const Headers = z
+export const Headers = z
   .record(
     z.string().regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/, "Use an HTTP header name"),
     z.string().regex(/^([!-~\x80-\xff]([\t -~\x80-\xff]*[!-~\x80-\xff])?)?$/, "Use an HTTP header value"),

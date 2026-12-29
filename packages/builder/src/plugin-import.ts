@@ -137,6 +137,7 @@ export function create(deps: Input): Info {
       description: skill.description,
       body: skill.body,
       files: skill.files.map((file) => [file.name, file.content]),
+      ...Registry.skillTerms(skill),
     })
     const refusal = deps.skills.check(manifest.name, id, actor) ?? (await unreadable(skill.files))
     return planned({
