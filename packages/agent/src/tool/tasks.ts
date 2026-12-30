@@ -3,6 +3,8 @@ export * as TasksTool from "./tasks"
 import { TaskList } from "@xone/contracts/task-list"
 import { z } from "zod"
 
+import type { Guard } from "../guard"
+import { Screen } from "../screen"
 import { Tool } from "../tool"
 
 export const NAME = "update_tasks"
@@ -21,6 +23,45 @@ export const Input = z.object({
     .describe("Every task, in order. This replaces the stored list."),
 })
 export type Input = z.infer<typeof Input>
+
+/** A list as it may be saved and shown, or why it may not be. `findings` are what the guards reported either way. */
+export type Screened = { findings: Guard.Finding[] } & ({ value: Input } | { refusal: string; trip: boolean })
+
+/**
+ * The guards of `stage` over a list's text (`output` for the agent's, `input` for a person's), then known secrets, then
+ * its limits again, since a redaction can lengthen it.
+ */
+export async function screen(
+  policy: Screen.Policy,
+  list: Input,
+  stage: "input" | "output",
+  context: Screen.Context,
+): Promise<Screened> {
+  const guards = policy.guards.filter((guard) => guard.stages.includes(stage) && !guard.answerOnly)
+  const raw = JSON.stringify({ objective: list.objective, items: list.items })
+  const outcome: Guard.Outcome = guards.length
+    ? await Screen.json(policy, guards, stage, raw, context)
+    : { action: "allow", content: raw, findings: [] }
+  const { findings } = outcome
+  if (outcome.action === "block" || outcome.action === "trip")
+    return {
+      findings,
+      refusal: `Blocked by guardrail: ${findings.at(-1)?.reason ?? "Blocked by a guardrail."}`,
+      trip: outcome.action === "trip",
+    }
+  const checked = Input.safeParse(parse(Screen.secrets(policy, outcome.content)))
+  return checked.success
+    ? { findings, value: checked.data }
+    : { findings, refusal: "The task list was not recorded: redacting it broke its limits.", trip: false }
+}
+
+function parse(raw: string): unknown {
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * The `update_tasks` tool. It saves nothing itself: `asked` takes what the call wants stored, and the loop screens,

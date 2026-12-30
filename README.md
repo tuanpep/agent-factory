@@ -961,7 +961,9 @@ applies. The current list reaches the model as a message added at the end of the
 a change or compaction, so the provider's prompt cache is kept, and it is never summarized or left out. Its text passes
 the guardrails and secret redaction, and a list written from untrusted input taints the runs that read it. A save made
 against an older revision than the stored one is refused. Each save records a `tasks.updated` event. A run without a
-session, such as a delegated child, has no list. Editing it from Chat or Studio is not available yet.
+session, such as a delegated child, has no list. The session's owner, or an admin, can read it and replace or clear it
+with `GET`/`PUT /api/sessions/:sessionID/tasks`; an edit passes the agent's `input` guardrails and is refused with `409`
+against an older revision. Chat and Studio have no editor for it yet.
 
 ### Context budget
 
@@ -1701,6 +1703,8 @@ field is the agent's name at the time, for display.
 | `GET /api/search`                                              | Search conversations, agents and artifact files. Query `q`, `limit`.                                                                                                                                                  |
 | `POST /api/sessions`                                           | Start a session. Body `{ agentID?, label?, version?, title? }`; resolves `production` by default and pins the agent and policy versions. Answers `201`.                                                               |
 | `GET /api/sessions/:sessionID`                                 | `{ session, runs }`.                                                                                                                                                                                                  |
+| `GET /api/sessions/:sessionID/tasks`                           | The task list with its `revision`; 0 and empty when never saved.                                                                                                                                                      |
+| `PUT /api/sessions/:sessionID/tasks`                           | Body `{ revision, objective, items }`; empty clears. `409` with the current list when old.                                                                                                                            |
 | `POST /api/sessions/:sessionID/files`                          | Upload a file into the session workspace (raw body, `X-File-Name` header). Returns its `Artifact.Info`.                                                                                                               |
 | `GET /api/registry`                                            | Registry items (policies, skills, prompt blocks; legacy MCP servers read-only). Query `kind`, `category`.                                                                                                            |
 | `POST /api/registry`                                           | Admin: create an item. Body `Registry.Input`. Skills, prompts and policies publish version 1 and move `production` when `registry.autoPromote` is on; MCP servers are defined as toolbox `mcp` sources instead and stay unversioned. |

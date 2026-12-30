@@ -28,15 +28,13 @@ import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { AgentRelease } from "@xone/contracts/agent-release"
 import { AgentTest } from "@xone/contracts/agent-test"
 import { Api } from "@xone/contracts/api"
-import { Change } from "@xone/contracts/change"
 import type { Completion as CompletionContract } from "@xone/contracts/completion"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
-import type { Catalog } from "@xone/contracts/catalog"
+import type { Catalog as CatalogContract } from "@xone/contracts/catalog"
 import type { Connection } from "@xone/contracts/connection"
 import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
-import { Inputs } from "@xone/contracts/inputs"
 import { Knowledge } from "@xone/contracts/knowledge"
 import { Manifest } from "@xone/contracts/manifest"
 import { Marketplace } from "@xone/contracts/marketplace"
@@ -55,7 +53,6 @@ import { Score } from "@xone/contracts/score"
 import { Secret } from "@xone/contracts/secret"
 import type { Session } from "@xone/contracts/session"
 import { Settings } from "@xone/contracts/settings"
-import { TokenUsage } from "@xone/contracts/token-usage"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { Trigger } from "@xone/contracts/trigger"
@@ -68,6 +65,8 @@ import { Native } from "@xone/tools/native"
 import { Access } from "./access"
 import { AgentTestStore } from "./agent-test-store"
 import { AgentTests } from "./agent-tests"
+import { AgentChanges } from "./agent-changes"
+import { AgentReleases } from "./agent-releases"
 import { AgentSuggestions } from "./agent-suggestion"
 import { ChangeStore } from "./change-store"
 import { Definitions } from "./domains/definitions"
@@ -87,8 +86,12 @@ import { MemorySemantic } from "./memory-semantic"
 import { KnowledgeStore } from "./knowledge-store"
 import { ManifestExport } from "./manifest-export"
 import { ManifestImport } from "./manifest-import"
-import { PluginExport } from "./plugin-export"
-import { PluginImport } from "./plugin-import"
+import type { PluginExport } from "./plugin-export"
+import type { PluginImport } from "./plugin-import"
+import { Plugins } from "./plugins"
+import { Catalog } from "./catalog"
+import { PolicyCeiling } from "./policy-ceiling"
+import { Reports } from "./reports"
 import { MarketplaceCatalog } from "./marketplace"
 import { Connections } from "./connections"
 import { Toolboxes } from "./toolboxes"
@@ -122,8 +125,6 @@ import { RateLimit } from "./rate-limit"
 import { Release } from "./release"
 import { Routing } from "./routing"
 import { ProviderSwitch } from "./provider-switch"
-import { ReleaseGate } from "./release-gate"
-import { RunAudit } from "./run-audit"
 import { Completion } from "./completion"
 import { Sampling } from "./sampling"
 import { Revision } from "./revision"
@@ -132,7 +133,6 @@ import { ScoreStore } from "./score-store"
 import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
-import { ToolboxChanges } from "./toolbox-changes"
 import { ToolboxStore } from "./toolbox-store"
 import { Webhooks } from "./webhooks"
 import type { Integrations } from "./integrations"
@@ -1176,8 +1176,8 @@ export interface Info extends Host.Info {
   auditAuth(query?: Audit.AuthQuery): Promise<Audit.AuthExport>
   /** Admin configuration audit export from the append-only audit store. */
   auditConfig(query?: Audit.ConfigQuery): Promise<Audit.ConfigExport>
-  catalogTools(query?: Catalog.Query, actor?: Auth.Actor): Catalog.Tool[]
-  catalogCategories(actor?: Auth.Actor, workspaceID?: string): Catalog.CategoryCount[]
+  catalogTools(query?: CatalogContract.Query, actor?: Auth.Actor): CatalogContract.Tool[]
+  catalogCategories(actor?: Auth.Actor, workspaceID?: string): CatalogContract.CategoryCount[]
   /**
    * Brings memory up to date with what other processes stored; `force` reloads even when no change was recorded. True
    * when it reloaded. Apps call it on a timer.
@@ -1685,7 +1685,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       return options.runs.saveResult(owner, Redact.value(input, values) as Store.ResultInput)
     },
     saveTaskList: async (sessionID, expectedRevision, value, run) => {
-      // A person's edit has no run, so it is screened like the session's title.
+      // A person's edit has no run; the engine has already removed their own secrets (`secretsOf`).
       const values = run ? await runSecretValues(run.runID) : redactionValues()
       const safe = Redact.value(value, values) as Parameters<Store.Store["saveTaskList"]>[2]
       return options.runs.saveTaskList(sessionID, expectedRevision, safe, run)
@@ -1901,6 +1901,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     ...(options.attachments ? { attachments: options.attachments } : {}),
     // The run's own list also holds its connections' tokens, which the store redacts.
     knownSecrets: (runID) => [...(runSecrets.get(runID) ?? []), ...redactionValues()],
+    secretsOf: async (userIDs) => {
+      // A secret saved through another process counts too.
+      await userSecrets.refresh()
+      return [...redactionValues(), ...userIDs.flatMap((userID) => secrets.valuesFor(userID))]
+    },
     redactEphemeral: (runID, event) => ephemeral.redact(runID, event),
     flushEphemeral: (runID) => ephemeral.flush(runID),
   })
@@ -2049,51 +2054,88 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     serialize,
   })
 
-  const usageReport = async (query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report> => {
-    const parsed = Usage.Query.parse(query ?? {})
-    const { groupBy } = parsed
-    const listed =
-      !actor || Access.isAdmin(actor)
-        ? await runs.list(10_000)
-        : workspaces.enforced()
-          ? (await runs.list(10_000)).filter((run) => workspaces.mayAuditRun(run, actor))
-          : await runs.listByUser(actor.id)
-    const visibleRuns = new Set(
-      workspaces.visible(
-        "run",
-        listed.map((run) => run.id),
-        actor ?? { id: "", email: "", name: "", role: "admin" },
-        parsed.workspaceID,
-      ),
-    )
-    const all = actor ? listed.filter((run) => visibleRuns.has(run.id) || !workspaces.enforced()) : listed
-    const source = parsed.origin === undefined ? all : all.filter((run) => run.origin?.kind === parsed.origin)
-    const own = Store.ownUsage(source)
-    const buckets = new Map<string, Usage.Row>()
-    for (const run of source) {
-      const key = groupBy === "user" ? (run.userID ?? "unowned") : groupBy === "agent" ? run.agentID : run.model
-      const existing = buckets.get(key) ?? {
-        key,
-        ...(groupBy === "agent" ? { label: run.agent } : {}),
-        runs: 0,
-        usage: TokenUsage.empty(),
-      }
-      buckets.set(key, {
-        ...existing,
-        runs: existing.runs + 1,
-        usage: TokenUsage.add(existing.usage, own.get(run.id) ?? TokenUsage.empty()),
-      })
-    }
-    const rows = [...buckets.values()].toSorted(
-      (a, b) => b.usage.cost - a.usage.cost || b.runs - a.runs || a.key.localeCompare(b.key),
-    )
-    return {
-      groupBy,
-      rows,
-      totals: rows.reduce((sum, row) => TokenUsage.add(sum, row.usage), TokenUsage.empty()),
-      generatedAt: new Date().toISOString(),
-    }
-  }
+  const releases = AgentReleases.create({
+    store: options.agents,
+    definitions: agentMaps,
+    settings: () => state.settings,
+    workspaces,
+    requireAgentMaintainer,
+    requireAgentRead,
+    versionRecordOfAgent,
+    latestVersionOfAgent,
+    refreshConnections,
+    foreignReferences,
+    compile,
+    freeze,
+    dependentFailure,
+    draftConflict,
+    listCases: (agentID) => agentTestStore.listCases(agentID),
+    runQueued: (agentID, input) => agentTests.run(agentID, input),
+    emitWebhook,
+    refresh,
+    serialize,
+    recordConfig,
+  })
+  const { autoPromote, publishLabels, publishVersionFor, reloadAgentReleases } = releases
+
+  const changeRequests = AgentChanges.create({
+    store: options.agents,
+    definitions: agentMaps,
+    workspaces,
+    requireAgentMaintainer,
+    requireAgentRead,
+    versionRecordOfAgent,
+    latestVersionOfAgent,
+    foreignReferences,
+    compile,
+    switchApprovals,
+    dependentFailure,
+    freeze,
+    draftConflict,
+    publishLabels,
+    autoPromote,
+    publishVersionFor,
+    refresh,
+    serialize,
+  })
+
+  const ceilingApi = PolicyCeiling.create({
+    store: options.registry,
+    current: () => ({ policyID: state.ceiling, revision: state.ceilingRevision }),
+    adopt: (entry) => {
+      state.ceiling = entry.value
+      state.ceilingRevision = entry.revision
+    },
+    item: (id) => items.get(id),
+    serialize,
+    refresh,
+    recordConfig,
+  })
+
+  const plugins = Plugins.create({
+    links: options.registry,
+    skills: registryItems.pluginSkills(),
+    exportSkill: registryItems.pluginExportSkill,
+    toolboxes,
+    workspaces,
+    hasItem: (id) => items.has(id),
+    hasAgent: (id) => specs.has(id),
+    secretValues: (userID) => [...redactionValues(), ...secrets.valuesFor(userID)],
+    serialize,
+  })
+
+  const catalog = Catalog.create({ toolboxes, workspaces })
+
+  const reports = Reports.create({
+    runs,
+    workspaces,
+    auditStore,
+    ...(options.identityEvents ? { identityEvents: options.identityEvents } : {}),
+    spec: (agentID) => specs.get(agentID),
+    versionRecordOfAgent,
+    scoring,
+    runSecretValues,
+  })
 
   await knowledge.resume()
   semanticMemory.resume()
@@ -2113,28 +2155,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     workspaces,
     defaultAgentID: () => registry.default()?.id,
     scores: scoring.scores,
-    agentReleases: {
-      policy: async (agentID, actor) => {
-        if (!specs.has(agentID)) return undefined
-        if (actor) requireAgentRead(agentID, actor)
-        return { policy: (await options.agents.releasePolicy(agentID)) ?? null }
-      },
-      setPolicy: (agentID, policy, actor) => serialize(() => setReleasePolicy(agentID, policy, actor)),
-      compare: compareReleases,
-      reports: async (agentID, actor) => {
-        if (!specs.has(agentID)) return undefined
-        if (actor) requireAgentRead(agentID, actor)
-        return options.agents.releaseReports(agentID)
-      },
-      history: async (agentID, actor) => {
-        if (!specs.has(agentID)) return undefined
-        if (actor) requireAgentRead(agentID, actor)
-        return options.agents.releaseHistory(agentID)
-      },
-    },
+    agentReleases: releases.releases,
     evaluations: scoring.evaluations,
     agentTests: agentTests.agentTests,
-    usage: usageReport,
     memoryStore,
     memory: MemoryApi.create({
       store: memoryStore,
@@ -2146,6 +2169,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     knowledge: knowledge.api,
     admitRun,
     agents: {
+      ...releases.agents,
+      ...changeRequests.api,
       preview: (id, actor, expectedDraftRevision, routing) => previewAgent(id, actor, expectedDraftRevision, routing),
       runnable(id, actor) {
         const spec = specs.get(id)
@@ -2255,9 +2280,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           return agentDraftView(id)
         }),
       saveDraft: (id, input, actor) => serialize(() => saveDraftAgent(id, input, actor)),
-      release: (id, version) => structuredClone(versionRecordOfAgent(id, version)?.release),
-      publish: (id, input, actor) => serialize(() => publishAgent(id, input, actor)),
-      promote: (id, label, input, actor) => serialize(() => promoteAgent(id, label, input, actor)),
       updatePin: (id, itemID, version, actor) =>
         serialize(async () => {
           const spec = specs.get(id)
@@ -2307,29 +2329,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           )
           return true
         }),
-      versions: async (id, actor) => {
-        if (!specs.has(id)) return undefined
-        if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
-        return (agentVersionRecords.get(id) ?? (await options.agents.versions(id))).map(agentVersionSummary)
-      },
-      version: async (id, version, actor) => {
-        if (!specs.has(id)) return undefined
-        if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
-        const record =
-          agentVersionRecords.get(id)?.find((entry) => entry.version === version) ??
-          (await options.agents.version(id, version))
-        return record && agentVersion(record)
-      },
       checks: (id) => {
         const spec = specs.get(id)
         return spec ? agentStaticChecks(spec).map(toRegistryCheck) : undefined
-      },
-      diff: async (id, from, to, actor) => {
-        if (!specs.has(id)) return undefined
-        if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
-        const [before, after] = await Promise.all([options.agents.version(id, from), options.agents.version(id, to)])
-        if (!before || !after) return undefined
-        return Revision.diffAgent(before.spec, after.spec)
       },
       export: (id, query, actor) => {
         if (actor && specs.has(id)) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
@@ -2365,149 +2367,22 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           const detail = agentDetailOf(id)
           return detail ? { detail } : undefined
         }),
-      changes: (id, query = {}, actor) => {
-        if (!specs.has(id)) return undefined
-        if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
-        return agentChangesOf(id)
-          .filter((change) => !query.state || change.state === query.state)
-          .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
-          .map(toAgentChange)
-      },
-      change: (id, changeID, actor) => {
-        if (!specs.has(id)) return undefined
-        if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
-        const change = agentChangeByID(id, changeID)
-        return change && toAgentChange(change)
-      },
-      openChange: (id, input, actor) => serialize(() => openAgentChange(id, input, actor)),
-      updateChange: (id, changeID, input, actor) => serialize(() => updateAgentChange(id, changeID, input, actor)),
-      submitChange: (id, changeID, input, actor) => serialize(() => submitAgentChange(id, changeID, input, actor)),
-      approveChange: (id, changeID, input, actor) => serialize(() => approveAgentChange(id, changeID, input, actor)),
-      rejectChange: (id, changeID, input, actor) => serialize(() => rejectAgentChange(id, changeID, input, actor)),
-      rebaseChange: (id, changeID, input, actor) => serialize(() => rebaseAgentChange(id, changeID, input, actor)),
     },
     providers: providers.api,
     ...automation.api,
     registry: registryItems.registry,
-    ceiling: {
-      get: () => ({ policyID: state.ceiling, revision: state.ceilingRevision }),
-      set: (input, actor) =>
-        serialize(async () => {
-          if (input.policyID !== null && items.get(input.policyID)?.kind !== "policy")
-            return { errors: [{ path: ["policyID"], message: `Unknown policy '${input.policyID}'` }] }
-          const expectedRevision = input.revision ?? state.ceilingRevision
-          let entry: Revision.Entry<string | null>
-          try {
-            entry = await options.registry.setCeiling(input.policyID, expectedRevision)
-          } catch (cause) {
-            if (!(cause instanceof Revision.ConflictError)) throw cause
-            const current = cause.current as Revision.Entry<string | null> | undefined
-            if (current) {
-              state.ceiling = current.value
-              state.ceilingRevision = current.revision
-            }
-            refresh()
-            return {
-              conflict: {
-                fields: conflictFields("The policy ceiling changed in storage; reload and retry."),
-                current: current ? { policyID: current.value, revision: current.revision } : undefined,
-              },
-            }
-          }
-          state.ceiling = entry.value
-          state.ceilingRevision = entry.revision
-          refresh()
-          await recordConfig(
-            "config.ceiling.updated",
-            actor?.id ?? null,
-            entry.value ?? "none",
-            entry.revision,
-            Hash.sha256({ policyID: entry.value }),
-          )
-          return { policyID: state.ceiling, revision: state.ceilingRevision }
-        }),
-    },
+    ceiling: ceilingApi.api,
     preferences: chatPreferences.api,
     settings: platformSettings.api,
     secrets: userSecrets.api,
     connections: connections.connections,
     marketplace: marketplace.marketplace,
     toolboxes: toolboxes.toolboxes,
-    plugins: {
-      ...PluginImport.create({
-        links: options.registry,
-        sync: () => serialize(async () => {}),
-        skills: registryItems.pluginSkills(),
-        servers: {
-          target: toolboxes.imports.target,
-          check: toolboxes.imports.check,
-          async save(spec, previous, actor) {
-            const saved = await toolboxes.imports.save(spec, previous, actor)
-            if (!saved) return undefined
-            if ("detail" in saved) {
-              const revision = toolboxes.imports.target(saved.detail.id)?.revision ?? 0
-              return { id: saved.detail.id, revision }
-            }
-            return { message: ("errors" in saved ? saved.errors : saved.conflict.fields)[0]?.message ?? "Refused" }
-          },
-        },
-      }),
-      ...PluginExport.create({
-        skill: registryItems.pluginExportSkill,
-        toolbox: toolboxes.exports.published,
-        visible: (id, actor) =>
-          Boolean(
-            (items.has(id) && !workspaces.hides("registry", id, actor)) ||
-            (specs.has(id) && !workspaces.hides("agent", id, actor)),
-          ),
-        secretValues: (actor) => [...redactionValues(), ...secrets.valuesFor(actor.id)],
-      }),
-    },
-    catalogTools: (query, actor) =>
-      workspaces.scoped(
-        "toolbox",
-        toolboxes.catalogTools(query),
-        (tool) => tool.source.toolboxID,
-        actor,
-        query?.workspaceID,
-      ),
-    catalogCategories: (actor, workspaceID) => {
-      if (!actor || !workspaces.enforced()) return toolboxes.catalogCategories()
-      const shown = workspaces.scoped(
-        "toolbox",
-        toolboxes.catalogTools(),
-        (tool) => tool.source.toolboxID,
-        actor,
-        workspaceID,
-      )
-      return [...Map.groupBy(shown, (tool) => tool.category)]
-        .map(([name, tools]) => ({ name, count: tools.length }))
-        .toSorted((left, right) => left.name.localeCompare(right.name))
-    },
-    auditRun: async (runID, actor) => {
-      const run = await runs.get(runID)
-      if (!run || !workspaces.mayAuditRun(run, actor)) return undefined
-      const reader = Access.canManage(run.userID ?? null, actor) ? actor : { ...actor, role: "admin" as const }
-      return RunAudit.read(
-        {
-          runs,
-          release: (agentID, version) => versionRecordOfAgent(agentID, version)?.release,
-          declaredInputs: (agentID, version) => {
-            const spec = version === undefined ? specs.get(agentID) : versionRecordOfAgent(agentID, version)?.spec
-            return Inputs.formFields(spec?.io?.input?.schema).map((field) => field.name)
-          },
-          scores: (id) => scoring.scores.listByRun(id),
-          evaluations: (id) => scoring.evaluations.listByRun(id),
-          secrets: runSecretValues,
-        },
-        runID,
-        reader,
-      )
-    },
+    plugins: plugins.api,
+    ...catalog.api,
+    ...reports.api,
     auditToolboxCalls: toolboxes.auditToolboxCalls,
     auditToolboxLifecycle: toolboxes.auditToolboxLifecycle,
-    auditAuth: async (query = {}) => AuditReport.auth(auditStore, query, await options.identityEvents?.()),
-    auditConfig: (query = {}) => AuditReport.config(auditStore, query),
     sync: (options = {}) => {
       const next = writing.then(() => catchUp(options.force))
       writing = next.catch(() => undefined)
@@ -2552,434 +2427,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     agentMaintainers.set(agentID, unique)
   }
 
-  async function reloadAgentChanges(): Promise<void> {
-    agentChanges.clear()
-    for (const change of await options.agents.changeRequests()) agentChanges.set(change.id, change)
-  }
-
-  function agentChangesOf(agentID: string): AgentStore.ChangeRequestRecord[] {
-    return [...agentChanges.values()].filter((change) => change.agentID === agentID)
-  }
-
-  function agentChangeByID(agentID: string, changeID: string): AgentStore.ChangeRequestRecord | undefined {
-    const change = agentChanges.get(changeID)
-    return change && change.agentID === agentID ? change : undefined
-  }
-
-  function toAgentChange(record: AgentStore.ChangeRequestRecord): AgentSpecContract.ChangeRequest {
-    return {
-      id: record.id as AgentSpecContract.ChangeRequest["id"],
-      agentID: record.agentID as AgentSpecContract.ChangeRequest["agentID"],
-      baseVersion: record.baseVersion,
-      revision: record.revision,
-      state: record.state,
-      title: record.title,
-      description: record.description,
-      spec: structuredClone(record.spec),
-      hash: record.hash,
-      authorID: record.authorID as AgentSpecContract.ChangeRequest["authorID"],
-      authorName: record.authorName,
-      review: record.review ? structuredClone(record.review) : null,
-      ...(record.conflicts === undefined ? {} : { conflicts: structuredClone(record.conflicts) }),
-      createdAt: record.createdAt,
-      updatedAt: record.updatedAt,
-    }
-  }
-
-  function agentChangeConflict(
-    change: AgentStore.ChangeRequestRecord,
-    expectedRevision: number,
-  ): SavedAgentChange | undefined {
-    if (change.revision === expectedRevision) return undefined
-    return {
-      conflict: {
-        fields: [
-          {
-            path: ["expectedRevision"],
-            message: `Change request is at revision ${change.revision}; expected ${expectedRevision}`,
-          },
-        ],
-        current: toAgentChange(change),
-      },
-    }
-  }
-
-  function agentChangeConflictAfterReload(
-    agentID: string,
-    changeID: string,
-    expectedRevision: number,
-  ): SavedAgentChange {
-    const latest = agentChangeByID(agentID, changeID)
-    if (!latest) return { errors: [{ path: ["changeID"], message: `Unknown change request '${changeID}'` }] }
-    return {
-      conflict: {
-        fields: [
-          {
-            path: ["expectedRevision"],
-            message: `Change request is at revision ${latest.revision}; expected ${expectedRevision}`,
-          },
-        ],
-        current: toAgentChange(latest),
-      },
-    }
-  }
-
-  async function persistAgentChange(
-    record: AgentStore.ChangeRequestRecord,
-    expectedRevision?: number,
-  ): Promise<AgentStore.ChangeRequestRecord | undefined> {
-    try {
-      await options.agents.saveChangeRequest(record, expectedRevision)
-    } catch (cause) {
-      if (cause instanceof AgentStore.ConflictError) {
-        await reloadAgentChanges()
-        return undefined
-      }
-      throw cause
-    }
-    agentChanges.set(record.id, record)
-    return record
-  }
-
-  function agentChangeErrors(spec: AgentSpecContract.Info): FieldError[] {
-    const errors: FieldError[] = [...AgentSpecContract.boundViolations(spec)]
-    const foreign = foreignReferences(spec, workspaces.workspaceOf("agent", spec.id))
-    if (foreign.length) return [...errors, ...foreign]
-    const others = [...specs.values()].filter((other) => other.id !== spec.id)
-    if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
-      errors.push({ path: ["name"], message: `An agent named '${spec.name}' already exists` })
-    const result = compile(spec)
-    if ("errors" in result) errors.push(...result.errors)
-    errors.push(...ProviderSwitch.errors(spec, switchApprovals()))
-    return errors
-  }
-
-  async function openAgentChange(
-    agentID: string,
-    rawInput: AgentSpecContract.OpenChangeInput,
-    actor: Auth.Actor,
-  ): Promise<SavedAgentChange | undefined> {
-    if (!specs.has(agentID)) return undefined
-    requireAgentRead(agentID, actor)
-    workspaces.requireBuilder("agent", agentID, actor)
-    const parsed = AgentSpecContract.OpenChangeInput.safeParse(rawInput)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const base = versionRecordOfAgent(agentID, parsed.data.baseVersion)
-    if (!base)
-      return {
-        errors: [{ path: ["baseVersion"], message: `Version ${parsed.data.baseVersion} is not a published version` }],
-      }
-    const now = new Date().toISOString()
-    const change: AgentStore.ChangeRequestRecord = {
-      id: Id.create("changeRequest"),
-      agentID,
-      baseVersion: base.version,
-      revision: 1,
-      state: "open",
-      title: parsed.data.title ?? "",
-      description: parsed.data.description ?? "",
-      spec: structuredClone(base.spec),
-      hash: base.hash,
-      authorID: actor.id,
-      authorName: actor.name,
-      review: null,
-      createdAt: now,
-      updatedAt: now,
-    }
-    const saved = await persistAgentChange(change)
-    if (!saved) return { errors: [{ path: ["id"], message: "The change request could not be saved; retry." }] }
-    return { change: toAgentChange(saved) }
-  }
-
-  async function updateAgentChange(
-    agentID: string,
-    changeID: string,
-    rawInput: AgentSpecContract.UpdateChangeInput,
-    actor: Auth.Actor,
-  ): Promise<SavedAgentChange | undefined> {
-    const change = agentChangeByID(agentID, changeID)
-    if (!change) return undefined
-    workspaces.requireBuilder("agent", agentID, actor)
-    if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may edit this change request")
-    const parsed = AgentSpecContract.UpdateChangeInput.safeParse(rawInput)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const stale = agentChangeConflict(change, parsed.data.expectedRevision)
-    if (stale) return stale
-    if (change.state === "approved" || change.state === "superseded")
-      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
-    const { expectedRevision: _expected, title, description, ...fields } = parsed.data
-    const candidateInput = AgentSpecContract.Info.safeParse({
-      ...fields,
-      description: description ?? change.spec.description,
-      id: agentID,
-    })
-    if (!candidateInput.success) return { errors: zodErrors(candidateInput.error.issues) }
-    const errors = agentChangeErrors(candidateInput.data)
-    if (errors.length) return { errors }
-    const now = new Date().toISOString()
-    const next: AgentStore.ChangeRequestRecord = {
-      ...change,
-      revision: change.revision + 1,
-      state: change.state === "rejected" ? "open" : change.state,
-      title: title === undefined ? change.title : title,
-      description: description === undefined ? change.description : description,
-      spec: candidateInput.data,
-      hash: Hash.agent(candidateInput.data),
-      updatedAt: now,
-    }
-    delete next.conflicts
-    const saved = await persistAgentChange(next, change.revision)
-    if (!saved) return agentChangeConflictAfterReload(agentID, changeID, change.revision)
-    return { change: toAgentChange(saved) }
-  }
-
-  async function submitAgentChange(
-    agentID: string,
-    changeID: string,
-    rawInput: AgentSpecContract.ChangeSubmitInput,
-    actor: Auth.Actor,
-  ): Promise<SavedAgentChange | undefined> {
-    const change = agentChangeByID(agentID, changeID)
-    if (!change) return undefined
-    workspaces.requireBuilder("agent", agentID, actor)
-    if (change.authorID !== actor.id) throw new Access.ForbiddenError("Only the author may submit this change request")
-    const parsed = AgentSpecContract.ChangeSubmitInput.safeParse(rawInput)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const stale = agentChangeConflict(change, parsed.data.expectedRevision)
-    if (stale) return stale
-    if (change.state === "approved" || change.state === "superseded")
-      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
-    const now = new Date().toISOString()
-    const review = Change.Review.parse({
-      id: Id.create("changeReview"),
-      changeID: change.id,
-      version: change.baseVersion,
-      hash: change.hash,
-      submitterID: actor.id,
-      submitterName: actor.name,
-      state: "pending",
-      note: parsed.data.note ?? null,
-      decisionNote: null,
-      reviewerID: null,
-      reviewerName: null,
-      publishedVersion: null,
-      revision: change.revision,
-      createdAt: now,
-      decidedAt: null,
-    })
-    const next: AgentStore.ChangeRequestRecord = { ...change, state: "submitted", review, updatedAt: now }
-    const saved = await persistAgentChange(next, change.revision)
-    if (!saved) return agentChangeConflictAfterReload(agentID, changeID, change.revision)
-    return { change: toAgentChange(saved) }
-  }
-
-  async function approveAgentChange(
-    agentID: string,
-    changeID: string,
-    rawInput: AgentSpecContract.ChangeDecideInput,
-    actor: Auth.Actor,
-  ): Promise<SavedAgentChange | undefined> {
-    if (!specs.has(agentID)) return undefined
-    requireAgentMaintainer(agentID, actor)
-    const change = agentChangeByID(agentID, changeID)
-    if (!change) return undefined
-    if (change.authorID === actor.id && !Access.isAdmin(actor))
-      throw new Access.ForbiddenError("A maintainer other than the author must approve a change request")
-    const parsed = AgentSpecContract.ChangeDecideInput.safeParse(rawInput)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const stale = agentChangeConflict(change, parsed.data.expectedRevision)
-    if (stale) return stale
-    if (change.state !== "submitted")
-      return {
-        errors: [
-          { path: ["state"], message: `Change request is ${change.state}; only submitted changes can be approved` },
-        ],
-      }
-    const review = change.review
-    if (!review || review.state !== "pending")
-      return { errors: [{ path: ["review"], message: "Submit the change request for review before approving" }] }
-    if (review.revision !== change.revision || review.hash !== change.hash)
-      return {
-        errors: [
-          {
-            path: ["review"],
-            message:
-              "The change request changed since this review was submitted; submit the current revision for review",
-          },
-        ],
-      }
-    const latest = latestVersionOfAgent(agentID)
-    if (!latest || change.baseVersion !== latest.version)
-      return {
-        errors: [
-          {
-            path: ["baseVersion"],
-            message: `The change request is based on version ${change.baseVersion}; rebase onto the published version first`,
-          },
-        ],
-      }
-    if (change.conflicts && change.conflicts.length)
-      return {
-        errors: [
-          { path: ["conflicts"], message: "Resolve the rebase conflicts before publishing this change request" },
-        ],
-      }
-    const spec = structuredClone(change.spec)
-    if (spec.id !== agentID)
-      return { errors: [{ path: ["spec", "id"], message: "The change request targets another agent" }] }
-    const errors = agentChangeErrors(spec)
-    if (errors.length) return { errors }
-    const others = [...specs.values()].filter((other) => other.id !== agentID)
-    const failed = dependentFailure(agentID, spec, publishLabels())
-    if (failed) return { errors: [{ path: ["mode"], message: `'${failed}' uses this agent as a subagent` }] }
-    const dependents = others.filter((other) => other.subagents.includes(agentID))
-    const brokenDependent = dependents.find((other) => "errors" in compile(other, spec))
-    if (brokenDependent)
-      return {
-        errors: [{ path: ["mode"], message: `'${brokenDependent.name}' uses this agent as a subagent` }],
-      }
-    const frozen = freeze(spec, actor)
-    if ("errors" in frozen) return frozen
-    let entry: Revision.Entry<AgentSpecContract.Info>
-    try {
-      entry = await options.agents.saveDraft(agentID, spec, specRevisions.get(agentID))
-    } catch (cause) {
-      const conflict = await draftConflict(cause, agentID)
-      return { errors: conflict.conflict.fields }
-    }
-    specs.set(agentID, entry.value)
-    specRevisions.set(agentID, entry.revision)
-    const decisionNote = parsed.data.note ?? null
-    const published = await publishVersionFor(entry.value, {
-      changelog: decisionNote,
-      author: actor.id,
-      expectedRevision: entry.revision,
-      promote: autoPromote(),
-      release: frozen.release,
-    })
-    if (!published.ok) {
-      if (published.cause instanceof Revision.ConflictError) {
-        const conflict = await draftConflict(published.cause, agentID)
-        return { errors: conflict.conflict.fields }
-      }
-      return { errors: [{ path: ["id"], message: message(published.cause) }] }
-    }
-    refresh()
-    const now = new Date().toISOString()
-    const approvedReview = Change.Review.parse({
-      ...review,
-      state: "approved",
-      decisionNote,
-      reviewerID: actor.id,
-      reviewerName: actor.name,
-      publishedVersion: published.record.version,
-      decidedAt: now,
-    })
-    const next: AgentStore.ChangeRequestRecord = {
-      ...change,
-      state: "approved",
-      review: approvedReview,
-      updatedAt: now,
-    }
-    const saved = await persistAgentChange(next, change.revision)
-    if (!saved) return agentChangeConflictAfterReload(agentID, changeID, change.revision)
-    return { change: toAgentChange(saved) }
-  }
-
-  async function rejectAgentChange(
-    agentID: string,
-    changeID: string,
-    rawInput: AgentSpecContract.ChangeDecideInput,
-    actor: Auth.Actor,
-  ): Promise<SavedAgentChange | undefined> {
-    if (!specs.has(agentID)) return undefined
-    requireAgentMaintainer(agentID, actor)
-    const change = agentChangeByID(agentID, changeID)
-    if (!change) return undefined
-    const parsed = AgentSpecContract.ChangeDecideInput.safeParse(rawInput)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const stale = agentChangeConflict(change, parsed.data.expectedRevision)
-    if (stale) return stale
-    if (change.state !== "submitted")
-      return {
-        errors: [
-          { path: ["state"], message: `Change request is ${change.state}; only submitted changes can be rejected` },
-        ],
-      }
-    const review = change.review
-    if (!review || review.state !== "pending")
-      return { errors: [{ path: ["review"], message: "Submit the change request for review before rejecting" }] }
-    if (review.revision !== change.revision)
-      return {
-        errors: [
-          {
-            path: ["review"],
-            message:
-              "The change request changed since this review was submitted; submit the current revision for review",
-          },
-        ],
-      }
-    const now = new Date().toISOString()
-    const rejected = Change.Review.parse({
-      ...review,
-      state: "rejected",
-      decisionNote: parsed.data.note ?? null,
-      reviewerID: actor.id,
-      reviewerName: actor.name,
-      decidedAt: now,
-    })
-    const next: AgentStore.ChangeRequestRecord = {
-      ...change,
-      state: "rejected",
-      review: rejected,
-      updatedAt: now,
-    }
-    const saved = await persistAgentChange(next, change.revision)
-    if (!saved) return agentChangeConflictAfterReload(agentID, changeID, change.revision)
-    return { change: toAgentChange(saved) }
-  }
-
-  async function rebaseAgentChange(
-    agentID: string,
-    changeID: string,
-    rawInput: AgentSpecContract.ChangeRebaseInput,
-    actor: Auth.Actor,
-  ): Promise<SavedAgentChange | undefined> {
-    const change = agentChangeByID(agentID, changeID)
-    if (!change) return undefined
-    workspaces.requireBuilder("agent", agentID, actor)
-    if (change.authorID !== actor.id) requireAgentMaintainer(agentID, actor)
-    const parsed = AgentSpecContract.ChangeRebaseInput.safeParse(rawInput)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const stale = agentChangeConflict(change, parsed.data.expectedRevision)
-    if (stale) return stale
-    if (change.state === "approved" || change.state === "superseded")
-      return { errors: [{ path: ["state"], message: `Change request is already ${change.state}` }] }
-    const latest = latestVersionOfAgent(agentID)
-    if (!latest)
-      return { errors: [{ path: ["baseVersion"], message: "The agent has no published version to rebase onto" }] }
-    const base = versionRecordOfAgent(agentID, change.baseVersion)
-    if (!base)
-      return {
-        errors: [{ path: ["baseVersion"], message: `Base version ${change.baseVersion} does not exist` }],
-      }
-    if (base.version === latest.version) return { change: toAgentChange(change) }
-    const merged = ToolboxChanges.merge(base.spec, change.spec, latest.spec)
-    const now = new Date().toISOString()
-    const next: AgentStore.ChangeRequestRecord = {
-      ...change,
-      baseVersion: latest.version,
-      revision: change.revision + 1,
-      spec: merged.spec,
-      hash: Hash.agent(merged.spec),
-      conflicts: merged.conflicts,
-      updatedAt: now,
-    }
-    const saved = await persistAgentChange(next, change.revision)
-    if (!saved) return agentChangeConflictAfterReload(agentID, changeID, change.revision)
-    return { change: toAgentChange(saved) }
-  }
-
   /** Rebuild a live registry item's body from an immutable published version snapshot without changing the head. */
   function itemAtVersion(
     live: Registry.Item,
@@ -3015,95 +2462,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
 
   function versionRecordOfAgent(id: string, version: number): AgentStore.VersionRecord | undefined {
     return agentVersionRecords.get(id)?.find((record) => record.version === version)
-  }
-
-  function autoPromote() {
-    return state.settings.registry.autoPromote !== false
-  }
-
-  function publishLabels(): string[] {
-    return autoPromote() ? ["latest", "production"] : ["latest"]
-  }
-
-  async function reloadAgentReleases(id: string) {
-    const [versions, labels, routing] = await Promise.all([
-      options.agents.versions(id),
-      options.agents.labels(id),
-      options.agents.routing(id),
-    ])
-    agentVersionRecords.set(id, versions)
-    agentLabels.set(id, labels)
-    agentRouting.set(id, routing)
-  }
-
-  async function publishVersionFor(
-    spec: AgentSpecContract.Info,
-    meta: {
-      changelog: string | null
-      author: string
-      expectedRevision?: number
-      promote: boolean
-      release: Pick<ReleaseContract.Info, "digest" | "manifest">
-    },
-  ): Promise<{ ok: true; record: AgentStore.VersionRecord } | { ok: false; cause: unknown }> {
-    let record: AgentStore.VersionRecord
-    try {
-      record = await options.agents.publish(spec.id, {
-        author: meta.author,
-        changelog: meta.changelog,
-        release: meta.release,
-        ...(meta.expectedRevision === undefined ? {} : { expectedRevision: meta.expectedRevision }),
-      })
-    } catch (cause) {
-      return { ok: false, cause }
-    }
-    const versions = [...(agentVersionRecords.get(spec.id) ?? []), record].toSorted(
-      (left, right) => left.version - right.version,
-    )
-    agentVersionRecords.set(spec.id, versions)
-    const previousProduction = agentLabels.get(spec.id)?.production
-    const labels = { ...(agentLabels.get(spec.id) ?? {}), latest: record.version }
-    agentLabels.set(spec.id, labels)
-    // A guarded `production` moves only through `promoteAgent`, on evidence.
-    const policy = meta.promote ? await options.agents.releasePolicy(spec.id) : undefined
-    const promote =
-      meta.promote && !(policy && ReleaseGate.guards(policy, "production", agentRouting.get(spec.id)?.production ?? 0))
-    if (promote) {
-      try {
-        const target = await options.agents.promote(spec.id, "production", record.version, { actor: meta.author })
-        agentLabels.set(spec.id, { ...labels, [target.label]: target.version })
-      } catch (cause) {
-        return { ok: false, cause }
-      }
-    }
-    await emitWebhook({
-      event: "agent.published",
-      action: "published",
-      itemID: spec.id,
-      kind: "agent",
-      name: spec.name,
-      version: record.version,
-      label: "latest",
-      hash: record.hash,
-      actor: meta.author,
-    })
-    if (promote && previousProduction !== record.version) {
-      const action =
-        previousProduction !== undefined && record.version < previousProduction ? "rolled_back" : "promoted"
-      await emitWebhook({
-        event: `agent.${action}`,
-        action,
-        itemID: spec.id,
-        kind: "agent",
-        name: spec.name,
-        version: record.version,
-        label: "production",
-        hash: record.hash,
-        actor: meta.author,
-        ...(previousProduction === undefined ? {} : { from: previousProduction }),
-      })
-    }
-    return { ok: true, record }
   }
 
   /**
@@ -3277,318 +2635,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     refresh()
     const draft = await agentDraftView(id)
     return draft ? { draft } : { errors: [{ path: ["id"], message: `Agent '${id}' no longer exists` }] }
-  }
-
-  async function publishAgent(
-    id: string,
-    input: AgentSpecContract.PublishInput,
-    actor?: Auth.Actor,
-  ): Promise<PublishedAgent | undefined> {
-    await refreshConnections()
-    const spec = specs.get(id)
-    if (!spec) return undefined
-    if (actor) requireAgentMaintainer(id, actor)
-    const foreign = foreignReferences(spec, workspaces.workspaceOf("agent", id))
-    if (foreign.length) return { errors: foreign }
-    const result = compile(spec)
-    if ("errors" in result) return result
-    const frozen = freeze(spec, actor)
-    if ("errors" in frozen) return frozen
-    const latest = latestVersionOfAgent(id)
-    if (latest && latest.hash === Hash.agent(spec) && latest.release?.digest === frozen.release.digest)
-      return { version: agentVersion(latest) }
-    const failed = dependentFailure(id, spec, publishLabels())
-    if (failed) return { errors: [{ path: ["mode"], message: `'${failed}' uses this agent as a subagent` }] }
-    const published = await publishVersionFor(spec, {
-      changelog: input.changelog ?? null,
-      author: actor?.id ?? "system",
-      expectedRevision: input.expectedDraftRevision ?? specRevisions.get(id),
-      promote: autoPromote(),
-      release: frozen.release,
-    })
-    if (!published.ok) return draftConflict(published.cause, id)
-    refresh()
-    return { version: agentVersion(published.record) }
-  }
-
-  async function promoteAgent(
-    id: string,
-    label: string,
-    input: AgentSpecContract.PromoteInput,
-    actor?: Auth.Actor,
-  ): Promise<PromotedAgent | undefined> {
-    if (!specs.has(id)) return undefined
-    if (actor) requireAgentMaintainer(id, actor)
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(label) || label.length > 40)
-      return { errors: [{ path: ["label"], message: "Use lowercase letters, digits and -" }] }
-    if (input.weight !== undefined && (!Number.isInteger(input.weight) || input.weight < 0))
-      return { errors: [{ path: ["weight"], message: "Use a whole-number routing weight of 0 or more" }] }
-    const policy = await options.agents.releasePolicy(id)
-    // The binding and versions as stored now: another process may have moved them.
-    if (policy) {
-      await reloadAgentReleases(id)
-      refresh()
-    }
-    const target = versionRecordOfAgent(id, input.version)
-    if (!target)
-      return {
-        errors: [
-          { path: ["version"], message: `Agent '${specs.get(id)!.name}' has no published version ${input.version}` },
-        ],
-      }
-    const current = agentLabels.get(id)?.[label]
-    const gate = await releaseGate(id, label, input, target, policy, actor)
-    if ("errors" in gate || "conflict" in gate) return gate
-    if (current !== input.version) {
-      const failed = dependentFailure(id, target.spec, [label])
-      if (failed) return { errors: [{ path: ["version"], message: `'${failed}' uses this agent as a subagent` }] }
-    }
-    let promoted: AgentSpecContract.LabelTarget
-    try {
-      promoted = await options.agents.promote(id, label, input.version, {
-        ...(input.expectedVersion === undefined ? {} : { expectedVersion: input.expectedVersion }),
-        ...(input.reason === undefined ? {} : { reason: input.reason }),
-        ...(input.weight === undefined ? {} : { weight: input.weight }),
-        ...(input.expectedRevision === undefined ? {} : { expectedRevision: input.expectedRevision }),
-        ...gate.write,
-      })
-    } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) {
-        if (cause instanceof Error) return { errors: [{ path: ["version"], message: cause.message }] }
-        throw cause
-      }
-      await reloadAgentReleases(id)
-      refresh()
-      const currentTarget = (cause.current as { value: AgentSpecContract.LabelTarget } | undefined)?.value
-      return {
-        conflict: {
-          fields: conflictFields("The label changed in storage; reload and retry."),
-          current: currentTarget,
-        },
-      }
-    }
-    agentLabels.set(id, { ...(agentLabels.get(id) ?? {}), [promoted.label]: promoted.version })
-    if (input.weight !== undefined) {
-      const routing = { ...(agentRouting.get(id) ?? {}) }
-      if (input.weight === 0) delete routing[promoted.label]
-      else routing[promoted.label] = input.weight
-      agentRouting.set(id, routing)
-    }
-    refresh()
-    if (current !== input.version) {
-      const action = current !== undefined && input.version < current ? "rolled_back" : "promoted"
-      await emitWebhook({
-        event: `agent.${action}`,
-        action,
-        itemID: id,
-        kind: "agent",
-        name: specs.get(id)!.name,
-        version: input.version,
-        label,
-        hash: target.hash,
-        actor: actor?.id ?? "system",
-        ...(current === undefined ? {} : { from: current }),
-        ...(input.reason === undefined ? {} : { reason: input.reason }),
-      })
-    }
-    return promoted
-  }
-
-  /**
-   * What `promoteAgent` rechecks just before it writes: the actor, the label's current target, the candidate's digest
-   * and the evidence. Without a policy only a named report is checked, and nothing else changes. Answers what the
-   * write must still hold and record.
-   */
-  async function releaseGate(
-    id: string,
-    label: string,
-    input: AgentSpecContract.PromoteInput,
-    target: AgentStore.VersionRecord,
-    policy: AgentRelease.Policy | undefined,
-    actor?: Auth.Actor,
-  ): Promise<
-    | { write: AgentStore.PromoteOptions }
-    | { errors: FieldError[] }
-    | { conflict: Conflict<AgentSpecContract.LabelTarget> }
-  > {
-    const current = agentLabels.get(id)?.[label]
-    const moved = (await options.agents.releaseHistory(id)).filter((entry) => entry.label === label)
-    const last = moved.at(-1)
-    const before = agentRouting.get(id)?.[label] ?? 0
-    const weight = input.weight ?? before
-    const startsRouting = weight > 0 && before === 0
-    // Putting back what the last promotion replaced needs no new evidence. Undoing that again does.
-    const restores =
-      input.reportID === undefined &&
-      !startsRouting &&
-      current !== input.version &&
-      !!last &&
-      !last.restored &&
-      last.version === current &&
-      last.previousVersion === input.version
-    const reject = (path: string, message: string) => ({ errors: [{ path: [path], message }] })
-    const write = {
-      ...(actor ? { actor: actor.id } : {}),
-      ...(restores ? { restored: true } : {}),
-    }
-    const guarded = policy && ReleaseGate.guards(policy, label, weight) ? policy : undefined
-    if (policy?.labels.includes("production") && label === "latest" && weight > 0)
-      return reject("weight", "A release policy guards production, so 'latest' cannot take routed traffic")
-    if (guarded) {
-      if (!actor) throw new Access.ForbiddenError("A release policy guards this label; sign in to move it")
-      if (guarded.reviewers.length && !guarded.reviewers.includes(actor.id as Auth.User["id"]))
-        throw new Access.ForbiddenError("Only a reviewer named in the release policy may move this label")
-    }
-    // A guarded movement is another version, or a label that starts to take new sessions.
-    const moves = !!guarded && (current !== input.version || startsRouting)
-    if (moves && !restores && input.reportID === undefined)
-      return reject("reportID", "A release policy guards this label: compare the releases and name the report")
-    if (input.reportID !== undefined) {
-      const report = await options.agents.releaseReport(id, input.reportID)
-      if (!report || report.label !== label) return reject("reportID", `No report for label '${label}' has that ID`)
-      if (report.candidate.version !== input.version || report.candidate.digest !== target.release?.digest)
-        return reject("reportID", "The report compared another candidate")
-      if (guarded) {
-        if (report.compiler !== ReleaseContract.COMPILER || report.policyHash !== Hash.sha256(guarded))
-          return reject("reportID", "The release policy or compiler changed since the report; compare again")
-        if (!ReleaseGate.sameCases(report, await agentTestStore.listCases(id)))
-          return reject("reportID", "The test cases or their datasets changed since the report; compare again")
-        if ((report.baseline?.version ?? undefined) !== current || report.revision !== moved.length)
-          return {
-            conflict: {
-              fields: conflictFields("The label moved since the report; compare again."),
-              current: current === undefined ? undefined : { label, version: current },
-            },
-          }
-        if (report.blockers.length)
-          return { errors: report.blockers.map((message) => ({ path: ["reportID"], message })) }
-      }
-    }
-    return {
-      write: {
-        ...write,
-        ...(input.reportID === undefined ? {} : { reportID: input.reportID }),
-        // The checks above hold for this target only, so the write refuses any other.
-        ...(guarded ? { expectedVersion: current ?? null, expectedRevision: moved.length } : {}),
-      },
-    }
-  }
-
-  async function setReleasePolicy(
-    id: string,
-    input: AgentRelease.Policy | undefined,
-    actor?: Auth.Actor,
-  ): Promise<AgentRelease.PolicyInfo | { errors: FieldError[] } | undefined> {
-    if (!specs.has(id)) return undefined
-    if (actor && !Access.isAdmin(actor))
-      throw new Access.ForbiddenError("Only an admin may change an agent's release policy")
-    const parsed = input === undefined ? undefined : AgentRelease.Policy.safeParse(input)
-    if (parsed && !parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const policy = parsed?.data
-    if (policy) {
-      const saved = new Set<string>((await agentTestStore.listCases(id)).map((testCase) => testCase.id))
-      const errors = policy.mandatoryCases.flatMap((caseID, index) =>
-        saved.has(caseID) ? [] : [{ path: ["mandatoryCases", index], message: `No test case '${caseID}'` }],
-      )
-      if (errors.length) return { errors }
-    }
-    await options.agents.saveReleasePolicy(id, policy)
-    await recordConfig("config.agent.updated", actor?.id ?? null, id, null, Hash.sha256(policy ?? null))
-    return { policy: policy ?? null }
-  }
-
-  async function compareReleases(
-    id: string,
-    input: AgentRelease.CompareInput,
-    actor?: Auth.Actor,
-  ): Promise<AgentRelease.Report | { errors: FieldError[] } | undefined> {
-    if (!specs.has(id)) return undefined
-    if (actor) requireAgentMaintainer(id, actor)
-    const parsed = AgentRelease.CompareInput.safeParse(input)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const { version, label, model } = parsed.data
-    // One moment's binding, policy and cases; the runs themselves do not hold the config lock.
-    const facts = await serialize(async () => {
-      await reloadAgentReleases(id)
-      refresh()
-      const [policy, cases, history] = await Promise.all([
-        options.agents.releasePolicy(id),
-        agentTestStore.listCases(id),
-        options.agents.releaseHistory(id),
-      ])
-      const current = agentLabels.get(id)?.[label]
-      return {
-        policy,
-        cases,
-        revision: history.filter((entry) => entry.label === label).length,
-        baseline: current === undefined ? undefined : versionRecordOfAgent(id, current),
-        candidate: versionRecordOfAgent(id, version),
-      }
-    })
-    const { policy, cases, baseline, candidate } = facts
-    const reject = (path: string, message: string) => ({ errors: [{ path: [path], message }] })
-    if (!candidate) return reject("version", `The agent has no published version ${version}`)
-    if (!candidate.release)
-      return reject("version", `Version ${version} was published without a release manifest; publish again`)
-
-    const critical = new Set<string>(policy?.mandatoryCases)
-    const compared: AgentRelease.CaseComparison[] = []
-    // One at a time: test runs share a queue.
-    for (const testCase of cases) {
-      const sides: { side: AgentRelease.Side; fixtures?: AgentTest.Run["fixtureRevision"] }[] = []
-      for (const record of baseline ? [baseline, candidate] : [candidate]) {
-        const run = await agentTests.run(id, {
-          caseID: testCase.id,
-          candidate: { agent: { version: record.version } },
-          model,
-        })
-        if (!run || "errors" in run) return reject("cases", `Case '${testCase.name}' changed while comparing; retry`)
-        if (run.identity && run.identity.caseHash !== ReleaseGate.caseHash(testCase))
-          return reject("cases", `Case '${testCase.name}' changed while comparing; retry`)
-        sides.push({ side: ReleaseGate.side(run), fixtures: run.fixtureRevision })
-      }
-      const after = sides.at(-1)!
-      compared.push({
-        ...ReleaseGate.compareCase({
-          testCase,
-          critical: critical.has(testCase.id),
-          hasBaseline: !!baseline,
-          ...(baseline ? { baseline: sides[0]!.side } : {}),
-          candidate: after.side,
-        }),
-        ...(after.fixtures ? { fixtureRevision: after.fixtures } : {}),
-      })
-    }
-    const saved = new Set<string>(cases.map((testCase) => testCase.id))
-    compared.push(...[...critical].filter((caseID) => !saved.has(caseID)).map(ReleaseGate.absentCase))
-    const target = (record: AgentStore.VersionRecord) => ({
-      version: record.version,
-      ...(record.release ? { digest: record.release.digest } : {}),
-    })
-    const report = AgentRelease.Report.parse({
-      id: Id.create("releaseReport"),
-      agentID: id,
-      label,
-      baseline: baseline ? target(baseline) : null,
-      candidate: target(candidate),
-      revision: facts.revision,
-      model,
-      compiler: ReleaseContract.COMPILER,
-      policy: policy ?? null,
-      policyHash: policy ? Hash.sha256(policy) : null,
-      cases: compared,
-      summary: ReleaseGate.summarize(compared),
-      blockers: [
-        ...ReleaseGate.blockers(policy ?? null, compared, !!baseline),
-        ...(policy?.model && policy.model !== model
-          ? [`The policy requires evidence from the ${policy.model} model`]
-          : []),
-      ],
-      createdBy: actor?.id ?? "system",
-      createdAt: new Date().toISOString(),
-    })
-    await options.agents.saveReleaseReport(report)
-    return report
   }
 
   /** Rejects an agent save when the new version would make a dependent that follows a moved label fail to compile. */
@@ -3785,27 +2831,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         current: await agentDraftView(id),
       },
     }
-  }
-
-  function releaseSummary(release: ReleaseContract.Info | undefined): ReleaseContract.Summary | null {
-    if (!release) return null
-    return { digest: release.digest, compiler: release.manifest.compiler, revision: release.revision }
-  }
-
-  function agentVersionSummary(record: AgentStore.VersionRecord): AgentSpecContract.VersionSummary {
-    return {
-      agentID: record.agentID,
-      version: record.version,
-      hash: record.hash,
-      changelog: record.changelog,
-      author: record.author,
-      createdAt: record.createdAt,
-      release: releaseSummary(record.release),
-    }
-  }
-
-  function agentVersion(record: AgentStore.VersionRecord): AgentSpecContract.Version {
-    return { ...agentVersionSummary(record), spec: structuredClone(record.spec) }
   }
 
   function subagentRefID(ref: AgentSpecContract.SubagentRef): string {

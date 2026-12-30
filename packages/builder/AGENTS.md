@@ -66,7 +66,7 @@ live registry, and wires the engine to it. Any save or settings update recompile
 - `provider-switch.ts` owns the approved provider switch: what may be enabled (writes only, so a later revocation never
   stops an agent from compiling), the pinned alternatives and the checks made again before each call of one. Current
   settings can only take away what a release pinned.
-- `release-gate.ts` judges release comparisons; `Builder`'s `promoteAgent` is the only place a release policy is
+- `release-gate.ts` judges release comparisons; `agent-releases.ts`'s `promoteAgent` is the only place a release policy is
   enforced, and any new path that moves an agent label goes through it or skips guarded labels (as publish does). Label
   movements are appended by the agent store's `promote` in the same write.
 - `agent-test-isolation.ts` binds what a test run may reach: only built-in file, memory, clock and skill tools run,
@@ -106,7 +106,12 @@ agent keys), `scores.ts` (scorers, judge budget, past-run scoring, feedback, lab
 API and what a save checks), `registry-items.ts` (the reusable items: policies, skills, prompt blocks and guardrails,
 their versions, labels, maintainers, change requests, skill files and manifest import), `user-secrets.ts` (per-user
 secrets: the opened values held in memory, their API and reload), `chat-preferences.ts` (pinned agents),
-`memory-api.ts` (the long-term memory API over the guarded store) and the `marketplace` part of `marketplace.ts`.
+`memory-api.ts` (the long-term memory API over the guarded store), `agent-releases.ts` (publishing, version reads,
+label movements, release policy and comparisons), `agent-changes.ts` (change requests against published agent
+versions), `policy-ceiling.ts` (the ceiling API), `plugins.ts` (the wiring of package import and export), `catalog.ts`
+(the workspace-scoped tool catalog), `reports.ts` (usage, run audit and the auth and configuration audit exports) and
+the `marketplace` part of `marketplace.ts`. `agent-releases.ts` and `agent-changes.ts` take the loaded agent
+definitions (`domains/definitions.ts`), which reload replaces in place, because compiling reads the same maps.
 Helpers both `builder.ts` and domains use are in `domains/shared.ts`. `knowledge-bases.ts` is the pattern:
 
 - `create(deps)` returns the domain's part of `Builder.Info` plus only what compiling and previews read from it.

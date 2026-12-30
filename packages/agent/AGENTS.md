@@ -36,7 +36,8 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   owner, and the loop appends the stored list as a new notice whenever the revisions differ, which also restores it
   after compaction. It is offered only to an agent with `taskList` in a session, asks no permission (a `deny` rule still
   applies), and its text passes the `output` guards (`input` for a person's) and known secrets before it is stored or
-  sent.
+  sent. A person's edit goes through `Engine.editTaskList`, which screens it the same way before it is stored; it
+  records no event, and the next step or run shows the model the new revision.
 - With a context window (`Behavior.context`), `context-select.ts` chooses each request from the whole conversation and
   `context.selected` records it. Selection is a pure function of the messages and what the checkpoint keeps in
   `context`, so a resumed run chooses alike. It trims the request only, never `state.messages`, and never sends a tool

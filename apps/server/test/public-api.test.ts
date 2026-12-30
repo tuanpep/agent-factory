@@ -225,6 +225,11 @@ test("real responses match the documented schemas", async () => {
   await call("session.list")
   await call("session.get", { sessionID })
   await call("session.update", { sessionID }, { body: { title: "Renamed", pinned: true } })
+  await call("session.tasks", { sessionID })
+  const tasks = { revision: 0, objective: "Ship", items: [{ text: "Draft", status: "open" }] }
+  await call("session.saveTasks", { sessionID }, { body: tasks })
+  // The same revision again is a conflict, in the error envelope.
+  expect((await call("session.saveTasks", { sessionID }, { body: tasks })).status).toBe(409)
   const branch = (await call("session.branch", { sessionID }, { body: { runID } })).body
   await call("run.events", { runID: branch.run.id }, { query: "?after=0" })
 
