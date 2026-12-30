@@ -1483,13 +1483,43 @@
     },
     "mcp": {
       "title": "Dùng từ ứng dụng khách MCP",
-      "description": "Kết nối ứng dụng khách MCP với trợ lý này bằng khóa của trợ lý.",
+      "description": "Đưa địa chỉ máy chủ cho ứng dụng khách MCP rồi đăng nhập, hoặc dùng khóa cho tập lệnh.",
       "endpoint": "URL điểm cuối",
       "copyEndpoint": "Sao chép URL",
       "config": "Cấu hình ứng dụng khách",
       "copyConfig": "Sao chép cấu hình",
       "createKey": "Tạo khóa cho trợ lý",
-      "tool": "Công cụ như ứng dụng khách MCP thấy"
+      "tool": "Công cụ như ứng dụng khách MCP thấy",
+      "signIn": {
+        "title": "Đăng nhập (cho người dùng)",
+        "address": "Địa chỉ máy chủ",
+        "steps": "Thêm địa chỉ này vào ứng dụng khách MCP. Ứng dụng mở trình duyệt để bạn đăng nhập rồi cho phép hoặc từ chối. Không cần sao chép khóa.",
+        "access": "Ứng dụng được bạn cho phép có thể chạy mọi trợ lý bạn được chạy, không chỉ trợ lý này.",
+        "anyApp": "Ứng dụng được chấp nhận: mọi ứng dụng công bố tài liệu siêu dữ liệu và ứng dụng do quản trị viên thêm.",
+        "addedApps": "Ứng dụng được chấp nhận: chỉ ứng dụng do quản trị viên thêm. Chưa có máy chủ nào được liệt kê.",
+        "listedApps": "Ứng dụng được chấp nhận: ứng dụng từ {hosts} và ứng dụng do quản trị viên thêm.",
+        "remove": "Gỡ quyền truy cập của ứng dụng"
+      },
+      "blocked": {
+        "endpointOff": {
+          "title": "Điểm cuối MCP đang tắt",
+          "text": "Không ứng dụng khách MCP nào kết nối được. Quản trị viên bật bằng mcpServer.enabled trong cài đặt nền tảng (PUT /api/settings)."
+        },
+        "signInOff": {
+          "title": "Đăng nhập ứng dụng đang tắt",
+          "text": "Quản trị viên bật bằng mcpServer.signIn.enabled trong cài đặt nền tảng (PUT /api/settings). Máy chủ cũng cần XONE_PUBLIC_ORIGIN là địa chỉ https của Studio."
+        },
+        "publicOrigin": {
+          "title": "Đăng nhập ứng dụng thiếu địa chỉ công khai",
+          "text": "Đăng nhập đã bật nhưng máy chủ chưa có XONE_PUBLIC_ORIGIN hợp lệ. Đặt biến này thành địa chỉ https của Studio (chỉ dùng http cho localhost) rồi khởi động lại máy chủ."
+        }
+      },
+      "key": {
+        "title": "Mã truy cập, cho tập lệnh và chạy không người trực",
+        "hint": "Khi không có ai đăng nhập, hãy gửi khóa của trợ lý dưới dạng bearer token. Khóa chỉ dùng được cho trợ lý này.",
+        "askAdmin": "Hãy nhờ quản trị viên tạo khóa cho trợ lý.",
+        "personal": "Hoặc dùng mã truy cập cá nhân có quyền read và write, dùng được cho mọi trợ lý bạn được chạy"
+      }
     },
     "a2a": {
       "title": "Dùng từ trợ lý khác",

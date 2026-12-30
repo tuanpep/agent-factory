@@ -146,6 +146,7 @@ it.each([
       // MCP sign-in.
       email: "x",
       host: "x",
+      hosts: "x",
     }),
   );
   expect(failed).toEqual([]);

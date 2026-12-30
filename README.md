@@ -1828,7 +1828,8 @@ them. `tokens` and `cost` say how complete that record is (`recorded`/`estimated
 
 Auth and account-security facts are appended to an append-only audit store: sign-in, failed sign-in, sign-out, session
 revocation, rate limiting, password changes and reset requests, invite creation and acceptance, user role and disable
-changes, and token creation and revocation (`Audit.AuthType`). Each record has a sequence, time, type, actor and
+changes, token creation and revocation, and admin-added MCP sign-in clients (`Audit.AuthType`; see
+[MCP sign-in](#mcp-sign-in) for the events the export does not include). Each record has a sequence, time, type, actor and
 subject user IDs, IP address, user agent, outcome and reason; passwords, tokens and digests never enter it. MFA and
 passkey security events (`mfa.enrolled`, `mfa.verify_failed`, `mfa.recovery_code_used`, `passkey.registered`,
 `passkey.removed`, `passkey.used`) are recorded with the account. Admins export auth audit records as a JSON
@@ -1848,7 +1849,8 @@ recent admin authentication), never files:
   name.
 - `mfa`: `requireForAdmins` (false), `requireForEveryone` (false) and `graceDays` (7).
 
-Bootstrap and deployment settings live in `.env`: `XONE_COOKIE_SECURE`, `XONE_ALLOWED_HOSTS` (also derives WebAuthn RP
+Bootstrap and deployment settings live in `.env`: `XONE_PUBLIC_ORIGIN` (see [MCP sign-in](#mcp-sign-in) and
+[OAuth setup](#oauth-setup)), `XONE_COOKIE_SECURE`, `XONE_ALLOWED_HOSTS` (also derives WebAuthn RP
 IDs and origins), `XONE_PUBLIC_URL`, `XONE_MAILER`, `XONE_MAIL_FROM`, `XONE_SMTP_HOST`, `XONE_SMTP_PORT`,
 `XONE_SMTP_USER`, `XONE_SMTP_PASSWORD`, `XONE_SMTP_SECURE`, `XONE_SECRET_KEYS`, `XONE_SECRET_KEY_ACTIVE` and
 `XONE_BOOTSTRAP_ADMIN_*`. The secret keyring is also required to seal TOTP secrets, resolve SSO provider client secrets
@@ -2092,11 +2094,8 @@ read-only; see [Migrate registry MCP servers to toolbox MCP sources](#migrate-re
 requires a bearer token (a personal access token, a bearer session token or an agent API key), never a browser
 cookie; an `Origin` header, when sent, must be an allowed host like every other call.
 
-While `mcpServer.signIn.enabled` is on and `XONE_PUBLIC_ORIGIN` is the Studio origin over HTTPS (or loopback), a client
-can find the sign-in server from the endpoint's address: a `401` carries `WWW-Authenticate` pointing to
-`/.well-known/oauth-protected-resource/api/mcp`, which names the authorization server described at
-`/.well-known/oauth-authorization-server`. Studio forwards these paths and the root form of the first. See the
-[design](docs/proposals/mcp-sign-in.md).
+A person can also connect a client by its address alone and sign in through the browser: see
+[MCP sign-in](#mcp-sign-in). Personal access tokens and agent keys stay the way for scripts and unattended use.
 
 `tools/list` answers one `ask_<agent name>` tool per agent the caller may run: an agent key sees only its own agent,
 while a signed-in caller sees every primary agent with a description that compiles. Each is described by the version a
@@ -2124,13 +2123,104 @@ normal `permission.*` and `input.*` events. `tools/list` marks every tool with `
 a `tools/call` request with `task` returns an MCP task immediately and runs the agent in the background, and the
 client polls `tasks/get`, reads `tasks/result`, cancels with `tasks/cancel`, or lists with `tasks/list`. Task IDs are
 the run IDs; tasks are kept in memory for one hour by default unless the request sets `ttl`. The Studio agent page
-includes a "Use from MCP clients" panel with the endpoint URL, pasteable client configuration, a link to create an
-agent key, and the `tools/list` definition the server shares from `@xone/contracts`.
+includes a "Use from MCP clients" panel: the server address for sign-in (or what is missing for it), then agent key or
+personal access token setup with pasteable client configuration, and the `tools/list` definition the server shares from
+`@xone/contracts`.
 
 `?label=` selects an agent label and defaults to `production`; agent labels are not implemented here yet, so every
 label serves the same agents. With a progress token, the endpoint forwards `step.finished` and `tool.called` run
 events as `notifications/progress`; `notifications/cancelled` cancels the run. `mcpServer.enabled` in the platform
 settings (default on) turns the endpoint off.
+
+### MCP sign-in
+
+A person gives an MCP client the address `<XONE_PUBLIC_ORIGIN>/api/mcp`. The client opens Studio in a browser, the
+person signs in as usual, sees which app is asking and where the answer goes, and allows or denies it. Signing in is
+**off** until an admin turns it on. See the [design](docs/proposals/mcp-sign-in.md) for the protocol.
+
+No third-party MCP client has been tested against this yet. Tested clients and versions are still to be recorded.
+
+#### Turn it on
+
+1. Set `XONE_PUBLIC_ORIGIN` for the server and restart it. It must be the **Studio** origin (Studio serves the consent
+   page and forwards `/api/*` and the discovery paths; Chat answers `/api/mcp` with 404), over `https`; `http` is
+   accepted only for `localhost`, `127.0.0.1` and `[::1]`. Its host must also be in `XONE_ALLOWED_HOSTS`.
+2. In the platform settings keep `mcpServer.enabled` on and set `mcpServer.signIn.enabled` to `true`. There is no Studio
+   screen for this: read `GET /api/settings` and send the whole document back, changed, with its `revision`, to
+   `PUT /api/settings` (admin, recent sign-in).
+3. Say which clients to accept (below). With the defaults no client that identifies itself by a web address is accepted.
+
+Without a usable `XONE_PUBLIC_ORIGIN` or with the setting off, the discovery and sign-in routes answer 404, a `401`
+from `/api/mcp` carries no pointer to them, and tokens work as before. The "Use from MCP clients" panel says which of
+these is missing.
+
+While it is available, a `401` from `/api/mcp` carries `WWW-Authenticate` pointing to
+`/.well-known/oauth-protected-resource/api/mcp`, which names the authorization server described at
+`/.well-known/oauth-authorization-server`. Studio forwards these paths and the root form of the first. The flow is
+authorization code with PKCE `S256` and one scope, `mcp`.
+
+#### Allowed clients
+
+A client is one of two kinds:
+
+- **Metadata document.** Its ID is the `https` address of a JSON document with `client_id` (that same address),
+  `client_name` and `redirect_uris`. `mcpServer.signIn.clients` is `listed` (default), which accepts only documents from
+  the exact host names in `mcpServer.signIn.allowedHosts` (default none, no wildcards), or `any`.
+- **Added by an admin**, for a client with no document: `POST /api/oauth/clients` with `name` and `redirectURIs`
+  answers an ID starting `ocl_` to enter in the client. `GET /api/oauth/clients` lists them and
+  `DELETE /api/oauth/clients/:clientID` removes one (adding and removing need a recent admin sign-in; no Studio screen).
+  They are accepted whatever `clients` says, and have no secret.
+
+#### What an app gets
+
+An access token works only on `/api/mcp`, as the person, with their current role: the app can run every agent the person
+can run, not only the one whose page showed the address. It cannot answer approval requests unless the person ticks that
+box on the consent page, and then only for one call or to reject, never "always". Access tokens last 1 hour and are
+renewed with a refresh token that works once. A connection ends after 30 days without renewal and after 90 days at most;
+the person then signs in again. Allowing an app needs a sign-in within the last 10 minutes.
+
+#### Remove access
+
+- A person removes their own apps under **Connected apps** on Studio's Security page. An admin does the same for another
+  person on that person's page under Users (recent sign-in required). The API is `GET /api/oauth/grants`
+  (`?userID=` for an admin) and `DELETE /api/oauth/grants/:grantID`. The app's tokens stop at once, and an open stream
+  closes within about 30 seconds.
+- Disabling or deleting an account, or changing or resetting its password, ends all its connections.
+- A client can end its own connection at the revocation endpoint, `POST /api/oauth/revoke`.
+- Removing an admin-added client, or a host from `allowedHosts`, stops new sign-ins and renewals, but an access token
+  already issued keeps working for up to an hour. Remove the connections too to end them now.
+
+#### Turn it off
+
+Set `mcpServer.signIn.enabled` to `false`. Nobody can sign in or renew, but **access tokens already issued keep working
+for up to an hour**, and connections are kept: turning it on again lets unexpired ones renew. To end access now, remove
+the connections (still possible while off), or set `mcpServer.enabled` to `false`, which closes the MCP endpoint for
+everyone, including personal access tokens and agent keys. Unsetting or changing `XONE_PUBLIC_ORIGIN` and restarting
+also makes issued access tokens invalid.
+
+#### Audit entries
+
+- Adding and removing a client (`oauth.client_added`, `oauth.client_removed`) is in the auth audit export,
+  `GET /api/audit/auth`.
+- `oauth.granted`, `oauth.denied`, `oauth.revoked` (with a reason), `oauth.code_reused` and `oauth.refresh_reused` are
+  stored with the account in the database table `auth_event`, with the client ID, return host and, except for a denial,
+  the connection ID. **No API or Studio screen shows them yet**, and they are not in the export. Renewals are not
+  recorded. A second use of a code or refresh token ends the connection and records the `reused` event.
+- Runs started by a signed-in app record the connection and client ID as their origin.
+
+#### Known limits
+
+- No dynamic client registration. A client needs a metadata document, or has to let you enter an `ocl_` ID.
+- Public clients only: a client secret, client assertion, HTTP Basic, or a document asking for key or secret
+  authentication is refused.
+- A return address is `https`, or `http` to `localhost`, `127.0.0.1` or `[::1]` (any port). Custom schemes such as
+  `myapp://` are refused.
+- A metadata document must be on a public address, at most 10 KB, served as JSON with status 200 without redirects,
+  within 5 seconds, from a URL with a path.
+- No CORS, so clients running in a web page on another origin are not supported.
+- Tokens reach `/api/mcp` only: not the rest of the API and not A2A.
+- A client that loses the answer to a renewal and sends the old refresh token again loses the connection and has to
+  sign in again.
 
 ## Serving agents over A2A
 
