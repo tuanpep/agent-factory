@@ -9,7 +9,7 @@
     "dev": "bun --env-file=../../.env --watch src/main.ts",
     "start": "bun --env-file=../../.env src/main.ts",
     "openapi": "bun src/openapi-cli.ts",
-    "test": "bun test",
+    "test": "bun test --parallel=4",
     "typecheck": "bun check",
     "typecheck:tsc": "tsc --noEmit"
   },

@@ -2,10 +2,13 @@
  * Releases through the API, on the memory and PostgreSQL stores: what a published version runs with survives a label
  * move and a restart, and a version published before releases existed is still served, as having none.
  */
+import type { SQL } from "bun"
 import { describe, expect, test } from "bun:test"
 
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
+import { Database } from "@xone/agent/store/database"
+import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresStore } from "@xone/agent/store/postgres"
 import { AgentStore } from "@xone/builder/agent-store"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
@@ -37,12 +40,29 @@ const memory = async () => {
 
 const postgres = async () => {
   const database = await tmpDatabase()
-  const open = async (): Promise<Stores> => ({
-    agents: await PostgresAgentStore.open(database.url),
-    registry: await PostgresRegistryStore.open(database.url),
-    runs: await PostgresStore.open(database.url),
-  })
-  return { open, [Symbol.asyncDispose]: () => database[Symbol.asyncDispose]() }
+  const pools: SQL[] = []
+  // One pool for all the stores of a server: a pool each would take most of the connections PostgreSQL allows.
+  const open = async (): Promise<Stores> => {
+    const sql = Database.open(database.url)
+    pools.push(sql)
+    await Migrations.applyAll(sql, [
+      PostgresStore.migration,
+      PostgresAgentStore.migration,
+      PostgresRegistryStore.migration,
+    ])
+    return {
+      agents: PostgresAgentStore.connect(sql),
+      registry: PostgresRegistryStore.connect(sql),
+      runs: PostgresStore.connect(sql),
+    }
+  }
+  return {
+    open,
+    async [Symbol.asyncDispose]() {
+      await Promise.all(pools.map((sql) => sql.close()))
+      await database[Symbol.asyncDispose]()
+    },
+  }
 }
 
 /** A real server over `stores`, signed in as an admin. */
