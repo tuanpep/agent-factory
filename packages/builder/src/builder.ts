@@ -1784,6 +1784,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       }
       return event
     },
+    saveResult: async (owner, input) => {
+      const values = await runSecretValues(input.runID)
+      return options.runs.saveResult(owner, Redact.value(input, values) as Store.ResultInput)
+    },
     sendMessage: async (runID, message, liveSince) =>
       options.runs.sendMessage(runID, Redact.text(message, await runSecretValues(runID)), liveSince),
     relay: (signal) => options.runs.relay(signal),

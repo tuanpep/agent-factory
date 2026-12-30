@@ -47,6 +47,10 @@ export type ToolMessage = {
   content: string
   /** Deferred tools this result made callable. */
   loadedTools?: string[]
+  /** The stored result `read_result` reads this one from, or the one this page came from. */
+  resultID?: string
+  /** Set when this result may never be stored, such as knowledge passages. */
+  unkept?: true
 }
 export type Message = SystemMessage | UserMessage | AssistantMessage | ToolMessage
 

@@ -510,14 +510,24 @@ test("the token and revocation endpoints answer as OAuth does", async () => {
   expect(await ctx.events()).toEqual(["oauth.granted", "oauth.revoked"])
 })
 
-test("calls in one client's name are limited", async () => {
+test("failing calls in one client's name are limited, and do not block the people using it", async () => {
   const ctx = await setup()
+  const issued = await ctx.tokens()
   const call = () => ctx.post("token", { client_id: ctx.client.id })
   for (let index = 0; index < CLIENT_LIMIT.maxRequests; index++) expect((await call()).status).toBe(400)
   const limited = await call()
   expect(limited.status).toBe(429)
   expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0)
   expect(await limited.json()).toMatchObject({ error: "temporarily_unavailable" })
+
+  const renewed = await ctx.post("token", {
+    grant_type: "refresh_token",
+    client_id: ctx.client.id,
+    refresh_token: issued.refresh_token,
+  })
+  expect(renewed.status).toBe(200)
+  const { refresh_token } = (await renewed.json()) as OAuthSignIn.TokenResponse
+  expect((await ctx.post("revoke", { client_id: ctx.client.id, token: refresh_token })).status).toBe(200)
 })
 
 test("every route does nothing while signing in is off", async () => {

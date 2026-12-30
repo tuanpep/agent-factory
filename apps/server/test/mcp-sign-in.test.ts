@@ -246,3 +246,26 @@ test("without XONE_PUBLIC_ORIGIN a client cannot sign a person in, and a persona
   )
   expect((await ask(client)).answer).toBe("First.")
 })
+
+test("a connected app continues only the conversations it started", async () => {
+  const ctx = await setup()
+  const desk = installation(ctx, `${RESOURCE}?session=true`, "auto")
+  const refused = desk.open()
+  await expect(refused.connect()).rejects.toThrow(UnauthorizedError)
+  await refused.transport.finishAuth((await consent(ctx, desk.saved.authorization!)).answer)
+  const connected = desk.open()
+  await connected.connect()
+  const call = async (sessionID?: string) => {
+    const result = await connected.client.callTool({ name: "ask_runner", arguments: { task: "go", sessionID } })
+    expect(result.isError).toBeFalsy()
+    return result.structuredContent as { sessionID: string }
+  }
+
+  // The person's own conversation, started outside the app.
+  const own = await ctx.app.engine.createSession({ agentID: ctx.app.agents.list()[0]!.spec.id }, ctx.account.id)
+
+  const first = await call(own.id)
+  expect(first.sessionID).not.toBe(own.id)
+  expect(await ctx.app.engine.sessionRuns(own.id)).toEqual([])
+  expect((await call(first.sessionID)).sessionID).toBe(first.sessionID)
+})

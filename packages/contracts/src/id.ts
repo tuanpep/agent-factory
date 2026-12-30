@@ -16,6 +16,7 @@ export const prefixes = {
   run: "run",
   webhookEvent: "evt",
   effect: "eff",
+  result: "res",
   wait: "wat",
   session: "session",
   permission: "per",

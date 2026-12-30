@@ -29,6 +29,7 @@ import { Screen } from "./screen"
 import { Store } from "./store"
 import { Tool } from "./tool"
 import { Transform } from "./transform"
+import { ResultTool } from "./tool/result"
 import { TaskTool } from "./tool/task"
 import { Wait } from "./wait"
 import type { Wait as WaitContract } from "@xone/contracts/wait"
@@ -39,6 +40,13 @@ export interface Writes {
   move(id: string, from: readonly Run.WriteState[], to: Run.WriteState, detail?: string): Promise<Run.Write | undefined>
   dispatch(id: string): Promise<Store.WriteClaim | undefined>
   list(): Promise<Run.Write[]>
+}
+
+/** The run's stored tool results, bound to its owner. See `Store.saveResult` and the rest. */
+export interface Results {
+  save(input: Omit<Store.ResultInput, "runID">): Promise<{ kept: number; total: number } | undefined>
+  read(id: string): Promise<Store.StoredResult | undefined>
+  any(): Promise<boolean>
 }
 
 export interface Options {
@@ -88,6 +96,11 @@ export interface Options {
    * (tests of the loop alone) nothing is recorded.
    */
   writes?: Writes
+  /**
+   * Keeps results too long for the model, or about to be cleared, and offers `read_result` once one is kept. Without
+   * it a long result is only cut.
+   */
+  results?: Results
   /** Safety net: the model decides when it is done, this decides when it must stop. */
   maxSteps: number
   /**
@@ -430,6 +443,79 @@ async function check(
   return evaluateGuards(options, guards, stage, content, meta)
 }
 
+/** What one run keeps of its results. Unset for a run without a store, or with its own `read_result`. */
+interface Keeper {
+  /** Adds `read_result` to the run's tools. */
+  offer(): void
+  /** Takes where a finished `read_result` call reads from. */
+  take(callID: string): ResultTool.Reading | undefined
+}
+
+const keepers = new WeakMap<Options, Keeper>()
+
+function keeperFor(options: Options): Keeper | undefined {
+  const results = options.results
+  if (!results || options.tools.definitions().some((tool) => tool.name === ResultTool.NAME)) return undefined
+  const readings = new Map<string, ResultTool.Reading>()
+  let offered = false
+  return {
+    offer() {
+      if (offered) return
+      offered = true
+      options.tools.add([
+        ResultTool.create(
+          (id) => results.read(id),
+          (callID, reading) => readings.set(callID, reading),
+        ),
+      ])
+    },
+    take(callID) {
+      const found = readings.get(callID)
+      readings.delete(callID)
+      return found
+    },
+  }
+}
+
+/** Characters of a stored result one page holds. */
+function pageChars(options: Options) {
+  return Math.min(ResultTool.PAGE_CHARS, options.toolOutputMaxChars || ResultTool.PAGE_CHARS)
+}
+
+/** Whether a tool's result may be stored at all. */
+function keepable(options: Options, name: string | undefined) {
+  const tool = name === undefined || name === ResultTool.NAME ? undefined : options.tools.lookup(name)
+  return tool !== undefined && tool.keepResult !== false
+}
+
+/** Stores a checked text of this run and answers its ID with how much was kept. */
+async function store(options: Options, tool: string, trust: Tool.Trust, content: string) {
+  const id = Id.create("result")
+  const saved = await options.results!.save({ id, tool, trust, content: Screen.secrets(policyOf(options), content) })
+  if (!saved) throw new Superseded()
+  if (saved.kept) keepers.get(options)!.offer()
+  return { id, ...saved }
+}
+
+/** What takes the place of a result compaction clears: it is stored first, so the model can read it again. */
+async function clearedResult(
+  options: Options,
+  message: Model.ToolMessage,
+  name: string | undefined,
+): Promise<Model.ToolMessage> {
+  const { resultID, ...rest } = message
+  const cleared = { ...rest, content: Prompts.CLEARED_TOOL_RESULT }
+  const keeper = keepers.get(options)
+  if (!keeper) return cleared
+  // A conversation copied into another session names results that stayed behind.
+  if (resultID)
+    return (await options.results!.read(resultID)) ? { ...message, content: Prompts.clearedResult(resultID) } : cleared
+  if (message.unkept || !keepable(options, name)) return cleared
+  const [, inner] = Transform.ENVELOPE.exec(message.content) ?? []
+  const saved = await store(options, name!, inner === undefined ? "trusted" : "untrusted", inner ?? message.content)
+  return saved.kept ? { ...cleared, content: Prompts.clearedResult(saved.id), resultID: saved.id } : cleared
+}
+
 async function announceFindings(options: Options, findings: readonly Guard.Finding[], callID?: string) {
   for (const finding of findings) {
     await options.publish({
@@ -494,6 +580,12 @@ function transformed(first: Guard.Outcome, result: Transform.Result): Screened {
  * records the outcome and announces `run.finished`.
  */
 export async function execute(options: Options): Promise<Store.Outcome> {
+  const keeper = keeperFor(options)
+  if (keeper) {
+    keepers.set(options, keeper)
+    // A resumed run, or a later run of a session, can still read what was stored before.
+    if (await options.results!.any()) keeper.offer()
+  }
   const resumed = options.resume ? await resume(options, options.resume) : undefined
   const input = resumed ? undefined : await screenInput(options, options.task)
   const task = input?.content ?? options.task
@@ -1642,7 +1734,7 @@ async function generate(
   const last = state.messages.at(-1)
   if (notice && (last?.role === "tool" || last?.role === "user"))
     state.messages.push({ role: "system", content: notice })
-  const definitions = definitionsOf(options)
+  let definitions = definitionsOf(options)
   // What the model can see of them: a deferred tool counts once it is loaded.
   const visible = () => Model.visibleTools(definitions, state.messages)
   const budget = options.context
@@ -1694,7 +1786,10 @@ async function generate(
           }),
       measured: memory.measured,
       signal: options.signal,
+      clear: (message, tool) => clearedResult(options, message, tool),
     })
+    // Clearing may have stored the first result, which brings `read_result` with it.
+    definitions = definitionsOf(options)
     if (compacted) {
       // The summary is new model text.
       state.messages = await Promise.all(
@@ -2391,6 +2486,20 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
   if ("error" in effective)
     return refused("blocked", Tool.failure(effective.error), lookedUpAudit(options, call, false), effective.blocked)
   const { prepared: parsed, arguments: permissionArguments } = effective
+  // It shows the run only what the run was already given, so no rule or person is asked.
+  if (call.name === ResultTool.NAME && keepers.has(options)) {
+    const authority = await options.authority?.()
+    if (authority?.refusal !== undefined)
+      return refused("denied", Tool.failure(authority.refusal), { resources: [], approval: "denied" })
+    return {
+      call,
+      run: () => options.tools.execute(parsed, { runID: options.runID, callID: call.id, step, signal: options.signal }),
+      parallel: true,
+      effect: "read",
+      guardOutput: true,
+      audit: { resources: [], approval: "none" },
+    }
+  }
   // A transform must not turn a call the rules refuse as written into one they accept.
   if (rewritten(input!.records) && (await denies(prepared)))
     return refused(
@@ -2934,14 +3043,27 @@ async function finish(options: Options, state: State, running: Running): Promise
   const meta = { callID: running.call.id, tool: running.call.name }
   const shorten = (output: string) =>
     options.toolOutputMaxChars ? Tool.truncate(output, options.toolOutputMaxChars) : output
+  const keeper = keepers.get(options)
+  const taken = keeper?.take(running.call.id)
+  // Set for a page of a stored result: `settled` then holds the whole of it, and the page is cut after the redactors.
+  const reading = running.call.name === ResultTool.NAME && !settled.isError ? taken : undefined
+  let footer = ""
+  const view = (output: string) => {
+    if (!reading) return shorten(output)
+    const page = ResultTool.page(Screen.secrets(policyOf(options), output), reading, pageChars(options))
+    footer = page.footer
+    return page.text
+  }
   let outcome = settled
   let blocked: string | undefined
   let redacted = false
   const { advice, ...recorded } = await settleWrite(options, running, settled, meta)
   // Only what a tool really returned is projected; an error is a message, not its result.
   const projection =
-    running.guardOutput && !settled.isError ? await projectOutput(options, settled.output, meta) : undefined
+    running.guardOutput && !settled.isError && !reading ? await projectOutput(options, settled.output, meta) : undefined
   const source = projection?.content ?? settled.output
+  // The whole text as the guards and projectors leave it, which alone may be stored. Unset when none of it may be.
+  let checked = running.guardOutput && !projection?.stopped ? source : undefined
   if (projection && source !== settled.output) {
     // A card or a cited passage may hold what was left out.
     redacted = true
@@ -2964,23 +3086,50 @@ async function finish(options: Options, state: State, running: Running): Promise
     // A stop on the whole output stands: the guards listed after it have not seen any of it.
     const output = stopped(whole.action)
       ? whole
-      : await evaluateGuards(options, guards, "tool.output", shorten(whole.content), meta)
+      : await evaluateGuards(options, guards, "tool.output", view(whole.content), meta)
     const early = whole.findings.filter(
       (finding) => finding.action === "redact" && !output.findings.some((f) => f.guardrailID === finding.guardrailID),
     )
     await announceFindings(options, [...early, ...output.findings], running.call.id)
     redacted ||= whole.action === "redact" || output.action === "redact" || stopped(output.action)
     if (stopped(output.action)) {
+      checked = undefined
       outcome = { output: blockedMessage(output), isError: true }
       if (output.action === "trip") blocked = blockedMessage(output)
-    } else if (whole.action === "redact" || output.action === "redact") {
+    } else {
+      // A redaction that only the shortened text got cannot be applied to the whole.
+      checked = output.action === "redact" && output.content !== view(whole.content) ? undefined : whole.content
       // Drop a visual result with the text: the card may carry what the guard redacted.
-      outcome = { output: output.content, isError: outcome.isError }
+      if (reading || whole.action === "redact" || output.action === "redact")
+        outcome = { output: output.content, isError: outcome.isError }
     }
-  }
+  } else if (reading) outcome = { output: view(outcome.output), isError: false }
   // A failed call's words are shown to people, and a refusal may quote the arguments it refused.
-  if (outcome.isError) outcome = { ...outcome, output: await scrub(options, outcome.output, meta) }
-  outcome = { ...outcome, output: shorten(outcome.output) }
+  if (outcome.isError) {
+    outcome = { ...outcome, output: await scrub(options, outcome.output, meta) }
+    if (checked !== undefined) checked = await scrub(options, checked, meta)
+  }
+  // A page is already cut to size.
+  if (!reading) outcome = { ...outcome, output: shorten(outcome.output) }
+  else if (!outcome.isError) outcome = { ...outcome, output: `${outcome.output}\n\n${footer}` }
+  const trust = reading?.trust ?? trustOf(options, running.call.name)
+  // Passages are searched again, so a revoked source stays revoked.
+  const keeps =
+    keeper !== undefined &&
+    running.guardOutput === true &&
+    !settled.citations?.length &&
+    keepable(options, running.call.name)
+  const long = options.toolOutputMaxChars !== undefined && (checked?.length ?? 0) > options.toolOutputMaxChars
+  const saved = keeps && long ? await store(options, running.call.name, trust, checked!) : undefined
+  // Said after shortening, so it is never cut off.
+  if (saved)
+    outcome = { ...outcome, output: `${outcome.output}\n${Prompts.cutResult(saved.id, saved.kept, saved.total)}` }
+  const resultID = reading?.id ?? (saved?.kept ? saved.id : undefined)
+  const unkept =
+    keeper !== undefined &&
+    running.guardOutput === true &&
+    resultID === undefined &&
+    (!keeps || checked === undefined || saved?.kept === 0)
   // Said after shortening, so it is never cut off.
   if (advice) outcome = { ...outcome, output: `${outcome.output}\n${advice}` }
   // A passage of a redacted result may hold what was redacted.
@@ -2997,7 +3146,6 @@ async function finish(options: Options, state: State, running: Running): Promise
         ...(revision === undefined ? {} : { revision }),
       })),
     ]
-  const trust = trustOf(options, running.call.name)
   // A refused call never took in tool output, so it neither taints the run nor needs spotlighting.
   const tookIn = running.effect !== undefined && trust === "untrusted"
   if (tookIn) state.tainted = true
@@ -3037,6 +3185,8 @@ async function finish(options: Options, state: State, running: Running): Promise
     callID: running.call.id,
     content,
     ...(loaded && !outcome.isError ? { loadedTools: loaded } : {}),
+    ...(resultID ? { resultID } : {}),
+    ...(unkept ? { unkept: true as const } : {}),
   })
   clearStarted(state, state.steps, running.call.id)
   // A crash after this keeps the result: the call does not run again on resume.

@@ -114,6 +114,11 @@ export interface Info<Input = unknown> {
   risk?: Toolbox.Risk
   /** Tool metadata for discovery and catalog filtering; not part of the model-facing definition or hash. */
   category?: string
+  /**
+   * `false` when its results are never stored for `read_result`, because access to what it returns is checked on
+   * every call: a revoked source stays revoked.
+   */
+  keepResult?: false
   /** MCP output schema, part of the discovered definition hash when present. */
   outputSchema?: Record<string, unknown>
   /** MCP tool annotations, normalized and part of the discovered definition hash when present. */

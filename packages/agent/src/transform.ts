@@ -96,7 +96,7 @@ export async function run(
 }
 
 /** `<untrusted_data>` around a tool result, which trimming must keep whole. */
-const ENVELOPE = /^(<untrusted_data [^>]*>\n)([\s\S]*)(\n<\/untrusted_data>)$/
+export const ENVELOPE = /^(<untrusted_data [^>]*>\n)([\s\S]*)(\n<\/untrusted_data>)$/
 
 /**
  * Shortens what earlier steps left in a request. The messages keep their number and order, so context selection

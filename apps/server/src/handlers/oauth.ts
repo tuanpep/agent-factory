@@ -19,8 +19,9 @@ export const REQUEST_MS = 10 * 60 * 1000
 /** Requests one person may check or answer. */
 export const PERSON_LIMIT: RateLimit.WindowPolicy = { maxRequests: 60, windowMs: 10 * 60 * 1000 }
 /**
- * Calls to the token or revocation endpoint in one client's name. Not by address: behind the sites every request comes
- * from the site's own, so one caller would block everyone.
+ * Calls to the token or revocation endpoint: those with a real token are counted for its grant, failing ones for the
+ * client they name. A client ID is public, so calls that only name it must never count against the people using the
+ * app. Not by address: behind the sites every request comes from the site's own.
  */
 export const CLIENT_LIMIT: RateLimit.WindowPolicy = { maxRequests: 300, windowMs: 60 * 1000 }
 
@@ -88,16 +89,23 @@ export function oauthHandlers(
       }
     const clientID = params.get("client_id")
     if (!clientID) return { response: refused("invalid_request", "client_id is missing") }
-    const key = RateLimit.key("oauth", "client", `${endpoint}:${Session.hashToken(clientID)}`)
-    const limited = await options.rateLimit.hit(key, CLIENT_LIMIT)
-    if (limited.blocked)
-      return {
-        response: refused("temporarily_unavailable", "Too many requests. Try again later.", 429, {
-          "Retry-After": String(limited.retryAfterSeconds),
-        }),
-      }
     return { params, clientID }
   }
+
+  /** The 429 answer once `subject` has used up its calls to an endpoint, else undefined. */
+  const callLimit = async (endpoint: "token" | "revoke", subject: string) => {
+    const limited = await options.rateLimit.hit(
+      RateLimit.key("oauth", "client", `${endpoint}:${subject}`),
+      CLIENT_LIMIT,
+    )
+    return limited.blocked
+      ? refused("temporarily_unavailable", "Too many requests. Try again later.", 429, {
+          "Retry-After": String(limited.retryAfterSeconds),
+        })
+      : undefined
+  }
+  const grantOf = (token: string | undefined) =>
+    token ? identity.oauthTokenGrant(Session.hashToken(token)) : Promise.resolve(undefined)
 
   return new Hono()
     .get(Api.routes.oauth.grants.path, async (c) => {
@@ -299,9 +307,14 @@ export function oauthHandlers(
           ? refused("unsupported_grant_type", "Use authorization_code or refresh_token")
           : refused("invalid_request", "grant_type is missing")
       }
+      const held = grantType === "refresh_token" ? await grantOf(params.get("refresh_token")) : undefined
+      const over = held && (await callLimit("token", held.id))
+      if (over) return over
       const issued = await issue()
-      if (issued instanceof Response) return issued
-      if (!issued) return refused("invalid_grant", "The code or token is not valid for this request")
+      if (!issued || issued instanceof Response) {
+        const failed = issued ?? refused("invalid_grant", "The code or token is not valid for this request")
+        return (held ? undefined : await callLimit("token", Session.hashToken(clientID))) ?? failed
+      }
       return Http.json(
         {
           access_token: issued.accessToken,
@@ -319,8 +332,10 @@ export function oauthHandlers(
       const input = await form(c.req.raw, "revoke")
       if ("response" in input) return input.response
       const token = input.params.get("token")
+      const grant = await grantOf(token)
+      const over = await callLimit("revoke", grant?.id ?? Session.hashToken(input.clientID))
+      if (over) return over
       if (!token) return refused("invalid_request", "token is required")
-      const grant = await identity.oauthTokenGrant(Session.hashToken(token))
       if (grant && grant.clientID !== input.clientID)
         return refused("invalid_grant", "The token was not issued to this client")
       if (grant) await identity.revokeOAuthGrant(grant.id, new Date().toISOString(), "client")
