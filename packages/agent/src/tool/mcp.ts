@@ -19,7 +19,27 @@ export interface Connection {
   close(): Promise<void>
 }
 
+/** Stores a binary resource as a file of the run. */
+export type SaveFile = (
+  file: { filename: string; content: string; mediaType: string; encoding: "base64" },
+  context: Tool.Context,
+) => Promise<{ id: string; filename: string }>
+
+export interface Options {
+  /** Without it, binary resources are only named in the result. */
+  saveFile?: SaveFile
+  /** How long reading and saving the resources of one result may take. */
+  resourceTimeoutMs?: number
+}
+
 const MAX_NAME = 64
+/** Resources of one result: a server chooses how many to send, so what we read, keep and store is bounded. */
+const MAX_LINKS = 5
+const MAX_FILES = 10
+const MAX_RESOURCE_CHARS = 100_000
+const MAX_RESULT_RESOURCE_CHARS = 200_000
+const MAX_RESOURCE_BYTES = 5 * 1024 * 1024
+const RESOURCE_TIMEOUT_MS = 30_000
 /** A server is third party, so listing its tools has to end. */
 const MAX_PAGES = 100
 const MAX_TOOLS = 1000
@@ -28,7 +48,7 @@ const MAX_TOOLS = 1000
  * Starts or reaches one MCP server and lists all its tools. Rejects when the server cannot be reached, lists more than
  * the page or tool limit, or lists two tools that would get the same name.
  */
-export async function connect(name: string, server: Server): Promise<Connection> {
+export async function connect(name: string, server: Server, options: Options = {}): Promise<Connection> {
   // `auto` probes `server/discover` (2026-07-28) and falls back to `initialize` for older servers. We offer no way to
   // answer a server that asks for input, so such a result fails the call instead.
   const client = new Client(
@@ -46,7 +66,7 @@ export async function connect(name: string, server: Server): Promise<Connection>
     await close().catch(() => undefined)
     return refuse(cause)
   })
-  return { name, tools: listed.map((remote) => adapt(name, client, remote, remoteServer)), close }
+  return { name, tools: listed.map((remote) => adapt(name, client, remote, remoteServer, options)), close }
 }
 
 /**
@@ -118,7 +138,7 @@ function transport(server: Server) {
 
 type Remote = Awaited<ReturnType<Client["listTools"]>>["tools"][number]
 
-function adapt(server: string, client: Client, remote: Remote, remoteServer: boolean): Tool.Info {
+function adapt(server: string, client: Client, remote: Remote, remoteServer: boolean, options: Options): Tool.Info {
   const name = toolName(server, remote.name)
   const outputSchema = normalizeObject(remote.outputSchema)
   const annotations = normalizeObject(remote.annotations)
@@ -153,7 +173,9 @@ function adapt(server: string, client: Client, remote: Remote, remoteServer: boo
                   : String(cause)
             throw new Tool.Error(`MCP tool '${name}' failed: ${reason}`, { unknown: true })
           })
-        const text = withStructured(describe(result.content), result.content, result.structuredContent)
+        // A failed call reads and stores nothing.
+        const described = await describe(result.content, context, result.isError ? {} : { client, ...options })
+        const text = withStructured(described, result.content, result.structuredContent)
         if (result.isError) throw new Tool.Error(text || `MCP tool '${name}' reported an error.`)
         return text
       },
@@ -203,16 +225,125 @@ function holds(text: string, value: unknown) {
   }
 }
 
-/** Text parts verbatim; anything else as a short marker, because the model cannot read raw bytes here. */
-function describe(content: unknown): string {
+type Part = {
+  type?: string
+  text?: string
+  mimeType?: string
+  uri?: string
+  size?: number
+  resource?: Contents
+}
+type Contents = { uri?: string; mimeType?: string; text?: string; blob?: string }
+
+/**
+ * Text parts and text resources verbatim, binary resources saved as files, linked resources read from the server that
+ * sent the link, and anything else as a short marker. A resource that cannot be used is a note, never a failed call.
+ * A link is only ever an argument of `resources/read`: we never request it ourselves.
+ */
+async function describe(content: unknown, context: Tool.Context, options: Options & { client?: Client }) {
   if (!Array.isArray(content)) return ""
-  return content
-    .map((part: { type?: string; text?: string; mimeType?: string; resource?: { uri?: string } }) => {
-      if (part.type === "text") return part.text ?? ""
-      if (part.type === "image" || part.type === "audio") return `[${part.type}: ${part.mimeType}]`
-      if (part.type === "resource") return `[resource: ${part.resource?.uri ?? "unknown"}]`
-      if (part.type === "resource_link") return `[resource_link: ${(part as { uri?: string }).uri ?? "unknown"}]`
-      return `[${part.type ?? "unknown"}]`
-    })
-    .join("\n")
+  const timeout = AbortSignal.timeout(options.resourceTimeoutMs ?? RESOURCE_TIMEOUT_MS)
+  const signal = context.signal ? AbortSignal.any([context.signal, timeout]) : timeout
+  const used = { links: 0, files: 0, chars: 0 }
+
+  const render = async (contents: Contents): Promise<string> => {
+    const label = `resource ${oneLine(contents.uri)}${contents.mimeType ? ` (${oneLine(contents.mimeType)})` : ""}`
+    if (typeof contents.text === "string") {
+      const length = contents.text.length
+      if (length > MAX_RESOURCE_CHARS)
+        return `[${label} not included: ${length} characters, over the limit of ${MAX_RESOURCE_CHARS}]`
+      if (used.chars + length > MAX_RESULT_RESOURCE_CHARS)
+        return `[${label} not included: this result's resources are over ${MAX_RESULT_RESOURCE_CHARS} characters]`
+      used.chars += length
+      return `[${label}]\n${contents.text}\n[end of resource]`
+    }
+    if (typeof contents.blob !== "string") return `[${label} not included: it has no content]`
+    const bytes = Buffer.byteLength(contents.blob, "base64")
+    const refused = (reason: string) => `[${label}, ${bytes} bytes, not saved: ${reason}]`
+    if (bytes > MAX_RESOURCE_BYTES) return refused(`over the limit of ${MAX_RESOURCE_BYTES} bytes`)
+    if (!options.saveFile) return refused("file storage is not available")
+    if (used.files >= MAX_FILES) return refused(`only ${MAX_FILES} files are saved from one result`)
+    if (signal.aborted) return refused("the time limit for resources was reached")
+    // One artifact per execution and call ID, so each file of a result takes its own.
+    const callID = `${context.callID}#resource-${++used.files}`
+    const file = {
+      filename: fileName(contents.uri),
+      content: contents.blob,
+      mediaType: mediaType(contents.mimeType),
+      encoding: "base64" as const,
+    }
+    return within(signal, options.saveFile(file, { ...context, callID, signal })).then(
+      (saved) => `[${label}, ${bytes} bytes, saved as file "${saved.filename}", artifact ${saved.id}]`,
+      (cause: unknown) =>
+        refused(
+          signal.aborted
+            ? "the time limit for resources was reached"
+            : cause instanceof Tool.Error
+              ? cause.message
+              : "saving it failed",
+        ),
+    )
+  }
+
+  const follow = async (link: Part) => {
+    const label = `resource_link ${oneLine(link.uri)}`
+    if (!options.client || link.uri === undefined) return `[${label}]`
+    const skipped = (reason: string) => `[${label} not read: ${reason}]`
+    if (used.links >= MAX_LINKS) return skipped(`only ${MAX_LINKS} linked resources are read from one result`)
+    if ((link.size ?? 0) > MAX_RESOURCE_BYTES) return skipped(`over the limit of ${MAX_RESOURCE_BYTES} bytes`)
+    if (signal.aborted) return skipped("the time limit for resources was reached")
+    used.links++
+    const read = await options.client.readResource({ uri: link.uri }, { signal, cacheMode: "bypass" }).then(
+      (result) => ({ contents: result.contents as Contents[] }),
+      (cause: unknown) => ({
+        failed: signal.aborted ? "the time limit for resources was reached" : describeFailure(cause),
+      }),
+    )
+    if ("failed" in read) return skipped(read.failed)
+    if (!read.contents.length) return skipped("the server returned no content")
+    const parts: string[] = []
+    for (const contents of read.contents.slice(0, MAX_FILES)) parts.push(await render(contents))
+    if (read.contents.length > MAX_FILES) parts.push(skipped(`only its first ${MAX_FILES} contents are used`))
+    return parts.join("\n")
+  }
+
+  const output: string[] = []
+  // In order, so the limits fall on the same parts every time.
+  for (const part of content as Part[]) {
+    if (part.type === "text") output.push(part.text ?? "")
+    else if (part.type === "image" || part.type === "audio") output.push(`[${part.type}: ${part.mimeType}]`)
+    else if (part.type === "resource" && part.resource) output.push(await render(part.resource))
+    else if (part.type === "resource_link") output.push(await follow(part))
+    else output.push(`[${part.type ?? "unknown"}]`)
+  }
+  return output.join("\n")
+}
+
+/** Rejects when the signal aborts, even if the work ignores it. */
+function within<T>(signal: AbortSignal, work: Promise<T>) {
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener("abort", abort, { once: true })
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort))
+  })
+}
+
+/** A server's URI or media type as part of a note: one line, and short. */
+function oneLine(value: string | undefined) {
+  return (value ?? "unknown").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").slice(0, 300)
+}
+
+/** The last segment of the URI as a plain filename. */
+function fileName(uri: string | undefined) {
+  const segment = (uri ?? "").split(/[?#]/)[0]!.split("/").filter(Boolean).at(-1) ?? ""
+  const name = Array.from(segment.replace(/[\\\p{Cc}\p{Cf}\p{Cs}:]/gu, ""))
+    .slice(-60)
+    .join("")
+  return name === "" || name === "." || name === ".." ? "resource" : name
+}
+
+function mediaType(value: string | undefined) {
+  return value && value.length <= 200 && /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(value)
+    ? value
+    : "application/octet-stream"
 }

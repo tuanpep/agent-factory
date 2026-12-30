@@ -48,6 +48,7 @@ export function pool(
   allowEnv: readonly string[] | (() => readonly string[]) = [],
   knownSecrets: readonly string[] | (() => readonly string[]) = [],
   approvedInternalHosts: readonly string[] | (() => readonly string[]) = [],
+  saveFile?: McpTools.SaveFile,
 ): Pool {
   const live = new Map<string, McpTools.Connection | { error: string }>()
   const allowedEnv = () => (typeof allowEnv === "function" ? allowEnv() : allowEnv)
@@ -66,10 +67,22 @@ export function pool(
     return new Error(redact(String(cause)))
   }
 
+  // A file cannot be redacted, so one holding a known secret is not stored.
+  const saveSafely: McpTools.SaveFile | undefined =
+    saveFile &&
+    (async (file, context) => {
+      const text = Buffer.from(file.content, "base64").toString()
+      const secrets = secretsList()
+      if (Redact.text(text, secrets) !== text) throw new Tool.Error("it contains a secret value")
+      return saveFile({ ...file, filename: Redact.text(file.filename, secrets) }, context)
+    })
+
   // Async, so a missing variable rejects like a failed connection instead of throwing.
   const connect = async (item: Target) => {
     try {
-      const connection = await McpTools.connect(item.prefix, server(item, env, allowedEnv(), mcpFetch))
+      const connection = await McpTools.connect(item.prefix, server(item, env, allowedEnv(), mcpFetch), {
+        saveFile: saveSafely,
+      })
       // The open connection holds the filled headers, so losing the right to them has to stop its calls too.
       const usesEnv = envNames(item.transport).length > 0
       const checkEnv = () => {

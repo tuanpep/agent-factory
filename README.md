@@ -380,6 +380,10 @@ all toolboxes, and a toolbox has exactly one source:
   it unset to offer every tool the server lists). Legacy registry `kind: "mcp"` items and stored
   `{ "mcp": "<mcpID>" }` references stay readable and keep running, but are read-only; new and updated agents must
   reference a toolbox. See [MCP servers as toolbox sources](#mcp-servers-as-toolbox-sources).
+  Text resources in a tool result reach the model, binary ones are saved as run artifacts (with `artifactWrites` on),
+  and a linked resource is read with `resources/read` from the server that returned it, never fetched as a web address.
+  Per result: 5 linked resources, 10 files, 5 MiB a file, 100,000 characters a text resource (200,000 together) and 30
+  seconds; what is over, missing or fails is a note in the output, which `toolOutputMaxChars` still shortens.
 - `api` defines restricted HTTP operations by hand. `POST /api/toolboxes/:toolboxID/import` can copy selected
   operations from an OpenAPI 3.x JSON document into the draft once; the link to the document is not kept.
 - `openapi` links a stored OpenAPI 3.x JSON document (`document: { fileID, hash }`) and compiles its operations through
