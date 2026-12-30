@@ -10,6 +10,7 @@ import { z } from "zod"
 import type {
   Account,
   AuthEvent,
+  StoredAuthEvent,
   AuthToken,
   Identity,
   OAuthCode,
@@ -210,6 +211,7 @@ interface RunAsGrantRow {
 }
 
 interface EventRow {
+  id: number | string | bigint
   user_id: string | null
   type: string
   detail: string | null
@@ -394,8 +396,9 @@ function readAccount(row: AccountRow): Account {
   }
 }
 
-function readEvent(row: EventRow): AuthEvent {
+function readEvent(row: EventRow): StoredAuthEvent {
   return {
+    seq: Number(row.id),
     userID: row.user_id,
     type: row.type as AuthEvent["type"],
     time: iso(row.created_at),
@@ -916,7 +919,7 @@ export function connect(sql: SQL): Store {
       await addEvent(sql, event)
     },
     async authEvents() {
-      const rows = await sql<EventRow[]>`SELECT user_id, type, detail, created_at FROM auth_event ORDER BY id`
+      const rows = await sql<EventRow[]>`SELECT id, user_id, type, detail, created_at FROM auth_event ORDER BY id`
       return rows.map(readEvent)
     },
     close: async () => {},

@@ -1828,8 +1828,8 @@ them. `tokens` and `cost` say how complete that record is (`recorded`/`estimated
 
 Auth and account-security facts are appended to an append-only audit store: sign-in, failed sign-in, sign-out, session
 revocation, rate limiting, password changes and reset requests, invite creation and acceptance, user role and disable
-changes, token creation and revocation, and admin-added MCP sign-in clients (`Audit.AuthType`; see
-[MCP sign-in](#mcp-sign-in) for the events the export does not include). Each record has a sequence, time, type, actor and
+changes, token creation and revocation, and MCP sign-in (`Audit.AuthType`; see
+[MCP sign-in](#mcp-sign-in)). Each record has a sequence, time, type, actor and
 subject user IDs, IP address, user agent, outcome and reason; passwords, tokens and digests never enter it. MFA and
 passkey security events (`mfa.enrolled`, `mfa.verify_failed`, `mfa.recovery_code_used`, `passkey.registered`,
 `passkey.removed`, `passkey.used`) are recorded with the account. Admins export auth audit records as a JSON
@@ -2209,12 +2209,15 @@ also makes issued access tokens invalid.
 
 #### Audit entries
 
-- Adding and removing a client (`oauth.client_added`, `oauth.client_removed`) is in the auth audit export,
-  `GET /api/audit/auth`.
-- `oauth.granted`, `oauth.denied`, `oauth.revoked` (with a reason), `oauth.code_reused` and `oauth.refresh_reused` are
-  stored with the account in the database table `auth_event`, with the client ID, return host and, except for a denial,
-  the connection ID. **No API or Studio screen shows them yet**, and they are not in the export. Renewals are not
-  recorded. A second use of a code or refresh token ends the connection and records the `reused` event.
+- All are in the auth audit export, `GET /api/audit/auth`, and on Studio's sign-in audit page.
+- Adding and removing a client: `oauth.client_added`, `oauth.client_removed`, with the client ID as the reason.
+- Connections: `oauth.granted`, `oauth.denied`, `oauth.revoked`, `oauth.code_reused` and `oauth.refresh_reused`, with
+  the person as subject and `clientID`, `host` (where the app returns to) and, except for a denial, `grantID` (the
+  connection). `oauth.revoked` gives why as the reason: `person`, `admin`, `client`, `account_changed` or
+  `account_inactive`. The actor is set only when the person acted, so an admin who ended someone's connection is not
+  named. These records have no IP address or user agent, and their `seq` is numbered separately from the other records:
+  identify a record by `type` and `seq`. They never carry codes, tokens or digests.
+- Renewals are not recorded. A second use of a code or refresh token ends the connection and records the `reused` event.
 - Runs started by a signed-in app record the connection and client ID as their origin.
 
 #### Known limits

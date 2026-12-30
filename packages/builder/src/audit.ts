@@ -5,21 +5,60 @@ import type { Store } from "@xone/agent/store"
 import { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import type { Toolbox } from "@xone/contracts/toolbox"
+import { z } from "zod"
 
 import type { AuditStore } from "./audit-store"
+import type { IdentityStore } from "./identity-store"
 
 const MAX_RUNS = 10_000
 const DEFAULT_LIMIT = 1_000
 
+/** What `IdentityStore.oauthEvent` and a denial write in `detail`. Any other key is dropped. */
+const OAuthDetail = z.object({
+  clientID: z.string(),
+  grantID: z.string().optional(),
+  host: z.string(),
+  reason: z.string().optional(),
+})
+
+/** MCP sign-in events live in the account log; this puts one in the export's shape. */
+function oauthRecords(event: IdentityStore.StoredAuthEvent): Audit.AuthRecord[] {
+  const type = Audit.AuthType.safeParse(event.type)
+  if (!type.success || !type.data.startsWith("oauth.")) return []
+  const { reason, ...detail } = OAuthDetail.parse(JSON.parse(event.detail ?? "{}"))
+  const reused = type.data === "oauth.code_reused" || type.data === "oauth.refresh_reused"
+  // Only the person's own answers name them as actor. Who else ended a connection, or replayed a value, is not stored.
+  const own = type.data === "oauth.granted" || type.data === "oauth.denied" || reason === "person"
+  return [
+    {
+      seq: event.seq,
+      time: event.time,
+      type: type.data,
+      actor: own ? event.userID : null,
+      subject: event.userID,
+      ip: null,
+      userAgent: null,
+      outcome: reused ? "error" : "ok",
+      reason: reason ?? null,
+      ...detail,
+    },
+  ]
+}
+
 /**
- * Auth audit export from the append-only store, newest first. Filters by user (actor or subject), type and time range.
- * Records never carry passwords, tokens or digests.
+ * Auth audit export from the append-only store and the account log's MCP sign-in events, newest first. Filters by user
+ * (actor or subject), type and time range. Records never carry passwords, codes, tokens or digests.
  */
-export async function auth(store: AuditStore.Store, query: Audit.AuthQuery = {}): Promise<Audit.AuthExport> {
+export async function auth(
+  store: AuditStore.Store,
+  query: Audit.AuthQuery = {},
+  events: readonly IdentityStore.StoredAuthEvent[] = [],
+): Promise<Audit.AuthExport> {
   const parsed = Audit.AuthQuery.parse(query)
   const from = parsed.from === undefined ? undefined : Date.parse(parsed.from)
   const to = parsed.to === undefined ? undefined : Date.parse(parsed.to)
-  const records = (await store.list()).filter((record) => {
+  const all: Audit.AuthRecord[] = [...(await store.list()), ...events.flatMap(oauthRecords)]
+  const records = all.filter((record) => {
     if (parsed.user !== undefined && record.actor !== parsed.user && record.subject !== parsed.user) return false
     if (parsed.type !== undefined && record.type !== parsed.type) return false
     const time = Date.parse(record.time)
@@ -40,6 +79,9 @@ export async function auth(store: AuditStore.Store, query: Audit.AuthQuery = {})
     userAgent: record.userAgent,
     outcome: record.outcome,
     reason: record.reason,
+    ...(record.clientID === undefined ? {} : { clientID: record.clientID }),
+    ...(record.grantID === undefined ? {} : { grantID: record.grantID }),
+    ...(record.host === undefined ? {} : { host: record.host }),
   }))
   return { generatedAt: new Date().toISOString(), items, truncated }
 }
