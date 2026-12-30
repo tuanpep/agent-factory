@@ -338,6 +338,31 @@
     "security": "Bảo mật",
     "thumbsUp": "Câu trả lời tốt",
     "thumbsDown": "Câu trả lời chưa tốt",
-    "feedbackFailed": "Không lưu được góp ý. Hãy thử lại."
+    "feedbackFailed": "Không lưu được góp ý. Hãy thử lại.",
+    "tasks": {
+      "title": "Danh sách công việc",
+      "progress": "Xong {done}/{total}",
+      "edit": "Sửa",
+      "clear": "Xóa",
+      "retry": "Thử lại",
+      "loadFailed": "Không tải được danh sách công việc.",
+      "editTitle": "Sửa danh sách công việc",
+      "objective": "Mục tiêu",
+      "item": "Công việc {number}",
+      "itemStatus": "Trạng thái công việc {number}",
+      "removeItem": "Bỏ công việc {number}",
+      "addItem": "Thêm công việc",
+      "save": "Lưu",
+      "cancel": "Hủy",
+      "saveFailed": "Không lưu được",
+      "changedTitle": "Danh sách đã thay đổi",
+      "changedHint": "Nội dung bạn sửa vẫn còn bên dưới. Đây là danh sách hiện tại:",
+      "cleared": "Danh sách đã bị xóa.",
+      "saveMine": "Thay bằng bản của tôi",
+      "useCurrent": "Bỏ nội dung tôi sửa",
+      "clearTitle": "Xóa danh sách công việc?",
+      "clearConfirm": "Xóa danh sách",
+      "clearChanged": "Đây là danh sách hiện tại. Xóa danh sách này?"
+    }
   }
 }

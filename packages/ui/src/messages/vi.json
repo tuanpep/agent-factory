@@ -282,5 +282,15 @@
         "cancelled": "Đã huỷ."
       }
     }
+  },
+  "TaskList": {
+    "items": "Công việc",
+    "status": {
+      "open": "Cần làm",
+      "doing": "Đang làm",
+      "done": "Xong",
+      "dropped": "Đã bỏ"
+    },
+    "tainted": "Đầu vào không đáng tin cậy đã ảnh hưởng đến danh sách này."
   }
 }

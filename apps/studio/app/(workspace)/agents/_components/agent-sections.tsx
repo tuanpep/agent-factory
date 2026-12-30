@@ -257,6 +257,17 @@ export function ToolsSection({
         issues={issues}
         disabled={disabled}
       />
+      <Switch
+        id={fieldAnchorId("taskList")}
+        label={t("taskList")}
+        description={t("taskListHint")}
+        checked={draft.taskList === true}
+        onChange={(event) =>
+          onChange({ taskList: event.currentTarget.checked || undefined })
+        }
+        error={issueAt(issues, "taskList")}
+        disabled={disabled}
+      />
     </FormSection>
   );
 }

@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { afterEach, expect, it, vi } from "vitest";
 
 import nextConfig from "./next.config";
+import { isAllowed } from "./lib/api-access";
 import { proxy } from "./proxy";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -98,4 +99,10 @@ it("does not rewrite a differently cased /api path to the server", async () => {
   expect(match("/api/runs")).toBeTruthy();
   expect(match("/API/runs")).toBe(false);
   expect(match("/Api/runs")).toBe(false);
+});
+
+it("forwards reading and editing a conversation's task list", () => {
+  expect(isAllowed("GET", "/api/sessions/ses_1/tasks")).toBe(true);
+  expect(isAllowed("PUT", "/api/sessions/ses_1/tasks")).toBe(true);
+  expect(isAllowed("DELETE", "/api/sessions/ses_1/tasks")).toBe(false);
 });

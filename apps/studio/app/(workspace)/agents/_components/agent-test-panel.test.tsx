@@ -3,6 +3,7 @@ import { AgentSpec } from "@xone/contracts/agent-spec";
 import { Client } from "@xone/contracts/client";
 import type { Event } from "@xone/contracts/event";
 import { Run } from "@xone/contracts/run";
+import { TaskList } from "@xone/contracts/task-list";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   sessionGet: vi.fn(),
   upload: vi.fn(),
   reply: vi.fn(),
+  tasks: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -33,6 +35,7 @@ vi.mock("@/app/_lib/client", () => ({
       create: (...args: unknown[]) => mocks.sessionCreate(...args),
       get: (...args: unknown[]) => mocks.sessionGet(...args),
       upload: (...args: unknown[]) => mocks.upload(...args),
+      tasks: (...args: unknown[]) => mocks.tasks(...args),
     },
     run: {
       create: (...args: unknown[]) => mocks.create(...args),
@@ -139,6 +142,7 @@ beforeEach(() => {
   mocks.agUi.mockResolvedValue(undefined);
   mocks.input.mockResolvedValue(undefined);
   mocks.cancel.mockResolvedValue(undefined);
+  mocks.tasks.mockResolvedValue(TaskList.empty());
 });
 
 it("starts one run of the shown revision in a session bound to it", async () => {
@@ -388,4 +392,23 @@ it("keeps a file attached for the next message across a reload", async () => {
   expect(await screen.findByText("next.csv")).toBeInTheDocument();
   expect(mocks.upload).not.toHaveBeenCalled();
   expect(mocks.create).not.toHaveBeenCalled();
+});
+
+it("shows the session's stored task list, which a person's edit leaves no event for", async () => {
+  mocks.create.mockResolvedValue(run());
+  mocks.sessionGet.mockResolvedValue({ runs: [run()] });
+  mocks.tasks.mockResolvedValue({
+    ...TaskList.empty(),
+    revision: 2,
+    objective: "Ship the <i>order</i>",
+    items: [{ text: "Pack it", status: "doing" }],
+  });
+  render(<Harness />);
+
+  type("Task", "Say hello");
+  await start();
+
+  expect(await screen.findByText("Ship the <i>order</i>")).toBeInTheDocument();
+  expect(screen.getByText("Pack it")).toBeInTheDocument();
+  expect(mocks.tasks).toHaveBeenCalledWith(SESSION_ID);
 });

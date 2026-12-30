@@ -16,15 +16,20 @@ import { ConnectFlow } from "@xone/contracts/connect-flow";
 import type { Run } from "@xone/contracts/run";
 import { RunConnectionControls } from "@xone/ui/components/run-connection-controls";
 import { RunInputForm } from "@xone/ui/components/run-input-form";
+import { TaskListView } from "@xone/ui/components/task-list";
+import { useTaskList } from "@xone/ui/components/use-task-list";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { FormSection } from "@/app/_components/form-section";
 import { RunContext } from "@/app/_components/run-context";
 import { RunOutcome, type RunActions } from "@/app/_components/run-outcome";
+import { client } from "@/app/_lib/client";
 import { useRunEvents } from "@/app/_lib/use-run-events";
 import classes from "./agent-editor.module.css";
 import type { DraftSession } from "./use-draft-session";
+
+const loadTasks = async (sessionID: string) => client.session.tasks(sessionID);
 
 /** A test conversation with the saved draft, which changes nothing in production. */
 export function AgentTestPanel({
@@ -44,6 +49,13 @@ export function AgentTestPanel({
   const composer = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const { checkRevision, revision } = session;
+  const tasks = useTaskList({
+    sessionID: session.sessionID,
+    load: loadTasks,
+    live: session.tasks,
+    // A new run or the end of one is when the stored list may have moved.
+    refresh: `${session.latest?.id}:${session.running}`,
+  });
   const [blocked, setBlocked] = useState<{
     revision?: number;
     reason: string;
@@ -216,6 +228,29 @@ export function AgentTestPanel({
             </Turn>
           ),
         )}
+
+        {tasks.failed && !tasks.list && (
+          <Group gap="xs" role="status">
+            <Text size="sm">{t("tasksUnread")}</Text>
+            <Button size="compact-xs" variant="subtle" onClick={tasks.retry}>
+              {t("retry")}
+            </Button>
+          </Group>
+        )}
+        {tasks.list &&
+          (tasks.list.objective || tasks.list.items.length > 0) && (
+            <Stack
+              component="section"
+              gap="xs"
+              aria-label={t("tasks")}
+              style={{ maxHeight: "30vh", overflowY: "auto" }}
+            >
+              <Text size="xs" fw={600} c="dimmed">
+                {t("tasks")}
+              </Text>
+              <TaskListView list={tasks.list} />
+            </Stack>
+          )}
 
         <Stack gap="sm" className={classes.composer}>
           {!session.running && session.hasForm && (

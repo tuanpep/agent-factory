@@ -69,6 +69,8 @@ const allowed = [
   session.remove,
   session.upload,
   session.branch,
+  session.tasks,
+  session.saveTasks,
   settings.preferences,
   settings.updatePreferences,
   permission.reply,
