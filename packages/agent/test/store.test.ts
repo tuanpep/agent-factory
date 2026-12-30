@@ -79,6 +79,104 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.readResult("run_a", "res_1")).toBeUndefined()
     })
 
+    test("saves a session's task list by compare-and-swap, keeping the revision through a clear", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.createSession({ id: "ses_a", agentID: "a", agent: "a", title: "t" })
+      const value = {
+        objective: "Ship it",
+        items: [
+          { text: "Write", status: "doing" as const },
+          { text: "Test", status: "open" as const },
+        ],
+        by: "agent" as const,
+        tainted: false,
+      }
+      const cleared = { objective: "", items: [], by: "person" as const, tainted: false }
+
+      expect(await store.getTaskList("ses_a")).toBeUndefined()
+      expect(await store.saveTaskList("ses_a", 1, value)).toEqual({ kind: "conflict", current: undefined })
+      expect(await store.saveTaskList("ses_a", 0, value)).toEqual({ kind: "ok", list: { ...value, revision: 1 } })
+      expect(await store.getTaskList("ses_a")).toEqual({ ...value, revision: 1 })
+      expect(await store.saveTaskList("ses_a", 0, cleared)).toEqual({
+        kind: "conflict",
+        current: { ...value, revision: 1 },
+      })
+
+      expect(await store.saveTaskList("ses_a", 1, cleared)).toEqual({ kind: "ok", list: { ...cleared, revision: 2 } })
+      expect(await store.getTaskList("ses_a")).toEqual({ ...cleared, revision: 2 })
+      // A writer from before the first save does not get in again after a clear.
+      expect(await store.saveTaskList("ses_a", 0, value)).toMatchObject({ kind: "conflict" })
+      expect(await store.saveTaskList("ses_a", 2, value)).toMatchObject({ kind: "ok", list: { revision: 3 } })
+    })
+
+    test("of two concurrent writers of a task list, one wins and the other sees its list", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.createSession({ id: "ses_a", agentID: "a", agent: "a", title: "t" })
+      // The first round inserts the row, the second updates it.
+      for (const revision of [0, 1]) {
+        const results = await Promise.all(
+          ["one", "two"].map((objective) =>
+            store.saveTaskList("ses_a", revision, { objective, items: [], by: "agent", tainted: false }),
+          ),
+        )
+        const stored = await store.getTaskList("ses_a")
+        expect(stored?.revision).toBe(revision + 1)
+        expect(results.map((result) => result.kind).toSorted()).toEqual(["conflict", "ok"])
+        expect(results.find((result) => result.kind === "ok")).toEqual({ kind: "ok", list: stored! })
+        expect(results.find((result) => result.kind === "conflict")).toEqual({ kind: "conflict", current: stored })
+      }
+    })
+
+    test("saves a run's task list only while its owner holds the running run", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.createSession({ id: "ses_a", agentID: "a", agent: "a", title: "t" })
+      const run = { task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1", sessionID: "ses_a" }
+      await store.continueSession({ ...run, id: "run_a" }, null)
+      const value = { objective: "o", items: [], by: "agent" as const, tainted: true }
+      const save = (revision: number, owner: string) =>
+        store.saveTaskList("ses_a", revision, value, { runID: "run_a", owner })
+
+      expect(await save(0, "proc_2")).toEqual({ kind: "lost" })
+      expect(await save(0, "proc_1")).toMatchObject({ kind: "ok" })
+      expect(await store.adopt("run_a", "proc_1", "proc_2")).toBe(true)
+      expect(await save(1, "proc_1")).toEqual({ kind: "lost" })
+      expect(await store.getTaskList("ses_a")).toEqual({ ...value, revision: 1 })
+      expect(await save(1, "proc_2")).toMatchObject({ kind: "ok" })
+
+      await store.finish("run_a", "proc_2", {
+        status: "completed",
+        answer: "",
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: TokenUsage.empty(),
+        messages: [],
+      })
+      expect(await save(2, "proc_2")).toEqual({ kind: "lost" })
+    })
+
+    test("keeps any text in a task list and deletes it with its session", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.createSession({ id: "ses_a", agentID: "a", agent: "a", title: "t" })
+      const value = {
+        objective: "a\u0000b \ud800 \\u0000",
+        items: [{ text: "nul \u0000", status: "done" as const }],
+        by: "person" as const,
+        tainted: false,
+      }
+      await store.saveTaskList("ses_a", 0, value)
+      expect(await store.getTaskList("ses_a")).toEqual({ ...value, revision: 1 })
+
+      expect(await store.deleteSession("ses_a")).toBe(true)
+      expect(await store.getTaskList("ses_a")).toBeUndefined()
+      await expect(store.saveTaskList("ses_a", 0, value)).rejects.toThrow()
+      expect(await store.getTaskList("ses_a")).toBeUndefined()
+    })
+
     test("a session once tainted stays tainted", async () => {
       await using made = await make()
       const store = made.store

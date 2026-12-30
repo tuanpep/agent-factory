@@ -23,6 +23,7 @@ parsing and framing.
 | `evaluation.ts`  | `Evaluation.Policy`, `Info`, `Report`, `Consent`: sampled scoring of delivered runs.                                                                                                                              |
 | `artifact.ts`    | `Artifact.Info`: metadata returned for a ready run artifact.                                                                                                                                    |
 | `session.ts`     | `Session.Info`, `Session.CreateInput`, `UpdateInput`, `ListQuery`, `Page`.                                                                                                                      |
+| `task-list.ts`   | `TaskList.Value`, `Info`: a session's objective and ordered items, with their limits.                                                                                                                |
 | `search.ts`      | `Search.Query`, `Search.Result`: matching conversations, agents and files for the sidebar search.                                                                                               |
 | `permission.ts`  | `Action`, `Ruleset`, `Request`, `Reply` (`once`, `always`, `reject`), `ReplyInput`, `SavedRule`.                                                                                                |
 | `preferences.ts` | `Info`, `UpdateInput`: per-install Chat preferences such as pinned agents.                                                                                                                      |

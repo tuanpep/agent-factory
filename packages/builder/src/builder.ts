@@ -1781,6 +1781,12 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       const values = await runSecretValues(input.runID)
       return options.runs.saveResult(owner, Redact.value(input, values) as Store.ResultInput)
     },
+    saveTaskList: async (sessionID, expectedRevision, value, run) => {
+      // A person's edit has no run, so it is screened like the session's title.
+      const values = run ? await runSecretValues(run.runID) : redactionValues()
+      const safe = Redact.value(value, values) as Parameters<Store.Store["saveTaskList"]>[2]
+      return options.runs.saveTaskList(sessionID, expectedRevision, safe, run)
+    },
     sendMessage: async (runID, message, liveSince, tainted) =>
       options.runs.sendMessage(runID, Redact.text(message, await runSecretValues(runID)), liveSince, tainted),
     relay: (signal) => options.runs.relay(signal),
