@@ -211,6 +211,8 @@ export function create(options: Options) {
       const run = await engine.start({
         ...start,
         request: { caller: callerOf(event), id: event.eventID, digest: event.digest },
+        // A run started since the check above: this message waits for its own turn.
+        whenBusy: "refuse",
       })
       await dispatched(event, run.id)
       return true

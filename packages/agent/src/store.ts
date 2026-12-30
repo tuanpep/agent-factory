@@ -90,7 +90,7 @@ export interface CreateInput {
   triggerID?: string
   /** Server-set origin of the run, inherited by subagent runs. */
   origin?: Run.Origin
-  /** Bound to the run in the same write. Only for runs without a session. */
+  /** Bound to the run in the same write. A taken identity throws `DuplicateRequestError`, creating nothing. */
   request?: RequestInput
   /**
    * The client run that starts it, bound in the same write. A taken client run ID throws `DuplicateRequestError`,
@@ -373,9 +373,16 @@ export interface Store {
   cancelRequested(runIDs: readonly string[]): Promise<string[]>
   /**
    * Keeps a follow-up message for the run's owner to take, on the same conditions as `requestCancel`. A `tainted`
-   * message marks the run's session in the same step.
+   * message marks the run's session in the same step. A `request` identity is bound to the run in the same step too:
+   * a taken one throws `DuplicateRequestError`, keeping nothing.
    */
-  sendMessage(runID: string, message: string, liveSince: number, tainted?: boolean): Promise<boolean>
+  sendMessage(
+    runID: string,
+    message: string,
+    liveSince: number,
+    tainted?: boolean,
+    request?: RequestInput,
+  ): Promise<boolean>
   /** Removes and returns the run's waiting messages, oldest first. Nothing unless `owner` holds the running run. */
   takeMessages(runID: string, owner: string): Promise<QueuedMessage[]>
   /** Hears the signals of every process on this store, this one's included. Returns what stops listening. */
@@ -560,16 +567,17 @@ export function memory(): Store {
     if (!found) throw new Error(`Unknown run ${runID}`)
     return found
   }
+  const bindRequest = (request: RequestInput, runID: string) => {
+    const key = requestKey(request.caller, request.id)
+    if (requests.has(key)) throw new DuplicateRequestError("This request ID is already bound to a run")
+    requests.set(key, { runID, digest: request.digest, caller: request.caller })
+  }
   const insert = (input: CreateInput) => {
     // Checked first, so a refusal leaves no request identity bound.
     const client = input.client
     if (client && threadRuns(client.caller, client.threadID).some((found) => found.clientRunID === client.clientRunID))
       throw new DuplicateRequestError("This run ID is already bound to a run")
-    if (input.request) {
-      const key = requestKey(input.request.caller, input.request.id)
-      if (requests.has(key)) throw new DuplicateRequestError("This request ID is already bound to a run")
-      requests.set(key, { runID: input.id, digest: input.request.digest, caller: input.request.caller })
-    }
+    if (input.request) bindRequest(input.request, input.id)
     const info = initial(input)
     runs.set(input.id, { info, owner: input.owner, events: [] })
     if (client) bindClient({ ...client, runID: input.id })
@@ -731,9 +739,10 @@ export function memory(): Store {
         const run = runs.get(runID)
         return run?.cancelRequested === true && run.info.status === "running"
       }),
-    async sendMessage(runID, message, liveSince, tainted) {
+    async sendMessage(runID, message, liveSince, tainted, request) {
       const run = attended(runID, liveSince)
       if (!run || run.cancelRequested) return false
+      if (request) bindRequest(request, runID)
       ;(run.inbox ??= []).push({ text: message, tainted: tainted === true })
       if (tainted && run.info.sessionID !== null) taint(run.info.sessionID)
       return true

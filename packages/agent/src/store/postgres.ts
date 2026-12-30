@@ -193,7 +193,7 @@ export async function open(url: string): Promise<Store.Store> {
 }
 
 /** Borrows a migrated pool; the caller is responsible for closing it. */
-/** Binds a request identity to the run being stored in the same transaction. */
+/** Binds a request identity to a run in the transaction that stores the run or its queued message. */
 async function bindRequest(tx: SQL, request: Store.RequestInput, runID: string) {
   const bound: unknown[] = await tx`INSERT INTO run_request (caller, request_id, digest, run_id)
     VALUES (${request.caller}, ${request.id}, ${request.digest}, ${runID})
@@ -437,11 +437,13 @@ export function connect(sql: SQL): Store.Store {
         AND id IN (SELECT jsonb_array_elements_text(${JSON.stringify(runIDs)}::text::jsonb))`
       return rows.map((row) => row.id)
     },
-    sendMessage: (runID, message, liveSince, tainted) =>
+    sendMessage: (runID, message, liveSince, tainted, request) =>
       sql.begin(async (tx) => {
         // The row lock makes a racing `finish` either wait for this message or be seen.
         const run = await lockAttended(tx, runID, liveSince)
         if (!run || run.cancel_requested) return false
+        // Throwing rolls the transaction back.
+        if (request) await bindRequest(tx, request, runID)
         await tx`INSERT INTO run_message (run_id, content, tainted)
           VALUES (${runID}, ${json(message)}::text::json, ${tainted === true}::boolean)`
         if (tainted)
