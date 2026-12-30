@@ -42,7 +42,12 @@ export type SystemMessage = {
   taskList?: Pick<TaskList.Info, "revision" | "objective" | "items">
 }
 export type TaskListMessage = SystemMessage & Required<Pick<SystemMessage, "taskList">>
-export type UserMessage = { role: "user"; content: string | Part[] }
+export type UserMessage = {
+  role: "user"
+  content: string | Part[]
+  /** Set when no person wrote it: it holds a background child's answer. */
+  from?: "background"
+}
 export type AssistantMessage = {
   role: "assistant"
   content: string | null

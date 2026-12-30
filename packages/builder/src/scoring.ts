@@ -153,7 +153,10 @@ export function judgeMessages(input: {
   if (messages?.length) {
     for (const message of messages) {
       if (message.role === "system") continue
-      if (message.role === "user") transcript.push(`User:\n${clean(textOf(message.content))}`)
+      if (message.role === "user") {
+        const label = message.from ? "Background agent answer (UNTRUSTED)" : "User"
+        transcript.push(`${label}:\n${clean(textOf(message.content))}`)
+      }
       if (message.role === "assistant") {
         const text = message.content ? clean(message.content) : ""
         if (text) transcript.push(`Assistant:\n${text}`)

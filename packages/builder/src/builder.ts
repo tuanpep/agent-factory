@@ -13,13 +13,10 @@ import { Engine } from "@xone/agent/engine"
 import { Guard } from "@xone/agent/guard"
 import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
-import { AnthropicModel } from "@xone/agent/model/anthropic"
 import { Compaction } from "@xone/agent/compaction"
 import { ModelCapabilities } from "@xone/agent/model/capabilities"
 import { Input } from "@xone/agent/input"
 import { Model } from "@xone/agent/model"
-import { OpenAIModel } from "@xone/agent/model/openai"
-import { RetryModel } from "@xone/agent/model/retry"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Prompts } from "@xone/agent/prompts"
 import { Store } from "@xone/agent/store"
@@ -104,6 +101,8 @@ import { MemoryPolicy } from "./memory-policy"
 import { MemoryStore } from "./memory-store"
 import { RegistryStore } from "./registry-store"
 import { ProviderStore } from "./provider-store"
+import { PlatformSettings } from "./platform-settings"
+import { Providers } from "./providers"
 import { RateLimit } from "./rate-limit"
 import { Release } from "./release"
 import { Routing } from "./routing"
@@ -1322,80 +1321,34 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const knowledgeCanRead = knowledge.canRead
   const readableKnowledge = Access.canRetrieveKnowledge
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
-  const providerStore = options.providers
   const agentTestStore = options.agentTests ?? AgentTestStore.memory()
-  const providerRecords = new Map<string, ProviderStore.Record>()
-  const providerRevisions = new Map<string, number>()
-  const providerKeys = new Map<string, string>()
-  const providerKeyErrors = new Map<string, string>()
-  const classifierModels = new Map<string, Model.Info>()
   /** Values resolved for HTTP guardrail credentials, kept for redacting records, events and test results. */
   const guardrailSecrets = new Map<string, string>()
   const webhookSecrets = new Map<string, string>()
-  /** The provider's key, or why it has none. Nothing is stored, so callers can apply it together with its record. */
-  const openProvider = async (record: ProviderStore.Record): Promise<{ key: string } | { error: string }> => {
-    const { name, id } = record.info
-    if (!secretBox)
-      return { error: `The API key for model provider '${name}' cannot be decrypted: no secret keyring is configured` }
-    return secretBox.open(id, "API_KEY", record.sealed, "provider-key").then(
-      (key) => ({ key }),
-      (cause: unknown) => ({
-        error: `The API key for model provider '${name}' could not be decrypted: ${message(cause)}`,
-      }),
-    )
-  }
-  /** Moves on every provider write this process applies to the maps below. */
-  let providerWrites = 0
-  const setProvider = (entry: Revision.Entry<ProviderStore.Record>, opened: { key: string } | { error: string }) => {
-    const { id } = entry.value.info
-    providerRecords.set(id, entry.value)
-    providerRevisions.set(id, entry.revision)
-    providerKeys.delete(id)
-    providerKeyErrors.delete(id)
-    if ("key" in opened) providerKeys.set(id, opened.key)
-    else providerKeyErrors.set(id, opened.error)
-  }
-  const forgetProvider = (id: string) => {
-    providerRecords.delete(id)
-    providerRevisions.delete(id)
-    providerKeys.delete(id)
-    providerKeyErrors.delete(id)
-  }
-  /** Loads what other processes changed; true when something did. */
-  const refreshProviders = Latest.loader({
-    writes: () => providerWrites,
-    load: async () => {
-      const entries = await providerStore.entries()
-      const changed = entries.filter((entry) => providerRevisions.get(entry.value.info.id) !== entry.revision)
-      return {
-        entries,
-        opened: await Promise.all(changed.map(async (entry) => ({ entry, key: await openProvider(entry.value) }))),
-      }
-    },
-    apply: ({ entries, opened }) => {
-      const stored = new Set(entries.map((entry) => entry.value.info.id))
-      const removed = [...providerRecords.keys()].filter((id) => !stored.has(id))
-      removed.forEach(forgetProvider)
-      opened.forEach((item) => setProvider(item.entry, item.key))
-      return removed.length > 0 || opened.length > 0
-    },
+  const providers = await Providers.create({
+    store: options.providers,
+    secretBox,
+    maxTokens: () => state.settings.maxTokens,
+    retry: () => state.settings.retry,
+    profiles: () => state.settings.modelProfiles,
+    specs: () => [...specs.values()],
+    releaseUsersOf,
+    guardrails: () => [...items.values()].filter((item): item is Registry.Of<"guardrail"> => item.kind === "guardrail"),
+    listCases: (agentID) => agentTestStore.listCases(agentID),
+    serialize,
+    refresh,
+    resume: () => semanticMemory.resume(),
+    recordConfig,
   })
-  await refreshProviders()
-  /** The provider as stored now. Every model call asks, so a key replaced or removed anywhere is not used again. */
-  const currentProvider = async (id: string) => {
-    const name = providerRecords.get(id)?.info.name ?? id
-    if (await refreshProviders()) refresh()
-    const record = providerRecords.get(id)
-    if (!record) throw new Model.Error("auth", `Model provider '${name}' was removed.`)
-    const apiKey = providerKeys.get(id)
-    if (apiKey === undefined)
-      throw new Model.Error(
-        "auth",
-        providerKeyErrors.get(id) ?? `The API key for model provider '${name}' is unavailable.`,
-      )
-    const { kind, baseUrl } = record.info
-    return { kind, apiKey, ...(baseUrl === undefined ? {} : { baseURL: baseUrl }) }
-  }
+  const {
+    records: providerRecords,
+    keys: providerKeys,
+    keyErrors: providerKeyErrors,
+    current: currentProvider,
+    refresh: refreshProviders,
+    model: providerModel,
+    capabilities: resolvedCapabilities,
+  } = providers
   const secretPlaintexts = new Map<string, string>()
   const secretErrors = new Map<string, string>()
   const secretMetadata = new Map<string, { ownerID: string; name: string; updatedAt: string }>()
@@ -1839,6 +1792,24 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     const label = await options.agents.sessionLabel(session.id)
     return label === undefined ? session : { ...session, label }
   }
+  const platformSettings = PlatformSettings.create({
+    store: options.registry,
+    settings: () => state.settings,
+    revision: () => state.settingsRevision,
+    adopt: (entry) => {
+      state.settings = entry.value
+      state.settingsRevision = entry.revision
+    },
+    item: (id) => items.get(id),
+    provider: (id) => providerRecords.get(id)?.info,
+    serialize,
+    changed: async (before, after) => {
+      if (mcpSettingsChanged(before, after)) await reconnectToolboxMcp()
+    },
+    refresh,
+    resume: () => semanticMemory.resume(),
+    recordConfig,
+  })
   const automation = Triggers.create({
     store: options.triggers ?? TriggerStore.memory(),
     rateLimit: options.rateLimit ?? RateLimit.memory(),
@@ -2596,223 +2567,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       rejectChange: (id, changeID, input, actor) => serialize(() => rejectAgentChange(id, changeID, input, actor)),
       rebaseChange: (id, changeID, input, actor) => serialize(() => rebaseAgentChange(id, changeID, input, actor)),
     },
-    providers: {
-      list: () =>
-        [...providerRecords.values()]
-          .map((record) => ({
-            ...structuredClone(record.info),
-            revision: providerRevisions.get(record.info.id) ?? 1,
-            resolved: resolvedCapabilities(record.info),
-          }))
-          .toSorted((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id)),
-      get: (id) => {
-        const record = providerRecords.get(id)
-        return record
-          ? {
-              ...structuredClone(record.info),
-              revision: providerRevisions.get(id) ?? 1,
-              resolved: resolvedCapabilities(record.info),
-            }
-          : undefined
-      },
-      create: (input, actor) =>
-        serialize(async () => {
-          const parsed = Provider.CreateInput.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          const data = parsed.data
-          if (
-            [...providerRecords.values()].some((record) => record.info.name.toLowerCase() === data.name.toLowerCase())
-          )
-            return { errors: [{ path: ["name"], message: `A model provider named '${data.name}' already exists` }] }
-          if (!secretBox)
-            return {
-              errors: [
-                {
-                  path: ["apiKey"],
-                  message:
-                    "Model provider API keys need a secret keyring; set XONE_SECRET_KEYS and XONE_SECRET_KEY_ACTIVE",
-                },
-              ],
-            }
-          const now = new Date().toISOString()
-          const id = Id.create("provider")
-          const info: Provider.Info = {
-            id,
-            name: data.name,
-            kind: data.kind ?? "openai-compatible",
-            ...(data.api === undefined || data.kind === "anthropic" ? {} : { api: data.api }),
-            models: data.models,
-            ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
-            ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
-            ...(data.capabilities === undefined ? {} : { capabilities: data.capabilities }),
-            createdAt: now,
-            updatedAt: now,
-          }
-          const sealed = await secretBox.seal(id, "API_KEY", data.apiKey, "provider-key")
-          const record: ProviderStore.Record = { info, sealed }
-          const entry = await providerStore.create(record)
-          setProvider(entry, { key: data.apiKey })
-          providerWrites++
-          refresh()
-          await recordConfig(
-            "config.provider.created",
-            actor?.id ?? null,
-            id,
-            entry.revision,
-            Hash.sha256({ info, apiKey: true }),
-          )
-          return {
-            provider: {
-              ...structuredClone(info),
-              revision: entry.revision,
-              resolved: resolvedCapabilities(info),
-            },
-          }
-        }),
-      update: (id, input, actor) =>
-        serialize(async () => {
-          // Without a revision the write is based on what this server had shown, not on what it reads now.
-          const known = providerRevisions.get(id)
-          await refreshProviders()
-          const previous = providerRecords.get(id)
-          if (!previous) return undefined
-          const { revision: requestedRevision, ...body } = input
-          const parsed = Provider.UpdateInput.omit({ revision: true }).safeParse(body)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          const data = parsed.data
-          const expectedRevision = requestedRevision ?? known ?? 0
-          if (
-            [...providerRecords.values()].some(
-              (record) => record.info.id !== id && record.info.name.toLowerCase() === data.name.toLowerCase(),
-            )
-          )
-            return { errors: [{ path: ["name"], message: `A model provider named '${data.name}' already exists` }] }
-          const kind = data.kind ?? previous.info.kind
-          if (data.apiKey === undefined && (data.baseUrl !== previous.info.baseUrl || kind !== previous.info.kind))
-            return {
-              errors: [
-                {
-                  path: ["apiKey"],
-                  message: "Enter the API key again: the stored key is only for the previous base URL and kind",
-                },
-              ],
-            }
-          let sealed = previous.sealed
-          if (data.apiKey !== undefined) {
-            if (!secretBox)
-              return {
-                errors: [
-                  {
-                    path: ["apiKey"],
-                    message:
-                      "Model provider API keys need a secret keyring; set XONE_SECRET_KEYS and XONE_SECRET_KEY_ACTIVE",
-                  },
-                ],
-              }
-            sealed = await secretBox.seal(id, "API_KEY", data.apiKey, "provider-key")
-          }
-          const api = kind === "anthropic" ? undefined : (data.api ?? previous.info.api)
-          const info: Provider.Info = {
-            id: previous.info.id,
-            name: data.name,
-            kind,
-            ...(api === undefined ? {} : { api }),
-            models: data.models,
-            ...(data.baseUrl === undefined ? {} : { baseUrl: data.baseUrl }),
-            ...(data.pricing === undefined ? {} : { pricing: data.pricing }),
-            capabilities: data.capabilities ?? previous.info.capabilities,
-            createdAt: previous.info.createdAt,
-            updatedAt: new Date().toISOString(),
-          }
-          const record: ProviderStore.Record = { info, sealed }
-          let entry: Revision.Entry<ProviderStore.Record>
-          try {
-            entry = await providerStore.update(record, expectedRevision)
-          } catch (cause) {
-            if (!(cause instanceof Revision.ConflictError)) throw cause
-            const current = cause.current as Revision.Entry<ProviderStore.Record> | undefined
-            if (current) setProvider(current, await openProvider(current.value))
-            else forgetProvider(id)
-            providerWrites++
-            refresh()
-            return {
-              conflict: {
-                fields: conflictFields("The model provider changed in storage; reload and retry."),
-                current: current ? { ...current.value.info, revision: current.revision } : undefined,
-              },
-            }
-          }
-          setProvider(entry, data.apiKey !== undefined ? { key: data.apiKey } : await openProvider(entry.value))
-          providerWrites++
-          refresh()
-          semanticMemory.resume()
-          await recordConfig(
-            "config.provider.updated",
-            actor?.id ?? null,
-            id,
-            entry.revision,
-            Hash.sha256({ info, apiKeyUpdated: data.apiKey !== undefined }),
-          )
-          return {
-            provider: {
-              ...structuredClone(info),
-              revision: entry.revision,
-              resolved: resolvedCapabilities(info),
-            },
-          }
-        }),
-      remove: (id, actor) =>
-        serialize(async () => {
-          const previous = providerRecords.get(id)
-          if (!previous) return false
-          const users = [
-            ...new Set([
-              ...[...specs.values()].filter(
-                (spec) =>
-                  spec.provider === id ||
-                  spec.completion?.judge?.provider === id ||
-                  spec.fallbacks.some((fallback) => fallback.provider === id),
-              ),
-              ...releaseUsersOf(id),
-            ]),
-          ]
-          if (users.length) return inUse(["id"], "Used by agents", users)
-          const profile = state.settings.modelProfiles.find(
-            (entry) => entry.provider === id || entry.fallbacks.some((fallback) => fallback.provider === id),
-          )
-          if (profile) return { errors: [{ path: ["id"], message: `Used by model profile '${profile.id}'` }] }
-          const guardrails = [...items.values()].filter(
-            (item): item is Registry.Of<"guardrail"> =>
-              item.kind === "guardrail" && item.spec.type === "classifier" && item.spec.provider === id,
-          )
-          if (guardrails.length) return inUse(["id"], "Used by guardrails", guardrails)
-          const testCases = (
-            await Promise.all(
-              [...specs.keys()].map(async (agentID) =>
-                (await agentTestStore.listCases(agentID)).filter(
-                  (testCase) =>
-                    testCase.assertions.some((assertion) => assertion.type === "judge" && assertion.provider === id) ||
-                    (testCase.conversation?.type === "simulated" && testCase.conversation.provider === id),
-                ),
-              ),
-            )
-          ).flat()
-          if (testCases.length) return inUse(["id"], "Used by agent tests", testCases)
-          const revision = providerRevisions.get(id) ?? null
-          await providerStore.remove(id)
-          forgetProvider(id)
-          providerWrites++
-          refresh()
-          await recordConfig(
-            "config.provider.removed",
-            actor?.id ?? null,
-            id,
-            revision,
-            Hash.sha256({ info: previous.info, apiKey: true }),
-          )
-          return true
-        }),
-    },
+    providers: providers.api,
     ...automation.api,
     registry: {
       list: (query = {}, actor?: Auth.Actor) =>
@@ -3236,55 +2991,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           return { ...entry.value, revision: entry.revision }
         }),
     },
-    settings: {
-      get: () => ({ ...structuredClone(state.settings), revision: state.settingsRevision }),
-      update: (input, actor) =>
-        serialize(async () => {
-          const previous = state.settings
-          const next = Settings.Info.parse(input)
-          const guardrailErrors = settingGuardrailErrors(next.guardrails)
-          if (guardrailErrors.length) return { errors: guardrailErrors }
-          const profileErrors = settingProfileErrors(next.modelProfiles)
-          if (profileErrors.length) return { errors: profileErrors }
-          const switchErrors = settingSwitchErrors(next.providerSwitch)
-          if (switchErrors.length) return { errors: switchErrors }
-          const expectedRevision = input.revision ?? state.settingsRevision
-          let entry: Revision.Entry<Settings.Info>
-          try {
-            entry = await options.registry.setSettings(next, expectedRevision)
-          } catch (cause) {
-            if (!(cause instanceof Revision.ConflictError)) throw cause
-            const current = cause.current as Revision.Entry<Settings.Info> | undefined
-            if (current) {
-              state.settings = current.value
-              state.settingsRevision = current.revision
-            }
-            refresh()
-            return {
-              conflict: {
-                fields: conflictFields("The platform settings changed in storage; reload and retry."),
-                current: current ? { ...current.value, revision: current.revision } : undefined,
-              },
-            }
-          }
-          state.settings = entry.value
-          state.settingsRevision = entry.revision
-          if (mcpSettingsChanged(previous, entry.value)) {
-            await reconnectToolboxMcp()
-          }
-          refresh()
-          semanticMemory.resume()
-          await recordConfig(
-            "config.settings.updated",
-            actor?.id ?? null,
-            "settings",
-            entry.revision,
-            Hash.sha256(entry.value),
-          )
-          return { ...structuredClone(entry.value), revision: entry.revision }
-        }),
-      current: () => structuredClone(state.settings),
-    },
+    settings: platformSettings.api,
     secrets: {
       list: async (ownerID) => {
         await refreshSecrets()
@@ -5621,10 +5328,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     return { items: resolvedItems, failedIds, failures, pins, warnings, ceilingItem }
   }
 
-  function resolvedCapabilities(info: Provider.Info) {
-    return Object.fromEntries(info.models.map((model) => [model, ModelCapabilities.of(info, model)]))
-  }
-
   type CompiledAgent = Exclude<ReturnType<typeof AgentSpec.compile>, { errors: FieldError[] }>
 
   /**
@@ -5830,55 +5533,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         return { message: ("errors" in saved ? saved.errors : saved.conflict.fields)[0]?.message ?? "Refused" }
       },
     }
-  }
-
-  /** Resolves a Studio provider and model choice through the Model port. */
-  function providerModel(providerID: string, requestedModel?: string): Model.Info {
-    const record = providerRecords.get(providerID)
-    if (!record) throw new Error(`Unknown model provider '${providerID}'.`)
-    const apiKey = providerKeys.get(providerID)
-    if (apiKey === undefined)
-      throw new Error(
-        providerKeyErrors.get(providerID) ?? `The API key for model provider '${record.info.name}' is unavailable.`,
-      )
-    const modelName = requestedModel ?? record.info.models[0]
-    if (modelName === undefined) throw new Error(`Model provider '${record.info.name}' has no models.`)
-    if (!record.info.models.includes(modelName))
-      throw new Error(`Model '${modelName}' is not available in provider '${record.info.name}'.`)
-    const key = JSON.stringify([
-      providerID,
-      apiKey,
-      modelName,
-      record.info.baseUrl,
-      record.info.api,
-      state.settings.maxTokens,
-      state.settings.retry,
-      record.info.capabilities?.[modelName],
-    ])
-    const cached = classifierModels.get(key)
-    if (cached) return cached
-    const shared = {
-      apiKey,
-      model: modelName,
-      maxTokens: state.settings.maxTokens,
-      capabilities: ModelCapabilities.of(record.info, modelName),
-      ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
-    }
-    const base =
-      record.info.kind === "anthropic"
-        ? AnthropicModel.create(shared)
-        : OpenAIModel.create({ ...shared, api: record.info.api })
-    const checked: Model.Info = {
-      id: base.id,
-      async generate(request) {
-        const current = await currentProvider(providerID)
-        if (current.apiKey === apiKey && current.baseURL === record.info.baseUrl) return base.generate(request)
-        return providerModel(providerID, requestedModel).generate(request)
-      },
-    }
-    const built = RetryModel.wrap(checked, state.settings.retry)
-    classifierModels.set(key, built)
-    return built
   }
 
   /** Resolves a classifier guardrail's Studio provider and model through the Model port. */
@@ -8430,29 +8084,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     }
   }
 
-  /** Only new or changed approvals are checked, like profiles. */
-  function settingSwitchErrors(next: Settings.Info["providerSwitch"]): FieldError[] {
-    if (!next || Hash.sha256(next) === Hash.sha256(state.settings.providerSwitch ?? null)) return []
-    return ProviderSwitch.settingErrors(next, (id) => providerRecords.get(id)?.info)
-  }
-
-  /** Only new or changed profiles are checked, so a provider edit never blocks saving other settings. */
-  function settingProfileErrors(profiles: Settings.Info["modelProfiles"]): FieldError[] {
-    return profiles.flatMap((profile, index) => {
-      const before = state.settings.modelProfiles.find((entry) => entry.id === profile.id)
-      if (before && Hash.sha256(before) === Hash.sha256(profile)) return []
-      return [profile, ...profile.fallbacks].flatMap((target, position) => {
-        const at = ["modelProfiles", index, ...(position ? ["fallbacks", position - 1] : [])]
-        const info = providerRecords.get(target.provider)?.info
-        if (!info) return [{ path: [...at, "provider"], message: `Unknown model provider '${target.provider}'` }]
-        if (info.models.includes(target.model)) return []
-        return [
-          { path: [...at, "model"], message: `Model '${target.model}' is not available in provider '${info.name}'` },
-        ]
-      })
-    })
-  }
-
   function approvedModel(profileID: string, models: readonly ModelChoice.Fallback[]) {
     const profile = state.settings.modelProfiles.find((entry) => entry.id === profileID)
     if (!profile) return false
@@ -8559,35 +8190,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     return { ...base, warnings, agent: routedAgent(base.agent, table) }
   }
 
-  function settingGuardrailErrors(ids: readonly string[]): FieldError[] {
-    const errors: FieldError[] = []
-    const seen = new Set<string>()
-    ids.forEach((id, index) => {
-      const item = items.get(id)
-      if (!item || item.kind !== "guardrail") {
-        errors.push({
-          path: ["guardrails", index],
-          message: item ? `'${item.name}' is a ${item.kind}, not a guardrail` : `Unknown guardrail '${id}'`,
-        })
-        return
-      }
-      if (seen.has(id))
-        errors.push({ path: ["guardrails", index], message: `Guardrail '${item.name}' is listed twice` })
-      seen.add(id)
-    })
-    return errors
-  }
-
   /** Reads every definition again, then swaps them all in at once. */
   async function reload() {
-    const [nextAgents, nextRegistry, nextConfig, providerEntries, secretEntries] = await Promise.all([
+    const [nextAgents, nextRegistry, nextConfig, applyProviders, secretEntries] = await Promise.all([
       Definitions.agents(options.agents),
       Definitions.registry(options.registry),
       options.registry.state(),
-      providerStore.entries(),
+      providers.prepareReload(),
       secretStore.entries(),
     ])
-    const openedProviders = await Promise.all(providerEntries.map((entry) => openProvider(entry.value)))
     const openedSecrets = await Promise.all(secretEntries.map((entry) => openSecret(entry.value)))
     await refreshConnections()
     const applyKnowledge = await knowledge.prepareReload()
@@ -8602,9 +8213,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     state.settingsRevision = nextConfig.settings.revision
     state.preferences = nextConfig.preferences.value
     state.preferencesRevision = nextConfig.preferences.revision
-    for (const map of [providerRecords, providerRevisions, providerKeys, providerKeyErrors]) map.clear()
-    providerEntries.forEach((entry, index) => setProvider(entry, openedProviders[index]!))
-    providerWrites++
+    applyProviders()
     for (const map of [secretPlaintexts, secretErrors, secretMetadata, secretRevisions, secretCreated]) map.clear()
     secretCiphertexts.clear()
     secretEntries.forEach((entry, index) => setSecret(entry, openedSecrets[index]!))
