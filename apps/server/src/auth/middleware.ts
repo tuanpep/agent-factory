@@ -177,6 +177,7 @@ export const AGENT_KEY_ROUTES = new Set([
   "run.download",
   "run.events",
   "run.agUi",
+  "run.agUiRun",
   "integration.status",
   "mcp.post",
   "mcp.stream",

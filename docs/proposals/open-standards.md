@@ -29,7 +29,8 @@ every **W** claim at its source before building.
 | OpenAPI description of our API | Planned |
 | Forwarding `traceparent` | Planned |
 | SBOM and SLSA provenance | Planned |
-| AG-UI input, MCP Apps | Planned, later |
+| AG-UI input | Built |
+| MCP Apps | Planned, later |
 | SCIM, SAML, AuthZEN, OCSF, CloudEvents, AsyncAPI, AI Catalog, MCP Registry, Arazzo, Problem Details, OWASP agentic list | [Trigger only](#when-a-customer-or-feature-needs-it) |
 
 ## Verdict
@@ -51,7 +52,7 @@ Sizes are relative guesses, not estimates.
 
 | Standard | Where | Gap |
 | --- | --- | --- |
-| AG-UI 1.0 | `GET /api/runs/:runID/ag-ui`, `packages/contracts/src/ag-ui.ts` | A stock client can read a run but not start or resume one |
+| AG-UI 1.0 | `GET /api/runs/:runID/ag-ui`, `packages/contracts/src/ag-ui.ts` | No client-side tools, state or context; text input only; `POST /api/agents/:agentID/ag-ui` starts and resumes |
 | MCP 2026-07-28 and 2025 revisions | `packages/agent/src/tool/mcp.ts`, `apps/server/src/mcp/server.ts` | No OAuth discovery; the client reads no resources |
 | Agent Skills | `apps/cli/src/formats.ts` and registry import/export | Extra `metadata` is dropped; scripts are read, never run |
 | OpenTelemetry GenAI over OTLP | `apps/server/src/telemetry.ts` | Conventions are still "Development", so names can change |
@@ -129,8 +130,6 @@ The latest published OpenAPI version is 3.2.1.
 
 ## Also worth doing later
 
-- **AG-UI input:** a `POST` that takes `RunAgentInput` and `resume`. AG-UI continues in a new run while ours stays
-  waiting, so the mapping needs design.
 - **MCP Apps:** interactive tool UI in a sandboxed frame. Our MCP client must read resources first.
 
 ## When a customer or feature needs it

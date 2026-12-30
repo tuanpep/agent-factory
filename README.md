@@ -1350,8 +1350,8 @@ Lifecycle rules:
 - Runs outlive the browser tab. Closing the page only stops listening.
 - Chat and Studio follow `GET /api/runs/:runID/ag-ui`. The SSE `data` is one AG-UI 1.0 event. First-party reconnect
   uses `?after=<expansion seq>` or `Last-Event-ID`; that sequence counts AG-UI frames produced from stored events, not
-  the native event `seq`. A stock AG-UI client can read the stream and cannot resume it: HTTP+SSE AG-UI has no
-  resumption, and this route is a GET of a run the server already owns.
+  the native event `seq`. This route is a GET of a run the server already owns; an AG-UI front end starts and resumes
+  runs on the `POST` route under [AG-UI front ends](#ag-ui-front-ends).
 - A run that waits ends its AG-UI run with `outcome.type: "interrupt"`, listing every wait open at that moment, after a
   `STATE_SNAPSHOT` (always empty) and a `MESSAGES_SNAPSHOT` of this run's messages. Each interrupt has `reason`
   `tool_call` (approval), `input_required` (question), `confirmation` (review), `yellowduck:connection` or
@@ -1404,6 +1404,32 @@ Lifecycle rules:
   refuses to start on a database with a newer store schema.
 - If the database fails during a run, that run ends as `failed`. An outcome that could not be stored is stored by the
   next recovery sweep.
+
+## AG-UI front ends
+
+Point an AG-UI 1.0 client, such as `HttpAgent` of `@ag-ui/client`, at `POST /api/agents/:agentID/ag-ui` with a personal
+access token (`write` scope) or an agent API key as the bearer token. The body is `RunAgentInput` and the answer is the
+SSE stream of one AG-UI run, under the client's `threadId` and `runId`.
+
+- A thread is a Yellow Duck session, made by its first message. Thread and run IDs belong to the caller and the agent in
+  the address: the same `threadId` from another user names another thread.
+- The server's history is the truth. Only the last entry of `messages` is read, which must be a user message with text;
+  earlier entries are ignored, whatever they say.
+- `tools`, `context` and `state` must be absent or empty, otherwise the request is refused with 400: tools run on the
+  server, and Yellow Duck shares no state. `forwardedProps`, `parentRunId` and `protocolVersion` are ignored.
+- A run that waits ends the stream with the interrupts. Continue with `resume`, one entry for every open interrupt:
+  `status: "resolved"` with the `payload` its `responseSchema` describes (`{action, data}`), or `status: "cancelled"`,
+  which rejects it (a question has nothing to reject with: answer it, or cancel the run). `messages` is not read then.
+  Every entry is checked before any is applied: a missing or unknown interrupt, or an answer to one that was already
+  answered otherwise, is refused and changes nothing. While the run goes on, the thread takes no new message (409).
+- Yellow Duck keeps one run where AG-UI starts a new one on each resume. The client's run IDs are stored beside ours.
+  The same request sent again with the same `runId` streams the same run and does nothing else; a `runId` used with
+  other input is refused (409). A resumed stream holds only what is new and repeats no `TOOL_CALL_START`.
+- No `MESSAGES_SNAPSHOT` is sent: a client would replace its whole thread with one run's messages.
+- Access is that of starting a run and answering its requests over HTTP. An agent API key may only start new runs, so
+  each of its threads takes one message and it cannot `resume`; the key's user answers in Yellow Duck. A key run is
+  unattended and rejects its own asks unless `unattended.onAsk` is `wait`. A bound integration key is refused.
+- The body may be up to 8 MiB, since clients send their whole conversation. Closing the stream does not cancel the run.
 
 ## Saved preferences
 
@@ -1585,7 +1611,8 @@ field is the agent's name at the time, for display.
 | `POST /api/artifacts/:artifactID/links`                              | Create a signed, expiring download link for one artifact (`Artifact.LinkInput`; default one hour).                                                                                                                                       |
 | `GET /api/artifacts/:artifactID/download`                            | Public signed artifact download; requires a valid `?token=` from the links route.                                                                                                                                                        |
 | `GET /api/runs/:runID/events`                                  | SSE of the stored event log. `?after=<seq>` or `Last-Event-ID`. Replays, then follows, ends at `run.finished`.                                                                                                     |
-| `GET /api/runs/:runID/ag-ui`                                   | AG-UI 1.0 SSE for the same run. Chat and Studio use this. `?after=` is the expansion seq. An interrupt ends the stream; the run stays waiting. Dropping the stream does not cancel. A stock AG-UI client cannot resume. |
+| `GET /api/runs/:runID/ag-ui`                                   | AG-UI 1.0 SSE for the same run. Chat and Studio use this. `?after=` is the expansion seq. An interrupt ends the stream; the run stays waiting. Dropping the stream does not cancel. |
+| `POST /api/agents/:agentID/ag-ui`                              | Start or resume a run from an AG-UI `RunAgentInput` and stream it. See [AG-UI front ends](#ag-ui-front-ends). |
 | `POST /api/runs/:runID/cancel`                                 | Cancel a running run. Its user or an admin only.                                                                                                                                                                      |
 | `GET /api/runs/:runID/writes`                                  | The run's write records, oldest first. Its user or an admin only.                                                                                                                                                     |
 | `POST /api/runs/:runID/writes/:writeID/review`                 | Record once whether an unknown write was applied: `{ outcome, reference?, url? }`.                                                                                                                                    |

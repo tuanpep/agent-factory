@@ -56,6 +56,7 @@ import { oauthMetadataHandlers } from "./handlers/oauth-metadata"
 import { oauthClientHandlers } from "./handlers/oauth-client"
 import { providerHandlers } from "./handlers/provider"
 import { registryHandlers } from "./handlers/registry"
+import { agUiHandlers } from "./handlers/ag-ui"
 import { runHandlers } from "./handlers/run"
 import { scoreHandlers } from "./handlers/score"
 import { searchHandlers } from "./handlers/search"
@@ -90,6 +91,9 @@ const UPLOAD =
   /^\/api\/(registry\/(?:[^/]+\/files|import)|agents\/import|sessions\/[^/]+\/files|knowledge\/[^/]+\/documents)$/
 /** Agent Plugin packages arrive as base64 file lists. */
 const PLUGIN = /^\/api\/plugins\/(preview|apply)$/
+/** An AG-UI client sends its whole conversation with every run, though only the new message is read. */
+const AG_UI = /^\/api\/agents\/[^/]+\/ag-ui$/
+const AG_UI_MAX_BODY_BYTES = 8 * 1024 * 1024
 
 /** Inbound webhook and channel calls get a much smaller JSON body cap than the rest of the API. */
 const WEBHOOK = /^\/api\/(triggers\/webhook\/[^/]+|channels\/[^/]+\/events)$/
@@ -100,14 +104,17 @@ const jsonLimit = limit(MAX_BODY_BYTES)
 const uploadLimit = limit(Math.max(Registry.MAX_FILE_BYTES, Artifact.MAX_UPLOAD_BYTES, Knowledge.MAX_DOCUMENT_BYTES))
 const webhookLimit = limit(Trigger.WEBHOOK_MAX_BODY_BYTES)
 const pluginLimit = limit(AgentPlugin.MAX_UPLOAD_BODY_BYTES)
+const agUiLimit = limit(AG_UI_MAX_BODY_BYTES)
 const routeLimit = (method: string, path: string) =>
   method === "POST" && UPLOAD.test(path)
     ? uploadLimit
-    : method === "POST" && PLUGIN.test(path)
-      ? pluginLimit
-      : method === "POST" && WEBHOOK.test(path)
-        ? webhookLimit
-        : jsonLimit
+    : method === "POST" && AG_UI.test(path)
+      ? agUiLimit
+      : method === "POST" && PLUGIN.test(path)
+        ? pluginLimit
+        : method === "POST" && WEBHOOK.test(path)
+          ? webhookLimit
+          : jsonLimit
 
 type Application = {
   builder: Builder.Info
@@ -548,6 +555,7 @@ export function create(
       .route("/", providerHandlers(app))
       .route("/", artifactHandlers(app, artifacts, { publicUrl }))
       .route("/", runHandlers(app, artifacts))
+      .route("/", agUiHandlers(app))
       .route("/", scoreHandlers(app))
       .route(
         "/",

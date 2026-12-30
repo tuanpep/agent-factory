@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { SQL } from "bun"
+import { TokenUsage } from "@xone/contracts/token-usage"
 
 import { Store } from "../src/store"
 import { Migrations } from "../src/store/migrations"
@@ -300,6 +301,59 @@ for (const [name, make] of Object.entries(adapters)) {
       await expect(store.continueSession(run("run_2"), "run_1")).rejects.toThrow(Store.DuplicateRequestError)
       expect(await store.getSession("session_a")).toMatchObject({ lastRunID: "run_1" })
       expect((await store.runs("session_a")).map((info) => info.id)).toEqual(["run_1"])
+    })
+
+    test("client threads keep one session and their run IDs, per caller", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.createSession({ id: "session_a", agentID: "x", agent: "x", title: "A" })
+      await store.createSession({ id: "session_b", agentID: "x", agent: "x", title: "B" })
+      expect(await store.thread("ann", "t")).toBeUndefined()
+      expect(await store.bindThread("ann", "t", "session_a")).toBe("session_a")
+      expect(await store.bindThread("ann", "t", "session_b")).toBe("session_a")
+      expect(await store.thread("ann", "t")).toBe("session_a")
+      expect(await store.thread("bob", "t")).toBeUndefined()
+
+      const client = { caller: "ann", threadID: "t", clientRunID: "c1", after: 0, digest: "d" }
+      const run = (id: string) => ({
+        id,
+        task: "t",
+        agentID: "x",
+        agent: "x",
+        model: "m",
+        owner: "proc_1",
+        sessionID: "session_a",
+        client,
+      })
+      const first = await store.continueSession(run("run_1"), null)
+      expect(first).not.toHaveProperty("client")
+      expect(await store.bindClientRun({ ...client, clientRunID: "c2", runID: "run_1", after: 4 })).toBe(true)
+      expect(await store.bindClientRun({ ...client, runID: "run_9" })).toBe(false)
+
+      // A taken run ID creates nothing, continuing a session or not.
+      await expect(store.continueSession(run("run_2"), "run_1")).rejects.toThrow(Store.DuplicateRequestError)
+      await expect(store.create({ ...run("run_3"), sessionID: undefined })).rejects.toThrow(Store.DuplicateRequestError)
+      expect(await store.getSession("session_a")).toMatchObject({ lastRunID: "run_1" })
+      expect(await store.get("run_3")).toBeUndefined()
+      expect(await store.clientRuns("ann", "t")).toEqual([
+        { ...client, runID: "run_1" },
+        { ...client, clientRunID: "c2", runID: "run_1", after: 4 },
+      ])
+      expect(await store.clientRuns("bob", "t")).toEqual([])
+
+      // A deleted session frees its thread; its run IDs stay taken.
+      await store.finish("run_1", "proc_1", {
+        status: "completed",
+        answer: "",
+        steps: 0,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: TokenUsage.empty(),
+        messages: [],
+      })
+      expect(await store.deleteSession("session_a")).toBe(true)
+      expect(await store.thread("ann", "t")).toBeUndefined()
+      expect(await store.clientRuns("ann", "t")).toHaveLength(2)
     })
 
     test("sessions: pins the resolved agent version and policies", async () => {
