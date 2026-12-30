@@ -863,3 +863,33 @@ it("keeps a result schema without an object root until the builder removes it", 
     screen.getByRole("button", { name: "Add result field" }),
   ).toBeEnabled();
 });
+
+it("sets completion rules and saves them to the draft", async () => {
+  const save = stubSaveDraft((body) => draftFromBody(body, 2));
+  renderEditor({ detail: detail(), onReload: vi.fn() });
+
+  fireEvent.click(screen.getByRole("button", { name: /^Completion rules/ }));
+  fireEvent.click(
+    screen.getByRole("switch", { name: /Check answers against these rules/ }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add evidence" }));
+  fireEvent.click(screen.getByRole("combobox", { name: "Evidence 1" }));
+  fireEvent.click(screen.getByText("A tool call succeeded"));
+  fireEvent.change(screen.getByRole("textbox", { name: /Tool name 1/ }), {
+    target: { value: "tickets_create" },
+  });
+  fireEvent.click(
+    screen.getByRole("combobox", { name: "Corrections allowed" }),
+  );
+  fireEvent.click(screen.getByRole("option", { name: "3", hidden: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+
+  await waitFor(() => expect(save.requests).toHaveLength(1));
+  expect(save.requests[0]!.body).toMatchObject({
+    completion: {
+      enabled: true,
+      maxCorrections: 3,
+      evidence: [{ type: "tool", tool: "tickets_create" }],
+    },
+  });
+});

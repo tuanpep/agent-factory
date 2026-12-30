@@ -38,14 +38,19 @@ export const Judge = z.strictObject({
 export type Judge = z.infer<typeof Judge>
 
 /**
- * Rules an answer must meet before it is published. Unmet rules give the agent one feedback turn with writes disabled.
- * Off unless `enabled`.
+ * Rules an answer must meet before it is published. Unmet rules give the agent up to `maxCorrections` feedback turns,
+ * each with writes disabled. Off unless `enabled`.
  */
 export const Policy = z
   .strictObject({
     enabled: z.boolean().default(false),
     evidence: z.array(Evidence).max(20).default([]),
     judge: Judge.optional(),
+    /**
+     * Feedback turns an unmet answer may be given; unset is one. No default is filled in, so a stored agent and its
+     * release hashes stay as they were.
+     */
+    maxCorrections: z.number().int().min(1).max(3).optional(),
   })
   .refine((policy) => !policy.enabled || policy.evidence.length > 0 || policy.judge !== undefined, {
     message: "Add required evidence or a rubric",

@@ -219,7 +219,7 @@ export interface StartedCall {
  * The newest checkpoint version this process continues. Raise it when an older process could not continue one
  * correctly: it then leaves the run for a newer one.
  */
-export const CHECKPOINT_FORMAT = 3
+export const CHECKPOINT_FORMAT = 4
 
 /** How many times one answer or tool request that reached the output limit is asked for again. */
 export const MAX_CONTINUATIONS = 2
@@ -640,7 +640,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       ...record
     } = state
     // A rejected draft was never published, so the conversation does not carry it on.
-    record.messages = Rules.withoutRejected(record.messages, completion?.correction?.feedback)
+    record.messages = Rules.withoutRejected(record.messages, completion)
     void result
     void invalidSubmissions
     void lastSubmissionError
@@ -721,13 +721,19 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       ...(finished.presentation ? { presentation: finished.presentation } : {}),
     }
     const answer = shown.answer
+    const limit = rules.maxCorrections ?? 1
+    const used = Rules.corrections(progress)
     if (progress.verdict?.step !== state.steps) {
       const verdict = await evaluate(options, state, rules, {
         task,
         answer: "output" in valid ? JSON.stringify(valid.output) : answer,
       })
       if (options.signal?.aborted) return cancel()
-      const correct = verdict.outcome === "unmet" && !progress.correction && (await roomToCorrect(options, state))
+      const correct =
+        verdict.outcome === "unmet" &&
+        used < limit &&
+        !Rules.stalled(progress, verdict) &&
+        (await roomToCorrect(options, state))
       progress.verdict = { ...verdict, next: correct ? "correct" : "publish" }
       progress.evaluations = verdict.attempt
       await options.checkpoint?.(snapshot(state))
@@ -742,11 +748,16 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     if (verdict.outcome === "met") return complete(answer)
     const draft = { ...valid, answer, verdict }
     if (verdict.next === "publish") {
-      const unspent = verdict.outcome === "unmet" && !progress.correction
-      return flagged(draft, unspent ? "The run had no budget left for a correction." : undefined)
+      // Turns that were left unused are explained.
+      const unused = verdict.outcome === "unmet" && used < limit
+      const why = Rules.stalled(progress, verdict)
+        ? "The same evidence was still missing, so no further correction was given."
+        : "The run had no budget left for a correction."
+      return flagged(draft, unused ? why : undefined)
     }
-    // One write of the checkpoint, so the turn is never granted twice.
-    const note = Rules.feedback(verdict, state.result !== undefined, Output.SUBMIT_RESULT)
+    // One write of the checkpoint, so a turn is never granted twice.
+    const note = Rules.feedback(verdict, state.result !== undefined, Output.SUBMIT_RESULT, limit - used)
+    if (progress.correction) progress.earlier = [...(progress.earlier ?? []), progress.correction.feedback]
     progress.correction = { feedback: note, draft }
     delete progress.candidate
     delete progress.verdict
@@ -755,7 +766,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     await options.checkpoint?.(snapshot(state))
     return undefined
   }
-  /** The first answer, when the turn given to correct it produced none. */
+  /** The last rejected answer, when the turn given to correct it produced none. */
   const uncorrected = (why: string) =>
     state.completion?.correction
       ? flagged(state.completion.correction.draft, `The correction did not finish: ${why}`)
@@ -903,7 +914,7 @@ async function evaluate(
   if (progress.judging === state.steps) return unavailable("interrupted")
   const prepared = judge.prepare({
     ...candidate,
-    messages: Rules.withoutRejected(state.messages, progress.correction?.feedback),
+    messages: Rules.withoutRejected(state.messages, progress),
     secrets: [...policyOf(options).secrets()],
   })
   if ("unavailable" in prepared) return unavailable(prepared.unavailable)
@@ -1466,8 +1477,9 @@ function clearStarted(state: State, step: number, callID: string) {
 }
 
 function snapshot(state: State): Checkpoint {
-  // Only a run with completion rules needs a process that knows them.
-  return { ...structuredClone(state), format: state.cut ? CHECKPOINT_FORMAT : state.completion ? 2 : 1 }
+  // Only what a run holds decides which processes may continue it: more than one correction, a cut-off reply, rules.
+  const format = state.completion?.earlier ? CHECKPOINT_FORMAT : state.cut ? 3 : state.completion ? 2 : 1
+  return { ...structuredClone(state), format }
 }
 
 type State = Checkpoint & { tainted: boolean }

@@ -24,6 +24,7 @@ import {
 } from "./agent-sections";
 import classes from "./agent-editor.module.css";
 import { BuildNav, BuildSection as Section } from "./build-section";
+import { CompletionSection } from "./completion-section";
 import { InputSection } from "./input-section";
 import { MemorySettingsSection } from "./memory-section";
 import { OutputSection } from "./output-section";
@@ -76,6 +77,7 @@ export function BuildTab({
     tools: t("sections.tools"),
     references: t("workbench.sections.references"),
     io: t("workbench.sections.io"),
+    completion: t("completion.title"),
     memory: t("tabs.memory"),
     permissions: t("sections.permissions"),
   };
@@ -135,6 +137,18 @@ export function BuildTab({
         >
           <InputSection {...fields} />
           <OutputSection {...fields} />
+        </Section>
+        <Section
+          {...sectionProps(
+            "completion",
+            t(
+              summaries.completion
+                ? "workbench.summary.on"
+                : "workbench.summary.off",
+            ),
+          )}
+        >
+          <CompletionSection {...fields} providers={providers} />
         </Section>
         <Section
           {...sectionProps(
