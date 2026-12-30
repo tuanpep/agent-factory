@@ -1,6 +1,6 @@
 export * as Compaction from "./compaction"
 
-import type { Model } from "./model"
+import { Model } from "./model"
 import { Prompts } from "./prompts"
 
 export const SUMMARY_PREFIX = "[Summary of earlier steps]"
@@ -30,7 +30,8 @@ type Measured = { tokens: number; messageCount: number }
  * `Prompts.SUMMARY_SECTIONS`, skips the summary and keeps the history, with any cleared tool results still applied.
  *
  * `keep` is the index of a message that must survive word for word, such as the current task when earlier turns come
- * before it; `kept` says where it ended up. No summary call passes `maxRequestTokens`: what does not fit one call is
+ * before it; `kept` says where it ended up. Task list notices are neither summarized nor kept in a rewritten history:
+ * the caller appends the current list again. No summary call passes `maxRequestTokens`: what does not fit one call is
  * summarized in parts, oldest first, each merged into the summary of those before it.
  */
 export async function compact(
@@ -61,7 +62,7 @@ export async function compact(
   const kept = withoutStaleReasoning(messages, cleared)
   const changed = kept !== messages
   const adjusted = clearedMeasured(messages, kept, options.measured)
-  const unsummarized = changed ? { removed: 0, messages: kept, ...keptAt(options.keep) } : undefined
+  const unsummarized = changed ? { removed: 0, ...rewritten(messages, kept, options.keep) } : undefined
   if (estimate(kept, adjusted) <= options.triggerTokens) return unsummarized
   const old = await originals(messages, cleared, cut, options.keep, options.restore)
   if (old.length < 2) return unsummarized
@@ -69,15 +70,22 @@ export async function compact(
   const summary = await summarize(model, old, options)
   if (summary === undefined) return unsummarized
 
+  const history: Model.Message[] = [
+    ...kept.slice(0, 2),
+    { role: "user", content: `${SUMMARY_PREFIX}\n${summary}` },
+    ...(inside ? [kept[options.keep!]!] : []),
+    ...kept.slice(cut),
+  ]
+  const at = options.keep === undefined || options.keep < 2 ? options.keep : inside ? 3 : options.keep - cut + 3
+  return { removed: old.length, ...rewritten(messages, history, at) }
+}
+
+/** A new history without its task list notices, and where the message at `keep` is in it. */
+function rewritten(original: Model.Message[], history: Model.Message[], keep: number | undefined) {
+  const messages = history.filter((message) => !Model.isTaskList(message))
   return {
-    removed: old.length,
-    messages: withoutStaleReasoning(messages, [
-      ...kept.slice(0, 2),
-      { role: "user", content: `${SUMMARY_PREFIX}\n${summary}` } satisfies Model.Message,
-      ...(inside ? [kept[options.keep!]!] : []),
-      ...kept.slice(cut),
-    ]),
-    ...keptAt(options.keep === undefined || options.keep < 2 ? options.keep : inside ? 3 : options.keep - cut + 3),
+    messages: withoutStaleReasoning(original, messages),
+    ...(keep === undefined ? {} : { kept: keep - history.slice(0, keep).filter(Model.isTaskList).length }),
   }
 }
 
@@ -98,7 +106,7 @@ async function originals(
   const restored = new Set<string>()
   for (const [index, message] of messages.slice(0, cut).entries()) {
     if (message.role === "assistant") message.toolCalls?.forEach((call) => names.set(call.id, call.name))
-    if (index < 2 || index === keep) continue
+    if (index < 2 || index === keep || Model.isTaskList(message)) continue
     if (message.role !== "tool") old.push(message)
     else if (!isCleared(message)) {
       const { resultID } = cleared[index] as Model.ToolMessage
@@ -227,10 +235,6 @@ function dropReasoning(message: Model.AssistantMessage): Model.AssistantMessage 
 
 function sameMessage(left: Model.Message, right: Model.Message) {
   return left === right || JSON.stringify(left) === JSON.stringify(right)
-}
-
-function keptAt(kept: number | undefined) {
-  return kept === undefined ? {} : { kept }
 }
 
 /** Prompt size in tokens: the last measured size plus chars/4 of what came after it, or chars/4 of everything. */

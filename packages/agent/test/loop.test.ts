@@ -317,6 +317,47 @@ describe("Loop", () => {
     expect(trace.some((event) => event.type === "tool.finished" && event.output === Loop.INTERRUPTED)).toBe(true)
   })
 
+  test("a task list notice neither hides a visual note nor withdraws one", async () => {
+    const taskList: Model.Message = {
+      role: "system",
+      content: "",
+      taskList: { revision: 1, objective: "o", items: [] },
+    }
+    const renderer = tool("render", async () => "", {
+      execute: async () => ({
+        output: "Data",
+        presentation: { format: "openui", library: "test", version: 1, document: "d" },
+        fallback: "Done.",
+      }),
+    })
+    const after = async (tools: Tool.Info[], name: string) => {
+      const store = Store.memory()
+      const run = await setup([{ calls: [call(name)] }], tools, { store, maxSteps: 1 }).engine.run({ task: "t" })
+      const checkpoint = (await store.lastCheckpoint(run.runID))!
+      const model = ScriptedModel.create([{ text: "ok" }])
+      await Loop.execute({
+        runID: run.runID,
+        agent: "test",
+        task: "t",
+        tools: Tool.registry(tools),
+        permission: Permission.create({ ruleset: { "*": "allow" }, timeoutMs: 500, publish: () => {} }),
+        maxSteps: 4,
+        model: model.model,
+        resume: { ...checkpoint, messages: [...checkpoint.messages, taskList] },
+        publish: () => {},
+      })
+      return model.requests[0]!.messages
+    }
+
+    const visual = await after([renderer], "render")
+    expect(visual.slice(-2)).toEqual([
+      taskList,
+      { role: "system", content: Prompts.visualNotice("render", Presentation.USE) },
+    ])
+    const plain = await after([tool("read", async () => "data")], "read")
+    expect(plain.at(-1)).toEqual(taskList)
+  })
+
   test("cancelling during the final checkpoint never publishes a completed presentation", async () => {
     const presentation = { format: "openui", library: "test", version: 1, document: "test document" }
     const renderer = tool("render", async () => "", {

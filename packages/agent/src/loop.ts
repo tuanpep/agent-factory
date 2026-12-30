@@ -1758,13 +1758,16 @@ async function generate(
 }> {
   const visual = state.visual?.kind === "single" && state.visual.fallback ? state.visual : undefined
   // Added at the end and kept, so the request before it stays a prefix of this one.
-  const standing = state.messages.findLast((message, index) => index > 0 && message.role === "system")
+  // A task list notice is neither a visual note nor what decides whether one can follow.
+  const standing = state.messages.findLast(
+    (message, index) => index > 0 && message.role === "system" && !Model.isTaskList(message),
+  )
   const notice = visual
     ? Prompts.visualNotice(visual.tool, Presentation.USE)
     : standing && standing.content !== Prompts.VISUAL_NOTICE_WITHDRAWN
       ? Prompts.VISUAL_NOTICE_WITHDRAWN
       : undefined
-  const last = state.messages.at(-1)
+  const last = state.messages.findLast((message) => !Model.isTaskList(message))
   if (notice && (last?.role === "tool" || last?.role === "user"))
     state.messages.push({ role: "system", content: notice })
   let definitions = definitionsOf(options)

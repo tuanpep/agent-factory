@@ -5,6 +5,7 @@ import { Loop } from "../src/loop"
 import { Model } from "../src/model"
 import { OpenAIModel } from "../src/model/openai"
 import { Permission } from "../src/permission"
+import { Prompts } from "../src/prompts"
 import { Tool } from "../src/tool"
 
 const user = (content: string): Model.Message => ({ role: "user", content })
@@ -83,6 +84,19 @@ const model = (id: string, extra: Partial<OpenAIModel.Options> = {}) =>
   })
 
 describe("OpenAIModel on the Responses API", () => {
+  test("sends a task list as a user turn in its place", async () => {
+    script.listed = () => reply([text("ok")])
+    const taskList = { revision: 1, objective: "add up", items: [{ text: "receipts", status: "open" as const }] }
+    await model("listed").generate({
+      messages: [{ role: "system", content: "Be brief." }, user("go"), { role: "system", content: "", taskList }],
+    })
+    expect(seen[0]?.body.input).toEqual([
+      { role: "system", content: "Be brief." },
+      { role: "user", content: "go" },
+      { role: "user", content: Prompts.taskList(taskList) },
+    ])
+  })
+
   test("sends a stateless request and returns neutral calls, usage and replayable reasoning", async () => {
     script.tools = () => reply([reasoning, call])
     const response = await model("tools", {

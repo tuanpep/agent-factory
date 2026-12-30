@@ -231,6 +231,7 @@ async function toItems(
   vision: boolean,
   origin: string,
 ): Promise<OpenAI.Responses.ResponseInputItem[]> {
+  if (Model.isTaskList(message)) return [{ role: "user", content: Prompts.taskList(message.taskList) }]
   if (message.role === "system") return [{ role: "system", content: message.content }]
   if (message.role === "tool")
     return [{ type: "function_call_output", call_id: message.callID, output: message.content }]
@@ -400,7 +401,7 @@ function chatMessages(request: Model.Request, vision: boolean) {
   return Promise.all(
     request.messages.map((message, index) =>
       toWire(
-        message.role === "system" && start !== -1 && index > start
+        message.role === "system" && !Model.isTaskList(message) && start !== -1 && index > start
           ? { role: "user", content: Prompts.systemNotice(message.content) }
           : message,
         request,
@@ -420,6 +421,7 @@ async function toWire(
   request: Model.Request,
   vision: boolean,
 ): Promise<OpenAI.Chat.ChatCompletionMessageParam> {
+  if (Model.isTaskList(message)) return { role: "user", content: Prompts.taskList(message.taskList) }
   if (message.role === "system") return { role: "system", content: message.content }
   if (message.role === "tool") return { role: "tool", tool_call_id: message.callID, content: message.content }
   if (message.role === "user")
