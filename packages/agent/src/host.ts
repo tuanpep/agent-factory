@@ -103,6 +103,8 @@ export interface Options {
   guards?: readonly Guard.Guard[]
   /** Known secret values redacted by the default memory-write guard when a memory is saved. */
   knownSecrets?: (runID: string) => readonly string[]
+  /** Secret values removed from what these people write outside a run (`Engine.Options.secretsOf`). */
+  secretsOf?: Engine.Options["secretsOf"]
   /** Reads workspace attachments referenced by run input and later messages. */
   attachments?: Model.AttachmentSource
   /** Files currently in a run's session workspace, for declared output file checks. */
@@ -259,6 +261,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     ...(options.approveSwitch ? { approveSwitch: options.approveSwitch } : {}),
     ...(options.guards ? { guards: options.guards } : {}),
     ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),
+    ...(options.secretsOf ? { secretsOf: options.secretsOf } : {}),
     ...(options.attachments ? { attachments: options.attachments } : {}),
     ...(options.workspaceFiles ? { workspaceFiles: options.workspaceFiles } : {}),
     redactEphemeral: options.redactEphemeral,

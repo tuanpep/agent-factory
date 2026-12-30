@@ -11,6 +11,7 @@ import { Run } from "../run"
 import { RunAudit } from "../run-audit"
 import { Score } from "../score"
 import { Session } from "../session"
+import { TaskList } from "../task-list"
 import { Wait } from "../wait"
 
 export const artifact = {
@@ -195,6 +196,28 @@ export const session = {
     public: true,
     tag: "Sessions",
     summary: "Rename, pin or archive a conversation",
+  },
+  tasks: {
+    method: "GET",
+    path: "/api/sessions/:sessionID/tasks",
+    response: TaskList.Info,
+    public: true,
+    tag: "Sessions",
+    summary: "Read a conversation's task list",
+    description: "A conversation that never saved a list reads as an empty one at revision 0.",
+  },
+  /** A person's edit. Answers 409 with the stored list when it changed since `revision`. */
+  saveTasks: {
+    method: "PUT",
+    path: "/api/sessions/:sessionID/tasks",
+    body: TaskList.EditInput,
+    response: TaskList.Info,
+    public: true,
+    tag: "Sessions",
+    summary: "Edit or clear a conversation's task list",
+    description:
+      "Send the whole list with the revision you read; an empty objective and no items clears it. " +
+      "A 409 carries the current list. The content passes the agent's input guards and known secrets are removed.",
   },
   remove: {
     method: "DELETE",

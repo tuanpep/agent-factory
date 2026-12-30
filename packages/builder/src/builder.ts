@@ -1724,7 +1724,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       return options.runs.saveResult(owner, Redact.value(input, values) as Store.ResultInput)
     },
     saveTaskList: async (sessionID, expectedRevision, value, run) => {
-      // A person's edit has no run, so it is screened like the session's title.
+      // A person's edit has no run; the engine has already removed their own secrets (`secretsOf`).
       const values = run ? await runSecretValues(run.runID) : redactionValues()
       const safe = Redact.value(value, values) as Parameters<Store.Store["saveTaskList"]>[2]
       return options.runs.saveTaskList(sessionID, expectedRevision, safe, run)
@@ -1940,6 +1940,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     ...(options.attachments ? { attachments: options.attachments } : {}),
     // The run's own list also holds its connections' tokens, which the store redacts.
     knownSecrets: (runID) => [...(runSecrets.get(runID) ?? []), ...redactionValues()],
+    secretsOf: async (userIDs) => {
+      // A secret saved through another process counts too.
+      await refreshSecrets()
+      return [...redactionValues(), ...userIDs.flatMap((userID) => secrets.valuesFor(userID))]
+    },
     redactEphemeral: (runID, event) => ephemeral.redact(runID, event),
     flushEphemeral: (runID) => ephemeral.flush(runID),
   })

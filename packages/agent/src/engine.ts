@@ -35,6 +35,7 @@ import { TaskTool } from "./tool/task"
 import { TasksTool } from "./tool/tasks"
 import { Wait } from "./wait"
 import type { Wait as WaitContract } from "@xone/contracts/wait"
+import type { TaskList } from "@xone/contracts/task-list"
 
 /** Behavior a run snapshots at start. Settings updates apply to later runs, not active ones. */
 export interface Behavior {
@@ -124,6 +125,8 @@ export interface Options {
    * Include every value the run's store redacts: a result is checked against its schema after this redaction.
    */
   knownSecrets?: (runID: string) => readonly string[]
+  /** Secret values that must not be stored in what these people write outside a run, such as a task list edit. */
+  secretsOf?: (userIDs: readonly string[]) => Promise<readonly string[]>
   /** The clock for leases, in epoch milliseconds. Tests pass their own. */
   now?: () => number
   /** How deep delegation may go: a run at this depth cannot use `task`. Defaults to 2. */
@@ -1159,6 +1162,59 @@ export function create(options: Options) {
       ...pins,
     })
     return shown(session)
+  }
+
+  /**
+   * A person's save of a session's task list, screened as a run would show it to the model. Answers a conflict when the
+   * list changed since `edit.revision`, and undefined for a session that does not exist.
+   */
+  async function editTaskList(
+    sessionID: string,
+    { revision, objective, items }: TaskList.EditInput,
+    editorID?: string,
+  ): Promise<Store.TaskListSave | undefined> {
+    const session = await options.store.getSession(sessionID)
+    if (!session) return undefined
+    const current = await options.store.getTaskList(sessionID)
+    if ((current?.revision ?? 0) !== revision) return { kind: "conflict", current }
+    // Clearing takes no screening, so it stays possible when the agent is gone or a guard refuses everything.
+    const cleared = !objective && !items.length
+    const value = cleared ? { objective, items } : await screenEdit(session, { objective, items }, editorID)
+    // What untrusted input put in the list may still be in it after an edit.
+    const tainted = !cleared && current?.tainted === true
+    return options.store.saveTaskList(sessionID, revision, { ...value, by: "person", tainted })
+  }
+
+  async function screenEdit(session: Store.SessionRecord, list: TasksTool.Input, editorID: string | undefined) {
+    const previous = session.lastRunID ? await options.store.get(session.lastRunID) : undefined
+    const held = sessionPin(session, previous)
+    const selector: AgentSelector | undefined =
+      previous?.snapshot?.target?.kind === "draft"
+        ? { draft: true, ...(held?.policyPins?.length ? { policyPins: held.policyPins } : {}) }
+        : held && {
+            ...(held.version === undefined ? {} : { version: held.version }),
+            ...(held.policyPins?.length ? { policyPins: held.policyPins } : {}),
+          }
+    const agent = await resolveAgentBy(previous?.agentID ?? session.agentID, selector)
+    if (!agent)
+      throw new ConflictError("The agent of this conversation is no longer available: its list can only be cleared")
+    const people = [session.userID, editorID].filter((id) => id !== undefined)
+    const secrets = [
+      ...((await options.secretsOf?.(people)) ?? []),
+      ...(previous ? (options.knownSecrets?.(previous.id) ?? []) : []),
+    ].toSorted((a, b) => b.length - a.length)
+    const screened = await TasksTool.screen(
+      { guards: mergedGuards(options.guards, agent.guards), secrets: () => secrets },
+      list,
+      "input",
+      {
+        runID: previous?.id ?? session.id,
+        agentID: agent.id,
+        ...(editorID === undefined ? {} : { userID: editorID }),
+      },
+    )
+    if ("refusal" in screened) throw new InputError(screened.refusal)
+    return screened.value
   }
 
   async function start(input: StartInput) {
@@ -2557,6 +2613,7 @@ export function create(options: Options) {
     start,
     createSession,
     branchSession,
+    editTaskList,
     getSession: async (sessionID: string) => {
       const session = await options.store.getSession(sessionID)
       return session && shown(session)

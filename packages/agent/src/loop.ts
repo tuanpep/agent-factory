@@ -531,27 +531,11 @@ function shownRevision(state: State) {
   return state.messages.findLast(Model.isTaskList)?.taskList.revision ?? 0
 }
 
-/**
- * A task list as it may be saved and shown: the guards of `stage` over its text, then known secrets, then its limits
- * again, since a redaction can lengthen it.
- */
-async function screenTasks(
-  options: Options,
-  list: TasksTool.Input,
-  stage: "input" | "output",
-  meta: Meta = {},
-): Promise<{ value: TasksTool.Input } | { refusal: string; trip: boolean }> {
-  const guards = (options.guards ?? []).filter((guard) => guard.stages.includes(stage) && !guard.answerOnly)
-  const raw = JSON.stringify({ objective: list.objective, items: list.items })
-  const outcome: Guard.Outcome = guards.length
-    ? await Screen.json(policyOf(options), guards, stage, raw, contextOf(options, meta))
-    : { action: "allow", content: raw, findings: [] }
-  await announce(options, outcome, meta.callID)
-  if (stopped(outcome.action)) return { refusal: blockedMessage(outcome), trip: outcome.action === "trip" }
-  const checked = TasksTool.Input.safeParse(parse(Screen.secrets(policyOf(options), outcome.content)))
-  return checked.success
-    ? { value: checked.data }
-    : { refusal: "The task list was not recorded: redacting it broke its limits.", trip: false }
+/** `TasksTool.screen` under the run's guards, with what they reported published. */
+async function screenTasks(options: Options, list: TasksTool.Input, stage: "input" | "output", meta: Meta = {}) {
+  const screened = await TasksTool.screen(policyOf(options), list, stage, contextOf(options, meta))
+  await announceFindings(options, screened.findings, meta.callID)
+  return screened
 }
 
 /** Saves what an `update_tasks` call asked for, against the revision the model was shown. */
