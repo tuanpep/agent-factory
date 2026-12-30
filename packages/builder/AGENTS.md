@@ -103,7 +103,9 @@ live registry, and wires the engine to it. Any save or settings update recompile
 agent keys), `scores.ts` (scorers, judge budget, past-run scoring, feedback, labels and the wiring of sampling),
 `agent-tests.ts` (saved test cases, case generation, case runs, trials and the test queue),
 `providers.ts` (model providers, their sealed keys and the models built from them), `platform-settings.ts` (the settings
-API and what a save checks) and the `marketplace` part of `marketplace.ts`.
+API and what a save checks), `registry-items.ts` (the reusable items: policies, skills, prompt blocks and guardrails,
+their versions, labels, maintainers, change requests, skill files and manifest import) and the `marketplace` part of
+`marketplace.ts`.
 Helpers both `builder.ts` and domains use are in `domains/shared.ts`. `knowledge-bases.ts` is the pattern:
 
 - `create(deps)` returns the domain's part of `Builder.Info` plus only what compiling and previews read from it.

@@ -1,13 +1,30 @@
 import type { Agent } from "@xone/agent/agent"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import type { Auth } from "@xone/contracts/auth"
+import type { Registry } from "@xone/contracts/registry"
 import type { Release as ReleaseContract } from "@xone/contracts/release"
+import type { Webhook } from "@xone/contracts/webhook"
 
 type FieldError = AgentSpecContract.FieldError
 
 /** What a release froze that the engine reads when a run starts, carried on its compiled agent. */
 export type ReleasedAgent = Agent.Info & {
   release?: Pick<ReleaseContract.Platform, "maxTokens" | "compaction" | "toolOutputMaxChars" | "repeatLimit">
+}
+
+/** One change the Builder tells webhook targets about. */
+export interface WebhookFact {
+  event: Webhook.Event
+  action: Webhook.Action
+  itemID: string
+  kind: string
+  name: string
+  version: number
+  label: string
+  hash: string
+  actor?: string
+  from?: number
+  reason?: string
 }
 
 export function message(cause: unknown) {
@@ -46,4 +63,25 @@ export function redactText(text: string, secrets: readonly string[]) {
     .filter((secret) => secret.length > 0)
     .toSorted((a, b) => b.length - a.length)
     .reduce((result, secret) => result.replaceAll(secret, "***"), text)
+}
+
+/** One static-check finding before it is turned into a `Registry.Check` or field error. */
+export interface StaticFinding {
+  level: "error" | "warning"
+  path: FieldError["path"]
+  message: string
+}
+
+export function toRegistryCheck(finding: StaticFinding): Registry.Check {
+  return {
+    level: finding.level,
+    path: finding.path.map(String).join("."),
+    message: finding.message,
+  }
+}
+
+export function fieldErrorsFromFindings(findings: StaticFinding[]): FieldError[] {
+  return findings
+    .filter((finding) => finding.level === "error")
+    .map((finding) => ({ path: finding.path, message: finding.message }))
 }
