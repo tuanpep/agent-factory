@@ -851,12 +851,12 @@ export function connect(sql: SQL): Store {
         WHERE id = ${id} RETURNING id`
       return rows.length > 0
     },
-    async revokeOAuthGrant(id, now, reason) {
+    async revokeOAuthGrant(id, now, reason, actorID) {
       return Database.transaction(sql, async (tx) => {
         const rows = await tx<OAuthGrantRow[]>`UPDATE oauth_grant SET revoked_at = ${now}::timestamptz
           WHERE id = ${id} AND revoked_at IS NULL RETURNING *`
         if (!rows[0]) return false
-        await addEvent(tx, oauthEvent("oauth.revoked", readOAuthGrant(rows[0]), now, reason))
+        await addEvent(tx, oauthEvent("oauth.revoked", readOAuthGrant(rows[0]), now, reason, actorID))
         return true
       })
     },

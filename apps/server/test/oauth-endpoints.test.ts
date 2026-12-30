@@ -590,4 +590,9 @@ test("a person lists and removes their own connected apps, and an admin anyone's
   expect(await mine()).toEqual([])
   const revoked = (await ctx.identity.authEvents()).filter((event) => event.type === "oauth.revoked")
   expect(revoked.map((event) => JSON.parse(event.detail!).reason)).toEqual(["person", "admin"])
+  const exported = await ctx.admin.client.audit.auth({ type: "oauth.revoked" })
+  expect(exported.items.map((item) => [item.reason, item.actor, item.subject])).toEqual([
+    ["admin", ctx.admin.account.id, ctx.account.id],
+    ["person", ctx.account.id, ctx.account.id],
+  ])
 })
