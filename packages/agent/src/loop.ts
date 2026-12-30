@@ -2614,6 +2614,7 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
         ...(state.tainted ? { tainted: true } : {}),
         ...(held ? { reply: held.reply } : {}),
         ...(options.knowledgeBases === undefined ? {} : { knowledgeBases: options.knowledgeBases }),
+        ...(options.toolOutputMaxChars ? { maxOutputChars: options.toolOutputMaxChars } : {}),
         publish: (event) => options.publish(event),
         signal: options.signal,
         ...(options.connection

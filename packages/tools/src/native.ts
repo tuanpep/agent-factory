@@ -26,6 +26,18 @@ export interface Options extends Files.Options {
   knowledge?: Knowledge.Store
 }
 
+/** Hashes of earlier definitions whose calls the current tool still takes, so runs that used them recover. */
+const SUPERSEDED: Record<string, readonly string[]> = {
+  // Before `offset`.
+  read_file: ["cadaf601e9a5203cdc848142d6dcedd0b6e3a52a92958dfdea48cebfb8d4e3c9"],
+}
+
+/** Whether a run pinned to `definitionHash` may continue with this build's `tool`. */
+export function accepts(tool: Tool.Info, definitionHash: string | undefined) {
+  if (definitionHash === undefined) return false
+  return Tool.hash(tool) === definitionHash || (SUPERSEDED[tool.name]?.includes(definitionHash) ?? false)
+}
+
 export interface ToolOptions extends Options {
   source: Toolbox.NativeSource
   toolboxID?: string
