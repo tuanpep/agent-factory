@@ -1731,6 +1731,47 @@
         "documents": "Read excerpts from: {names}"
       }
     },
+    "completion": {
+      "title": "Completion rules",
+      "description": "What an answer must meet before it is published.",
+      "enabled": "Check answers against these rules",
+      "enabledHint": "An answer that does not pass is corrected with writes disabled. If it still does not pass, it is published with a warning.",
+      "maxCorrections": "Corrections allowed",
+      "maxCorrectionsHint": "Stops sooner when the same evidence is missing twice in a row.",
+      "evidence": "Required evidence",
+      "addEvidence": "Add evidence",
+      "noEvidence": "No evidence is required.",
+      "evidenceType": "Evidence {name}",
+      "types": {
+        "citation": "Cites a knowledge document",
+        "tool": "A tool call succeeded"
+      },
+      "toolName": "Tool name {name}",
+      "document": "Document {name}",
+      "anyDocument": "Any retrieved document",
+      "removeEvidence": "Remove evidence {name}",
+      "judge": {
+        "enabled": "Score with a judge model",
+        "enabledHint": "Asked only once no required evidence is missing.",
+        "rubric": "Rubric",
+        "version": "Rubric version",
+        "versionHint": "Raise it when the rubric text changes.",
+        "threshold": "Passing score",
+        "thresholdHint": "From 0 to 1.",
+        "maxCost": "Judge cost ceiling (USD)",
+        "maxCostHint": "For all judge calls of one run together.",
+        "timeout": "Timeout (seconds)",
+        "timeoutHint": "For one judge call.",
+        "provider": "Judge provider",
+        "agentProvider": "The agent's provider",
+        "model": "Judge model",
+        "defaultModel": "Default"
+      },
+      "issues": {
+        "empty": "Add required evidence or a rubric.",
+        "number": "Enter a number."
+      }
+    },
     "memory": {
       "title": "Memory",
       "description": "Long-term memory scope, recall and background extraction for this agent.",

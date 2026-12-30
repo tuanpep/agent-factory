@@ -58,6 +58,7 @@ export function useAgentDraft({
   onClearIssues: () => void;
 }) {
   const tRules = useTranslations("Rules");
+  const tCompletion = useTranslations("Agents.completion.issues");
   const outputMessages = useOutputMessages();
   const router = useRouter();
   const initialSpec = draftRecord?.spec ?? detail?.spec;
@@ -122,7 +123,10 @@ export function useAgentDraft({
       tool: tRules("issues.tool"),
       duplicate: tRules("issues.duplicate"),
     };
-    const found = toInput(draft, ruleMessages, "", outputMessages);
+    const found = toInput(draft, ruleMessages, "", outputMessages, {
+      empty: tCompletion("empty"),
+      number: tCompletion("number"),
+    });
     if ("issues" in found) {
       onIssues(found.issues);
       setSaveError(undefined);

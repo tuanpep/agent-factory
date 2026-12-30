@@ -8,6 +8,7 @@ export const BUILD_SECTIONS = [
   "tools",
   "references",
   "io",
+  "completion",
   "memory",
   "permissions",
 ] as const;
@@ -42,6 +43,7 @@ export function issueSection(path: string): BuildSection | "settings" {
   )
     return "references";
   if (/^(io|input|result|output|filenameTemplate)/.test(head)) return "io";
+  if (head === "completion") return "completion";
   if (head === "memory") return "memory";
   if (["permission", "rules", "limits"].includes(head) || /^max/.test(head))
     return "permissions";
@@ -72,6 +74,7 @@ export function sectionCounts(draft: AgentDraft) {
       draft.resultFields.length +
       draft.outputFiles.length +
       (draft.inputFiles.accept.trim() ? 1 : 0),
+    completion: draft.completion?.enabled ? 1 : 0,
     memory:
       draft.memory?.scope === "none" &&
       (draft.memory.shared?.access ?? "none") === "none"

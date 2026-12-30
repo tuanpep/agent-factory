@@ -17,6 +17,15 @@ import {
   type RuleRow,
 } from "@/app/_lib/rules";
 
+import {
+  completionInput,
+  completionIssues,
+  DEFAULT_COMPLETION_MESSAGES,
+  toCompletionDraft,
+  type CompletionDraft,
+  type CompletionMessages,
+  type CompletionPolicy,
+} from "./completion-form";
 import { partID } from "./part-refs";
 
 export type AuthModeDraft = "shared" | "per-user" | "per-user-shared";
@@ -87,7 +96,11 @@ export type AgentDraft = Omit<
   | "io"
   | "thinkingBudget"
   | "maxOutputTokens"
+  | "completion"
 > & {
+  completion?: CompletionDraft;
+  /** The stored rules. Unedited ones are sent back exactly as they were. */
+  completionBase?: CompletionPolicy;
   thinkingBudget: number | string;
   maxOutputTokens: number | string;
   tools: ToolDraft[];
@@ -297,11 +310,17 @@ export function supportedSettings(
 
 /** Converts a stored agent into the editable draft, keeping reference and rule order. */
 export function toDraft(spec: AgentSpec.Info): AgentDraft {
-  const { id: _, tools, permission, limits, io, ...rest } = spec;
+  const { id: _, tools, permission, limits, io, completion, ...rest } = spec;
   const inputSchemaBase = io?.input?.schema;
   const resultSchemaBase = io?.output?.schema;
   return {
     ...rest,
+    ...(completion
+      ? {
+          completion: toCompletionDraft(completion),
+          completionBase: completion,
+        }
+      : {}),
     fallbacks: spec.fallbacks.map((fallback) => ({ ...fallback })),
     filenameTemplate: io?.output?.filenameTemplate ?? "",
     ...(io === undefined ? {} : { ioBase: io }),
@@ -741,6 +760,7 @@ export function toInput(
   ruleMessages: RuleMessages = DEFAULT_RULE_MESSAGES,
   changelog = "",
   outputMessages: OutputMessages = DEFAULT_OUTPUT_MESSAGES,
+  completionMessages: CompletionMessages = DEFAULT_COMPLETION_MESSAGES,
 ): { input: AgentSpec.Input } | { issues: Issues } {
   const {
     tools,
@@ -764,6 +784,8 @@ export function toInput(
     resultSchemaBase,
     outputFiles,
     ioBase,
+    completion,
+    completionBase,
     ...rest
   } = draft;
   const ruleset = toRuleset(rules);
@@ -857,8 +879,11 @@ export function toInput(
           ...(output === undefined ? {} : { output }),
         };
 
+  Object.assign(local, completionIssues(completion, completionMessages));
+  const policy = completionInput(completion, completionBase);
   const parsed = AgentSpec.Input.safeParse({
     ...rest,
+    ...(policy === undefined ? {} : { completion: policy }),
     ...(provider ? { provider } : {}),
     ...(effort ? { effort } : {}),
     ...(thinkingBudgetValue === undefined

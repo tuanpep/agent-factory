@@ -219,6 +219,15 @@ export function AgentEditor({
     "io.output.schema": t("outputs.resultSchema"),
     "io.output.files": t("outputs.files"),
     "io.output.filenameTemplate": t("outputs.filenameTemplate"),
+    completion: t("completion.title"),
+    "completion.evidence": t("completion.evidence"),
+    "completion.judge": t("completion.judge.enabled"),
+    "completion.judge.rubric": t("completion.judge.rubric"),
+    "completion.judge.rubric.version": t("completion.judge.version"),
+    "completion.judge.threshold": t("completion.judge.threshold"),
+    "completion.judge.maxCost": t("completion.judge.maxCost"),
+    "completion.judge.model": t("completion.judge.model"),
+    "completion.judge.provider": t("completion.judge.provider"),
   };
   const fieldsProps = {
     draft,
