@@ -453,7 +453,8 @@ export interface Info extends Host.Info {
   /**
    * The one decision every entry point outside the engine takes before `engine.start`: whether this caller may run
    * this request, checked for rights before anything about the agent is revealed. It only reads, so it also answers
-   * "would this run?". Throws `Access.ForbiddenError`, `Access.SessionNotFoundError`, `Access.NotPublishedError`,
+   * "would this run?". A person continues a session they may manage; a trigger only one that its `runAs` user owns.
+   * Throws `Access.ForbiddenError`, `Access.SessionNotFoundError`, `Access.NotPublishedError`,
    * `Access.SelectorConflictError`, or the engine's `ConflictError`, `InputError` and `StaleDraftError`.
    */
   admitRun(caller: RunCaller, request: RunRequest): Promise<Admission>
@@ -7943,6 +7944,26 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     return source.operations.find((entry) => `${spec.prefix}_${entry.name}` === tool.name)?.name ?? tool.name
   }
 
+  /**
+   * Whether a trigger acting as `runAs` may continue a session: that user's own, with no admin override, while the
+   * account is enabled and the workspace of the session's current agent is still theirs and writable.
+   */
+  async function mayContinueAs(runAs: string, ownerID: string | undefined, agentID: string) {
+    if (ownerID !== runAs) return false
+    const account = await options.activeUser?.(runAs)
+    if (!account) return false
+    if (!workspaces.enforced()) return true
+    // As for any automation, an admin needs no membership; an archived workspace takes no runs from anyone.
+    if (account.role !== "admin" && !workspaces.memberOfAgent(agentID, runAs)) return false
+    try {
+      workspaces.assertWritable(workspaces.workspaceOf("agent", agentID))
+      return true
+    } catch (cause) {
+      if (cause instanceof Access.ForbiddenError) return false
+      throw cause
+    }
+  }
+
   /** See `Info.admitRun`. */
   async function admitRun(caller: RunCaller, requested: RunRequest): Promise<Admission> {
     const person = "actor" in caller ? caller : undefined
@@ -7960,19 +7981,19 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     const { task, inputs, label, version, draft, expectedDraftRevision, sessionID, attachments } = request
 
     const session = sessionID === undefined ? undefined : await runs.getSession(sessionID)
+    // A conversation transfer moves a session to another agent, and its latest run says which.
+    const previous = session?.lastRunID ? await runs.get(session.lastRunID) : undefined
+    const sessionAgentID = previous?.agentID ?? session?.agentID
     if (
       sessionID !== undefined &&
       !(
         session &&
-        person &&
-        Access.canManage(session.userID ?? null, person.actor) &&
-        workspaces.mayRun(session.agentID, person.actor)
+        (person
+          ? Access.canManage(session.userID ?? null, person.actor) && workspaces.mayRun(session.agentID, person.actor)
+          : await mayContinueAs(trigger!.runAs, session.userID, sessionAgentID!))
       )
     )
       throw new Access.SessionNotFoundError("No session with that ID")
-    // A conversation transfer moves a session to another agent, and its latest run says which.
-    const previous = session?.lastRunID ? await runs.get(session.lastRunID) : undefined
-    const sessionAgentID = previous?.agentID ?? session?.agentID
     const agentID = key?.agentID ?? request.agentID ?? sessionAgentID ?? registry.default()?.id
     if (session && request.agentID !== undefined && request.agentID !== sessionAgentID) {
       const name = specs.get(sessionAgentID ?? session.agentID)?.name ?? session.agent
