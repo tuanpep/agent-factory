@@ -134,9 +134,8 @@ Composed parts to draw once as library components: `Sidebar`, `AccountRow`, `Pag
 ## To decide
 
 1. Is the one shared frame right, or should Chat stay visibly lighter than Studio?
-2. Keep the current tokens (Ant Design values on Mantine), or move to stock Mantine values? This changes every artboard,
-   so decide it before drawing screens. This draft keeps the current tokens, as the approved
-   [design language](studio-design-language.md) does.
+2. Which values win where the design library and the code differ? The library's default density has 13px body text,
+   4px radius and Phosphor icons. The code has 14px, 6px and Tabler icons. Decide before drawing real screens.
 
 ## Order of drawing
 
