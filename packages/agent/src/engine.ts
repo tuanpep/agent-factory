@@ -2029,7 +2029,7 @@ export function create(options: Options) {
       usage: TokenUsage.add(checkpoint?.usage ?? info.usage, usageOf(await options.store.children(info.id))),
       messages: Completion.withoutRejected(
         (await options.store.messages(info.id)) ?? checkpoint?.messages ?? [],
-        checkpoint?.completion?.correction?.feedback,
+        checkpoint?.completion,
       ),
     }
   }

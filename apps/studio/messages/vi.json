@@ -1733,6 +1733,47 @@
         }
       }
     },
+    "completion": {
+      "title": "Quy tắc hoàn thành",
+      "description": "Điều kiện câu trả lời phải đạt trước khi được công bố.",
+      "enabled": "Kiểm tra câu trả lời theo các quy tắc này",
+      "enabledHint": "Câu trả lời không đạt sẽ được sửa khi không được phép ghi. Nếu vẫn không đạt, câu trả lời được công bố kèm cảnh báo.",
+      "maxCorrections": "Số lần sửa tối đa",
+      "maxCorrectionsHint": "Dừng sớm hơn khi cùng một bằng chứng bị thiếu hai lần liên tiếp.",
+      "evidence": "Bằng chứng bắt buộc",
+      "addEvidence": "Thêm bằng chứng",
+      "noEvidence": "Không yêu cầu bằng chứng.",
+      "evidenceType": "Bằng chứng {name}",
+      "types": {
+        "citation": "Trích dẫn tài liệu tri thức",
+        "tool": "Gọi công cụ thành công"
+      },
+      "toolName": "Tên công cụ {name}",
+      "document": "Tài liệu {name}",
+      "anyDocument": "Bất kỳ tài liệu đã truy xuất",
+      "removeEvidence": "Xoá bằng chứng {name}",
+      "judge": {
+        "enabled": "Chấm điểm bằng mô hình chấm",
+        "enabledHint": "Chỉ được gọi khi không còn thiếu bằng chứng bắt buộc.",
+        "rubric": "Tiêu chí chấm",
+        "version": "Phiên bản tiêu chí",
+        "versionHint": "Tăng lên khi nội dung tiêu chí thay đổi.",
+        "threshold": "Điểm đạt",
+        "thresholdHint": "Từ 0 đến 1.",
+        "maxCost": "Trần chi phí chấm (USD)",
+        "maxCostHint": "Tính chung cho mọi lượt chấm trong một lượt chạy.",
+        "timeout": "Thời gian chờ (giây)",
+        "timeoutHint": "Cho một lượt chấm.",
+        "provider": "Nhà cung cấp mô hình chấm",
+        "agentProvider": "Nhà cung cấp của agent",
+        "model": "Mô hình chấm",
+        "defaultModel": "Mặc định"
+      },
+      "issues": {
+        "empty": "Thêm bằng chứng bắt buộc hoặc tiêu chí chấm.",
+        "number": "Nhập một số."
+      }
+    },
     "memory": {
       "title": "Bộ nhớ",
       "description": "Phạm vi bộ nhớ dài hạn, truy hồi và trích xuất nền cho trợ lý này.",

@@ -735,11 +735,12 @@ set through the API (`transforms` on the agent); Studio keeps them when it saves
 ### Completion rules
 
 `completion` on an agent says what its answer must meet before it is published. It is off unless `enabled` is true, and
-set through the API; Studio keeps it when it saves but has no editor for it.
+set through the API or in Studio, under an agent's Build tab, Completion rules.
 
 ```json
 {
   "enabled": true,
+  "maxCorrections": 2,
   "evidence": [{ "type": "citation", "document": "policy.md" }, { "type": "tool", "tool": "tickets_create" }],
   "judge": {
     "rubric": { "version": 1, "text": "The answer states the amount and the rule that applies." },
@@ -759,11 +760,12 @@ The rules run once the answer has passed the declared files, the result schema a
    without a configured price, or when the call could take the run's judge spend past `maxCost` (estimated from the
    prompt and the platform's `maxTokens`) or past the run's own budget or quota. Its usage counts as the run's.
 
-An unmet answer gives the agent one feedback turn within the run's remaining steps, tokens, cost and quotas, keeping
-what was already retrieved and done. The engine refuses every call in that turn that is not read-only, MCP and toolbox
+An unmet answer gives the agent a feedback turn within the run's remaining steps, tokens, cost and quotas, keeping
+what was already retrieved and done. `maxCorrections` (1 to 3, default 1) bounds the turns, and no further one is given
+when the same evidence is missing twice in a row. The engine refuses every call in each such turn that is not read-only, MCP and toolbox
 operations included, and also handoffs, delegation to agents that can write and `ask_user`, in child runs too. The
 corrected answer passes the schema and guardrails again, and invalid structured results count towards one limit across
-both attempts.
+all attempts.
 
 A run whose answer still does not pass ends `completed` with stop reason `criteria_unmet`, or `criteria_unverified`
 when the judge could not give a verdict (timeout, no price, cost ceiling, unreadable reply and so on), and a warning

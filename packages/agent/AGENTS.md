@@ -189,9 +189,10 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   way (a child's answer, a service's reconciled answer, a stored tool error) passes `tool.output` guards and projectors
   like any other; only the loop's own fixed messages do not. A process that finds it no longer holds a run throws `Loop.Superseded` and records nothing more.
 - Completion rules (`completion.ts`, `Loop.Options.completion`): after a candidate answer is valid, required evidence
-  then the judge. One feedback turn, during which `admit` refuses every call that is not `read`, child runs included.
+  then the judge. Up to `maxCorrections` feedback turns (default one), during which `admit` refuses every call that is
+  not `read`, child runs included; no further turn when the same evidence is missing twice in a row.
   Text is held until decided, a judge call is checkpointed as sent before it is made, and verdict and granted turn are
-  each stored in one checkpoint. Only checkpoints of runs with rules carry format 2.
+  each stored in one checkpoint. Only checkpoints of runs with rules carry format 2, and 4 once a second turn is given.
 - Sessions: `createSession`, then `start({ task, sessionID })` continues from the previous run's messages. One run
   per session at a time. The first task sets the title to its first 80 characters; with `titles: true` (the host turns it
   on for the real model only) one extra model call then replaces it, through `renameSession`, a compare-and-swap on the

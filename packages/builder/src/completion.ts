@@ -60,9 +60,13 @@ export function compile(
 ): Rules.Rules | undefined {
   if (!policy?.enabled) return undefined
   const judge = policy.judge
-  if (!judge) return { evidence: policy.evidence }
-  return {
+  const rules = {
     evidence: policy.evidence,
+    ...(policy.maxCorrections === undefined ? {} : { maxCorrections: policy.maxCorrections }),
+  }
+  if (!judge) return rules
+  return {
+    ...rules,
     judge: {
       rubricVersion: judge.rubric.version,
       threshold: judge.threshold,
