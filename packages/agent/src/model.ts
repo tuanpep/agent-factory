@@ -1,6 +1,7 @@
 export * as Model from "./model"
 
 import type { Run } from "@xone/contracts/run"
+import type { TaskList } from "@xone/contracts/task-list"
 
 /** Provider-neutral shapes. Each adapter in `model/` converts to and from its provider's wire format. */
 export interface ToolCall {
@@ -31,8 +32,16 @@ export type Part =
 /**
  * The first one is the run's instructions. A later one is a notice added to the conversation at that point: it stays
  * where it is, so the prefix before and after it never changes.
+ *
+ * One with a `taskList` is a task list notice. A model or a person wrote what is in it, so it never has system
+ * authority: adapters send it as a user turn rendered from `taskList`, and `content` is not sent.
  */
-export type SystemMessage = { role: "system"; content: string }
+export type SystemMessage = {
+  role: "system"
+  content: string
+  taskList?: Pick<TaskList.Info, "revision" | "objective" | "items">
+}
+export type TaskListMessage = SystemMessage & Required<Pick<SystemMessage, "taskList">>
 export type UserMessage = { role: "user"; content: string | Part[] }
 export type AssistantMessage = {
   role: "assistant"
@@ -223,6 +232,10 @@ export class Error extends globalThis.Error {
 
 export function toolCalls(message: AssistantMessage): ToolCall[] {
   return message.toolCalls ?? []
+}
+
+export function isTaskList(message: Message): message is TaskListMessage {
+  return message.role === "system" && message.taskList !== undefined
 }
 
 /** The deferred tools a conversation has loaded, in the order it loaded them. */

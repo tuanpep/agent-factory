@@ -4,7 +4,7 @@ import type { ContextBudget } from "@xone/contracts/context-budget"
 import { Knowledge } from "@xone/contracts/knowledge"
 
 import { Compaction } from "./compaction"
-import type { Model } from "./model"
+import { Model } from "./model"
 import { Prompts } from "./prompts"
 import { SkillTool } from "./tool/skill"
 
@@ -73,7 +73,8 @@ interface Candidate {
 
 /**
  * Chooses what of a conversation goes into one request. Mandatory content (instructions, tool definitions, the current
- * task and later user messages, the latest step's calls and the room for the reply) is reserved first. The rest is
+ * task and later user messages, the latest step's calls, the latest task list notice and the room for the reply) is
+ * reserved first. An earlier task list notice goes with its step. The rest is
  * taken in a fixed order: the latest results, the task's attachments, pinned memories, earlier steps and their
  * results, other memories, then earlier turns, newest first. A call and its result are never separated: a result
  * without room is replaced by a marker. The same input always gives the same selection.
@@ -107,20 +108,30 @@ function choose(input: Input): Output {
     typeof message.content === "string" &&
     message.content.startsWith(Compaction.SUMMARY_PREFIX)
   const indexes = messages.map((_, index) => index).slice(1)
-  const before = indexes.filter((index) => index < input.task)
-  const after = indexes.filter((index) => index > input.task)
+  // The latest task list is mandatory whatever becomes of the step it follows, so it belongs to no unit.
+  const list = indexes.findLast((index) => Model.isTaskList(messages[index]!))
+  const listSizes =
+    list === undefined
+      ? 0
+      : size({ role: "user", content: Prompts.taskList((messages[list] as Model.TaskListMessage).taskList) })
+  const before = indexes.filter((index) => index < input.task && index !== list)
+  const after = indexes.filter((index) => index > input.task && index !== list)
   const summaries = indexes.filter((index) => index !== input.task && isSummary(messages[index]!))
   // A turn starts at a user message, so a request never opens on a reply whose question was left out.
   const turns = group(
     before.filter((index) => !summaries.includes(index)),
     (index) => messages[index]!.role === "user",
   )
+  const ran = after.filter((index) => !summaries.includes(index))
+  // Earlier task lists ahead of everything else have no step to follow, so they go with the first one.
+  const opening = ran.find((index) => !Model.isTaskList(messages[index]!))
   const own = group(
-    after.filter((index) => !summaries.includes(index)),
+    ran,
     // A notice belongs to the step it follows.
-    (index) => messages[index]!.role !== "tool" && messages[index]!.role !== "system",
+    (index) => index !== opening && messages[index]!.role !== "tool" && messages[index]!.role !== "system",
   )
-  const followUps = own.filter((unit) => messages[unit.indexes[0]!]!.role === "user")
+  const head = (unit: Unit) => unit.indexes.find((index) => !Model.isTaskList(messages[index]!)) ?? unit.indexes[0]!
+  const followUps = own.filter((unit) => messages[head(unit)]!.role === "user")
   const steps = own.filter((unit) => !followUps.includes(unit))
   const latest = steps.at(-1)
 
@@ -178,6 +189,7 @@ function choose(input: Input): Output {
     tools +
     input.window.responseTokens +
     Math.max(size(taskMessage), size(taskWith(new Set()))) +
+    listSizes +
     followUps.reduce((total, unit) => total + skeleton(unit), 0) +
     (latest ? skeleton(latest) : 0)
   const overflow = required > input.window.windowTokens
@@ -299,11 +311,12 @@ function choose(input: Input): Output {
   turns.forEach(turnEntries)
   summaries.forEach((index) => chosen("history", "summary", size(messages[index]!), summarized.has(index)))
   must("task", "task", size(taskWith(files)))
+  if (list !== undefined) must("task", "task_list", listSizes)
   attached(input.task).forEach((part) =>
     chosen("attachments", `artifact:${part.artifactID}`, fileSize(part.artifactID), files.has(part.artifactID)),
   )
   own.forEach((unit) => {
-    const first = unit.indexes[0]!
+    const first = head(unit)
     if (followUps.includes(unit)) return must("task", `message:${first}`, skeleton(unit))
     // A step's calls, and the markers that stand for results left out.
     const calling = unit.indexes.reduce((total, index) => {
@@ -332,6 +345,7 @@ function choose(input: Input): Output {
       ...[...turns, ...own].filter((unit) => unit.kept || followUps.includes(unit)).flatMap((unit) => unit.indexes),
       ...summarized,
       input.task,
+      ...(list === undefined ? [] : [list]),
     ].sort((a, b) => a - b),
   )
   const earlier = new Set(turns.flatMap((unit) => unit.indexes))

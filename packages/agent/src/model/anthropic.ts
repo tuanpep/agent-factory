@@ -96,14 +96,16 @@ export function create(input: Options): Model.Info {
  *
  * Additions are appended where the model allows it. A deferred tool is sent from the start with `defer_loading`, out
  * of the prefix, and the result that loads it refers to it; other models get loaded tools at the end of the list.
- * A later system message stays in its place; where it cannot, it is a marked text block of the user turn.
+ * A later system message stays in its place; where it cannot, it is a marked text block of the user turn. A task list
+ * notice is always such a block, after the turn's tool results.
  */
 async function toParams(
   request: Model.Request,
   options: Options & { capabilities: Provider.Capabilities },
 ): Promise<{ params: Anthropic.MessageCreateParamsNonStreaming; prefix: string }> {
   const appendOnly = ModelCapabilities.appendOnly(options.model)
-  const start = request.messages.findIndex((message) => message.role !== "system")
+  // A task list notice is never part of the system prompt, wherever it is.
+  const start = request.messages.findIndex((message) => message.role !== "system" || Model.isTaskList(message))
   const conversation = start === -1 ? [] : request.messages.slice(start)
   const system = request.messages
     .slice(0, start === -1 ? undefined : start)
@@ -134,9 +136,13 @@ async function toParams(
     }
   }
   for (const [index, message] of conversation.entries()) {
+    if (Model.isTaskList(message)) {
+      append("user", [{ type: "text", text: Prompts.taskList(message.taskList) }])
+      continue
+    }
     if (message.role === "system") {
       // The API takes one only after a user turn, and only at the end or ahead of a reply.
-      const next = conversation.slice(index + 1).find((later) => later.role !== "system")
+      const next = conversation.slice(index + 1).find((later) => later.role !== "system" || Model.isTaskList(later))
       const placed =
         appendOnly.systemMessages &&
         messages.at(-1)?.role !== "assistant" &&

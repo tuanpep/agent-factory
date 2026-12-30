@@ -8,6 +8,7 @@ import { RunTimeline } from "@xone/contracts/run-timeline"
 
 import { Agent } from "../src/agent"
 import { Compaction } from "../src/compaction"
+import { ContextSelect } from "../src/context-select"
 import { Engine } from "../src/engine"
 import type { Model } from "../src/model"
 import { ScriptedModel } from "../src/model/scripted"
@@ -318,6 +319,66 @@ describe("context budget", () => {
     // Each of the two runs stores its cleared results under IDs of its own.
     const unnamed = (messages: unknown) => JSON.stringify(messages).replaceAll(/res_[0-9a-f-]+/g, "res")
     expect(unnamed(restarted.last)).toEqual(unnamed(uninterrupted.last))
+  })
+})
+
+describe("context budget and task list notices", () => {
+  const list = (revision: number): Model.Message => ({
+    role: "system",
+    content: "",
+    taskList: { revision, objective: `OBJECTIVE-${revision}`, items: [{ text: "add up", status: "doing" }] },
+  })
+  const step = (id: string, tokens: number): Model.Message[] => [
+    { role: "assistant", content: filler(id, tokens), toolCalls: [{ id, name: "read_file", arguments: "{}" }] },
+    { role: "tool", callID: id, content: "ok" },
+  ]
+  const conversation: Model.Message[] = [
+    { role: "system", content: "rules" },
+    { role: "user", content: TASK },
+    // Ahead of every step, so it goes with the first one.
+    list(1),
+    ...step("first", 400),
+    ...step("second", 400),
+    list(2),
+    ...step("third", 400),
+    list(3),
+    ...step("last", 20),
+  ]
+  const select = (windowTokens: number, messages = conversation) =>
+    ContextSelect.select({ window: { windowTokens, responseTokens: 50 }, messages, task: 1, tools: [] })
+  const revisions = (messages: readonly Model.Message[]) =>
+    messages.flatMap((message) => (message.role === "system" && message.taskList ? [message.taskList.revision] : []))
+  const reported = (output: ContextSelect.Output) => output.entries.filter((entry) => entry.source === "task_list")
+
+  test("everything that fits is sent as it was", () => {
+    const output = select(100_000)
+    expect(output.messages).toEqual(conversation)
+    expect(reported(output)).toMatchObject([{ category: "task", included: true, reason: "required" }])
+  })
+
+  test("the latest survives a window that drops its step, and earlier ones leave with theirs", () => {
+    const output = select(400)
+    expect(output.overflow).toBe(false)
+    expect(revisions(output.messages)).toEqual([3])
+    expect(JSON.stringify(output.messages)).not.toContain("third third")
+    expect(reported(output)).toHaveLength(1)
+    expectPaired(output.messages)
+  })
+
+  test("an earlier one stays while its step does", () => {
+    // Room for the two newest of the three long steps.
+    const output = select(select(100_000).required + 1000)
+    expect(revisions(output.messages)).toEqual([2, 3])
+    expect(JSON.stringify(output.messages)).not.toContain("first first")
+  })
+
+  test("the latest is part of what must fit", () => {
+    const without = select(
+      100_000,
+      conversation.filter((message) => !(message.role === "system" && message.taskList)),
+    )
+    const tokens = reported(select(100_000))[0]!.tokens
+    expect(select(100_000).required).toBe(without.required + tokens)
   })
 })
 

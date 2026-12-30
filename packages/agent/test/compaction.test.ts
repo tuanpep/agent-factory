@@ -129,6 +129,64 @@ describe("Compaction", () => {
   })
 })
 
+describe("Compaction and task list notices", () => {
+  const list = (revision: number): Model.Message => ({
+    role: "system",
+    content: "",
+    taskList: { revision, objective: `OBJECTIVE-${revision}`, items: [{ text: "add up", status: "doing" }] },
+  })
+  const lists = (messages: readonly Model.Message[]) => messages.filter((message) => message.role === "system").slice(1)
+
+  test.each([
+    { name: "a task ahead of the cut", keep: 4, kept: 3 },
+    { name: "a task after the cut", keep: 8, kept: 4 },
+  ])("are neither summarized nor kept, and $name is still found", async ({ keep, kept }) => {
+    const messages: Model.Message[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "first turn" },
+      { role: "assistant", content: big },
+      list(1),
+      { role: "user", content: keep === 4 ? "the task" : big },
+      { role: "assistant", content: big },
+      list(2),
+      { role: "assistant", content: "recent 1" },
+      { role: "user", content: keep === 8 ? "the task" : "recent 2" },
+      list(3),
+    ]
+    const { model, requests } = ScriptedModel.create([{ text: GOOD }])
+    const result = await Compaction.compact(messages, model, { triggerTokens: 100, keepRecent: 4, keep })
+    expect(result?.removed).toBeGreaterThan(0)
+    expect(JSON.stringify(requests[0]!.messages)).not.toContain("OBJECTIVE")
+    expect(lists(result!.messages)).toEqual([])
+    expect(result!.kept).toBe(kept)
+    expect(result!.messages[result!.kept!]).toBe(messages[keep]!)
+  })
+
+  test("leave a history that only had results cleared, which drops the thinking after them", async () => {
+    const messages: Model.Message[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "earlier turn" },
+      { role: "assistant", content: null, toolCalls: [{ id: "c1", name: "t", arguments: "{}" }] },
+      { role: "tool", callID: "c1", content: big.repeat(5) },
+      list(1),
+      { role: "user", content: "the task" },
+      { role: "assistant", content: "recent", extraContent: { thinking: [{ type: "thinking" }] } },
+    ]
+    const { model, requests } = ScriptedModel.create([])
+    const result = await Compaction.compact(messages, model, {
+      triggerTokens: 300,
+      keepRecent: 2,
+      keep: 5,
+      clear: async (message) => ({ ...message, content: Prompts.CLEARED_TOOL_RESULT }),
+    })
+    expect(requests).toHaveLength(0)
+    expect(result).toMatchObject({ removed: 0, kept: 4 })
+    expect(lists(result!.messages)).toEqual([])
+    expect(result!.messages[4]).toBe(messages[5]!)
+    expect(result!.messages.at(-1)).toEqual({ role: "assistant", content: "recent" })
+  })
+})
+
 describe("Compaction tool result clearing", () => {
   const result = "r".repeat(4000)
   const toolHistory = (tail = big): Model.Message[] => [
