@@ -2,7 +2,7 @@
 
 import { Alert, Box, Button, Text } from "@mantine/core";
 import { useTranslations } from "next-intl";
-import type { MutableRefObject } from "react";
+import type { MutableRefObject, ReactNode } from "react";
 import { useEffect } from "react";
 import type { Agent } from "@xone/contracts/agent";
 
@@ -26,6 +26,7 @@ export function ChatFooter({
   conversationError,
   onSendingKeyChange,
   noteNavigationRef,
+  tasks,
 }: {
   visible: boolean;
   draftKey: string;
@@ -46,6 +47,7 @@ export function ChatFooter({
   conversationError: string | null;
   onSendingKeyChange: (sendingKey: string | null) => void;
   noteNavigationRef: MutableRefObject<() => void>;
+  tasks?: ReactNode;
 }) {
   const t = useTranslations("Agent");
   const {
@@ -85,6 +87,7 @@ export function ChatFooter({
 
   return (
     <Box className={classes.footer}>
+      {tasks}
       {currentIssue?.kind === "uncertain" && (
         <Alert color="orange" title={t("sendUncertain")} mb="xs">
           <Text size="sm">

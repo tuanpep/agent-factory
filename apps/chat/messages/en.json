@@ -338,6 +338,31 @@
     "security": "Security",
     "thumbsUp": "Good answer",
     "thumbsDown": "Bad answer",
-    "feedbackFailed": "Couldn’t save feedback. Try again."
+    "feedbackFailed": "Couldn’t save feedback. Try again.",
+    "tasks": {
+      "title": "Task list",
+      "progress": "{done} of {total} done",
+      "edit": "Edit",
+      "clear": "Clear",
+      "retry": "Try again",
+      "loadFailed": "Couldn't load the task list.",
+      "editTitle": "Edit task list",
+      "objective": "Objective",
+      "item": "Task {number}",
+      "itemStatus": "Status of task {number}",
+      "removeItem": "Remove task {number}",
+      "addItem": "Add task",
+      "save": "Save",
+      "cancel": "Cancel",
+      "saveFailed": "Couldn't save",
+      "changedTitle": "The list changed",
+      "changedHint": "Your edits are still below. This is the current list:",
+      "cleared": "The list was cleared.",
+      "saveMine": "Replace it with mine",
+      "useCurrent": "Discard my edits",
+      "clearTitle": "Clear task list?",
+      "clearConfirm": "Clear list",
+      "clearChanged": "This is the current list. Clear it?"
+    }
   }
 }

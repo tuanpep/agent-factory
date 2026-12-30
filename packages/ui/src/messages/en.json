@@ -282,5 +282,15 @@
         "cancelled": "Cancelled."
       }
     }
+  },
+  "TaskList": {
+    "items": "Tasks",
+    "status": {
+      "open": "To do",
+      "doing": "Doing",
+      "done": "Done",
+      "dropped": "Dropped"
+    },
+    "tainted": "Untrusted input reached this list."
   }
 }

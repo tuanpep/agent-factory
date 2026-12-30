@@ -31,7 +31,7 @@ export function issueSection(path: string): BuildSection | "settings" {
     ].includes(head)
   )
     return "model";
-  if (head === "tools") return "tools";
+  if (head === "tools" || head === "taskList") return "tools";
   if (
     [
       "skills",

@@ -1960,7 +1960,9 @@
       "draftUnread": "Could not read the saved draft.",
       "uncertain": "The server did not confirm this. Check the runs above before sending it again.",
       "notQueued": "Your message was not sent. {reason}",
-      "replaced": "A new session was started."
+      "replaced": "A new session was started.",
+      "tasks": "Task list",
+      "tasksUnread": "Couldn't load the task list."
     },
     "manifest": {
       "open": "Import manifest",
@@ -2214,7 +2216,9 @@
           "failed": "Judge gave no verdict"
         }
       }
-    }
+    },
+    "taskList": "Task list",
+    "taskListHint": "Let this agent keep a task list for each conversation. People can see, edit and clear it."
   },
   "Toolboxes": {
     "title": "Toolboxes",

@@ -367,6 +367,9 @@ export function useDraftSession({
     started: !!bound,
     runs,
     latest,
+    sessionID: bound?.sessionID,
+    /** The task list the latest run last reported. */
+    tasks: view?.tasks,
     events: stream.events,
     reconnecting: stream.reconnecting,
     streamError: stream.error,

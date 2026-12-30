@@ -1962,7 +1962,9 @@
       "draftUnread": "Không đọc được bản nháp đã lưu.",
       "uncertain": "Máy chủ chưa xác nhận. Hãy kiểm tra các lượt chạy phía trên trước khi gửi lại.",
       "notQueued": "Tin nhắn chưa được gửi. {reason}",
-      "replaced": "Đã bắt đầu phiên mới."
+      "replaced": "Đã bắt đầu phiên mới.",
+      "tasks": "Danh sách công việc",
+      "tasksUnread": "Không tải được danh sách công việc."
     },
     "manifest": {
       "open": "Nhập manifest",
@@ -2216,7 +2218,9 @@
         "failed": "Thất bại",
         "interrupted": "Bị gián đoạn"
       }
-    }
+    },
+    "taskList": "Danh sách công việc",
+    "taskListHint": "Cho phép tác nhân giữ một danh sách công việc cho mỗi cuộc trò chuyện. Người dùng có thể xem, sửa và xóa."
   },
   "Toolboxes": {
     "title": "Bộ công cụ",

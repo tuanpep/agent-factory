@@ -44,6 +44,7 @@ import { IconAction } from "./icon-action";
 import type { RunStop } from "./run-actions";
 import { RunDetails } from "./run-details";
 import { SavedApprovals } from "./saved-approvals";
+import { TaskPanel } from "./task-panel";
 import classes from "./workspace.module.css";
 
 type Overlay =
@@ -127,6 +128,12 @@ export function AgentConsole() {
   }
   const activeRun = turns.findLast((run) => run.status === "running");
   const busy = !!activeRun;
+  // A branch's inherited turns report the list of the session they were made in.
+  const sessionTurns = turns.filter((run) => run.sessionID === sessionID);
+  const liveTasks = sessionTurns
+    .flatMap((run) => run.tasks ?? [])
+    .sort((a, b) => a.revision - b.revision)
+    .at(-1);
   const recentAgentIDs = state.recentAgentIDs;
   // A chat with no messages yet puts the composer mid-page.
   const home =
@@ -421,6 +428,19 @@ export function AgentConsole() {
             conversationError={state.conversationError}
             onSendingKeyChange={setSendingKey}
             noteNavigationRef={noteNavigationRef}
+            tasks={
+              sessionID && (
+                <TaskPanel
+                  key={sessionID}
+                  sessionID={sessionID}
+                  live={liveTasks}
+                  refresh={
+                    sessionTurns.filter((run) => run.status !== "running")
+                      .length
+                  }
+                />
+              )
+            }
           />
         </Box>
 
