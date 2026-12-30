@@ -184,9 +184,11 @@ export function oauthEvent(
   grant: Pick<OAuthGrant, "id" | "userID" | "clientID" | "redirectHost">,
   time: string,
   reason?: OAuthRevocation,
+  /** The admin who ended someone else's connection. The person acting on their own is already the `userID`. */
+  actorID?: string,
 ): AuthEvent {
   const { id: grantID, clientID, redirectHost: host } = grant
-  return { userID: grant.userID, type, time, detail: JSON.stringify({ grantID, clientID, host, reason }) }
+  return { userID: grant.userID, type, time, detail: JSON.stringify({ grantID, clientID, host, reason, actorID }) }
 }
 
 export function normalizeSession(session: SessionInput): Session {
@@ -323,8 +325,11 @@ export interface Store {
   /** Oldest first, revoked ones included until they are cleaned up. */
   listOAuthGrantsForUser(userID: string): Promise<OAuthGrant[]>
   touchOAuthGrant(id: string, now: string): Promise<boolean>
-  /** False when there is no such grant or it was already revoked. */
-  revokeOAuthGrant(id: string, now: string, reason: OAuthRevocation): Promise<boolean>
+  /**
+   * False when there is no such grant or it was already revoked. `actorID` is recorded as the admin who ended
+   * someone else's.
+   */
+  revokeOAuthGrant(id: string, now: string, reason: OAuthRevocation, actorID?: string): Promise<boolean>
   /** Deletes expired codes, tokens and grants. */
   deleteExpiredOAuth(now?: string): Promise<void>
   close(): Promise<void>
@@ -350,11 +355,11 @@ export function memory(): Store {
   >()
   const clone = <T>(value: T): T => structuredClone(value)
   const past = (time: string, now: string) => Date.parse(time) <= Date.parse(now)
-  const revokeGrant = (id: string | null, now: string, reason?: OAuthRevocation) => {
+  const revokeGrant = (id: string | null, now: string, reason?: OAuthRevocation, actorID?: string) => {
     const grant = id === null ? undefined : oauthGrants.get(id)
     if (!grant || grant.revokedAt !== null) return false
     oauthGrants.set(grant.id, { ...grant, revokedAt: now })
-    if (reason) events.push(oauthEvent("oauth.revoked", grant, now, reason))
+    if (reason) events.push(oauthEvent("oauth.revoked", grant, now, reason, actorID))
     return true
   }
   const deleteRequests = (userID: string) => {
@@ -567,7 +572,7 @@ export function memory(): Store {
       oauthGrants.set(id, { ...found, lastUsedAt: now })
       return true
     },
-    revokeOAuthGrant: async (id, now, reason) => revokeGrant(id, now, reason),
+    revokeOAuthGrant: async (id, now, reason, actorID) => revokeGrant(id, now, reason, actorID),
     deleteExpiredOAuth: async (now = new Date().toISOString()) => {
       for (const [id, grant] of oauthGrants) if (past(grant.expiresAt, now)) oauthGrants.delete(id)
       for (const [hash, code] of oauthCodes) if (past(code.expiresAt, now)) oauthCodes.delete(hash)

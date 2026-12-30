@@ -285,7 +285,7 @@ export async function compose(
     oauthGrant: (id) => identity.oauthGrant(id),
     listOAuthGrantsForUser: (userID) => identity.listOAuthGrantsForUser(userID),
     touchOAuthGrant: (id, now) => identity.touchOAuthGrant(id, now),
-    revokeOAuthGrant: (id, now, reason) => identity.revokeOAuthGrant(id, now, reason),
+    revokeOAuthGrant: (id, now, reason, actorID) => identity.revokeOAuthGrant(id, now, reason, actorID),
     deleteExpiredOAuth: (now) => identity.deleteExpiredOAuth(now),
     close: () => identity.close(),
   }

@@ -2217,9 +2217,10 @@ also makes issued access tokens invalid.
 - Connections: `oauth.granted`, `oauth.denied`, `oauth.revoked`, `oauth.code_reused` and `oauth.refresh_reused`, with
   the person as subject and `clientID`, `host` (where the app returns to) and, except for a denial, `grantID` (the
   connection). `oauth.revoked` gives why as the reason: `person`, `admin`, `client`, `account_changed` or
-  `account_inactive`. The actor is set only when the person acted, so an admin who ended someone's connection is not
-  named. These records have no IP address or user agent, and their `seq` is numbered separately from the other records:
-  identify a record by `type` and `seq`. They never carry codes, tokens or digests.
+  `account_inactive`. The actor is the person when they acted, or the admin who ended their connection; otherwise it
+  is empty, as it is for an admin's removal recorded before the admin was stored. These records have no IP address or
+  user agent, and their `seq` is numbered separately from the other records: identify a record by `type` and `seq`.
+  They never carry codes, tokens or digests.
 - Renewals are not recorded. A second use of a code or refresh token ends the connection and records the `reused` event.
 - Runs started by a signed-in app record the connection and client ID as their origin.
 

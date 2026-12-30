@@ -130,8 +130,12 @@ export function oauthHandlers(
       if (!grant || (grant.userID !== actor.id && actor.role !== "admin")) return missing()
       const refusal = othersRefusal(c, grant.userID)
       if (refusal) return refusal
-      const reason = grant.userID === actor.id ? "person" : "admin"
-      return (await identity.revokeOAuthGrant(grant.id, new Date().toISOString(), reason)) ? Http.empty() : missing()
+      const now = new Date().toISOString()
+      const ended =
+        grant.userID === actor.id
+          ? await identity.revokeOAuthGrant(grant.id, now, "person")
+          : await identity.revokeOAuthGrant(grant.id, now, "admin", actor.id)
+      return ended ? Http.empty() : missing()
     })
     .post(Api.routes.oauth.request.path, async (c) => {
       const resource = available()

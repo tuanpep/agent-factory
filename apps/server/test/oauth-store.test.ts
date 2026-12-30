@@ -258,6 +258,22 @@ adapters.forEach(([name, skip, open]) => {
       expect(await OAuth.exchange(ctx.store, ctx.request(await ctx.code()), ANY, NOW)).toBeUndefined()
     })
 
+    test("ending someone else's grant records which admin did it", async () => {
+      await using ctx = await setup()
+      const { grant } = await ctx.signIn()
+      const adminID = Id.create("user")
+      expect(await ctx.store.revokeOAuthGrant(grant.id, NOW.toISOString(), "admin", adminID)).toBe(true)
+      const event = (await ctx.store.authEvents()).at(-1)!
+      expect(event).toMatchObject({ type: "oauth.revoked", userID: ctx.account.id })
+      expect(JSON.parse(event.detail!)).toEqual({
+        grantID: grant.id,
+        clientID: grant.clientID,
+        host: grant.redirectHost,
+        reason: "admin",
+        actorID: adminID,
+      })
+    })
+
     test("a grant is revoked once, touched, and cleaned up when it expires", async () => {
       await using ctx = await setup()
       const { grant, accessToken } = await ctx.signIn()

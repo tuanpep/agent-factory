@@ -19,22 +19,24 @@ const OAuthDetail = z.object({
   grantID: z.string().optional(),
   host: z.string(),
   reason: z.string().optional(),
+  actorID: z.string().optional(),
 })
 
 /** MCP sign-in events live in the account log; this puts one in the export's shape. */
 function oauthRecords(event: IdentityStore.StoredAuthEvent): Audit.AuthRecord[] {
   const type = Audit.AuthType.safeParse(event.type)
   if (!type.success || !type.data.startsWith("oauth.")) return []
-  const { reason, ...detail } = OAuthDetail.parse(JSON.parse(event.detail ?? "{}"))
+  const { reason, actorID, ...detail } = OAuthDetail.parse(JSON.parse(event.detail ?? "{}"))
   const reused = type.data === "oauth.code_reused" || type.data === "oauth.refresh_reused"
-  // Only the person's own answers name them as actor. Who else ended a connection, or replayed a value, is not stored.
+  // The person's own answers name them; an admin ending the connection is in `actorID`. Who else ended it, or replayed a
+  // value, is not stored.
   const own = type.data === "oauth.granted" || type.data === "oauth.denied" || reason === "person"
   return [
     {
       seq: event.seq,
       time: event.time,
       type: type.data,
-      actor: own ? event.userID : null,
+      actor: own ? event.userID : (actorID ?? null),
       subject: event.userID,
       ip: null,
       userAgent: null,

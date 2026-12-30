@@ -16,6 +16,7 @@ import { AuditStore } from "@xone/builder/audit-store"
 import { PostgresAuditStore } from "@xone/builder/audit-store/postgres"
 import { FileStore } from "@xone/builder/file-store"
 import { IdentityStore } from "@xone/builder/identity-store"
+import { Id } from "@xone/contracts/id"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
@@ -251,8 +252,11 @@ test("the export includes MCP sign-in events from the account log, filtered and 
   await identity.recordAuthEvent(IdentityStore.oauthEvent("oauth.code_reused", grant, at(5)))
   await identity.recordAuthEvent(IdentityStore.oauthEvent("oauth.refresh_reused", grant, at(6)))
   await identity.recordAuthEvent({ userID, type: "mfa.enrolled", time: at(7) })
+  const adminID = Id.create("user")
+  const ended = { ...grant, userID: Id.create("user") }
+  await identity.recordAuthEvent(IdentityStore.oauthEvent("oauth.revoked", ended, at(8), "admin", adminID))
 
-  const exported = await ctx.admin.client.audit.auth({ to: at(9) })
+  const exported = await ctx.admin.client.audit.auth({ user: userID, to: at(9) })
   expect(exported.items.map((item) => [item.type, item.actor, item.outcome, item.reason])).toEqual([
     ["oauth.refresh_reused", null, "error", null],
     ["oauth.code_reused", null, "error", null],
@@ -260,6 +264,23 @@ test("the export includes MCP sign-in events from the account log, filtered and 
     ["oauth.revoked", null, "ok", "admin"],
     ["oauth.denied", userID, "ok", null],
     ["oauth.granted", userID, "ok", null],
+  ])
+  const byAdmin = await ctx.admin.client.audit.auth({ user: adminID })
+  expect(byAdmin.items).toEqual([
+    {
+      seq: 8,
+      time: at(8),
+      type: "oauth.revoked",
+      actor: adminID,
+      subject: ended.userID,
+      ip: null,
+      userAgent: null,
+      outcome: "ok",
+      reason: "admin",
+      clientID: grant.clientID,
+      grantID: grant.id,
+      host: grant.redirectHost,
+    },
   ])
   expect(exported.items.at(-1)).toEqual({
     seq: 1,
