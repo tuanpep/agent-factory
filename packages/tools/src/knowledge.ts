@@ -51,6 +51,7 @@ export function tools(options: Options = {}): Tool.Info[] {
     Tool.define({
       name: KnowledgeContract.TOOL_NAMES.search,
       readOnly: true,
+      keepResult: false,
       description: [
         "Search the knowledge bases attached to this agent by keywords and meaning (hybrid search) and return matching",
         "passages with their base, document name and document ID. Omit `knowledgeBase` to search every attached base.",
@@ -111,6 +112,7 @@ export function tools(options: Options = {}): Tool.Info[] {
     Tool.define({
       name: KnowledgeContract.TOOL_NAMES.read,
       readOnly: true,
+      keepResult: false,
       description: [
         "Read one knowledge document attached to this agent, one page at a time.",
         "Use it after knowledge_search when a matching passage is not enough; the document ID comes from the results.",

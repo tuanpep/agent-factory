@@ -39,13 +39,15 @@ export async function compact(
     signal?: AbortSignal
     keep?: number
     maxRequestTokens?: number
+    /** What takes a result's place once cleared. Called in order, only for results about to be cleared. */
+    clear?: (message: Model.ToolMessage, tool: string | undefined) => Promise<Model.ToolMessage>
   },
 ): Promise<{ removed: number; messages: Model.Message[]; kept?: number } | undefined> {
   if (estimate(messages, options.measured) <= options.triggerTokens) return undefined
   const cut = boundary(messages, Math.max(2, messages.length - options.keepRecent))
   const inside = options.keep !== undefined && options.keep >= 2 && options.keep < cut
   const old = messages.slice(2, cut).filter((_, index) => index + 2 !== options.keep)
-  const cleared = clearToolResults(messages, cut)
+  const cleared = await clearToolResults(messages, cut, options.clear)
   const kept = withoutStaleReasoning(messages, cleared)
   const changed = kept !== messages
   const adjusted = clearedMeasured(messages, kept, options.measured)
@@ -141,14 +143,33 @@ function chars(messages: Model.Message[]) {
   return messages.length === 0 ? 0 : Math.ceil(JSON.stringify(messages).length / 4)
 }
 
-/** Replaces tool result bodies older than `cut` with the cleared marker, keeping the call pairing intact. */
-function clearToolResults(messages: Model.Message[], cut: number): Model.Message[] {
-  const next = messages.map((message, index) =>
-    index >= 2 && index < cut && message.role === "tool" && message.content !== Prompts.CLEARED_TOOL_RESULT
-      ? { ...message, content: Prompts.CLEARED_TOOL_RESULT }
-      : message,
+/** Replaces tool result bodies older than `cut` with a cleared marker, keeping the call pairing intact. */
+async function clearToolResults(
+  messages: Model.Message[],
+  cut: number,
+  clear: (message: Model.ToolMessage, tool: string | undefined) => Promise<Model.ToolMessage> = async (message) => ({
+    ...message,
+    content: Prompts.CLEARED_TOOL_RESULT,
+  }),
+): Promise<Model.Message[]> {
+  const next: Model.Message[] = []
+  const names = new Map<string, string>()
+  let changed = false
+  // In order: what is kept first counts first against the run's limit.
+  for (const [index, message] of messages.entries()) {
+    if (message.role === "assistant") message.toolCalls?.forEach((call) => names.set(call.id, call.name))
+    const due = index >= 2 && index < cut && message.role === "tool" && !isCleared(message)
+    next.push(due ? await clear(message, names.get(message.callID)) : message)
+    changed ||= due
+  }
+  return changed ? next : messages
+}
+
+function isCleared(message: Model.ToolMessage) {
+  return (
+    message.content === Prompts.CLEARED_TOOL_RESULT ||
+    (message.resultID !== undefined && message.content === Prompts.clearedResult(message.resultID))
   )
-  return next.some((message, index) => message !== messages[index]) ? next : messages
 }
 
 /** Lowers the measured prefix by the chars/4 saved by clearing; tail chars are already recomputed by `estimate`. */

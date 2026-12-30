@@ -12,6 +12,7 @@ import type { Wait } from "@xone/contracts/wait"
 
 import type { Loop } from "./loop"
 import type { Model } from "./model"
+import type { Tool } from "./tool"
 import { Wait as Waits } from "./wait"
 
 /** A session still has running runs; cancel or wait for them before deleting it. */
@@ -201,6 +202,32 @@ export function held(write: Run.Write): boolean {
 
 /** The states a write of this call may still be sent from. */
 export const UNSENT: readonly Run.WriteState[] = ["requested", "authorized", "not_sent"]
+
+/** The most characters stored of one tool result. */
+export const RESULT_CHARS = 1_000_000
+/** The most characters of tool results stored for one run. */
+export const RUN_RESULT_CHARS = 4_000_000
+
+/** A tool result kept for `read_result`, as the guards and projectors left it. Nothing else may be stored. */
+export interface ResultInput {
+  id: string
+  runID: string
+  tool: string
+  trust: Tool.Trust
+  content: string
+}
+
+/** `total` counts the whole result in characters; `content` holds less of it when a limit was reached. */
+export type StoredResult = ResultInput & { total: number }
+
+/** What of a result fits, given what its run has stored already. Both adapters cut alike. */
+export function keptResult(content: string, used: number): string {
+  const room = Math.max(0, Math.min(RESULT_CHARS, RUN_RESULT_CHARS - used))
+  if (content.length <= room) return content
+  // Never half of a surrogate pair.
+  const last = content.charCodeAt(room - 1)
+  return content.slice(0, last >= 0xd800 && last <= 0xdbff ? room - 1 : room)
+}
 
 /** A decision to move a pending wait to. */
 export interface WaitDecision {
@@ -402,6 +429,15 @@ export interface Store {
   /** A run's writes, oldest first. */
   writes(runID: string): Promise<Run.Write[]>
   /**
+   * Stores a tool result within `RESULT_CHARS` and `RUN_RESULT_CHARS`, and answers how many of its characters were
+   * kept (0: nothing is stored). Undefined when `owner` no longer holds the running run. Deleted with its run.
+   */
+  saveResult(owner: string, input: ResultInput): Promise<{ kept: number; total: number } | undefined>
+  /** A result stored by this run or by another run of its session. Undefined for any other. */
+  readResult(runID: string, id: string): Promise<StoredResult | undefined>
+  /** True when `readResult` could find something for this run. */
+  hasResults(runID: string): Promise<boolean>
+  /**
    * Records what was learned, once, beside the original outcome. Only for an `unknown` write, or a `dispatched` one
    * whose run has ended. Not a transition of the outcome, so it needs no lease.
    */
@@ -482,6 +518,12 @@ export function memory(): Store {
   const rules = new Map<string, Permission.SavedRule>()
   const effects = new Map<string, { write: Run.Write; scope: string }>()
   const waiting = new Map<string, Wait.Info>()
+  const results = new Map<string, StoredResult>()
+  /** Whether a result of run `owned` may be read by `runID`. */
+  const visible = (runID: string, owned: string) => {
+    const session = runs.get(runID)?.info.sessionID
+    return runID === owned || (Boolean(session) && runs.get(owned)?.info.sessionID === session)
+  }
   /** A finished run waits for nothing. */
   const closeWaits = (runID: string) =>
     waiting.forEach((wait, id) => {
@@ -725,6 +767,9 @@ export function memory(): Store {
         effects.forEach(({ write }, effectID) => {
           if (write.runID === id) effects.delete(effectID)
         })
+        results.forEach((result, resultID) => {
+          if (result.runID === id) results.delete(resultID)
+        })
       })
       return true
     },
@@ -765,6 +810,21 @@ export function memory(): Store {
       entry(runID).checkpoint = structuredClone(snapshot)
     },
     lastCheckpoint: async (runID) => runs.get(runID)?.checkpoint,
+    async saveResult(owner, input) {
+      if (!holds(input.runID, owner)) return undefined
+      const used = [...results.values()]
+        .filter((result) => result.runID === input.runID)
+        .reduce((sum, result) => sum + result.content.length, 0)
+      const content = keptResult(input.content, used)
+      const total = input.content.length
+      if (content) results.set(input.id, { ...input, content, total })
+      return { kept: content.length, total }
+    },
+    async readResult(runID, id) {
+      const found = results.get(id)
+      return found && visible(runID, found.runID) ? { ...found } : undefined
+    },
+    hasResults: async (runID) => [...results.values()].some((result) => visible(runID, result.runID)),
     async requestWrite(owner, { scope, ...input }) {
       if (!holds(input.runID, owner)) return undefined
       const others = holding(scope, input.tool)

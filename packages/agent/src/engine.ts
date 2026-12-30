@@ -1624,6 +1624,11 @@ export function create(options: Options) {
             dispatch: (id) => options.store.dispatchWrite(owner, id),
             list: () => options.store.writes(info.id),
           },
+          results: {
+            save: (input) => options.store.saveResult(owner, { ...input, runID: info.id }),
+            read: (id) => options.store.readResult(info.id, id),
+            any: () => options.store.hasResults(info.id),
+          },
           maxSteps: agent.maxSteps,
           compaction: settings.compaction,
           toolOutputMaxChars: settings.toolOutputMaxChars,

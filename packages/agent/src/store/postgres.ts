@@ -163,6 +163,14 @@ const STEPS = [
      digest        TEXT NOT NULL,
      PRIMARY KEY (caller, thread_id, client_run_id)
    );`,
+  // Long tool results, kept for the agent to read in pages. `chars` is what counts toward a run's limit.
+  `CREATE TABLE run_result (
+     id     TEXT COLLATE "C" PRIMARY KEY,
+     run_id TEXT COLLATE "C" NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+     chars  INTEGER NOT NULL,
+     data   JSON NOT NULL
+   );
+   CREATE INDEX run_result_run ON run_result (run_id, id);`,
 ]
 
 /** The `NOTIFY` channel of run signals. Payloads must stay under PostgreSQL's 8000 bytes. */
@@ -602,6 +610,35 @@ export function connect(sql: SQL): Store.Store {
         return { kind: "ready" as const, write: sent, related: false }
       }),
     writes: (runID) => runWrites(sql, runID),
+    saveResult: (owner, { id, runID, ...input }) =>
+      sql.begin(async (tx) => {
+        // The run's row lock also makes concurrent saves of one run take turns at its limit.
+        if (!(await lockRun(tx, runID, owner))) return undefined
+        const rows: { used: number }[] =
+          await tx`SELECT COALESCE(sum(chars), 0)::int AS used FROM run_result WHERE run_id = ${runID}`
+        const content = Store.keptResult(input.content, rows[0]!.used)
+        const total = input.content.length
+        if (content)
+          await tx`INSERT INTO run_result (id, run_id, chars, data)
+            VALUES (${id}, ${runID}, ${content.length}, ${json({ ...input, content, total })}::text::json)`
+        return { kept: content.length, total }
+      }),
+    async readResult(runID, id) {
+      const rows: { run_id: string; data: string }[] =
+        await sql`SELECT run_result.run_id, run_result.data::text AS data FROM run_result
+          JOIN run AS owned ON owned.id = run_result.run_id
+          JOIN run AS reader ON reader.id = ${runID}
+          WHERE run_result.id = ${id} AND (owned.id = reader.id OR owned.session_id = reader.session_id)`
+      const row = rows[0]
+      return row && { ...(JSON.parse(row.data) as Omit<Store.StoredResult, "id" | "runID">), id, runID: row.run_id }
+    },
+    async hasResults(runID) {
+      const rows: unknown[] = await sql`SELECT 1 FROM run AS reader
+        JOIN run AS owned ON owned.id = reader.id OR owned.session_id = reader.session_id
+        JOIN run_result ON run_result.run_id = owned.id
+        WHERE reader.id = ${runID} LIMIT 1`
+      return rows.length === 1
+    },
     reconcileWrite: (id, reconciliation) =>
       sql.begin(async (tx) => {
         const rows: { data: string; status: string }[] = await tx`SELECT run_write.data::text AS data, run.status

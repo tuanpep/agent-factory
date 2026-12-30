@@ -33,6 +33,13 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   must be accounted there.
 - Without a `compaction.triggerTokens` setting the trigger follows the context window (`Compaction.triggerFor`). A
   summary without the `Prompts.SUMMARY_SECTIONS` headings never replaces history.
+- A result longer than `toolOutputMaxChars`, or one compaction is about to clear, is stored (`Store.saveResult`,
+  `RESULT_CHARS` and `RUN_RESULT_CHARS`) and read back with `read_result` (`tool/result.ts`), which is added to a run
+  only once something is stored and asks no permission. Only the whole text after projectors and redacting `tool.output`
+  guards is stored, with known secrets removed; each page passes every `tool.output` guard again and keeps the stored
+  trust label. A tool with `keepResult: false` (knowledge) or a result with citations is never stored. A run reads its
+  own results and its session's, no others; a branch's copied markers answer "not found". Redacting guards must be
+  `perValue`, or the long result they alone could redact is not kept.
 - `repeatLimit` identical tool-call steps in a row get one nudge; twice that ends the run as `looped`.
 - An approval covers one call: its request ID is held in memory with the run, call, operation, target, arguments and
   attempt. An edit that changes the parsed arguments grants nothing; the edited call passes every check again and gets
