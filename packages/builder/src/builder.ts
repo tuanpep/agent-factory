@@ -8127,7 +8127,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         })
         return
       }
-      if (Tool.hash(live) !== pin.definitionHash) {
+      if (!Native.accepts(live, pin.definitionHash)) {
         errors.push({
           path: [...at, "definitionHash"],
           message: `Tool '${pin.toolName}' is incompatible: its definition hash changed`,

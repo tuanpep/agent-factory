@@ -427,13 +427,6 @@ describe("file tools", () => {
     )
   })
 
-  test("read_file cuts long files and says so", async () => {
-    await using project = await tmpWorkspace()
-    await Bun.write(`${project.workspaceDir}/long.txt`, Array.from({ length: 250 }, (_, i) => `l${i}`).join("\n"))
-    const outcome = await call(Files.tools(project), "read_file", { filename: "long.txt" })
-    expect(outcome.output).toEndWith("[Cut: showing 200 of 250 lines]")
-  })
-
   test("write_file refuses content over the 25 MiB cap", async () => {
     await using project = await tmpWorkspace()
     const outcome = await call(Files.tools(project), "write_file", {
@@ -702,5 +695,58 @@ describe("time", () => {
     const outcome = await call(Time.tools(), "get_current_time", {})
     expect(outcome.isError).toBe(false)
     expect(JSON.parse(outcome.output)).toMatchObject({ iso: expect.any(String), timeZone: expect.any(String) })
+  })
+})
+
+describe("read_file paging", () => {
+  const NOTE = /\n\n\[Characters (\d+)-(\d+) of (\d+)\.(?: Call again with offset (\d+) to read on\.| End of file\.)\]$/
+
+  /** Follows the offsets the tool gives, as a model would, and joins the pages. */
+  async function readAll(workspaceDir: string, filename: string, maxOutputChars?: number) {
+    const tools = Files.tools({ workspaceDir })
+    const pages: string[] = []
+    let offset: number | undefined
+    do {
+      const { output } = await call(tools, "read_file", { filename, offset }, { maxOutputChars })
+      expect(output.length).toBeLessThanOrEqual(maxOutputChars ?? 16_000)
+      const note = NOTE.exec(output)!
+      expect(Number(note[1])).toBe(offset ?? 0)
+      pages.push(output.slice(0, note.index))
+      offset = note[4] === undefined ? undefined : Number(note[4])
+    } while (offset !== undefined)
+    return pages
+  }
+
+  test("a long file is read to its end with nothing missing or repeated", async () => {
+    await using project = await tmpWorkspace()
+    const text = Array.from({ length: 3000 }, (_, index) => `line ${index} 😀`).join("\n")
+    await Bun.write(`${project.workspaceDir}/long.txt`, text)
+    for (const max of [undefined, 500, 501]) {
+      const pages = await readAll(project.workspaceDir, "long.txt", max)
+      expect(pages.length).toBeGreaterThan(1)
+      expect(pages.join("")).toBe(text)
+      for (const page of pages) expect(page.isWellFormed()).toBe(true)
+    }
+  })
+
+  test("one very long line is read to its end", async () => {
+    await using project = await tmpWorkspace()
+    const text = Array.from({ length: 20_000 }, (_, index) => index).join(",")
+    await Bun.write(`${project.workspaceDir}/line.json`, text)
+    expect((await readAll(project.workspaceDir, "line.json")).join("")).toBe(text)
+  })
+
+  test("a file that fits reads as it is, and an offset past the end says so", async () => {
+    await using project = await tmpWorkspace()
+    const tools = Files.tools(project)
+    const text = "date,item\n2026-10-03,Hotel\n"
+    expect((await call(tools, "read_file", { filename: "expenses.csv" })).output).toBe(text)
+    expect((await call(tools, "read_file", { filename: "expenses.csv", offset: 0 })).output).toBe(text)
+    expect((await call(tools, "read_file", { filename: "expenses.csv", offset: 10 })).output).toBe(
+      `2026-10-03,Hotel\n\n\n[Characters 10-${text.length} of ${text.length}. End of file.]`,
+    )
+    expect((await call(tools, "read_file", { filename: "expenses.csv", offset: 500 })).output).toBe(
+      `[End of file: it has ${text.length} characters.]`,
+    )
   })
 })
