@@ -3,12 +3,27 @@ export * as AgUi from "./ag-ui"
 import { z } from "zod"
 
 import { Event } from "./event"
+import type { Wait } from "./wait"
 
 /** AG-UI 1.0 protocol version this producer speaks. */
 export const PROTOCOL = "1.0"
 
 /** First-party fact carried as CUSTOM so Chat and Studio can fold the same timeline the stored log describes. */
 export const FACT = "yellowduck.fact"
+
+/**
+ * Why a run is waiting, in AG-UI interrupt reasons: the standard ones where they fit, namespaced ones for the rest.
+ */
+export const REASON = {
+  approval: "tool_call",
+  question: "input_required",
+  review: "confirmation",
+  connection: "yellowduck:connection",
+  external: "yellowduck:external",
+} as const satisfies Record<Wait.Kind, string>
+
+/** Every tool Yellow Duck reports runs on the server: a client shows the call and must not run it. */
+const SERVER_TOOL = { yellowduck: { executedBy: "server" } }
 
 const metadata = z.record(z.string(), z.unknown()).optional()
 
@@ -231,6 +246,83 @@ export function terminal(event: Info) {
 
 type OpenMessage = { id: string; text: string }
 type OpenTool = { id: string; name: string }
+type Interrupt = z.infer<typeof interrupt>
+type Call = {
+  id: string
+  type: "function"
+  function: { name: string; arguments: string }
+  metadata: typeof SERVER_TOOL
+}
+type Message =
+  | { id: string; role: "user"; content: string }
+  | { id: string; role: "assistant"; content?: string; toolCalls?: Call[] }
+  | { id: string; role: "tool"; toolCallId: string; content: string }
+
+/** The stored wait an event asks for, so its expiry and reply schema can be reported with the interrupt. */
+export function waitID(event: Event.Streamed) {
+  if (event.type === "wait.opened") return event.requestID
+  if (event.type === "permission.asked" || event.type === "input.requested" || event.type === "connection.required")
+    return event.request.id
+  return undefined
+}
+
+/**
+ * JSON Schema of what resumes an interrupt: one of the wait's actions and the data that goes with it, the body of
+ * `POST /api/waits/:waitID/reply`.
+ */
+function responseSchema(wait: Wait.Info) {
+  // References in the data schema point from the document root, so their definitions move up with it.
+  const { $schema: _, $id: __, $defs, definitions, ...data } = wait.schema
+  const refusable = wait.actions.some((action) => action === "reject" || action === "rejected")
+  const required = !refusable && Array.isArray(data.required) && data.required.length > 0
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: required ? ["action", "data"] : ["action"],
+    properties: { action: { type: "string", enum: wait.actions }, data },
+    ...($defs === undefined ? {} : { $defs }),
+    ...(definitions === undefined ? {} : { definitions }),
+  }
+}
+
+function interruptOf(event: Event.Streamed, wait: Wait.Info | undefined): Interrupt | undefined {
+  const of = (
+    kind: Wait.Kind,
+    id: string,
+    toolCallId: string,
+    message: string,
+    expiresAt = wait?.expiresAt,
+    details: Record<string, unknown> = {},
+  ): Interrupt => ({
+    id,
+    reason: REASON[kind],
+    message,
+    toolCallId,
+    ...(wait ? { responseSchema: responseSchema(wait) } : {}),
+    ...(expiresAt === undefined ? {} : { expiresAt }),
+    metadata: { yellowduck: { kind, ...details } },
+  })
+  if (event.type === "permission.asked")
+    return of("approval", event.request.id, event.request.callID, `Approve the call to ${event.request.tool}`)
+  if (event.type === "input.requested")
+    return of(
+      "question",
+      event.request.id,
+      event.request.callID,
+      event.request.question,
+      wait?.expiresAt,
+      event.request.choices ? { choices: event.request.choices } : {},
+    )
+  if (event.type === "connection.required")
+    return of(
+      "connection",
+      event.request.id,
+      event.request.callID,
+      `Connect an account for ${event.request.toolbox} to use ${event.request.tool}`,
+    )
+  if (event.type === "wait.opened") return of(event.kind, event.requestID, event.callID, event.prompt, event.expiresAt)
+  return undefined
+}
 
 /**
  * Expands Yellow Duck run events into AG-UI 1.0 events. Deterministic for a given run and event order, so a
@@ -246,8 +338,12 @@ export function translator(run: RunRef) {
   const tools = new Map<string, OpenTool>()
   const endedTools = new Set<string>()
   let failure: string | undefined
-  let waiting = false
-  let closed = false
+  /** Waits still open, by ID. While there is one, each AG-UI run ends by reporting all of them. */
+  const open = new Map<string, { callID: string; interrupt: Interrupt }>()
+  const asked = new Set<string>()
+  const messages = new Map<string, Message>()
+  let paused = false
+  let finished = false
 
   const push = (event: Info) => {
     emitted.push(event)
@@ -290,9 +386,7 @@ export function translator(run: RunRef) {
     closeStep()
   }
 
-  const ensureStarted = () => {
-    if (started) return
-    started = true
+  const start = () =>
     push({
       type: "RUN_STARTED",
       threadId,
@@ -300,6 +394,11 @@ export function translator(run: RunRef) {
       protocolVersion: PROTOCOL,
       ...(run.parentRunID ? { parentRunId: run.parentRunID } : {}),
     })
+
+  const ensureStarted = () => {
+    if (started) return
+    started = true
+    start()
   }
 
   const messageId = (step: number) => continued ?? `${run.id}:step:${step}`
@@ -317,39 +416,6 @@ export function translator(run: RunRef) {
     push({ type: "TEXT_MESSAGE_CONTENT", messageId: id, delta })
   }
 
-  const interruptOf = (event: Event.Info): z.infer<typeof interrupt> | undefined => {
-    if (event.type === "permission.asked")
-      return {
-        id: event.request.id,
-        reason: "approval",
-        message: event.request.tool,
-        toolCallId: event.request.callID,
-      }
-    if (event.type === "input.requested")
-      return {
-        id: event.request.id,
-        reason: "question",
-        message: event.request.question,
-        toolCallId: event.request.callID,
-      }
-    if (event.type === "connection.required")
-      return {
-        id: event.request.id,
-        reason: "connection",
-        message: event.request.tool,
-        toolCallId: event.request.callID,
-      }
-    if (event.type === "wait.opened")
-      return {
-        id: event.requestID,
-        reason: event.kind,
-        message: event.prompt,
-        toolCallId: event.callID,
-        expiresAt: event.expiresAt,
-      }
-    return undefined
-  }
-
   const usageOf = (info: Event.Of<"run.finished">) => [
     {
       model: run.model,
@@ -364,180 +430,219 @@ export function translator(run: RunRef) {
     push({ type: "CUSTOM", name: FACT, value: event })
   }
 
+  const assistant = (id: string) => {
+    const found = messages.get(id)
+    if (found?.role === "assistant") return found
+    const created: Message = { id, role: "assistant" }
+    messages.set(id, created)
+    return created
+  }
+
+  const recordCall = (step: number, callID: string, name: string, args: string) => {
+    const message = assistant(messageId(step))
+    const call: Call = { id: callID, type: "function", function: { name, arguments: args }, metadata: SERVER_TOOL }
+    message.toolCalls = [...(message.toolCalls ?? []).filter((item) => item.id !== callID), call]
+  }
+
+  const startCall = (step: number, callID: string, name: string) =>
+    push({
+      type: "TOOL_CALL_START",
+      toolCallId: callID,
+      toolCallName: name,
+      parentMessageId: messageId(step),
+      metadata: SERVER_TOOL,
+    })
+
+  /** Ends the AG-UI run on every open wait, after the state and messages a client resumes from. */
+  const pause = () => {
+    closeOpen()
+    // Yellow Duck shares no state with its client.
+    push({ type: "STATE_SNAPSHOT", snapshot: {} })
+    push({ type: "MESSAGES_SNAPSHOT", messages: structuredClone([...messages.values()]) })
+    push({
+      type: "RUN_FINISHED",
+      threadId,
+      runId: run.id,
+      outcome: { type: "interrupt", interrupts: [...open.values()].map((item) => item.interrupt) },
+    })
+    paused = true
+  }
+
+  /** Forgets the waits an event ends. */
+  const settle = (event: Event.Streamed) => {
+    if (
+      event.type === "permission.replied" ||
+      event.type === "input.replied" ||
+      event.type === "connection.resolved" ||
+      event.type === "wait.closed"
+    )
+      open.delete(event.requestID)
+    if (event.type === "tool.finished") open.forEach((item, id) => item.callID === event.callID && open.delete(id))
+    // A resumed run asks again, and a run that is ending waits for nothing.
+    if (event.type === "run.resumed" || event.type === "run.failed" || event.type === "run.finished") open.clear()
+  }
+
+  const translate = (event: Event.Streamed, wait: Wait.Info | undefined) => {
+    if (event.type === "text.delta") {
+      writeText(event.step, event.delta)
+      return pushFact(event)
+    }
+    if (event.type === "run.started") {
+      messages.set(`${run.id}:task`, { id: `${run.id}:task`, role: "user", content: event.task })
+      return pushFact(event)
+    }
+    if (event.type === "run.resumed") return pushFact(event)
+    if (event.type === "run.failed") {
+      failure = event.message
+      return pushFact(event)
+    }
+    if (event.type === "step.finished") {
+      openStep(event.step)
+      if (event.text) {
+        const id = messageId(event.step)
+        const recorded = assistant(id)
+        recorded.content = (recorded.content ?? "") + event.text
+        if (!message || message.id !== id) writeText(event.step, event.text)
+        else if (event.text.startsWith(message.text) && event.text.length > message.text.length)
+          writeText(event.step, event.text.slice(message.text.length))
+      }
+      continued = event.continues ? message?.id : undefined
+      closeMessage()
+      closeStep()
+      return pushFact(event)
+    }
+    if (event.type === "tool.called") {
+      openStep(event.step)
+      closeMessage()
+      tools.set(event.callID, { id: event.callID, name: event.tool })
+      recordCall(event.step, event.callID, event.tool, event.arguments)
+      startCall(event.step, event.callID, event.tool)
+      push({ type: "TOOL_CALL_ARGS", toolCallId: event.callID, delta: event.arguments })
+      push({ type: "TOOL_CALL_END", toolCallId: event.callID })
+      endedTools.add(event.callID)
+      return pushFact(event)
+    }
+    if (event.type === "tool.finished") {
+      if (!endedTools.has(event.callID)) {
+        recordCall(event.step, event.callID, event.tool, "")
+        startCall(event.step, event.callID, event.tool)
+        push({ type: "TOOL_CALL_END", toolCallId: event.callID })
+        endedTools.add(event.callID)
+      }
+      const id = `${run.id}:tool:${event.callID}`
+      messages.set(id, { id, role: "tool", toolCallId: event.callID, content: event.output })
+      push({ type: "TOOL_CALL_RESULT", messageId: id, toolCallId: event.callID, content: event.output })
+      tools.delete(event.callID)
+      return pushFact(event)
+    }
+    if (event.type === "subagent.started") {
+      push({
+        type: "SUBAGENT_STARTED",
+        subagentRunId: event.childRunID,
+        name: event.agent,
+        parentToolCallId: event.callID,
+      })
+      return pushFact(event)
+    }
+    if (event.type === "subagent.finished") {
+      if (event.status === "failed")
+        push({ type: "SUBAGENT_ERROR", subagentRunId: event.childRunID, message: event.status })
+      else push({ type: "SUBAGENT_FINISHED", subagentRunId: event.childRunID })
+      return pushFact(event)
+    }
+    if (
+      event.type === "permission.asked" ||
+      event.type === "input.requested" ||
+      event.type === "connection.required" ||
+      event.type === "wait.opened"
+    ) {
+      const item = interruptOf(event, wait)!
+      open.set(item.id, { callID: item.toolCallId!, interrupt: item })
+      asked.add(item.id)
+      return pushFact(event)
+    }
+    if (event.type === "run.finished") {
+      pushFact(event)
+      closeOpen()
+      if (event.status === "failed") {
+        push({
+          type: "RUN_ERROR",
+          message: failure ?? event.answer ?? "The run failed",
+          usage: usageOf(event),
+        })
+      } else if (event.status === "completed") {
+        push({
+          type: "RUN_FINISHED",
+          threadId,
+          runId: run.id,
+          ...(event.output === undefined || event.output === null ? {} : { result: event.output }),
+          outcome: { type: "success" },
+          usage: usageOf(event),
+        })
+      } else {
+        push({
+          type: "RUN_FINISHED",
+          threadId,
+          runId: run.id,
+          outcome: { type: "cancelled" },
+          usage: usageOf(event),
+        })
+      }
+      finished = true
+      return
+    }
+    if ("step" in event && typeof event.step === "number") openStep(event.step)
+    pushFact(event)
+  }
+
   return {
+    /** The latest AG-UI run ended on an interrupt. */
     get waiting() {
-      return waiting
+      return paused
     },
     get closed() {
-      return closed
+      return paused || finished
+    },
+    /** Whether this wait has been asked in the events so far. */
+    asked(id: string) {
+      return asked.has(id)
     },
     /** Events produced by the latest `push`. */
     take() {
       const next = emitted.splice(0, emitted.length)
       return next
     },
-    push(event: Event.Streamed) {
-      const reply =
-        event.type === "permission.replied" ||
-        event.type === "input.replied" ||
-        event.type === "connection.resolved" ||
-        event.type === "wait.closed"
-      // An interrupt ends the AG-UI run, but the Yellow Duck run can still publish facts: a recovery `run.resumed`
-      // reopens Stop, and the reply or finish that follows has to reach Chat and Studio.
-      if (event.type === "run.resumed") {
-        ensureStarted()
-        waiting = false
-        closed = false
-        pushFact(event)
-        return this.take()
-      }
-      if (closed && !reply && event.type !== "run.finished" && event.type !== "run.failed") {
-        ensureStarted()
-        pushFact(event)
-        return this.take()
-      }
+    /** `wait` is the stored wait that `waitID(event)` names, when there is one. */
+    push(event: Event.Streamed, wait?: Wait.Info) {
       ensureStarted()
-      if (event.type === "text.delta") {
-        writeText(event.step, event.delta)
+      // An interrupt ends the AG-UI run, but the Yellow Duck run can still publish facts: they go in a new AG-UI run,
+      // which ends on whatever is still open. A live-only delta must not add frames that a replay would not.
+      if ((finished && event.type !== "run.resumed") || (paused && event.type === "text.delta")) {
         pushFact(event)
         return this.take()
       }
-      if (event.type === "run.started") {
-        pushFact(event)
-        return this.take()
-      }
-      if (event.type === "run.failed") {
-        failure = event.message
-        pushFact(event)
-        return this.take()
-      }
-      if (event.type === "step.finished") {
-        openStep(event.step)
-        if (event.text) {
-          const id = messageId(event.step)
-          if (!message || message.id !== id) writeText(event.step, event.text)
-          else if (event.text.startsWith(message.text) && event.text.length > message.text.length)
-            writeText(event.step, event.text.slice(message.text.length))
-        }
-        continued = event.continues ? message?.id : undefined
-        closeMessage()
-        closeStep()
-        pushFact(event)
-        return this.take()
-      }
-      if (event.type === "tool.called") {
-        openStep(event.step)
-        closeMessage()
-        tools.set(event.callID, { id: event.callID, name: event.tool })
-        push({ type: "TOOL_CALL_START", toolCallId: event.callID, toolCallName: event.tool })
-        push({ type: "TOOL_CALL_ARGS", toolCallId: event.callID, delta: event.arguments })
-        push({ type: "TOOL_CALL_END", toolCallId: event.callID })
-        endedTools.add(event.callID)
-        pushFact(event)
-        return this.take()
-      }
-      if (event.type === "tool.finished") {
-        if (!endedTools.has(event.callID)) {
-          push({ type: "TOOL_CALL_START", toolCallId: event.callID, toolCallName: event.tool })
-          push({ type: "TOOL_CALL_END", toolCallId: event.callID })
-          endedTools.add(event.callID)
-        }
-        push({
-          type: "TOOL_CALL_RESULT",
-          messageId: `${run.id}:tool:${event.callID}`,
-          toolCallId: event.callID,
-          content: event.output,
-        })
-        tools.delete(event.callID)
-        pushFact(event)
-        return this.take()
-      }
-      if (event.type === "subagent.started") {
-        push({
-          type: "SUBAGENT_STARTED",
-          subagentRunId: event.childRunID,
-          name: event.agent,
-          parentToolCallId: event.callID,
-        })
-        pushFact(event)
-        return this.take()
-      }
-      if (event.type === "subagent.finished") {
-        if (event.status === "failed")
-          push({ type: "SUBAGENT_ERROR", subagentRunId: event.childRunID, message: event.status })
-        else push({ type: "SUBAGENT_FINISHED", subagentRunId: event.childRunID })
-        pushFact(event)
-        return this.take()
-      }
-      const interrupt = interruptOf(event)
-      if (interrupt) {
-        pushFact(event)
-        closeOpen()
-        push({
-          type: "RUN_FINISHED",
-          threadId,
-          runId: run.id,
-          outcome: { type: "interrupt", interrupts: [interrupt] },
-        })
-        waiting = true
-        closed = true
-        return this.take()
-      }
-      if (
-        event.type === "permission.replied" ||
-        event.type === "input.replied" ||
-        event.type === "connection.resolved" ||
-        event.type === "wait.closed"
-      ) {
-        waiting = false
-        closed = false
-        pushFact(event)
-        return this.take()
-      }
-      if (event.type === "run.finished") {
-        pushFact(event)
-        closeOpen()
-        if (event.status === "failed") {
-          push({
-            type: "RUN_ERROR",
-            message: failure ?? event.answer ?? "The run failed",
-            usage: usageOf(event),
-          })
-        } else if (event.status === "completed") {
-          push({
-            type: "RUN_FINISHED",
-            threadId,
-            runId: run.id,
-            ...(event.output === undefined || event.output === null ? {} : { result: event.output }),
-            usage: usageOf(event),
-          })
-        } else {
-          push({
-            type: "RUN_FINISHED",
-            threadId,
-            runId: run.id,
-            outcome: { type: "cancelled" },
-            usage: usageOf(event),
-          })
-        }
-        waiting = false
-        closed = true
-        return this.take()
-      }
-      if ("step" in event && typeof event.step === "number") openStep(event.step)
-      pushFact(event)
+      if (paused || finished) start()
+      paused = false
+      finished = false
+      settle(event)
+      translate(event, wait)
+      if (open.size) pause()
       return this.take()
     },
   }
 }
 
 /** Expand a stored or live sequence from the start. Used by tests and mocked Chat streams. */
-export function expand(run: RunRef, events: readonly Event.Streamed[]) {
+export function expand(run: RunRef, events: readonly Event.Streamed[], waits: readonly Wait.Info[] = []) {
   const next = translator(run)
   const frames: Frame[] = []
   let seq = 0
   for (const event of events) {
-    for (const item of next.push(event)) {
+    const id = waitID(event)
+    for (const item of next.push(
+      event,
+      waits.find((wait) => wait.id === id),
+    )) {
       if ("seq" in event) frames.push({ seq: ++seq, event: item })
       else frames.push({ event: item })
     }
