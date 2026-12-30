@@ -2160,8 +2160,8 @@ before the setting is turned on.
 3. Say which clients to accept (below). With the defaults no client that identifies itself by a web address is accepted.
 
 Without a usable `XONE_PUBLIC_ORIGIN` or with the setting off, the discovery and sign-in routes answer 404, a `401`
-from `/api/mcp` carries no pointer to them, and tokens work as before. The "Use from MCP clients" panel says which of
-these is missing.
+from `/api/mcp` carries no pointer to them, app access tokens are refused, and personal access tokens and agent keys
+work as before. The "Use from MCP clients" panel says which of these is missing.
 
 While it is available, a `401` from `/api/mcp` carries `WWW-Authenticate` pointing to
 `/.well-known/oauth-protected-resource/api/mcp`, which names the authorization server described at
@@ -2196,14 +2196,17 @@ the person then signs in again. Allowing an app needs a sign-in within the last 
   closes within about 30 seconds.
 - Disabling or deleting an account, or changing or resetting its password, ends all its connections.
 - A client can end its own connection at the revocation endpoint, `POST /api/oauth/revoke`.
-- Removing an admin-added client, or a host from `allowedHosts`, stops new sign-ins and renewals, but an access token
-  already issued keeps working for up to an hour. Remove the connections too to end them now.
+- Removing an admin-added client, removing a host from `allowedHosts`, or changing `clients` from `any` to `listed`
+  stops the affected apps' sign-ins and renewals, and their access tokens are refused from the next call. An open stream
+  closes within about 30 seconds. Their connections stay listed: accepting the host again brings back those that have not
+  expired. Remove a connection to end it for good.
 
 #### Turn it off
 
-Set `mcpServer.signIn.enabled` to `false`. Nobody can sign in or renew, but **access tokens already issued keep working
-for up to an hour**, and connections are kept: turning it on again lets unexpired ones renew. To end access now, remove
-the connections (still possible while off), or set `mcpServer.enabled` to `false`, which closes the MCP endpoint for
+Set `mcpServer.signIn.enabled` to `false`. Nobody can sign in or renew, access tokens already issued are refused from the
+next call, and open streams close within about 30 seconds. Connections are kept (and can still be removed while off):
+turning it on again lets unexpired ones work and renew, though a client that was refused in the meantime may have dropped
+its tokens and ask the person to sign in again. Setting `mcpServer.enabled` to `false` closes the MCP endpoint for
 everyone, including personal access tokens and agent keys. Unsetting or changing `XONE_PUBLIC_ORIGIN` and restarting
 also makes issued access tokens invalid.
 

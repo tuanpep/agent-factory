@@ -15,6 +15,7 @@ import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Settings } from "@xone/contracts/settings"
 
 import { OAuth } from "../src/auth/oauth"
 import { Policy } from "../src/auth/policy"
@@ -38,9 +39,10 @@ async function setup(script: ScriptedModel.Reply[] = [], options: { approvals?: 
   const files = FileStore.memory()
   const identity = IdentityStore.memory()
   const scripted = ScriptedModel.create(script)
+  const registry = RegistryStore.memory()
   const application = await Server.compose(config, {
     agents: AgentStore.memory(),
-    registry: RegistryStore.memory(),
+    registry,
     secretStore: SecretStore.memory(),
     identity,
     files,
@@ -50,6 +52,13 @@ async function setup(script: ScriptedModel.Reply[] = [], options: { approvals?: 
     env: { XONE_PUBLIC_ORIGIN: options.origin ?? ORIGIN },
   })
   const app = application.builder
+  // Written to the store only, the way another server process changes settings: this one is never told.
+  const configure = async (change: Partial<Settings.Info["mcpServer"]["signIn"]>, enabled = true) => {
+    const { value, revision } = (await registry.state()).settings
+    const signIn = { ...value.mcpServer.signIn, ...change }
+    await registry.setSettings({ ...value, mcpServer: { enabled, signIn } }, revision)
+  }
+  await configure({ enabled: true, allowedHosts: [new URL(CLIENT).hostname] })
   const server = Server.listen(application, { port: 0, grantCheckMs: 20 })
   cleanup.push(
     () => rm(directory, { recursive: true, force: true }),
@@ -72,24 +81,20 @@ async function setup(script: ScriptedModel.Reply[] = [], options: { approvals?: 
     }),
   )
   const { account } = await seedUser(identity, { email: "person@example.test", role: "admin" })
-  const signIn = async (resource = `${ORIGIN}/api/mcp`, userID = account.id) => {
+  const signIn = async (resource = `${ORIGIN}/api/mcp`, userID = account.id, clientID = CLIENT) => {
     const codeVerifier = "v".repeat(43)
     const code = await OAuth.issueCode(identity, {
       userID,
-      clientID: CLIENT,
+      clientID,
       clientName: "App",
       redirectURI: RETURN,
       codeChallenge: new Bun.CryptoHasher("sha256").update(codeVerifier).digest("base64url"),
       resource,
       approvals: options.approvals ?? false,
     })
-    return (await OAuth.exchange(
-      identity,
-      { code, clientID: CLIENT, redirectURI: RETURN, codeVerifier },
-      async () => true,
-    ))!
+    return (await OAuth.exchange(identity, { code, clientID, redirectURI: RETURN, codeVerifier }, async () => true))!
   }
-  return { app, url: server.url.origin, identity, admin, account, requests: scripted.requests, signIn }
+  return { app, url: server.url.origin, identity, admin, account, requests: scripted.requests, signIn, configure }
 }
 
 type Ctx = Awaited<ReturnType<typeof setup>>
@@ -218,6 +223,69 @@ test("an open stream closes soon after the app is removed", async () => {
   await Bun.sleep(100)
   expect(closed).toBe(false)
   await ctx.identity.revokeOAuthGrant(grant.id, new Date().toISOString(), "person")
+  await end
+  expect(closed).toBe(true)
+})
+
+test.each([
+  ["signing in is turned off", (ctx: Ctx) => ctx.configure({ enabled: false })],
+  ["the MCP endpoint is turned off", (ctx: Ctx) => ctx.configure({}, false)],
+  ["the app's host is removed", (ctx: Ctx) => ctx.configure({ allowedHosts: [] })],
+])("an access token ends on the next call when %s", async (_, change) => {
+  const ctx = await setup()
+  const { accessToken } = await ctx.signIn()
+  const opened = await send(ctx, accessToken, { body: INITIALIZE })
+  expect(opened.status).toBe(200)
+  await opened.text()
+  await change(ctx)
+  const session = opened.headers.get("mcp-session-id")!
+  for (const options of [
+    { body: INITIALIZE },
+    { session, body: { jsonrpc: "2.0", id: 2, method: "tools/list" } },
+    { method: "GET", session },
+    { method: "DELETE", session },
+  ]) {
+    const response = await send(ctx, accessToken, options)
+    expect([response.status, response.headers.get("www-authenticate")]).toEqual([401, 'Bearer error="invalid_token"'])
+  }
+})
+
+test("only listed hosts keep access once the setting is no longer any", async () => {
+  const ctx = await setup()
+  await ctx.configure({ clients: "any" })
+  const stranger = await ctx.signIn(undefined, undefined, "https://other.example.test/client.json")
+  const listed = await ctx.signIn()
+  const status = async (token: string) => (await send(ctx, token, { body: INITIALIZE })).status
+  expect(await status(stranger.accessToken)).toBe(200)
+  await ctx.configure({ clients: "listed" })
+  expect(await status(stranger.accessToken)).toBe(401)
+  expect(await status(listed.accessToken)).toBe(200)
+})
+
+test("an access token ends on the next call when its admin-added client is removed", async () => {
+  const ctx = await setup()
+  const client = await ctx.admin.client.oauthClient.create({ name: "Desktop", redirectURIs: [RETURN] })
+  const { accessToken } = await ctx.signIn(undefined, undefined, client.id)
+  expect((await send(ctx, accessToken, { body: INITIALIZE })).status).toBe(200)
+  await ctx.identity.deleteOAuthClient(client.id)
+  expect((await send(ctx, accessToken, { body: INITIALIZE })).status).toBe(401)
+})
+
+test("an open stream closes soon after the app is no longer accepted", async () => {
+  const ctx = await setup()
+  const { accessToken } = await ctx.signIn()
+  const opened = await send(ctx, accessToken, { body: INITIALIZE })
+  await opened.text()
+  let closed = false
+  const end = send(ctx, accessToken, { method: "GET", session: opened.headers.get("mcp-session-id")! }).then(
+    async (response) => {
+      expect(await response.text()).toBe("")
+      closed = true
+    },
+  )
+  await Bun.sleep(100)
+  expect(closed).toBe(false)
+  await ctx.configure({ allowedHosts: [] })
   await end
   expect(closed).toBe(true)
 })

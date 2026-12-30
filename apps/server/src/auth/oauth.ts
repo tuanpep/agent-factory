@@ -40,7 +40,7 @@ export interface Tokens {
 /** Undefined means `invalid_grant`: which check failed is not told to the client. */
 export type Issued = Tokens | undefined
 
-/** Whether the client is still one we accept (`OAuthClient.create(...).accepted`). Asked before every issue. */
+/** Whether the client is still one we accept (`OAuthClient.create(...).accepted`). Asked before every issue and use. */
 export type Accepts = (clientID: string) => Promise<boolean>
 
 /**

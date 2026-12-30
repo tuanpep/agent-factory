@@ -126,8 +126,11 @@ address, refuses private ranges and connects only to the addresses it checked.
 
 **Which clients are accepted.** New settings under `mcpServer.signIn`: `enabled` (default off), `clients` (`listed` or
 `any`, default `listed`) and `allowedHosts`, exact host names of metadata documents. Admin-added clients are always
-accepted. The check runs at authorization, at token exchange and at every refresh, so removing a host stops its clients
-from renewing. An admin can also remove existing grants at once.
+accepted. The check runs at authorization, at token exchange, at every refresh and on every request with an access token,
+against the stored settings, so turning sign-in off, removing a host or an admin-added client, or going from `any` to
+`listed` is seen on the next call by every replica. An open stream follows at its next grant check. The grant is refused,
+not revoked: accepting the client again brings back what has not expired. An admin can also remove existing grants at
+once, which is final.
 
 **No dynamic registration.** It is deprecated, and an open registration route accepts data from anyone. If a client
 people need supports nothing else, an admin adds it by hand.
@@ -178,6 +181,7 @@ It loads the token, grant and person together, then applies the current role, di
 - Accepted only on `mcp.post`, `mcp.stream` and `mcp.remove`, by a new `MCP_TOKEN_ROUTES` list. Anywhere else the answer
   is 403, whatever the route's policy.
 - Never counts as a recent sign-in. Service accounts are refused.
+- Refused while sign-in is off or the grant's client is no longer accepted (see [Clients](#clients)).
 - Expired, revoked or unknown: 401 with `error="invalid_token"`, so the client renews. Too little scope: 403 with
   `error="insufficient_scope"`.
 - Tokens in a query string or body are not read.
