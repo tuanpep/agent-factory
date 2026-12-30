@@ -13,11 +13,9 @@ import { Engine } from "@xone/agent/engine"
 import { Guard } from "@xone/agent/guard"
 import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
-import { Compaction } from "@xone/agent/compaction"
 import { ModelCapabilities } from "@xone/agent/model/capabilities"
 import { Input } from "@xone/agent/input"
 import { Model } from "@xone/agent/model"
-import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Prompts } from "@xone/agent/prompts"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
@@ -33,7 +31,6 @@ import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import type { Catalog as CatalogContract } from "@xone/contracts/catalog"
 import type { Connection } from "@xone/contracts/connection"
-import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
 import { Knowledge } from "@xone/contracts/knowledge"
 import { Manifest } from "@xone/contracts/manifest"
@@ -65,13 +62,15 @@ import { Native } from "@xone/tools/native"
 import { Access } from "./access"
 import { AgentTestStore } from "./agent-test-store"
 import { AgentTests } from "./agent-tests"
+import { AgentDefinitions } from "./agent-definitions"
+import { RunRedaction } from "./run-redaction"
 import { AgentChanges } from "./agent-changes"
 import { AgentReleases } from "./agent-releases"
 import { AgentSuggestions } from "./agent-suggestion"
 import { ChangeStore } from "./change-store"
 import { Definitions } from "./domains/definitions"
 import { AgentStore } from "./agent-store"
-import { AgentPreviewEstimate } from "./agent-preview"
+import { AgentPreviews } from "./agent-preview"
 import type { Artifacts } from "./artifacts"
 import { AuditReport } from "./audit"
 import { ConnectionStore } from "./connection-store"
@@ -85,7 +84,6 @@ import { KnowledgeBases } from "./knowledge-bases"
 import { MemorySemantic } from "./memory-semantic"
 import { KnowledgeStore } from "./knowledge-store"
 import { ManifestExport } from "./manifest-export"
-import { ManifestImport } from "./manifest-import"
 import type { PluginExport } from "./plugin-export"
 import type { PluginImport } from "./plugin-import"
 import { Plugins } from "./plugins"
@@ -99,16 +97,11 @@ import { Triggers } from "./triggers"
 import { ChatPreferences } from "./chat-preferences"
 import { UserSecrets } from "./user-secrets"
 import {
-  conflictFields,
   inUse,
-  message,
-  redactText,
+  subagentRefID,
   zodErrors,
   webhookSecretName,
   type ReleasedAgent,
-  fieldErrorsFromFindings,
-  toRegistryCheck,
-  type StaticFinding,
   type WebhookFact,
 } from "./domains/shared"
 import { McpServers } from "./mcp-servers"
@@ -127,7 +120,6 @@ import { Routing } from "./routing"
 import { ProviderSwitch } from "./provider-switch"
 import { Completion } from "./completion"
 import { Sampling } from "./sampling"
-import { Revision } from "./revision"
 import { Scores } from "./scores"
 import { ScoreStore } from "./score-store"
 import { SecretBox } from "./secret-box"
@@ -140,7 +132,7 @@ import { TriggerStore } from "./trigger-store"
 import { WorkspaceStore } from "./workspace-store"
 import { Workspaces } from "./workspaces"
 
-type CompiledInfo = Extract<AgentSpec.Compiled, { agent: Agent.Info }> & {
+export type CompiledInfo = Extract<AgentSpec.Compiled, { agent: Agent.Info }> & {
   ceilingSource: AgentContract.Effective["ceiling"]
 }
 
@@ -1210,8 +1202,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const options = trackWrites(input, changed)
   const workspaceRef: { current?: Workspaces.Service } = {}
   const agentMaps = await Definitions.agents(options.agents)
-  const { specs, specRevisions, agentMaintainers, agentVersionRecords, agentLabels, agentRouting, agentChanges } =
-    agentMaps
+  const { specs, specRevisions, agentMaintainers, agentVersionRecords, agentLabels, agentRouting } = agentMaps
   const registryItems = await RegistryItems.create({
     store: options.registry,
     files: options.files,
@@ -1350,7 +1341,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
   const knowledgeRecords = knowledge.records
   const knowledgeCanRead = knowledge.canRead
-  const readableKnowledge = Access.canRetrieveKnowledge
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
   const agentTestStore = options.agentTests ?? AgentTestStore.memory()
   /** Values resolved for HTTP guardrail credentials, kept for redacting records, events and test results. */
@@ -1646,113 +1636,17 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       return restoreAgent(info)
     },
   }
-  const runs: Store.Store = {
-    ...options.runs,
-    create: async (input) => {
-      const values = await secretValuesForPins(input.pins, input.userID ?? null)
-      runSecrets.set(input.id, values)
-      const created = await options.runs.create(Redact.value(input, values) as Store.CreateInput)
-      await workspaces.place("run", created.id, workspaces.workspaceOf("agent", created.agentID))
-      return created
-    },
-    continueSession: async (input, previousRunID, title) => {
-      const values = await secretValuesForPins(input.pins, input.userID ?? null)
-      runSecrets.set(input.id, values)
-      const created = await options.runs.continueSession(
-        Redact.value(input, values) as Parameters<Store.Store["continueSession"]>[0],
-        previousRunID,
-        title === undefined ? undefined : Redact.text(title, values),
-      )
-      if (created) await workspaces.place("run", created.id, workspaces.workspaceOf("agent", created.agentID))
-      return created
-    },
-    append: async (runID, input, owner) => {
-      const values = await runSecretValues(runID)
-      return options.runs.append(runID, Redact.value(input, values) as Event.Input, owner)
-    },
-    finish: async (runID, owner, outcome) => {
-      const values = await runSecretValues(runID)
-      const event = await options.runs.finish(runID, owner, Redact.value(outcome, values) as Store.Outcome)
-      // The live stream was flushed before this, so nothing needs the run's plaintext values any more.
-      runSecrets.delete(runID)
-      if (event) {
-        scoring.completed(runID)
-      }
-      return event
-    },
-    saveResult: async (owner, input) => {
-      const values = await runSecretValues(input.runID)
-      return options.runs.saveResult(owner, Redact.value(input, values) as Store.ResultInput)
-    },
-    saveTaskList: async (sessionID, expectedRevision, value, run) => {
-      // A person's edit has no run; the engine has already removed their own secrets (`secretsOf`).
-      const values = run ? await runSecretValues(run.runID) : redactionValues()
-      const safe = Redact.value(value, values) as Parameters<Store.Store["saveTaskList"]>[2]
-      return options.runs.saveTaskList(sessionID, expectedRevision, safe, run)
-    },
-    sendMessage: async (runID, message, liveSince, tainted, request) => {
-      const values = await runSecretValues(runID)
-      return options.runs.sendMessage(
-        runID,
-        Redact.text(message, values),
-        liveSince,
-        tainted,
-        request && (Redact.value(request, values) as Store.RequestInput),
-      )
-    },
-    relay: (signal) => options.runs.relay(signal),
-    checkpoint: async (runID, snapshot, owner) => {
-      const values = await runSecretValues(runID)
-      const safe = Redact.value(snapshot, values) as Parameters<Store.Store["checkpoint"]>[1]
-      return options.runs.checkpoint(runID, safe, owner)
-    },
-    createSession: async (input) => {
-      const values = redactionValues()
-      const created = await options.runs.createSession(
-        Redact.value(input, values) as Parameters<Store.Store["createSession"]>[0],
-      )
-      await workspaces.place("session", created.id, workspaces.workspaceOf("agent", created.agentID))
-      return created
-    },
-    getSession: async (sessionID) => {
-      const session = await options.runs.getSession(sessionID)
-      return session && withSessionLabel(session)
-    },
-    listSessions: async (query) => {
-      const page = await options.runs.listSessions(query)
-      if (!page.items.length) return page
-      const labels = await options.agents.sessionLabels(page.items.map((session) => session.id))
-      return {
-        ...page,
-        items: page.items.map((session) =>
-          labels[session.id] === undefined ? session : { ...session, label: labels[session.id] },
-        ),
-      }
-    },
-    updateSession: async (sessionID, input) => {
-      const values = redactionValues()
-      const updated = await options.runs.updateSession(
-        sessionID,
-        Redact.value(input, values) as Parameters<Store.Store["updateSession"]>[1],
-      )
-      return updated && withSessionLabel(updated)
-    },
-    deleteSession: async (sessionID) => {
-      const runIDs = (await options.runs.runs(sessionID)).map((run) => run.id)
-      const deleted = await options.runs.deleteSession(sessionID)
-      if (deleted) await options.agents.deleteSessionLabel(sessionID)
-      if (deleted) await scoring.forget(runIDs)
-      return deleted
-    },
-    renameSession: (sessionID, from, to) => {
-      const values = redactionValues()
-      return options.runs.renameSession(sessionID, Redact.text(from, values), Redact.text(to, values))
-    },
-  }
-  async function withSessionLabel(session: Store.SessionRecord): Promise<Store.SessionRecord> {
-    const label = await options.agents.sessionLabel(session.id)
-    return label === undefined ? session : { ...session, label }
-  }
+  const runs = RunRedaction.wrap({
+    runs: options.runs,
+    agents: options.agents,
+    workspaces,
+    runSecrets,
+    secretValuesForPins,
+    runSecretValues,
+    redactionValues,
+    completed: (runID) => scoring.completed(runID),
+    forget: (runIDs) => scoring.forget(runIDs),
+  })
   const platformSettings = PlatformSettings.create({
     store: options.registry,
     settings: () => state.settings,
@@ -1910,103 +1804,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     flushEphemeral: (runID) => ephemeral.flush(runID),
   })
 
-  /** Published toolboxes and knowledge bases an agent of this author could use, as a suggestion may name them. */
-  function usableResources(actor?: Auth.Actor) {
-    const workspaceID = actor && workspaces.enforced() ? workspaces.targetWorkspace(actor) : undefined
-    const inScope = (kind: WorkspaceStore.ResourceKind, id: string) =>
-      workspaceID === undefined || workspaces.workspaceOf(kind, id) === workspaceID
-    const tools = toolboxes.toolboxes.list(actor).flatMap((summary): AgentSuggestions.Toolbox[] => {
-      if (!summary.enabled || summary.build === null || summary.yankedAt) return []
-      if (!inScope("toolbox", summary.id)) return []
-      const found = toolboxCatalog(summary.id, summary.build)
-      if ("error" in found) return []
-      const operations = found.tools.flatMap((tool) => {
-        const operation = found.operations[tool.name]
-        const risk = tool.risk ?? (tool.readOnly ? ("read" as const) : ("write" as const))
-        return operation ? [{ operation, tool: tool.name, description: tool.description, risk }] : []
-      })
-      return operations.length
-        ? [{ toolbox: summary.id, name: summary.name, version: summary.semver ?? summary.build, operations }]
-        : []
-    })
-    const bases = [...knowledgeRecords.values()]
-      .filter((base) => (!actor || readableKnowledge(base, actor.id)) && inScope("knowledge", base.id))
-      .map((base) => ({ id: base.id, name: base.name, description: base.description }))
-      .toSorted((a, b) => a.name.localeCompare(b.name))
-    return { toolboxes: tools, knowledgeBases: bases }
-  }
-
-  async function suggestAgent(
-    raw: AgentSuggestionContract.Input,
-    actor?: Auth.Actor,
-  ): Promise<AgentSuggestionContract.Info | { errors: FieldError[] }> {
-    await refreshConnections()
-    const parsed = AgentSuggestionContract.Input.safeParse(raw)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    if (actor) {
-      if (!workspaces.enforced()) Access.requireAdmin(actor)
-      else workspaces.creationWorkspace(actor)
-    }
-    const { provider } = parsed.data
-    if (provider !== undefined && !providerKeys.has(provider))
-      return { errors: [{ path: ["provider"], message: "That model provider cannot be used" }] }
-    const secrets = redactionValues()
-    const usable = usableResources(actor)
-    const material = {
-      description: redactText(parsed.data.description, secrets),
-      toolboxes: usable.toolboxes.map((box) => ({
-        ...box,
-        operations: box.operations.map((entry) => ({
-          ...entry,
-          description: redactText(entry.description, secrets),
-        })),
-      })),
-      knowledgeBases: usable.knowledgeBases.map((base) => ({
-        ...base,
-        description: redactText(base.description, secrets),
-      })),
-    }
-    const response = await host
-      .modelFor(provider === undefined ? {} : { provider })
-      .generate({
-        messages: AgentSuggestions.messages(material),
-        outputSchema: AgentSuggestions.SCHEMA,
-        signal: AbortSignal.timeout(120_000),
-      })
-      .catch((cause: unknown) => ({ failed: redactText(message(cause), redactionValues()) }))
-    if ("failed" in response) return { errors: [{ path: ["model"], message: response.failed }] }
-    const suggestion = AgentSuggestions.parse(redactText(response.message.content ?? "", redactionValues()), {
-      ...material,
-      taken: [...specs.values()].map((spec) => spec.name),
-      ...(provider === undefined ? {} : { judge: provider }),
-    })
-    if (!suggestion) return { errors: [{ path: ["model"], message: "The model returned no usable draft. Try again." }] }
-    const cost = response.usage?.cost
-    return { ...suggestion, ...(cost === undefined ? {} : { cost }) }
-  }
-
-  /** Saves a new agent without publishing it, refusing toolboxes and knowledge bases the author cannot use. */
-  async function createDraftAgent(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved> {
-    if (actor && workspaces.enforced()) workspaces.creationWorkspace(actor)
-    const errors = !actor
-      ? []
-      : [
-          ...input.tools.flatMap((ref, index) => {
-            const head = "toolbox" in ref ? toolboxHeads.get(ref.toolbox) : undefined
-            return head && !canReadHead(head, actor)
-              ? [{ path: ["tools", index], message: `Unknown toolbox '${head.id}'` }]
-              : []
-          }),
-          ...(input.knowledgeBases ?? []).flatMap((id, index) => {
-            const base = knowledgeRecords.get(id)
-            return base && readableKnowledge(base, actor.id)
-              ? []
-              : [{ path: ["knowledgeBases", index], message: `Unknown knowledge base '${id}'` }]
-          }),
-        ]
-    return errors.length ? { errors } : saveAgent(input, undefined, actor, { publish: false })
-  }
-
   const scoring = Scores.create({
     store: options.scores ?? ScoreStore.memory(),
     runs: options.runs,
@@ -2054,6 +1851,93 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     serialize,
   })
 
+  const definitions = AgentDefinitions.create({
+    store: options.agents,
+    registryStore: options.registry,
+    definitions: agentMaps,
+    workspaces,
+    settings: () => state.settings,
+    ...(options.model ? { model: options.model } : {}),
+    ...(options.userName ? { userName: options.userName } : {}),
+    engine: () => host.engine,
+    items,
+    itemHistory,
+    resolvedVersionOf,
+    manifestItems,
+    providers: providerRecords,
+    toolboxHeads,
+    versionsOf,
+    semverOf,
+    canReadHead,
+    knowledgeBase: (id) => knowledgeRecords.get(id),
+    refreshConnections,
+    requireAgentMaintainer,
+    requireAgentRead,
+    versionRecordOfAgent,
+    latestVersionOfAgent,
+    importTarget,
+    foreignReferences,
+    compile,
+    draftCompiled: (agentID) => compiled.get(compileKey(agentID, "draft")),
+    draftFailure: (agentID) => broken.get(compileKey(agentID, "draft")),
+    compiledFor,
+    withChildren,
+    subagentCompiledErrors,
+    switchApprovals,
+    dependentFailure,
+    resolvePolicyRef: (ref) => resolvePartRef(ref, "policy"),
+    freeze,
+    publishLabels: () => releases.publishLabels(),
+    autoPromote: () => releases.autoPromote(),
+    publishVersionFor: (spec, meta) => releases.publishVersionFor(spec, meta),
+    reloadAgentReleases: (agentID) => releases.reloadAgentReleases(agentID),
+    removeTriggers: (agentID) => automation.removeForAgent(agentID),
+    removeCases: (agentID) => agentTestStore.removeForAgent(agentID),
+    recordConfig,
+    refresh,
+    serialize,
+  })
+  const { draftConflict, draftErrors } = definitions
+
+  const suggestAgent = AgentSuggestions.create({
+    definitions: agentMaps,
+    workspaces,
+    toolboxes: { list: toolboxes.toolboxes.list, catalog: toolboxCatalog },
+    knowledgeBases: () => knowledgeRecords.values(),
+    providerKeys,
+    modelFor: (spec) => host.modelFor(spec),
+    redactionValues,
+    refreshConnections,
+  })
+
+  const previewAgent = AgentPreviews.create({
+    definitions: agentMaps,
+    settings: () => state.settings,
+    ...(options.model ? { model: options.model } : {}),
+    engine: () => host.engine,
+    items,
+    providers: providerRecords,
+    providerKeys,
+    secrets,
+    envFallback: effectiveEnvFallback,
+    toolboxHeads,
+    versionsOf,
+    canReadHead,
+    pickConnection,
+    connectionState,
+    refreshConnections,
+    knowledgeBase: (id) => knowledgeRecords.get(id),
+    canReadKnowledge: knowledgeCanRead,
+    versionRecordOfAgent,
+    draftErrors,
+    authModesOf,
+    requireRunRights,
+    selectAgent,
+    routingTables,
+    factsOf,
+    approvedModel,
+  })
+
   const releases = AgentReleases.create({
     store: options.agents,
     definitions: agentMaps,
@@ -2076,7 +1960,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     serialize,
     recordConfig,
   })
-  const { autoPromote, publishLabels, publishVersionFor, reloadAgentReleases } = releases
+  const { autoPromote, publishLabels, publishVersionFor } = releases
 
   const changeRequests = AgentChanges.create({
     store: options.agents,
@@ -2172,201 +2056,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       ...releases.agents,
       ...changeRequests.api,
       preview: (id, actor, expectedDraftRevision, routing) => previewAgent(id, actor, expectedDraftRevision, routing),
-      runnable(id, actor) {
-        const spec = specs.get(id)
-        if (!spec) return undefined
-        const published = (agentVersionRecords.get(id)?.length ?? 0) > 0
-        if (!published && !(actor && Access.canMaintain(agentMaintainers.get(id) ?? [], actor))) return undefined
-        const production = agentLabels.get(id)?.production
-        const source = !published
-          ? spec
-          : production === undefined
-            ? undefined
-            : versionRecordOfAgent(id, production)?.spec
-        const found = compiledFor(id)
-        if (!source || !found || !withChildren(found.agent, source)) return undefined
-        return { ...source, name: spec.name }
-      },
-      get(id, actor) {
-        const spec = specs.get(id)
-        if (!spec) return undefined
-        if (actor && workspaces.hides("agent", id, actor)) return undefined
-        if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
-        const maintainers = agentMaintainerInfos(id)
-        const key = compileKey(id, "draft")
-        const revision = specRevisions.get(id) ?? 1
-        const result = compiled.get(key)
-        if (!result) {
-          const routing = agentRouting.get(id) ?? {}
-          return {
-            spec,
-            errors: broken.get(key) ?? [],
-            revision,
-            maintainers,
-            ...(Object.keys(routing).length ? { routing: { ...routing } } : {}),
-          }
-        }
-        const { agent, sources, ceilingSource, warnings } = result
-        const errors = subagentCompiledErrors(spec)
-        if (errors.length) return { spec, errors, revision, maintainers, ...(warnings.length ? { warnings } : {}) }
-        const budget = agent.budget?.maxTokens
-        const routing = agentRouting.get(id) ?? {}
-        return {
-          spec,
-          errors: [],
-          revision,
-          maintainers,
-          ...(warnings.length ? { warnings } : {}),
-          ...(Object.keys(routing).length ? { routing: { ...routing } } : {}),
-          effective: {
-            ...sources,
-            model: host.engine.modelFor(agent).id,
-            tools: host.engine.toolNames(agent),
-            riskSummary: riskSummary(agent),
-            runTokenBudget: budget === undefined ? { source: "unset" } : { source: "agent", value: budget },
-            // The configured completion limit is applied by Host's model, not by an injected model.
-            ...(options.model
-              ? {}
-              : {
-                  completionTokenLimit:
-                    agent.maxOutputTokens === undefined
-                      ? { value: state.settings.maxTokens, source: "server" }
-                      : { value: agent.maxOutputTokens, source: "agent" },
-                }),
-            ceiling: ceilingSource,
-          },
-        }
-      },
-      list: (actor?: Auth.Actor, workspaceID?: string) =>
-        [...specs.values()]
-          .filter((spec) => !actor || workspaces.visible("agent", [spec.id], actor, workspaceID).includes(spec.id))
-          .map((spec) => {
-            const key = compileKey(spec.id, "draft")
-            const warnings = compiled.get(key)?.warnings ?? []
-            return {
-              spec,
-              errors: broken.get(key) ?? [],
-              revision: specRevisions.get(spec.id) ?? 1,
-              maintainers: agentMaintainerInfos(spec.id),
-              ...(warnings.length ? { warnings } : {}),
-            }
-          })
-          .toSorted((a, b) => a.spec.name.localeCompare(b.spec.name)),
-      unlisted: (actor) =>
-        [...specs.values()]
-          .filter((spec) => !compiledFor(spec.id) && Access.canMaintain(agentMaintainers.get(spec.id) ?? [], actor))
-          .map(({ id, name, description, mode, model, tools }) => ({
-            id,
-            name,
-            description,
-            mode,
-            model: model ?? "",
-            tools: tools.map((ref) => ("toolbox" in ref ? ref.toolbox : ref.mcp)),
-          })),
-      create: (input, actor) => serialize(() => saveAgent(input, undefined, actor)),
       suggest: suggestAgent,
-      createDraft: (input, actor) => serialize(() => createDraftAgent(input, actor)),
-      update: (id, input, actor) =>
-        serialize(async () => {
-          if (!specs.has(id)) return undefined
-          if (actor) requireAgentMaintainer(id, actor)
-          const expectedRevision = input.revision ?? specRevisions.get(id) ?? 0
-          return saveAgent(input, { id, expectedRevision }, actor)
-        }),
-      draft: (id, actor) =>
-        serialize(async () => {
-          if (actor && workspaces.hides("agent", id, actor)) return undefined
-          if (actor && specs.has(id)) requireAgentRead(id, actor)
-          return agentDraftView(id)
-        }),
-      saveDraft: (id, input, actor) => serialize(() => saveDraftAgent(id, input, actor)),
-      updatePin: (id, itemID, version, actor) =>
-        serialize(async () => {
-          const spec = specs.get(id)
-          if (!spec) return undefined
-          if (actor) requireAgentMaintainer(id, actor)
-          if (
-            workspaces.enforced() &&
-            workspaces.workspaceOf("registry", itemID) !== workspaces.workspaceOf("agent", id)
-          )
-            return { errors: [{ path: ["itemID"], message: `Unknown item '${itemID}'` }] }
-          const result = withUpdatedPin(spec, itemID, version)
-          if ("errors" in result) return result
-          return saveAgent(result.input, { id, expectedRevision: specRevisions.get(id) ?? 0 }, actor)
-        }),
-      import: (input, actor) => serialize(() => importAgent(input, actor)),
-      remove: (id, actor) =>
-        serialize(async () => {
-          if (!specs.has(id)) return false
-          if (actor) requireAgentMaintainer(id, actor)
-          const users = [...specs.values()].filter(
-            (spec) =>
-              spec.id !== id &&
-              [
-                ...spec.subagents,
-                ...(agentVersionRecords.get(spec.id) ?? []).flatMap((record) => record.spec.subagents),
-              ].some((ref) => subagentRefID(ref) === id),
-          )
-          if (users.length) return inUse(["subagents"], "Used as a subagent by", users)
-          const latest = (await options.agents.versions(id)).at(-1)
-          await options.agents.remove(id)
-          await automation.removeForAgent(id)
-          await agentTestStore.removeForAgent(id)
-          specs.delete(id)
-          specRevisions.delete(id)
-          agentVersionRecords.delete(id)
-          agentLabels.delete(id)
-          agentMaintainers.delete(id)
-          for (const [changeID, change] of agentChanges) if (change.agentID === id) agentChanges.delete(changeID)
-          agentRouting.delete(id)
-          refresh()
-          await recordConfig(
-            "config.agent.removed",
-            actor?.id ?? null,
-            id,
-            latest?.version ?? null,
-            latest?.hash ?? null,
-          )
-          return true
-        }),
-      checks: (id) => {
-        const spec = specs.get(id)
-        return spec ? agentStaticChecks(spec).map(toRegistryCheck) : undefined
-      },
-      export: (id, query, actor) => {
-        if (actor && specs.has(id)) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
-        return ManifestExport.exportAgent(
-          {
-            agent: (agentID) => specs.get(agentID),
-            versions: (agentID) => options.agents.versions(agentID),
-            version: (agentID, version) => options.agents.version(agentID, version),
-            labels: (agentID) => options.agents.labels(agentID),
-            providerName: (providerID) => providerRecords.get(providerID)?.info.name,
-            toolboxName: (toolboxID) => {
-              const head = toolboxHeads.get(toolboxID)
-              return head && !head.deletedAt ? head.name : undefined
-            },
-            toolboxSemver: (toolboxID, build) => {
-              const record = versionsOf(toolboxID).find((entry) => entry.version === build)
-              return record && semverOf(record)
-            },
-            item: manifestItems,
-          },
-          id,
-          query,
-        )
-      },
-      maintainers: (id, input, actor) =>
-        serialize(async () => {
-          const spec = specs.get(id)
-          if (!spec) return undefined
-          requireAgentMaintainer(id, actor)
-          const parsed = AgentSpecContract.MaintainersInput.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          await saveAgentMaintainers(id, parsed.data.maintainers)
-          const detail = agentDetailOf(id)
-          return detail ? { detail } : undefined
-        }),
+      ...definitions.api,
     },
     providers: providers.api,
     ...automation.api,
@@ -2403,13 +2094,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
   }
 
-  function agentMaintainerInfos(agentID: string): AgentSpecContract.Maintainer[] {
-    return (agentMaintainers.get(agentID) ?? []).map((id) => ({
-      id: id as AgentSpecContract.Maintainer["id"],
-      name: options.userName?.(id) ?? id,
-    }))
-  }
-
   function requireAgentMaintainer(agentID: string, actor: Auth.Actor): void {
     if (workspaces.hides("agent", agentID, actor)) throw new Access.ForbiddenError("Workspace role required")
     workspaces.requireBuilder("agent", agentID, actor)
@@ -2419,12 +2103,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   function requireAgentRead(agentID: string, actor: Auth.Actor): void {
     if (workspaces.hides("agent", agentID, actor)) throw new Access.ForbiddenError("No agent with that ID")
     Access.requireAgentRead(agentMaintainers.get(agentID) ?? [], actor)
-  }
-
-  async function saveAgentMaintainers(agentID: string, maintainers: readonly string[]): Promise<void> {
-    const unique = [...new Set(maintainers)]
-    await options.agents.saveMaintainers(agentID, unique)
-    agentMaintainers.set(agentID, unique)
   }
 
   /** Rebuild a live registry item's body from an immutable published version snapshot without changing the head. */
@@ -2508,135 +2186,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       .map(([field]) => ({ path: [field], message: "An agent may use only resources in its own workspace" }))
   }
 
-  async function saveAgent(
-    input: AgentSpecContract.Input & { revision?: number },
-    existing: { id: string; expectedRevision: number } | undefined,
-    actor?: Auth.Actor,
-    options_: { publish?: boolean } = {},
-  ): Promise<Saved> {
-    await refreshConnections()
-    const { changelog, revision: _revision, ...fields } = input
-    if (!existing && actor) {
-      if (!workspaces.enforced()) Access.requireAdmin(actor)
-      else workspaces.creationWorkspace(actor)
-    }
-    const rawSpec = { ...fields, id: existing?.id ?? Id.agent() } as AgentSpecContract.Info
-    const spec = existing === undefined ? pinNewPolicyRefs(rawSpec) : rawSpec
-    const boundErrors = AgentSpecContract.boundViolations(spec)
-    if (boundErrors.length) return { errors: boundErrors }
-    const foreign = foreignReferences(
-      spec,
-      existing
-        ? workspaces.workspaceOf("agent", spec.id)
-        : actor
-          ? workspaces.targetWorkspace(actor)
-          : workspaces.defaultID(),
-    )
-    if (foreign.length) return { errors: foreign }
-    const others = [...specs.values()].filter((other) => other.id !== spec.id)
-    if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
-      return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
-    const result = compile(spec)
-    if ("errors" in result) return result
-    const unapproved = ProviderSwitch.errors(spec, switchApprovals())
-    if (unapproved.length) return { errors: unapproved }
-    const checkErrors = fieldErrorsFromFindings(agentStaticChecks(spec))
-    if (checkErrors.length) return { errors: checkErrors }
-    // Saving through the legacy route also publishes and moves production; dependents that follow those labels must
-    // still compile against the new version before anything is stored.
-    const specChanges =
-      options_.publish !== false && (existing === undefined || latestVersionOfAgent(spec.id)?.hash !== Hash.agent(spec))
-    if (specChanges) {
-      const failed = dependentFailure(spec.id, spec, publishLabels())
-      if (failed) return { errors: [{ path: ["mode"], message: `'${failed}' uses this agent as a subagent` }] }
-    }
-    // Resolved before anything is stored, so a release that cannot be frozen leaves no trace.
-    const frozen = options_.publish === false ? undefined : freeze(spec, actor)
-    if (frozen && "errors" in frozen) return frozen
-    const latest = latestVersionOfAgent(spec.id)
-    const changes = frozen && (latest?.hash !== Hash.agent(spec) || latest.release?.digest !== frozen.release.digest)
-    // Agents that delegate to this one must still compile, for example after its mode changes.
-    const dependents = others.filter((other) => other.subagents.includes(spec.id))
-    const failed = dependents.find((other) => "errors" in compile(other, spec))
-    if (failed) return { errors: [{ path: ["mode"], message: `'${failed.name}' uses this agent as a subagent` }] }
-    let entry: Revision.Entry<AgentSpecContract.Info>
-    try {
-      entry =
-        existing === undefined
-          ? await options.agents.create(spec)
-          : await options.agents.update(spec, existing.expectedRevision)
-    } catch (cause) {
-      return agentConflict(cause, spec.id)
-    }
-    specs.set(entry.value.id, entry.value)
-    specRevisions.set(entry.value.id, entry.revision)
-    if (existing === undefined && actor) await saveAgentMaintainers(entry.value.id, [actor.id])
-    if (existing === undefined)
-      await workspaces.place(
-        "agent",
-        entry.value.id,
-        actor ? workspaces.targetWorkspace(actor) : workspaces.defaultID(),
-      )
-    if (!agentVersionRecords.has(entry.value.id)) agentVersionRecords.set(entry.value.id, [])
-    if (!agentLabels.has(entry.value.id)) agentLabels.set(entry.value.id, {})
-    if (!agentRouting.has(entry.value.id)) agentRouting.set(entry.value.id, {})
-    let currentVersion = latestVersionOfAgent(entry.value.id)
-    if (frozen && changes) {
-      const published = await publishVersionFor(entry.value, {
-        changelog: changelog ?? null,
-        author: actor?.id ?? "system",
-        expectedRevision: entry.revision,
-        promote: autoPromote(),
-        release: frozen.release,
-      })
-      if (!published.ok) return agentConflict(published.cause, entry.value.id)
-      currentVersion = published.record
-    }
-    refresh()
-    await recordConfig(
-      existing === undefined ? "config.agent.created" : "config.agent.updated",
-      actor?.id ?? null,
-      entry.value.id,
-      currentVersion?.version ?? null,
-      currentVersion?.hash ?? null,
-    )
-    return { spec: entry.value }
-  }
-
-  async function saveDraftAgent(
-    id: string,
-    input: AgentSpecContract.SaveDraftInput,
-    actor?: Auth.Actor,
-  ): Promise<SavedDraft | undefined> {
-    await refreshConnections()
-    if (!specs.has(id)) return undefined
-    if (actor) requireAgentMaintainer(id, actor)
-    const { expectedRevision, ...fields } = input
-    const spec = { ...fields, id } as AgentSpecContract.Info
-    const boundErrors = AgentSpecContract.boundViolations(spec)
-    if (boundErrors.length) return { errors: boundErrors }
-    const foreign = foreignReferences(spec, workspaces.workspaceOf("agent", id))
-    if (foreign.length) return { errors: foreign }
-    const others = [...specs.values()].filter((other) => other.id !== id)
-    if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
-      return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
-    const result = compile(spec)
-    if ("errors" in result) return result
-    const unapproved = ProviderSwitch.errors(spec, switchApprovals())
-    if (unapproved.length) return { errors: unapproved }
-    let entry: Revision.Entry<AgentSpecContract.Info>
-    try {
-      entry = await options.agents.saveDraft(id, spec, expectedRevision)
-    } catch (cause) {
-      return draftConflict(cause, id)
-    }
-    specs.set(id, entry.value)
-    specRevisions.set(id, entry.revision)
-    refresh()
-    const draft = await agentDraftView(id)
-    return draft ? { draft } : { errors: [{ path: ["id"], message: `Agent '${id}' no longer exists` }] }
-  }
-
   /** Rejects an agent save when the new version would make a dependent that follows a moved label fail to compile. */
   function dependentFailure(
     targetID: string,
@@ -2665,176 +2214,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       if ("errors" in compile(spec, undefined, { subagentTargets: targets })) return spec.name
     }
     return undefined
-  }
-
-  function agentDetailOf(id: string): AgentSpecContract.Detail | undefined {
-    const spec = specs.get(id)
-    if (!spec) return undefined
-    const key = compileKey(id, "draft")
-    const warnings = compiled.get(key)?.warnings ?? []
-    return {
-      spec,
-      errors: broken.get(key) ?? [],
-      revision: specRevisions.get(id) ?? 1,
-      maintainers: agentMaintainerInfos(id),
-      ...(warnings.length ? { warnings } : {}),
-    }
-  }
-
-  async function agentDraftView(id: string): Promise<AgentSpecContract.Draft | undefined> {
-    const record = await options.agents.draft(id)
-    if (!record) return undefined
-    const routing = await options.agents.routing(id)
-    return {
-      agentID: record.agentID,
-      revision: record.revision,
-      hash: record.hash,
-      spec: record.spec,
-      errors: draftErrors(id),
-      labels: { ...record.labels },
-      maintainers: agentMaintainerInfos(id),
-      ...(Object.keys(routing).length ? { routing } : {}),
-      createdAt: record.createdAt,
-      updatedAt: record.updatedAt,
-    }
-  }
-
-  function draftErrors(id: string): FieldError[] {
-    const key = compileKey(id, "draft")
-    const failures = broken.get(key)
-    if (failures) return failures
-    const spec = specs.get(id)
-    return spec && compiled.has(key) ? subagentCompiledErrors(spec) : []
-  }
-
-  /**
-   * Imports an agent manifest as a draft by explicit target ID or case-insensitive name, resolving every reference
-   * by name. Never publishes or moves a version, even when `registry.autoPromote` is on.
-   */
-  async function importAgent(value: unknown, actor?: Auth.Actor): Promise<Saved | undefined> {
-    const parsed = ManifestImport.parseAgent(value)
-    if ("errors" in parsed) return { errors: parsed.errors }
-    const { manifest, agentID, expectedDraftRevision, locked } = parsed.input
-    const { existing, workspaceID, taken } = importTarget(
-      "agent",
-      agentID !== undefined
-        ? specs.get(agentID)
-        : [...specs.values()].find((spec) => spec.name.toLowerCase() === manifest.name.toLowerCase()),
-      agentID !== undefined,
-      actor,
-    )
-    if (agentID !== undefined && !existing) return undefined
-    if (!existing && actor && workspaces.enforced()) workspaces.creationWorkspace(actor)
-    if (taken) return { errors: [{ path: ["name"], message: `An agent named '${manifest.name}' already exists` }] }
-    const here = (kind: "agent" | "registry" | "toolbox", id: string) =>
-      !workspaces.enforced() || !actor || workspaces.workspaceOf(kind, id) === workspaceID
-    if (existing && actor) requireAgentMaintainer(existing.id, actor)
-    if (expectedDraftRevision !== undefined) {
-      if (!existing)
-        return {
-          errors: [
-            {
-              path: ["expectedDraftRevision"],
-              message: "expectedDraftRevision is only valid when updating an existing agent",
-            },
-          ],
-        }
-      const current = specRevisions.get(existing.id) ?? 0
-      if (current !== expectedDraftRevision)
-        return {
-          conflict: {
-            fields: [
-              {
-                path: ["expectedDraftRevision"],
-                message: `Draft is at revision ${current}; expected ${expectedDraftRevision}`,
-              },
-            ],
-            current: structuredClone(existing),
-          },
-        }
-    }
-    const lookup: ManifestImport.AgentLookup = {
-      findItem: (kind, name) =>
-        [...items.values()].find(
-          (item) => item.kind === kind && item.name.toLowerCase() === name.toLowerCase() && here("registry", item.id),
-        ),
-      versions: (itemID) => options.registry.versions(itemID),
-      version: (itemID, version) => options.registry.version(itemID, version),
-      findAgent: (name) =>
-        [...specs.values()].find((spec) => spec.name.toLowerCase() === name.toLowerCase() && here("agent", spec.id)),
-      agentVersions: (agentID) => options.agents.versions(agentID),
-      agentVersion: (agentID, version) => options.agents.version(agentID, version),
-      agentLabels: (agentID) => options.agents.labels(agentID),
-      provider: (name) =>
-        [...providerRecords.values()].find((record) => record.info.name.toLowerCase() === name.toLowerCase())?.info.id,
-      toolbox: (name) =>
-        [...toolboxHeads.values()].find(
-          (head) => !head.deletedAt && head.name.toLowerCase() === name.toLowerCase() && here("toolbox", head.id),
-        )?.id,
-    }
-    const resolved = await ManifestImport.agentInput(manifest, locked, lookup)
-    if ("errors" in resolved) return { errors: resolved.errors }
-    return saveAgent(
-      // A manifest cannot express transforms or completion rules, so importing over an agent keeps the ones it has.
-      {
-        ...resolved.input,
-        ...(existing?.transforms ? { transforms: existing.transforms } : {}),
-        ...(existing?.completion ? { completion: existing.completion } : {}),
-      },
-      existing ? { id: existing.id, expectedRevision: specRevisions.get(existing.id) ?? 0 } : undefined,
-      actor,
-      { publish: false },
-    )
-  }
-
-  async function agentConflict(cause: unknown, id: string): Promise<Saved> {
-    if (!(cause instanceof Revision.ConflictError)) throw cause
-    const current = cause.current as Revision.Entry<AgentSpecContract.Info> | undefined
-    if (current) {
-      specs.set(id, current.value)
-      specRevisions.set(id, current.revision)
-      await reloadAgentReleases(id)
-    } else {
-      specs.delete(id)
-      specRevisions.delete(id)
-      agentVersionRecords.delete(id)
-      agentLabels.delete(id)
-      agentRouting.delete(id)
-    }
-    refresh()
-    return {
-      conflict: {
-        fields: conflictFields("The agent changed in storage; reload and retry."),
-        current: current?.value,
-      },
-    }
-  }
-
-  async function draftConflict(cause: unknown, id: string): Promise<{ conflict: Conflict<AgentSpecContract.Draft> }> {
-    if (!(cause instanceof Revision.ConflictError)) throw cause
-    const current = cause.current as Revision.Entry<AgentSpecContract.Info> | undefined
-    if (current) {
-      specs.set(id, current.value)
-      specRevisions.set(id, current.revision)
-      await reloadAgentReleases(id)
-    } else {
-      specs.delete(id)
-      specRevisions.delete(id)
-      agentVersionRecords.delete(id)
-      agentLabels.delete(id)
-      agentRouting.delete(id)
-    }
-    refresh()
-    return {
-      conflict: {
-        fields: conflictFields("The agent changed in storage; reload and retry."),
-        current: await agentDraftView(id),
-      },
-    }
-  }
-
-  function subagentRefID(ref: AgentSpecContract.SubagentRef): string {
-    return typeof ref === "string" ? ref : ref.agent
   }
 
   function subagentRefSelector(ref: AgentSpecContract.SubagentRef): { label: string } | { version: number } {
@@ -3057,34 +2436,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       http: (request) => guardrailHttp(request),
       ...(options.resolveSecret ? { resolveSecret: resolveGuardrailSecret } : {}),
     })
-  }
-
-  /** Resolved tool risk and default permission counts for the agent editor summary. */
-  function riskSummary(agent: Agent.Info): AgentContract.RiskSummary {
-    const counts = () => ({ allow: 0, ask: 0, deny: 0 })
-    const summary: AgentContract.RiskSummary = { read: counts(), write: counts(), destructive: counts() }
-    const byName = new Map([...agent.tools, ...(agent.deferred ?? [])].map((tool) => [tool.name, tool]))
-    for (const name of host.engine.toolNames(agent)) {
-      const tool = byName.get(name)
-      const effect = tool ? Tool.effectOf(tool) : name === "tool_search" ? "read" : "unsafe"
-      const risk = tool?.risk ?? (effect === "read" ? "read" : "write")
-      const action = PermissionPolicy.evaluateAll(agent.permission ?? {}, name, [], effect)
-      summary[risk][action] += 1
-    }
-    return summary
-  }
-
-  /** Agent static checks: every prompt, skill, policy, tool and subagent ref must resolve. */
-  function agentStaticChecks(spec: AgentSpecContract.Info): StaticFinding[] {
-    const result = compile(spec)
-    if ("errors" in result)
-      return result.errors.map((error) => ({ level: "error" as const, path: error.path, message: error.message }))
-    const findings: StaticFinding[] = (result.warnings ?? []).map((warning) => ({
-      level: "warning" as const,
-      path: warning.path,
-      message: warning.message,
-    }))
-    return findings
   }
 
   /** Prompt size limit from settings when present, otherwise the builder default. */
@@ -4583,312 +3934,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     return agent
   }
 
-  /** See `Info.agents.preview`. */
-  async function previewAgent(
-    id: string,
-    actor: Auth.Actor,
-    expectedDraftRevision: number | undefined,
-    routing: RoutingPreview = {},
-  ): Promise<AgentPreview.Info | undefined> {
-    const spec = specs.get(id)
-    if (!spec) return undefined
-    requireRunRights(spec, { transport: "api", actor }, true)
-    const revision = specRevisions.get(id) ?? 1
-    const selected = await selectAgent(id, "draft", expectedDraftRevision)
-    // Routed exactly as a run would be; a region or role asked for stands in for the person's own.
-    const routeAs = async (owner: Agent.Info, inputs?: Record<string, unknown>) => {
-      const table = owner.route && routingTables.get(owner.route)
-      if (!table) return owner
-      const facts = await factsOf({ userID: actor.id, origin: routing.origin, inputs })
-      return Routing.select(
-        owner,
-        table,
-        { ...facts, region: routing.region ?? facts.region, role: routing.role ?? facts.role },
-        approvedModel,
-      )
-    }
-    const refused: AgentPreview.Problem[] = []
-    const agent =
-      selected &&
-      (await routeAs(selected, routing.inputs).catch((cause: unknown) => {
-        if (!(cause instanceof Engine.ConflictError)) throw cause
-        refused.push({ path: ["routing"], message: cause.message })
-        return undefined
-      }))
-    const hiddenToolbox = (toolboxID: string) => {
-      const head = toolboxHeads.get(toolboxID)
-      return head !== undefined && !canReadHead(head, actor)
-    }
-    const hidden = new Set<AgentPreview.Info["hidden"][number]>()
-    if (spec.tools.some((ref) => "toolbox" in ref && hiddenToolbox(ref.toolbox))) hidden.add("tools")
-    if (
-      (spec.knowledgeBases ?? []).some((baseID) => {
-        const base = knowledgeRecords.get(baseID)
-        return base !== undefined && !knowledgeCanRead(base, actor)
-      })
-    )
-      hidden.add("knowledge")
-    const finish = (preview: Omit<AgentPreview.Info, "fingerprint" | "hidden">): AgentPreview.Info => {
-      const body = { ...preview, hidden: [...hidden].toSorted() }
-      return { ...body, fingerprint: Hash.sha256(body) }
-    }
-
-    if (!agent) {
-      if (expectedDraftRevision !== undefined && expectedDraftRevision !== revision)
-        throw new Engine.StaleDraftError(expectedDraftRevision, revision)
-      return finish({
-        agentID: id,
-        revision,
-        state: "blocked",
-        problems: refused.length ? refused : previewProblems(spec, hiddenToolbox),
-        tools: [],
-        builtins: [],
-        parts: [],
-        knowledge: [],
-        children: [],
-      })
-    }
-
-    // Read what the run would capture now, before anything below waits.
-    const base = state.settings
-    const model = host.engine.modelFor(agent).id
-    const builtinNames = host.engine
-      .toolNames(agent)
-      .filter((name) => !agent.tools.some((tool) => tool.pin?.toolboxID && tool.name === name))
-    const record = agent.provider === undefined ? undefined : providerRecords.get(agent.provider)
-    const parts = (agent.parts ?? []).flatMap((pin): AgentPreview.Part[] => {
-      const item = items.get(pin.id)
-      return pin.kind === "agent" || !item
-        ? []
-        : [
-            {
-              kind: pin.kind,
-              id: pin.id,
-              name: item.name,
-              version: pin.version,
-              ...(pin.label === undefined ? {} : { label: pin.label }),
-              hash: pin.hash,
-              status: "available",
-            },
-          ]
-    })
-
-    await refreshConnections()
-    const saved = await host.engine.store.savedRules()
-    const describeKnowledge = (owner: Agent.Info) =>
-      (owner.knowledgeBases ?? []).flatMap((baseID): AgentPreview.Knowledge[] => {
-        const found = knowledgeRecords.get(baseID)
-        if (!found) return []
-        if (!knowledgeCanRead(found, actor)) {
-          hidden.add("knowledge")
-          return []
-        }
-        return [
-          {
-            id: found.id,
-            name: found.name,
-            updatedAt: found.updatedAt,
-            status: readableKnowledge(found, actor.id) ? "available" : "denied",
-          },
-        ]
-      })
-    const approvalOf = (owner: Agent.Info, rules: Permission.Ruleset, name: string, effect: Tool.Effect) =>
-      owner.noRemember?.includes(name)
-        ? PermissionPolicy.evaluateAll(rules, name, [], effect)
-        : PermissionPolicy.evaluateSaved(rules, saved, owner.id, name, [], actor.id, effect)
-    const describeTools = async (
-      owner: Agent.Info,
-      ownerSpec: AgentSpecContract.Info,
-      rules: Permission.Ruleset,
-    ): Promise<AgentPreview.Tool[]> => {
-      const authModes = authModesOf(ownerSpec)
-      const offered = [
-        ...owner.tools.map((tool) => ({ tool, deferred: false })),
-        ...(owner.deferred ?? []).map((tool) => ({ tool, deferred: true })),
-      ]
-      const found: AgentPreview.Tool[] = []
-      for (const { tool, deferred } of offered) {
-        const pin = tool.pin
-        if (!pin?.toolboxID || pin.toolboxVersion === undefined) continue
-        const head = toolboxHeads.get(pin.toolboxID)
-        const version = versionsOf(pin.toolboxID).find(
-          (entry) => entry.version === pin.toolboxVersion && entry.status === "published",
-        )
-        if (!head || !version || !canReadHead(head, actor)) {
-          hidden.add("tools")
-          continue
-        }
-        const requires = await requirementsOf(version, pin.toolboxID, authModes.get(pin.toolboxID), actor)
-        const effect = Tool.effectOf(tool)
-        const approval = approvalOf(owner, rules, tool.name, effect)
-        found.push({
-          toolboxID: pin.toolboxID,
-          toolboxName: head.name,
-          toolboxVersion: pin.toolboxVersion,
-          sourceID: pin.sourceID,
-          operationID: operationIDOf(version.spec, tool),
-          name: tool.name,
-          definitionHash: pin.definitionHash,
-          deferred,
-          effect,
-          ...(tool.risk === undefined ? {} : { risk: tool.risk }),
-          approval,
-          conditional: typeof (rules[tool.name] ?? rules["*"]) === "object",
-          requires,
-          status:
-            approval === "deny"
-              ? "denied"
-              : requires.every((need) => need.state === "connected" || need.state === "set")
-                ? "available"
-                : "needs_setup",
-        })
-      }
-      return found
-    }
-
-    // A child is never allowed more than the run that started it.
-    const rules = PermissionPolicy.merge(base.permission, agent.permission)
-    const children: AgentPreview.Child[] = []
-    const seen = new Set<string>()
-    const describeChildren = async (parent: Agent.Info, parentRules: Permission.Ruleset): Promise<void> => {
-      for (const child of parent.children ?? []) {
-        const target = child.target
-        const key = `${parent.id}:${child.id}`
-        if (seen.has(key) || target?.kind !== "version") continue
-        seen.add(key)
-        const childSpec = versionRecordOfAgent(child.id, target.version)?.spec
-        if (!childSpec) continue
-        const childRules = PermissionPolicy.strictest(
-          parentRules,
-          PermissionPolicy.merge(base.permission, child.permission),
-        )
-        const childModel = host.engine.modelFor(await routeAs(child)).id
-        const tools = await describeTools(child, childSpec, childRules)
-        children.push({
-          parentID: parent.id,
-          agentID: child.id,
-          name: child.name,
-          version: target.version,
-          hash: target.hash,
-          model: childModel,
-          status: tools.some((tool) => tool.status === "needs_setup") ? "needs_setup" : "available",
-          tools,
-          knowledge: describeKnowledge(child),
-        })
-        await describeChildren(child, childRules)
-      }
-    }
-    const tools = await describeTools(agent, spec, rules)
-    await describeChildren(agent, rules)
-
-    const windowTokens = record && ModelCapabilities.of(record.info, model).contextTokens
-    return finish({
-      agentID: id,
-      revision: agent.target?.kind === "draft" ? agent.target.revision : revision,
-      state: "ready",
-      problems: [],
-      model: {
-        id: model,
-        ...(record ? { provider: { id: record.info.id, name: record.info.name } } : {}),
-        fallbacks: (agent.fallbacks ?? []).map((fallback) => ({
-          providerID: fallback.provider,
-          model: fallback.model,
-          status:
-            providerRecords.has(fallback.provider) && providerKeys.has(fallback.provider)
-              ? ("available" as const)
-              : ("needs_setup" as const),
-        })),
-        status: "available",
-      },
-      ...(agent.routed ? { route: agent.routed } : {}),
-      tools,
-      builtins: builtinNames.map((name) => ({
-        name,
-        approval: approvalOf(agent, rules, name, name === "tool_search" || name === "load_skill" ? "read" : "unsafe"),
-      })),
-      parts,
-      knowledge: describeKnowledge(agent),
-      children,
-      limits: {
-        maxSteps: agent.maxSteps,
-        ...(agent.budget?.maxTokens === undefined ? {} : { maxTokens: agent.budget.maxTokens }),
-        ...(agent.budget?.maxCost === undefined ? {} : { maxCost: agent.budget.maxCost }),
-        // The configured completion limit is applied by Host's model, not by an injected model.
-        ...(options.model ? {} : { completionTokens: agent.maxOutputTokens ?? base.maxTokens }),
-      },
-      context: {
-        ...AgentPreviewEstimate.context(agent),
-        ...(base.compaction
-          ? {
-              compactionTriggerTokens: Compaction.triggerFor(
-                base.compaction.triggerTokens,
-                windowTokens === undefined ? undefined : windowTokens - (agent.maxOutputTokens ?? base.maxTokens),
-              ),
-            }
-          : {}),
-        ...(windowTokens === undefined ? {} : { windowTokens }),
-      },
-    })
-  }
-
-  /** Why the draft cannot run, without the text of errors that may name something the person may not see. */
-  function previewProblems(spec: AgentSpecContract.Info, hiddenToolbox: (toolboxID: string) => boolean) {
-    const errors = draftErrors(spec.id)
-    const withheld = spec.tools.map((ref) => "toolbox" in ref && hiddenToolbox(ref.toolbox))
-    return errors.map((error) => {
-      const [field, index] = error.path
-      const secret =
-        field === "tools" && (typeof index === "number" ? withheld[index] : withheld.some((entry) => entry))
-      return { path: error.path, message: secret ? "A tool you may not see cannot be used" : error.message }
-    })
-  }
-
-  /** What every call of a toolbox version sends besides its arguments, and whether it is there. */
-  async function requirementsOf(
-    version: ToolboxStore.VersionRecord,
-    toolboxID: string,
-    authModes: Record<string, AgentSpecContract.AuthMode> | undefined,
-    actor: Auth.Actor,
-  ): Promise<AgentPreview.Requirement[]> {
-    const context: Toolboxes.CompileContext = {
-      toolboxID,
-      userID: actor.id,
-      ownerID: version.ownerID,
-      envFallback: version.envFallback,
-      ...(authModes ? { authModes } : {}),
-    }
-    const connections: AgentPreview.Requirement[] = []
-    for (const scheme of version.spec.auth ?? []) {
-      const picked = await pickConnection(scheme, context)
-      connections.push({
-        kind: "connection",
-        authSchemeID: scheme.id,
-        mode: (authModes?.[scheme.id] ?? "shared") === "shared" ? "shared" : "per-user",
-        state: "record" in picked ? connectionState(picked.record, scheme, context) : picked.state,
-      })
-    }
-    const names = version.spec.sources.flatMap((source) =>
-      source.type === "api" || source.type === "openapi" ? source.credentials.map((entry) => entry.secret) : [],
-    )
-    return [
-      ...connections,
-      ...[...new Set(names)].map((name) => ({
-        kind: "secret" as const,
-        name,
-        state: secrets.has(version.ownerID, name, effectiveEnvFallback(version.ownerID, version.envFallback))
-          ? ("set" as const)
-          : ("missing" as const),
-      })),
-    ]
-  }
-
-  function operationIDOf(spec: Toolbox.Spec, tool: Tool.Info) {
-    const source = spec.sources[0]
-    if (source?.type === "mcp") return tool.remoteName ?? tool.name
-    if (source?.type !== "api" && source?.type !== "openapi") return tool.name
-    return source.operations.find((entry) => `${spec.prefix}_${entry.name}` === tool.name)?.name ?? tool.name
-  }
-
   /**
    * Whether a trigger acting as `runAs` may continue a session: that user's own, with no admin override, while the
    * account is enabled and the workspace of the session's current agent is still theirs and writable.
@@ -5041,91 +4086,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         ...(trigger ? { triggerID: trigger.triggerID } : {}),
         ...(trigger?.transport === "webhook" ? { tainted: true } : {}),
         ...(bound ? { request: bound.identity } : {}),
-      },
-    }
-  }
-
-  /** New agents pin bare policy refs to the version `production` points at now; explicit labels stay labels. */
-  function pinNewPolicyRefs(spec: AgentSpecContract.Info): AgentSpecContract.Info {
-    if (!spec.policies.some((ref) => typeof ref === "string")) return spec
-    return {
-      ...spec,
-      policies: spec.policies.map((ref) => {
-        if (typeof ref !== "string") return ref
-        const result = resolvePartRef(ref, "policy")
-        return result.kind === "ok" ? { policy: ref, version: result.part.version } : ref
-      }),
-    }
-  }
-
-  /** Builds an updated agent spec with one part ref pinned to a published version newer than its current one. */
-  function withUpdatedPin(
-    spec: AgentSpecContract.Info,
-    itemID: string,
-    version: number,
-  ): { input: AgentSpecContract.Info } | { errors: FieldError[] } {
-    const item = items.get(itemID)
-    if (!item) return { errors: [{ path: ["itemID"], message: `Unknown item '${itemID}'` }] }
-    if (!itemHistory.get(itemID)?.has(version))
-      return {
-        errors: [
-          {
-            path: ["version"],
-            message: `The ${item.kind} '${item.name}' has no published version ${version}`,
-          },
-        ],
-      }
-    const refs =
-      item.kind === "prompt" ? AgentSpecContract.promptRefs(spec) : item.kind === "skill" ? spec.skills : spec.policies
-    const current = refs.find((ref) => AgentSpec.partID(ref) === itemID)
-    const field = item.kind === "prompt" ? "prompts" : item.kind === "skill" ? "skills" : "policies"
-    if (!current)
-      return {
-        errors: [
-          {
-            path: [field],
-            message: `The agent '${spec.name}' does not reference ${item.kind} '${item.name}'`,
-          },
-        ],
-      }
-    const resolved = resolvedVersionOf(item, itemID, current)
-    if (resolved !== null && version <= resolved)
-      return {
-        errors: [
-          {
-            path: ["version"],
-            message: `The ${item.kind} '${item.name}' is already at version ${resolved}`,
-          },
-        ],
-      }
-    if (item.kind === "prompt") {
-      const pin = (refs: AgentSpecContract.PromptRef[]) =>
-        refs.map((ref) => (AgentSpec.partID(ref) === itemID ? { prompt: itemID as typeof spec.id, version } : ref))
-      const choice = <T extends AgentSpecContract.RoutingChoice>(found: T): T => ({
-        ...found,
-        prompts: pin(found.prompts),
-      })
-      return {
-        input: {
-          ...spec,
-          prompts: pin(spec.prompts),
-          ...(spec.routing
-            ? { routing: { rules: spec.routing.rules.map(choice), default: choice(spec.routing.default) } }
-            : {}),
-        },
-      }
-    }
-    if (item.kind === "skill")
-      return {
-        input: {
-          ...spec,
-          skills: spec.skills.map((ref) => (AgentSpec.partID(ref) === itemID ? { skill: itemID, version } : ref)),
-        },
-      }
-    return {
-      input: {
-        ...spec,
-        policies: spec.policies.map((ref) => (AgentSpec.partID(ref) === itemID ? { policy: itemID, version } : ref)),
       },
     }
   }

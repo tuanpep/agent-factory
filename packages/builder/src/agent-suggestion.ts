@@ -1,10 +1,22 @@
 export * as AgentSuggestions from "./agent-suggestion"
 
+import type { Host } from "@xone/agent/host"
 import type { Model } from "@xone/agent/model"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { AgentSuggestion } from "@xone/contracts/agent-suggestion"
+import type { Auth } from "@xone/contracts/auth"
+import type { Knowledge } from "@xone/contracts/knowledge"
 
+import { Access } from "./access"
+import type { Builder } from "./builder"
 import { CaseDrafts } from "./case-drafts"
+import type { Definitions } from "./domains/definitions"
+import { message, redactText, zodErrors } from "./domains/shared"
+import type { Toolboxes } from "./toolboxes"
+import type { WorkspaceStore } from "./workspace-store"
+import type { Workspaces } from "./workspaces"
+
+type FieldError = AgentSpec.FieldError
 
 /** Characters of the tool and knowledge lists one request shows the model. */
 const LIST_CHARS = 24_000
@@ -130,4 +142,102 @@ function json(text: string): unknown {
   } catch {
     return undefined
   }
+}
+
+/** Everything a suggestion needs from the Builder. */
+export interface Input {
+  definitions: Pick<Awaited<ReturnType<typeof Definitions.agents>>, "specs">
+  workspaces: Workspaces.Service
+  toolboxes: {
+    list: Builder.Info["toolboxes"]["list"]
+    catalog: Awaited<ReturnType<typeof Toolboxes.create>>["toolboxCatalog"]
+  }
+  knowledgeBases: () => Iterable<Knowledge.Info>
+  providerKeys: ReadonlyMap<string, string>
+  modelFor: Host.Info["modelFor"]
+  redactionValues: () => readonly string[]
+  refreshConnections: () => Promise<void>
+}
+
+/** See `Builder.Info.agents.suggest`. */
+export function create(deps: Input) {
+  const { workspaces, providerKeys, redactionValues, refreshConnections } = deps
+  const { specs } = deps.definitions
+
+  /** Published toolboxes and knowledge bases an agent of this author could use, as a suggestion may name them. */
+  function usableResources(actor?: Auth.Actor) {
+    const workspaceID = actor && workspaces.enforced() ? workspaces.targetWorkspace(actor) : undefined
+    const inScope = (kind: WorkspaceStore.ResourceKind, id: string) =>
+      workspaceID === undefined || workspaces.workspaceOf(kind, id) === workspaceID
+    const tools = deps.toolboxes.list(actor).flatMap((summary): Toolbox[] => {
+      if (!summary.enabled || summary.build === null || summary.yankedAt) return []
+      if (!inScope("toolbox", summary.id)) return []
+      const found = deps.toolboxes.catalog(summary.id, summary.build)
+      if ("error" in found) return []
+      const operations = found.tools.flatMap((tool) => {
+        const operation = found.operations[tool.name]
+        const risk = tool.risk ?? (tool.readOnly ? ("read" as const) : ("write" as const))
+        return operation ? [{ operation, tool: tool.name, description: tool.description, risk }] : []
+      })
+      return operations.length
+        ? [{ toolbox: summary.id, name: summary.name, version: summary.semver ?? summary.build, operations }]
+        : []
+    })
+    const bases = [...deps.knowledgeBases()]
+      .filter((base) => (!actor || Access.canRetrieveKnowledge(base, actor.id)) && inScope("knowledge", base.id))
+      .map((base) => ({ id: base.id, name: base.name, description: base.description }))
+      .toSorted((a, b) => a.name.localeCompare(b.name))
+    return { toolboxes: tools, knowledgeBases: bases }
+  }
+
+  async function suggestAgent(
+    raw: AgentSuggestion.Input,
+    actor?: Auth.Actor,
+  ): Promise<AgentSuggestion.Info | { errors: FieldError[] }> {
+    await refreshConnections()
+    const parsed = AgentSuggestion.Input.safeParse(raw)
+    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+    if (actor) {
+      if (!workspaces.enforced()) Access.requireAdmin(actor)
+      else workspaces.creationWorkspace(actor)
+    }
+    const { provider } = parsed.data
+    if (provider !== undefined && !providerKeys.has(provider))
+      return { errors: [{ path: ["provider"], message: "That model provider cannot be used" }] }
+    const secrets = redactionValues()
+    const usable = usableResources(actor)
+    const material = {
+      description: redactText(parsed.data.description, secrets),
+      toolboxes: usable.toolboxes.map((box) => ({
+        ...box,
+        operations: box.operations.map((entry) => ({
+          ...entry,
+          description: redactText(entry.description, secrets),
+        })),
+      })),
+      knowledgeBases: usable.knowledgeBases.map((base) => ({
+        ...base,
+        description: redactText(base.description, secrets),
+      })),
+    }
+    const response = await deps
+      .modelFor(provider === undefined ? {} : { provider })
+      .generate({
+        messages: messages(material),
+        outputSchema: SCHEMA,
+        signal: AbortSignal.timeout(120_000),
+      })
+      .catch((cause: unknown) => ({ failed: redactText(message(cause), redactionValues()) }))
+    if ("failed" in response) return { errors: [{ path: ["model"], message: response.failed }] }
+    const suggestion = parse(redactText(response.message.content ?? "", redactionValues()), {
+      ...material,
+      taken: [...specs.values()].map((spec) => spec.name),
+      ...(provider === undefined ? {} : { judge: provider }),
+    })
+    if (!suggestion) return { errors: [{ path: ["model"], message: "The model returned no usable draft. Try again." }] }
+    const cost = response.usage?.cost
+    return { ...suggestion, ...(cost === undefined ? {} : { cost }) }
+  }
+
+  return suggestAgent
 }
