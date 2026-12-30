@@ -295,6 +295,8 @@ export const Info = z.object({
    * Ordinary answers stay Markdown. Unset keeps Markdown-only answers.
    */
   openui: z.boolean().optional(),
+  /** Opts in to a session task list the agent keeps with `update_tasks`. Unset: its requests are unchanged. */
+  taskList: z.boolean().optional(),
 })
 export type Info = z.infer<typeof Info>
 

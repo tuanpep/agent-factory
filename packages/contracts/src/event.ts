@@ -10,6 +10,7 @@ import { Memory } from "./memory"
 import { Permission } from "./permission"
 import { Presentation } from "./presentation"
 import { Run } from "./run"
+import { TaskList } from "./task-list"
 import { TokenUsage } from "./token-usage"
 import { Transform } from "./transform"
 import { Toolbox } from "./toolbox"
@@ -208,6 +209,14 @@ export const Info = z.discriminatedUnion("type", [
   }),
   z.object({ ...base, type: z.literal("memory.forgotten"), id: z.string(), namespace: z.string() }),
   z.object({ ...base, type: z.literal("context.compacted"), removedMessages: z.number().int() }),
+  /** A run saved its session's task list. The whole list as stored, after screening. */
+  z.object({
+    ...base,
+    type: z.literal("tasks.updated"),
+    step: z.number().int(),
+    callID: z.string(),
+    ...TaskList.Info.shape,
+  }),
   /** What a step's request holds and what was left out, recorded when the model's context window is known. */
   z.object({
     ...base,

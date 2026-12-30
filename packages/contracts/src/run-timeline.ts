@@ -6,6 +6,7 @@ import type { Knowledge } from "./knowledge"
 import type { Permission } from "./permission"
 import type { Presentation } from "./presentation"
 import type { Run } from "./run"
+import type { TaskList } from "./task-list"
 import type { ContextBudget } from "./context-budget"
 import type { TokenUsage } from "./token-usage"
 import type { Transform } from "./transform"
@@ -47,6 +48,8 @@ export interface Info {
   toolCalls: number
   toolErrors: number
   usage: TokenUsage.Info | null
+  /** The session's task list as this run last saved it. */
+  tasks?: TaskList.Info
   /** What each step's request held and left out, when the model's context window is known. */
   context?: ContextBudget.Selection[]
 }
@@ -764,6 +767,10 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
         ...next,
         trace: [...next.trace, { kind: "compacted", removedMessages: event.removedMessages }],
       }
+    case "tasks.updated": {
+      const { revision, objective, items, by, tainted } = event
+      return { ...next, tasks: { revision, objective, items, by, tainted } }
+    }
     case "context.selected":
       return {
         ...next,

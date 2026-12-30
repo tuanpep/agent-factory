@@ -18,6 +18,7 @@ import { Tool } from "./tool"
 import { ToolSearch } from "./tool/search"
 import { SkillTool } from "./tool/skill"
 import { TaskTool } from "./tool/task"
+import { TasksTool } from "./tool/tasks"
 
 /** One published toolbox version, for resolving an agent's version selector. */
 export interface ToolboxVersion {
@@ -316,6 +317,8 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
     errors.push({ path: ["subagents", index], message })
     return []
   })
+  if (spec.taskList && all.some((tool) => tool.name === TasksTool.NAME))
+    errors.push({ path: ["tools"], message: `'${TasksTool.NAME}' is the built-in tool of the agent's task list` })
   if (subagents.length && names.includes(TaskTool.NAME))
     errors.push({ path: ["tools"], message: "An agent with subagents cannot also have a tool named 'task'" })
   if (spec.io?.input?.schema !== undefined) {
@@ -507,6 +510,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       permission: PermissionPolicy.strictest(base, own),
       ...(noRemember.length ? { noRemember } : {}),
       memory,
+      ...(spec.taskList ? { taskList: true } : {}),
       ...(knowledgeBases.length ? { knowledgeBases: knowledgeBases.map((base) => base.id) } : {}),
       maxSteps,
       budget,

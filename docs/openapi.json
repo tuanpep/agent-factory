@@ -3159,6 +3159,9 @@
           },
           "openui": {
             "type": "boolean"
+          },
+          "taskList": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5378,6 +5381,92 @@
                   "time",
                   "type",
                   "removedMessages"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "runID": {
+                    "type": "string"
+                  },
+                  "seq": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "time": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "tasks.updated"
+                  },
+                  "step": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "callID": {
+                    "type": "string"
+                  },
+                  "objective": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "items": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "maxLength": 300
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "open",
+                            "doing",
+                            "done",
+                            "dropped"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "text",
+                        "status"
+                      ]
+                    }
+                  },
+                  "by": {
+                    "type": "string",
+                    "enum": [
+                      "agent",
+                      "person"
+                    ]
+                  },
+                  "tainted": {
+                    "type": "boolean"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "runID",
+                  "seq",
+                  "time",
+                  "type",
+                  "step",
+                  "callID",
+                  "objective",
+                  "items",
+                  "by",
+                  "tainted",
+                  "revision"
                 ]
               },
               {
