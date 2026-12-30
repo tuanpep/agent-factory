@@ -106,11 +106,13 @@ agent keys), `scores.ts` (scorers, judge budget, past-run scoring, feedback, lab
 API and what a save checks), `registry-items.ts` (the reusable items: policies, skills, prompt blocks and guardrails,
 their versions, labels, maintainers, change requests, skill files and manifest import), `user-secrets.ts` (per-user
 secrets: the opened values held in memory, their API and reload), `chat-preferences.ts` (pinned agents),
-`memory-api.ts` (the long-term memory API over the guarded store), `agent-releases.ts` (publishing, version reads,
-label movements, release policy and comparisons), `agent-changes.ts` (change requests against published agent
+`memory-api.ts` (the long-term memory API over the guarded store), `agent-definitions.ts` (agent reads, saves, drafts, manifest
+import and export, maintainers and removal), `agent-suggestion.ts` (also the suggest call), `agent-preview.ts` (the run
+preview and its token estimate), `run-redaction.ts` (the redacting run store), `agent-releases.ts` (publishing, version
+reads, label movements, release policy and comparisons), `agent-changes.ts` (change requests against published agent
 versions), `policy-ceiling.ts` (the ceiling API), `plugins.ts` (the wiring of package import and export), `catalog.ts`
 (the workspace-scoped tool catalog), `reports.ts` (usage, run audit and the auth and configuration audit exports) and
-the `marketplace` part of `marketplace.ts`. `agent-releases.ts` and `agent-changes.ts` take the loaded agent
+the `marketplace` part of `marketplace.ts`. The `agent-*` domains take the loaded agent
 definitions (`domains/definitions.ts`), which reload replaces in place, because compiling reads the same maps.
 Helpers both `builder.ts` and domains use are in `domains/shared.ts`. `knowledge-bases.ts` is the pattern:
 

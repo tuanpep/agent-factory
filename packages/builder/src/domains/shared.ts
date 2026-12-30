@@ -27,6 +27,10 @@ export interface WebhookFact {
   reason?: string
 }
 
+export function subagentRefID(ref: AgentSpecContract.SubagentRef): string {
+  return typeof ref === "string" ? ref : ref.agent
+}
+
 export function message(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause)
 }
