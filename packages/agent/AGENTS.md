@@ -12,6 +12,11 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   adapters convert at the edge.
 - A subagent's rules are never looser than its parent's (`PermissionPolicy.strictest`). Depth is capped (`maxDepth`),
   concurrency per run too (`maxParallelChildren`), and a child shares its parent's budget (`delegation.ts`).
+- A `background` child is only an agent whose tools all read, with its own limit wherever the parent has one. The
+  checkpoint's `background` list holds the children whose answer is not in the conversation; an answer leaves it in the
+  same checkpoint that adds it, as a user message marked `from: "background"` and as untrusted data. The loop publishes
+  no answer while the list is not empty. A run that stops for another reason cancels them before it is closed. What
+  their reservations hold counts against the parent's budget, and a handoff is refused.
 - A refused `task` call must be refused before the child run is stored: a stored handoff child owns the session.
 - MCP tool descriptions and outputs come from third parties. Never copy them into prompts or rules.
 - Do not read `process.env` here. The caller passes keys, URLs and paths in.

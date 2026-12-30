@@ -273,6 +273,8 @@ export const Info = z.discriminatedUnion("type", [
     callID: z.string(),
     childRunID: z.string(),
     agent: z.string(),
+    /** Set when the delegating run did not wait for the child. */
+    background: z.literal(true).optional(),
   }),
   z.object({
     ...base,
@@ -282,6 +284,17 @@ export const Info = z.discriminatedUnion("type", [
     childRunID: z.string(),
     status: Run.Status,
     usage: TokenUsage.Info,
+  }),
+  z.object({
+    ...base,
+    type: z.literal("subagent.delivered"),
+    /** The step and call of the `task` call that started the child in the background. */
+    step: z.number().int(),
+    callID: z.string(),
+    childRunID: z.string(),
+    /** What the delegating model was given of the child's answer, after its checks. */
+    output: z.string(),
+    isError: z.boolean(),
   }),
   z.object({
     ...base,
