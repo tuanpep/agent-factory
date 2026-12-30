@@ -37,6 +37,8 @@ export interface SessionRecord extends Session.Info {
 export interface QueuedMessage {
   text: string
   tainted: boolean
+  /** Given by the store. A checkpoint that lists it in `taken` removes the message. */
+  id?: number
 }
 
 export type SessionPage = Omit<Session.Page, "items"> & { items: SessionRecord[] }
@@ -391,8 +393,12 @@ export interface Store {
     tainted?: boolean,
     request?: RequestInput,
   ): Promise<boolean>
-  /** Removes and returns the run's waiting messages, oldest first. Nothing unless `owner` holds the running run. */
-  takeMessages(runID: string, owner: string): Promise<QueuedMessage[]>
+  /**
+   * The run's waiting messages, oldest first. Nothing unless `owner` holds the running run. They stay until a
+   * checkpoint lists them as taken, and ones a run leaves behind pass to the session's next run. With `last`, the run
+   * is about to complete: when nothing waits, `sendMessage` refuses it from then on, until a read without `last`.
+   */
+  queuedMessages(runID: string, owner: string, last?: boolean): Promise<Required<QueuedMessage>[]>
   /** Hears the signals of every process on this store, this one's included. Returns what stops listening. */
   watch(listener: (signal: Signal) => void): Promise<() => Promise<void>>
   /** Passes live-only events on to watchers. Best effort. */
@@ -539,10 +545,13 @@ export function memory(): Store {
       messages?: Model.Message[]
       checkpoint?: Loop.Checkpoint
       cancelRequested?: true
-      inbox?: QueuedMessage[]
+      inbox?: Required<QueuedMessage>[]
+      /** It is completing, so it takes no more messages. */
+      sealed?: boolean
     }
   >()
   const watchers = new Set<(signal: Signal) => void>()
+  let messageID = 0
   const signal = (sent: Signal) => watchers.forEach((watcher) => queueMicrotask(() => watcher(structuredClone(sent))))
   const sessions = new Map<string, SessionRecord>()
   const requests = new Map<string, { runID: string; digest: string; caller: string }>()
@@ -648,6 +657,11 @@ export function memory(): Store {
       if (!found || found.lastRunID !== previousRunID) return undefined
       // Stored first: a taken request identity leaves the session as it was.
       const info = insert(input)
+      // What earlier runs of the session did not read is this run's to answer.
+      const left = [...runs.values()].flatMap((run) =>
+        run.info.sessionID === found.id ? (run.inbox?.splice(0) ?? []) : [],
+      )
+      entry(input.id).inbox = left.toSorted((a, b) => a.id - b.id)
       sessions.set(found.id, {
         ...found,
         title: title ?? found.title,
@@ -670,7 +684,6 @@ export function memory(): Store {
       const final = run.cancelRequested ? cancelled(outcome) : outcome
       run.info = finished(run.info, final)
       run.messages = final.messages
-      delete run.inbox
       closeWaits(runID)
       return push(runID, finishedEvent(final))
     },
@@ -763,13 +776,18 @@ export function memory(): Store {
       }),
     async sendMessage(runID, message, liveSince, tainted, request) {
       const run = attended(runID, liveSince)
-      if (!run || run.cancelRequested) return false
+      if (!run || run.cancelRequested || run.sealed) return false
       if (request) bindRequest(request, runID)
-      ;(run.inbox ??= []).push({ text: message, tainted: tainted === true })
+      ;(run.inbox ??= []).push({ text: message, tainted: tainted === true, id: ++messageID })
       if (tainted && run.info.sessionID !== null) taint(run.info.sessionID)
       return true
     },
-    takeMessages: async (runID, owner) => (holds(runID, owner) ? (runs.get(runID)!.inbox?.splice(0) ?? []) : []),
+    async queuedMessages(runID, owner, last) {
+      if (!holds(runID, owner)) return []
+      const run = entry(runID)
+      run.sealed = last === true && !run.inbox?.length
+      return structuredClone(run.inbox ?? [])
+    },
     async watch(listener) {
       watchers.add(listener)
       return async () => void watchers.delete(listener)
@@ -872,6 +890,8 @@ export function memory(): Store {
     async checkpoint(runID, snapshot, owner) {
       if (owner !== undefined && !holds(runID, owner)) throw new Waits.Superseded()
       entry(runID).checkpoint = structuredClone(snapshot)
+      const taken = new Set(snapshot.taken)
+      if (taken.size) runs.forEach((run) => (run.inbox &&= run.inbox.filter((message) => !taken.has(message.id))))
     },
     lastCheckpoint: async (runID) => runs.get(runID)?.checkpoint,
     async saveResult(owner, input) {

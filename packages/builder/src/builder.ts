@@ -82,7 +82,6 @@ import { Extract } from "./extract"
 import { FileStore } from "./file-store"
 import { SkillFiles } from "./file-store/skill-files"
 import { Hash } from "./hash"
-import { Latest } from "./latest"
 import { KnowledgeBases } from "./knowledge-bases"
 import { MemorySemantic } from "./memory-semantic"
 import { KnowledgeStore } from "./knowledge-store"
@@ -94,12 +93,15 @@ import { MarketplaceCatalog } from "./marketplace"
 import { Connections } from "./connections"
 import { Toolboxes } from "./toolboxes"
 import { Triggers } from "./triggers"
+import { ChatPreferences } from "./chat-preferences"
+import { UserSecrets } from "./user-secrets"
 import {
   conflictFields,
   inUse,
   message,
   redactText,
   zodErrors,
+  webhookSecretName,
   type ReleasedAgent,
   fieldErrorsFromFindings,
   toRegistryCheck,
@@ -108,6 +110,7 @@ import {
 } from "./domains/shared"
 import { McpServers } from "./mcp-servers"
 import { OpenUI } from "./openui"
+import { MemoryApi } from "./memory-api"
 import { MemoryPolicy } from "./memory-policy"
 import { MemoryStore } from "./memory-store"
 import { RegistryStore } from "./registry-store"
@@ -1243,15 +1246,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     ceilingRevision: number
     settings: Settings.Info
     settingsRevision: number
-    preferences: Preferences.Info
-    preferencesRevision: number
   } = {
     ceiling: configState.ceiling.value,
     ceilingRevision: configState.ceiling.revision,
     settings: configState.settings.value,
     settingsRevision: configState.settings.revision,
-    preferences: configState.preferences.value,
-    preferencesRevision: configState.preferences.revision,
   }
   const approvedInternalHosts = () => state.settings.egress.approvedInternalHosts
   const isAdminOwner = options.isAdminOwner ?? (() => true)
@@ -1276,7 +1275,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       return head && effectiveEnvFallback(head.ownerID, head.envFallback) ? [record.secret] : []
     }),
   ]
-  const secretStore = options.secretStore
   // Every write goes through this: the API, the agent's memory tool and background extraction.
   const semanticMemory = MemorySemantic.create({
     store: options.memoryStore ?? MemoryStore.memory(),
@@ -1382,100 +1380,36 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     model: providerModel,
     capabilities: resolvedCapabilities,
   } = providers
-  const secretPlaintexts = new Map<string, string>()
-  const secretErrors = new Map<string, string>()
-  const secretMetadata = new Map<string, { ownerID: string; name: string; updatedAt: string }>()
-  const secretRevisions = new Map<string, number>()
-  const secretCreated = new Map<string, string>()
-  const secretKey = (ownerID: string, name: string) => `${ownerID}:${name}`
-  const secretCiphertexts = new Map<string, string>()
-  const sealedID = (sealed: SecretBox.Sealed) => `${sealed.keyID}:${sealed.nonce}:${sealed.ciphertext}`
-  const openSecret = async (record: SecretStore.Record): Promise<{ value: string } | { error: string }> => {
-    if (!secretBox) return { error: `Secret '${record.name}' cannot be decrypted: no secret keyring is configured` }
-    return secretBox.open(record.ownerID, record.name, record.sealed, "user-secret").then(
-      (value) => ({ value }),
-      (cause: unknown) => ({ error: message(cause) }),
-    )
-  }
-  /** Moves on every secret write this process applies to the maps above. */
-  let secretWrites = 0
-  const setSecret = (entry: Revision.Entry<SecretStore.Record>, opened: { value: string } | { error: string }) => {
-    const record = entry.value
-    const key = secretKey(record.ownerID, record.name)
-    secretRevisions.set(key, entry.revision)
-    secretCreated.set(key, record.createdAt)
-    secretMetadata.set(key, { ownerID: record.ownerID, name: record.name, updatedAt: record.updatedAt })
-    secretCiphertexts.set(key, sealedID(record.sealed))
-    secretPlaintexts.delete(key)
-    secretErrors.delete(key)
-    if ("value" in opened) secretPlaintexts.set(key, opened.value)
-    else secretErrors.set(key, opened.error)
-  }
-  const forgetSecret = (key: string) => {
-    secretRevisions.delete(key)
-    secretCreated.delete(key)
-    secretPlaintexts.delete(key)
-    secretErrors.delete(key)
-    secretMetadata.delete(key)
-    secretCiphertexts.delete(key)
-  }
-  /** Loads what other processes changed; unchanged secrets are not decrypted again. */
-  const refreshSecrets = Latest.loader({
-    writes: () => secretWrites,
-    load: async () => {
-      const entries = await secretStore.entries()
-      const changed = entries.filter((entry) => {
-        const key = secretKey(entry.value.ownerID, entry.value.name)
-        return (
-          secretRevisions.get(key) !== entry.revision || secretCiphertexts.get(key) !== sealedID(entry.value.sealed)
-        )
-      })
-      return {
-        entries,
-        opened: await Promise.all(changed.map(async (entry) => ({ entry, value: await openSecret(entry.value) }))),
-      }
+  const userSecrets = await UserSecrets.create({
+    store: options.secretStore,
+    secretBox,
+    settings: () => state.settings,
+    items: () => items.values(),
+    sharedConnections: () => connectionStore.list({ scope: "shared" }),
+    toolboxHeads: () => toolboxHeads.values(),
+    versionsOf: (id) => versionsOf(id),
+    usable: (ownerID, name) => secrets.has(ownerID, name, false),
+    forgetAttempts: (ownerID) => connections.forgetAttempts(ownerID),
+    purgeConnections: async (ownerID, actor) => {
+      for (const record of await connectionStore.list({ scope: "personal", ownerID }))
+        await connections.deleteConnection(record, actor?.id ?? null)
+      await refreshConnections()
     },
-    apply: ({ entries, opened }) => {
-      const stored = new Set(entries.map((entry) => secretKey(entry.value.ownerID, entry.value.name)))
-      for (const key of [...secretRevisions.keys()]) if (!stored.has(key)) forgetSecret(key)
-      opened.forEach((item) => setSecret(item.entry, item.value))
+    reloaded: async () => {
+      await refreshConnections()
+      await refreshProviders()
+      refresh()
+    },
+    serialize,
+    recordConfig,
+  })
+  const syncSecret = userSecrets.sync
+  const envResolver = options.secrets ?? Secrets.fromEnv(options.env ?? {}, secretNames)
+  const secrets = Secrets.scoped(envResolver, userSecrets.values, {
+    get(workspaceID, name) {
+      return workspaceRef.current?.secretValue(workspaceID, name)
     },
   })
-  /** Before a value is sent: one replaced or deleted anywhere is never used from memory. */
-  async function syncSecret(ownerID: string | null, name: string) {
-    if (ownerID === null) return
-    const key = secretKey(ownerID, name)
-    const record = await secretStore.get(ownerID, name)
-    if (!record) return void (await refreshSecrets())
-    if (secretCiphertexts.get(key) !== sealedID(record.sealed)) await refreshSecrets()
-    const now = Date.now()
-    if (record.lastUsedAt !== undefined && now - Date.parse(record.lastUsedAt) < 3_600_000) return
-    await secretStore.touch(ownerID, name, new Date(now).toISOString())
-  }
-  await refreshSecrets()
-  const envResolver = options.secrets ?? Secrets.fromEnv(options.env ?? {}, secretNames)
-  const secrets = Secrets.scoped(
-    envResolver,
-    {
-      get(ownerID, name) {
-        if (ownerID === null) return undefined
-        const key = secretKey(ownerID, name)
-        const value = secretPlaintexts.get(key)
-        if (value !== undefined) return { value }
-        const error = secretErrors.get(key)
-        return error === undefined ? undefined : { error }
-      },
-      valuesFor(ownerID) {
-        const prefix = `${ownerID}:`
-        return [...secretPlaintexts.entries()].filter(([key]) => key.startsWith(prefix)).map(([, value]) => value)
-      },
-    },
-    {
-      get(workspaceID, name) {
-        return workspaceRef.current?.secretValue(workspaceID, name)
-      },
-    },
-  )
   const redactionValues = () =>
     [
       ...new Set([
@@ -1660,6 +1594,12 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     ...(secretBox ? { secretBox } : {}),
   })
   workspaceRef.current = workspaces
+  const chatPreferences = ChatPreferences.create({
+    store: options.registry,
+    initial: configState.preferences,
+    workspaces,
+    serialize,
+  })
   await workspaces.backfill("agent", [...specs.keys()])
   await workspaces.backfill("registry", [...items.keys()])
   await workspaces.backfill(
@@ -2201,145 +2141,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     agentTests: agentTests.agentTests,
     usage: usageReport,
     memoryStore,
-    memory: {
-      listOwned: (userID, options) => memoryStore.listOwned(userID, options),
-      getOwned: async (userID, memoryID) => {
-        const current = await memoryStore.get(memoryID)
-        return current && Memory.ownedNamespace(current.namespace, userID) ? current : undefined
-      },
-      approveOwned: async (userID, memoryID, input = {}) => {
-        const owned = (await memoryStore.listOwned(userID)).find((entry) => entry.id === memoryID)
-        if (!owned || owned.status !== "pending") return undefined
-        return memoryStore.update(owned.namespace, memoryID, { status: "active", ...input })
-      },
-      updateOwned: async (userID, memoryID, input) => {
-        const current = await memoryStore.get(memoryID)
-        if (!current || !Memory.ownedNamespace(current.namespace, userID)) return undefined
-        return memoryStore.update(current.namespace, memoryID, {
-          ...input,
-          source: { by: "user", userID },
-        })
-      },
-      versionsOwned: async (userID, memoryID) => {
-        const current = await memoryStore.get(memoryID)
-        if (!current || !Memory.ownedNamespace(current.namespace, userID)) return undefined
-        return memoryStore.versions(current.namespace, memoryID)
-      },
-      forgetOwned: async (userID, memoryID) => {
-        const current = await memoryStore.get(memoryID)
-        if (!current || !Memory.ownedNamespace(current.namespace, userID) || current.status === "invalid") return false
-        const forgotten = await memoryStore.update(current.namespace, memoryID, {
-          status: "invalid",
-          source: { by: "user", userID },
-        })
-        return Boolean(forgotten)
-      },
-      purgeOwned: async (userID, memoryID) => {
-        const current = await memoryStore.get(memoryID)
-        if (!current || !Memory.ownedNamespace(current.namespace, userID)) return false
-        return memoryStore.removeOwned(userID, memoryID)
-      },
-      removeOwned: (userID, memoryID) => memoryStore.removeOwned(userID, memoryID),
-      exportOwned: async (userID) => {
-        const owned = await memoryStore.listOwned(userID, { status: "all", includeInvalid: true })
-        // A secret saved after the memory was written must still not leave with the export.
-        const secretValues = [...redactionValues(), ...secrets.valuesFor(userID)]
-        const clean = (memory: Memory.Info): Memory.Info => ({
-          ...memory,
-          text: Memory.redact(memory.text, secretValues),
-          ...(memory.topic === undefined ? {} : { topic: Memory.redact(memory.topic, secretValues) }),
-        })
-        const memories = await Promise.all(
-          owned.map(async (memory) => ({
-            memory: clean(memory),
-            versions: (await memoryStore.versions(memory.namespace, memory.id)).map(clean),
-          })),
-        )
-        return { version: 1, exportedAt: new Date().toISOString(), memories }
-      },
+    memory: MemoryApi.create({
+      store: memoryStore,
       settled: semanticMemory.settled,
-      preferences: (userID) => memoryStore.preferences(userID),
-      updatePreferences: (userID, input) => memoryStore.setPreferences(userID, input),
-      purgeUser: (userID) => memoryStore.purgeUser(userID),
-      purgeAllOwned: (userID) => memoryStore.purgeUser(userID, { keepOptOut: true }),
-      listShared: async (agentID, actor) => {
-        Access.requireSharedMemoryMaintainer(actor)
-        return memoryStore.list(Memory.sharedNamespace(agentID))
-      },
-      statsShared: async (agentID, actor) => {
-        Access.requireSharedMemoryMaintainer(actor)
-        const all = await memoryStore.all()
-        const scope = (specs.get(agentID)?.memory ?? Memory.DEFAULT_SETTINGS).scope
-        const shared = all.filter((entry) => entry.namespace === Memory.sharedNamespace(agentID))
-        const personal = all.filter((entry) => {
-          if (!entry.namespace.startsWith("user:") || scope === "none") return false
-          if (scope === "user") return !entry.namespace.includes("/agent:")
-          return entry.namespace.endsWith(`/agent:${agentID}`)
-        })
-        const counts = async (records: Memory.Info[]): Promise<Memory.Counts> => {
-          const revisions = await Promise.all(records.map((entry) => memoryStore.versions(entry.namespace, entry.id)))
-          return {
-            entries: records.length,
-            active: records.filter((entry) => entry.status === "active").length,
-            pending: records.filter((entry) => entry.status === "pending").length,
-            invalid: records.filter((entry) => entry.status === "invalid").length,
-            revisions: revisions.reduce((sum, list) => sum + list.length, 0),
-            characters: records.reduce((sum, entry) => sum + entry.text.length, 0),
-          }
-        }
-        return { shared: await counts(shared), personal: await counts(personal) }
-      },
-      createShared: async (agentID, input, actor) => {
-        Access.requireSharedMemoryMaintainer(actor)
-        const namespace = Memory.sharedNamespace(agentID)
-        const source: Memory.Source = { by: "maintainer", userID: actor.id }
-        if (input.memoryID !== undefined) {
-          // Read before the entry, so an owner's later change of mind refuses the write.
-          const asOf = new Date().toISOString()
-          const personal = await memoryStore.get(input.memoryID)
-          if (!personal || !personal.namespace.startsWith("user:") || personal.status !== "active") return undefined
-          const sourceAgent = Memory.agentOfNamespace(personal.namespace)
-          if (
-            sourceAgent &&
-            workspaces.enforced() &&
-            workspaces.workspaceOf("agent", sourceAgent) !== workspaces.workspaceOf("agent", agentID)
-          )
-            return undefined
-          if (!Memory.ownedNamespace(personal.namespace, actor.id) && !personal.shareable)
-            throw new MemoryStore.Refused("no_consent")
-          return memoryStore.save(namespace, personal.text, {
-            kind: personal.kind,
-            status: "active",
-            source,
-            asOf,
-            subject: personal.namespace,
-            pinned: personal.pinned,
-            ...(personal.topic === undefined ? {} : { topic: personal.topic }),
-            ...(personal.expiresAt === undefined ? {} : { expiresAt: personal.expiresAt }),
-          })
-        }
-        if (input.text === undefined) return undefined
-        return memoryStore.save(namespace, input.text, {
-          kind: input.kind ?? "fact",
-          status: input.status ?? "active",
-          source,
-          ...(input.topic === undefined ? {} : { topic: Memory.redact(input.topic) }),
-          ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
-        })
-      },
-      updateShared: async (agentID, memoryID, input, actor) => {
-        Access.requireSharedMemoryMaintainer(actor)
-        return memoryStore.update(Memory.sharedNamespace(agentID), memoryID, {
-          ...input,
-          ...(input.topic === undefined || input.topic === null ? {} : { topic: Memory.redact(input.topic) }),
-          source: { by: "maintainer", userID: actor.id },
-        })
-      },
-      removeShared: async (agentID, memoryID, actor) => {
-        Access.requireSharedMemoryMaintainer(actor)
-        return memoryStore.remove(Memory.sharedNamespace(agentID), memoryID)
-      },
-    },
+      secretValues: (userID) => [...redactionValues(), ...secrets.valuesFor(userID)],
+      spec: (agentID) => specs.get(agentID),
+      workspaces,
+    }),
     knowledge: knowledge.api,
     admitRun,
     agents: {
@@ -2624,112 +2432,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           return { policyID: state.ceiling, revision: state.ceilingRevision }
         }),
     },
-    preferences: {
-      get: async (actor, workspaceID) => {
-        if (!actor || !workspaces.enforced())
-          return { ...(await options.registry.preferences()), revision: state.preferencesRevision }
-        const workspace = workspaces.targetWorkspace(actor, workspaceID)
-        const stored = await workspaces.preferences(actor.id, workspace)
-        const pins = stored?.pinnedAgentIDs ?? (await options.registry.preferences()).pinnedAgentIDs
-        return { pinnedAgentIDs: pinsIn(workspace, pins), revision: stored?.revision ?? 0 }
-      },
-      update: (input, actor, workspaceID) =>
-        serialize(async () => {
-          if (actor && workspaces.enforced()) {
-            const workspace = workspaces.targetWorkspace(actor, workspaceID)
-            const stored = await workspaces.preferences(actor.id, workspace)
-            const revision = (stored?.revision ?? 0) + 1
-            if (input.revision !== undefined && stored && input.revision !== stored.revision)
-              return {
-                conflict: {
-                  fields: conflictFields("Chat preferences changed in storage; reload and retry."),
-                  current: { pinnedAgentIDs: pinsIn(workspace, stored.pinnedAgentIDs), revision: stored.revision },
-                },
-              }
-            const pinnedAgentIDs = pinsIn(workspace, input.pinnedAgentIDs ?? stored?.pinnedAgentIDs ?? [])
-            await workspaces.putPreferences({ userID: actor.id, workspaceID: workspace, pinnedAgentIDs, revision })
-            return { pinnedAgentIDs, revision }
-          }
-          const next = { pinnedAgentIDs: input.pinnedAgentIDs ?? state.preferences.pinnedAgentIDs }
-          const expectedRevision = input.revision ?? state.preferencesRevision
-          let entry: Revision.Entry<Preferences.Info>
-          try {
-            entry = await options.registry.setPreferences(next, expectedRevision)
-          } catch (cause) {
-            if (!(cause instanceof Revision.ConflictError)) throw cause
-            const current = cause.current as Revision.Entry<Preferences.Info> | undefined
-            if (current) {
-              state.preferences = current.value
-              state.preferencesRevision = current.revision
-            }
-            return {
-              conflict: {
-                fields: conflictFields("Chat preferences changed in storage; reload and retry."),
-                current: current ? { ...current.value, revision: current.revision } : undefined,
-              },
-            }
-          }
-          state.preferences = entry.value
-          state.preferencesRevision = entry.revision
-          return { ...entry.value, revision: entry.revision }
-        }),
-    },
+    preferences: chatPreferences.api,
     settings: platformSettings.api,
-    secrets: {
-      list: async (ownerID) => {
-        await refreshSecrets()
-        const stored = await secretStore.list(ownerID)
-        return stored
-          .toSorted((a, b) => a.name.localeCompare(b.name))
-          .map(({ name, updatedAt, lastUsedAt }) => ({
-            name,
-            updatedAt,
-            revision: secretRevisions.get(secretKey(ownerID, name)) ?? 1,
-            ...(lastUsedAt === undefined ? {} : { lastUsedAt }),
-          }))
-      },
-      put: (ownerID, name, value, revision, actor) => serialize(() => putSecret(ownerID, name, value, revision, actor)),
-      remove: (ownerID, name, actor) => serialize(() => removeSecret(ownerID, name, actor)),
-      reload: () =>
-        serialize(async () => {
-          await refreshConnections()
-          await refreshProviders()
-          refresh()
-        }),
-      platformRefs: () => [
-        ...[
-          { name: state.settings.knowledge.reranker?.apiKeyRef, usedBy: "the knowledge reranker" },
-          { name: state.settings.knowledge.ocr?.apiKeyRef, usedBy: "the knowledge OCR service" },
-        ].flatMap(({ name, usedBy }) => (name ? [{ name, usedBy }] : [])),
-        ...(state.settings.webhooks?.targets ?? []).flatMap((target) => {
-          const name = webhookSecretName(target)
-          return name ? [{ name, usedBy: `webhook '${target.id ?? target.url}'` }] : []
-        }),
-        ...[...items.values()].flatMap((item) =>
-          item.kind === "guardrail" && item.spec.type === "http" && item.spec.credential
-            ? [{ name: item.spec.credential.secret, usedBy: `guardrail '${item.name}'` }]
-            : [],
-        ),
-      ],
-      ownerUses: async (ownerID) => {
-        const connections = (await connectionStore.list({ scope: "shared" })).flatMap((record) =>
-          record.secret && record.secretOwnerID === ownerID
-            ? [`shared connection '${record.id}' (${record.secret})`]
-            : [],
-        )
-        const toolboxes = [...toolboxHeads.values()]
-          .filter((head) => !head.deletedAt && head.ownerID === ownerID)
-          .flatMap((head) => {
-            const spec = versionsOf(head.id).find((entry) => entry.version === head.publishedVersion)?.spec
-            return (spec?.sources ?? [])
-              .flatMap((source) => (source.type === "api" || source.type === "openapi" ? source.credentials : []))
-              .filter((credential) => secrets.has(ownerID, credential.secret, false))
-              .map((credential) => `toolbox '${head.name}' (${credential.secret})`)
-          })
-        return [...connections, ...new Set(toolboxes)]
-      },
-      purgeOwner: (ownerID, actor) => serialize(() => purgeOwner(ownerID, actor)),
-    },
+    secrets: userSecrets.api,
     connections: connections.connections,
     marketplace: marketplace.marketplace,
     toolboxes: toolboxes.toolboxes,
@@ -3404,10 +3109,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       })
     }
     return { ok: true, record }
-  }
-
-  function pinsIn(workspaceID: string, agentIDs: readonly string[]) {
-    return agentIDs.filter((id) => workspaces.workspaceOf("agent", id) === workspaceID)
   }
 
   /**
@@ -5308,92 +5009,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     }
   }
 
-  async function putSecret(
-    ownerID: string,
-    rawName: string,
-    rawValue: string,
-    requestedRevision?: number,
-    actor?: Auth.Actor,
-  ): Promise<{ secret: Secret.Metadata } | { errors: Toolbox.FieldError[] } | { conflict: Conflict<Secret.Metadata> }> {
-    const parsedName = Secret.Name.safeParse(rawName)
-    if (!parsedName.success)
-      return { errors: [{ path: ["name"], message: parsedName.error.issues[0]?.message ?? "Invalid secret name" }] }
-    const parsedValue = Secret.PutInput.safeParse({ value: rawValue })
-    if (!parsedValue.success)
-      return { errors: [{ path: ["value"], message: parsedValue.error.issues[0]?.message ?? "Invalid secret value" }] }
-    if (!secretBox)
-      return {
-        errors: [{ path: ["value"], message: "Secret storage is not configured: the server needs a secret keyring" }],
-      }
-    const now = new Date().toISOString()
-    const key = secretKey(ownerID, parsedName.data)
-    // Without a revision the write is based on what this server had shown, not on what it reads now.
-    const known = secretRevisions.get(key)
-    await refreshSecrets()
-    const existingRevision = secretRevisions.get(key)
-    const expectedRevision =
-      existingRevision === undefined ? undefined : (requestedRevision ?? known ?? existingRevision)
-    const sealed = await secretBox.seal(ownerID, parsedName.data, parsedValue.data.value, "user-secret")
-    const record: SecretStore.Record = {
-      ownerID,
-      name: parsedName.data,
-      sealed,
-      createdAt: secretCreated.get(key) ?? now,
-      updatedAt: now,
-    }
-    try {
-      const entry =
-        expectedRevision === undefined
-          ? await secretStore.create(record)
-          : await secretStore.update(record, expectedRevision)
-      setSecret(entry, { value: parsedValue.data.value })
-      secretWrites++
-      await recordConfig(
-        "config.secret.set",
-        actor?.id ?? null,
-        secretKey(ownerID, parsedName.data),
-        entry.revision,
-        Hash.sha256({ ownerID, name: parsedName.data }),
-      )
-      return {
-        secret: { name: parsedName.data, updatedAt: entry.value.updatedAt, revision: entry.revision },
-      }
-    } catch (cause) {
-      if (!(cause instanceof Revision.ConflictError)) throw cause
-      const current = cause.current as Revision.Entry<SecretStore.Record> | undefined
-      if (current) setSecret(current, await openSecret(current.value))
-      else forgetSecret(key)
-      secretWrites++
-      return {
-        conflict: {
-          fields: conflictFields("The secret changed in storage; reload and retry."),
-          current: current
-            ? { name: current.value.name, updatedAt: current.value.updatedAt, revision: current.revision }
-            : undefined,
-        },
-      }
-    }
-  }
-
-  async function removeSecret(ownerID: string, name: string, actor?: Auth.Actor): Promise<boolean> {
-    const key = secretKey(ownerID, name)
-    const revision = secretRevisions.get(key) ?? null
-    const removed = await secretStore.remove(ownerID, name)
-    forgetSecret(key)
-    secretWrites++
-    if (removed)
-      await recordConfig("config.secret.removed", actor?.id ?? null, key, revision, Hash.sha256({ ownerID, name }))
-    return removed
-  }
-
-  async function purgeOwner(ownerID: string, actor?: Auth.Actor) {
-    connections.forgetAttempts(ownerID)
-    for (const record of await secretStore.list(ownerID)) await removeSecret(ownerID, record.name, actor)
-    for (const record of await connectionStore.list({ scope: "personal", ownerID }))
-      await connections.deleteConnection(record, actor?.id ?? null)
-    await refreshConnections()
-  }
-
   function recoverNonToolboxPins(
     pins: Toolbox.ToolPin[],
     tools: Tool.Info[],
@@ -6621,14 +6236,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
 
   /** Reads every definition again, then swaps them all in at once. */
   async function reload() {
-    const [nextAgents, applyRegistryItems, nextConfig, applyProviders, secretEntries] = await Promise.all([
+    const [nextAgents, applyRegistryItems, nextConfig, applyProviders, applySecrets] = await Promise.all([
       Definitions.agents(options.agents),
       registryItems.prepareReload(),
       options.registry.state(),
       providers.prepareReload(),
-      secretStore.entries(),
+      userSecrets.prepareReload(),
     ])
-    const openedSecrets = await Promise.all(secretEntries.map((entry) => openSecret(entry.value)))
     await refreshConnections()
     const applyKnowledge = await knowledge.prepareReload()
     const applyToolboxes = await toolboxes.prepareReload()
@@ -6640,13 +6254,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     state.ceilingRevision = nextConfig.ceiling.revision
     state.settings = nextConfig.settings.value
     state.settingsRevision = nextConfig.settings.revision
-    state.preferences = nextConfig.preferences.value
-    state.preferencesRevision = nextConfig.preferences.revision
+    chatPreferences.adopt(nextConfig.preferences)
     applyProviders()
-    for (const map of [secretPlaintexts, secretErrors, secretMetadata, secretRevisions, secretCreated]) map.clear()
-    secretCiphertexts.clear()
-    secretEntries.forEach((entry, index) => setSecret(entry, openedSecrets[index]!))
-    secretWrites++
+    applySecrets()
     applyKnowledge()
     applyToolboxes()
     if (mcpSettingsChanged(previous, state.settings)) await reconnectToolboxMcp()
@@ -6687,8 +6297,4 @@ function sameList(a: readonly string[], b: readonly string[]) {
   const left = new Set(a)
   const right = new Set(b)
   return left.size === right.size && [...left].every((name) => right.has(name))
-}
-
-function webhookSecretName(target: Webhook.Target) {
-  return target.secretRef ?? target.secret ?? target.secretName ?? target.signingSecretRef ?? target.signingSecret
 }

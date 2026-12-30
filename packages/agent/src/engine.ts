@@ -420,10 +420,7 @@ export function create(options: Options) {
   /** Who follows each run, whichever process runs it, with the last stored `seq` each was given. */
   const followers = new Map<string, Set<{ listener: Listener; seq: number }>>()
   const everyRun = new Set<Listener>()
-  const active = new Map<
-    string,
-    { controller: AbortController; finishing?: true; queued: Store.QueuedMessage[]; done?: Promise<Store.Outcome> }
-  >()
+  const active = new Map<string, { controller: AbortController; finishing?: true; done?: Promise<Store.Outcome> }>()
   const maxDepth = options.maxDepth ?? 2
   const owner = options.owner ?? Id.create("process")
   const now = options.now ?? Date.now
@@ -1303,13 +1300,10 @@ export function create(options: Options) {
       if (!isPlainText(input)) throw new QueuedInputError()
       // A message for a running session waits for the loop to append it before the next step.
       const tainted = input.tainted === true
-      // A request identity is written together with its message, so it goes through the store also for a run here.
-      if (running && !input.request) running.queued.push({ text: task, tainted })
-      else {
-        if (running) await heartbeat()
-        const sent = await options.store.sendMessage(previous.id, task, await liveSince(), tainted, input.request)
-        if (!sent) throw stillRunning()
-      }
+      if (running) await heartbeat()
+      // Through the store also for a run here, so the message outlasts this process.
+      const sent = await options.store.sendMessage(previous.id, task, await liveSince(), tainted, input.request)
+      if (!sent) throw stillRunning()
       return { info: previous, done: running?.done, joined: true }
     }
     // The previous run's final messages carry the whole conversation so far; the new run brings its own system prompt.
@@ -1397,8 +1391,6 @@ export function create(options: Options) {
       ...(mode?.handoff ? { handoff: true } : {}),
       ...(announced ? { after: announced.promise } : {}),
     })
-    // Messages the delegating run had not read yet belong to whoever has the conversation now.
-    if (mode?.handoff) active.get(info.id)?.queued.push(...(active.get(input.parentRunID!)?.queued.splice(0) ?? []))
     await mode?.announce?.(info).then(announced!.resolve, (cause: unknown) => {
       announced!.reject(cause)
       throw cause
@@ -1756,7 +1748,6 @@ export function create(options: Options) {
       children.set(parent.runID, (children.get(parent.runID) ?? new Set()).add(info.id))
     }
     const controller = new AbortController()
-    const queued: Store.QueuedMessage[] = []
     // Cancelling must also answer a pending approval, or the loop would wait on it, and stop the children.
     controller.signal.addEventListener(
       "abort",
@@ -1913,21 +1904,20 @@ export function create(options: Options) {
           },
           publishEphemeral: (event) => publishEphemeral(info.id, event),
           publish: (event) => publish(info.id, event),
-          takeQueued: async () => {
+          takeQueued: async (last) => {
             // A run that handed its conversation over leaves what is sent to it for its successor.
             const from = successors.has(info.id)
               ? []
               : [info.id, ...[...successors].flatMap(([parent, child]) => (child === info.id ? [parent] : []))]
             const stored = await Promise.all(
               from.map((runID) =>
-                options.store.takeMessages(runID, owner).catch((cause: unknown) => {
+                options.store.queuedMessages(runID, owner, last).catch((cause: unknown) => {
                   console.error(`Could not read the messages sent to run ${runID}.`, cause)
                   return []
                 }),
               ),
             )
-            // Read last, so a message sent here meanwhile is not left behind.
-            return [...queued.splice(0), ...stored.flat()]
+            return stored.flat().toSorted((a, b) => a.id - b.id)
           },
           ...(resume ? { storedWaits: () => options.store.waits({ runID: info.id }) } : {}),
           closeWait: (id) => options.store.decideWait(id, { status: "cancelled" }, now(), owner),
@@ -2027,7 +2017,7 @@ export function create(options: Options) {
           ? Store.cancelled(total)
           : total
       })
-    active.set(info.id, { controller, queued, done })
+    active.set(info.id, { controller, done })
     // Taken over beside the run, not when it first asks for their answers.
     resume?.background?.forEach((child) => followStored(info.id, agent, child, recovery, delegated?.children))
     schedulePoll()
@@ -2369,12 +2359,13 @@ export function create(options: Options) {
     return active.has(target) ? send(target, message) : options.store.sendMessage(target, message, await liveSince())
   }
 
-  /** Queues a follow-up message for a run going on here. False when it is not running here. */
-  function send(runID: string, message: string) {
-    const run = active.get(successors.get(runID) || runID)
+  /** Queues a follow-up message for a run going on here. False when it is not running here, or is completing. */
+  async function send(runID: string, message: string) {
+    const target = successors.get(runID) || runID
+    const run = active.get(target)
     if (!run || run.finishing) return false
-    run.queued.push({ text: message, tainted: false })
-    return true
+    await heartbeat()
+    return options.store.sendMessage(target, message, await liveSince())
   }
 
   /**
