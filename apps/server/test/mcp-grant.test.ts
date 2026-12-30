@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -23,6 +23,7 @@ import { adminSession, seedUser } from "./lib/client"
 
 const cleanup: (() => unknown)[] = []
 afterEach(async () => {
+  setSystemTime()
   for (const stop of cleanup.splice(0).reverse()) await stop()
 })
 
@@ -266,6 +267,24 @@ describe.each(["legacy", "auto"] as const)("client mode %s", (mode) => {
     const events = await ctx.app.engine.store.events(runID)
     expect(events.find((event) => event.type === "input.replied")).toMatchObject({ answer: "yes" })
     expect((await connection.client.listTools()).tools.map((tool) => tool.name)).toEqual(["ask_runner"])
+  })
+
+  test("a client idle past its access token keeps working until its refresh token ends", async () => {
+    const ctx = await setup([{ text: "First." }, { text: "Second." }, { text: "Third." }])
+    const app = await connect(ctx, mode, await ctx.signIn())
+    const call = async () =>
+      (await app.client.callTool({ name: "ask_runner", arguments: { task: "go" } })).structuredContent
+    expect(await call()).toMatchObject({ answer: "First." })
+
+    const start = Date.now()
+    setSystemTime(new Date(start + OAuth.ACCESS_MS + 60 * 1000))
+    await app.renew()
+    expect(await call()).toMatchObject({ answer: "Second." })
+
+    // Just short of the longest a client can be away and still renew.
+    setSystemTime(new Date(Date.now() + OAuth.REFRESH_MS - 60 * 1000))
+    await app.renew()
+    expect(await call()).toMatchObject({ answer: "Third." })
   })
 
   test("an app without permission is not asked and cannot approve", async () => {

@@ -2132,6 +2132,12 @@ label serves the same agents. With a progress token, the endpoint forwards `step
 events as `notifications/progress`; `notifications/cancelled` cancels the run. `mcpServer.enabled` in the platform
 settings (default on) turns the endpoint off.
 
+Clients of revisions before 2026-07-28 keep an MCP session, which lives in the server process. It is closed after 30
+days without use (the lifetime of a refresh token), when a server holding 100 sessions needs room for another (the
+least recently used goes first), and when the process restarts. A request naming a closed session answers 404. The MCP
+specification has the client then start a new session, but not every client library does, and such a client has to be
+reconnected. 2026-07-28 requests have no session.
+
 ## Serving agents over A2A
 
 Another agent or orchestrator can call a published Yellow Duck agent over
