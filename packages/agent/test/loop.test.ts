@@ -208,7 +208,7 @@ describe("Human input", () => {
           return response
         },
       },
-      takeQueued: () => queued.splice(0),
+      takeQueued: () => queued.splice(0).map((text) => ({ text, tainted: false })),
       publish: () => {},
     })
     expect(result.status).toBe("completed")

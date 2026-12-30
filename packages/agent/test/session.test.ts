@@ -107,6 +107,48 @@ describe("sessions", () => {
     expect((await ctx.engine.sessionRuns(session.id)).map((run) => run.id)).toEqual([first.id])
   })
 
+  const tainted = async (engine: Engine.Engine, runID: string) => (await engine.store.lastCheckpoint(runID))?.tainted
+
+  test("a session stays tainted after a turn with untrusted input, and a branch of it too", async () => {
+    const ctx = setup([{ text: "One." }, { text: "Two." }, { text: "Three." }, { text: "Four." }])
+    const session = await ctx.engine.createSession()
+    const clean = await ctx.engine.run({ task: "hello", sessionID: session.id })
+    expect(await tainted(ctx.engine, clean.runID)).toBe(false)
+    const webhook = await ctx.engine.run({ task: "webhook body", sessionID: session.id, tainted: true })
+    const next = await ctx.engine.run({ task: "carry on", sessionID: session.id })
+    expect(await tainted(ctx.engine, next.runID)).toBe(true)
+    // Branched from before the untrusted turn: stricter than needed, never looser.
+    const branch = await ctx.engine.branchSession(session.id, webhook.runID)
+    const branched = await ctx.engine.run({ task: "again", sessionID: branch.session.id })
+    expect(await tainted(ctx.engine, branched.runID)).toBe(true)
+    expect(await ctx.engine.store.getSession(session.id)).toMatchObject({ tainted: true })
+    expect(await ctx.engine.getSession(session.id)).not.toHaveProperty("tainted")
+    expect(branch.session).not.toHaveProperty("tainted")
+  })
+
+  test("a queued untrusted message taints the run it joins and the session", async () => {
+    const ctx = setup([
+      { calls: [{ name: "ask_user", arguments: { question: "Ready?" } }] },
+      { text: "Queued answer." },
+      { text: "Later." },
+    ])
+    const session = await ctx.engine.createSession()
+    let queued: Promise<unknown> | undefined
+    ctx.engine.subscribeAll((event) => {
+      if (event.type !== "input.requested") return
+      queued ??= (async () => {
+        await ctx.engine.start({ task: "webhook body", sessionID: session.id, tainted: true })
+        await ctx.engine.permission.answerQuestion(event.request.id, "Yes")
+      })()
+    })
+    const first = await ctx.engine.start({ task: "Ask me first", sessionID: session.id })
+    await finished(ctx.engine, first.id)
+    await queued
+    expect(await tainted(ctx.engine, first.id)).toBe(true)
+    const next = await ctx.engine.run({ task: "carry on", sessionID: session.id })
+    expect(await tainted(ctx.engine, next.runID)).toBe(true)
+  })
+
   test("the first task names a session that has the default title, cut to 80 characters", async () => {
     const ctx = setup([{ text: "ok" }, { text: "ok" }])
     const session = await ctx.engine.createSession()

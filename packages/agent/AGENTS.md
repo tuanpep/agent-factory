@@ -208,6 +208,8 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   per session at a time. The first task sets the title to its first 80 characters; with `titles: true` (the host turns it
   on for the real model only) one extra model call then replaces it, through `renameSession`, a compare-and-swap on the
   fallback title. A failed call leaves the fallback.
+- A session that took untrusted input, in a task or a queued message, stays tainted: `SessionRecord.tainted` is set
+  with the write that stores the input, later runs and branches start tainted, and the engine never shows it to callers.
 - `always` covers the rest of the run only for the resources the request named (a later call needs every resource it
   touches approved); a call with no resources is covered by any `always` for its tool.
 - Saved approvals: `always` with `remember` stores an allow rule per agent and resource. A saved rule only lifts

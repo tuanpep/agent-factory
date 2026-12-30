@@ -79,6 +79,26 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.readResult("run_a", "res_1")).toBeUndefined()
     })
 
+    test("a session once tainted stays tainted", async () => {
+      await using made = await make()
+      const store = made.store
+      const run = { task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1", sessionID: "ses_a" }
+      await store.createSession({ id: "ses_a", agentID: "a", agent: "a", title: "t" })
+      await store.continueSession({ ...run, id: "run_a" }, null)
+      expect(await store.getSession("ses_a")).not.toHaveProperty("tainted")
+      await store.continueSession({ ...run, id: "run_b", tainted: true }, "run_a")
+      await store.continueSession({ ...run, id: "run_c", tainted: false }, "run_b")
+      expect(await store.getSession("ses_a")).toMatchObject({ tainted: true })
+      expect(await store.updateSession("ses_a", { title: "u" })).toMatchObject({ tainted: true })
+      expect((await store.listSessions()).items).toMatchObject([{ tainted: true }])
+
+      const made_b = { id: "ses_b", agentID: "a", agent: "a", title: "t", tainted: true }
+      expect(await store.createSession(made_b)).toMatchObject({ tainted: true })
+      await store.createSession({ id: "ses_c", agentID: "a", agent: "a", title: "t" })
+      await store.taintSession("ses_c")
+      expect(await store.getSession("ses_c")).toMatchObject({ tainted: true })
+    })
+
     test("numbers events per run and replays after a seq", async () => {
       await using made = await make()
       const store = made.store
@@ -453,6 +473,7 @@ for (const [name, make] of Object.entries(adapters)) {
       })
       expect(legacy).not.toHaveProperty("agentVersion")
       expect(legacy).not.toHaveProperty("policyPins")
+      expect(legacy).not.toHaveProperty("tainted")
       expect(await store.getSession("session_old")).not.toHaveProperty("policyPins")
     })
 
