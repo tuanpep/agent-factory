@@ -130,6 +130,7 @@ describe("Compaction", () => {
 })
 
 describe("Compaction tool result clearing", () => {
+  const result = "r".repeat(4000)
   const toolHistory = (tail = big): Model.Message[] => [
     { role: "system", content: "system" },
     { role: "user", content: "task" },
@@ -138,40 +139,131 @@ describe("Compaction tool result clearing", () => {
       content: null,
       toolCalls: [{ id: "c1", name: "t", arguments: "{}" }],
     },
-    { role: "tool", callID: "c1", content: "r".repeat(4000) },
+    { role: "tool", callID: "c1", content: result },
     { role: "assistant", content: tail },
     { role: "user", content: "recent" },
   ]
+  /** Stands in for the store: every result it is handed can be read again. */
+  const clear = async (message: Model.ToolMessage) => ({
+    ...message,
+    content: Prompts.clearedResult("res_1"),
+    resultID: "res_1",
+  })
 
   test("clears old tool results without summarizing when that is enough", async () => {
     const { model, requests } = ScriptedModel.create([{ text: GOOD }])
-    const result = await Compaction.compact(toolHistory("recent 2"), model, {
+    const compacted = await Compaction.compact(toolHistory("recent 2"), model, {
       triggerTokens: 500,
       keepRecent: 2,
+      clear,
     })
     expect(requests).toHaveLength(0)
-    expect(result?.removed).toBe(0)
-    expect(result?.messages).toEqual([
-      { role: "system", content: "system" },
-      { role: "user", content: "task" },
-      {
-        role: "assistant",
-        content: null,
-        toolCalls: [{ id: "c1", name: "t", arguments: "{}" }],
-      },
-      { role: "tool", callID: "c1", content: "[Tool result cleared]" },
-      { role: "assistant", content: "recent 2" },
-      { role: "user", content: "recent" },
-    ])
+    expect(compacted?.removed).toBe(0)
+    expect(compacted?.messages[3]).toEqual({
+      role: "tool",
+      callID: "c1",
+      content: "[Tool result cleared. Read it again with read_result, id res_1]",
+      resultID: "res_1",
+    })
   })
 
-  test("summarizes only after clearing old tool results when still over the trigger", async () => {
+  test("keeps a result that cannot be read again, and gives it to the summarizer when that is not enough", async () => {
     const { model, requests } = ScriptedModel.create([{ text: GOOD }])
-    const result = await Compaction.compact(toolHistory(), model, { triggerTokens: 100, keepRecent: 2 })
-    expect(result?.removed).toBe(2)
+    expect(await Compaction.compact(toolHistory("recent 2"), model, { triggerTokens: 500, keepRecent: 4 })).toBe(
+      undefined,
+    )
+    const compacted = await Compaction.compact(toolHistory("recent 2"), model, { triggerTokens: 500, keepRecent: 2 })
+    expect(compacted?.removed).toBe(2)
+    expect(String(requests[0]?.messages[1]?.content)).toContain(result)
+  })
+
+  test("summarizes the results themselves, not their markers", async () => {
+    const { model, requests } = ScriptedModel.create([{ text: GOOD }])
+    const compacted = await Compaction.compact(toolHistory(), model, { triggerTokens: 100, keepRecent: 2, clear })
+    expect(compacted?.removed).toBe(2)
     const sent = String(requests[0]?.messages[1]?.content)
-    expect(sent).toContain("[Tool result cleared]")
-    expect(sent).not.toContain("r".repeat(4000))
-    expect(result?.messages.map((m) => m.role)).toEqual(["system", "user", "user", "assistant", "user"])
+    expect(sent).toContain(result)
+    expect(sent).toContain("res_1")
+    expect(sent).not.toContain("[Tool result cleared")
+    expect(compacted?.messages.map((m) => m.role)).toEqual(["system", "user", "user", "assistant", "user"])
+  })
+
+  test("restores a result cleared earlier for the summarizer", async () => {
+    const messages = toolHistory()
+    messages[3] = await clear(messages[3] as Model.ToolMessage)
+    const { model, requests } = ScriptedModel.create([{ text: GOOD }])
+    await Compaction.compact(messages, model, {
+      triggerTokens: 100,
+      keepRecent: 2,
+      restore: async (message) => ({ ...message, content: result }),
+    })
+    expect(String(requests[0]?.messages[1]?.content)).toContain(result)
+  })
+})
+
+describe("Compaction in parts", () => {
+  const WINDOW = 2000
+  const step = (n: number, content: string): Model.Message[] => [
+    { role: "assistant", content: null, toolCalls: [{ id: `c${n}`, name: "t", arguments: "{}" }] },
+    { role: "tool", callID: `c${n}`, content },
+  ]
+  const history = (contents: string[]): Model.Message[] => [
+    { role: "system", content: "system" },
+    { role: "user", content: "task" },
+    ...contents.flatMap((content, n) => step(n, content)),
+    { role: "user", content: "recent" },
+  ]
+  /** Repeats every fact of its input, as the best summarizer would. */
+  const repeating = () => {
+    const requests: Model.Request[] = []
+    const model: Model.Info = {
+      id: "repeating",
+      async generate(request) {
+        requests.push(request)
+        const facts = [...new Set(String(request.messages[1]?.content).match(/FACT-\d+;/g))]
+        const content = Prompts.SUMMARY_SECTIONS.map((name) =>
+          name === "Identifiers" ? `## ${name}\n${facts.join(" ")}` : `## ${name}\n- none`,
+        ).join("\n")
+        return { message: { role: "assistant", content }, finishReason: "stop", usage: null }
+      },
+    }
+    return { model, requests }
+  }
+  const compact = (messages: Model.Message[], model: Model.Info) =>
+    Compaction.compact(messages, model, { triggerTokens: 100, keepRecent: 1, maxRequestTokens: WINDOW })
+  const filler = (length: number) => "invented words ".repeat(length / 15)
+
+  test.each([
+    { name: "many steps", contents: Array.from({ length: 12 }, (_, n) => `FACT-${n}; ${filler(2400)}`) },
+    { name: "one result larger than the window", contents: [`FACT-0; ${filler(30_000)} FACT-1;`, "FACT-2;"] },
+    { name: "text outside ASCII", contents: [`FACT-0; ${"\u5b57".repeat(6000)} FACT-1;`] },
+  ])("summarizes in parts, oldest first, none over the window: $name", async ({ contents }) => {
+    const { model, requests } = repeating()
+    const compacted = await compact(history([...contents]), model)
+    expect(requests.length).toBeGreaterThan(1)
+    for (const request of requests) expect(Compaction.estimate(request.messages)).toBeLessThanOrEqual(WINDOW)
+    // Each part carries the summary of those before it, and every fact arrives in the one that stands.
+    for (const request of requests.slice(1)) expect(String(request.messages[1]?.content)).toContain("[Summary of")
+    const summary = String(compacted?.messages[2]?.content)
+    for (const fact of contents.join().match(/FACT-\d+;/g)!) expect(summary).toContain(fact)
+    expect(compacted?.messages.map((m) => m.role)).toEqual(["system", "user", "user", "user"])
+  })
+
+  test("a bad reply for any part keeps the history", async () => {
+    const good = { text: GOOD }
+    const { model, requests } = ScriptedModel.create([good, { text: GOOD, finishReason: "length" }, good])
+    expect(await compact(history(Array.from({ length: 12 }, () => filler(2400))), model)).toBeUndefined()
+    expect(requests).toHaveLength(2)
+  })
+
+  test("asks nothing of a window too small for its own instructions", async () => {
+    const { model, requests } = ScriptedModel.create([{ text: GOOD }])
+    const compacted = await Compaction.compact(history([filler(2400)]), model, {
+      triggerTokens: 100,
+      keepRecent: 1,
+      maxRequestTokens: 200,
+    })
+    expect(compacted).toBeUndefined()
+    expect(requests).toHaveLength(0)
   })
 })

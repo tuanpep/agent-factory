@@ -7,15 +7,15 @@ import { Scripted } from "./long-task/scripted"
 import { LongTask } from "./long-task/task"
 
 /**
- * One long task: reconcile 50 invented invoices against a ledger, with the figures only in tool results. Compaction
- * clears old results before it summarizes, so today most figures are lost. `baseline.json` records how many stay
- * reachable. A change that loses more fails here; one that keeps more passes, and should raise the recorded numbers.
+ * One long task: reconcile 50 invented invoices against a ledger, with the figures only in tool results.
+ * `baseline.json` records how many stay reachable: in the last request, or by an ID it names. A change that loses more
+ * fails here; one that keeps more passes, and should raise the recorded numbers.
  * The real-model version is `bun run eval:long-task` (`long-task/cli.ts`), which needs a provider key.
  */
 const scenarios = {
   // The default trigger: clearing alone gets under it, so no summary is ever written.
   cleared: {},
-  // A trigger so low that each round also asks for a summary, which is handed the cleared markers.
+  // A trigger so low that each round also asks for a summary, which is handed the results.
   summarized: { triggerTokens: 4000 },
 }
 

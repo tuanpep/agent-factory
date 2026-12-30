@@ -254,6 +254,8 @@ export interface Checkpoint {
   citations?: Knowledge.Citation[]
   /** The model was already told it must call `submit_result` before finishing. */
   submissionNudged?: boolean
+  /** `context.measured` of a run whose model has no recorded context window. */
+  measured?: { tokens: number; messageCount: number }
   /** What budgeted requests are chosen from, kept so a resumed run chooses the same way. */
   context?: {
     /** Index of the current task in `messages`. */
@@ -497,23 +499,52 @@ async function store(options: Options, tool: string, trust: Tool.Trust, content:
   return { id, ...saved }
 }
 
-/** What takes the place of a result compaction clears: it is stored first, so the model can read it again. */
+/**
+ * What takes the place of a result compaction clears: a marker naming the ID to read it by, after storing it. A result
+ * that cannot be read back stays as it is: one of a tool that keeps none, such as a knowledge search, one with cited
+ * passages, one past the run's limit, or one no longer than its marker.
+ */
 async function clearedResult(
   options: Options,
   message: Model.ToolMessage,
   name: string | undefined,
 ): Promise<Model.ToolMessage> {
-  const { resultID, ...rest } = message
-  const cleared = { ...rest, content: Prompts.CLEARED_TOOL_RESULT }
-  const keeper = keepers.get(options)
-  if (!keeper) return cleared
+  if (!keepers.get(options)) return message
+  const marked = (id: string) => ({ ...message, content: Prompts.clearedResult(id), resultID: id })
+  const shorter = (id: string) => Prompts.clearedResult(id).length < message.content.length
   // A conversation copied into another session names results that stayed behind.
-  if (resultID)
-    return (await options.results!.read(resultID)) ? { ...message, content: Prompts.clearedResult(resultID) } : cleared
-  if (message.unkept || !keepable(options, name)) return cleared
+  if (message.resultID)
+    return shorter(message.resultID) && (await options.results!.read(message.resultID))
+      ? marked(message.resultID)
+      : message
+  if (message.unkept || !keepable(options, name) || !shorter(Id.create("result"))) return message
   const [, inner] = Transform.ENVELOPE.exec(message.content) ?? []
   const saved = await store(options, name!, inner === undefined ? "trusted" : "untrusted", inner ?? message.content)
-  return saved.kept ? { ...cleared, content: Prompts.clearedResult(saved.id), resultID: saved.id } : cleared
+  return saved.kept === saved.total ? marked(saved.id) : message
+}
+
+/**
+ * A cleared result as the model first had it, for the summarizer: read from the store, past every `tool.output` guard
+ * again, and shortened as a result of this run is. Still its marker when it cannot be read or a guard blocks it.
+ */
+async function restoredResult(
+  options: Options,
+  message: Model.ToolMessage,
+  name: string | undefined,
+): Promise<Model.ToolMessage> {
+  const found = await options.results?.read(message.resultID!)
+  if (!found) return message
+  const meta = { callID: message.callID, ...(name === undefined ? {} : { tool: name }) }
+  const outcome = await check(options, "tool.output", found.content, meta)
+  await announce(options, outcome, message.callID)
+  if (outcome.action === "trip") throw new Refused(blockedMessage(outcome))
+  if (outcome.action === "block") return message
+  const text = Screen.secrets(policyOf(options), outcome.content)
+  const short = options.toolOutputMaxChars ? Tool.truncate(text, options.toolOutputMaxChars) : text
+  return {
+    ...message,
+    content: found.trust === "untrusted" ? Prompts.untrustedData(found.tool, message.callID, short) : short,
+  }
 }
 
 async function announceFindings(options: Options, findings: readonly Guard.Finding[], callID?: string) {
@@ -616,7 +647,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     }
   const memory: Memory = {
     repeats: 0,
-    ...(state.context?.measured ? { measured: state.context.measured } : {}),
+    ...((state.context?.measured ?? state.measured) ? { measured: state.context?.measured ?? state.measured } : {}),
   }
   const end = (
     status: Run.Status,
@@ -635,6 +666,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       outputFiles,
       hidden: _hidden,
       context: _context,
+      measured: _measured,
       cut: _cut,
       completion,
       ...record
@@ -1738,7 +1770,9 @@ async function generate(
   // What the model can see of them: a deferred tool counts once it is loaded.
   const visible = () => Model.visibleTools(definitions, state.messages)
   const budget = options.context
-  const tools = budget ? Math.ceil(JSON.stringify(visible()).length / 4) : 0
+  // Compaction leaves `read_result` out: a resumed run may offer it sooner, and must choose as this one does.
+  const counted = budget ? visible().filter((tool) => !keepers.get(options) || tool.name !== ResultTool.NAME) : []
+  const tools = budget ? Math.ceil(JSON.stringify(counted).length / 4) : 0
   // Trimmers shorten what a request is chosen from, so selection counts exactly what is sent.
   const conversation = () => trimmed(options, state, memory)
   const choose = async (messages: readonly Model.Message[]) =>
@@ -1787,6 +1821,8 @@ async function generate(
       measured: memory.measured,
       signal: options.signal,
       clear: (message, tool) => clearedResult(options, message, tool),
+      restore: (message, tool) => restoredResult(options, message, tool),
+      screen: (summary) => scrub(options, summary),
     })
     // Clearing may have stored the first result, which brings `read_result` with it.
     definitions = definitionsOf(options)
@@ -1800,8 +1836,12 @@ async function generate(
         ),
       )
       memory.measured = undefined
+      delete state.measured
       if (state.context) delete state.context.measured
       if (compacted.kept !== undefined) state.context!.task = compacted.kept
+      // Kept at once, so a run resumed from here on goes on with this choice instead of making its own. The step this
+      // call belongs to is not yet taken.
+      await options.checkpoint?.(snapshot({ ...state, steps: state.steps - 1 }))
       await options.publish({ type: "context.compacted", removedMessages: compacted.removed })
     }
   }
@@ -1944,6 +1984,7 @@ async function generate(
     memory.measured = complete ? { tokens: usage.input, messageCount: sent } : undefined
     // Kept with the checkpoint, so a resumed run compacts, and so selects, as this one would have.
     if (state.context) state.context.measured = memory.measured
+    else state.measured = memory.measured
   }
   const { message } = response
   const refusal =

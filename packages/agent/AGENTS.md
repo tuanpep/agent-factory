@@ -33,6 +33,10 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   must be accounted there.
 - Without a `compaction.triggerTokens` setting the trigger follows the context window (`Compaction.triggerFor`). A
   summary without the `Prompts.SUMMARY_SECTIONS` headings never replaces history.
+- Compaction first replaces only old results that can be read back, naming the ID; one with no ID (`keepResult: false`,
+  citations, the run's limit, shorter than its marker) stays word for word. A summary is made from the results, cleared
+  ones restored from the store through the `tool.output` guards, so it may hold what knowledge passages said, as a
+  reply can. What passes the window is summarized in parts, oldest first. The loop checkpoints what compaction chose.
 - A result longer than `toolOutputMaxChars`, or one compaction is about to clear, is stored (`Store.saveResult`,
   `RESULT_CHARS` and `RUN_RESULT_CHARS`) and read back with `read_result` (`tool/result.ts`), which is added to a run
   only once something is stored and asks no permission. Only the whole text after projectors and redacting `tool.output`

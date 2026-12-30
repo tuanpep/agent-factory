@@ -87,7 +87,8 @@ export async function reconcile(options: Options) {
     ...grade(run.output ?? run.answer),
     steps: run.steps,
     compactions: events.filter((event) => event.type === "context.compacted").length,
-    factsReachable: reachable(JSON.stringify(last.messages)),
+    factsReachable: reachable(await readable(store, run.runID, JSON.stringify(last.messages))),
+    factsInContext: reachable(JSON.stringify(last.messages)),
     factsSummarized: reachable(summaries.join()),
     summaryCalls: summaries.length,
     modelCalls: usage.calls,
@@ -102,6 +103,13 @@ export async function reconcile(options: Options) {
 export type Result = Awaited<ReturnType<typeof reconcile>>
 
 export const reachable = (text: string) => facts.filter((fact) => text.includes(fact)).length
+
+/** The text of a request with every stored result it names by ID, which `read_result` would give the agent. */
+async function readable(store: Store.Store, runID: string, request: string) {
+  const ids = [...new Set(request.match(/res_[0-9a-f-]+/g))]
+  const stored = await Promise.all(ids.map((id) => store.readResult(runID, id)))
+  return [request, ...stored.map((result) => result?.content ?? "")].join("\n")
+}
 
 const Row = z.object({
   id: z.string(),

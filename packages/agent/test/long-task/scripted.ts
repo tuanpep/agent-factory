@@ -1,9 +1,10 @@
 export * as Scripted from "./scripted"
 
 /**
- * A model for CI that needs no provider. It reads the pages in order without repeating a figure, and answers only from
- * what its last request still holds. Asked for a summary, it repeats every fact it is handed and no other: the best a
- * summarizer could do.
+ * A model for CI that needs no provider. It reads the pages in order without repeating a figure. Then it reads again,
+ * by its ID, each result it finds cleared, noting that page's figures as it goes on, and answers only from what its
+ * last request holds. Asked for a summary, it repeats every fact it is handed and no other: the best a summarizer could
+ * do.
  */
 import type { Model } from "../../src/model"
 import { Prompts } from "../../src/prompts"
@@ -15,6 +16,7 @@ export function create(): Model.Info {
     ...Array.from({ length: ledgerPages }, (_, index) => ({ name: "read_ledger", page: index + 1 })),
   ]
   const state = { next: 0 }
+  const followed = new Set<string>()
   return {
     id: "scripted",
     async generate(request) {
@@ -33,17 +35,24 @@ export function create(): Model.Info {
           ).join("\n"),
         )
       }
-      const call = calls[state.next++]
-      if (!call) return stop(answer(text))
-      return {
+      const ask = (name: string, input: object, note: string | null = null): Model.Response => ({
         message: {
           role: "assistant",
-          content: null,
-          toolCalls: [{ id: `call_${state.next}`, name: call.name, arguments: JSON.stringify({ page: call.page }) }],
+          content: note,
+          toolCalls: [{ id: `call_${++state.next}`, name, arguments: JSON.stringify(input) }],
         },
         finishReason: "tool_calls",
         usage,
-      }
+      })
+      const call = calls[state.next]
+      if (call) return ask(call.name, { page: call.page })
+      const cleared = [...text.matchAll(/read_result, id (res_[0-9a-f-]+)/g)].find((found) => !followed.has(found[1]!))
+      if (!cleared) return stop(answer(text))
+      // The page just read again will be cleared in its turn, so its figures go in the reply.
+      const last = request.messages.at(-1)
+      const read = followed.size && last?.role === "tool" ? facts.filter((fact) => last.content.includes(fact)) : []
+      followed.add(cleared[1]!)
+      return ask("read_result", { id: cleared[1], offset: null }, read.join("\n") || null)
     },
   }
 }

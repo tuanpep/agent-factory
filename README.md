@@ -935,8 +935,14 @@ messages, the latest step's tool calls, and `maxTokens` for the reply. If that d
 with stop reason `context` before any model call. Compaction starts at `compaction.triggerTokens` when the setting is
 set, sooner if the window is smaller, and otherwise at 70% of the window less the room for the reply (24000 tokens
 when no window is recorded). It keeps the current task word for word. The summary must have the sections Goal,
-Decisions, Open work and Identifiers, or the history is kept. What is left is filled in this order, so the last is left
-out first:
+Decisions, Open work and Identifiers, or the history is kept.
+
+Compaction first replaces old tool results with a note naming the ID `read_result` reads them by. A result that cannot
+be read back (a knowledge search, one with cited passages, one past the run's storage limit) stays as it is. If that is
+not enough, the older steps are summarized from the results themselves, in several calls when they do not fit the
+window at once. The summary may therefore repeat what a knowledge passage said.
+
+What is left is filled in this order, so the last is left out first:
 
 1. the latest tool results (skills, then knowledge, then others)
 2. files attached to the task

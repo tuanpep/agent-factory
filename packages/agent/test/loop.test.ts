@@ -295,7 +295,8 @@ describe("Loop", () => {
       resume: checkpoint,
       compaction,
       model: ScriptedModel.create([
-        { text: "The previous render tool returned its original data and completed correctly." },
+        // The summary compaction asks for.
+        { text: Prompts.SUMMARY_SECTIONS.map((name) => `## ${name}\n- the render tool completed`).join("\n") },
         { text: Presentation.USE },
       ]).model,
       publish: (event) => trace.push(event),
