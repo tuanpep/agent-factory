@@ -1644,6 +1644,254 @@
         }
       }
     },
+    "/api/sessions/{sessionID}/tasks": {
+      "get": {
+        "operationId": "session.tasks",
+        "summary": "Read a conversation's task list",
+        "description": "A conversation that never saved a list reads as an empty one at revision 0.",
+        "tags": [
+          "Sessions"
+        ],
+        "security": [
+          {
+            "personalAccessToken": [
+              "read"
+            ]
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "objective": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "items": {
+                      "maxItems": 50,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "text": {
+                            "type": "string",
+                            "maxLength": 300
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "doing",
+                              "done",
+                              "dropped"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "text",
+                          "status"
+                        ]
+                      }
+                    },
+                    "by": {
+                      "type": "string",
+                      "enum": [
+                        "agent",
+                        "person"
+                      ]
+                    },
+                    "tainted": {
+                      "type": "boolean"
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "objective",
+                    "items",
+                    "by",
+                    "tainted",
+                    "revision"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "session.saveTasks",
+        "summary": "Edit or clear a conversation's task list",
+        "description": "Send the whole list with the revision you read; an empty objective and no items clears it. A 409 carries the current list. The content passes the agent's input guards and known secrets are removed.",
+        "tags": [
+          "Sessions"
+        ],
+        "security": [
+          {
+            "personalAccessToken": [
+              "write"
+            ]
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sessionID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "objective": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "items": {
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "maxLength": 300
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "open",
+                            "doing",
+                            "done",
+                            "dropped"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "text",
+                        "status"
+                      ]
+                    }
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "objective",
+                  "items",
+                  "revision"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "objective": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "items": {
+                      "maxItems": 50,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "text": {
+                            "type": "string",
+                            "maxLength": 300
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "doing",
+                              "done",
+                              "dropped"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "text",
+                          "status"
+                        ]
+                      }
+                    },
+                    "by": {
+                      "type": "string",
+                      "enum": [
+                        "agent",
+                        "person"
+                      ]
+                    },
+                    "tainted": {
+                      "type": "boolean"
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "objective",
+                    "items",
+                    "by",
+                    "tainted",
+                    "revision"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/api/waits": {
       "get": {
         "operationId": "wait.list",
