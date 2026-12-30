@@ -726,6 +726,38 @@ describe("subagents", () => {
     expect(child).toMatchObject({ status: "failed", answer: result.answer })
   })
 
+  test("an untrusted message queued before a handoff moves to the child and taints it", async () => {
+    const ctx = setup(
+      [
+        {
+          calls: [
+            {
+              name: "task",
+              arguments: { agent: "researcher", description: "handoff", prompt: "Solve it.", mode: "handoff" },
+            },
+          ],
+        },
+      ],
+      [{ text: "Child." }, { text: "Child again." }, { text: "Follow-up." }],
+      { ruleset: { "*": "allow", task: "ask" } },
+    )
+    const session = await ctx.engine.createSession()
+    ctx.engine.subscribeAll((event) => {
+      if (event.type !== "permission.asked") return
+      void ctx.engine
+        .start({ task: "webhook body", sessionID: session.id, tainted: true })
+        .then(() => ctx.engine.permission.reply(event.request.id, "once"))
+    })
+    const result = await ctx.engine.run({ task: "Take over", sessionID: session.id })
+
+    expect(result.status).toBe("completed")
+    const childID = ctx.events.find((event) => event.type === "subagent.started")!.childRunID
+    expect((await ctx.engine.store.messages(childID))?.map((message) => message.content)).toContain("webhook body")
+    expect((await ctx.engine.store.lastCheckpoint(childID))?.tainted).toBe(true)
+    const next = await ctx.engine.run({ task: "carry on", sessionID: session.id })
+    expect((await ctx.engine.store.lastCheckpoint(next.runID))?.tainted).toBe(true)
+  })
+
   test("handoff runs the child in the parent's session with its conversation", async () => {
     const ctx = setup(
       [

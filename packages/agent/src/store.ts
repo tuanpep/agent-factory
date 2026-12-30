@@ -28,6 +28,14 @@ export interface SessionRecord extends Session.Info {
   policyPins?: Run.PartPin[]
   /** Tools that wrote in turns a branch replaced: its runs ask a person before writing with them. */
   confirmTools?: string[]
+  /** Set once the session took untrusted input, and never cleared: its later runs start tainted. Not client data. */
+  tainted?: boolean
+}
+
+/** A follow-up message waiting for a run, and whether it came from an untrusted source. */
+export interface QueuedMessage {
+  text: string
+  tainted: boolean
 }
 
 export type SessionPage = Omit<Session.Page, "items"> & { items: SessionRecord[] }
@@ -305,10 +313,10 @@ export interface Store {
   /**
    * Creates a run that continues a session and makes it the session's last run, in one step. Undefined, creating
    * nothing, when the session's last run is no longer `previousRunID`: someone else continued it first. A `title`
-   * replaces the session's.
+   * replaces the session's. A `tainted` input marks the session in the same step.
    */
   continueSession(
-    input: CreateInput & { sessionID: string },
+    input: CreateInput & { sessionID: string; tainted?: boolean },
     previousRunID: string | null,
     title?: string,
   ): Promise<Run.Info | undefined>
@@ -363,10 +371,13 @@ export interface Store {
   requestCancel(runID: string, liveSince: number): Promise<boolean>
   /** Which of these running runs `requestCancel` accepted. */
   cancelRequested(runIDs: readonly string[]): Promise<string[]>
-  /** Keeps a follow-up message for the run's owner to take, on the same conditions as `requestCancel`. */
-  sendMessage(runID: string, message: string, liveSince: number): Promise<boolean>
+  /**
+   * Keeps a follow-up message for the run's owner to take, on the same conditions as `requestCancel`. A `tainted`
+   * message marks the run's session in the same step.
+   */
+  sendMessage(runID: string, message: string, liveSince: number, tainted?: boolean): Promise<boolean>
   /** Removes and returns the run's waiting messages, oldest first. Nothing unless `owner` holds the running run. */
-  takeMessages(runID: string, owner: string): Promise<string[]>
+  takeMessages(runID: string, owner: string): Promise<QueuedMessage[]>
   /** Hears the signals of every process on this store, this one's included. Returns what stops listening. */
   watch(listener: (signal: Signal) => void): Promise<() => Promise<void>>
   /** Passes live-only events on to watchers. Best effort. */
@@ -391,8 +402,11 @@ export interface Store {
     userID?: string
     branchedFrom?: Session.BranchedFrom
     confirmTools?: string[]
+    tainted?: boolean
   }): Promise<SessionRecord>
   getSession(sessionID: string): Promise<SessionRecord | undefined>
+  /** Marks a session as having taken untrusted input. There is no way back. */
+  taintSession(sessionID: string): Promise<void>
   updateSession(sessionID: string, input: Session.UpdateInput): Promise<SessionRecord | undefined>
   deleteSession(sessionID: string): Promise<boolean>
   /**
@@ -497,7 +511,7 @@ export function memory(): Store {
       messages?: Model.Message[]
       checkpoint?: Loop.Checkpoint
       cancelRequested?: true
-      inbox?: string[]
+      inbox?: QueuedMessage[]
     }
   >()
   const watchers = new Set<(signal: Signal) => void>()
@@ -568,6 +582,10 @@ export function memory(): Store {
     signal({ kind: "event", runID })
     return event
   }
+  function taint(sessionID: string) {
+    const found = sessions.get(sessionID)
+    if (found) sessions.set(sessionID, { ...found, tainted: true })
+  }
   /** The running run whose owner holds a lease renewed since then. */
   const attended = (runID: string, liveSince: number) => {
     const run = runs.get(runID)
@@ -604,6 +622,7 @@ export function memory(): Store {
         ...found,
         title: title ?? found.title,
         lastRunID: input.id,
+        ...(input.tainted ? { tainted: true } : {}),
         updatedAt: new Date().toISOString(),
       })
       return info
@@ -712,10 +731,11 @@ export function memory(): Store {
         const run = runs.get(runID)
         return run?.cancelRequested === true && run.info.status === "running"
       }),
-    async sendMessage(runID, message, liveSince) {
+    async sendMessage(runID, message, liveSince, tainted) {
       const run = attended(runID, liveSince)
       if (!run || run.cancelRequested) return false
-      ;(run.inbox ??= []).push(message)
+      ;(run.inbox ??= []).push({ text: message, tainted: tainted === true })
+      if (tainted && run.info.sessionID !== null) taint(run.info.sessionID)
       return true
     },
     takeMessages: async (runID, owner) => (holds(runID, owner) ? (runs.get(runID)!.inbox?.splice(0) ?? []) : []),
@@ -726,9 +746,10 @@ export function memory(): Store {
     relay: async (sent) => signal(sent),
     async createSession(input) {
       const now = new Date().toISOString()
-      const { agentVersion, policyPins, ...fields } = input
+      const { agentVersion, policyPins, tainted, ...fields } = input
       const info: SessionRecord = {
         ...fields,
+        ...(tainted ? { tainted: true } : {}),
         ...(agentVersion === undefined ? {} : { agentVersion }),
         ...(policyPins === undefined ? {} : { policyPins: structuredClone(policyPins) }),
         pinned: false,
@@ -744,6 +765,7 @@ export function memory(): Store {
       const found = sessions.get(sessionID)
       return found && structuredClone(found)
     },
+    taintSession: async (sessionID) => taint(sessionID),
     async updateSession(sessionID, input) {
       const found = sessions.get(sessionID)
       if (!found) return undefined

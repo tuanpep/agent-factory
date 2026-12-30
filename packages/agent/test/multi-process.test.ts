@@ -98,7 +98,10 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.sendMessage("run_a", "one\u0000", 1_000)).toBe(true)
       expect(await store.sendMessage("run_a", "two", 1_000)).toBe(true)
       expect(await store.takeMessages("run_a", "proc_2")).toEqual([])
-      expect(await store.takeMessages("run_a", "proc_1")).toEqual(["one\u0000", "two"])
+      expect(await store.takeMessages("run_a", "proc_1")).toEqual([
+        { text: "one\u0000", tainted: false },
+        { text: "two", tainted: false },
+      ])
       expect(await store.takeMessages("run_a", "proc_1")).toEqual([])
 
       expect(await store.cancelRequested(["run_a"])).toEqual([])
@@ -109,6 +112,49 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.get("run_a")).toMatchObject({ status: "aborted", stopReason: "cancelled" })
       expect(await store.cancelRequested(["run_a"])).toEqual([])
       expect(await store.requestCancel("run_a", 0)).toBe(false)
+    })
+
+    test("a tainted message marks the run's session as it is stored", async () => {
+      await using db = await make()
+      const store = await db.open()
+      await store.createSession({ id: "ses_a", agentID: "a", agent: "a", title: "t" })
+      await store.continueSession({ ...created, id: "run_a", sessionID: "ses_a" }, null)
+      // Refused, so nothing is marked.
+      expect(await store.sendMessage("run_a", "unattended", 0, true)).toBe(false)
+      expect(await store.getSession("ses_a")).not.toHaveProperty("tainted")
+
+      await store.heartbeat("proc_1", 1_000)
+      expect(await store.sendMessage("run_a", "plain", 1_000)).toBe(true)
+      expect(await store.getSession("ses_a")).not.toHaveProperty("tainted")
+      expect(await store.sendMessage("run_a", "webhook body", 1_000, true)).toBe(true)
+      expect(await store.getSession("ses_a")).toMatchObject({ tainted: true })
+      expect(await store.takeMessages("run_a", "proc_1")).toEqual([
+        { text: "plain", tainted: false },
+        { text: "webhook body", tainted: true },
+      ])
+    })
+
+    test("an untrusted message sent from another process taints the run and the session", async () => {
+      await using db = await make()
+      const first = engine(await db.open())
+      const second = engine(await db.open())
+      const session = await first.createSession()
+      const run = await first.start({ task: "go", sessionID: session.id })
+      await until(() => first.requests.length === 1)
+
+      await second.start({ task: "webhook body", sessionID: session.id, tainted: true })
+      first.release()
+      await until(() => !first.isActive(run.id))
+      expect(first.requests.at(-1)!.messages.at(-1)).toMatchObject({ role: "user", content: "webhook body" })
+      expect((await first.store.lastCheckpoint(run.id))?.tainted).toBe(true)
+
+      const next = await second.start({ task: "carry on", sessionID: session.id })
+      second.release()
+      await until(() => !second.isActive(next.id))
+      expect((await second.store.lastCheckpoint(next.id))?.tainted).toBe(true)
+      expect(await second.getSession(session.id)).not.toHaveProperty("tainted")
+      await first.close()
+      await second.close()
     })
 
     test("watchers of another process hear of stored events, cancels and live text", async () => {

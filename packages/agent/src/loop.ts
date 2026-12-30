@@ -151,7 +151,7 @@ export interface Options {
   /** Awaited, so nothing happens before the record of what led to it is stored. */
   publish: (input: Event.Input) => unknown
   /** Follow-up messages queued for this run since the last step; taken and appended before the next step. */
-  takeQueued?: () => string[] | Promise<string[]>
+  takeQueued?: () => Store.QueuedMessage[] | Promise<Store.QueuedMessage[]>
   /** Declared output contract: structured result schema and/or expected workspace files. */
   output?: Agent.Info["output"]
   /** Rules the answer must meet before it is published. Unset, it is published once it is valid. */
@@ -1045,12 +1045,13 @@ async function appendQueued(options: Options, state: State): Promise<{ appended:
   const queued = (await options.takeQueued?.()) ?? []
   if (!queued.length) return { appended: false }
   let appended = false
-  for (const content of queued) {
-    const input = await screenInput(options, content)
+  for (const message of queued) {
+    const input = await screenInput(options, message.text)
     await announce(options, input)
     await announceTransforms(options, input.records)
     if (stopped(input.action)) return { appended, blocked: blockedMessage(input) }
     state.messages.push({ role: "user", content: input.content })
+    if (message.tainted) state.tainted = true
     appended = true
   }
   // The answer the new message followed is no longer the one to check.

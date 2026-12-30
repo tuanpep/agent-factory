@@ -171,6 +171,9 @@ const STEPS = [
      data   JSON NOT NULL
    );
    CREATE INDEX run_result_run ON run_result (run_id, id);`,
+  // Whether a session, or a message waiting for a run, took untrusted input.
+  `ALTER TABLE session ADD COLUMN tainted BOOLEAN NOT NULL DEFAULT FALSE;
+   ALTER TABLE run_message ADD COLUMN tainted BOOLEAN NOT NULL DEFAULT FALSE;`,
 ]
 
 /** The `NOTIFY` channel of run signals. Payloads must stay under PostgreSQL's 8000 bytes. */
@@ -272,6 +275,7 @@ export function connect(sql: SQL): Store.Store {
         const claimed: unknown[] = await tx`UPDATE session
           SET last_run_id = ${input.id},
               title = COALESCE(${title === undefined ? null : printable(title)}::text, title),
+              tainted = tainted OR ${input.tainted === true}::boolean,
               updated_at = clock_timestamp()
           WHERE id = ${input.sessionID} AND last_run_id IS NOT DISTINCT FROM ${previousRunID}::text
           RETURNING id`
@@ -433,22 +437,25 @@ export function connect(sql: SQL): Store.Store {
         AND id IN (SELECT jsonb_array_elements_text(${JSON.stringify(runIDs)}::text::jsonb))`
       return rows.map((row) => row.id)
     },
-    sendMessage: (runID, message, liveSince) =>
+    sendMessage: (runID, message, liveSince, tainted) =>
       sql.begin(async (tx) => {
         // The row lock makes a racing `finish` either wait for this message or be seen.
         const run = await lockAttended(tx, runID, liveSince)
         if (!run || run.cancel_requested) return false
-        await tx`INSERT INTO run_message (run_id, content) VALUES (${runID}, ${json(message)}::text::json)`
+        await tx`INSERT INTO run_message (run_id, content, tainted)
+          VALUES (${runID}, ${json(message)}::text::json, ${tainted === true}::boolean)`
+        if (tainted)
+          await tx`UPDATE session SET tainted = TRUE WHERE id = (SELECT session_id FROM run WHERE id = ${runID})`
         return true
       }),
     async takeMessages(runID, owner) {
-      const rows: { position: string | number; content: string }[] = await sql`DELETE FROM run_message
+      const rows: { position: string | number; content: string; tainted: boolean }[] = await sql`DELETE FROM run_message
         WHERE run_id = ${runID}
           AND EXISTS (SELECT 1 FROM run WHERE id = ${runID} AND owner = ${owner} AND status = 'running')
-        RETURNING position, content::text AS content`
+        RETURNING position, content::text AS content, tainted`
       return rows
         .toSorted((a, b) => Number(a.position) - Number(b.position))
-        .map((row) => JSON.parse(row.content) as string)
+        .map((row) => ({ text: JSON.parse(row.content) as string, tainted: row.tainted }))
     },
     async watch(listener) {
       const subscription = await sql.listen(
@@ -469,7 +476,7 @@ export function connect(sql: SQL): Store.Store {
     },
     async createSession(input) {
       const rows: SessionRow[] = await sql`INSERT INTO session
-        (id, agent_id, agent, agent_version, policy_pins, title, user_id, branch)
+        (id, agent_id, agent, agent_version, policy_pins, title, user_id, branch, tainted)
         VALUES (${input.id}, ${input.agentID}, ${input.agent}, ${input.agentVersion ?? null}::integer,
           ${input.policyPins === undefined ? null : json(input.policyPins)}::text::json,
           ${printable(input.title)}, ${input.userID ?? null},
@@ -477,16 +484,19 @@ export function connect(sql: SQL): Store.Store {
             input.branchedFrom
               ? json({ branchedFrom: input.branchedFrom, confirmTools: input.confirmTools ?? [] })
               : null
-          }::text::json)
+          }::text::json, ${input.tainted === true}::boolean)
         RETURNING id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, branch::text AS branch, user_id, title, pinned,
-          archived, created_at, updated_at, last_run_id, branch::text AS branch`
+          archived, created_at, updated_at, last_run_id, branch::text AS branch, tainted`
       return readSession(rows[0]!)
     },
     async getSession(sessionID) {
       const rows: SessionRow[] = await sql`SELECT id, agent_id, agent, agent_version,
-        policy_pins::text AS policy_pins, branch::text AS branch, user_id, title, pinned, archived, created_at, updated_at, last_run_id
+        policy_pins::text AS policy_pins, branch::text AS branch, user_id, title, pinned, archived, created_at, updated_at, last_run_id, tainted
         FROM session WHERE id = ${sessionID}`
       return rows[0] && readSession(rows[0])
+    },
+    async taintSession(sessionID) {
+      await sql`UPDATE session SET tainted = TRUE WHERE id = ${sessionID}`
     },
     async updateSession(sessionID, input) {
       const rows: SessionRow[] = await sql`UPDATE session SET
@@ -496,7 +506,7 @@ export function connect(sql: SQL): Store.Store {
         updated_at = clock_timestamp()
         WHERE id = ${sessionID}
         RETURNING id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, branch::text AS branch, user_id, title, pinned,
-          archived, created_at, updated_at, last_run_id`
+          archived, created_at, updated_at, last_run_id, tainted`
       return rows[0] && readSession(rows[0])
     },
     deleteSession: (sessionID) =>
@@ -543,7 +553,7 @@ export function connect(sql: SQL): Store.Store {
         sql<
           SessionRow[]
         >`SELECT id, agent_id, agent, agent_version, policy_pins::text AS policy_pins, branch::text AS branch, user_id, title,
-          pinned, archived, created_at, updated_at, last_run_id FROM session WHERE ${where()}
+          pinned, archived, created_at, updated_at, last_run_id, tainted FROM session WHERE ${where()}
           ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT ${limit} OFFSET ${offset}`,
       ])
       const totalRow = totalRows[0]
@@ -872,6 +882,7 @@ function readSession(row: SessionRow) {
     ...(branch
       ? { branchedFrom: Session.BranchedFrom.parse(branch.branchedFrom), confirmTools: branch.confirmTools }
       : {}),
+    ...(row.tainted ? { tainted: true } : {}),
   }
 }
 
@@ -886,6 +897,7 @@ interface EventRow {
 }
 
 interface SessionRow {
+  tainted: boolean
   id: string
   agent_id: string
   agent: string

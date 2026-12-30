@@ -402,7 +402,7 @@ export function create(options: Options) {
   const everyRun = new Set<Listener>()
   const active = new Map<
     string,
-    { controller: AbortController; finishing?: true; queued: string[]; done?: Promise<Store.Outcome> }
+    { controller: AbortController; finishing?: true; queued: Store.QueuedMessage[]; done?: Promise<Store.Outcome> }
   >()
   const maxDepth = options.maxDepth ?? 2
   const owner = options.owner ?? Id.create("process")
@@ -999,7 +999,7 @@ export function create(options: Options) {
     const agent = fallback && selector === undefined ? fallback : await resolveAgentBy(agentID, selector)
     if (!agent) throw unknownAgent(agentID, selector)
     const pins = sessionPinsOf(agent)
-    return options.store.createSession({
+    const session = await options.store.createSession({
       id: Id.create("session"),
       agentID: agent.id,
       agent: agent.name,
@@ -1007,6 +1007,7 @@ export function create(options: Options) {
       ...(userID ? { userID } : {}),
       ...pins,
     })
+    return shown(session)
   }
 
   async function start(input: StartInput) {
@@ -1085,12 +1086,15 @@ export function create(options: Options) {
     if (!mode?.handoff && previous?.status === "running") {
       // A queued message is not stored, so it cannot carry a request identity.
       if (input.request || input.client) throw stillRunning()
+      // Marked before the message is queued, so no later turn can miss it.
+      if (input.tainted && isPlainText(input)) await options.store.taintSession(session!.id)
       const running = active.get(previous.id)
       if (running && (running.finishing || !running.done)) throw stillRunning()
       if (!isPlainText(input)) throw new QueuedInputError()
       // A message for a running session waits for the loop to append it before the next step.
-      if (running) running.queued.push(task)
-      else if (!(await options.store.sendMessage(previous.id, task, await liveSince()))) throw stillRunning()
+      const tainted = input.tainted === true
+      if (running) running.queued.push({ text: task, tainted })
+      else if (!(await options.store.sendMessage(previous.id, task, await liveSince(), tainted))) throw stillRunning()
       return { info: previous, done: running?.done }
     }
     // The previous run's final messages carry the whole conversation so far; the new run brings its own system prompt.
@@ -1099,6 +1103,10 @@ export function create(options: Options) {
       : previous
         ? ((await conversation(previous.id)) ?? [])
         : await inheritedConversation(session?.branchedFrom, input.copiedAttachments)
+    // Read again after the previous run: what it was sent while it ran has marked the session by now.
+    const tainted =
+      input.tainted === true ||
+      (previous ? (await options.store.getSession(session!.id))?.tainted : session?.tainted) === true
     // Hold a lease before owning a run, so no other process takes it for an orphan.
     await heartbeat()
     const pins = toolPins(agent)
@@ -1130,7 +1138,11 @@ export function create(options: Options) {
     const freeSlot = parent ? undefined : takeSlot(userID, own.runLimits)
     const info = await (
       session
-        ? options.store.continueSession({ ...run, sessionID: session.id }, session.lastRunID, fallback)
+        ? options.store.continueSession(
+            { ...run, sessionID: session.id, ...(input.tainted ? { tainted: true } : {}) },
+            session.lastRunID,
+            fallback,
+          )
         : options.store.create(run)
     ).catch((cause: unknown) => {
       freeSlot?.()
@@ -1163,7 +1175,7 @@ export function create(options: Options) {
       history,
       ...(session?.confirmTools ? { confirmTools: session.confirmTools } : {}),
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
-      ...(input.tainted ? { tainted: true } : {}),
+      ...(tainted ? { tainted: true } : {}),
       ...(input.traceLink && !parent ? { traceLink: input.traceLink } : {}),
       settings,
       ...(freeSlot ? { freeSlot } : {}),
@@ -1319,8 +1331,9 @@ export function create(options: Options) {
       ...(pins.policyPins?.length ? { policyPins: pins.policyPins } : {}),
       branchedFrom: { sessionID, runID, inheritedRunIDs },
       ...(confirmTools.size ? { confirmTools: [...confirmTools] } : {}),
+      ...(source.tainted ? { tainted: true } : {}),
     })
-    return { session, turn, attachments: [...attachments] }
+    return { session: shown(session), turn, attachments: [...attachments] }
   }
 
   /** The tools whose writes these runs, or the runs they delegated to, may have carried out. */
@@ -1520,7 +1533,7 @@ export function create(options: Options) {
       children.set(parent.runID, (children.get(parent.runID) ?? new Set()).add(info.id))
     }
     const controller = new AbortController()
-    const queued: string[] = []
+    const queued: Store.QueuedMessage[] = []
     // Cancelling must also answer a pending approval, or the loop would wait on it, and stop the children.
     controller.signal.addEventListener(
       "abort",
@@ -2108,7 +2121,7 @@ export function create(options: Options) {
   function send(runID: string, message: string) {
     const run = active.get(successors.get(runID) || runID)
     if (!run || run.finishing) return false
-    run.queued.push(message)
+    run.queued.push({ text: message, tainted: false })
     return true
   }
 
@@ -2348,10 +2361,13 @@ export function create(options: Options) {
     start,
     createSession,
     branchSession,
-    getSession: (sessionID: string) => options.store.getSession(sessionID),
-    listSessions: (query: Session.ListQuery = {}, userID?: string, scope?: Store.AgentScope) => {
+    getSession: async (sessionID: string) => {
+      const session = await options.store.getSession(sessionID)
+      return session && shown(session)
+    },
+    listSessions: async (query: Session.ListQuery = {}, userID?: string, scope?: Store.AgentScope) => {
       const since = sessionSince(query.time)
-      return options.store.listSessions({
+      const page = await options.store.listSessions({
         ...(scope ? { scope } : {}),
         ...(query.q ? { q: query.q.trim() } : {}),
         ...(query.agentIDs
@@ -2368,8 +2384,12 @@ export function create(options: Options) {
         ...(query.limit === undefined ? {} : { limit: query.limit }),
         ...(query.offset === undefined ? {} : { offset: query.offset }),
       })
+      return { ...page, items: page.items.map(shown) }
     },
-    updateSession: (sessionID: string, input: Session.UpdateInput) => options.store.updateSession(sessionID, input),
+    updateSession: async (sessionID: string, input: Session.UpdateInput) => {
+      const session = await options.store.updateSession(sessionID, input)
+      return session && shown(session)
+    },
     deleteSession: (sessionID: string) => options.store.deleteSession(sessionID),
     /** A session's runs, oldest first. */
     sessionRuns: (sessionID: string) => options.store.runs(sessionID),
@@ -2501,6 +2521,11 @@ export function create(options: Options) {
   }
 }
 export type Engine = ReturnType<typeof create>
+
+/** A session as callers of the engine see it: whether it is tainted stays between the engine and the store. */
+function shown({ tainted: _, ...session }: Store.SessionRecord) {
+  return session
+}
 
 /** Whether a request carries nothing but a message, so it can be queued on a running run. */
 function isPlainText(input: StartInput) {
