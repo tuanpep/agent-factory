@@ -176,6 +176,9 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 - Limits: tokens and cost are checked after a reply that asks for tools, before they run; quotas also before each
   model call; steps and the loop guard after a step's tools ran. A final answer is never stopped by a budget.
 - A message for a session with a running run joins it only as plain text; otherwise `QueuedInputError`.
+- A queued message is stored, also for a run of this process, and leaves the store only with a checkpoint that lists it
+  in `taken`. A run reads once more (`last`) before completing, which refuses later messages; what a run leaves unread
+  passes to the session's next run.
 - `whenBusy: "refuse"` throws `BusyError` instead of joining; a lost race to continue a session is one too. A
   message with a `request` identity always goes through the store inbox, which binds both in one write.
 - `subscribe` replays stored events after `after`, then follows live ones until `run.finished`, whichever process runs

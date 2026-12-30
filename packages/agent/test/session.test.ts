@@ -91,7 +91,7 @@ describe("sessions", () => {
       queued ??= (async () => {
         const info = await ctx.engine.start({ task: "Also explain.", sessionID: session.id })
         expect(info.task).toBe("Ask me first")
-        expect(ctx.engine.send(event.runID, "And be brief.")).toBe(true)
+        expect(await ctx.engine.send(event.runID, "And be brief.")).toBe(true)
         await ctx.engine.permission.answerQuestion(event.request.id, "Yes")
       })()
     })

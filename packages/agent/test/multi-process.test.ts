@@ -45,6 +45,8 @@ const outcome: Store.Outcome = {
   messages: [],
 }
 
+const checkpoint = { messages: [], steps: 1, toolCalls: 0, toolErrors: 0, usage: outcome.usage }
+
 async function until(check: () => boolean) {
   const deadline = Date.now() + 10_000
   while (!check()) {
@@ -97,12 +99,17 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.requestCancel("run_a", 2_000)).toBe(false)
       expect(await store.sendMessage("run_a", "one\u0000", 1_000)).toBe(true)
       expect(await store.sendMessage("run_a", "two", 1_000)).toBe(true)
-      expect(await store.takeMessages("run_a", "proc_2")).toEqual([])
-      expect(await store.takeMessages("run_a", "proc_1")).toEqual([
+      expect(await store.queuedMessages("run_a", "proc_2")).toEqual([])
+      const queued = await store.queuedMessages("run_a", "proc_1")
+      expect(queued).toMatchObject([
         { text: "one\u0000", tainted: false },
         { text: "two", tainted: false },
       ])
-      expect(await store.takeMessages("run_a", "proc_1")).toEqual([])
+      // They wait until a checkpoint holds them.
+      expect(await store.queuedMessages("run_a", "proc_1")).toEqual(queued)
+      const taken = queued.map((message) => message.id)
+      await store.checkpoint("run_a", { ...checkpoint, taken }, "proc_1")
+      expect(await store.queuedMessages("run_a", "proc_1")).toEqual([])
 
       expect(await store.cancelRequested(["run_a"])).toEqual([])
       expect(await store.requestCancel("run_a", 1_000)).toBe(true)
@@ -112,6 +119,52 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.get("run_a")).toMatchObject({ status: "aborted", stopReason: "cancelled" })
       expect(await store.cancelRequested(["run_a"])).toEqual([])
       expect(await store.requestCancel("run_a", 0)).toBe(false)
+    })
+
+    test("a run that reads for the last time takes no more, and leftovers pass to the session's next run", async () => {
+      await using db = await make()
+      const store = await db.open()
+      await store.heartbeat("proc_1", 1_000)
+      await store.createSession({ id: "ses_a", agentID: "a", agent: "a", title: "t" })
+      await store.continueSession({ ...created, id: "run_a", sessionID: "ses_a" }, null)
+
+      expect(await store.queuedMessages("run_a", "proc_1", true)).toEqual([])
+      expect(await store.sendMessage("run_a", "refused", 1_000)).toBe(false)
+      // The run went on after all.
+      expect(await store.queuedMessages("run_a", "proc_1")).toEqual([])
+      expect(await store.sendMessage("run_a", "left", 1_000, true)).toBe(true)
+      // Something waits, so the run is not closed to more.
+      expect(await store.queuedMessages("run_a", "proc_1", true)).toMatchObject([{ text: "left" }])
+      expect(await store.sendMessage("run_a", "also left", 1_000)).toBe(true)
+
+      await store.finish("run_a", "proc_1", outcome)
+      await store.continueSession({ ...created, id: "run_b", sessionID: "ses_a" }, "run_a")
+      const queued = await store.queuedMessages("run_b", "proc_1")
+      expect(queued).toMatchObject([
+        { text: "left", tainted: true },
+        { text: "also left", tainted: false },
+      ])
+    })
+
+    test("a queued message outlasts the process that accepted it, and the resumed run reads it once", async () => {
+      await using db = await make()
+      const store = await db.open()
+      const first = engine(store)
+      const session = await first.createSession()
+      const run = await first.start({ task: "go", sessionID: session.id })
+      await until(() => first.requests.length === 1)
+      // Something to resume from. Then a message is accepted, and the process stops before reading it.
+      await store.checkpoint(run.id, { ...checkpoint, messages: first.requests[0]!.messages, steps: 0 })
+      expect(await first.send(run.id, "left")).toBe(true)
+
+      const second = engine(await db.open(), { now: () => Date.now() + 120_000 })
+      second.release()
+      expect(await second.recover({ resume: true })).toMatchObject({ resumed: [run.id] })
+      await until(() => !second.isActive(run.id))
+      expect(second.requests.at(-1)!.messages.filter((message) => message.content === "left")).toHaveLength(1)
+      first.release()
+      await first.close()
+      await second.close()
     })
 
     test("a tainted message marks the run's session as it is stored", async () => {
@@ -128,7 +181,7 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.getSession("ses_a")).not.toHaveProperty("tainted")
       expect(await store.sendMessage("run_a", "webhook body", 1_000, true)).toBe(true)
       expect(await store.getSession("ses_a")).toMatchObject({ tainted: true })
-      expect(await store.takeMessages("run_a", "proc_1")).toEqual([
+      expect(await store.queuedMessages("run_a", "proc_1")).toMatchObject([
         { text: "plain", tainted: false },
         { text: "webhook body", tainted: true },
       ])
@@ -230,7 +283,7 @@ for (const [name, make] of Object.entries(adapters)) {
       await expect(store.sendMessage("run_a", "again", 1_000, true, request)).rejects.toThrow(
         Store.DuplicateRequestError,
       )
-      expect(await store.takeMessages("run_a", "proc_1")).toEqual([{ text: "first", tainted: false }])
+      expect(await store.queuedMessages("run_a", "proc_1")).toMatchObject([{ text: "first", tainted: false }])
     })
 
     test("watchers of another process hear of stored events, cancels and live text", async () => {
@@ -268,7 +321,7 @@ for (const [name, make] of Object.entries(adapters)) {
         const stop = await second.subscribe(run.id, 0, (event) => void seen.push(event))
         expect(second.isFollowing(run.id)).toBe(true)
 
-        expect(second.send(run.id, "no")).toBe(false)
+        expect(await second.send(run.id, "no")).toBe(false)
         expect(await second.sendAnywhere(run.id, "more")).toBe(true)
         expect(await second.cancelAnywhere(run.id)).toBe(true)
 
