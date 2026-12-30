@@ -132,6 +132,8 @@ type Application = {
   publicUrl?: string
   /** The address of the MCP endpoint that app tokens are for. Undefined when no trustworthy public origin is set. */
   mcpResource?: string
+  /** Which apps may sign a person in and keep using their tokens. */
+  mcpClients: ReturnType<typeof OAuthClient.create>
   /** `XONE_PUBLIC_ORIGIN`, for links that clients open. Unset means the address each caller used. */
   publicOrigin?: string
   channels: Channels.Service
@@ -399,6 +401,8 @@ export async function compose(
     mailer,
     publicUrl,
     mcpResource: OAuth.resourceOf(options.env?.XONE_PUBLIC_ORIGIN),
+    // Settings are read from the store on each check, so a change another server made counts at once.
+    mcpClients: OAuthClient.create({ identity: liveIdentity, settings: () => options.registry.settings() }),
     publicOrigin: PublicOrigin.configured(options.env?.XONE_PUBLIC_ORIGIN),
     channels,
     push,
@@ -424,6 +428,7 @@ export function create(
     mailer,
     publicUrl,
     mcpResource,
+    mcpClients,
     publicOrigin,
     channels,
     push,
@@ -473,6 +478,7 @@ export function create(
           session: sessionSettings,
           agentKeys: app.agentKeys,
           mcpResource,
+          mcpClients: mcpClients.accepted,
           signInResource: () => OAuth.signInResource(app.settings.current(), mcpResource),
           delegated: () => app.workspaces.enforced(),
         }),
@@ -524,7 +530,7 @@ export function create(
         oauthHandlers(identity, {
           resource: mcpResource,
           settings: () => app.settings.current(),
-          clients: OAuthClient.create({ identity, settings: () => app.settings.current() }),
+          clients: mcpClients,
           rateLimit,
         }),
       )
@@ -563,7 +569,8 @@ export function create(
           publicOrigin,
           grantLive: async (id) => {
             const grant = await identity.oauthGrant(id)
-            return grant !== undefined && grant.revokedAt === null && Date.parse(grant.expiresAt) > Date.now()
+            const live = grant !== undefined && grant.revokedAt === null && Date.parse(grant.expiresAt) > Date.now()
+            return live && (await mcpClients.accepted(grant.clientID))
           },
           grantCheckMs: options.grantCheckMs,
         }),

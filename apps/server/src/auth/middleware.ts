@@ -202,6 +202,7 @@ export function originAllowed(req: Request, allowedHosts: readonly string[]) {
  * or use the MCP endpoint, which itself accepts bearer tokens only (never a cookie session). Unsafe
  * cookie-authenticated calls need an allowed `Origin` (server-side CSRF); login is origin-checked too.
  * An app's access token (`xone_oat_`) is recognized first, works on the MCP endpoint only and never counts as recent.
+ * It also stops counting while signing in is off or its client is no longer accepted; the grant is left as it is.
  * While signing in apps is available, refusals on the MCP endpoint say in `WWW-Authenticate` where its metadata is.
  * Recent routes need a sign-in within 10 minutes; accounts past the MFA grace period may only enroll or sign out.
  * Sessions past idle or absolute expiry are rejected and removed; active sessions slide their idle expiry forward at
@@ -213,6 +214,8 @@ export function authenticate(options: {
   agentKeys?: AgentKeyResolver
   /** The address app access tokens must have been issued for. Without it none is accepted. */
   mcpResource?: string
+  /** Whether the app behind an access token is still accepted, asked on every request. Without it none is. */
+  mcpClients?: OAuth.Accepts
   /** The same address while apps can sign in, so refusals on the MCP endpoint can say where to start. */
   signInResource?: () => string | undefined
   /** Live session lifetimes from platform settings; defaults to the schema defaults. */
@@ -238,7 +241,7 @@ export function authenticate(options: {
     const resolved =
       accessToken === undefined
         ? await resolve(c.req.raw, options.identity, options.agentKeys, sessionSettings)
-        : await resolveAccessToken(options.identity, accessToken, options.mcpResource)
+        : await resolveAccessToken(options.identity, accessToken, options.mcpResource, options.mcpClients)
     // Undefined on every other route, and while signing in is off: those answer as if there were no sign-in.
     const signIn = MCP_TOKEN_ROUTES.has(route.key) ? options.signInResource?.() : undefined
     if (!resolved && accessToken !== undefined)
@@ -343,11 +346,12 @@ async function resolveAccessToken(
   identity: IdentityStore.Store,
   token: string,
   resource: string | undefined,
+  accepts: OAuth.Accepts | undefined,
 ): Promise<Resolved | undefined> {
-  if (resource === undefined) return undefined
+  if (resource === undefined || accepts === undefined) return undefined
   const now = new Date()
   const grant = await identity.oauthAccess(Session.hashToken(token), now.toISOString())
-  if (!grant || grant.resource !== resource) return undefined
+  if (!grant || grant.resource !== resource || !(await accepts(grant.clientID))) return undefined
   const account = await identity.user(grant.userID)
   if (!account || account.disabled || account.service) return undefined
   if (grant.lastUsedAt === null || now.getTime() - Date.parse(grant.lastUsedAt) >= SESSION_TOUCH_INTERVAL_MS)
