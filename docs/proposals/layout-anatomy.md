@@ -5,8 +5,9 @@ responsive behaviour before any screen is drawn. It does not choose colours, typ
 
 ## Ground rules
 
-- **Library:** Mantine 9.9 components, with the tokens `@xone/ui/theme` already sets (compact 14px body, 32px controls,
-  4px grid). A part that Mantine does not have is composed from Mantine parts and listed under [Patterns](#patterns).
+- **Library:** Mantine 9.9 components with the design library's values: 13px body, 4px radius, 32px controls, 4px grid,
+  Phosphor icons. The code still ships 14px, 6px and Tabler icons, so building a screen includes moving `@xone/ui` to
+  these values. A part that Mantine does not have is composed from Mantine parts and listed under [Patterns](#patterns).
 - **One vocabulary:** a region has the same name on the canvas, in this file and in code.
 - **Breakpoints:** Mantine defaults. `sm` 48em shows the sidebar, `lg` 75em shows the side panel.
 - **Artboards:** 1440×900 (desktop), 1024×768 (no side panel), 390×844 (phone).
@@ -134,8 +135,9 @@ Composed parts to draw once as library components: `Sidebar`, `AccountRow`, `Pag
 ## To decide
 
 1. Is the one shared frame right, or should Chat stay visibly lighter than Studio?
-2. Which values win where the design library and the code differ? The library's default density has 13px body text,
-   4px radius and Phosphor icons. The code has 14px, 6px and Tabler icons. Decide before drawing real screens.
+
+Decided: where the design library and the code differ, the library wins. This replaces the values in the approved
+[design language](studio-design-language.md).
 
 ## Order of drawing
 
