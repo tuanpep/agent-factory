@@ -130,6 +130,11 @@ export type Item =
         agent: string
         status?: Run.Status
         usage?: TokenUsage.Info
+        /** The delegating run did not wait: the call's own output is only the child's run ID. */
+        background?: true
+        /** Once a background child's answer reached the delegating model: what it was given. */
+        answer?: string
+        failed?: boolean
       }
     }
   | { kind: "compacted"; removedMessages: number }
@@ -410,7 +415,11 @@ export function runningChildren(run: Info): Delegation[] {
   if (run.status !== "running") return []
   return run.trace.filter(
     (item): item is Delegation =>
-      item.kind === "tool" && item.subagent !== undefined && !item.subagent.status && item.output === undefined,
+      item.kind === "tool" &&
+      item.subagent !== undefined &&
+      !item.subagent.status &&
+      // A background call has its output, the run ID, while its child runs.
+      (item.output === undefined || item.subagent.background === true),
   )
 }
 
@@ -881,7 +890,11 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
       return {
         ...next,
         trace: patchTool(next.trace, sameCall(event), () => ({
-          subagent: { childRunID: event.childRunID, agent: event.agent },
+          subagent: {
+            childRunID: event.childRunID,
+            agent: event.agent,
+            ...(event.background ? { background: true as const } : {}),
+          },
         })),
       }
     case "subagent.finished":
@@ -889,11 +902,19 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
         ...next,
         trace: patchTool(next.trace, sameCall(event), (item) => ({
           subagent: {
+            ...item.subagent,
             agent: item.subagent?.agent ?? "",
             childRunID: event.childRunID,
             status: event.status,
             usage: event.usage,
           },
+        })),
+      }
+    case "subagent.delivered":
+      return {
+        ...next,
+        trace: patchTool(next.trace, sameCall(event), (item) => ({
+          subagent: item.subagent && { ...item.subagent, answer: event.output, failed: event.isError },
         })),
       }
     case "budget.exceeded":

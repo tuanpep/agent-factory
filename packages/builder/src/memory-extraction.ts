@@ -226,7 +226,7 @@ function runContent(run: Run.Info, messages: readonly Model.Message[]): RunConte
   const userMessages: string[] = []
   const summaries: string[] = []
   for (const message of messages) {
-    if (message.role !== "user") continue
+    if (message.role !== "user" || message.from) continue
     const text = messageText(message.content).trim()
     if (!text) continue
     if (SUMMARY_PREFIX.test(text)) summaries.push(text.replace(SUMMARY_PREFIX, "").trim())
