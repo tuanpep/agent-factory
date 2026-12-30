@@ -515,7 +515,9 @@ export function mcpHandlers(
       const { sessionID } = input.data as McpEndpoint.FollowUpInput
       const canElicit = supportsFormElicitation(mcp.server.getClientCapabilities())
       const asking = { ...caller, canAnswer: canElicit }
-      const mapping = { followUp, xoneSessionID: sessionID }
+      // A connected app continues only conversations it started. Any other ID is treated like an unknown one.
+      const usable = !caller.grant || sessionID === undefined || (await startedBy(app, caller.grant.id, sessionID))
+      const mapping = { followUp, xoneSessionID: usable ? sessionID : undefined }
       const started = await startRun(app, spec, input.data, asking, mapping, traceLink)
       if ("error" in started) return toolError(started.error)
       const runID = started.runID
@@ -802,6 +804,12 @@ function sessionFor(app: Builder.Info, spec: AgentSpec.Info, actor: Auth.Actor, 
       })
   }
   return state.creatingSession
+}
+
+/** Whether every run of the session came from this grant, so it holds nothing the app was not already part of. */
+async function startedBy(app: Builder.Info, grantID: string, sessionID: string) {
+  const runs = await app.engine.sessionRuns(sessionID)
+  return runs.length > 0 && runs.every((run) => run.origin?.kind === "mcp" && run.origin.grantID === grantID)
 }
 
 /** The caller's span: from the request's `_meta` (MCP 2026-07-28), else from the HTTP header. */

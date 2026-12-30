@@ -231,7 +231,7 @@ description for the person.
 | Token for another service used here, or ours elsewhere | `resource` checked and stored; opaque tokens mean nothing elsewhere; ours are never passed to tools                  |
 | Database read by an attacker                           | Digests only; no signing key or client secret exists to steal                                                        |
 | Person leaves or loses a role                          | Read on every request; grants revoked with sessions in the same transaction                                          |
-| Flooding the public token route                        | Constant-size lookups; limits by client ID, and by address when the proxy is trusted                                 |
+| Flooding the public token route                        | Constant-size lookups; limits by grant for a real token, by client ID for failing calls                              |
 | Malicious connected app                                | It can run the person's agents and read answers. Agent permissions, guardrails and approvals still apply             |
 
 **Accepted risks.** An approved app sees everything the person's agents return to it. Anyone holding a live access token
