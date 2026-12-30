@@ -30,8 +30,10 @@ excluded from the mapping (6.3.5-6.3.8, 6.4.5-6.4.6, 6.5.6-6.5.8, 6.6.4, 6.7.1-6
 - Assumption: forgot-password links, invite/reset links, TOTP and passkey MFA, OIDC single sign-on, session
   list/revocation, step-up `recent`/`admin-recent` reauthentication, persisted rate limits and auth audit are present.
   The server also acts as an OAuth 2 client for toolbox connections (authorization code + PKCE S256 and client
-  credentials) and as an OIDC relying party for single sign-on. It is not an OAuth authorization server, OpenID Provider
-  or OAuth resource server for API authentication.
+  credentials) and as an OIDC relying party for single sign-on. For MCP sign-in only it is also an OAuth authorization
+  server and, on `/api/mcp`, a resource server. It is not an OpenID Provider.
+- Assumption: the MCP sign-in rows describe `mcpServer.signIn` turned on. It is off by default, and the
+  [security review](mcp-sign-in-review.md) its design requires before it is turned on is not recorded here.
 
 ## Account-takeover regression tests
 
@@ -182,10 +184,11 @@ HTTP, the real `cookieJar` helper and the real `Client` from `@xone/contracts/cl
 
 ## V9 Self-contained Tokens
 
-API authentication uses opaque 256-bit session reference tokens and personal access tokens whose SHA-256 digests are
-looked up on the server (see V7.2-V7.3). The application does not issue self-contained tokens for API access or accept
-JWT/SAML bearer tokens. As an OIDC relying party it consumes identity-provider ID tokens; those are validated by the
-`oauth4webapi` library before claims are read (`apps/server/src/auth/oidc.ts`).
+API authentication uses opaque 256-bit session reference tokens, personal access tokens, agent API keys and, on
+`/api/mcp`, MCP sign-in access tokens, all checked against server-side records (see V7.2-V7.3 and V10.4). The
+application does not issue self-contained tokens for API access or accept JWT/SAML bearer tokens. As an OIDC relying
+party it consumes identity-provider ID tokens; those are validated by the `oauth4webapi` library before claims are read
+(`apps/server/src/auth/oidc.ts`).
 
 | Requirement | Level | Status | Evidence / reason |
 | --- | :---: | --- | --- |
@@ -193,18 +196,21 @@ JWT/SAML bearer tokens. As an OIDC relying party it consumes identity-provider I
 | 9.1.2 Only allowlisted algorithms (never `none`) create/verify self-contained tokens | 1 | met | ID-token verification is delegated to `oauth4webapi` in `apps/server/src/auth/oidc.ts`; there is no custom JWT/JWS parsing or `none` acceptance path. |
 | 9.1.3 Validation key material from trusted pre-configured sources (jku/x5u/jwk allowlist) | 1 | met | ID-token keys come from the discovered metadata of the configured provider issuer (`oauth4webapi` discovery in `apps/server/src/auth/oidc.ts`), never from token headers. |
 | 9.2.1 Token validity time span (`nbf`/`exp`) enforced | 1 | met | `oauth4webapi` enforces ID-token `exp`/`nbf`; opaque session expiry and idle/absolute lifetimes are enforced separately (`apps/server/test/auth.test.ts` › `sessions use Settings.Info lifetimes, slide idle expiry at most every five minutes, and reject expired sessions`). |
-| 9.2.2 Token type/purpose validated before accepting contents | 2 | met | OIDC ID tokens require expected nonce and issuer/audience (`apps/server/test/sso.test.ts` › `sso: rejects ID tokens with a wrong issuer, audience or nonce before touching accounts`); API auth accepts only opaque session or `xone_pat_` tokens, never access tokens from external providers. |
+| 9.2.2 Token type/purpose validated before accepting contents | 2 | met | OIDC ID tokens require expected nonce and issuer/audience (`apps/server/test/sso.test.ts` › `sso: rejects ID tokens with a wrong issuer, audience or nonce before touching accounts`); API auth accepts only opaque credentials this server issued (sessions, `xone_pat_` tokens, agent API keys and, on `/api/mcp`, `xone_oat_` tokens), never access tokens from external providers. |
 | 9.2.3 Token audience validated against a service allowlist | 2 | met | ID-token `aud` must include the configured client ID (`apps/server/src/auth/oidc.ts`; `apps/server/test/sso.test.ts` › `sso: rejects ID tokens with a wrong issuer, audience or nonce before touching accounts`). |
 | 9.2.4 Shared signing key issuers use unique audience restrictions | 2 | met | Each SSO provider is configured with one issuer and client ID, and two providers configured on one issuer each validate their own client ID; no custom shared-key verifier exists. |
 
 ## V10 OAuth and OIDC
 
 The application is an OAuth 2 client for toolbox connections (authorization code with PKCE S256 and client
-credentials) and an OIDC relying party for single sign-on. It is not an OAuth authorization server, OpenID Provider or
-OAuth resource server for its own API: API authentication uses local opaque session tokens and personal access tokens.
-Their protection is covered in the account-takeover tests and feature suites. The connection design is documented in
+credentials) and an OIDC relying party for single sign-on. For [MCP sign-in](../proposals/mcp-sign-in.md) it is also a
+small OAuth authorization server and the resource server of `/api/mcp`, for public clients only and with one scope,
+`mcp`. It is not an OpenID Provider. The connection design is documented in
 [`docs/proposals/toolbox-v2-auth-security.md`](../proposals/toolbox-v2-auth-security.md) and tested in
 `apps/server/test/connections.test.ts`; SSO is tested in `apps/server/test/sso.test.ts`.
+
+The `oauth-store` tests run against the memory adapter, and against PostgreSQL only when `XONE_TEST_DATABASE_URL` is set
+(CI sets it). The other MCP sign-in server tests cited here use memory stores.
 
 ### V10.1 Generic OAuth and OIDC security
 
@@ -224,26 +230,26 @@ Their protection is covered in the account-takeover tests and feature suites. Th
 
 | Requirement | Level | Status | Evidence / reason |
 | --- | :---: | --- | --- |
-| 10.3.1 Resource server accepts only access tokens intended for its audience | 2 | not applicable | The application is not an OAuth resource server for its own API; API authentication uses local opaque sessions and personal access tokens. |
-| 10.3.2 Authorization decisions use delegated-authorization claims (`sub`, `scope`, `authorization_details`) | 2 | not applicable | No OAuth access-token claims are accepted; local roles, ownership checks and personal access token scopes apply. |
-| 10.3.3 Unique user identified from non-reassignable claims (`iss` + `sub`) | 2 | not applicable | No OAuth access-token claims are accepted; local account IDs and unique provider + subject SSO links identify users. |
-| 10.3.4 Resource server checks authentication strength/method/recency claims (`acr`, `amr`, `auth_time`) | 2 | not applicable | No OAuth/OIDC access tokens are accepted; local MFA enforcement and `recent` route policy apply. |
+| 10.3.1 Resource server accepts only access tokens intended for its audience | 2 | met | An access token is accepted only when its grant's resource is this server's `/api/mcp` address (`apps/server/src/auth/middleware.ts`), and only on the three MCP routes: `apps/server/test/mcp-grant.test.ts` › `a token that does not count is refused with a challenge`, `an app token works on the MCP endpoint and nowhere else`, `no app token is accepted without a trustworthy public origin`. `/api/mcp` also accepts this server's own session bearer tokens, personal access tokens and agent API keys, which are not OAuth access tokens. |
+| 10.3.2 Authorization decisions use delegated-authorization claims (`sub`, `scope`, `authorization_details`) | 2 | met | Tokens are opaque; the user and scope come from the stored grant, and the person's current role and state are applied: `apps/server/test/mcp-grant.test.ts` › `the run records the app, and the grant its use`, `another grant and another person cannot read them`. The `insufficient_scope` refusal for a grant without `mcp` has no test (the routes cannot issue such a grant). |
+| 10.3.3 Unique user identified from non-reassignable claims (`iss` + `sub`) | 2 | met | The person is the local account ID stored in the grant, which is looked up by token digest: `apps/server/test/mcp-grant.test.ts` › `the run records the app, and the grant its use`; `apps/server/test/oauth-endpoints.test.ts` › `a person lists and removes their own connected apps, and an admin anyone's`. |
+| 10.3.4 Resource server checks authentication strength/method/recency claims (`acr`, `amr`, `auth_time`) | 2 | not applicable | The MCP resource server demands no authentication strength, method or recency of an access token. Approval needs a recent sign-in and applies the MFA enrollment rule (`apps/server/test/oauth-endpoints.test.ts` › `approving needs a browser session, an allowed Origin, a recent sign-in and MFA where required`). The MFA enrollment gate also runs on each token call, but no test covers it with an access token. |
 
 ### V10.4 OAuth authorization server
 
 | Requirement | Level | Status | Evidence / reason |
 | --- | :---: | --- | --- |
-| 10.4.1 Redirect URIs validated against pre-registered exact allowlist | 1 | not applicable | The application is not an OAuth authorization server; connection redirect URIs are fixed server-owned callback URLs built from `XONE_PUBLIC_ORIGIN` (`apps/server/test/connections.test.ts`). |
-| 10.4.2 Authorization codes single-use with revocation on replay | 1 | not applicable | The application is not an OAuth authorization server; authorization codes are issued by external providers and consumed once server-side by the client. |
-| 10.4.3 Authorization codes short-lived (<=10 min for L1/L2) | 1 | not applicable | The application is not an OAuth authorization server. |
-| 10.4.4 Only required grants allowed; implicit and password grants not used | 1 | not applicable | The application is not an OAuth authorization server; as a client it uses only authorization code + PKCE and client credentials. |
-| 10.4.5 Refresh token replay mitigated (sender-constrained or rotation) | 1 | not applicable | The application is not an OAuth authorization server; it stores/rotates refresh tokens returned by external providers and persists them compare-and-swap (`apps/server/test/connections.test.ts` › `authorization-code tokens refresh at the sending edge with rotation, and rejected vs transient failures classify clearly`). |
-| 10.4.6 Code grant requires PKCE with S256 (not `plain`) | 2 | not applicable | The application is not an OAuth authorization server; as a client it always sends PKCE S256 (`apps/server/test/sso.test.ts`, `apps/server/test/connections.test.ts`). |
-| 10.4.7 Unauthenticated dynamic client registration mitigations | 2 | not applicable | No dynamic client registration exists; SSO provider credentials and connection OAuth client registrations are admin-managed settings/secrets. |
-| 10.4.8 Refresh tokens have an absolute expiration | 2 | not applicable | The application is not an OAuth authorization server; it stores provider-issued refresh tokens encrypted and fails closed when the provider refuses them. |
-| 10.4.9 Refresh/reference access tokens revocable by the user via AS UI | 2 | not applicable | The application is not an OAuth authorization server; connection tokens can be revoked by deleting/re-authorizing the connection and SSO sessions are revoked in the local session list. |
-| 10.4.10 Confidential client authentication on backchannel requests | 2 | not applicable | The application is not an OAuth authorization server; as a confidential client it sends client secrets over the strict token-endpoint transport (`apps/server/test/connections.test.ts`). |
-| 10.4.11 AS assigns only required scopes to the OAuth client | 2 | not applicable | The application is not an OAuth authorization server; connection auth schemes declare a fixed complete scope list and SSO requests `openid email profile`. |
+| 10.4.1 Redirect URIs validated against pre-registered exact allowlist | 1 | open | OPEN-11: `https` return addresses are matched as exact strings against the client's metadata document or admin record, but a loopback `http` address may use any port (`redirectMatches` in `packages/contracts/src/oauth-client.ts`), which is not exact string comparison. `apps/server/test/oauth-client.test.ts` › `return addresses are https or this computer, where only the port may differ`; `apps/server/test/oauth-endpoints.test.ts` › `an unconfirmed client or return address is shown and never gets an address to go to`. The token request must repeat the approved address exactly: `apps/server/test/oauth-endpoints.test.ts` › `a code works once, only for what was approved, and only while it lasts`. |
+| 10.4.2 Authorization codes single-use with revocation on replay | 1 | met | The first attempt uses the code up in one transaction; a second use revokes the grant and records `oauth.code_reused`: `apps/server/test/oauth-store.test.ts` › `a second use of a code ends its grant`, `two servers racing on one code: one wins, and the grant ends`; `apps/server/test/oauth-endpoints.test.ts` › `a code works once, only for what was approved, and only while it lasts`. |
+| 10.4.3 Authorization codes short-lived (<=10 min for L1/L2) | 1 | met | Codes last 60 seconds (`CODE_MS` in `apps/server/src/auth/oauth.ts`): `apps/server/test/oauth-endpoints.test.ts` › `a code works once, only for what was approved, and only while it lasts`; `apps/server/test/oauth-store.test.ts` › `a wrong attempt uses the code up`. |
+| 10.4.4 Only required grants allowed; implicit and password grants not used | 1 | met | Every client gets the same two grants, `authorization_code` and `refresh_token`; implicit and password are not implemented: `apps/server/test/oauth-endpoints.test.ts` › `the token and revocation endpoints answer as OAuth does`, `a faulty request from a confirmed client is answered with an OAuth error for its return address` (`password` and `response_type=token` are refused); `apps/server/test/oauth-discovery.test.ts` › `describes the authorization server`. |
+| 10.4.5 Refresh token replay mitigated (sender-constrained or rotation) | 1 | met | Refresh tokens are not sender-constrained. Each is replaced on use, and a second use revokes the whole grant: `apps/server/test/oauth-endpoints.test.ts` › `a renewal keeps to its grant, and a second use of a refresh token ends it`; `apps/server/test/oauth-store.test.ts` › `renewing replaces the refresh token, and using the old one ends the grant`, `two servers racing on one refresh token: one wins, and the grant ends`. A used token is remembered until its own expiry. |
+| 10.4.6 Code grant requires PKCE with S256 (not `plain`) | 2 | met | A request without an `S256` challenge is refused, and the exchange checks the verifier: `apps/server/test/oauth-endpoints.test.ts` › `a faulty request from a confirmed client is answered with an OAuth error for its return address` (missing, short and `plain`), `apps/server/test/oauth-endpoints.test.ts` › `a code works once, only for what was approved, and only while it lasts` (wrong verifier). The toolbox connection and SSO clients send PKCE S256 (`apps/server/test/connections.test.ts`, `apps/server/test/sso.test.ts`). |
+| 10.4.7 Unauthenticated dynamic client registration mitigations | 2 | not applicable | No dynamic client registration endpoint exists. A client is added by an admin (`apps/server/test/oauth-client.test.ts` › `only an admin adds, lists and removes clients`) or identified by the `https` address of its metadata document, which is self-asserted: hosts are limited to an admin's list by default (`apps/server/test/oauth-client.test.ts` › `sign-in is off by default and then accepts only listed hosts`), an admin can accept any host, the consent page shows the name as unverified, and consent is asked every time. |
+| 10.4.8 Refresh tokens have an absolute expiration | 2 | met | A refresh token ends after 30 unused days and never outlives its grant, which ends 90 days after consent: `apps/server/test/oauth-store.test.ts` › `a refresh token ends after 30 unused days, and nothing outlives the grant`. |
+| 10.4.9 Refresh/reference access tokens revocable by the user via AS UI | 2 | met | People remove apps under Account settings, Connected apps; an admin can do so for another person after a recent sign-in: `apps/server/test/oauth-endpoints.test.ts` › `a person lists and removes their own connected apps, and an admin anyone's`; `apps/studio/app/_components/connected-apps.test.tsx` › `lists a person's apps and removes one after asking`; `apps/studio/e2e/consent.spec.ts` › `signed in: approving returns a code, and removing the app stops it`. |
+| 10.4.10 Confidential client authentication on backchannel requests | 2 | not applicable | Only public clients are supported. A client that declares key or secret authentication, or sends a secret, is refused: `apps/server/test/oauth-client.test.ts` › `refuses a document with %s` (case `key authentication`); `apps/server/test/oauth-endpoints.test.ts` › `the token and revocation endpoints answer as OAuth does`. |
+| 10.4.11 AS assigns only required scopes to the OAuth client | 2 | met | The only scope is `mcp`; any other is refused at authorization and renewal: `apps/server/test/oauth-endpoints.test.ts` › `a faulty request from a confirmed client is answered with an OAuth error for its return address`, `a renewal keeps to its grant, and a second use of a refresh token ends it`. `mcp` is broad by design: it runs any agent the person can run. Letting the app answer approval requests is a separate consent choice, off by default. |
 
 ### V10.5 OIDC client
 
@@ -266,9 +272,9 @@ Their protection is covered in the account-takeover tests and feature suites. Th
 
 | Requirement | Level | Status | Evidence / reason |
 | --- | :---: | --- | --- |
-| 10.7.1 Authorization server ensures user consent for each authorization request | 2 | not applicable | The application is not an OAuth authorization server or consent UI; consent is handled by the external provider/IdP. |
-| 10.7.2 Consent prompt presents sufficient and clear authorization information | 2 | not applicable | No OAuth authorization server exists in this application. |
-| 10.7.3 User can review, modify and revoke granted consents | 2 | not applicable | No OAuth authorization server exists in this application; connection authorization is a client grant that can be re-run or the connection deleted. |
+| 10.7.1 Authorization server ensures user consent for each authorization request | 2 | met | Each authorization request is stored for one person and session and answered once, and no earlier approval is reused: `apps/server/test/oauth-endpoints.test.ts` › `only the session that made a request can answer it, once`; `apps/studio/app/oauth/authorize/_components/consent-page.test.tsx` › `sends the raw query and asks, with approvals off`. |
+| 10.7.2 Consent prompt presents sufficient and clear authorization information | 2 | open | OPEN-12: the consent page shows the app's unverified name, document host, return host, account, access and the approval choice (`apps/studio/e2e/consent.spec.ts` › `signed in: approving returns a code, and removing the app stops it`), but not how long the access lasts (up to 90 days). |
+| 10.7.3 User can review, modify and revoke granted consents | 2 | open | OPEN-13: people can review and remove connected apps (see 10.4.9), but cannot modify a consent, for example withdraw only the approval permission; they must remove the app and connect it again. |
 
 ## Open findings
 
@@ -302,3 +308,8 @@ Factory building phase for this issue does not permit invoking `bd`, so they are
 - **OPEN-10 — NIST inactivity timeout justification (7.1.1).** The configurable 24-hour idle and 7-day absolute
   session lifetimes are documented and tested, but the deviation from NIST SP 800-63B reauthentication guidance lacks
   a written justification.
+- **OPEN-11 — Loopback return address ports (10.4.1).** A loopback `http` return address matches on any port, as RFC 8252
+  asks for native apps. Either a reviewer accepts this deviation from ASVS exact string comparison, or it is changed.
+- **OPEN-12 — Consent lifetime (10.7.2).** Show on the consent page how long the access lasts, with a UI test.
+- **OPEN-13 — Changing a consent (10.7.3).** Let a person change what a connected app may do, at least withdraw the
+  approval permission, without removing it; with audit and tests.
