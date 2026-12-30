@@ -121,6 +121,15 @@ export function untrustedData(source: string, id: string, text: string) {
   return `<untrusted_data source="${escapeAttribute(source)}" id="${escapeAttribute(id)}">\n${escapeDelimiters(text)}\n</untrusted_data>`
 }
 
+/** What `task` answers when it starts a child and does not wait for it. */
+export function backgroundStarted(agent: string, runID: string) {
+  return `Started '${agent}' in the background as run ${runID}. Its answer arrives before a later step of yours, and you cannot finish without it. Do not start the same work again.`
+}
+
+export function backgroundAnswer(agent: string, runID: string, answer: string) {
+  return `The agent '${agent}' you started in the background (run ${runID}) has ended. Its answer:\n${answer}`
+}
+
 /** True when a message carries an untrusted data envelope, ignoring the system prompt that names the tag. */
 export function hasUntrustedData(message: { role: string; content: unknown }): boolean {
   if (message.role === "system") return false

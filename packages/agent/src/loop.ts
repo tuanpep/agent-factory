@@ -164,6 +164,10 @@ export interface Options {
   effectOf?: (prepared: Tool.Prepared) => Tool.Effect
   /** Continues an unanswered call from stored state on resume; undefined uses the default `INTERRUPTED` handling. */
   resumeCall?: (call: Model.ToolCall, step: number) => Promise<Tool.Outcome | undefined>
+  /** Child runs this run started and did not wait for. */
+  background?: Background
+  /** What live background children may still use of this run's budget, which it may not spend itself. */
+  reservedUsage?: () => TokenUsage.Info
   /** The outcome of a tool call that handed the run off, ending the run after this reply's calls. */
   handoff?: (callID: string) => Handoff | undefined
   /** Content guards for each stage. Evaluated in list order; see `Guard.evaluate` for the documented order. */
@@ -177,6 +181,24 @@ export interface Options {
   /** Start already tainted, for input from an untrusted source such as a webhook body. */
   tainted?: boolean
   signal?: AbortSignal
+}
+
+/** A background child whose answer the run has not taken in yet, and the `task` call that started it. */
+export interface BackgroundChild {
+  childRunID: string
+  agent: string
+  callID: string
+  step: number
+}
+
+export interface Background {
+  /** The child this call of this step started in the background. */
+  started(step: number, callID: string): BackgroundChild | undefined
+  /** What the model reads of those among `children` that have ended. With `wait`, of all of them, once they have. */
+  results(
+    children: readonly BackgroundChild[],
+    wait: boolean,
+  ): Promise<{ child: BackgroundChild; outcome: Tool.Outcome }[]>
 }
 
 /** What a `handoff` call replaces its run with: the child run's final status and answer. */
@@ -219,7 +241,7 @@ export interface StartedCall {
  * The newest checkpoint version this process continues. Raise it when an older process could not continue one
  * correctly: it then leaves the run for a newer one.
  */
-export const CHECKPOINT_FORMAT = 4
+export const CHECKPOINT_FORMAT = 5
 
 /** How many times one answer or tool request that reached the output limit is asked for again. */
 export const MAX_CONTINUATIONS = 2
@@ -277,6 +299,11 @@ export interface Checkpoint {
    * them; `incomplete` that the run gave up. A process that does not know it would report only the last part.
    */
   cut?: { replies: number; parts: string[]; open?: true; incomplete?: true }
+  /**
+   * Set once the run has asked for a background child, and holds those whose answer is not in `messages`. A process
+   * that does not know it would finish without their answers.
+   */
+  background?: BackgroundChild[]
 }
 
 type Submission = { findings: Guard.Finding[]; records?: Transform.Entry[] } & (
@@ -668,6 +695,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       context: _context,
       measured: _measured,
       cut: _cut,
+      background: _background,
       completion,
       ...record
     } = state
@@ -731,6 +759,12 @@ export async function execute(options: Options): Promise<Store.Outcome> {
    * write a missing file, to correct the answer, or to answer a message that arrived while it was being checked.
    */
   const conclude = async (presentation: Presentation.Info | undefined): Promise<Store.Outcome | undefined> => {
+    // No answer is published while a background child runs: their answers get the model one more step.
+    if (state.background?.length) {
+      const arrived = await appendBackground(options, state, true)
+      if (arrived.blocked !== undefined) return stop("blocked", arrived.blocked)
+      return options.signal?.aborted ? cancel() : undefined
+    }
     // The parts were checked one by one; what they make together is checked as one answer.
     const joined = state.cut?.parts.length ? await joinedAnswer(options, state.cut.parts) : undefined
     if (joined?.blocked !== undefined) return stop("blocked", joined.blocked)
@@ -816,6 +850,8 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     // A message that arrives while a cut-off reply is being continued waits for the whole answer.
     const queued = state.cut?.open ? { appended: false } : await appendQueued(options, state)
     if (queued.blocked !== undefined) return stop("blocked", queued.blocked)
+    const arrived = state.cut?.open ? {} : await appendBackground(options, state)
+    if (arrived.blocked !== undefined) return stop("blocked", arrived.blocked)
     state.steps++
     const outcome = await step(options, state, memory)
     // Nothing was asked of the model, so no step was taken.
@@ -1058,6 +1094,29 @@ async function appendQueued(options: Options, state: State): Promise<{ appended:
   if (appended) delete state.completion?.candidate
   if (appended) await options.checkpoint?.(snapshot(state))
   return { appended }
+}
+
+/** Takes in the answers of background children, each checked like the result of a call just made. */
+async function appendBackground(options: Options, state: State, wait = false): Promise<{ blocked?: string }> {
+  if (!state.background?.length || !options.background) return {}
+  for (const { child, outcome } of await options.background.results(state.background, wait)) {
+    if (options.signal?.aborted) return {}
+    // Gone in the same checkpoint that holds its answer, so a restart neither loses nor repeats it.
+    state.background = state.background.filter((entry) => entry.childRunID !== child.childRunID)
+    delete state.completion?.candidate
+    const blocked = await finish(options, state, {
+      call: { id: child.callID, name: TaskTool.NAME, arguments: "{}" },
+      started: performance.now(),
+      outcome: Promise.resolve(outcome),
+      parallel: false,
+      effect: "read",
+      guardOutput: true,
+      audit: { resources: [], approval: "allowed" },
+      delivery: child,
+    })
+    if (blocked !== undefined) return { blocked }
+  }
+  return {}
 }
 
 /** The task as plain text, or text followed by image and file parts when the run carries attachments. */
@@ -1509,9 +1568,23 @@ function clearStarted(state: State, step: number, callID: string) {
   else delete state.started
 }
 
+/** Whether a call asks for a child that runs beside this run. */
+function asksBackground(call: Model.ToolCall): boolean {
+  const input = call.name === TaskTool.NAME ? parse(call.arguments) : undefined
+  return isRecord(input) && input.mode === "background"
+}
+
 function snapshot(state: State): Checkpoint {
   // Only what a run holds decides which processes may continue it: more than one correction, a cut-off reply, rules.
-  const format = state.completion?.earlier ? CHECKPOINT_FORMAT : state.cut ? 3 : state.completion ? 2 : 1
+  const format = state.background
+    ? CHECKPOINT_FORMAT
+    : state.completion?.earlier
+      ? 4
+      : state.cut
+        ? 3
+        : state.completion
+          ? 2
+          : 1
   return { ...structuredClone(state), format }
 }
 
@@ -1593,6 +1666,8 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
     }
     return candidate(state, presentation)
   }
+  // Marked before such a child exists, so no checkpoint of it can be continued by a process that would not know.
+  if (calls.some(asksBackground)) state.background ??= []
   // A crash from here on resumes with this reply instead of asking the model again.
   await options.checkpoint?.(snapshot(state))
   const exceeded = (await overBudget(options, state)) ?? (await overQuota(options, state))
@@ -1666,7 +1741,10 @@ function candidate(state: State, presentation: Presentation.Info | undefined): S
 async function overBudget(options: Options, state: State): Promise<Exceeded | undefined> {
   const budget = options.budget
   if (!budget) return undefined
-  const usage = TokenUsage.add(state.usage, options.delegatedUsage?.() ?? TokenUsage.empty())
+  const usage = TokenUsage.add(
+    TokenUsage.add(state.usage, options.delegatedUsage?.() ?? TokenUsage.empty()),
+    options.reservedUsage?.() ?? TokenUsage.empty(),
+  )
   const tokens = usage.total
   if (budget.maxTokens !== undefined && tokens > budget.maxTokens) {
     await options.publish({
@@ -2375,6 +2453,8 @@ type Running = {
   /** Set for a built-in `submit_result` call, applied to run state when the call finishes. */
   submission?: Submission
   write?: Sending
+  /** Set for the answer of a background child, which answers no open call and reaches the model as a message. */
+  delivery?: BackgroundChild
 }
 
 /**
@@ -3158,6 +3238,7 @@ async function finish(options: Options, state: State, running: Running): Promise
   if (!reading) outcome = { ...outcome, output: shorten(outcome.output) }
   else if (!outcome.isError) outcome = { ...outcome, output: `${outcome.output}\n\n${footer}` }
   const trust = reading?.trust ?? trustOf(options, running.call.name)
+  const { delivery } = running
   // Passages are searched again, so a revoked source stays revoked.
   const keeps =
     keeper !== undefined &&
@@ -3195,6 +3276,31 @@ async function finish(options: Options, state: State, running: Running): Promise
   const tookIn = running.effect !== undefined && trust === "untrusted"
   if (tookIn) state.tainted = true
   const content = tookIn ? Prompts.untrustedData(running.call.name, running.call.id, outcome.output) : outcome.output
+  if (delivery) {
+    // It arrives as a user turn, which carries more weight than a tool result, so it is always marked as data.
+    state.tainted = true
+    await options.publish({
+      type: "subagent.delivered",
+      step: delivery.step,
+      callID: delivery.callID,
+      childRunID: delivery.childRunID,
+      output: outcome.output,
+      isError: outcome.isError,
+    })
+    if (!settled.isError && state.completion && !state.completion.tools?.includes(TaskTool.NAME))
+      (state.completion.tools ??= []).push(TaskTool.NAME)
+    state.messages.push({
+      role: "user",
+      from: "background",
+      content: Prompts.backgroundAnswer(
+        delivery.agent,
+        delivery.childRunID,
+        Prompts.untrustedData(running.call.name, running.call.id, outcome.output),
+      ),
+    })
+    await options.checkpoint?.(snapshot(state))
+    return blocked
+  }
   await options.publish({
     type: "tool.finished",
     step: state.steps,
@@ -3211,7 +3317,10 @@ async function finish(options: Options, state: State, running: Running): Promise
     ...(citations?.length ? { citations } : {}),
   })
   state.toolCalls++
-  const succeeded = !settled.isError && !running.notRun
+  const child = options.background?.started(state.steps, running.call.id)
+  if (child) (state.background ??= []).push(child)
+  // A child only started has not done its work yet: it counts once its answer arrives.
+  const succeeded = !settled.isError && !running.notRun && !child
   if (succeeded && state.completion && !state.completion.tools?.includes(running.call.name))
     (state.completion.tools ??= []).push(running.call.name)
   if (!settled.isError && running.outputFile) (state.outputFiles ??= []).push(running.outputFile)

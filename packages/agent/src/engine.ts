@@ -265,6 +265,9 @@ export function sessionPin(
     : undefined
 }
 
+/** A background child being followed to its end. `outcome` is set once `done` resolves. */
+type Followed = Loop.BackgroundChild & { done: Promise<void>; outcome?: Tool.Outcome }
+
 /** The final facts of a run, enough to reconnect a resumed child to its parent's `task` call. */
 type Ending = {
   status: Run.Status
@@ -471,6 +474,10 @@ export function create(options: Options) {
   /** The run each live run handed its conversation to; empty while that run is being stored. */
   const successors = new Map<string, string>()
   const pool = Delegation.pool(options.maxParallelChildren ?? 4)
+  /** Each live run's background children whose answers its loop has not taken, by child run ID. */
+  const backgrounds = new Map<string, Map<string, Followed>>()
+  /** Runs whose loop has ended while background children still ran: a child taken over now is stopped at once. */
+  const stopping = new Set<string>()
   /** The stored run, limits, approvals never remembered and child count of each live run. */
   const runInfos = new Map<string, Run.Info>()
   const budgets = new Map<string, Agent.Budget | undefined>()
@@ -719,6 +726,7 @@ export function create(options: Options) {
         name: child.name,
         description: child.description,
         handoff: Delegation.compatible(agent, child),
+        background: isReadAgent(child) && Delegation.bounded(agent.budget, child.budget),
         ...(child.input?.schema ? { inputs: child.input.schema } : {}),
       })),
       delegate: (call) => delegate(call, agent),
@@ -747,6 +755,20 @@ export function create(options: Options) {
     }
     const target = childOf(parent, call.agentID)!
     const handoff = call.mode === "handoff"
+    const beside = call.mode === "background"
+    if (beside && !isReadAgent(target)) {
+      throw new Tool.Error(
+        `'${target.name}' cannot run in the background: only an agent whose tools all read may. Use 'delegate'.`,
+      )
+    }
+    if (beside && !Delegation.bounded(budgets.get(call.runID), target.budget)) {
+      throw new Tool.Error(
+        `'${target.name}' cannot run in the background: this run has a budget and '${target.name}' has none of its own. Use 'delegate'.`,
+      )
+    }
+    if (handoff && backgrounds.get(call.runID)?.size) {
+      throw new Tool.Error("Cannot hand off this conversation while a background agent's answer is still to come.")
+    }
     if (handoff && !Delegation.compatible(parent, target)) {
       throw new Tool.Error(
         `'${target.name}' cannot take over this conversation: it does not promise the same result. Use 'delegate'.`,
@@ -783,6 +805,19 @@ export function create(options: Options) {
         claimed === "cancelled" ? Loop.CANCELLED : "Not run: this run has no budget left to give another agent.",
       )
     }
+    const limits = budgets.get(call.runID)
+    const short =
+      beside &&
+      (["maxTokens", "maxCost"] as const).some(
+        (limit) => limits?.[limit] !== undefined && claimed.budget![limit]! < target.budget![limit]!,
+      )
+    if (short) {
+      pool.release(call.runID, key)
+      withdraw()
+      throw new Tool.Error(
+        `Not run: what is left of this run's budget does not cover '${target.name}' in the background. Use 'delegate'.`,
+      )
+    }
     // Linked to this call before the child may do anything, so a restart finds it instead of delegating again.
     const announce = (child: Run.Info) => {
       if (handoff) successors.set(call.runID, child.id)
@@ -792,6 +827,7 @@ export function create(options: Options) {
         callID: call.callID,
         childRunID: child.id,
         agent: child.agent,
+        ...(beside ? { background: true as const } : {}),
       })
     }
     const captured = parent.children?.find((child) => child.id === call.agentID)
@@ -818,27 +854,135 @@ export function create(options: Options) {
     const stop = () => active.get(child.id)?.controller.abort()
     // The parent may have been cancelled while the child was being stored.
     if (call.signal?.aborted) stop()
+    const link = { childRunID: child.id, agent: child.agent, callID: call.callID, step: call.step }
+    const ended = async (outcome: Store.Outcome) => {
+      await childEnded(call.runID, link, endingOf(outcome), { key, counted: false, recorded: false })
+      return resultOf(endingOf(outcome), target)
+    }
+    if (beside) {
+      // Not tied to this call's signal: the run's own cancel stops its children.
+      follow(
+        call.runID,
+        link,
+        done!.then(async (outcome) => childOutcome(child.agent, await ended(outcome))),
+      )
+      return Prompts.backgroundStarted(child.agent, child.id)
+    }
     call.signal?.addEventListener("abort", stop, { once: true })
     // A delegated run is always a new one, started here.
     const outcome = await done!
     call.signal?.removeEventListener("abort", stop)
-    // Charged and given back in one step, so a waiting sibling never sees the budget twice.
-    childUsage.set(call.runID, TokenUsage.add(childUsage.get(call.runID) ?? TokenUsage.empty(), outcome.usage))
-    pool.release(call.runID, key)
-    await publish(call.runID, {
-      type: "subagent.finished",
-      step: call.step,
-      callID: call.callID,
-      childRunID: child.id,
-      status: outcome.status,
-      usage: outcome.usage,
-    })
-    const result = resultOf(endingOf(outcome), target)
+    const result = await ended(outcome)
     if (handoff) markHandoff(call.runID, call.callID, result)
-    if (result.status !== "completed") {
-      throw new Tool.Error(`Subagent '${child.agent}' ended as ${result.status}: ${result.answer}`)
+    const answered = childOutcome(child.agent, result)
+    if (answered.isError) throw new Tool.Error(answered.output)
+    return answered.output
+  }
+
+  /** Charges a child that ended to its parent, gives its place back and records it. */
+  async function childEnded(
+    runID: string,
+    link: Loop.BackgroundChild,
+    ending: Ending,
+    /** `key` is its claim on the pool; `counted` and `recorded` say what an earlier process already did. */
+    { key, counted, recorded }: { key: string; counted: boolean; recorded: boolean },
+  ) {
+    // Charged and given back in one step, so a waiting sibling never sees the budget twice.
+    if (!counted) childUsage.set(runID, TokenUsage.add(childUsage.get(runID) ?? TokenUsage.empty(), ending.usage))
+    pool.release(runID, key)
+    if (recorded) return
+    await publish(runID, {
+      type: "subagent.finished",
+      step: link.step,
+      callID: link.callID,
+      childRunID: link.childRunID,
+      status: ending.status,
+      usage: ending.usage,
+    })
+  }
+
+  function childOutcome(agent: string, result: Loop.Handoff): Tool.Outcome {
+    return result.status === "completed"
+      ? { output: delegatedAnswer(result), isError: false }
+      : Tool.failure(`Subagent '${agent}' ended as ${result.status}: ${result.answer}`)
+  }
+
+  function follow(runID: string, link: Loop.BackgroundChild, ending: Promise<Tool.Outcome>) {
+    const followed: Followed = {
+      ...link,
+      done: ending
+        .catch((cause: unknown) => {
+          console.error(`Could not follow background run ${link.childRunID}.`, cause)
+          return Tool.failure(`Subagent '${link.agent}' ended, but its answer is not available.`)
+        })
+        .then((outcome) => {
+          followed.outcome = outcome
+        }),
     }
-    return delegatedAnswer(result)
+    backgrounds.set(runID, (backgrounds.get(runID) ?? new Map()).set(link.childRunID, followed))
+  }
+
+  /** Follows a child an earlier process started in the background, continuing it where it can be. */
+  function followStored(
+    runID: string,
+    parent: Agent.Info,
+    link: Loop.BackgroundChild,
+    recovery: Recovery | undefined,
+    seeded: ReadonlySet<string> | undefined,
+  ) {
+    if (backgrounds.get(runID)?.has(link.childRunID)) return
+    follow(
+      runID,
+      link,
+      (async () => {
+        const ending = await continueChild(link.childRunID, recovery)
+        if (!ending) return Tool.failure(`Subagent '${link.agent}' ended, but its answer is not available.`)
+        const recorded = (await options.store.events(runID)).some(
+          (event) => event.type === "subagent.finished" && event.childRunID === link.childRunID,
+        )
+        const child = await options.store.get(link.childRunID)
+        await childEnded(runID, link, ending, {
+          key: link.childRunID,
+          counted: seeded?.has(link.childRunID) === true,
+          recorded,
+        })
+        return childOutcome(link.agent, resultOf(ending, child?.agentID ? childOf(parent, child.agentID) : undefined))
+      })(),
+    )
+  }
+
+  /** The loop's view of a run's background children. See `Loop.Background`. */
+  function backgroundOf(runID: string): Loop.Background {
+    const link = ({ childRunID, agent, callID, step }: Followed) => ({ childRunID, agent, callID, step })
+    return {
+      started(step, callID) {
+        const found = [...(backgrounds.get(runID)?.values() ?? [])].find(
+          (entry) => entry.step === step && entry.callID === callID,
+        )
+        return found && link(found)
+      },
+      async results(wanted, wait) {
+        const mine = backgrounds.get(runID)
+        const followed = wanted.flatMap((child) => mine?.get(child.childRunID) ?? [])
+        if (wait) await Promise.all(followed.map((entry) => entry.done))
+        return followed.flatMap((entry) => {
+          if (!entry.outcome) return []
+          mine!.delete(entry.childRunID)
+          return [{ child: link(entry), outcome: entry.outcome }]
+        })
+      },
+    }
+  }
+
+  /** Before a run is closed: its background children end first, so its usage holds theirs. */
+  async function endBackground(runID: string, stop: boolean) {
+    const left = [...(backgrounds.get(runID)?.values() ?? [])]
+    if (!left.length) return
+    if (stop) {
+      stopping.add(runID)
+      children.get(runID)?.forEach((child) => active.get(child)?.controller.abort())
+    }
+    await Promise.all(left.map((entry) => entry.done))
   }
 
   /** The inputs a `task` call passes on: only fields the child declares, checked against its schema. */
@@ -901,9 +1045,15 @@ export function create(options: Options) {
         event.type === "subagent.started" && event.step === step && event.callID === call.id,
     )
     if (!started) return undefined
+    const link = { childRunID: started.childRunID, agent: started.agent, callID: call.id, step }
+    // It started in the background and the run was never told so: it is, and the child is followed, not awaited.
+    if (started.background) {
+      followStored(runID, parent, link, recovery, seeded)
+      return { output: Prompts.backgroundStarted(link.agent, link.childRunID), isError: false }
+    }
     const ending = await continueChild(started.childRunID, recovery)
     if (!ending) return undefined
-    const finished = events.some(
+    const recorded = events.some(
       (event) =>
         event.type === "subagent.finished" &&
         event.step === step &&
@@ -911,27 +1061,12 @@ export function create(options: Options) {
         event.childRunID === started.childRunID,
     )
     // A child that already finished before the parent crashed was folded into its seeded delegated usage.
-    if (!seeded?.has(started.childRunID)) {
-      childUsage.set(runID, TokenUsage.add(childUsage.get(runID) ?? TokenUsage.empty(), ending.usage))
-    }
-    pool.release(runID, started.childRunID)
-    if (!finished) {
-      await publish(runID, {
-        type: "subagent.finished",
-        step,
-        callID: call.id,
-        childRunID: started.childRunID,
-        status: ending.status,
-        usage: ending.usage,
-      })
-    }
+    const counted = seeded?.has(started.childRunID) === true
+    await childEnded(runID, link, ending, { key: started.childRunID, counted, recorded })
     const child = await options.store.get(started.childRunID)
     const result = resultOf(ending, child?.agentID ? childOf(parent, child.agentID) : undefined)
     if (isHandoffCall(call)) markHandoff(runID, call.id, result)
-    if (result.status !== "completed") {
-      return Tool.failure(`Subagent '${started.agent}' ended as ${result.status}: ${result.answer}`)
-    }
-    return { output: delegatedAnswer(result), isError: false }
+    return childOutcome(started.agent, result)
   }
 
   function isHandoffCall(call: Model.ToolCall): boolean {
@@ -1567,7 +1702,8 @@ export function create(options: Options) {
       { once: true },
     )
     // A child taken over after its parent was cancelled.
-    if (parent && active.get(parent.runID)?.controller.signal.aborted) controller.abort()
+    if (parent && (active.get(parent.runID)?.controller.signal.aborted || stopping.has(parent.runID)))
+      controller.abort()
     const guards = mergedGuards(options.guards, agent.guards)
     const systemPrompt = async () => {
       const prompt = agent.prompt.trim() ? agent.prompt : Prompts.DEFAULT_SYSTEM
@@ -1607,6 +1743,7 @@ export function create(options: Options) {
         }),
       }
     }
+    let superseded = false
     const done = Promise.resolve(after)
       .then(systemPrompt)
       .then(({ prompt, preferences }) =>
@@ -1683,6 +1820,18 @@ export function create(options: Options) {
           writesOff: () => correcting.has(info.id),
           ...(options.workspaceFiles ? { workspaceFiles: () => options.workspaceFiles!(info.id).catch(() => []) } : {}),
           delegatedUsage: () => childUsage.get(info.id) ?? TokenUsage.empty(),
+          background: backgroundOf(info.id),
+          reservedUsage: () => ({
+            ...TokenUsage.empty(),
+            ...pool.reserved(
+              info.id,
+              // A claim is keyed by its call, or by the child's run once that was taken over.
+              [...(backgrounds.get(info.id)?.values() ?? [])].flatMap((child) => [
+                `${child.step}:${child.callID}`,
+                child.childRunID,
+              ]),
+            ),
+          }),
           history,
           ...(tainted ? { tainted: true } : {}),
           ...(attachments ? { attachmentIDs: attachments } : {}),
@@ -1746,19 +1895,24 @@ export function create(options: Options) {
         }),
       )
       // The loop turns failures into an outcome. What is left is the store failing at the very start.
-      .catch((cause: unknown): Store.Outcome => ({
-        status: "failed",
-        stopReason: "error",
-        failure: { kind: "internal" },
-        answer: `The run failed: ${cause instanceof Error ? cause.message : String(cause)}`,
-        ...(resume?.citations?.length ? { citations: resume.citations } : {}),
-        steps: info.steps,
-        toolCalls: info.toolCalls,
-        toolErrors: info.toolErrors,
-        usage: info.usage,
-        messages: resume?.messages ?? [],
-      }))
+      .catch((cause: unknown): Store.Outcome => {
+        superseded = cause instanceof Loop.Superseded
+        return {
+          status: "failed",
+          stopReason: "error",
+          failure: { kind: "internal" },
+          answer: `The run failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+          ...(resume?.citations?.length ? { citations: resume.citations } : {}),
+          steps: info.steps,
+          toolCalls: info.toolCalls,
+          toolErrors: info.toolErrors,
+          usage: info.usage,
+          messages: resume?.messages ?? [],
+        }
+      })
       .then(async (outcome) => {
+        // Whoever took a superseded run continues its children, so they are not cancelled here.
+        await endBackground(info.id, !superseded)
         permission.release(info.id)
         connection.release(info.id)
         holds.release(info.id)
@@ -1787,6 +1941,8 @@ export function create(options: Options) {
           completions,
           correcting,
           takenOver,
+          backgrounds,
+          stopping,
         ].forEach((map) => map.delete(info.id))
         pool.clear(info.id)
         // Before the last event is out, so whoever hears the run ended may start another.
@@ -1804,6 +1960,8 @@ export function create(options: Options) {
           : total
       })
     active.set(info.id, { controller, queued, done })
+    // Taken over beside the run, not when it first asks for their answers.
+    resume?.background?.forEach((child) => followStored(info.id, agent, child, recovery, delegated?.children))
     schedulePoll()
     return done
   }
@@ -1816,16 +1974,21 @@ export function create(options: Options) {
         event.type === "subagent.started" && event.childRunID === childRunID,
     )
     if (!started) return false
+    const checkpoint = await options.store.lastCheckpoint(parentID)
+    if (checkpoint?.background?.some((child) => child.childRunID === childRunID)) return true
     const answered = events.some(
       (event) =>
-        (event.type === "tool.finished" && event.step === started.step && event.callID === started.callID) ||
+        // A background call is answered before its child ends, so only the checkpoint says whether that was kept.
+        (!started.background &&
+          event.type === "tool.finished" &&
+          event.step === started.step &&
+          event.callID === started.callID) ||
         (event.type === "subagent.finished" &&
           event.step === started.step &&
           event.callID === started.callID &&
           event.childRunID === childRunID),
     )
     if (answered) return false
-    const checkpoint = await options.store.lastCheckpoint(parentID)
     if (!checkpoint || checkpoint.steps !== started.step) return false
     const index = checkpoint.messages.findLastIndex((message) => message.role === "assistant")
     const last = checkpoint.messages[index]

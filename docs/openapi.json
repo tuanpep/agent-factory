@@ -5699,6 +5699,10 @@
                   },
                   "agent": {
                     "type": "string"
+                  },
+                  "background": {
+                    "type": "boolean",
+                    "const": true
                   }
                 },
                 "required": [
@@ -5768,6 +5772,54 @@
                   "childRunID",
                   "status",
                   "usage"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "runID": {
+                    "type": "string"
+                  },
+                  "seq": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "time": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "subagent.delivered"
+                  },
+                  "step": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "callID": {
+                    "type": "string"
+                  },
+                  "childRunID": {
+                    "type": "string"
+                  },
+                  "output": {
+                    "type": "string"
+                  },
+                  "isError": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "runID",
+                  "seq",
+                  "time",
+                  "type",
+                  "step",
+                  "callID",
+                  "childRunID",
+                  "output",
+                  "isError"
                 ]
               },
               {
