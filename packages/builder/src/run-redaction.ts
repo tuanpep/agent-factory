@@ -64,7 +64,7 @@ export function wrap(deps: Input): Store.Store {
       return deps.runs.saveResult(owner, Redact.value(input, values) as Store.ResultInput)
     },
     saveTaskList: async (sessionID, expectedRevision, value, run) => {
-      // A person's edit has no run, so it is screened like the session's title.
+      // A person's edit has no run; the engine has already removed their own secrets (`secretsOf`).
       const values = run ? await runSecretValues(run.runID) : redactionValues()
       const safe = Redact.value(value, values) as Parameters<Store.Store["saveTaskList"]>[2]
       return deps.runs.saveTaskList(sessionID, expectedRevision, safe, run)

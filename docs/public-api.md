@@ -108,6 +108,8 @@ opened by its signed token.
 | `session.get`       | authenticated |
 | `session.list`      | authenticated |
 | `session.remove`    | authenticated |
+| `session.saveTasks` | authenticated |
+| `session.tasks`     | authenticated |
 | `session.update`    | authenticated |
 | `session.upload`    | authenticated |
 | `wait.get`          | authenticated |

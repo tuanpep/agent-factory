@@ -29,3 +29,12 @@ export const Info = Value.extend({
   revision: z.number().int().nonnegative(),
 })
 export type Info = z.infer<typeof Info>
+
+/** A person's save of the whole list, made against the revision they read. An empty objective and no items clears it. */
+export const EditInput = Value.pick({ objective: true, items: true }).extend({ revision: Info.shape.revision })
+export type EditInput = z.infer<typeof EditInput>
+
+/** What a session that never saved a list reads as. */
+export function empty(): Info {
+  return { revision: 0, objective: "", items: [], by: "person", tainted: false }
+}

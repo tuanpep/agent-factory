@@ -8,6 +8,7 @@ import { Api } from "@xone/contracts/api"
 import { Artifact } from "@xone/contracts/artifact"
 import type { Auth } from "@xone/contracts/auth"
 import type { Session } from "@xone/contracts/session"
+import { TaskList } from "@xone/contracts/task-list"
 import type { Builder } from "@xone/builder/builder"
 import { Evidence } from "@xone/builder/evidence"
 import { Hono } from "hono"
@@ -162,6 +163,36 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
         return Http.error("not_found", "No session with that ID")
       const session = await engine.updateSession(sessionID, input.data)
       return session ? Http.json(session) : Http.error("not_found", "No session with that ID")
+    })
+    .get(Api.routes.session.tasks.path, async (c) => {
+      const sessionID = c.req.param("sessionID")
+      const actor = Middleware.actorOf(c)
+      const session = await engine.getSession(sessionID)
+      if (!session || !Access.canManage(session.userID ?? null, actor))
+        return Http.error("not_found", "No session with that ID")
+      return Http.json((await engine.store.getTaskList(sessionID)) ?? TaskList.empty())
+    })
+    .put(Api.routes.session.saveTasks.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.session.saveTasks.body)
+      if ("response" in input) return input.response
+      const sessionID = c.req.param("sessionID")
+      const actor = Middleware.actorOf(c)
+      const session = await engine.getSession(sessionID)
+      if (!session || !Access.canManage(session.userID ?? null, actor))
+        return Http.error("not_found", "No session with that ID")
+      let saved: Awaited<ReturnType<typeof engine.editTaskList>>
+      try {
+        saved = await engine.editTaskList(sessionID, input.data, actor.id)
+      } catch (cause) {
+        return refusal(cause)
+      }
+      if (saved?.kind === "ok") return Http.json(saved.list)
+      // An edit has no run, so the store can only answer that the revision moved on.
+      if (saved?.kind !== "conflict") return Http.error("not_found", "No session with that ID")
+      return Http.conflict(
+        [{ path: ["revision"], message: "The task list changed since you read it" }],
+        saved.current ?? TaskList.empty(),
+      )
     })
     .delete(Api.routes.session.remove.path, async (c) => {
       const sessionID = c.req.param("sessionID")

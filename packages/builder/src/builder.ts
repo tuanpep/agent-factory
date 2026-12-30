@@ -1795,6 +1795,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     ...(options.attachments ? { attachments: options.attachments } : {}),
     // The run's own list also holds its connections' tokens, which the store redacts.
     knownSecrets: (runID) => [...(runSecrets.get(runID) ?? []), ...redactionValues()],
+    secretsOf: async (userIDs) => {
+      // A secret saved through another process counts too.
+      await userSecrets.refresh()
+      return [...redactionValues(), ...userIDs.flatMap((userID) => secrets.valuesFor(userID))]
+    },
     redactEphemeral: (runID, event) => ephemeral.redact(runID, event),
     flushEphemeral: (runID) => ephemeral.flush(runID),
   })

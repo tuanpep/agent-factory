@@ -10,6 +10,7 @@ import type { Permission } from "../permission"
 import type { Run } from "../run"
 import type { Score } from "../score"
 import type { Session } from "../session"
+import type { TaskList } from "../task-list"
 import { Sse } from "../sse"
 import type { Wait } from "../wait"
 import { ClientTransport } from "./transport"
@@ -199,6 +200,14 @@ export function create({ send, read }: ClientTransport.Transport) {
         read(
           await send(Api.routes.session.update, { params: { sessionID }, body: input }),
           Api.routes.session.update.response,
+        ),
+      tasks: async (sessionID: string) =>
+        read(await send(Api.routes.session.tasks, { params: { sessionID } }), Api.routes.session.tasks.response),
+      /** Replaces the task list; a 409 `ClientError` carries the current one when `input.revision` is old. */
+      saveTasks: async (sessionID: string, input: TaskList.EditInput) =>
+        read(
+          await send(Api.routes.session.saveTasks, { params: { sessionID }, body: input }),
+          Api.routes.session.saveTasks.response,
         ),
       remove: async (sessionID: string) => void (await send(Api.routes.session.remove, { params: { sessionID } })),
       /** Starts a new branch of the session at one of its turns, and keeps the session. */
