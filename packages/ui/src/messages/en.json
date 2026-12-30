@@ -203,7 +203,8 @@
       }
     },
     "subagent": {
-      "running": "Delegated to {agent}",
+      "running": "{agent} is still running",
+      "delegated": "Delegated to {agent}",
       "finished": "{agent} finished: {status} · {tokens} tokens",
       "open": "Open run"
     },

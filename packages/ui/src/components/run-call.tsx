@@ -336,7 +336,12 @@ export function RunCall({
                   status: t(`status.${child.status}`),
                   tokens: child.usage?.total ?? 0,
                 })
-              : t("subagent.running", { agent: child.agent })}
+              : t(
+                  state === "running"
+                    ? "subagent.running"
+                    : "subagent.delegated",
+                  { agent: child.agent },
+                )}
           </Text>
           {onOpenRun && (
             <Tooltip label={t("subagent.open")}>

@@ -402,6 +402,18 @@ export function pendingConnections(run: Info): number {
   return run.trace.filter((item) => item.kind === "tool" && item.connection?.state === "pending").length
 }
 
+/** A call that delegated to a child run. */
+export type Delegation = Call & { subagent: NonNullable<Call["subagent"]> }
+
+/** The calls whose child agent has not reported an end. A run that has ended waits for none. */
+export function runningChildren(run: Info): Delegation[] {
+  if (run.status !== "running") return []
+  return run.trace.filter(
+    (item): item is Delegation =>
+      item.kind === "tool" && item.subagent !== undefined && !item.subagent.status && item.output === undefined,
+  )
+}
+
 /** What the agent said it would do in the step in progress. It stays in the reply until the next step speaks. */
 export function currentPlan(run: Info) {
   if (run.status !== "running" || run.typing) return undefined

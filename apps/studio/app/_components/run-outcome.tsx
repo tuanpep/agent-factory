@@ -64,6 +64,7 @@ export function RunOutcome({
   const t = useTranslations("RunDetail");
   const view = RunTimeline.fold(run, events);
   const answer = RunTimeline.answerText(view);
+  const children = RunTimeline.runningChildren(view);
   // Files can appear while the run works, and the end of the run settles the list.
   const revision = events.filter(
     (event) =>
@@ -87,6 +88,13 @@ export function RunOutcome({
       {reconnecting && (
         <Text size="sm" c="dimmed" role="status">
           {t("reconnecting")}
+        </Text>
+      )}
+      {children.length > 0 && (
+        <Text size="sm" c="dimmed">
+          {t("runningChildren", {
+            names: children.map((item) => item.subagent.agent).join(", "),
+          })}
         </Text>
       )}
       <PendingAsks view={view} actions={actions} />

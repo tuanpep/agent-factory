@@ -770,6 +770,50 @@ describe("currentActivity", () => {
     });
   });
 
+  it("waits on child agents instead of running or thinking", () => {
+    const delegate = (seq: number, callID: string): Event.Info[] => [
+      { ...call(seq, callID), tool: "task" } as Event.Info,
+      {
+        runID,
+        seq: seq + 1,
+        time: at(seq + 1),
+        type: "subagent.started",
+        step: 1,
+        callID,
+        childRunID: `run_${callID}`,
+        agent: callID,
+      },
+    ];
+    const both = [...delegate(1, "a"), ...delegate(3, "b")].reduce(
+      applyEvent,
+      start,
+    );
+    expect(currentActivity(both)).toMatchObject({
+      kind: "agents",
+      calls: [{ callID: "a" }, { callID: "b" }],
+    });
+    // The first child ended, and its call still awaits the result.
+    const one = applyEvent(both, {
+      runID,
+      seq: 5,
+      time: at(5),
+      type: "subagent.finished",
+      step: 1,
+      callID: "a",
+      childRunID: "run_a",
+      status: "completed",
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+    });
+    expect(currentActivity(one)).toMatchObject({
+      kind: "agents",
+      calls: [{ callID: "b" }],
+    });
+    // Another tool at work beside a child is still named as running tools.
+    expect(currentActivity(applyEvent(both, call(5, "c")))).toMatchObject({
+      kind: "running",
+    });
+  });
+
   it("times calls that run side by side as one activity", () => {
     const both = [call(1, "a"), call(2, "b")].reduce(applyEvent, start);
     expect(currentActivity(both)).toMatchObject({
