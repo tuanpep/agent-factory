@@ -23,7 +23,6 @@ import { RetryModel } from "@xone/agent/model/retry"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Prompts } from "@xone/agent/prompts"
-import { Queue } from "@xone/agent/queue"
 import { Store } from "@xone/agent/store"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
@@ -117,11 +116,10 @@ import { ProviderSwitch } from "./provider-switch"
 import { ReleaseGate } from "./release-gate"
 import { RunAudit } from "./run-audit"
 import { Completion } from "./completion"
-import { PastScoring } from "./past-scoring"
 import { Sampling } from "./sampling"
 import { Revision } from "./revision"
+import { Scores } from "./scores"
 import { ScoreStore } from "./score-store"
-import { Scoring } from "./scoring"
 import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
@@ -1334,13 +1332,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const readableKnowledge = Access.canRetrieveKnowledge
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
   const providerStore = options.providers
-  const scoreStore = options.scores ?? ScoreStore.memory()
   const agentTestStore = options.agentTests ?? AgentTestStore.memory()
   /** Agent test runs execute one at a time so concurrent callers never interleave scripted model replies. */
   let agentTestQueue: Promise<unknown> = Promise.resolve()
-  const scoreListeners = new Set<(score: Score.Info) => void>()
-  const scoringQueue = Queue.create()
-  const scoringScheduled = new Set<string>()
   const providerRecords = new Map<string, ProviderStore.Record>()
   const providerRevisions = new Map<string, number>()
   const providerKeys = new Map<string, string>()
@@ -1779,8 +1773,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       // The live stream was flushed before this, so nothing needs the run's plaintext values any more.
       runSecrets.delete(runID)
       if (event) {
-        scheduleScoring(runID)
-        sampling.completed(runID)
+        scoring.completed(runID)
       }
       return event
     },
@@ -1831,7 +1824,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       const runIDs = (await options.runs.runs(sessionID)).map((run) => run.id)
       const deleted = await options.runs.deleteSession(sessionID)
       if (deleted) await options.agents.deleteSessionLabel(sessionID)
-      if (deleted) await sampling.forget(runIDs)
+      if (deleted) await scoring.forget(runIDs)
       return deleted
     },
     renameSession: (sessionID, from, to) => {
@@ -1977,172 +1970,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     flushEphemeral: (runID) => ephemeral.flush(runID),
   })
 
-  let judgeSpend = { day: new Date().toISOString().slice(0, 10), cost: 0 }
-
-  function judgeBudgetRemaining() {
-    const day = new Date().toISOString().slice(0, 10)
-    if (judgeSpend.day !== day) judgeSpend = { day, cost: 0 }
-    return state.settings.scoring.budget - judgeSpend.cost
-  }
-
-  async function recordScore(score: Score.Info) {
-    const saved = await scoreStore.create(score)
-    for (const listener of scoreListeners) {
-      try {
-        listener(saved)
-      } catch (cause) {
-        console.error("A score listener failed:", cause)
-      }
-    }
-    return saved
-  }
-
-  function agentVersionFor(run: Run.Info) {
-    const pin = run.parts?.find((part) => part.kind === "agent" && part.id === run.agentID)
-    return pin?.version ?? latestVersionOfAgent(run.agentID)?.version ?? 0
-  }
-
-  function scheduleScoring(runID: string) {
-    if (scoringScheduled.has(runID)) return
-    scoringScheduled.add(runID)
-    void scoringQueue(runID, async () => {
-      try {
-        await scoreRun(runID)
-      } catch (cause) {
-        console.error(`Could not score run ${runID}:`, cause)
-      } finally {
-        scoringScheduled.delete(runID)
-      }
-    })
-  }
-
-  /** Scores a finished run on the background queue; failures never change the run. */
-  async function scoreRun(runID: string) {
-    const run = await options.runs.get(runID)
-    if (!run || run.status === "running") return
-    const pin = run.parts?.find((part) => part.kind === "agent" && part.id === run.agentID)
-    const version = pin?.version ?? latestVersionOfAgent(run.agentID)?.version
-    const record = version === undefined ? undefined : await options.agents.version(run.agentID, version)
-    const spec = record?.spec ?? specs.get(run.agentID)
-    const scorers = spec?.scoring?.scorers ?? []
-    if (!spec || !scorers.length) return
-    const events = await options.runs.events(runID)
-    const messages = await options.runs.messages(runID)
-    const existing = new Set(
-      (await scoreStore.listByRun(runID)).filter((score) => score.source === "scorer").map((score) => score.scorerID),
-    )
-    const secrets = await runSecretValues(runID)
-    for (const scorer of scorers) {
-      if (existing.has(scorer.id) || !Scoring.shouldSample(run, scorer)) continue
-      const check = scorer.check
-      let outcome: Scoring.Outcome
-      if (check.type === "judge") {
-        if (judgeBudgetRemaining() <= 0) continue
-        const model = host.modelFor(spec, check.model)
-        const prompt = Scoring.judgeMessages({ run, events, messages, rubric: check.rubric, secrets })
-        const request = { messages: prompt, outputSchema: Scoring.VERDICT_SCHEMA }
-        const response = await model.generate(request).catch((cause: unknown) => {
-          console.error(`Judge scorer '${scorer.id}' failed for run ${runID}:`, cause)
-          return undefined
-        })
-        if (!response) continue
-        judgeSpend = { ...judgeSpend, cost: judgeSpend.cost + (response.usage?.cost ?? 0) }
-        // A cut-off verdict is no verdict: it is not scored.
-        if (response.finishReason === "length") {
-          console.error(`Judge scorer '${scorer.id}' reply for run ${runID} was cut off at the output limit.`)
-          continue
-        }
-        const verdict = Scoring.parseVerdict(response.message.content ?? "")
-        outcome = verdict ?? { value: 0, reason: "Judge returned an unreadable verdict" }
-      } else if (check.type === "output_valid") {
-        outcome = Scoring.outputValid(run)
-      } else {
-        outcome = Scoring.evaluateAssertion(check, run, events)
-      }
-      await recordScorerScore(run, scorer.id, outcome, secrets)
-    }
-  }
-
-  function recordScorerScore(run: Run.Info, scorerID: string, outcome: Scoring.Outcome, secrets: readonly string[]) {
-    return recordScore(
-      Score.Info.parse({
-        id: Id.create("score"),
-        runID: run.id,
-        agentID: run.agentID,
-        agentVersion: agentVersionFor(run),
-        scorerID,
-        value: outcome.value,
-        reason: Scoring.redactReason(outcome.reason, secrets),
-        source: "scorer",
-        createdAt: new Date().toISOString(),
-      }),
-    )
-  }
-
-  /** Only the named provider and model, and their price, so no fallback with another price can answer. */
-  function pricedJudge(provider: string | undefined, model: string | undefined): Sampling.Judge | undefined {
-    // A named provider that cannot be used must not silently become another one.
-    const record = provider === undefined || !providerKeys.has(provider) ? undefined : providerRecords.get(provider)
-    const name = model ?? record?.info.models[0]
-    if (!provider || !record || !name) return undefined
-    const price = record.info.pricing?.[name]
-    return { model: host.modelFor({ provider }, name), ...(price ? { price } : {}) }
-  }
-
-  /** Requests that spend on past runs go one at a time, so two never pass the daily budget together. */
-  const pastScoringQueue = Queue.create()
-
-  async function scorePastRuns(
-    agentID: string,
-    raw: Score.RunsInput,
-    actor?: Auth.Actor,
-  ): Promise<Score.RunsResult | { errors: FieldError[] } | undefined> {
-    const spec = specs.get(agentID)
-    if (!spec) return undefined
-    if (actor) requireAgentMaintainer(agentID, actor)
-    const parsed = Score.RunsInput.safeParse(raw)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const input = parsed.data
-    const scorer = spec.scoring?.scorers.find((entry) => entry.id === input.scorerID)
-    if (!scorer) return { errors: [{ path: ["scorerID"], message: `The agent has no scorer '${input.scorerID}'` }] }
-    const judge =
-      scorer.check.type === "judge" ? pricedJudge(spec.provider, scorer.check.model ?? spec.model) : undefined
-    const price = judge?.price
-    // A cost limit cannot hold a call whose price is unknown.
-    if (scorer.check.type === "judge" && !price)
-      return {
-        errors: [
-          { path: ["scorerID"], message: "A judge needs a model provider on the agent with a price for its model" },
-        ],
-      }
-    return pastScoringQueue("past", () =>
-      PastScoring.score(
-        {
-          runs: options.runs,
-          scores: (runID) => scoreStore.listByRun(runID),
-          queue: scoringQueue,
-          secrets: runSecretValues,
-          record: recordScorerScore,
-          budget: judgeBudgetRemaining,
-          spend: (cost) => {
-            // Rolls the day over before adding.
-            judgeBudgetRemaining()
-            judgeSpend = { ...judgeSpend, cost: judgeSpend.cost + cost }
-          },
-          maxTokens: () => state.settings.maxTokens,
-        },
-        {
-          agentID,
-          scorer,
-          runIDs: input.runIDs,
-          maxCost: input.maxCost,
-          ...(judge && price ? { judge: { model: judge.model, price } } : {}),
-          allowed: (run) => !actor || Access.canManage(run.userID ?? null, actor),
-        },
-      ),
-    )
-  }
-
   async function generateCases(
     agentID: string,
     raw: AgentTest.GenerateInput,
@@ -2285,20 +2112,19 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     return errors.length ? { errors } : saveAgent(input, undefined, actor, { publish: false })
   }
 
-  const sampling = Sampling.create({
-    store: scoreStore,
+  const scoring = Scores.create({
+    store: options.scores ?? ScoreStore.memory(),
     runs: options.runs,
+    agents: options.agents,
+    spec: (agentID) => specs.get(agentID),
+    latestVersion: latestVersionOfAgent,
+    modelFor: (spec, name) => host.modelFor(spec, name),
+    provider: (id) => (providerKeys.has(id) ? providerRecords.get(id)?.info : undefined),
+    budget: () => state.settings.scoring.budget,
     policies: () => state.settings.scoring.sampling ?? [],
-    spec: async (run) =>
-      (await options.agents.version(run.agentID, agentVersionFor(run)))?.spec ?? specs.get(run.agentID),
-    version: agentVersionFor,
-    judge: (spec, policy) => {
-      const name =
-        (policy.check.type === "judge" ? policy.check.model : undefined) ??
-        (policy.provider === undefined ? spec?.model : undefined)
-      return pricedJudge(policy.provider ?? spec?.provider, name)
-    },
+    maxTokens: () => state.settings.maxTokens,
     secrets: runSecretValues,
+    requireMaintainer: requireAgentMaintainer,
     ...(options.activeUser
       ? { active: async (userID: string) => (await options.activeUser?.(userID)) !== undefined }
       : {}),
@@ -2377,42 +2203,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     ...host,
     workspaces,
     defaultAgentID: () => registry.default()?.id,
-    scores: {
-      listByAgent: (agentID) => scoreStore.listByAgent(agentID),
-      listByRun: (runID) => scoreStore.listByRun(runID),
-      labelsByAgent: (agentID) => scoreStore.labelsByAgent(agentID),
-      scoreRuns: scorePastRuns,
-      label: async (runID, scoreID, userID, input) => {
-        const score = (await scoreStore.listByRun(runID)).find((entry) => entry.id === scoreID)
-        if (score?.source !== "scorer") return undefined
-        const { agentID, scorerID } = score
-        const updatedAt = new Date().toISOString()
-        return scoreStore.saveLabel({ scoreID, runID, agentID, scorerID, userID, verdict: input.verdict, updatedAt })
-      },
-      feedback: async (runID, input) => {
-        const run = await options.runs.get(runID)
-        if (!run || run.status === "running") return undefined
-        const secrets = await runSecretValues(runID)
-        const reason = input.reason?.trim() || (input.rating === "up" ? "Thumbs up" : "Thumbs down")
-        return recordScore(
-          Score.Info.parse({
-            id: Id.create("score"),
-            runID,
-            agentID: run.agentID,
-            agentVersion: agentVersionFor(run),
-            scorerID: Score.FEEDBACK_SCORER_ID,
-            value: input.rating === "up" ? 1 : 0,
-            reason: Scoring.redactReason(reason, secrets),
-            source: "user",
-            createdAt: new Date().toISOString(),
-          }),
-        )
-      },
-      subscribe: (listener) => {
-        scoreListeners.add(listener)
-        return () => scoreListeners.delete(listener)
-      },
-    },
+    scores: scoring.scores,
     agentReleases: {
       policy: async (agentID, actor) => {
         if (!specs.has(agentID)) return undefined
@@ -2432,7 +2223,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         return options.agents.releaseHistory(agentID)
       },
     },
-    evaluations: sampling,
+    evaluations: scoring.evaluations,
     agentTests: {
       generate: generateCases,
       list: async (agentID) => (specs.has(agentID) ? agentTestStore.listCases(agentID) : undefined),
@@ -3681,8 +3472,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
             const spec = version === undefined ? specs.get(agentID) : versionRecordOfAgent(agentID, version)?.spec
             return Inputs.formFields(spec?.io?.input?.schema).map((field) => field.name)
           },
-          scores: (id) => scoreStore.listByRun(id),
-          evaluations: (id) => sampling.listByRun(id),
+          scores: (id) => scoring.scores.listByRun(id),
+          evaluations: (id) => scoring.evaluations.listByRun(id),
           secrets: runSecretValues,
         },
         runID,
