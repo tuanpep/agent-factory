@@ -31,6 +31,10 @@ export function message(cause: unknown) {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
+export function webhookSecretName(target: Webhook.Target) {
+  return target.secretRef ?? target.secret ?? target.secretName ?? target.signingSecretRef ?? target.signingSecret
+}
+
 export function isActor(value: unknown): value is Auth.Actor {
   return (
     typeof value === "object" &&
