@@ -157,6 +157,82 @@ for (const [name, make] of Object.entries(adapters)) {
       await second.close()
     })
 
+    test("of two starts at once on an idle session, whenBusy refuse lets one run and refuses the other", async () => {
+      await using db = await make()
+      const first = engine(await db.open())
+      const second = engine(await db.open())
+      const session = await first.createSession()
+      const start = { task: "go", sessionID: session.id, whenBusy: "refuse" as const }
+
+      const settled = await Promise.allSettled([first.start(start), second.start(start)])
+      const won = settled.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []))
+      const refused = settled.flatMap((result) => (result.status === "rejected" ? [result.reason] : []))
+      expect(won).toHaveLength(1)
+      expect(refused).toEqual([expect.any(Engine.BusyError)])
+      expect((await first.sessionRuns(session.id)).map((run) => run.id)).toEqual([won[0]!.id])
+
+      // A run that is still going refuses too, and queues nothing. Another agent is a different conflict.
+      await expect(second.start(start)).rejects.toThrow(Engine.BusyError)
+      const mismatch = await second.start({ ...start, agentID: "other" }).catch((cause: unknown) => cause)
+      expect(mismatch).toBeInstanceOf(Engine.ConflictError)
+      expect(mismatch).not.toBeInstanceOf(Engine.BusyError)
+
+      first.release()
+      second.release()
+      await until(() => !first.isActive(won[0]!.id) && !second.isActive(won[0]!.id))
+      expect([...first.requests, ...second.requests]).toHaveLength(1)
+      await first.close()
+      await second.close()
+    })
+
+    for (const local of [true, false]) {
+      test(`a request identity queues one message on a run ${local ? "here" : "of another process"}`, async () => {
+        await using db = await make()
+        const first = engine(await db.open())
+        const second = engine(await db.open())
+        const sender = local ? first : second
+        const session = await first.createSession()
+        const created = await first.begin({ task: "go", sessionID: session.id })
+        expect(created.joined).toBe(false)
+        await until(() => first.requests.length === 1)
+
+        const request = { caller: "channel:one", id: "E1", digest: "d" }
+        const start = { task: "more", sessionID: session.id, request }
+        const settled = await Promise.allSettled([sender.begin(start), sender.begin(start)])
+        const joined = settled.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []))
+        const refused = settled.flatMap((result) => (result.status === "rejected" ? [result.reason] : []))
+        expect(joined).toMatchObject([{ joined: true, info: { id: created.info.id } }])
+        expect(refused).toEqual([expect.any(Store.DuplicateRequestError)])
+        expect(await first.store.request("channel:one", "E1")).toEqual({ runID: created.info.id, digest: "d" })
+
+        first.release()
+        await until(() => !first.isActive(created.info.id))
+        const sent = first.requests.at(-1)!.messages.filter((message) => message.content === "more")
+        expect(sent).toHaveLength(1)
+        // Once the run has ended, the identity is still taken.
+        await expect(sender.start(start)).rejects.toThrow(Store.DuplicateRequestError)
+        expect(await first.sessionRuns(session.id)).toHaveLength(1)
+        await first.close()
+        await second.close()
+      })
+    }
+
+    test("a message the store refuses binds no request identity", async () => {
+      await using db = await make()
+      const store = await db.open()
+      await store.create({ ...created, id: "run_a" })
+      const request = { caller: "channel:one", id: "E1", digest: "d" }
+      expect(await store.sendMessage("run_a", "unattended", 0, false, request)).toBe(false)
+      expect(await store.request("channel:one", "E1")).toBeUndefined()
+
+      await store.heartbeat("proc_1", 1_000)
+      expect(await store.sendMessage("run_a", "first", 1_000, false, request)).toBe(true)
+      await expect(store.sendMessage("run_a", "again", 1_000, true, request)).rejects.toThrow(
+        Store.DuplicateRequestError,
+      )
+      expect(await store.takeMessages("run_a", "proc_1")).toEqual([{ text: "first", tainted: false }])
+    })
+
     test("watchers of another process hear of stored events, cancels and live text", async () => {
       await using db = await make()
       const store = await db.open()

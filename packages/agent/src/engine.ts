@@ -186,8 +186,13 @@ export interface StartInput {
   /** Where the run started from. Server-set; a subagent run inherits its parent's origin. */
   origin?: Run.Origin
   /**
-   * The integration request that starts it, bound to the run in the same write: a second start with the same identity
-   * throws `Store.DuplicateRequestError`. Only for runs without a session.
+   * What to do when the session's last run is still going: `queue` (the default) adds a plain text message to it,
+   * `refuse` throws `BusyError`. Losing the race to continue a session is a `BusyError` either way.
+   */
+  whenBusy?: "refuse" | "queue"
+  /**
+   * The integration request behind this start, bound in the same write as the run it creates, or as the message it
+   * queues on a running one: a second start with the same identity throws `Store.DuplicateRequestError`.
    */
   request?: Store.RequestInput
   /**
@@ -335,6 +340,14 @@ export const DEFAULT_TITLE = "New session"
 /** The request cannot be served in the current state: the session's agent differs, or its last run is still going. */
 export class ConflictError extends Error {
   override name = "ConflictError"
+}
+
+/**
+ * The session is busy: its last run is still going, or another request continued it first. Nothing was stored for
+ * this request.
+ */
+export class BusyError extends ConflictError {
+  override name = "BusyError"
 }
 
 /** The caller named an agent or session that does not exist. Apps report it as a bad request. */
@@ -1014,7 +1027,10 @@ export function create(options: Options) {
     return (await begin(input)).info
   }
 
-  /** Stores the run and sets it going. `done` settles when it has ended, and never rejects. */
+  /**
+   * Stores the run and sets it going, or queues the message on the session's running one, which `joined` says. `done`
+   * settles when the run has ended, and never rejects.
+   */
   async function begin(
     input: StartInput,
     inheritedSettings?: Behavior,
@@ -1084,8 +1100,8 @@ export function create(options: Options) {
     const settings = inheritedSettings ? { ...inheritedSettings, model: own.model, context: own.context } : own
     const tools = toolsFor(agent)
     if (!mode?.handoff && previous?.status === "running") {
-      // A queued message is not stored, so it cannot carry a request identity.
-      if (input.request || input.client) throw stillRunning()
+      // A client run streams the run it started, so it cannot join one.
+      if (input.whenBusy === "refuse" || input.client) throw stillRunning()
       // Marked before the message is queued, so no later turn can miss it.
       if (input.tainted && isPlainText(input)) await options.store.taintSession(session!.id)
       const running = active.get(previous.id)
@@ -1093,9 +1109,14 @@ export function create(options: Options) {
       if (!isPlainText(input)) throw new QueuedInputError()
       // A message for a running session waits for the loop to append it before the next step.
       const tainted = input.tainted === true
-      if (running) running.queued.push({ text: task, tainted })
-      else if (!(await options.store.sendMessage(previous.id, task, await liveSince(), tainted))) throw stillRunning()
-      return { info: previous, done: running?.done }
+      // A request identity is written together with its message, so it goes through the store also for a run here.
+      if (running && !input.request) running.queued.push({ text: task, tainted })
+      else {
+        if (running) await heartbeat()
+        const sent = await options.store.sendMessage(previous.id, task, await liveSince(), tainted, input.request)
+        if (!sent) throw stillRunning()
+      }
+      return { info: previous, done: running?.done, joined: true }
     }
     // The previous run's final messages carry the whole conversation so far; the new run brings its own system prompt.
     const history = mode?.handoff
@@ -1188,7 +1209,7 @@ export function create(options: Options) {
       announced!.reject(cause)
       throw cause
     })
-    return { info, done }
+    return { info, done, joined: false }
   }
 
   function checkInput(agent: Agent.Info, input: StartInput, files: readonly Input.FileInfo[]) {
@@ -1248,7 +1269,7 @@ export function create(options: Options) {
   }
 
   function stillRunning() {
-    return new ConflictError("The session's previous run is still running: wait for the previous run to finish")
+    return new BusyError("The session's previous run is still running: wait for the previous run to finish")
   }
 
   function sessionSince(time: Session.TimeRange | undefined): string | undefined {
@@ -2408,6 +2429,12 @@ export function create(options: Options) {
         tools: toolsFor(agent).names(),
         ...(agent.input === undefined ? {} : { input: agent.input }),
       }))
+    },
+
+    /** `start`, also saying whether the message `joined` the session's running run instead of creating one. */
+    async begin(input: StartInput) {
+      const { info, joined } = await begin(input)
+      return { info, joined }
     },
 
     /** Start and wait: for tests. Aborting `signal` cancels the run. */
