@@ -203,7 +203,8 @@
       }
     },
     "subagent": {
-      "running": "Đã giao cho {agent}",
+      "running": "{agent} vẫn đang chạy",
+      "delegated": "Đã giao cho {agent}",
       "finished": "{agent} xong: {status} · {tokens} token",
       "open": "Mở lượt chạy"
     },

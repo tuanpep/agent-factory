@@ -4189,6 +4189,7 @@
     "filesFailed": "Could not load files from this run.",
     "retry": "Try again",
     "run": "Run",
+    "runningChildren": "Still running: {names}",
     "waitsInServer": "This wait lives in the running server. A server restart ends it, and you then run again."
   },
   "Knowledge": {

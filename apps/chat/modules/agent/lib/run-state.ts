@@ -19,6 +19,7 @@ export type Activity =
   | { kind: "retrying"; attempt: number }
   | { kind: "running"; calls: ToolItem[] }
   | { kind: "waiting" }
+  | { kind: "agents"; calls: RunTimeline.Delegation[] }
   | { kind: "responding" };
 
 /** What a run is doing now; null once it has ended. */
@@ -27,6 +28,10 @@ export function currentActivity(run: RunView): Activity | null {
   if (RunTimeline.waiting(run)) return { kind: "waiting" };
   if (run.typing) return { kind: "responding" };
   const calls = RunTimeline.runningCalls(run.trace);
+  const children = RunTimeline.runningChildren(run);
+  // A child that finished can still await its call's result, so every running call only has to be a delegation.
+  if (children.length > 0 && calls.every((call) => call.subagent))
+    return { kind: "agents", calls: children };
   if (calls.length > 0) return { kind: "running", calls };
   const last = run.trace.at(-1);
   return last?.kind === "retried"

@@ -264,6 +264,40 @@ it("offers the review of a write that got no answer", async () => {
   expect(mocks.writes).toHaveBeenCalledWith(info.id);
 });
 
+it("names the child agents still running", () => {
+  const { running } = recorded("success");
+  const base = { runID: running.id, time: running.createdAt, step: 1 };
+  mocks.artifacts.mockResolvedValue([]);
+  render(
+    <RunOutcome
+      run={running}
+      reconnecting={false}
+      events={["reader", "checker"].flatMap((agent, index): Event.Info[] => [
+        {
+          ...base,
+          seq: index * 2 + 1,
+          type: "tool.called",
+          callID: agent,
+          tool: "task",
+          arguments: "{}",
+        },
+        {
+          ...base,
+          seq: index * 2 + 2,
+          type: "subagent.started",
+          callID: agent,
+          childRunID: `run_${agent}`,
+          agent,
+        },
+      ])}
+    />,
+  );
+  expect(
+    screen.getByText("Still running: reader, checker"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("reader is still running")).toBeInTheDocument();
+});
+
 describe("a request that is already closed", () => {
   const { running, events } = recorded("deniedTicket");
   const asked = events.slice(

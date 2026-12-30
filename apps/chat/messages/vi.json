@@ -334,6 +334,7 @@
     "noSession": "Không có phiên",
     "newSession": "Phiên mới",
     "subagentRunning": "Đã giao cho {agent}",
+    "waitingOnAgents": "Đang chờ {count} trợ lý: {agents}",
     "security": "Bảo mật",
     "thumbsUp": "Câu trả lời tốt",
     "thumbsDown": "Câu trả lời chưa tốt",

@@ -72,15 +72,19 @@ export function RunProgress({
         return t("responding");
       case "retrying":
         return t("retrying", { attempt: now.attempt });
-      case "running": {
-        const subagent =
-          now.calls.length === 1 ? now.calls[0].subagent : undefined;
-        if (!subagent)
-          return t("runningTool", {
-            tool: [...new Set(now.calls.map((running) => running.tool))].join(
-              ", ",
-            ),
+      case "running":
+        return t("runningTool", {
+          tool: [...new Set(now.calls.map((running) => running.tool))].join(
+            ", ",
+          ),
+        });
+      case "agents": {
+        if (now.calls.length > 1)
+          return t("waitingOnAgents", {
+            count: now.calls.length,
+            agents: now.calls.map((call) => call.subagent.agent).join(", "),
           });
+        const { subagent } = now.calls[0];
         const child = delegated.find(
           (candidate) => candidate.runID === subagent.childRunID,
         );

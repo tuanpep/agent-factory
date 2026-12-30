@@ -4191,6 +4191,7 @@
     "filesFailed": "Không thể cập nhật danh sách tệp của lượt chạy này.",
     "retry": "Thử lại",
     "run": "Lượt chạy",
+    "runningChildren": "Đang chạy: {names}",
     "waitsInServer": "Yêu cầu đang chờ này nằm trong máy chủ đang chạy. Khởi động lại máy chủ sẽ kết thúc nó và bạn phải chạy lại."
   },
   "Knowledge": {

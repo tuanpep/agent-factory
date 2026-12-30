@@ -334,6 +334,7 @@
     "noSession": "No session",
     "newSession": "New session",
     "subagentRunning": "Delegated to {agent}",
+    "waitingOnAgents": "Waiting on {count} agents: {agents}",
     "security": "Security",
     "thumbsUp": "Good answer",
     "thumbsDown": "Bad answer",
