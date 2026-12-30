@@ -3,7 +3,7 @@ name: Deploy
 # Build images on GitHub Actions, push them to GHCR, then have the VPS pull and restart.
 # Nothing compiles on the VPS.
 #
-# Runs after CI succeeds on main, or manually. Note: workflow_run only fires for a
+# Runs after CI succeeds on main, or manually for a commit of main that passed CI. Note: workflow_run only fires for a
 # workflow file that exists on the default branch, so keep this file on dev too.
 on:
   workflow_run:
@@ -12,9 +12,12 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# Never cancel a deploy that is already running; queue the next one instead.
+# Never cancel a deploy that is already running; queue the next one instead. A run for a failed CI deploys nothing, so
+# it stays out of the queue, where it would replace a deploy that is waiting.
 concurrency:
-  group: deploy-production
+  group: >-
+    ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success'
+    && format('deploy-skipped-{0}', github.run_id) || 'deploy-production' }}
   cancel-in-progress: false
 
 permissions:
@@ -26,12 +29,36 @@ env:
   DEPLOY_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
 jobs:
-  images:
-    name: Build image (${{ matrix.name }})
+  # A manual run would otherwise skip CI.
+  gate:
+    name: Check the commit
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Require a commit of main that passed CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          position="$(gh api "repos/$REPO/compare/$DEPLOY_SHA...main" --jq .status)"
+          case "$position" in
+            ahead | identical) ;;
+            *) echo "::error::$DEPLOY_SHA is not on main"; exit 1 ;;
+          esac
+          ci="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$DEPLOY_SHA&event=push&branch=main&per_page=1" \
+            --jq '.workflow_runs[0] | .conclusion // .status // "missing"')"
+          [ "$ci" = success ] || { echo "::error::CI for $DEPLOY_SHA on main is '$ci', not 'success'"; exit 1; }
+
+  images:
+    name: Build image (${{ matrix.name }})
+    needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -80,9 +107,8 @@ jobs:
           build-args: |
             APP=${{ matrix.app }}
             XONE_SERVER_URL=http://server:3001
-          tags: |
-            ${{ env.IMAGE_PREFIX }}-${{ matrix.name }}:latest
-            ${{ env.IMAGE_PREFIX }}-${{ matrix.name }}:${{ env.DEPLOY_SHA }}
+          # `latest` moves only after the deploy worked.
+          tags: ${{ env.IMAGE_PREFIX }}-${{ matrix.name }}:${{ env.DEPLOY_SHA }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ env.DEPLOY_SHA }}
@@ -92,10 +118,7 @@ jobs:
   # Tagged by its own versions, not the commit: the database is recreated only when the image itself changes.
   database:
     name: Build image (postgres)
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push')
+    needs: gate
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -156,9 +179,11 @@ jobs:
     name: Deploy to VPS
     needs: [images, database]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     permissions:
       contents: read
+    outputs:
+      deployed: ${{ steps.order.outputs.deploy }}
     environment:
       name: production
       url: https://chat.yellowduckco.com
@@ -195,63 +220,68 @@ jobs:
             ServerAliveInterval 30
           EOF
 
-      # Only these files are sent. .env, data/ and backups/ stay on the server untouched.
-      - name: Copy Compose file and Caddyfile
+      # CI runs can finish out of order, and an old one can be run again.
+      - name: Skip a commit older than the deployed one
+        id: order
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          ssh vps "mkdir -p '$DEPLOY_DIR/deploy'"
-          rsync -az docker-compose.prod.yml vps:"$DEPLOY_DIR/"
-          rsync -az deploy/Caddyfile vps:"$DEPLOY_DIR/deploy/"
+          deployed="$(ssh vps "if [ -f '$DEPLOY_DIR/.deployed_sha' ]; then cat '$DEPLOY_DIR/.deployed_sha'; fi")"
+          position=ahead
+          if [ -n "$deployed" ]; then
+            position="$(gh api "repos/$REPO/compare/$deployed...$DEPLOY_SHA" --jq .status)"
+          fi
+          case "$position" in
+            ahead | identical) echo "deploy=true" >> "$GITHUB_OUTPUT" ;;
+            behind) echo "::warning::$DEPLOY_SHA is older than the deployed $deployed, so it was not deployed" ;;
+            *) echo "::error::$DEPLOY_SHA does not descend from the deployed $deployed"; exit 1 ;;
+          esac
 
-      - name: Pull images, restart, health check, roll back on failure
+      # Only these files are sent, beside the ones in use. .env, data/ and backups/ stay on the server untouched.
+      - name: Copy the release's files
+        if: steps.order.outputs.deploy == 'true'
+        run: |
+          ssh vps "mkdir -p '$DEPLOY_DIR/incoming/deploy'"
+          rsync -az docker-compose.prod.yml deploy/deploy.sh vps:"$DEPLOY_DIR/incoming/"
+          rsync -az deploy/Caddyfile vps:"$DEPLOY_DIR/incoming/deploy/"
+
+      # The script runs in its own session and logs to a file, so a lost connection or a cancelled job cannot stop it
+      # halfway, with the site closed.
+      - name: Back up, migrate, check, roll back on failure
+        if: steps.order.outputs.deploy == 'true'
         run: |
           ssh vps "DEPLOY_DIR='$DEPLOY_DIR' NEW_TAG='$DEPLOY_SHA' bash -se" <<'REMOTE'
-          set -euo pipefail
           cd "$DEPLOY_DIR"
-          test -f .env || { echo "::error::$DEPLOY_DIR/.env is missing"; exit 1; }
-          compose() { IMAGE_TAG="$1" docker compose -f docker-compose.prod.yml "${@:2}"; }
-          PREV_TAG="$(cat .deployed_sha 2>/dev/null || true)"
-
-          healthy() {
-            for url in https://chat.yellowduckco.com/ https://chat.yellowduckco.com/api/health \
-                       https://studio.yellowduckco.com/ https://studio.yellowduckco.com/api/health; do
-              ok=0
-              for i in $(seq 1 30); do
-                if curl -fsS --max-time 10 -o /dev/null "$url"; then ok=1; break; fi
-                sleep 5
-              done
-              [ "$ok" = 1 ] || { echo "unhealthy: $url"; return 1; }
-              echo "OK   $url"
-            done
-          }
-
-          compose "$NEW_TAG" config -q
-          compose "$NEW_TAG" pull --quiet
-          # rsync replaces the Caddyfile with a new file, which a running container's bind mount does not see.
-          reload_proxy() { compose "$1" up -d --no-deps --force-recreate caddy; }
-
-          if compose "$NEW_TAG" up -d --remove-orphans --wait --wait-timeout 240 && reload_proxy "$NEW_TAG" && healthy; then
-            [ "$PREV_TAG" = "$NEW_TAG" ] || printf '%s\n' "$PREV_TAG" > .previous_sha
-            printf '%s\n' "$NEW_TAG" > .deployed_sha
-            echo "$NEW_TAG $(date -u +%FT%TZ)" >> .deploy_history
-            docker image prune -f
-            compose "$NEW_TAG" ps
-            exit 0
-          fi
-
-          echo "::error::deploy of $NEW_TAG failed"
-          compose "$NEW_TAG" ps || true
-          compose "$NEW_TAG" logs --tail=80 || true
-          if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$NEW_TAG" ]; then
-            echo "rolling back to $PREV_TAG"
-            # Releases from before the landing page have no image of it; reuse the new one so the rest can start.
-            landing="$(grep -o 'ghcr.io/[^:]*-landing' docker-compose.prod.yml)"
-            docker image inspect "$landing:$PREV_TAG" >/dev/null 2>&1 || docker tag "$landing:$NEW_TAG" "$landing:$PREV_TAG" || true
-            compose "$PREV_TAG" up -d --remove-orphans --wait --wait-timeout 240 || true
-            healthy || echo "rollback target is unhealthy too"
-          fi
-          exit 1
+          umask 077
+          : > deploy.log
+          export DEPLOY_DIR NEW_TAG
+          setsid bash incoming/deploy.sh > deploy.log 2>&1 < /dev/null &
+          pid=$!
+          tail -n +1 -f --pid="$pid" deploy.log
+          wait "$pid"
           REMOTE
 
       - name: Remove SSH key
         if: always()
         run: rm -f ~/.ssh/deploy_key
+
+  latest:
+    name: Point latest at the deployed release
+    needs: deploy
+    if: needs.deploy.outputs.deployed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Move the tags
+        run: |
+          for name in server chat studio landing; do
+            docker buildx imagetools create --tag "$IMAGE_PREFIX-$name:latest" "$IMAGE_PREFIX-$name:$DEPLOY_SHA"
+          done

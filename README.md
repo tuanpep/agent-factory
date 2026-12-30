@@ -220,6 +220,26 @@ build argument values. The SBOM covers the final image, not the build stages.
 The PostgreSQL tag keeps its published index while the image is unchanged, so its provenance names the earlier run and
 commit that first built that image.
 
+### Production deploys
+
+The Deploy workflow runs after CI succeeds on `main`. A manual run needs the same: a commit of `main` whose CI passed. A
+commit older than the deployed one is skipped, so undo a release by reverting it on `main`, but
+keep its migration steps: a server that lacks them refuses the database.
+
+On the host, [`deploy/deploy.sh`](deploy/deploy.sh) pulls the images, then closes the site while it backs up PostgreSQL,
+starts the new release and checks it. Expect downtime for as long as that takes; it grows with the database.
+
+- If anything fails while the site is closed, the previous Compose file, Caddyfile and images come back, and so does the
+  database if its schema changed.
+- If the release fails only through its public address after the site opened, it is rolled back when the schema is
+  unchanged. Otherwise it stays up and the run fails, because restoring would lose what people wrote since.
+- `/opt/agent-factory/backups` keeps the last five `pre-deploy-*.dump` files. They are on the same disk and hold only
+  PostgreSQL, not the files in MinIO, so they do not replace off-host backups. `/opt/agent-factory/deploy.log`
+  holds the output of the last deploy.
+
+To restore a backup by hand, stop `caddy` and `server`, restore it with `pg_restore` into a new database, rename that to
+`xone`, and start the release named in the backup's file name.
+
 ## Upgrading PostgreSQL storage
 
 Stop all old server processes before migrating and keep them stopped. Do not roll out old and new servers against the
