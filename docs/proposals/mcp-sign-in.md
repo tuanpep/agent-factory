@@ -1,6 +1,7 @@
 # MCP sign-in: security design
 
-Status: approved on 2026-12-29, with the defaults below. Nothing here is built yet. It covers Linear AGE-32 and governs
+Status: approved on 2026-12-29, with the defaults below. The sign-in server is built; the security review asked for at the end is still
+required. It covers Linear AGE-32 and governs
 AGE-40, 48, 49, 56, 57 and 60. It builds on [open standards](open-standards.md) and the current
 [route policy](../../apps/server/src/auth/policy.ts).
 

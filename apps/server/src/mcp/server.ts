@@ -48,6 +48,7 @@ import { Hono } from "hono"
 import type { Context } from "hono"
 
 import { Middleware } from "../auth/middleware"
+import { OAuth } from "../auth/oauth"
 import { Http } from "../http"
 import { PublicOrigin } from "../public-origin"
 import { TraceContext } from "../trace-context"
@@ -56,8 +57,12 @@ import { McpTasks } from "./tasks"
 
 /** Header the streamable HTTP transport uses to name a session. */
 const SESSION_HEADER = "mcp-session-id"
-/** How long an unused MCP session is kept before it is closed. */
-const SESSION_IDLE_MS = 60 * 60 * 1000
+/**
+ * How long an unused MCP session is kept: as long as a signed-in app can stay away and still renew. Clients are meant
+ * to start a new session on a 404, but the SDK's raises an error instead, so ending a session early breaks an idle one.
+ * `MAX_SESSIONS` is what bounds the memory.
+ */
+const SESSION_IDLE_MS = OAuth.REFRESH_MS
 /** How many MCP sessions one server keeps; the least recently used is closed first. */
 const MAX_SESSIONS = 100
 /** How long a finished task and its result stay available unless the client asked for another TTL. */
