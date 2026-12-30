@@ -262,7 +262,7 @@ test("a connected app continues only the conversations it started", async () => 
   }
 
   // The person's own conversation, started outside the app.
-  const own = await ctx.app.engine.createSession({ agentID: ctx.app.agents.list()[0]!.id }, ctx.account.id)
+  const own = await ctx.app.engine.createSession({ agentID: ctx.app.agents.list()[0]!.spec.id }, ctx.account.id)
 
   const first = await call(own.id)
   expect(first.sessionID).not.toBe(own.id)
