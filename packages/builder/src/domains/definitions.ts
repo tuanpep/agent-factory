@@ -1,10 +1,13 @@
 export * as Definitions from "./definitions"
 
-import type { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Agent } from "@xone/agent/agent"
+import { AgentSpec as AgentSpecRefs } from "@xone/agent/agent-spec"
+import { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Registry } from "@xone/contracts/registry"
 
 import type { AgentStore } from "../agent-store"
 import type { RegistryStore } from "../registry-store"
+import { Release } from "../release"
 
 /** Every stored agent as the Builder holds it in memory. */
 export async function agents(store: AgentStore.Store) {
@@ -29,6 +32,46 @@ export async function agents(store: AgentStore.Store) {
     agentRouting: new Map(details.map((detail) => [detail.id, detail.routing])),
     agentChanges: new Map((await store.changeRequests()).map((change) => [change.id, change])),
   }
+}
+
+/** What the Builder and its domains ask of the loaded agent definitions. Every call reads the maps as they are now. */
+export function queries(definitions: Awaited<ReturnType<typeof agents>>) {
+  const { specs, agentVersionRecords } = definitions
+
+  function latestVersionOfAgent(id: string): AgentStore.VersionRecord | undefined {
+    return agentVersionRecords.get(id)?.at(-1)
+  }
+
+  function versionRecordOfAgent(id: string, version: number): AgentStore.VersionRecord | undefined {
+    return agentVersionRecords.get(id)?.find((record) => record.version === version)
+  }
+
+  /** A rename changes the display name, not the pinned version's behavior. */
+  function agentWithCurrentName(id: string, agent: Agent.Info): Agent.Info {
+    const name = specs.get(id)?.name
+    return name === undefined || name === agent.name ? agent : { ...agent, name }
+  }
+
+  /** Agents with a published version that needs this resource to run. */
+  function releaseUsersOf(id: string) {
+    return [...specs.values()].filter((spec) =>
+      (agentVersionRecords.get(spec.id) ?? []).some(
+        (record) => record.release && Release.references(record.release.manifest).has(id),
+      ),
+    )
+  }
+
+  function usersOf(id: string) {
+    return [...specs.values()].filter(
+      (spec) =>
+        AgentSpec.promptRefs(spec).some((ref) => AgentSpecRefs.partID(ref) === id) ||
+        spec.skills.some((ref) => AgentSpecRefs.partID(ref) === id) ||
+        spec.policies.some((ref) => AgentSpecRefs.partID(ref) === id) ||
+        spec.guardrails.includes(id),
+    )
+  }
+
+  return { latestVersionOfAgent, versionRecordOfAgent, agentWithCurrentName, releaseUsersOf, usersOf }
 }
 
 /** Every stored registry item, with its versions, maintainers, change requests and label gates. */

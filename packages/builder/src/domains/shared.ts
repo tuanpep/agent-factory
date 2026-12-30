@@ -1,15 +1,44 @@
 import type { Agent } from "@xone/agent/agent"
+import type { Store } from "@xone/agent/store"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import type { Auth } from "@xone/contracts/auth"
 import type { Registry } from "@xone/contracts/registry"
 import type { Release as ReleaseContract } from "@xone/contracts/release"
+import type { Run } from "@xone/contracts/run"
 import type { Webhook } from "@xone/contracts/webhook"
+
+import type { Builder } from "../builder"
 
 type FieldError = AgentSpecContract.FieldError
 
 /** What a release froze that the engine reads when a run starts, carried on its compiled agent. */
 export type ReleasedAgent = Agent.Info & {
   release?: Pick<ReleaseContract.Platform, "maxTokens" | "compaction" | "toolOutputMaxChars" | "repeatLimit">
+}
+
+/** Which definition of an agent a run or session names. */
+export type AgentSelector =
+  | number
+  | "draft"
+  | {
+      label?: string
+      version?: number
+      draft?: boolean
+      /** Policy versions to keep while prompts, skills and other parts follow their live labels. */
+      policyPins?: Run.PartPin[]
+    }
+
+/** A run caller that is a person, not a trigger. */
+export type PersonCaller = Extract<Builder.RunCaller, { actor: Auth.Actor }>
+
+/** When the conversation turn behind a run began; a sub-agent's run belongs to its parent's turn. */
+export async function turnStart(runs: Pick<Store.Store, "get">, runID: string): Promise<string | undefined> {
+  const run = await runs.get(runID)
+  return run?.parentRunID ? turnStart(runs, run.parentRunID) : run?.createdAt
+}
+
+export function compileKey(id: string, version: number | "draft") {
+  return `${id}:${version}`
 }
 
 /** One change the Builder tells webhook targets about. */

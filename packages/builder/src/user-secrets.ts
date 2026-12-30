@@ -286,3 +286,30 @@ export async function create(deps: Input) {
     await deps.purgeConnections(ownerID, actor)
   }
 }
+
+/** The environment names that stored settings, toolboxes and connections refer to: all `env` may be asked for. */
+export function envNames(input: {
+  allowEnv: readonly string[]
+  toolboxVersions: ReadonlyMap<string, readonly ToolboxStore.VersionRecord[]>
+  toolboxHeads: ReadonlyMap<string, ToolboxStore.HeadRecord>
+  connectionRecords: ReadonlyMap<string, ConnectionStore.Record>
+  envFallback: (ownerID: string | null, envFallback: boolean) => boolean
+}) {
+  return [
+    ...input.allowEnv,
+    ...[...input.toolboxVersions.values()]
+      .flat()
+      .filter((version) => input.envFallback(version.ownerID, version.envFallback))
+      .flatMap((version) => version.spec.sources)
+      .flatMap((source) =>
+        source.type === "api" || source.type === "openapi"
+          ? source.credentials.map((credential) => credential.secret)
+          : [],
+      ),
+    ...[...input.connectionRecords.values()].flatMap((record) => {
+      if (!record.secret || !record.envFallback) return []
+      const head = input.toolboxHeads.get(record.toolboxID)
+      return head && input.envFallback(head.ownerID, head.envFallback) ? [record.secret] : []
+    }),
+  ]
+}

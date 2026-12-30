@@ -6,19 +6,14 @@ import { AsyncLocalStorage } from "node:async_hooks"
 export const DEFAULT_PROMPT_MAX_CHARS = 100_000
 
 import type { Agent } from "@xone/agent/agent"
-import { Redact } from "@xone/agent/redact"
 import { AgentSpec } from "@xone/agent/agent-spec"
 import type { Config } from "@xone/agent/config"
 import { Engine } from "@xone/agent/engine"
 import { Guard } from "@xone/agent/guard"
 import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
-import { ModelCapabilities } from "@xone/agent/model/capabilities"
-import { Input } from "@xone/agent/input"
 import { Model } from "@xone/agent/model"
-import { Prompts } from "@xone/agent/prompts"
 import { Store } from "@xone/agent/store"
-import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentPreview } from "@xone/contracts/agent-preview"
 import { AgentSuggestion as AgentSuggestionContract } from "@xone/contracts/agent-suggestion"
@@ -26,40 +21,42 @@ import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { AgentRelease } from "@xone/contracts/agent-release"
 import { AgentTest } from "@xone/contracts/agent-test"
 import { Api } from "@xone/contracts/api"
-import type { Completion as CompletionContract } from "@xone/contracts/completion"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import type { Catalog as CatalogContract } from "@xone/contracts/catalog"
 import type { Connection } from "@xone/contracts/connection"
-import { Id } from "@xone/contracts/id"
 import { Knowledge } from "@xone/contracts/knowledge"
 import { Manifest } from "@xone/contracts/manifest"
 import { Marketplace } from "@xone/contracts/marketplace"
-import type { ModelChoice } from "@xone/contracts/model-choice"
 import { Memory } from "@xone/contracts/memory"
 import type { OpenApi as OpenApiContract } from "@xone/contracts/openapi"
-import type { Permission } from "@xone/contracts/permission"
 import type { Preferences } from "@xone/contracts/preferences"
 import { Provider } from "@xone/contracts/provider"
-import type { ProviderSwitch as ProviderSwitchContract } from "@xone/contracts/provider-switch"
 import { Registry } from "@xone/contracts/registry"
 import { Release as ReleaseContract } from "@xone/contracts/release"
 import type { RunAudit as RunAuditContract } from "@xone/contracts/run-audit"
 import type { Run } from "@xone/contracts/run"
 import { Score } from "@xone/contracts/score"
 import { Secret } from "@xone/contracts/secret"
-import type { Session } from "@xone/contracts/session"
 import { Settings } from "@xone/contracts/settings"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { Trigger } from "@xone/contracts/trigger"
 import { Usage } from "@xone/contracts/usage"
-import { Webhook } from "@xone/contracts/webhook"
 import { Integration } from "@xone/contracts/integration"
-import { HttpRequest } from "@xone/tools/http-request"
 import { Native } from "@xone/tools/native"
 
 import { Access } from "./access"
+import { Admissions } from "./admission"
+import { AgentAccess } from "./agent-access"
+import { AgentCompiler } from "./agent-compiler"
+import { AgentFreeze } from "./agent-freeze"
+import { AgentGuardrails } from "./agent-guardrails"
+import { AgentParts } from "./agent-parts"
+import { AgentRecovery } from "./agent-recovery"
+import { CompiledAgents } from "./compiled-agents"
+import { ReleaseWebhooks } from "./release-webhooks"
+import { RunHost } from "./run-host"
 import { AgentTestStore } from "./agent-test-store"
 import { AgentTests } from "./agent-tests"
 import { AgentDefinitions } from "./agent-definitions"
@@ -78,8 +75,6 @@ import { AuditStore } from "./audit-store"
 import type { IdentityStore } from "./identity-store"
 import { Extract } from "./extract"
 import { FileStore } from "./file-store"
-import { SkillFiles } from "./file-store/skill-files"
-import { Hash } from "./hash"
 import { KnowledgeBases } from "./knowledge-bases"
 import { MemorySemantic } from "./memory-semantic"
 import { KnowledgeStore } from "./knowledge-store"
@@ -96,16 +91,8 @@ import { Toolboxes } from "./toolboxes"
 import { Triggers } from "./triggers"
 import { ChatPreferences } from "./chat-preferences"
 import { UserSecrets } from "./user-secrets"
-import {
-  inUse,
-  subagentRefID,
-  zodErrors,
-  webhookSecretName,
-  type ReleasedAgent,
-  type WebhookFact,
-} from "./domains/shared"
+import { inUse, turnStart, zodErrors } from "./domains/shared"
 import { McpServers } from "./mcp-servers"
-import { OpenUI } from "./openui"
 import { MemoryApi } from "./memory-api"
 import { MemoryPolicy } from "./memory-policy"
 import { MemoryStore } from "./memory-store"
@@ -115,10 +102,6 @@ import { PlatformSettings } from "./platform-settings"
 import { Providers } from "./providers"
 import { RegistryItems } from "./registry-items"
 import { RateLimit } from "./rate-limit"
-import { Release } from "./release"
-import { Routing } from "./routing"
-import { ProviderSwitch } from "./provider-switch"
-import { Completion } from "./completion"
 import { Sampling } from "./sampling"
 import { Scores } from "./scores"
 import { ScoreStore } from "./score-store"
@@ -126,7 +109,6 @@ import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
 import { ToolboxStore } from "./toolbox-store"
-import { Webhooks } from "./webhooks"
 import type { Integrations } from "./integrations"
 import { TriggerStore } from "./trigger-store"
 import { WorkspaceStore } from "./workspace-store"
@@ -135,17 +117,6 @@ import { Workspaces } from "./workspaces"
 export type CompiledInfo = Extract<AgentSpec.Compiled, { agent: Agent.Info }> & {
   ceilingSource: AgentContract.Effective["ceiling"]
 }
-
-type AgentSelector =
-  | number
-  | "draft"
-  | {
-      label?: string
-      version?: number
-      draft?: boolean
-      /** Policy versions to keep while prompts, skills and other parts follow their live labels. */
-      policyPins?: Run.PartPin[]
-    }
 
 export interface Options {
   /** Runs, their events and sessions. The caller opens every store and closes it. */
@@ -426,8 +397,6 @@ export type RunCaller =
       asksWait?: boolean
     }
   | { transport: "cron" | "webhook"; triggerID: string; runAs: string }
-
-type PersonCaller = Extract<RunCaller, { actor: Auth.Actor }>
 
 /** What a caller may choose about a run. */
 export type RunRequest = Pick<
@@ -1202,34 +1171,49 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const options = trackWrites(input, changed)
   const workspaceRef: { current?: Workspaces.Service } = {}
   const agentMaps = await Definitions.agents(options.agents)
-  const { specs, specRevisions, agentMaintainers, agentVersionRecords, agentLabels, agentRouting } = agentMaps
+  const { specs, specRevisions, agentMaintainers } = agentMaps
+  const known = Definitions.queries(agentMaps)
+  const { versionRecordOfAgent, latestVersionOfAgent, usersOf, releaseUsersOf } = known
+  const access = AgentAccess.create({ maintainers: agentMaintainers, workspaces: () => workspaces })
+  const { requireAgentMaintainer, requireAgentRead, importTarget, foreignReferences } = access
+  const webhooks = ReleaseWebhooks.create({
+    options,
+    settings: () => state.settings,
+    resolveEnv: (name) => envResolver.resolve(name),
+    approvedInternalHosts: () => approvedInternalHosts(),
+  })
+  const guardrails = AgentGuardrails.create({
+    options,
+    settings: () => state.settings,
+    providerModel: (provider, model) => providerModel(provider, model),
+    redactionValues: () => redactionValues(),
+  })
   const registryItems = await RegistryItems.create({
     store: options.registry,
     files: options.files,
     userName: options.userName,
     settings: () => state.settings,
     ceilingID: () => state.ceiling,
-    ceiling: () => ceiling(),
+    ceiling: () => parts.ceiling(),
     promptMaxChars,
     workspaces: () => workspaces,
     provider: (id) => providerRecords.get(id),
     providerKeyError: (id) => providerKeyErrors.get(id),
     usersOf,
     releaseUsersOf,
-    compileGuardrail,
+    compileGuardrail: guardrails.compile,
     redactionValues: () => redactionValues(),
     listCases: (agentID) => agentTestStore.listCases(agentID),
     runCase: (agentID, input) => agentTests.runCase(agentID, input),
-    emitWebhook,
+    emitWebhook: webhooks.emit,
     serialize,
-    refresh,
-    recompileLabelFollowers,
-    recompileItemConsumers,
+    refresh: () => agents.refresh(),
+    recompileLabelFollowers: (id, label) => agents.recompileLabelFollowers(id, label),
+    recompileItemConsumers: (id) => agents.recompileItemConsumers(id),
     importTarget,
   })
   const { items, itemMaintainers, itemHistory, itemVersions, manifestItems } = registryItems
   const { fileOf, resolvedVersionOf } = registryItems
-  const routingRandom = options.random ?? Math.random
 
   const configState = await options.registry.state()
   const state: {
@@ -1243,29 +1227,28 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     settings: configState.settings.value,
     settingsRevision: configState.settings.revision,
   }
+  const parts = AgentParts.create({
+    items,
+    itemHistory,
+    itemVersions,
+    settings: () => state.settings,
+    ceilingID: () => state.ceiling,
+  })
+  const { ceiling } = parts
   const approvedInternalHosts = () => state.settings.egress.approvedInternalHosts
   const isAdminOwner = options.isAdminOwner ?? (() => true)
   const effectiveEnvFallback = (ownerID: string | null, envFallback: boolean) =>
     Secrets.envFallbackAllowed(ownerID, envFallback, isAdminOwner)
   const sessionScoped = new AsyncLocalStorage<{ runID: string }>()
   const runSecrets = new Map<string, string[]>()
-  const secretNames = () => [
-    ...state.settings.registry.allowEnv,
-    ...[...toolboxVersions.values()]
-      .flat()
-      .filter((version) => effectiveEnvFallback(version.ownerID, version.envFallback))
-      .flatMap((version) => version.spec.sources)
-      .flatMap((source) =>
-        source.type === "api" || source.type === "openapi"
-          ? source.credentials.map((credential) => credential.secret)
-          : [],
-      ),
-    ...[...connectionRecords.values()].flatMap((record) => {
-      if (!record.secret || !record.envFallback) return []
-      const head = toolboxHeads.get(record.toolboxID)
-      return head && effectiveEnvFallback(head.ownerID, head.envFallback) ? [record.secret] : []
-    }),
-  ]
+  const secretNames = () =>
+    UserSecrets.envNames({
+      allowEnv: state.settings.registry.allowEnv,
+      toolboxVersions,
+      toolboxHeads,
+      connectionRecords,
+      envFallback: effectiveEnvFallback,
+    })
   // Every write goes through this: the API, the agent's memory tool and background extraction.
   const semanticMemory = MemorySemantic.create({
     store: options.memoryStore ?? MemoryStore.memory(),
@@ -1282,16 +1265,12 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     guards: () => [
       ...state.settings.guardrails.flatMap((id) => {
         const item = items.get(id)
-        return item?.kind === "guardrail" ? [compileGuardrail(item, itemVersions.get(id) ?? 1)] : []
+        return item?.kind === "guardrail" ? [guardrails.compile(item, itemVersions.get(id) ?? 1)] : []
       }),
       ...Guardrail.memoryDefaults(redactionValues),
     ],
   })
-  /** When the conversation turn behind a run began; a sub-agent's run belongs to its parent's turn. */
-  const turnStartedAt = async (runID: string): Promise<string | undefined> => {
-    const run = await options.runs.get(runID)
-    return run?.parentRunID ? turnStartedAt(run.parentRunID) : run?.createdAt
-  }
+  const turnStartedAt = (runID: string) => turnStart(options.runs, runID)
   const knowledge = await KnowledgeBases.create({
     store: options.knowledgeStore,
     files: options.files,
@@ -1303,7 +1282,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     reranker: () => state.settings.knowledge.reranker,
     ocr: () => state.settings.knowledge.ocr,
     approvedInternalHosts,
-    resolveSecret: resolveGuardrailSecret,
+    resolveSecret: guardrails.resolveSecret,
     provider: (id) => {
       const record = providerRecords.get(id)
       const apiKey = providerKeys.get(id)
@@ -1320,7 +1299,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       return users.length ? inUse(["id"], "Used by", users) : undefined
     },
     serialize,
-    refresh,
+    refresh: () => agents.refresh(),
     zodErrors,
     hidden: (baseID, actor) => workspaceRef.current?.hides("knowledge", baseID, actor) ?? false,
     reach: (actor, workspaceID) => workspaceRef.current?.reach("knowledge", actor, workspaceID) ?? (() => true),
@@ -1343,9 +1322,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const knowledgeCanRead = knowledge.canRead
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
   const agentTestStore = options.agentTests ?? AgentTestStore.memory()
-  /** Values resolved for HTTP guardrail credentials, kept for redacting records, events and test results. */
-  const guardrailSecrets = new Map<string, string>()
-  const webhookSecrets = new Map<string, string>()
   const providers = await Providers.create({
     store: options.providers,
     secretBox,
@@ -1357,7 +1333,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     guardrails: () => [...items.values()].filter((item): item is Registry.Of<"guardrail"> => item.kind === "guardrail"),
     listCases: (agentID) => agentTestStore.listCases(agentID),
     serialize,
-    refresh,
+    refresh: () => agents.refresh(),
     resume: () => semanticMemory.resume(),
     recordConfig,
   })
@@ -1388,7 +1364,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     reloaded: async () => {
       await refreshConnections()
       await refreshProviders()
-      refresh()
+      agents.refresh()
     },
     serialize,
     recordConfig,
@@ -1405,8 +1381,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       ...new Set([
         ...secrets.values(),
         ...providerKeys.values(),
-        ...guardrailSecrets.values(),
-        ...webhookSecrets.values(),
+        ...guardrails.secrets.values(),
+        ...webhooks.secrets.values(),
         ...(workspaceRef.current?.secretValues() ?? []),
       ]),
     ]
@@ -1439,85 +1415,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     hidden: (toolboxID, actor) => workspaceRef.current?.hides("toolbox", toolboxID, actor) ?? false,
   })
   const { connectionRecords, refreshConnections, unwatchConnections, pickConnection, connectionState } = connections
-  /** Resolves one webhook target's signing secret from the server resolver, then the environment. */
-  async function resolveWebhookSecret(name: string) {
-    let value: string | undefined
-    if (options.resolveSecret) {
-      try {
-        value = await options.resolveSecret(name)
-      } catch {
-        value = undefined
-      }
-    }
-    if (value === undefined || value.length === 0) {
-      try {
-        value = envResolver.resolve(name)
-      } catch {
-        value = undefined
-      }
-    }
-    if (value === undefined || value.length === 0) {
-      webhookSecrets.delete(name)
-      return undefined
-    }
-    webhookSecrets.set(name, value)
-    return value
-  }
-
-  /**
-   * Delivers one signed publish or label-move fact to every matching admin-configured target. Delivery is
-   * best-effort: failures never fail or roll back the publish or label move, and no secret value is ever written to
-   * the payload, headers, history or error text.
-   */
-  async function emitWebhook(fact: WebhookFact) {
-    try {
-      const targets = (state.settings.webhooks?.targets ?? []).filter((target) => Webhook.matches(target, fact.event))
-      if (!targets.length) return
-      const payload = Webhook.Payload.parse({
-        event: fact.event,
-        type: fact.event,
-        action: fact.action,
-        item: { id: fact.itemID, kind: fact.kind, name: fact.name },
-        itemID: fact.itemID,
-        kind: fact.kind,
-        name: fact.name,
-        version: fact.version,
-        label: fact.label,
-        hash: fact.hash,
-        time: new Date().toISOString(),
-        ...(fact.actor === undefined ? {} : { actor: fact.actor }),
-        ...(fact.from === undefined ? {} : { from: fact.from }),
-        ...(fact.reason === undefined ? {} : { reason: fact.reason }),
-      })
-      const rawBody = Webhooks.encode(payload)
-      const eventID = Id.create("webhookEvent")
-      const timestamp = String(Math.floor(Date.now() / 1000))
-      await Promise.allSettled(
-        targets.map(async (target) => {
-          const secretName = webhookSecretName(target)
-          if (!secretName) return
-          const secret = await resolveWebhookSecret(secretName)
-          if (!secret) return
-          const url = new URL(target.url)
-          await HttpRequest.send({
-            url,
-            method: "POST",
-            headers: Webhooks.headers(target, secret, fact.event, rawBody, eventID, timestamp),
-            body: rawBody,
-            policy: {
-              allowHosts: [url.hostname],
-              approvedInternalHosts: [...approvedInternalHosts(), url.hostname],
-            },
-            timeoutMs: options.webhookTimeoutMs ?? 5000,
-            maxBytes: 8 * 1024,
-            maxRedirects: 2,
-          })
-        }),
-      )
-    } catch {
-      // Delivery is best-effort and never changes the outcome of a publish or label move.
-    }
-  }
   const mcp = McpServers.pool(
     options.env ?? {},
     () => state.settings.registry.allowEnv,
@@ -1531,14 +1428,14 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     agents: () => specs.values(),
     releaseUsersOf,
     ceiling,
-    refresh,
+    refresh: () => agents.refresh(),
     serialize,
     mcp,
     secrets,
     syncSecret,
     effectiveEnvFallback,
     redactionValues,
-    guardrailSecrets,
+    guardrailSecrets: guardrails.secrets,
     runSecrets,
     sessionScoped,
     memoryStore,
@@ -1601,41 +1498,71 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     [...knowledgeRecords.values()].map((base) => base.id),
   )
   await workspaces.backfill("connection", [...connectionRecords.keys()])
-  const compiled = new Map<string, CompiledInfo>()
-  const pinnedCompiled = new Map<string, CompiledInfo | null>()
-  /** What each compiled `route` selects from, so a preview can ask it about another region or role. */
-  const routingTables = new WeakMap<NonNullable<Agent.Info["route"]>, Routing.Table>()
-  const broken = new Map<string, FieldError[]>()
-  const compileKey = (id: string, version: number | "draft") => `${id}:${version}`
   // Writes run one at a time, so a name check and its insert cannot interleave with another's.
   let writing: Promise<unknown> = Promise.resolve()
   let closed = false
+  const compiler = AgentCompiler.create({
+    options,
+    definitions: agentMaps,
+    parts,
+    items,
+    itemVersions,
+    settings: () => state.settings,
+    ceilingID: () => state.ceiling,
+    fileOf,
+    knowledgeBase: (id) => knowledgeRecords.get(id),
+    providers: providerRecords,
+    providerKeys,
+    providerKeyErrors,
+    capabilities: resolvedCapabilities,
+    toolboxCatalog,
+    toolboxVersionCatalog,
+    compileGuardrail: guardrails.compile,
+    judgeModel: (provider, name) => host.modelFor({ provider }, name),
+  })
+  const { compile, dependentFailure, switchApprovals } = compiler
+  const releaseCompiler = AgentFreeze.create({
+    definitions: agentMaps,
+    parts,
+    compiler,
+    items,
+    itemHistory,
+    itemVersions,
+    settings: () => state.settings,
+    ceilingID: () => state.ceiling,
+    providers: providerRecords,
+    knowledgeBase: (id) => knowledgeRecords.get(id),
+    canReadKnowledge: knowledgeCanRead,
+    toolboxHeads,
+    canReadHead,
+    versionsOf,
+  })
+  const { resolveNode, compileNode, withPartVersions, freeze } = releaseCompiler
+  const agents = CompiledAgents.create({
+    options,
+    definitions: agentMaps,
+    parts,
+    compiler,
+    compileNode,
+    items,
+    settings: () => state.settings,
+    ceilingID: () => state.ceiling,
+    recover: (info) => recovery.restoreAgent(info),
+  })
+  const { registry } = agents
+  const recovery = AgentRecovery.create({
+    options,
+    definitions: agentMaps,
+    parts,
+    compiler,
+    compileNode,
+    items,
+    recoverPins,
+    operationNameForPin,
+    versionsOf,
+  })
   await registryItems.migrateSkillFiles()
-  refresh()
-
-  type RegistryWithResolve = Agent.Registry & {
-    get(id: string, selector?: AgentSelector): Agent.Info | undefined
-    resolveAgent(id: string, selector?: AgentSelector): Promise<Agent.Info | undefined>
-  }
-  const registry: RegistryWithResolve = {
-    get(id: string, selector?: AgentSelector) {
-      const found = compiledFor(id, selector)
-      return found && agentWithCurrentName(id, found.agent)
-    },
-    resolveAgent: (id, selector) => resolveAgentFor(id, selector),
-    list: () =>
-      [...specs.keys()].flatMap((id) => {
-        const found = compiledFor(id)
-        return found ? [agentWithCurrentName(id, found.agent)] : []
-      }),
-    default() {
-      const primary = registry.list().filter((agent) => agent.mode !== "subagent")
-      return primary.find((agent) => agent.name === state.settings.defaultAgent) ?? primary[0]
-    },
-    recover(info) {
-      return restoreAgent(info)
-    },
-  }
+  agents.refresh()
   const runs = RunRedaction.wrap({
     runs: options.runs,
     agents: options.agents,
@@ -1661,10 +1588,20 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     changed: async (before, after) => {
       if (mcpSettingsChanged(before, after)) await reconnectToolboxMcp()
     },
-    refresh,
+    refresh: agents.refresh,
     resume: () => semanticMemory.resume(),
     recordConfig,
   })
+  const admissions = Admissions.create({
+    options,
+    definitions: agentMaps,
+    workspaces,
+    runs,
+    automation: () => automation,
+    defaultAgentID: () => registry.default()?.id,
+    resolveAgent: agents.resolveAgentFor,
+  })
+  const { admitRun, requireRunRights, selectAgent } = admissions
   const automation = Triggers.create({
     store: options.triggers ?? TriggerStore.memory(),
     rateLimit: options.rateLimit ?? RateLimit.memory(),
@@ -1680,129 +1617,27 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     serialize,
     recordConfig,
   })
-  const ephemeral = Redact.ephemeral((runID) => runSecrets.get(runID) ?? redactionValues())
-  /** Why a run may no longer make tool calls: whoever gave it its authority no longer has it. */
-  async function authorizeCall(run: Run.Info, approvedBy?: string): Promise<string | undefined> {
-    const user = run.userID === undefined ? undefined : await options.activeUser?.(run.userID)
-    if (options.activeUser && run.userID !== undefined) {
-      if (!user) return "The user of this run is no longer active."
-      const maintainers = agentMaintainers.get(run.agentID) ?? []
-      if (user.role !== "admin" && !workspaces.memberOfAgent(run.agentID, run.userID))
-        return "The user of this run no longer belongs to its workspace."
-      if (run.snapshot?.target.kind === "draft" && user.role !== "admin" && !maintainers.includes(run.userID))
-        return "The user of this run may no longer run this agent's draft."
-    }
-    // Only the run's user or an admin may answer for it.
-    if (options.activeUser && approvedBy !== undefined && approvedBy !== run.userID) {
-      if ((await options.activeUser(approvedBy))?.role !== "admin")
-        return "The person who approved this call may no longer approve it."
-    }
-    return automation.runRefusal(run)
-  }
-
-  const host = Host.create(config, registry, {
-    currentProvider,
-    store: runs,
-    authorize: authorizeCall,
-    approveSwitch: async (input) =>
-      ProviderSwitch.refusal({
-        ...input,
-        approvals: switchApprovals(),
-        maxTokens:
-          input.agent.maxOutputTokens ?? (input.agent as ReleasedAgent).release?.maxTokens ?? state.settings.maxTokens,
-      }),
-    model: options.model,
-    workspaceFiles: async (runID) => {
-      const artifacts = options.native.artifacts
-      if (!artifacts) return []
-      const files = artifacts.listWorkspace ? await artifacts.listWorkspace(runID) : await artifacts.list(runID)
-      return files.map((file) => ({
-        filename: file.filename,
-        ...(file.mediaType === undefined ? {} : { mediaType: file.mediaType }),
-      }))
-    },
-    memory: async ({ agent, userID, task, budgetChars, mode }) => {
-      if (userID !== undefined && (await memoryStore.preferences(userID)).optedOut) return []
-      const settings = agent.memory ?? Memory.DEFAULT_SETTINGS
-      const sharedNamespace = Memory.sharedNamespace(agent.id)
-      const shared =
-        (settings.shared?.access ?? "none") === "none"
-          ? []
-          : await MemoryStore.recall(memoryStore, sharedNamespace, { task, budgetChars, mode })
-      const used = shared.reduce((sum, entry) => sum + entry.text.length, 0)
-      const personalNamespace = Memory.namespace(settings, {
-        ...(userID === undefined ? {} : { userID }),
-        agentID: agent.id,
-      })
-      const remaining = Math.max(0, budgetChars - used)
-      const personal =
-        personalNamespace && personalNamespace !== sharedNamespace
-          ? await MemoryStore.recall(memoryStore, personalNamespace, { task, budgetChars: remaining, mode })
-          : []
-      return [
-        ...shared.map((entry) => ({
-          id: entry.id,
-          text: Memory.promptText(entry),
-          shared: true as const,
-          pinned: entry.pinned,
-        })),
-        ...personal.map((entry) => ({ id: entry.id, text: Memory.promptText(entry), pinned: entry.pinned })),
-      ]
-    },
-    settings: (agent?: Host.Choice): Host.Settings => {
-      const base = { ...state.settings, ...(agent as ReleasedAgent | undefined)?.release }
-      const switched = (agent as Agent.Info | undefined)?.approvedSwitch
-      const fallbacks = (switched?.alternatives ?? agent?.fallbacks ?? []).flatMap((fallback) => {
-        const record = providerRecords.get(fallback.provider)
-        const apiKey = providerKeys.get(fallback.provider)
-        if (!record || apiKey === undefined) return []
-        const price = record.info.pricing?.[fallback.model]
-        return [
-          {
-            kind: record.info.kind,
-            api: record.info.api,
-            providerID: fallback.provider,
-            model: fallback.model,
-            capabilities: ModelCapabilities.of(record.info, fallback.model),
-            apiKey,
-            ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
-            ...(price ? { price } : {}),
-          },
-        ]
-      })
-      if (!agent?.provider) return base
-      const record = providerRecords.get(agent.provider)
-      const apiKey = providerKeys.get(agent.provider)
-      const model = agent.model ?? record?.info.models[0]
-      if (!record || apiKey === undefined || model === undefined) return base
-      const price = record.info.pricing?.[model]
-      return {
-        ...base,
-        provider: {
-          kind: record.info.kind,
-          api: record.info.api,
-          providerID: agent.provider,
-          model,
-          capabilities: ModelCapabilities.of(record.info, model),
-          apiKey,
-          ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
-          ...(price ? { price } : {}),
-        },
-        ...(fallbacks.length ? { fallbacks } : {}),
-        ...(switched ? { approvedSwitch: true } : {}),
-      }
-    },
-    ...(options.attachments ? { attachments: options.attachments } : {}),
-    // The run's own list also holds its connections' tokens, which the store redacts.
-    knownSecrets: (runID) => [...(runSecrets.get(runID) ?? []), ...redactionValues()],
-    secretsOf: async (userIDs) => {
-      // A secret saved through another process counts too.
-      await userSecrets.refresh()
-      return [...redactionValues(), ...userIDs.flatMap((userID) => secrets.valuesFor(userID))]
-    },
-    redactEphemeral: (runID, event) => ephemeral.redact(runID, event),
-    flushEphemeral: (runID) => ephemeral.flush(runID),
-  })
+  const host = Host.create(
+    config,
+    registry,
+    RunHost.create({
+      options,
+      runs,
+      maintainers: agentMaintainers,
+      workspaces,
+      runRefusal: (run) => automation.runRefusal(run),
+      currentProvider,
+      providers: providerRecords,
+      providerKeys,
+      switchApprovals,
+      memoryStore,
+      settings: () => state.settings,
+      secrets,
+      refreshSecrets: () => userSecrets.refresh(),
+      runSecrets,
+      redactionValues,
+    }),
+  )
 
   const scoring = Scores.create({
     store: options.scores ?? ScoreStore.memory(),
@@ -1833,7 +1668,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     spec: (agentID) => specs.get(agentID),
     specRevision: (agentID) => specRevisions.get(agentID),
     item: (id) => items.get(id),
-    itemAtVersion,
+    itemAtVersion: parts.itemAtVersion,
     resolveNode,
     compileNode,
     withPartVersions,
@@ -1878,14 +1713,14 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     importTarget,
     foreignReferences,
     compile,
-    draftCompiled: (agentID) => compiled.get(compileKey(agentID, "draft")),
-    draftFailure: (agentID) => broken.get(compileKey(agentID, "draft")),
-    compiledFor,
-    withChildren,
-    subagentCompiledErrors,
+    draftCompiled: agents.draftCompiled,
+    draftFailure: agents.draftFailure,
+    compiledFor: agents.compiledFor,
+    withChildren: agents.withChildren,
+    subagentCompiledErrors: agents.subagentCompiledErrors,
     switchApprovals,
     dependentFailure,
-    resolvePolicyRef: (ref) => resolvePartRef(ref, "policy"),
+    resolvePolicyRef: (ref) => parts.resolvePartRef(ref, "policy"),
     freeze,
     publishLabels: () => releases.publishLabels(),
     autoPromote: () => releases.autoPromote(),
@@ -1894,7 +1729,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     removeTriggers: (agentID) => automation.removeForAgent(agentID),
     removeCases: (agentID) => agentTestStore.removeForAgent(agentID),
     recordConfig,
-    refresh,
+    refresh: agents.refresh,
     serialize,
   })
   const { draftConflict, draftErrors } = definitions
@@ -1930,12 +1765,12 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     canReadKnowledge: knowledgeCanRead,
     versionRecordOfAgent,
     draftErrors,
-    authModesOf,
+    authModesOf: compiler.authModesOf,
     requireRunRights,
     selectAgent,
-    routingTables,
-    factsOf,
-    approvedModel,
+    routingTables: compiler.routingTables,
+    factsOf: compiler.factsOf,
+    approvedModel: compiler.approvedModel,
   })
 
   const releases = AgentReleases.create({
@@ -1955,8 +1790,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     draftConflict,
     listCases: (agentID) => agentTestStore.listCases(agentID),
     runQueued: (agentID, input) => agentTests.run(agentID, input),
-    emitWebhook,
-    refresh,
+    emitWebhook: webhooks.emit,
+    refresh: agents.refresh,
     serialize,
     recordConfig,
   })
@@ -1979,7 +1814,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     publishLabels,
     autoPromote,
     publishVersionFor,
-    refresh,
+    refresh: agents.refresh,
     serialize,
   })
 
@@ -1992,7 +1827,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
     item: (id) => items.get(id),
     serialize,
-    refresh,
+    refresh: agents.refresh,
     recordConfig,
   })
 
@@ -2024,15 +1859,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   await knowledge.resume()
   semanticMemory.resume()
 
-  const baseCreateSession = host.engine.createSession
-  host.engine.createSession = async (input = {}, userID) => {
-    const route = pickSessionRoute(input)
-    const created = route
-      ? await baseCreateSession({ ...input, version: route.version }, userID)
-      : await baseCreateSession(input, userID)
-    if (route) await options.agents.recordSessionLabel(created.id, route.label)
-    return route ? { ...created, label: route.label } : created
-  }
+  agents.routeSessions(host.engine, (sessionID, label) => options.agents.recordSessionLabel(sessionID, label))
 
   return {
     ...host,
@@ -2094,2124 +1921,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
   }
 
-  function requireAgentMaintainer(agentID: string, actor: Auth.Actor): void {
-    if (workspaces.hides("agent", agentID, actor)) throw new Access.ForbiddenError("Workspace role required")
-    workspaces.requireBuilder("agent", agentID, actor)
-    Access.requireAgentMaintainer(agentMaintainers.get(agentID) ?? [], actor)
-  }
-
-  function requireAgentRead(agentID: string, actor: Auth.Actor): void {
-    if (workspaces.hides("agent", agentID, actor)) throw new Access.ForbiddenError("No agent with that ID")
-    Access.requireAgentRead(agentMaintainers.get(agentID) ?? [], actor)
-  }
-
-  /** Rebuild a live registry item's body from an immutable published version snapshot without changing the head. */
-  function itemAtVersion(
-    live: Registry.Item,
-    record: RegistryStore.VersionRecord,
-  ): { item: Registry.Item } | { error: string } {
-    if (live.kind === "skill") {
-      const body = typeof record.spec.body === "string" ? record.spec.body : ""
-      const description = typeof record.spec.description === "string" ? record.spec.description : live.description
-      return {
-        item: {
-          ...live,
-          description,
-          spec: { body, files: SkillFiles.fromSnapshot(record.spec), ...Registry.skillTerms(record.spec) },
-        },
-      }
-    }
-    if (live.kind === "prompt") {
-      const parsed = Registry.PromptSpec.safeParse(record.spec)
-      if (!parsed.success) return { error: `Invalid prompt snapshot for version ${record.version}` }
-      return { item: { ...live, spec: parsed.data } }
-    }
-    if (live.kind === "policy") {
-      const parsed = Registry.PolicySpec.safeParse(record.spec)
-      if (!parsed.success) return { error: `Invalid policy snapshot for version ${record.version}` }
-      return { item: { ...live, spec: parsed.data } }
-    }
-    return { item: live }
-  }
-
-  function latestVersionOfAgent(id: string): AgentStore.VersionRecord | undefined {
-    return agentVersionRecords.get(id)?.at(-1)
-  }
-
-  function versionRecordOfAgent(id: string, version: number): AgentStore.VersionRecord | undefined {
-    return agentVersionRecords.get(id)?.find((record) => record.version === version)
-  }
-
-  /**
-   * Whether an import writes over `existing` or creates something new. Another workspace's resource named by ID does
-   * not exist; one found by name is only a taken name, unless an install admin imports without choosing a workspace.
-   */
-  function importTarget<T extends { id: string }>(
-    kind: "agent" | "registry",
-    existing: T | undefined,
-    byID: boolean,
-    actor: Auth.Actor | undefined,
-  ): { existing?: T; workspaceID: string; taken?: boolean } {
-    if (!workspaces.enforced() || !actor)
-      return { ...(existing ? { existing } : {}), workspaceID: workspaces.defaultID() }
-    if (existing && (byID || (Access.isAdmin(actor) && workspaces.requested() === undefined))) {
-      if (workspaces.hides(kind, existing.id, actor)) return { workspaceID: workspaces.defaultID() }
-      return { existing, workspaceID: workspaces.workspaceOf(kind, existing.id) }
-    }
-    const workspaceID = workspaces.targetWorkspace(actor)
-    if (!existing) return { workspaceID }
-    return workspaces.workspaceOf(kind, existing.id) === workspaceID
-      ? { existing, workspaceID }
-      : { workspaceID, taken: true }
-  }
-
-  /** Every stored or published agent definition passes here: it may name only resources of its own workspace. */
-  function foreignReferences(spec: AgentSpecContract.Info, workspaceID: string): FieldError[] {
-    if (!workspaces.enforced()) return []
-    const outside = (kind: "agent" | "toolbox" | "registry" | "knowledge") => (id: string) =>
-      workspaces.workspaceOf(kind, id) !== workspaceID
-    const parts = (refs: readonly AgentSpecContract.PartRef[]) => refs.map(AgentSpec.partID).some(outside("registry"))
-    const fields: [string, boolean][] = [
-      ["tools", spec.tools.flatMap((ref) => ("toolbox" in ref ? [ref.toolbox] : [])).some(outside("toolbox"))],
-      ["knowledgeBases", (spec.knowledgeBases ?? []).some(outside("knowledge"))],
-      ["prompts", parts(spec.prompts)],
-      ["routing", parts(AgentSpecContract.promptRefs({ prompts: [], routing: spec.routing }))],
-      ["skills", parts(spec.skills)],
-      ["policies", parts(spec.policies)],
-      ["guardrails", (spec.guardrails ?? []).some(outside("registry"))],
-      ["subagents", spec.subagents.map(subagentRefID).some(outside("agent"))],
-    ]
-    return fields
-      .filter(([, foreign]) => foreign)
-      .map(([field]) => ({ path: [field], message: "An agent may use only resources in its own workspace" }))
-  }
-
-  /** Rejects an agent save when the new version would make a dependent that follows a moved label fail to compile. */
-  function dependentFailure(
-    targetID: string,
-    candidate: AgentSpecContract.Info,
-    labels: readonly string[],
-  ): string | undefined {
-    const keyFor = (ref: AgentSpecContract.SubagentRef): string | undefined => {
-      if (subagentRefID(ref) !== targetID) return undefined
-      const selector = subagentRefSelector(ref)
-      if (!("label" in selector) || !labels.includes(selector.label)) return undefined
-      return subagentRefKey(ref)
-    }
-    const candidates = [...specs.values(), ...[...agentVersionRecords.values()].flat().map((record) => record.spec)]
-    for (const spec of candidates) {
-      if (spec.id === targetID) continue
-      const keys = [
-        ...new Set(
-          spec.subagents.flatMap((ref) => {
-            const key = keyFor(ref)
-            return key ? [key] : []
-          }),
-        ),
-      ]
-      if (!keys.length) continue
-      const targets = new Map(keys.map((key) => [key, { spec: candidate }]))
-      if ("errors" in compile(spec, undefined, { subagentTargets: targets })) return spec.name
-    }
-    return undefined
-  }
-
-  function subagentRefSelector(ref: AgentSpecContract.SubagentRef): { label: string } | { version: number } {
-    if (typeof ref === "string") return { label: "production" }
-    return "version" in ref ? { version: ref.version } : { label: ref.label }
-  }
-
-  function subagentRefKey(ref: AgentSpecContract.SubagentRef): string {
-    const selector = subagentRefSelector(ref)
-    return "version" in selector
-      ? `${subagentRefID(ref)}|version:${selector.version}`
-      : `${subagentRefID(ref)}|label:${selector.label}`
-  }
-
-  function resolveSubagentRef(
-    ref: AgentSpecContract.SubagentRef,
-  ): { spec: AgentSpecContract.Info; version: number } | { error: string } {
-    const id = subagentRefID(ref)
-    const draft = specs.get(id)
-    const versions = agentVersionRecords.get(id) ?? []
-    if (!draft && !versions.length) return { error: `Unknown agent '${id}'` }
-    const selector = subagentRefSelector(ref)
-    if ("version" in selector) {
-      const record = versions.find((entry) => entry.version === selector.version)
-      if (!record)
-        return {
-          error: `Agent '${draft?.name ?? id}' has no published version ${selector.version}`,
-        }
-      return { spec: record.spec, version: record.version }
-    }
-    const version = agentLabels.get(id)?.[selector.label]
-    if (version === undefined)
-      return {
-        error: `Agent '${draft?.name ?? id}' has no published version at label '${selector.label}'`,
-      }
-    const record = versions.find((entry) => entry.version === version)
-    if (!record)
-      return {
-        error: `Agent '${draft?.name ?? id}' has no published version ${version} at label '${selector.label}'`,
-      }
-    return { spec: record.spec, version: record.version }
-  }
-
-  type PartKind = "prompt" | "skill" | "policy"
-  interface ResolvedPart {
-    kind: PartKind
-    id: string
-    name: string
-    version: number
-    label?: string
-    hash: string
-    item: Registry.Item
-    deprecated: boolean
-  }
-  type PartResolution =
-    { kind: "ok"; part: ResolvedPart } | { kind: "wrong"; item: Registry.Item } | { kind: "error"; message: string }
-
-  /** Resolves one registry part reference to the item snapshot at its label pointer or exact version. */
-  function resolvePartRef(ref: AgentSpecContract.PartRef, kind: PartKind): PartResolution {
-    const id = AgentSpec.partID(ref)
-    if (typeof ref === "string") return resolvePart(id, kind, { label: Registry.DEFAULT_LABEL })
-    if ("label" in ref) return resolvePart(id, kind, { label: ref.label })
-    return resolvePart(id, kind, { version: ref.version })
-  }
-
-  function resolvePart(id: string, kind: PartKind, target: { label: string } | { version: number }): PartResolution {
-    const live = items.get(id)
-    if (!live) return { kind: "error", message: `Unknown ${kind} '${id}'` }
-    if (live.kind !== kind) return { kind: "wrong", item: live }
-    const labels = "labels" in live && live.labels ? live.labels : {}
-    const version = "version" in target ? target.version : labels[target.label]
-    if (version === undefined)
-      return {
-        kind: "error",
-        message: `The ${kind} '${live.name}' has no label '${"label" in target ? target.label : ""}'`,
-      }
-    const record = itemHistory.get(id)?.get(version)
-    if (!record)
-      return {
-        kind: "error",
-        message:
-          "version" in target
-            ? `The ${kind} '${live.name}' has no published version ${version}`
-            : `The ${kind} '${live.name}' label '${target.label}' points at missing version ${version}`,
-      }
-    const item = versionItem(kind, id, record.spec, live)
-    if (!item) return { kind: "error", message: `The ${kind} '${live.name}' version ${version} cannot be rebuilt` }
-    return {
-      kind: "ok",
-      part: {
-        kind,
-        id,
-        name: live.name,
-        version,
-        ...("label" in target ? { label: target.label } : {}),
-        hash: record.hash,
-        item,
-        deprecated: Boolean(record.deprecated || record.deprecatedAt),
-      },
-    }
-  }
-
-  function resolveSpecParts(spec: AgentSpecContract.Info, versions?: ReadonlyMap<string, number>) {
-    const resolvedItems = new Map<string, Registry.Item>()
-    const failedIds = new Set<string>()
-    const failures = new Map<string, FieldError>()
-    const resolved = new Map<string, ResolvedPart>()
-    const pins: ResolvedPart[] = []
-    const warnings: FieldError[] = []
-    const fail = (path: (string | number)[], message: string, id?: string) => {
-      failures.set(path.join("."), { path, message })
-      if (id !== undefined) failedIds.add(id)
-    }
-    const accept = (part: ResolvedPart, path: (string | number)[]) => {
-      if (!resolvedItems.has(part.id)) resolvedItems.set(part.id, part.item)
-      const existing = resolved.get(part.id)
-      if (existing) {
-        if (existing.version !== part.version)
-          fail(
-            path,
-            `The ${part.kind} '${part.name}' is referenced at conflicting versions ${existing.version} and ${part.version}`,
-            part.id,
-          )
-        else if (part.deprecated)
-          warnings.push({ path, message: `The ${part.kind} '${part.name}' version ${part.version} is deprecated` })
-        return
-      }
-      resolved.set(part.id, part)
-      pins.push(part)
-      if (part.deprecated)
-        warnings.push({ path, message: `The ${part.kind} '${part.name}' version ${part.version} is deprecated` })
-    }
-    const resolveList = (refs: readonly AgentSpecContract.PartRef[], kind: PartKind, field: string) => {
-      refs.forEach((ref, index) => {
-        const path = [field, index]
-        const id = AgentSpec.partID(ref)
-        const version = versions?.get(id)
-        const result = version === undefined ? resolvePartRef(ref, kind) : resolvePart(id, kind, { version })
-        if (result.kind === "error") return fail(path, result.message, id)
-        if (result.kind === "wrong") {
-          if (!resolvedItems.has(id)) resolvedItems.set(id, result.item)
-          return
-        }
-        accept(result.part, path)
-      })
-    }
-    resolveList(spec.prompts, "prompt", "prompts")
-    resolveList(spec.skills, "skill", "skills")
-    resolveList(spec.policies, "policy", "policies")
-    let ceilingItem: Registry.Item | null = null
-    if (state.ceiling) {
-      const version = versions?.get(state.ceiling)
-      const result = resolvePart(
-        state.ceiling,
-        "policy",
-        version === undefined ? { label: Registry.DEFAULT_LABEL } : { version },
-      )
-      if (result.kind === "error") fail(["policies"], result.message, state.ceiling)
-      else if (result.kind === "ok") {
-        ceilingItem = result.part.item
-        accept(result.part, ["policies"])
-      }
-    }
-    return { items: resolvedItems, failedIds, failures, pins, warnings, ceilingItem }
-  }
-
-  type CompiledAgent = Exclude<ReturnType<typeof AgentSpec.compile>, { errors: FieldError[] }>
-
-  /** Resolves a classifier guardrail's Studio provider and model through the Model port. */
-  function classifierModel(target: Guardrail.ClassifierTarget): Model.Info {
-    if (options.model) return options.model
-    return providerModel(target.provider, target.model)
-  }
-
-  /** Posts a guardrail subject through the shared transport, which inspects and pins every hop with Egress. */
-  async function guardrailHttp(request: Guardrail.HttpRequest): Promise<Guardrail.HttpResponse> {
-    const url = new URL(request.url)
-    const response = await HttpRequest.send({
-      url,
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
-      body: request.body,
-      auth: request.credential
-        ? [
-            {
-              hosts: [url.host],
-              scheme: url.protocol === "https:" ? "https" : "http",
-              in: "header",
-              name: request.credential.header,
-              value: request.credential.value,
-            },
-          ]
-        : [],
-      policy: {
-        allowHosts: [url.hostname],
-        approvedInternalHosts: state.settings.egress.approvedInternalHosts,
-      },
-      timeoutMs: 10_000,
-      maxBytes: 64 * 1024,
-      maxRedirects: 2,
-      overflow: "error",
-    })
-    return { status: response.status, body: response.body }
-  }
-
-  async function resolveGuardrailSecret(name: string): Promise<string | undefined> {
-    if (!options.resolveSecret) return undefined
-    const value = await options.resolveSecret(name)
-    if (value === undefined || value.length === 0) guardrailSecrets.delete(name)
-    else guardrailSecrets.set(name, value)
-    return value
-  }
-
-  function compileGuardrail(item: Registry.Of<"guardrail">, version: number): Guard.Guard {
-    return Guardrail.compile(item.spec, {
-      id: item.id,
-      version,
-      knownSecrets: () => redactionValues(),
-      model: (target) => classifierModel(target),
-      http: (request) => guardrailHttp(request),
-      ...(options.resolveSecret ? { resolveSecret: resolveGuardrailSecret } : {}),
-    })
-  }
-
   /** Prompt size limit from settings when present, otherwise the builder default. */
   function promptMaxChars(): number {
     const configured = (state.settings.registry as { promptMaxChars?: number }).promptMaxChars
     return typeof configured === "number" && configured > 0 ? configured : DEFAULT_PROMPT_MAX_CHARS
-  }
-
-  interface CompileOverrides {
-    items?: Map<string, Registry.Item>
-    versions?: Map<string, number>
-    agentVersion?: number
-    ceiling?: Registry.Item
-    subagentTargets?: Map<string, { spec: AgentSpecContract.Info; version?: number }>
-    platformGuardrails?: string[]
-    /** Exact ordered guardrail IDs from a paused run's pins; supersedes platform plus agent lists. */
-    guardrails?: string[]
-    /** Live resolution, except that these items are taken at these versions. */
-    partVersions?: ReadonlyMap<string, number>
-    /** A release's platform settings and ceiling, instead of today's. */
-    platform?: ReleaseContract.Platform
-    /** Knowledge base descriptions as a release froze them. */
-    knowledge?: ReadonlyMap<string, string>
-    /** The exact build each toolbox reference compiles from, instead of resolving its range. */
-    toolboxBuilds?: ReadonlyMap<string, number>
-    /** The approved switch's alternatives as a release pinned them, instead of today's profiles. */
-    alternatives?: ProviderSwitchContract.Alternative[]
-    /** A release's completion rules, with the judge's provider and model as it froze them. */
-    completion?: CompletionContract.Policy
-  }
-
-  /** What completion rules resolve their judge through. The host is built later, and only a call needs it. */
-  function judgeProviders(): Completion.Providers {
-    return {
-      provider: (id) => {
-        const record = providerKeys.has(id) ? providerRecords.get(id) : undefined
-        return record && { models: record.info.models, pricing: record.info.pricing }
-      },
-      model: (provider, name) => host.modelFor({ provider }, name),
-      maxTokens: () => state.settings.maxTokens,
-    }
-  }
-
-  function compileOne(
-    spec: AgentSpecContract.Info,
-    candidate?: AgentSpecContract.Info,
-    overrides: CompileOverrides = {},
-  ): { errors: FieldError[] } | (CompiledAgent & { ceilingSource: AgentContract.Effective["ceiling"] }) {
-    const pinned = overrides.items !== undefined || overrides.versions !== undefined
-    const resolveItem = (id: string) => overrides.items?.get(id) ?? items.get(id)
-    const resolution = pinned ? undefined : resolveSpecParts(spec, overrides.partVersions)
-    const platform = overrides.platform
-    const ceilingChosen = platform
-      ? (overrides.ceiling ?? null)
-      : pinned
-        ? (overrides.ceiling ?? (state.ceiling ? resolveItem(state.ceiling) : undefined))
-        : (resolution?.ceilingItem ?? null)
-    const { source: ceilingSource, ...defaults } = ceiling(ceilingChosen, platform?.permission)
-    const catalogItem = (id: string) => {
-      if (pinned) return resolveItem(id)
-      const found = resolution?.items.get(id)
-      if (found) return found
-      if (resolution?.failedIds.has(id)) return undefined
-      return items.get(id)
-    }
-    const authModes = authModesOf(spec)
-    const subagentErrors: FieldError[] = []
-    const validSubagents: AgentSpecContract.SubagentRef[] = []
-    const targetsByID = new Map<string, AgentSpecContract.Info>()
-    for (const [index, ref] of spec.subagents.entries()) {
-      const override = overrides.subagentTargets?.get(subagentRefKey(ref))
-      const candidateTarget =
-        candidate !== undefined && subagentRefID(ref) === candidate.id ? { spec: candidate } : undefined
-      const resolved = override ? { spec: override.spec } : candidateTarget ? candidateTarget : resolveSubagentRef(ref)
-      if ("error" in resolved) {
-        subagentErrors.push({ path: ["subagents", index], message: resolved.error })
-        continue
-      }
-      if (resolved.spec.mode === "primary") {
-        subagentErrors.push({
-          path: ["subagents", index],
-          message: `'${resolved.spec.name}' has mode 'primary', so it cannot be a subagent`,
-        })
-        continue
-      }
-      validSubagents.push(ref)
-      targetsByID.set(subagentRefID(ref), resolved.spec)
-    }
-    const readFile = async (skillID: string, fileID: string) => {
-      const file = fileOf(skillID, fileID, resolution?.items.get(skillID) ?? resolveItem(skillID))
-      if (!file) throw new Error(`The file ${fileID} is not attached to skill ${skillID}`)
-      const blob = await options.files.get(SkillFiles.keys(file)[1])
-      if (!blob) throw new Error(`The text of file ${fileID} is missing from the file store`)
-      return blob.text()
-    }
-    const builds = overrides.toolboxBuilds
-    const tools = builds
-      ? spec.tools.map((ref) => ("toolbox" in ref ? { ...ref, version: builds.get(ref.toolbox) ?? ref.version } : ref))
-      : spec.tools
-    const result = AgentSpec.compile(
-      { ...spec, tools, subagents: validSubagents },
-      {
-        agent: (id) => targetsByID.get(id) ?? (candidate?.id === id ? candidate : specs.get(id)),
-        item: catalogItem,
-        knowledge: (id) => {
-          const base = knowledgeRecords.get(id)
-          return base && { id, name: base.name, description: overrides.knowledge?.get(id) ?? base.description }
-        },
-        toolbox: (id, version) => toolboxCatalog(id, version, authModes.get(id)),
-        toolboxVersions: (id) => toolboxVersionCatalog(id),
-        readFile,
-        provider: (id) => {
-          const record = providerRecords.get(id)
-          if (!record) return undefined
-          if (!providerKeys.has(id))
-            return {
-              error: providerKeyErrors.get(id) ?? `The API key for model provider '${record.info.name}' is unavailable`,
-            }
-          return {
-            name: record.info.name,
-            models: record.info.models,
-            ...(record.info.pricing ? { pricing: record.info.pricing } : {}),
-            capabilities: resolvedCapabilities(record.info),
-          }
-        },
-      },
-      {
-        maxSteps: platform?.maxSteps ?? state.settings.maxSteps,
-        maxStepsCeiling: platform?.maxStepsCeiling ?? state.settings.maxStepsCeiling,
-        maxTokensCeiling: platform?.maxTokensCeiling ?? state.settings.maxTokensCeiling,
-        ...defaults,
-      },
-    )
-    const failures = resolution?.failures ?? new Map<string, FieldError>()
-    if ("errors" in result || subagentErrors.length) {
-      const errors = [...("errors" in result ? result.errors : []), ...subagentErrors].map((error) => {
-        const failure = failures.get(error.path.join("."))
-        return failure ? { path: error.path, message: failure.message } : error
-      })
-      const present = new Set(errors.map((error) => error.path.join(".")))
-      for (const [key, failure] of failures) if (!present.has(key)) errors.push(failure)
-      return { errors }
-    }
-    if (failures.size) return { errors: [...failures.values()] }
-    if (options.model === undefined && spec.provider === undefined)
-      return { errors: [{ path: ["provider"], message: "Select a model provider" }] }
-    const platformGuardrailIDs = overrides.platformGuardrails ?? state.settings.guardrails
-    const guardrailIDs = overrides.guardrails ?? [...platformGuardrailIDs, ...spec.guardrails]
-    const guardrailEntries: { item: Registry.Of<"guardrail">; version: number }[] = []
-    const seenGuardrails = new Set<string>()
-    const addGuardrail = (id: string) => {
-      if (seenGuardrails.has(id)) return
-      const item = resolveItem(id)
-      if (item?.kind !== "guardrail") return
-      seenGuardrails.add(id)
-      guardrailEntries.push({ item, version: overrides.versions?.get(id) ?? itemVersions.get(id) ?? 1 })
-    }
-    guardrailIDs.forEach(addGuardrail)
-    const guards = guardrailEntries.map(({ item, version }) => compileGuardrail(item, version))
-    const policy = overrides.completion ?? spec.completion
-    const judgeErrors = Completion.errors(policy, spec, judgeProviders())
-    if (judgeErrors.length) return { errors: judgeErrors }
-    const completion = Completion.compile(policy, spec, judgeProviders())
-    const parts = pinned
-      ? partPins(
-          spec,
-          resolveItem,
-          overrides.versions,
-          overrides.agentVersion,
-          overrides.ceiling?.id ?? state.ceiling,
-          guardrailIDs,
-        )
-      : [
-          ...resolvedPartPins(spec, resolution?.pins ?? [], overrides.agentVersion),
-          ...guardrailPins(guardrailIDs, resolveItem, overrides.versions),
-        ]
-    const warnings = [...result.warnings, ...(resolution?.warnings ?? [])]
-    const choice = spec.providerSwitch
-    const openui = spec.openui
-      ? {
-          prompt: `${result.agent.prompt.trim() ? result.agent.prompt : Prompts.DEFAULT_SYSTEM}\n\n${OpenUI.PROMPT}`,
-          presentAnswer: OpenUI.present,
-        }
-      : {}
-    return {
-      agent: {
-        ...result.agent,
-        ...openui,
-        ...(guards.length ? { guards } : {}),
-        ...(completion ? { completion } : {}),
-        ...(parts.length ? { parts } : {}),
-        ...(choice
-          ? {
-              approvedSwitch: {
-                alternatives: overrides.alternatives ?? ProviderSwitch.alternatives(choice, switchApprovals()),
-              },
-            }
-          : {}),
-      },
-      sources: result.sources,
-      warnings,
-      ceilingSource,
-    }
-  }
-
-  /** How each referenced toolbox's auth schemes resolve for this agent. */
-  function authModesOf(spec: AgentSpecContract.Info) {
-    const authModes = new Map<string, Record<string, AgentSpecContract.AuthMode>>()
-    for (const ref of spec.tools) {
-      if (!("toolbox" in ref) || !ref.auth) continue
-      authModes.set(ref.toolbox, { ...(authModes.get(ref.toolbox) ?? {}), ...ref.auth })
-    }
-    return authModes
-  }
-
-  function subagentCompiledErrors(spec: AgentSpecContract.Info): FieldError[] {
-    return spec.subagents.flatMap((ref, index) => {
-      const resolved = resolveSubagentRef(ref)
-      if ("error" in resolved) return []
-      const id = subagentRefID(ref)
-      return compiled.has(compileKey(id, resolved.version))
-        ? []
-        : [{ path: ["subagents", index], message: `Subagent '${specs.get(id)?.name ?? id}' cannot run` }]
-    })
-  }
-
-  /**
-   * Picks the label routing split for a new session that did not name an explicit label or version, resolving the
-   * default (`production`) label. Returns the chosen label and its version, or undefined when routing does not apply.
-   */
-  function pickSessionRoute(input: Session.CreateInput): { label: string; version: number } | undefined {
-    if (input.label !== undefined || input.version !== undefined) return undefined
-    const agentID = input.agentID ?? registry.default()?.id
-    if (agentID === undefined) return undefined
-    if (agentLabels.get(agentID)?.production === undefined) return undefined
-    const weights = agentRouting.get(agentID)
-    if (!weights || !Object.keys(weights).length) return undefined
-    const versions = agentLabels.get(agentID) ?? {}
-    const candidates = Object.entries(weights)
-      .flatMap(([label, weight]) => {
-        if (weight <= 0) return []
-        const version = versions[label]
-        if (version === undefined) return []
-        if (!versionRecordOfAgent(agentID, version)) return []
-        if (!compiled.get(compileKey(agentID, version))) return []
-        return [{ label, weight, version }]
-      })
-      .toSorted((left, right) => left.label.localeCompare(right.label))
-    if (!candidates.length) return undefined
-    const total = candidates.reduce((sum, candidate) => sum + candidate.weight, 0)
-    let roll = routingRandom() * total
-    let chosen = candidates[candidates.length - 1]!
-    for (const candidate of candidates) {
-      if (roll < candidate.weight) {
-        chosen = candidate
-        break
-      }
-      roll -= candidate.weight
-    }
-    return { label: chosen.label, version: chosen.version }
-  }
-
-  function selectorTarget(id: string, selector?: AgentSelector): number | "draft" | undefined {
-    if (selector === undefined) {
-      const versions = agentVersionRecords.get(id) ?? []
-      if (!versions.length) return "draft"
-      return agentLabels.get(id)?.production
-    }
-    if (typeof selector === "number") return selector
-    if (selector === "draft" || selector.draft) return "draft"
-    if (selector.version !== undefined) return selector.version
-    if (selector.label !== undefined) return agentLabels.get(id)?.[selector.label]
-    const versions = agentVersionRecords.get(id) ?? []
-    if (!versions.length) return "draft"
-    return agentLabels.get(id)?.production
-  }
-
-  function pinnedPolicies(selector: AgentSelector | undefined): Run.PartPin[] | undefined {
-    if (typeof selector !== "object" || selector === null) return undefined
-    const pins = selector.policyPins?.filter((pin) => pin.kind === "policy")
-    return pins?.length ? pins : undefined
-  }
-
-  function pinnedKey(id: string, target: number | "draft", pins: readonly Run.PartPin[]): string {
-    return JSON.stringify([id, target, pins.map((pin) => [pin.kind, pin.id, pin.version, pin.hash])])
-  }
-
-  function compiledFor(id: string, selector?: AgentSelector): CompiledInfo | undefined {
-    const target = selectorTarget(id, selector)
-    if (target === undefined) return undefined
-    // A release already fixes its policies; only the other targets are rebuilt from a session's policy pins.
-    const pins = releaseOf(id, target) ? undefined : pinnedPolicies(selector)
-    if (pins) return pinnedCompiled.get(pinnedKey(id, target, pins)) ?? undefined
-    return compiled.get(compileKey(id, target))
-  }
-
-  /** A rename changes the display name, not the pinned version's behavior. */
-  function agentWithCurrentName(id: string, agent: Agent.Info): Agent.Info {
-    const name = specs.get(id)?.name
-    return name === undefined || name === agent.name ? agent : { ...agent, name }
-  }
-
-  /**
-   * Resolves an agent for a run selector. Live parts follow the registry's current version; pinned policies compile
-   * from their exact published versions instead, so a promotion cannot change a session's permissions mid-conversation.
-   */
-  async function resolveAgentFor(id: string, selector?: AgentSelector): Promise<Agent.Info | undefined> {
-    const target = selectorTarget(id, selector)
-    const pins = pinnedPolicies(selector)
-    if (target === undefined) return undefined
-    const record =
-      target === "draft" ? undefined : (versionRecordOfAgent(id, target) ?? (await options.agents.version(id, target)))
-    // The draft is read after every await below, so its spec, revision and parts come from one moment.
-    const candidate = (found: CompiledInfo, spec: AgentSpecContract.Info) =>
-      withChildren(agentWithCurrentName(id, found.agent), spec)
-    const specOf = () => (target === "draft" ? specs.get(id) : record?.spec)
-    if (record?.release) {
-      const found = compiledFor(id, selector)
-      return found && (await withSessionPolicies(agentWithCurrentName(id, found.agent), record.release, pins ?? []))
-    }
-    if (!pins) {
-      const found = compiledFor(id, selector)
-      const spec = specOf()
-      return found && spec && candidate(found, spec)
-    }
-    const key = pinnedKey(id, target, pins)
-    if (pinnedCompiled.has(key)) {
-      const cached = pinnedCompiled.get(key)
-      const spec = specOf()
-      return cached && spec ? candidate(cached, spec) : undefined
-    }
-    const pinnedItems = new Map<string, Registry.Item>()
-    const pinnedVersions = new Map<string, number>()
-    for (const pin of pins) {
-      const existing = pinnedVersions.get(pin.id)
-      if (existing !== undefined) {
-        if (existing !== pin.version) {
-          pinnedCompiled.set(key, null)
-          return undefined
-        }
-        continue
-      }
-      const record = await options.registry.version(pin.id, pin.version)
-      if (!record || record.hash !== pin.hash) {
-        pinnedCompiled.set(key, null)
-        return undefined
-      }
-      const live = items.get(pin.id)
-      if (live && live.kind !== "policy") {
-        pinnedCompiled.set(key, null)
-        return undefined
-      }
-      const item = pinnedItem(pin, record.spec, live)
-      if (!item) {
-        pinnedCompiled.set(key, null)
-        return undefined
-      }
-      pinnedItems.set(pin.id, item)
-      pinnedVersions.set(pin.id, pin.version)
-    }
-    const spec = specOf()
-    if (!spec) return undefined
-    // A pinned policy the agent does not list is the ceiling policy it ran under.
-    const ceilingPin = pins.find((pin) => !spec.policies.some((ref) => AgentSpec.partID(ref) === pin.id))
-    const ceilingItem = ceilingPin ? pinnedItems.get(ceilingPin.id) : undefined
-    const result = compile(spec, undefined, {
-      items: pinnedItems,
-      versions: pinnedVersions,
-      ...(target === "draft" ? {} : { agentVersion: target }),
-      ...(ceilingItem ? { ceiling: ceilingItem } : {}),
-    })
-    const identity = target === "draft" ? draftTarget(spec) : record && versionTarget(record)
-    const resolved = "errors" in result || !identity ? null : identified(result, identity)
-    pinnedCompiled.set(key, resolved)
-    return resolved ? candidate(resolved, spec) : undefined
-  }
-
-  function releaseOf(id: string, target: number | "draft"): ReleaseContract.Info | undefined {
-    return target === "draft" ? undefined : versionRecordOfAgent(id, target)?.release
-  }
-
-  /** A session's policy pins the release does not share only ever narrow it. */
-  async function withSessionPolicies(
-    agent: Agent.Info,
-    release: ReleaseContract.Info,
-    pins: readonly Run.PartPin[],
-  ): Promise<Agent.Info | undefined> {
-    const node = release.manifest.agent
-    const held = [...node.parts, ...(node.platform.ceiling ? [node.platform.ceiling] : [])]
-    let narrowed = agent
-    for (const pin of pins) {
-      if (held.some((part) => part.id === pin.id && part.version === pin.version)) continue
-      const record = await options.registry.version(pin.id, pin.version)
-      if (!record || record.hash !== pin.hash) return undefined
-      const policy = Registry.PolicySpec.safeParse(record.spec)
-      if (!policy.success) return undefined
-      narrowed = {
-        ...narrowed,
-        permission: Release.narrow(narrowed.permission ?? {}, AgentSpec.normalizeRules(policy.data.rules)),
-      }
-    }
-    return narrowed
-  }
-
-  /**
-   * Resolves everything a saved spec would run with into one manifest node. Refuses a missing dependency, a delegation
-   * cycle and a resource the publisher may not read.
-   */
-  function resolveNode(
-    spec: AgentSpecContract.Info,
-    context: { actor?: Auth.Actor; path?: readonly string[]; partVersions?: ReadonlyMap<string, number> } = {},
-  ): { node: ReleaseContract.Node } | { errors: FieldError[] } {
-    const path = [...(context.path ?? []), spec.id]
-    const errors: FieldError[] = []
-    const subagents: ReleaseContract.Node["subagents"] = []
-    spec.subagents.forEach((ref, index) => {
-      const at = ["subagents", index]
-      const id = subagentRefID(ref)
-      const cycle = (ids: readonly string[]) => {
-        const repeated = ids.find((entry) => path.includes(entry))
-        if (repeated === undefined) return false
-        const name = specs.get(repeated)?.name ?? repeated
-        errors.push({ path: at, message: `Delegation cycle: '${name}' would delegate back to itself` })
-        return true
-      }
-      if (cycle([id])) return
-      const target = resolveSubagentRef(ref)
-      if ("error" in target) return errors.push({ path: at, message: target.error })
-      const frozen = versionRecordOfAgent(id, target.version)?.release?.manifest.agent
-      if (frozen) {
-        if (!cycle(Release.nodes(frozen).map((node) => node.agentID)))
-          subagents.push({ ref: subagentRefKey(ref), node: { ...frozen, version: target.version } })
-        return
-      }
-      const child = resolveNode(target.spec, { ...(context.actor ? { actor: context.actor } : {}), path })
-      if ("errors" in child)
-        return errors.push(
-          ...child.errors.map((error) => ({ path: at, message: `'${target.spec.name}': ${error.message}` })),
-        )
-      subagents.push({ ref: subagentRefKey(ref), node: { ...child.node, version: target.version } })
-    })
-    if (errors.length) return { errors }
-
-    const unapproved = ProviderSwitch.errors(spec, switchApprovals())
-    if (unapproved.length) return { errors: unapproved }
-    const compiled = compile(spec, undefined, { partVersions: context.partVersions })
-    if ("errors" in compiled) return compiled
-    const resolution = resolveSpecParts(spec, context.partVersions)
-    const part = (resolved: ResolvedPart): ReleaseContract.Part => ({
-      kind: resolved.kind,
-      id: resolved.id,
-      version: resolved.version,
-      hash: resolved.hash,
-      name: resolved.name,
-      description: resolved.item.description,
-    })
-    const listed = new Set([...spec.prompts, ...spec.skills, ...spec.policies].map((ref) => AgentSpec.partID(ref)))
-    const ceilingPart = resolution.pins.find((entry) => entry.id === state.ceiling)
-
-    const guardrails: ReleaseContract.Guardrail[] = []
-    for (const id of new Set([...state.settings.guardrails, ...spec.guardrails])) {
-      const at = spec.guardrails.indexOf(id)
-      const fail = (message: string) => errors.push({ path: at < 0 ? ["guardrails"] : ["guardrails", at], message })
-      const item = items.get(id)
-      if (item?.kind !== "guardrail") {
-        fail(item ? `'${item.name}' is a ${item.kind}, not a guardrail` : `Unknown guardrail '${id}'`)
-        continue
-      }
-      const version = context.partVersions?.get(id) ?? itemVersions.get(id)
-      const record = version === undefined ? undefined : itemHistory.get(id)?.get(version)
-      const parsed = record && versionItem("guardrail", id, record.spec, item)
-      if (!record || parsed?.kind !== "guardrail") {
-        fail(`The guardrail '${item.name}' has no published version`)
-        continue
-      }
-      const model =
-        parsed.spec.type === "classifier"
-          ? (parsed.spec.model ?? providerRecords.get(parsed.spec.provider)?.info.models[0])
-          : undefined
-      guardrails.push({
-        id,
-        version: record.version,
-        hash: record.hash,
-        name: item.name,
-        ...(model === undefined ? {} : { model }),
-      })
-    }
-
-    const knowledgeBases = (spec.knowledgeBases ?? []).flatMap((id, index) => {
-      const base = knowledgeRecords.get(id)
-      if (base && knowledgeCanRead(base, context.actor)) return [{ id, description: base.description }]
-      errors.push({ path: ["knowledgeBases", index], message: `Unknown knowledge base '${id}'` })
-      return []
-    })
-    spec.tools.forEach((ref, index) => {
-      const head = "toolbox" in ref ? toolboxHeads.get(ref.toolbox) : undefined
-      if (head && context.actor && !canReadHead(head, context.actor))
-        errors.push({ path: ["tools", index], message: `Unknown toolbox '${head.id}'` })
-    })
-    if (errors.length) return { errors }
-
-    const routed = spec.routing
-      ? choicesOf(spec.routing).map(({ choice }): ReleaseContract.Choice => {
-          const model = choice.profile === undefined ? undefined : profileModel(choice.profile)
-          const pins = resolveSpecParts(variantSpec(spec, choice), context.partVersions).pins
-          const added = new Set(choice.prompts.map((ref) => AgentSpec.partID(ref)))
-          return {
-            prompts: pins.filter((entry) => added.has(entry.id) && !listed.has(entry.id)).map(part),
-            ...(choice.profile === undefined ? {} : { profile: choice.profile }),
-            ...(model ? { model } : {}),
-          }
-        })
-      : undefined
-
-    const provider = spec.provider === undefined ? undefined : providerRecords.get(spec.provider)?.info
-    return {
-      node: {
-        agentID: spec.id,
-        hash: Hash.agent(spec),
-        model: {
-          provider: spec.provider ?? null,
-          ...(provider ? { kind: provider.kind ?? "openai" } : {}),
-          model: spec.provider === undefined ? null : (spec.model ?? provider?.models[0] ?? null),
-          fallbacks: spec.fallbacks.map((fallback) => ({ provider: fallback.provider, model: fallback.model })),
-          ...(spec.providerSwitch
-            ? { alternatives: ProviderSwitch.alternatives(spec.providerSwitch, switchApprovals()) }
-            : {}),
-        },
-        parts: resolution.pins.filter((entry) => listed.has(entry.id)).map(part),
-        guardrails,
-        tools: toolPinsOf(compiled.agent),
-        knowledgeBases,
-        platform: platformNow(ceilingPart ? part(ceilingPart) : null),
-        subagents,
-        ...(spec.transforms?.length ? { transforms: spec.transforms } : {}),
-        ...(spec.completion ? { completion: Completion.pin(spec.completion, spec, judgeProviders()) } : {}),
-        ...(spec.routing && routed
-          ? {
-              routing: {
-                rules: spec.routing.rules.map((rule, index) => ({ ...routed[index]!, id: rule.id, when: rule.when })),
-                default: routed.at(-1)!,
-              },
-            }
-          : {}),
-      },
-    }
-  }
-
-  function platformNow(ceilingPart: ReleaseContract.Part | null): ReleaseContract.Platform {
-    const settings = state.settings
-    return structuredClone({
-      ceiling: ceilingPart,
-      permission: settings.permission,
-      maxSteps: settings.maxSteps,
-      maxStepsCeiling: settings.maxStepsCeiling,
-      maxTokens: settings.maxTokens,
-      maxTokensCeiling: settings.maxTokensCeiling,
-      compaction: settings.compaction,
-      toolOutputMaxChars: settings.toolOutputMaxChars,
-      repeatLimit: settings.repeatLimit,
-    })
-  }
-
-  function toolPinsOf(agent: Agent.Info): Toolbox.ToolPin[] {
-    return [...agent.tools, ...(agent.deferred ?? [])]
-      .flatMap((tool) => (tool.pin ? [tool.pin] : []))
-      .toSorted((a, b) => `${a.sourceID}:${a.toolName}`.localeCompare(`${b.sourceID}:${b.toolName}`))
-  }
-
-  /**
-   * What a release can hold a tool to. A native tool is this server's own code, so its wording follows the build that
-   * is running, like the engine's prompts: only its presence is compared.
-   */
-  function externalPins(pins: readonly Toolbox.ToolPin[]) {
-    return pins.map((pin) => {
-      const native =
-        pin.toolboxID !== undefined &&
-        versionsOf(pin.toolboxID).find((entry) => entry.version === pin.toolboxVersion)?.spec.sources[0]?.type ===
-          "native"
-      return native ? { ...pin, definitionHash: "" } : pin
-    })
-  }
-
-  /**
-   * Builds the agent a manifest node describes, with its delegation targets, from immutable versions only. Today's
-   * platform restrictions can narrow it and never loosen it.
-   */
-  function compileNode(
-    node: ReleaseContract.Node,
-    spec: AgentSpecContract.Info,
-    run: {
-      agentVersion?: number
-      /** A run already accepted: the parts it recorded, and its delegation targets. Unset admits a new run. */
-      accepted?: { parts: readonly Run.PartPin[]; dependencies: readonly Run.Dependency[] }
-    } = {},
-  ): { errors: FieldError[] } | CompiledInfo {
-    const fail = (path: (string | number)[], message: string) => ({ errors: [{ path, message }] })
-    if (Hash.agent(spec) !== node.hash) return fail(["hash"], `Agent '${spec.name}' no longer matches its release`)
-    const overrideItems = new Map<string, Registry.Item>()
-    const versions = new Map<string, number>()
-    const load = (
-      kind: ResolvedPart["kind"] | "guardrail",
-      entry: { id: string; version: number; hash: string; name: string; description?: string },
-      intoItems = overrideItems,
-      intoVersions = versions,
-    ): FieldError | undefined => {
-      const record = itemHistory.get(entry.id)?.get(entry.version)
-      const live = items.get(entry.id)
-      const item =
-        record?.hash === entry.hash
-          ? versionItem(kind, entry.id, record.spec, {
-              ...live,
-              name: entry.name,
-              description: entry.description ?? live?.description ?? "",
-            } as Registry.Item)
-          : undefined
-      if (!item)
-        return { path: ["release"], message: `The ${kind} '${entry.name}' version ${entry.version} is unavailable` }
-      intoItems.set(entry.id, item)
-      intoVersions.set(entry.id, entry.version)
-      return undefined
-    }
-    for (const part of [...node.parts, ...(node.platform.ceiling ? [node.platform.ceiling] : [])]) {
-      const error = load(part.kind, part)
-      if (error) return { errors: [error] }
-    }
-    // Platform guardrails only add: today's for a new run, the recorded ones for a run already accepted.
-    const frozen = new Set(node.guardrails.map((guardrail) => guardrail.id))
-    const added = run.accepted
-      ? run.accepted.parts.filter((pin) => pin.kind === "guardrail" && !frozen.has(pin.id))
-      : state.settings.guardrails.flatMap((id): Run.PartPin[] => {
-          const version = itemVersions.get(id)
-          const hash = version === undefined ? undefined : itemHistory.get(id)?.get(version)?.hash
-          return frozen.has(id) || version === undefined || hash === undefined
-            ? []
-            : [{ kind: "guardrail", id, version, hash }]
-        })
-    const guardrails = [
-      ...node.guardrails,
-      ...added.map((pin) => ({ ...pin, name: items.get(pin.id)?.name ?? pin.id, model: undefined })),
-    ]
-    for (const guardrail of guardrails) {
-      const error = load("guardrail", guardrail)
-      if (error) return { errors: [error] }
-      const item = overrideItems.get(guardrail.id)
-      if (item?.kind === "guardrail" && item.spec.type === "classifier" && guardrail.model !== undefined)
-        overrideItems.set(guardrail.id, { ...item, spec: { ...item.spec, model: guardrail.model } })
-    }
-
-    const subagentTargets = new Map<string, { spec: AgentSpecContract.Info; version: number }>()
-    const children: { node: ReleaseContract.Node; spec: AgentSpecContract.Info; version: number }[] = []
-    for (const entry of node.subagents) {
-      const version = entry.node.version!
-      const record = versionRecordOfAgent(entry.node.agentID, version)
-      if (!record) return fail(["subagents"], `Subagent version ${version} is unavailable`)
-      subagentTargets.set(entry.ref, { spec: record.spec, version })
-      children.push({ node: entry.node, spec: record.spec, version })
-    }
-
-    const ceilingItem = node.platform.ceiling && overrideItems.get(node.platform.ceiling.id)
-    const compileOverrides: CompileOverrides = {
-      items: overrideItems,
-      versions,
-      ...(ceilingItem ? { ceiling: ceilingItem } : {}),
-      platform: node.platform,
-      guardrails: guardrails.map((guardrail) => guardrail.id),
-      knowledge: new Map(node.knowledgeBases.map((base) => [base.id, base.description])),
-      ...(node.completion ? { completion: node.completion } : {}),
-      toolboxBuilds: new Map(
-        node.tools.flatMap((pin) =>
-          pin.toolboxID && pin.toolboxVersion !== undefined ? [[pin.toolboxID, pin.toolboxVersion] as const] : [],
-        ),
-      ),
-      subagentTargets,
-      ...(node.model.alternatives ? { alternatives: node.model.alternatives } : {}),
-    }
-    const result = compileOne(spec, undefined, compileOverrides)
-    if ("errors" in result) return result
-    if (Hash.sha256(externalPins(toolPinsOf(result.agent))) !== Hash.sha256(externalPins(node.tools)))
-      return fail(["tools"], `The tool definitions of agent '${spec.name}' changed since it was published`)
-
-    const settings = Release.changed(node.platform.permission, state.settings.permission)
-    // The ceiling a new run is admitted under, where someone has published or chosen another since.
-    const resolved =
-      run.accepted || !state.ceiling
-        ? undefined
-        : resolvePart(state.ceiling, "policy", { label: Registry.DEFAULT_LABEL })
-    const current =
-      resolved?.kind === "ok" &&
-      (resolved.part.id !== node.platform.ceiling?.id || resolved.part.hash !== node.platform.ceiling.hash)
-        ? ceiling(resolved.part.item)
-        : undefined
-    const sessionPolicies = (run.accepted?.parts ?? []).flatMap((pin) => {
-      if (pin.kind !== "policy" || versions.get(pin.id) === pin.version) return []
-      const policy = Registry.PolicySpec.safeParse(itemHistory.get(pin.id)?.get(pin.version)?.spec)
-      return policy.success ? [AgentSpec.normalizeRules(policy.data.rules)] : []
-    })
-    const permission = [
-      AgentSpec.normalizeRules(settings),
-      ...(current ? [current.policy] : []),
-      ...sessionPolicies,
-    ].reduce((rules, cap) => Release.narrow(rules, cap), result.agent.permission ?? {})
-    const noRemember = [...new Set([...(result.agent.noRemember ?? []), ...(current?.noRemember ?? [])])]
-
-    const bound: Agent.Info[] = []
-    for (const child of children) {
-      const dependency = run.accepted?.dependencies.find(
-        (entry) => entry.agentID === child.node.agentID && entry.version === child.version,
-      )
-      const built = compileNode(child.node, child.spec, {
-        agentVersion: child.version,
-        ...(run.accepted
-          ? { accepted: { parts: dependency?.parts ?? [], dependencies: run.accepted.dependencies } }
-          : {}),
-      })
-      if ("errors" in built) return built
-      bound.push({
-        ...agentWithCurrentName(child.node.agentID, built.agent),
-        target: { kind: "version", version: child.version, hash: child.node.hash },
-      })
-    }
-
-    const labels = new Map(
-      [...AgentSpecContract.promptRefs(spec), ...spec.skills, ...spec.policies].map((ref) => [
-        AgentSpec.partID(ref),
-        typeof ref === "string" ? Registry.DEFAULT_LABEL : "label" in ref ? ref.label : undefined,
-      ]),
-    )
-    const pin = (kind: Run.PartPin["kind"], entry: { id: string; version: number; hash: string }): Run.PartPin => {
-      const label = kind === "guardrail" ? undefined : labels.get(entry.id)
-      return { kind, id: entry.id, version: entry.version, ...(label ? { label } : {}), hash: entry.hash }
-    }
-    const partsWith = (added: readonly ReleaseContract.Part[]) => [
-      ...(run.agentVersion === undefined
-        ? []
-        : [{ kind: "agent" as const, id: spec.id, version: run.agentVersion, hash: node.hash }]),
-      ...[...node.parts, ...added].map((part) => pin(part.kind, part)),
-      ...(node.platform.ceiling && !node.parts.some((part) => part.id === node.platform.ceiling?.id)
-        ? [pin("policy", node.platform.ceiling)]
-        : []),
-      ...guardrails.map((guardrail) => pin("guardrail", guardrail)),
-    ]
-    const parts = partsWith([])
-    const choices: Routing.Choice[] = []
-    if (spec.routing && node.routing) {
-      const frozenChoices = [...node.routing.rules, node.routing.default]
-      for (const [index, { choice }] of choicesOf(spec.routing).entries()) {
-        const held = frozenChoices[index]!
-        const items = new Map(overrideItems)
-        const chosen = new Map(versions)
-        for (const part of held.prompts) {
-          const error = load("prompt", part, items, chosen)
-          if (error) return { errors: [error] }
-        }
-        const built = compileOne(variantSpec(spec, choice, held.model), undefined, {
-          ...compileOverrides,
-          items,
-          versions: chosen,
-        })
-        if ("errors" in built) return built
-        choices.push({
-          ...(held.profile === undefined ? {} : { profile: held.profile }),
-          prompt: built.agent.prompt,
-          parts: partsWith(held.prompts),
-          ...(held.model?.provider
-            ? {
-                model: {
-                  provider: held.model.provider,
-                  model: held.model.model ?? undefined,
-                  fallbacks: held.model.fallbacks,
-                },
-              }
-            : {}),
-        })
-      }
-    }
-    const { maxTokens, compaction, toolOutputMaxChars, repeatLimit } = node.platform
-    const budget = result.agent.budget
-    const agent: ReleasedAgent = {
-      ...result.agent,
-      maxSteps: Math.min(result.agent.maxSteps, state.settings.maxStepsCeiling),
-      ...(budget?.maxTokens === undefined
-        ? {}
-        : { budget: { ...budget, maxTokens: Math.min(budget.maxTokens, state.settings.maxTokensCeiling) } }),
-      ...(node.model.provider ? { provider: node.model.provider, model: node.model.model ?? undefined } : {}),
-      permission,
-      ...(noRemember.length ? { noRemember } : {}),
-      ...(parts.length ? { parts } : {}),
-      ...(bound.length ? { children: bound } : {}),
-      release: { maxTokens, compaction, toolOutputMaxChars, repeatLimit },
-    }
-    if (!node.routing) return { ...result, agent }
-    const table: Routing.Table = {
-      revision: Hash.sha256(spec.routing),
-      rules: node.routing.rules.map((rule, index) => ({ ...choices[index]!, id: rule.id, when: rule.when })),
-      default: choices.at(-1)!,
-    }
-    return { ...result, agent: routedAgent(agent, table) }
-  }
-
-  /** A release's node with some registry versions swapped, for testing them against it. */
-  function withPartVersions(node: ReleaseContract.Node, versions: ReadonlyMap<string, number>): ReleaseContract.Node {
-    const swap = (part: ReleaseContract.Part): ReleaseContract.Part => {
-      const version = versions.get(part.id)
-      const record = version === undefined ? undefined : itemHistory.get(part.id)?.get(version)
-      return record ? { ...part, version: record.version, hash: record.hash } : part
-    }
-    const swapChoice = <T extends ReleaseContract.Choice>(choice: T): T => ({
-      ...choice,
-      prompts: choice.prompts.map(swap),
-    })
-    return {
-      ...node,
-      ...(node.routing
-        ? { routing: { rules: node.routing.rules.map(swapChoice), default: swapChoice(node.routing.default) } }
-        : {}),
-      parts: node.parts.map(swap),
-      platform: { ...node.platform, ceiling: node.platform.ceiling && swap(node.platform.ceiling) },
-    }
-  }
-
-  /** The release a publish of this spec would store, checked to run. Nothing is stored. */
-  function freeze(
-    spec: AgentSpecContract.Info,
-    actor?: Auth.Actor,
-  ): { release: Pick<ReleaseContract.Info, "digest" | "manifest"> } | { errors: FieldError[] } {
-    const resolved = resolveNode(spec, actor ? { actor } : {})
-    if ("errors" in resolved) return resolved
-    const manifest = ReleaseContract.Manifest.parse({ compiler: ReleaseContract.COMPILER, agent: resolved.node })
-    const built = compileNode(manifest.agent, spec)
-    if ("errors" in built) return built
-    return { release: { digest: Release.digest(manifest), manifest } }
-  }
-
-  /** Agents with a published version that needs this resource to run. */
-  function releaseUsersOf(id: string) {
-    return [...specs.values()].filter((spec) =>
-      (agentVersionRecords.get(spec.id) ?? []).some(
-        (record) => record.release && Release.references(record.release.manifest).has(id),
-      ),
-    )
-  }
-
-  function resolvedPartPins(
-    spec: AgentSpecContract.Info,
-    parts: readonly ResolvedPart[],
-    agentVersion?: number,
-  ): Run.PartPin[] {
-    const pins: Run.PartPin[] = []
-    if (agentVersion !== undefined) {
-      pins.push({ kind: "agent", id: spec.id, version: agentVersion, hash: Hash.agent(spec) })
-    }
-    for (const part of parts) {
-      pins.push({
-        kind: part.kind,
-        id: part.id,
-        version: part.version,
-        ...(part.label === undefined ? {} : { label: part.label }),
-        hash: part.hash,
-      })
-    }
-    return pins
-  }
-
-  function guardrailPins(
-    ids: readonly string[],
-    resolveItem: (id: string) => Registry.Item | undefined,
-    versions?: Map<string, number>,
-  ): Run.PartPin[] {
-    const pins: Run.PartPin[] = []
-    const seen = new Set<string>()
-    for (const id of ids) {
-      if (seen.has(id)) continue
-      const item = resolveItem(id)
-      const version = versions?.get(id) ?? itemVersions.get(id)
-      if (!item || item.kind !== "guardrail" || version === undefined) continue
-      seen.add(id)
-      pins.push({ kind: "guardrail", id, version, hash: Hash.item(item) })
-    }
-    return pins
-  }
-
-  /** The exact agent, prompt, skill, policy and guardrail versions this compilation resolved. */
-  function partPins(
-    spec: AgentSpecContract.Info,
-    resolveItem: (id: string) => Registry.Item | undefined,
-    versions?: Map<string, number>,
-    agentVersion?: number,
-    ceilingID: string | null = state.ceiling,
-    guardrailIDs: readonly string[] = [...state.settings.guardrails, ...spec.guardrails],
-  ): Run.PartPin[] {
-    const pins: Run.PartPin[] = []
-    const seen = new Set<string>()
-    const addItem = (kind: "prompt" | "skill" | "policy" | "guardrail", id: string) => {
-      if (seen.has(id)) return
-      const item = resolveItem(id)
-      const version = versions?.get(id) ?? itemVersions.get(id)
-      if (!item || item.kind !== kind || version === undefined) return
-      seen.add(id)
-      pins.push({ kind, id, version, hash: Hash.item(item) })
-    }
-    if (agentVersion !== undefined) {
-      pins.push({ kind: "agent", id: spec.id, version: agentVersion, hash: Hash.agent(spec) })
-    }
-    spec.prompts.forEach((ref) => addItem("prompt", AgentSpec.partID(ref)))
-    spec.skills.forEach((ref) => addItem("skill", AgentSpec.partID(ref)))
-    spec.policies.forEach((ref) => addItem("policy", AgentSpec.partID(ref)))
-    if (ceilingID) addItem("policy", ceilingID)
-    // Guardrail pins follow evaluation order: platform guardrails first, then the agent's own.
-    guardrailIDs.forEach((id) => addItem("guardrail", id))
-    return pins
-  }
-
-  /**
-   * The ruleset that caps every agent, and its tools that are never remembered. A registry ceiling also covers every
-   * key of settings `permission`, which the engine layers under each agent: otherwise a key only settings sets would
-   * decide calls the ceiling leaves to its `*`.
-   */
-  function ceiling(
-    pinned?: Registry.Item | null,
-    permission = state.settings.permission,
-  ): {
-    policy: Permission.Ruleset
-    noRemember: string[]
-    source: AgentContract.Effective["ceiling"]
-  } {
-    const chosen = pinned === null ? undefined : (pinned ?? (state.ceiling ? items.get(state.ceiling) : undefined))
-    if (chosen?.kind !== "policy")
-      return {
-        policy: AgentSpec.normalizeRules(permission),
-        noRemember: [],
-        source: { source: "server" },
-      }
-    const rules = AgentSpec.normalizeRules(chosen.spec.rules)
-    const settings = AgentSpec.normalizeRules(permission)
-    const fallback = rules["*"] ?? "ask"
-    const covered = Object.fromEntries(Object.keys(settings).map((key) => [key, rules[key] ?? fallback]))
-    return {
-      policy: { ...covered, ...rules, "*": fallback },
-      noRemember: AgentSpec.normalizeNoRemember(chosen.spec.noRemember),
-      source: { source: "registry", name: chosen.name },
-    }
-  }
-
-  function recoverNonToolboxPins(
-    pins: Toolbox.ToolPin[],
-    tools: Tool.Info[],
-    agentName: string,
-  ): { path: (string | number)[]; message: string }[] {
-    const errors: { path: (string | number)[]; message: string }[] = []
-    pins.forEach((pin, index) => {
-      if (pin.toolboxID) return
-      const at = ["pins", index]
-      const live = tools.find(
-        (candidate) =>
-          candidate.name === pin.toolName &&
-          candidate.pin?.sourceID === pin.sourceID &&
-          candidate.pin?.toolboxID === undefined,
-      )
-      if (!live) {
-        errors.push({
-          path: [...at, "toolName"],
-          message: `Agent '${agentName}' no longer includes pinned tool '${pin.toolName}'`,
-        })
-        return
-      }
-      if (!Native.accepts(live, pin.definitionHash)) {
-        errors.push({
-          path: [...at, "definitionHash"],
-          message: `Tool '${pin.toolName}' is incompatible: its definition hash changed`,
-        })
-      }
-    })
-    return errors
-  }
-
-  /**
-   * Rebuilds what a run was accepted with: its pinned definition, delegation targets and limits. Runs stored without a
-   * snapshot recover from their pins alone.
-   */
-  async function restoreAgent(
-    info: Agent.RouteFacts & {
-      agentID: string
-      pins?: Toolbox.ToolPin[]
-      parts?: Run.PartPin[]
-      snapshot?: Run.Snapshot
-    },
-  ): Promise<Agent.Recovery> {
-    const snapshot = info.snapshot
-    if (!snapshot) return recoverAgent(info)
-    const target = snapshot.target
-    if (target.kind === "draft")
-      return { errors: [{ path: ["snapshot"], message: "The draft this run used was not retained" }] }
-    const agentPin = info.parts?.find((pin) => pin.kind === "agent" && pin.id === info.agentID)
-    if (agentPin?.version !== target.version || agentPin.hash !== target.hash)
-      return { errors: [{ path: ["parts"], message: `The run has no pin for agent version ${target.version}` }] }
-    const dependencies = snapshot.dependencies ?? []
-    const record = versionRecordOfAgent(info.agentID, target.version)
-    if (record?.release) return restoreRelease(info, record, record.release, snapshot)
-    const restored = new Map<string, Agent.Info>()
-    const errors: Agent.RecoveryErrors = []
-    const restore = async (agent: Agent.Info): Promise<Agent.Info> => {
-      const refs = dependencies.filter((entry) => entry.parentID === agent.id)
-      if (!refs.length) return agent
-      const children: Agent.Info[] = []
-      for (const ref of refs) {
-        const key = compileKey(ref.agentID, ref.version)
-        const known = restored.get(key)
-        if (known) {
-          children.push(known)
-          continue
-        }
-        const found = await recoverAgent(ref, dependencies)
-        if ("errors" in found) {
-          errors.push(...found.errors)
-          continue
-        }
-        const child = {
-          ...agentWithCurrentName(ref.agentID, found),
-          model: ref.model,
-          target: { kind: "version" as const, version: ref.version, hash: ref.hash },
-          children: [] as Agent.Info[],
-        }
-        restored.set(key, child)
-        child.children.push(...((await restore(child)).children ?? []))
-        children.push(child)
-      }
-      return { ...agent, children }
-    }
-    const root = await recoverAgent(info, dependencies)
-    if ("errors" in root) return root
-    const agent = await restore(withinLimits(root, snapshot))
-    return errors.length ? { errors } : agent
-  }
-
-  /** A run of a release is rebuilt from the manifest it was accepted with. */
-  async function restoreRelease(
-    info: Agent.RouteFacts & { pins?: Toolbox.ToolPin[]; parts?: Run.PartPin[] },
-    record: AgentStore.VersionRecord,
-    release: ReleaseContract.Info,
-    snapshot: Run.Snapshot,
-  ): Promise<Agent.Recovery> {
-    const errors = recoverPins(info.pins ?? [])
-    if (errors.length) return { errors }
-    const built = compileNode(release.manifest.agent, record.spec, {
-      agentVersion: record.version,
-      accepted: { parts: info.parts ?? [], dependencies: snapshot.dependencies ?? [] },
-    })
-    if ("errors" in built) return built
-    const routed = await restoreRoute(built.agent, info, snapshot.route)
-    if ("errors" in routed) return routed
-    // Every part the run recorded must still be what it compiles from; a session's own policies only narrow.
-    const compiled = routed.parts ?? []
-    const missing = (info.parts ?? []).find(
-      (pin) =>
-        pin.kind !== "policy" &&
-        !compiled.some((part) => part.id === pin.id && part.version === pin.version && part.hash === pin.hash),
-    )
-    if (missing) return { errors: [{ path: ["parts"], message: `The run's ${missing.kind} pin does not match` }] }
-    return withinLimits(routed, snapshot)
-  }
-
-  /**
-   * Applies the routing choice a run was accepted with, only while current authority still selects it: a run whose
-   * user would now be routed elsewhere, or whose model was revoked, is refused and never moved.
-   */
-  async function restoreRoute(
-    agent: Agent.Info,
-    facts: Agent.RouteFacts,
-    pinned: Run.Route | undefined,
-  ): Promise<Agent.Recovery> {
-    if (!agent.route && !pinned) return agent
-    const refused = (message: string) => ({ errors: [{ path: ["route"], message }] })
-    if (!agent.route || !pinned) return refused("The run's routing choice does not match its release")
-    return agent.route(agent, facts).then(
-      (routed) =>
-        Hash.sha256(routed.routed) === Hash.sha256(pinned)
-          ? routed
-          : refused("The run's user is no longer routed to the choice it was accepted with"),
-      (cause: unknown) => {
-        if (cause instanceof Engine.ConflictError) return refused(cause.message)
-        throw cause
-      },
-    )
-  }
-
-  /** Limits may have tightened since; they never loosen for an accepted run. */
-  function withinLimits(root: Agent.Info, snapshot: Run.Snapshot): Agent.Info {
-    const budget = {
-      ...root.budget,
-      ...(snapshot.limits.maxTokens === undefined
-        ? {}
-        : { maxTokens: Math.min(snapshot.limits.maxTokens, root.budget?.maxTokens ?? Infinity) }),
-      ...(snapshot.limits.maxCost === undefined
-        ? {}
-        : { maxCost: Math.min(snapshot.limits.maxCost, root.budget?.maxCost ?? Infinity) }),
-    }
-    return {
-      ...root,
-      maxSteps: Math.min(root.maxSteps, snapshot.limits.maxSteps),
-      ...(Object.keys(budget).length ? { budget } : {}),
-    }
-  }
-
-  async function recoverAgent(
-    info: { agentID: string; pins?: Toolbox.ToolPin[]; parts?: Run.PartPin[] },
-    dependencies: readonly Run.Dependency[] = [],
-  ) {
-    const pins = info.pins ?? []
-    const errors = recoverPins(pins)
-    if (errors.length) return { errors }
-    const resolved = await resolvePartPins(info)
-    if ("errors" in resolved) return { errors: resolved.errors }
-    const spec = resolved.spec
-    const overrides = {
-      items: resolved.items,
-      versions: resolved.versions,
-      ...(resolved.agentVersion === undefined ? {} : { agentVersion: resolved.agentVersion }),
-      ...(resolved.ceiling === undefined ? {} : { ceiling: resolved.ceiling }),
-      ...(resolved.guardrails === undefined ? {} : { guardrails: resolved.guardrails }),
-      ...subagentOverrides(spec, dependencies),
-    }
-    const base = compile(spec, undefined, overrides)
-    if ("errors" in base) return { errors: base.errors }
-    const liveTools = [...base.agent.tools, ...(base.agent.deferred ?? [])]
-    const nonToolboxErrors = recoverNonToolboxPins(pins, liveTools, spec.name)
-    if (nonToolboxErrors.length) return { errors: nonToolboxErrors }
-    const pinnedByToolbox = new Map<string, { version: number; operations: string[] }>()
-    for (const pin of pins) {
-      if (!pin.toolboxID || pin.toolboxVersion === undefined) continue
-      const version = versionsOf(pin.toolboxID).find(
-        (entry) => entry.version === pin.toolboxVersion && entry.status === "published",
-      )
-      const operationName = version
-        ? operationNameForPin(version.spec, pin.toolName, pin.toolboxID, pin.toolboxVersion)
-        : undefined
-      if (!version || !operationName) continue
-      const existing = pinnedByToolbox.get(pin.toolboxID)
-      if (existing) {
-        if (existing.version !== pin.toolboxVersion)
-          return {
-            errors: [
-              {
-                path: ["pins"],
-                message: `Toolbox '${pin.toolboxID}' has conflicting pinned versions`,
-              },
-            ],
-          }
-        if (!existing.operations.includes(operationName)) existing.operations.push(operationName)
-      } else {
-        pinnedByToolbox.set(pin.toolboxID, { version: pin.toolboxVersion, operations: [operationName] })
-      }
-    }
-    if (!pinnedByToolbox.size) return base.agent
-    const liveToolNames = new Set(liveTools.map((tool) => tool.name))
-    const mismatched = pins
-      .map((pin, index) => ({ pin, index }))
-      .filter(({ pin }) => pin.toolboxID && !liveToolNames.has(pin.toolName))
-    if (mismatched.length)
-      return {
-        errors: mismatched.map(({ pin, index }) => ({
-          path: ["pins", index, "toolName"],
-          message: `Agent '${spec.name}' no longer includes pinned tool '${pin.toolName}'`,
-        })),
-      }
-    const seen = new Set<string>()
-    const tools = spec.tools.flatMap((ref): AgentSpecContract.ToolRef[] => {
-      if (!("toolbox" in ref)) return [ref]
-      const pinned = pinnedByToolbox.get(ref.toolbox)
-      if (!pinned) return [ref]
-      seen.add(ref.toolbox)
-      return [
-        {
-          toolbox: ref.toolbox,
-          version: pinned.version,
-          tools: pinned.operations,
-          ...(ref.discover ? { discover: true } : {}),
-          ...(ref.auth ? { auth: ref.auth } : {}),
-        },
-      ]
-    })
-    for (const [toolboxID, pinned] of pinnedByToolbox) {
-      if (!seen.has(toolboxID)) tools.push({ toolbox: toolboxID, version: pinned.version, tools: pinned.operations })
-    }
-    const result = compile({ ...spec, tools }, undefined, overrides)
-    return "errors" in result ? { errors: result.errors } : result.agent
-  }
-
-  /** Checks delegation refs against the versions a run captured, not against where their labels point now. */
-  function subagentOverrides(spec: AgentSpecContract.Info, dependencies: readonly Run.Dependency[]) {
-    const targets = new Map(
-      spec.subagents.flatMap((ref) => {
-        const found = dependencies.find((entry) => entry.parentID === spec.id && entry.agentID === subagentRefID(ref))
-        const record = found && versionRecordOfAgent(found.agentID, found.version)
-        return record ? [[subagentRefKey(ref), { spec: record.spec, version: record.version }] as const] : []
-      }),
-    )
-    return targets.size ? { subagentTargets: targets } : {}
-  }
-
-  /** Loads the agent, prompt, skill and ceiling policy versions a run pinned, refusing mismatched content. */
-  async function resolvePartPins(info: { agentID: string; parts?: Run.PartPin[] }): Promise<
-    | {
-        spec: AgentSpecContract.Info
-        items: Map<string, Registry.Item>
-        versions: Map<string, number>
-        agentVersion?: number
-        ceiling?: Registry.Item
-        guardrails?: string[]
-      }
-    | { errors: { path: (string | number)[]; message: string }[] }
-  > {
-    const pins = info.parts ?? []
-    const pinnedItems = new Map<string, Registry.Item>()
-    const versions = new Map<string, number>()
-    const errors: { path: (string | number)[]; message: string }[] = []
-    let spec: AgentSpecContract.Info | undefined
-    let agentVersion: number | undefined
-    for (const [index, pin] of pins.entries()) {
-      const at = ["parts", index]
-      if (pin.kind === "agent") {
-        if (pin.id !== info.agentID) {
-          errors.push({
-            path: [...at, "id"],
-            message: `Agent pin '${pin.id}' does not match the run's agent '${info.agentID}'`,
-          })
-          continue
-        }
-        if (agentVersion !== undefined) {
-          if (agentVersion !== pin.version)
-            errors.push({ path: [...at, "version"], message: `Agent '${pin.id}' has conflicting pinned versions` })
-          continue
-        }
-        const record = await options.agents.version(pin.id, pin.version)
-        if (!record) {
-          errors.push({
-            path: [...at, "version"],
-            message: `Agent '${pin.id}' has no published version ${pin.version}`,
-          })
-          continue
-        }
-        if (record.hash !== pin.hash) {
-          errors.push({
-            path: [...at, "hash"],
-            message: `Agent '${pin.id}' is incompatible: its content hash changed`,
-          })
-          continue
-        }
-        spec = record.spec
-        agentVersion = record.version
-        continue
-      }
-      const live = items.get(pin.id)
-      if (live && live.kind !== pin.kind) {
-        errors.push({
-          path: [...at, "kind"],
-          message: `Item '${live.name}' is a ${live.kind}, not a ${pin.kind}`,
-        })
-        continue
-      }
-      const existing = versions.get(pin.id)
-      if (existing !== undefined) {
-        if (existing !== pin.version)
-          errors.push({
-            path: [...at, "version"],
-            message: `Registry item '${pin.id}' has conflicting pinned versions`,
-          })
-        continue
-      }
-      const record = await options.registry.version(pin.id, pin.version)
-      if (!record) {
-        errors.push({
-          path: [...at, "version"],
-          message: `Registry item '${live?.name ?? pin.id}' has no published version ${pin.version}`,
-        })
-        continue
-      }
-      if (record.hash !== pin.hash) {
-        errors.push({
-          path: [...at, "hash"],
-          message: `Item '${live?.name ?? pin.id}' is incompatible: its content hash changed`,
-        })
-        continue
-      }
-      const item = pinnedItem(pin, record.spec, live)
-      if (!item) {
-        errors.push({
-          path: [...at, "kind"],
-          message: `Registry item '${live?.name ?? pin.id}' cannot be rebuilt as a ${pin.kind}`,
-        })
-        continue
-      }
-      pinnedItems.set(pin.id, item)
-      versions.set(pin.id, record.version)
-    }
-    if (errors.length) return { errors }
-    if (!spec) {
-      spec = specs.get(info.agentID)
-      if (!spec) return { errors: [{ path: ["agentID"], message: `Agent '${info.agentID}' is missing` }] }
-    }
-    // A pinned policy the agent itself does not list is the ceiling policy it ran under.
-    const ceilingPin = pins.find(
-      (pin) => pin.kind === "policy" && !spec.policies.some((ref) => AgentSpec.partID(ref) === pin.id),
-    )
-    const ceiling = ceilingPin ? pinnedItems.get(ceilingPin.id) : undefined
-    // Guardrail pins are recorded in evaluation order, so recovery replays exactly that ordered set.
-    const guardrails = [...new Set(pins.filter((pin) => pin.kind === "guardrail").map((pin) => pin.id))]
-    return {
-      spec,
-      items: pinnedItems,
-      versions,
-      ...(agentVersion === undefined ? {} : { agentVersion }),
-      ...(ceiling === undefined ? {} : { ceiling }),
-      ...(guardrails.length ? { guardrails } : {}),
-    }
-  }
-
-  /** Rebuilds a registry item from its published version snapshot. */
-  function versionItem(
-    kind: PartKind | "guardrail",
-    id: string,
-    snapshot: Record<string, unknown>,
-    live: Registry.Item | undefined,
-  ): Registry.Item | undefined {
-    const base = {
-      id,
-      name: live?.name ?? id,
-      category: live?.category ?? Registry.DEFAULT_CATEGORY,
-      description: live?.description ?? "",
-      createdAt: live?.createdAt ?? "1970-01-01T00:00:00.000Z",
-      updatedAt: live?.updatedAt ?? "1970-01-01T00:00:00.000Z",
-    }
-    const spec =
-      kind === "skill"
-        ? {
-            body: typeof snapshot.body === "string" ? snapshot.body : "",
-            files: snapshot.files ?? [],
-            ...Registry.skillTerms(snapshot),
-          }
-        : snapshot
-    const description =
-      kind === "skill" && typeof snapshot.description === "string" ? snapshot.description : base.description
-    const parsed = Registry.Item.safeParse({ ...base, description, kind, spec })
-    return parsed.success ? parsed.data : undefined
-  }
-
-  function pinnedItem(
-    pin: Run.PartPin,
-    snapshot: Record<string, unknown>,
-    live: Registry.Item | undefined,
-  ): Registry.Item | undefined {
-    if (pin.kind === "agent") return undefined
-    return versionItem(pin.kind, pin.id, snapshot, live)
-  }
-
-  function draftTarget(spec: AgentSpecContract.Info): Run.Target {
-    return { kind: "draft", revision: specRevisions.get(spec.id) ?? 1, hash: Hash.agent(spec) }
-  }
-
-  function versionTarget(record: AgentStore.VersionRecord): Run.Target {
-    return { kind: "version", version: record.version, hash: record.hash }
-  }
-
-  /** Stamps a compilation with the saved definition it came from, so both are always read together. */
-  function identified(result: CompiledInfo, target: Run.Target): CompiledInfo {
-    return { ...result, agent: { ...result.agent, target } }
-  }
-
-  /**
-   * Binds each delegation ref to the version it names now, down to the last descendant, so a later label move changes
-   * only later runs. Undefined when a target cannot run.
-   */
-  function withChildren(agent: Agent.Info, spec: AgentSpecContract.Info): Agent.Info | undefined {
-    const bound = new Map<string, Agent.Info>()
-    let missing = false
-    const bind = (parent: Agent.Info, refs: readonly AgentSpecContract.SubagentRef[]): Agent.Info => {
-      if (!refs.length) return parent
-      const children: Agent.Info[] = []
-      const node = { ...parent, children }
-      for (const ref of refs) {
-        const id = subagentRefID(ref)
-        const target = resolveSubagentRef(ref)
-        const key = "error" in target ? undefined : compileKey(id, target.version)
-        const found = key === undefined ? undefined : compiled.get(key)
-        if ("error" in target || key === undefined || !found) {
-          missing = true
-          continue
-        }
-        const known = bound.get(key)
-        if (known) {
-          children.push(known)
-          continue
-        }
-        const child = { ...agentWithCurrentName(id, found.agent), children: [] as Agent.Info[] }
-        bound.set(key, child)
-        child.children.push(...(bind(child, target.spec.subagents).children ?? []))
-        children.push(child)
-      }
-      return node
-    }
-    const result = bind(agent, spec.subagents)
-    return missing ? undefined : result
-  }
-
-  /** Compiles one stored agent draft and its published versions, replacing their cached results. */
-  function recompileAgent(spec: AgentSpecContract.Info) {
-    pinnedCompiled.clear()
-    const draftKey = compileKey(spec.id, "draft")
-    compiled.delete(draftKey)
-    broken.delete(draftKey)
-    const result = compile(spec)
-    if ("errors" in result) broken.set(draftKey, result.errors)
-    else compiled.set(draftKey, identified(result, draftTarget(spec)))
-    for (const record of agentVersionRecords.get(spec.id) ?? []) {
-      const versionKey = compileKey(spec.id, record.version)
-      compiled.delete(versionKey)
-      broken.delete(versionKey)
-      const versionResult = record.release
-        ? compileNode(record.release.manifest.agent, record.spec, { agentVersion: record.version })
-        : compile(record.spec, undefined, { agentVersion: record.version })
-      if ("errors" in versionResult) broken.set(versionKey, versionResult.errors)
-      else compiled.set(versionKey, identified(versionResult, versionTarget(record)))
-    }
-  }
-
-  /** Recompiles everything: a rename or an item edit changes what agents see. */
-  function refresh() {
-    compiled.clear()
-    pinnedCompiled.clear()
-    broken.clear()
-    specs.forEach(recompileAgent)
-  }
-
-  function refsFollowLabel(refs: readonly AgentSpecContract.PartRef[], id: string, label: string) {
-    return refs.some((ref) => {
-      if (AgentSpec.partID(ref) !== id) return false
-      if (typeof ref === "string") return label === Registry.DEFAULT_LABEL
-      return "label" in ref && ref.label === label
-    })
-  }
-
-  /** Recompiles only the agents that follow one moved label, plus every agent when it is the ceiling policy. */
-  function recompileLabelFollowers(id: string, label: string) {
-    const followers = [...specs.values()].filter(
-      (spec) =>
-        (id === state.ceiling && label === Registry.DEFAULT_LABEL) ||
-        refsFollowLabel(AgentSpecContract.promptRefs(spec), id, label) ||
-        refsFollowLabel(spec.skills, id, label) ||
-        refsFollowLabel(spec.policies, id, label),
-    )
-    followers.forEach(recompileAgent)
-  }
-
-  /** Recompiles agents whose parts use an item whose version content or lifecycle state changed. */
-  function recompileItemConsumers(id: string) {
-    const consumers = [...specs.values()].filter(
-      (spec) =>
-        id === state.ceiling ||
-        AgentSpecContract.promptRefs(spec).some((ref) => AgentSpec.partID(ref) === id) ||
-        spec.skills.some((ref) => AgentSpec.partID(ref) === id) ||
-        spec.policies.some((ref) => AgentSpec.partID(ref) === id),
-    )
-    consumers.forEach(recompileAgent)
-  }
-
-  /** Who may run which definition of an agent, for a run being admitted and for its preview. */
-  function requireRunRights(
-    spec: AgentSpecContract.Info,
-    person: PersonCaller | undefined,
-    draft: boolean | undefined,
-  ) {
-    const maintainers = agentMaintainers.get(spec.id) ?? []
-    if (person && !workspaces.mayRun(spec.id, person.actor))
-      throw new Access.ForbiddenError("This agent belongs to another workspace")
-    if (person && workspaces.enforced()) workspaces.assertWritable(workspaces.workspaceOf("agent", spec.id))
-    const mayRunDraft = !!person && !person.agentKey && Access.canMaintain(maintainers, person.actor)
-    if (draft && person) Access.requireAgentRead(maintainers, person.actor)
-    // With nothing published, a run that names no draft would still execute the draft.
-    if (!mayRunDraft && !agentVersionRecords.get(spec.id)?.length)
-      throw new Access.NotPublishedError(
-        `Agent '${spec.name}' has nothing published yet. Publish a version to run it: until then only its maintainers and admins can run its draft.`,
-      )
-  }
-
-  /** The definition a run gets, before its input is looked at. */
-  async function selectAgent(
-    agentID: string | undefined,
-    selector: AgentSelector | undefined,
-    expectedDraftRevision: number | undefined,
-  ) {
-    const agent = agentID === undefined ? undefined : await resolveAgentFor(agentID, selector)
-    if (!agent) return undefined
-    const revision = agent.target?.kind === "draft" ? agent.target.revision : undefined
-    if (expectedDraftRevision !== undefined && expectedDraftRevision !== revision)
-      throw new Engine.StaleDraftError(expectedDraftRevision, revision)
-    return agent
-  }
-
-  /**
-   * Whether a trigger acting as `runAs` may continue a session: that user's own, with no admin override, while the
-   * account is enabled and the workspace of the session's current agent is still theirs and writable.
-   */
-  async function mayContinueAs(runAs: string, ownerID: string | undefined, agentID: string) {
-    if (ownerID !== runAs) return false
-    const account = await options.activeUser?.(runAs)
-    if (!account) return false
-    if (!workspaces.enforced()) return true
-    // As for any automation, an admin needs no membership; an archived workspace takes no runs from anyone.
-    if (account.role !== "admin" && !workspaces.memberOfAgent(agentID, runAs)) return false
-    try {
-      workspaces.assertWritable(workspaces.workspaceOf("agent", agentID))
-      return true
-    } catch (cause) {
-      if (cause instanceof Access.ForbiddenError) return false
-      throw cause
-    }
-  }
-
-  /** See `Info.admitRun`. */
-  async function admitRun(caller: RunCaller, requested: RunRequest): Promise<Admission> {
-    const person = "actor" in caller ? caller : undefined
-    const trigger = "runAs" in caller ? caller : undefined
-    const key = person?.agentKey
-    if (key) {
-      if (requested.sessionID !== undefined) throw new Access.ForbiddenError("Agent API keys may only start new runs")
-      if (requested.agentID !== undefined && requested.agentID !== key.agentID)
-        throw new Access.ForbiddenError("This API key may only start runs of its agent")
-      if (requested.draft) throw new Access.ForbiddenError("Agent API keys may not run agent drafts")
-    }
-    // A bound caller's request is narrowed to its binding here, so no entry point can widen it.
-    const bound = await automation.constrain(caller, requested)
-    const request = bound?.request ?? requested
-    const { task, inputs, label, version, draft, expectedDraftRevision, sessionID, attachments } = request
-
-    const session = sessionID === undefined ? undefined : await runs.getSession(sessionID)
-    // A conversation transfer moves a session to another agent, and its latest run says which.
-    const previous = session?.lastRunID ? await runs.get(session.lastRunID) : undefined
-    const sessionAgentID = previous?.agentID ?? session?.agentID
-    if (
-      sessionID !== undefined &&
-      !(
-        session &&
-        (person
-          ? Access.canManage(session.userID ?? null, person.actor) && workspaces.mayRun(session.agentID, person.actor)
-          : await mayContinueAs(trigger!.runAs, session.userID, sessionAgentID!))
-      )
-    )
-      throw new Access.SessionNotFoundError("No session with that ID")
-    const agentID = key?.agentID ?? request.agentID ?? sessionAgentID ?? registry.default()?.id
-    if (session && request.agentID !== undefined && request.agentID !== sessionAgentID) {
-      const name = specs.get(sessionAgentID ?? session.agentID)?.name ?? session.agent
-      throw new Engine.ConflictError(`Session '${session.id}' uses agent '${name}', not '${request.agentID}'`)
-    }
-
-    const spec = agentID === undefined ? undefined : specs.get(agentID)
-    if (spec) requireRunRights(spec, person, draft)
-
-    // The engine keeps these pins over anything the request names, so a different name is refused, not dropped.
-    const held = session && Engine.sessionPin(session, previous)
-    if (held && (version !== undefined || label !== undefined)) {
-      const labels = agentLabels.get(sessionAgentID!)
-      const runsVersion = held.version ?? labels?.production
-      const named = version ?? labels?.[label!]
-      if (named === undefined || named !== runsVersion)
-        throw new Access.SelectorConflictError(
-          version !== undefined ? "version" : "label",
-          `This session is pinned to ${runsVersion === undefined ? "the configuration it started with" : `version ${runsVersion}`}, not ${version !== undefined ? `version ${version}` : `label '${label}'`}. Start a new session to run another one.`,
-        )
-    }
-
-    const files: Input.FileInfo[] = []
-    if (attachments?.length) {
-      if (sessionID === undefined)
-        throw new Engine.InputError("Attachments need a session workspace: upload them to a session first")
-      for (const artifactID of attachments) {
-        const info = await options.artifacts?.sessionInfo(sessionID, artifactID)
-        if (!info) throw new Engine.InputError(`Attachment '${artifactID}' is not in this session workspace`)
-        files.push({ filename: info.filename, mediaType: info.mediaType })
-      }
-    }
-
-    // The same selection `engine.start` makes. The engine checks the input again against what it resolves.
-    const selector: AgentSelector | undefined = held
-      ? {
-          ...(draft ? { draft } : held.version === undefined ? {} : { version: held.version }),
-          ...(held.policyPins?.length ? { policyPins: held.policyPins } : {}),
-        }
-      : draft
-        ? "draft"
-        : version !== undefined
-          ? { version }
-          : label !== undefined
-            ? { label }
-            : undefined
-    const agent = await selectAgent(agentID, selector, expectedDraftRevision)
-    // The engine's own refusal lists every agent of the install.
-    if (!agent && person && workspaces.enforced() && !Access.isAdmin(person.actor))
-      throw new Engine.UnknownError(
-        spec ? "This agent has no runnable configuration for that selection" : `Unknown agent '${agentID ?? ""}'`,
-      )
-    if (agent) {
-      const checked = Input.validate(agent.input, {
-        ...(task === undefined ? {} : { task }),
-        ...(inputs === undefined ? {} : { inputs }),
-        files,
-      })
-      if ("errors" in checked)
-        throw new Engine.InputError(
-          checked.errors.map((error) => `${error.path.join(".") || "input"}: ${error.message}`).join("; "),
-        )
-    }
-
-    // Naming the agent that was checked makes the engine refuse if the session moves to another meanwhile. A message
-    // joining a running session is left as sent.
-    const startAs = previous?.status === "running" ? request.agentID : agentID
-    if (bound) await automation.assertRepeatable(bound)
-    return {
-      ...(agent ? { agent } : {}),
-      start: {
-        ...(task === undefined ? {} : { task }),
-        ...(inputs === undefined ? {} : { inputs }),
-        ...(startAs === undefined ? {} : { agentID: startAs }),
-        ...(label === undefined ? {} : { label }),
-        ...(version === undefined ? {} : { version }),
-        ...(draft === undefined ? {} : { draft }),
-        ...(expectedDraftRevision === undefined ? {} : { expectedDraftRevision }),
-        ...(sessionID === undefined ? {} : { sessionID }),
-        ...(attachments === undefined ? {} : { attachments }),
-        files,
-        userID: person ? person.actor.id : trigger!.runAs,
-        origin: trigger
-          ? { kind: trigger.transport, triggerID: trigger.triggerID }
-          : key && (bound || (person!.transport !== "mcp" && person!.transport !== "a2a"))
-            ? { kind: "agent_key", keyID: key.id }
-            : person!.transport === "a2a" || person!.transport === "mcp"
-              ? {
-                  kind: person!.transport,
-                  ...(person!.transport === "a2a" && key ? { keyID: key.id } : {}),
-                  ...(person!.transport === "mcp" && person!.grant
-                    ? { grantID: person!.grant.id, clientID: person!.grant.clientID }
-                    : {}),
-                  ...(person!.canAnswer === undefined ? {} : { canAnswer: person!.canAnswer }),
-                  ...(person!.transport === "a2a" && person!.asksWait !== undefined
-                    ? { asksWait: person!.asksWait }
-                    : {}),
-                }
-              : { kind: person!.transport },
-        ...(trigger ? { triggerID: trigger.triggerID } : {}),
-        ...(trigger?.transport === "webhook" ? { tainted: true } : {}),
-        ...(bound ? { request: bound.identity } : {}),
-      },
-    }
-  }
-
-  function usersOf(id: string) {
-    return [...specs.values()].filter(
-      (spec) =>
-        AgentSpecContract.promptRefs(spec).some((ref) => AgentSpec.partID(ref) === id) ||
-        spec.skills.some((ref) => AgentSpec.partID(ref) === id) ||
-        spec.policies.some((ref) => AgentSpec.partID(ref) === id) ||
-        spec.guardrails.includes(id),
-    )
-  }
-
-  function switchApprovals(): ProviderSwitch.Approvals {
-    return {
-      platform: state.settings.providerSwitch,
-      profiles: state.settings.modelProfiles,
-      provider: (id) => (providerKeys.has(id) ? providerRecords.get(id)?.info : undefined),
-    }
-  }
-
-  function approvedModel(profileID: string, models: readonly ModelChoice.Fallback[]) {
-    const profile = state.settings.modelProfiles.find((entry) => entry.id === profileID)
-    if (!profile) return false
-    const approved = [profile, ...profile.fallbacks]
-    return models.every((used) =>
-      approved.some((entry) => entry.provider === used.provider && entry.model === used.model),
-    )
-  }
-
-  async function factsOf(run: Agent.RouteFacts): Promise<Routing.Facts> {
-    const user = run.userID === undefined ? undefined : await options.activeUser?.(run.userID)
-    return { role: user?.role, region: user?.region, origin: run.origin?.kind, inputs: run.inputs }
-  }
-
-  /** Attaches a compiled table to an agent. The engine calls it once per run, before anything is stored. */
-  function routedAgent<T extends Agent.Info>(agent: T, table: Routing.Table): T {
-    const route = async (base: Agent.Info, run: Agent.RouteFacts) =>
-      Routing.select(base, table, await factsOf(run), approvedModel)
-    routingTables.set(route, table)
-    return { ...agent, route }
-  }
-
-  /** An agent's spec with one choice applied: its blocks after the agent's own, and the profile's models. */
-  function variantSpec(
-    spec: AgentSpecContract.Info,
-    choice: AgentSpecContract.RoutingChoice,
-    model?: ReleaseContract.Model,
-  ): AgentSpecContract.Info {
-    const held = new Set(spec.prompts.map((ref) => JSON.stringify(ref)))
-    return {
-      ...spec,
-      prompts: [...spec.prompts, ...choice.prompts.filter((ref) => !held.has(JSON.stringify(ref)))],
-      ...(model?.provider
-        ? { provider: model.provider, model: model.model ?? undefined, fallbacks: model.fallbacks }
-        : {}),
-    }
-  }
-
-  /** The models a choice's profile approves now, as a release records them. */
-  function profileModel(profileID: string): ReleaseContract.Model | undefined {
-    const profile = state.settings.modelProfiles.find((entry) => entry.id === profileID)
-    if (!profile) return undefined
-    const kind = providerRecords.get(profile.provider)?.info.kind ?? "openai"
-    return { provider: profile.provider, kind, model: profile.model, fallbacks: profile.fallbacks }
-  }
-
-  /** Every routing choice of a spec with its path, rules first and the default last. */
-  function choicesOf(routing: AgentSpecContract.Routing) {
-    return [
-      ...routing.rules.map((choice, index) => ({ choice, at: ["routing", "rules", index] as (string | number)[] })),
-      { choice: routing.default, at: ["routing", "default"] as (string | number)[] },
-    ]
-  }
-
-  /**
-   * Compiles an agent and, when it routes, every choice it can make, so an unknown block or profile is found before
-   * anything runs.
-   */
-  function compile(
-    spec: AgentSpecContract.Info,
-    candidate?: AgentSpecContract.Info,
-    overrides: CompileOverrides = {},
-  ): ReturnType<typeof compileOne> {
-    const base = compileOne(spec, candidate, overrides)
-    if ("errors" in base || !spec.routing) return base
-    const errors: FieldError[] = []
-    const warnings = [...base.warnings]
-    const choices = choicesOf(spec.routing).map(({ choice, at }): Routing.Choice => {
-      const model = choice.profile === undefined ? undefined : profileModel(choice.profile)
-      const empty = { prompt: base.agent.prompt, profile: choice.profile }
-      if (choice.profile !== undefined && !model) {
-        errors.push({ path: [...at, "profile"], message: `Unknown model profile '${choice.profile}'` })
-        return empty
-      }
-      const built = compileOne(variantSpec(spec, choice, model), candidate, overrides)
-      if ("errors" in built) {
-        errors.push(
-          ...built.errors.map((error) => ({
-            path:
-              error.path[0] === "prompts"
-                ? [...at, "prompts", Math.max(0, Number(error.path[1] ?? 0) - spec.prompts.length)]
-                : [...at, "profile"],
-            message: error.message,
-          })),
-        )
-        return empty
-      }
-      warnings.push(...built.warnings.filter((warning) => !warnings.some((seen) => seen.message === warning.message)))
-      return {
-        ...(choice.profile === undefined ? {} : { profile: choice.profile }),
-        prompt: built.agent.prompt,
-        ...(built.agent.parts ? { parts: built.agent.parts } : {}),
-        ...(model
-          ? { model: { provider: built.agent.provider!, model: built.agent.model, fallbacks: built.agent.fallbacks } }
-          : {}),
-      }
-    })
-    if (errors.length) return { errors }
-    const table: Routing.Table = {
-      revision: Hash.sha256(spec.routing),
-      rules: spec.routing.rules.map((rule, index) => ({ ...choices[index]!, id: rule.id, when: rule.when })),
-      default: choices.at(-1)!,
-    }
-    return { ...base, warnings, agent: routedAgent(base.agent, table) }
   }
 
   /** Reads every definition again, then swaps them all in at once. */
@@ -4240,7 +1953,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     applyKnowledge()
     applyToolboxes()
     if (mcpSettingsChanged(previous, state.settings)) await reconnectToolboxMcp()
-    refresh()
+    agents.refresh()
     semanticMemory.resume()
   }
 

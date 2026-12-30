@@ -55,13 +55,13 @@ live registry, and wires the engine to it. Any save or settings update recompile
   and toolboxes whose owner is an admin (never in a URL),
   so secrets never reach the store. The registry never starts a command: a stored stdio server is recorded as an error.
 - Every write compiles first: a definition that cannot run is refused and stored nowhere.
-- `release.ts` and `Builder`'s `freeze`/`compileNode` own release manifests. A published version runs from its manifest:
+- `release.ts` and `agent-freeze.ts`'s `freeze`/`compileNode` own release manifests. A published version runs from its manifest:
   anything new that changes behavior is pinned there (and bumps `Release.COMPILER` when old manifests would read
   differently). Current platform settings may only narrow it. Never rewrite a stored manifest or hash, and never put a
   secret value, or a digest of one, in it.
 
-- `routing.ts` applies an agent's routing choice: only prompt, recorded parts and models change. `builder.ts` compiles
-  every choice when the agent compiles and pins it in the release. Rules read user attributes only from
+- `routing.ts` applies an agent's routing choice: only prompt, recorded parts and models change. `agent-compiler.ts`
+  compiles every choice when the agent compiles, and `agent-freeze.ts` pins it in the release. Rules read user attributes only from
   `Options.activeUser`, and a choice that is no longer approved or no longer selected is refused, never replaced.
 - `provider-switch.ts` owns the approved provider switch: what may be enabled (writes only, so a later revocation never
   stops an agent from compiling), the pinned alternatives and the checks made again before each call of one. Current
@@ -111,10 +111,18 @@ import and export, maintainers and removal), `agent-suggestion.ts` (also the sug
 preview and its token estimate), `run-redaction.ts` (the redacting run store), `agent-releases.ts` (publishing, version
 reads, label movements, release policy and comparisons), `agent-changes.ts` (change requests against published agent
 versions), `policy-ceiling.ts` (the ceiling API), `plugins.ts` (the wiring of package import and export), `catalog.ts`
-(the workspace-scoped tool catalog), `reports.ts` (usage, run audit and the auth and configuration audit exports) and
-the `marketplace` part of `marketplace.ts`. The `agent-*` domains take the loaded agent
+(the workspace-scoped tool catalog), `reports.ts` (usage, run audit and the auth and configuration audit exports),
+the `marketplace` part of `marketplace.ts`, `agent-compiler.ts` (compiling a saved spec, its routing choices and
+delegation refs), `agent-parts.ts` (part resolution, pins and the ceiling), `agent-guardrails.ts` (compiled guardrails
+and their credentials), `agent-freeze.ts` (release manifests, resolved and compiled), `compiled-agents.ts` (the compile
+cache, recompiling, the engine's live registry and session label routing), `agent-recovery.ts` (rebuilding what a
+stored run was accepted with), `admission.ts` (`admitRun`, run rights and agent selection), `agent-access.ts` (agent
+rights and workspace boundaries), `run-host.ts` (what the engine asks of the Builder during a run) and
+`release-webhooks.ts` (signed publish and label webhooks). The `agent-*` domains take the loaded agent
 definitions (`domains/definitions.ts`), which reload replaces in place, because compiling reads the same maps.
-Helpers both `builder.ts` and domains use are in `domains/shared.ts`. `knowledge-bases.ts` is the pattern:
+Helpers both `builder.ts` and domains use are in `domains/shared.ts`, and lookups over the loaded definitions in
+`domains/definitions.ts`. `builder.ts` itself keeps the public types, construction order, the write queue, change
+tracking, reload and close. `knowledge-bases.ts` is the pattern:
 
 - `create(deps)` returns the domain's part of `Builder.Info` plus only what compiling and previews read from it.
   `builder.ts` mounts the former and passes the latter on.
