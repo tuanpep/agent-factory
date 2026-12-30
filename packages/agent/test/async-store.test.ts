@@ -78,7 +78,19 @@ describe("an engine on a store that takes time", () => {
   })
 
   test("two requests continuing a session at once start one run", async () => {
-    const store = slow(Store.memory())
+    const memory = slow(Store.memory())
+    // Neither write goes ahead until both requests have read the session. A request that reads late sees the other's
+    // run, and may rightly join it instead of being refused.
+    const both = Promise.withResolvers<void>()
+    let writing = 0
+    const store: Store.Store = {
+      ...memory,
+      continueSession: async (...args) => {
+        if (++writing === 2) both.resolve()
+        await both.promise
+        return memory.continueSession(...args)
+      },
+    }
     const { engine } = setup([{ text: "one" }, { text: "two" }], store)
     const session = await engine.createSession()
     const results = await Promise.allSettled([

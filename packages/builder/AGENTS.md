@@ -99,7 +99,8 @@ live registry, and wires the engine to it. Any save or settings update recompile
 ## Domain modules
 
 `builder.ts` wires domains; a domain's logic lives in its own module: `knowledge-bases.ts`, `toolboxes.ts`
-(with the catalog and toolbox audit), `connections.ts` (with OAuth) and the `marketplace` part of `marketplace.ts`.
+(with the catalog and toolbox audit), `connections.ts` (with OAuth), `triggers.ts` (triggers, integration bindings and
+agent keys) and the `marketplace` part of `marketplace.ts`.
 Helpers both `builder.ts` and domains use are in `domains/shared.ts`. `knowledge-bases.ts` is the pattern:
 
 - `create(deps)` returns the domain's part of `Builder.Info` plus only what compiling and previews read from it.

@@ -102,6 +102,7 @@ import { PluginImport } from "./plugin-import"
 import { MarketplaceCatalog } from "./marketplace"
 import { Connections } from "./connections"
 import { Toolboxes } from "./toolboxes"
+import { Triggers } from "./triggers"
 import { conflictFields, inUse, isActor, message, redactText, zodErrors } from "./domains/shared"
 import { McpServers } from "./mcp-servers"
 import { OpenUI } from "./openui"
@@ -126,11 +127,9 @@ import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
 import { ToolboxChanges } from "./toolbox-changes"
 import { ToolboxStore } from "./toolbox-store"
-import { TriggerSignature } from "./trigger-signature"
 import { Webhooks } from "./webhooks"
-import { Integrations } from "./integrations"
+import type { Integrations } from "./integrations"
 import { TriggerStore } from "./trigger-store"
-import { Tokens } from "./trigger-store/tokens"
 import { WorkspaceStore } from "./workspace-store"
 import { Workspaces } from "./workspaces"
 
@@ -1237,19 +1236,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const isAdminOwner = options.isAdminOwner ?? (() => true)
   const effectiveEnvFallback = (ownerID: string | null, envFallback: boolean) =>
     Secrets.envFallbackAllowed(ownerID, envFallback, isAdminOwner)
-  const authorizeRunAs =
-    options.authorizeRunAs ??
-    (async (actorID: string, runAs: string) =>
-      actorID === runAs ? undefined : "runAs must be yourself, a user who granted you run-as, or a service account")
-  /** Not revoked, not expired, and its creator may still run as its user. */
-  const liveKey = async (key: Trigger.Key) =>
-    key.revokedAt === null &&
-    (key.expiresAt === null || Date.parse(key.expiresAt) > Date.now()) &&
-    !(await authorizeRunAs(key.createdBy, key.runAs))
-  const triggerRunAsError = async (trigger: Trigger.Info) => {
-    if (trigger.runAsBy === undefined) return "Trigger has no recorded run-as authority; save it again"
-    return (await authorizeRunAs(trigger.runAsBy, trigger.runAs)) ?? runAsWorkspaceError(trigger.agentID, trigger.runAs)
-  }
   const sessionScoped = new AsyncLocalStorage<{ runID: string }>()
   const runSecrets = new Map<string, string[]>()
   const secretNames = () => [
@@ -1348,15 +1334,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const readableKnowledge = Access.canRetrieveKnowledge
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
   const providerStore = options.providers
-  const triggerStore = options.triggers ?? TriggerStore.memory()
-  const integrations = Integrations.create({
-    store: triggerStore,
-    engine: () => host.engine,
-    artifacts: options.artifacts,
-    outputSchema: (agentID, version) => versionRecordOfAgent(agentID, version)?.spec.io?.output?.schema,
-  })
   const scoreStore = options.scores ?? ScoreStore.memory()
-  const rateLimit = options.rateLimit ?? RateLimit.memory()
   const agentTestStore = options.agentTests ?? AgentTestStore.memory()
   /** Agent test runs execute one at a time so concurrent callers never interleave scripted model replies. */
   let agentTestQueue: Promise<unknown> = Promise.resolve()
@@ -1736,28 +1714,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     [...knowledgeRecords.values()].map((base) => base.id),
   )
   await workspaces.backfill("connection", [...connectionRecords.keys()])
-  const requireAutomation = (agentID: string, actor: Auth.Actor) => {
-    if (!workspaces.mayManageAutomation(agentID, actor)) throw new Access.ForbiddenError("Admin role required")
-  }
-  /** Checked each time automation starts a run, so automation stops once its user left or the workspace closed. */
-  async function runAsWorkspaceError(agentID: string, runAs: string) {
-    if (!workspaces.enforced()) return undefined
-    return requireRunAsMember(agentID, runAs).then(
-      () => undefined,
-      (cause: unknown) => {
-        if (cause instanceof Access.ForbiddenError) return cause.message
-        throw cause
-      },
-    )
-  }
-  const requireRunAsMember = async (agentID: string, runAs: string) => {
-    if (!workspaces.enforced()) return
-    workspaces.assertWritable(workspaces.workspaceOf("agent", agentID))
-    const account = (await (options.listAccounts?.() ?? Promise.resolve([]))).find((item) => item.id === runAs)
-    if (account?.role === "admin") return
-    if (!workspaces.memberOfAgent(agentID, runAs))
-      throw new Access.ForbiddenError("runAs must be a member of this workspace")
-  }
   const compiled = new Map<string, CompiledInfo>()
   const pinnedCompiled = new Map<string, CompiledInfo | null>()
   /** What each compiled `route` selects from, so a preview can ask it about another region or role. */
@@ -1883,6 +1839,21 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     const label = await options.agents.sessionLabel(session.id)
     return label === undefined ? session : { ...session, label }
   }
+  const automation = Triggers.create({
+    store: options.triggers ?? TriggerStore.memory(),
+    rateLimit: options.rateLimit ?? RateLimit.memory(),
+    authorizeRunAs: options.authorizeRunAs,
+    listAccounts: options.listAccounts,
+    workspaces,
+    runs,
+    engine: () => host.engine,
+    artifacts: options.artifacts,
+    hasAgent: (id) => specs.has(id),
+    versionRecord: versionRecordOfAgent,
+    admitRun,
+    serialize,
+    recordConfig,
+  })
   const ephemeral = Redact.ephemeral((runID) => runSecrets.get(runID) ?? redactionValues())
   /** Why a run may no longer make tool calls: whoever gave it its authority no longer has it. */
   async function authorizeCall(run: Run.Info, approvedBy?: string): Promise<string | undefined> {
@@ -1900,19 +1871,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       if ((await options.activeUser(approvedBy))?.role !== "admin")
         return "The person who approved this call may no longer approve it."
     }
-    const keyID = run.origin?.kind === "agent_key" || run.origin?.kind === "a2a" ? run.origin.keyID : undefined
-    if (keyID !== undefined) {
-      const key = await triggerStore.getKey(keyID)
-      const expired = !!key?.expiresAt && Date.parse(key.expiresAt) <= Date.now()
-      if (!key || key.revokedAt !== null || expired || (await authorizeRunAs(key.createdBy, key.runAs)))
-        return "The API key that started this run is no longer valid."
-    }
-    if (run.triggerID !== undefined) {
-      const trigger = await triggerStore.get(run.triggerID)
-      if (!trigger || trigger.runAs !== run.userID || (await triggerRunAsError(trigger)))
-        return "The trigger that started this run no longer has the authority to."
-    }
-    return undefined
+    return automation.runRefusal(run)
   }
 
   const host = Host.create(config, registry, {
@@ -2810,7 +2769,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           if (users.length) return inUse(["subagents"], "Used as a subagent by", users)
           const latest = (await options.agents.versions(id)).at(-1)
           await options.agents.remove(id)
-          await triggerStore.removeForAgent(id)
+          await automation.removeForAgent(id)
           await agentTestStore.removeForAgent(id)
           specs.delete(id)
           specRevisions.delete(id)
@@ -3125,387 +3084,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           return true
         }),
     },
-    triggers: {
-      list: async (agentID, actor) => {
-        if (actor) requireAutomation(agentID, actor)
-        return triggerStore.list(agentID)
-      },
-      create: (agentID, input, actor) =>
-        serialize(async () => {
-          requireAutomation(agentID, actor)
-          const parsed = Trigger.Input.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          if (!specs.has(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
-          const data = parsed.data
-          const runAsError = await authorizeRunAs(actor.id, data.runAs)
-          if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
-          await requireRunAsMember(agentID, data.runAs)
-          const now = new Date().toISOString()
-          const secret = data.kind === "webhook" ? Tokens.secret("xwh_") : undefined
-          const nextRunAt =
-            data.kind === "cron" && data.enabled && data.schedule ? (Trigger.nextRun(data.schedule, now) ?? null) : null
-          const trigger = Trigger.Info.parse({
-            ...data,
-            runAsBy: actor.id,
-            id: Id.create("trigger"),
-            agentID,
-            createdAt: now,
-            updatedAt: now,
-          })
-          const entry = await triggerStore.create({
-            trigger,
-            secretHash: secret === undefined ? null : Tokens.digest(secret),
-            nextRunAt,
-            lastRunAt: null,
-          })
-          await workspaces.place("trigger", trigger.id, workspaces.workspaceOf("agent", agentID))
-          await recordConfig(
-            "config.trigger.created",
-            actor.id,
-            trigger.id,
-            entry.revision,
-            Hash.sha256(entry.value.trigger),
-          )
-          return { trigger: entry.value.trigger, ...(secret === undefined ? {} : { secret }) }
-        }),
-      update: (agentID, triggerID, input, actor) =>
-        serialize(async () => {
-          requireAutomation(agentID, actor)
-          const current = await triggerStore.record(triggerID)
-          if (!current || current.value.trigger.agentID !== agentID) return undefined
-          const parsed = Trigger.Input.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          const data = parsed.data
-          const runAsError = await authorizeRunAs(actor.id, data.runAs)
-          if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
-          await requireRunAsMember(agentID, data.runAs)
-          const now = new Date().toISOString()
-          const previous = current.value
-          let secret: string | undefined
-          let secretHash: string | null
-          if (data.kind === "webhook") {
-            if (previous.secretHash === null) {
-              secret = Tokens.secret("xwh_")
-              secretHash = Tokens.digest(secret)
-            } else {
-              secretHash = previous.secretHash
-            }
-          } else {
-            secretHash = null
-          }
-          const nextRunAt =
-            data.kind === "cron" && data.enabled && data.schedule ? (Trigger.nextRun(data.schedule, now) ?? null) : null
-          const trigger = Trigger.Info.parse({
-            ...data,
-            runAsBy: actor.id,
-            id: previous.trigger.id,
-            agentID,
-            createdAt: previous.trigger.createdAt,
-            updatedAt: now,
-          })
-          try {
-            const entry = await triggerStore.update(
-              { trigger, secretHash, nextRunAt, lastRunAt: previous.lastRunAt ?? null },
-              current.revision,
-            )
-            await recordConfig(
-              "config.trigger.updated",
-              actor.id,
-              trigger.id,
-              entry.revision,
-              Hash.sha256(entry.value.trigger),
-            )
-            return { trigger: entry.value.trigger, ...(secret === undefined ? {} : { secret }) }
-          } catch (cause) {
-            if (!(cause instanceof Revision.ConflictError)) throw cause
-            const latest = cause.current as Revision.Entry<TriggerStore.TriggerRecord> | undefined
-            return {
-              conflict: {
-                fields: conflictFields("The trigger changed in storage; reload and retry."),
-                current: latest?.value.trigger,
-              },
-            }
-          }
-        }),
-      remove: (agentID, triggerID, actor) =>
-        serialize(async () => {
-          requireAutomation(agentID, actor)
-          const current = await triggerStore.record(triggerID)
-          if (!current || current.value.trigger.agentID !== agentID) return false
-          const removed = await triggerStore.remove(triggerID)
-          if (!removed) return false
-          await recordConfig(
-            "config.trigger.removed",
-            actor.id,
-            triggerID,
-            current.revision,
-            Hash.sha256(current.value.trigger),
-          )
-          return true
-        }),
-      rotateSecret: (agentID, triggerID, actor) =>
-        serialize(async () => {
-          requireAutomation(agentID, actor)
-          const current = await triggerStore.record(triggerID)
-          if (!current || current.value.trigger.agentID !== agentID || current.value.trigger.kind !== "webhook")
-            return undefined
-          const secret = Tokens.secret("xwh_")
-          const trigger = { ...current.value.trigger, updatedAt: new Date().toISOString() }
-          try {
-            const entry = await triggerStore.update(
-              { ...current.value, trigger, secretHash: Tokens.digest(secret) },
-              current.revision,
-            )
-            await recordConfig(
-              "config.trigger.secret_rotated",
-              actor.id,
-              trigger.id,
-              entry.revision,
-              Hash.sha256(entry.value.trigger),
-            )
-            return { trigger: entry.value.trigger, secret }
-          } catch (cause) {
-            if (!(cause instanceof Revision.ConflictError)) throw cause
-            const latest = cause.current as Revision.Entry<TriggerStore.TriggerRecord> | undefined
-            return {
-              conflict: {
-                fields: conflictFields("The trigger changed in storage; reload and retry."),
-                current: latest?.value.trigger,
-              },
-            }
-          }
-        }),
-      runDue: async (nowInput = new Date()) => {
-        const now = typeof nowInput === "string" ? new Date(nowInput) : nowInput
-        if (Number.isNaN(now.getTime())) return { started: [], failed: [] }
-        const nowIso = now.toISOString()
-        const started: string[] = []
-        const failed: { triggerID: string; message: string }[] = []
-        for (const item of await triggerStore.due(nowIso)) {
-          const { trigger } = item
-          if (trigger.kind !== "cron" || !trigger.enabled || !trigger.schedule) continue
-          const nextRunAt = Trigger.nextRun(trigger.schedule, now)
-          if (!nextRunAt) continue
-          // Only the process that wins the compare-and-swap on this due cursor starts the run.
-          if (!(await triggerStore.claim(trigger.id, item.dueAt, nextRunAt, nowIso))) continue
-          try {
-            const runAsError = await triggerRunAsError(trigger)
-            if (runAsError) {
-              failed.push({ triggerID: trigger.id, message: runAsError })
-              continue
-            }
-            if ((await runs.runningForTrigger(trigger.id)) >= trigger.maxConcurrentRuns) {
-              failed.push({ triggerID: trigger.id, message: "Trigger has too many concurrent runs" })
-              continue
-            }
-            const inputs = Trigger.resolveInputs(trigger.inputs, {
-              now: nowIso,
-              lastRunAt: item.lastRunAt ?? null,
-            })
-            const { run } = await integrations.start(
-              { transport: "cron", triggerID: trigger.id, runAs: trigger.runAs },
-              {
-                ...(trigger.taskTemplate === undefined ? {} : { task: trigger.taskTemplate }),
-                ...(inputs === undefined ? {} : { inputs }),
-                agentID: trigger.agentID,
-                // A bound trigger's occurrence is its request identity, so it runs once.
-                requestID: item.dueAt,
-                payload: { dueAt: item.dueAt },
-              },
-              admitRun,
-            )
-            started.push(run.id)
-          } catch (cause) {
-            failed.push({ triggerID: trigger.id, message: message(cause) })
-          }
-        }
-        return { started, failed }
-      },
-      webhook: (triggerID, secret, rawBody, proof) =>
-        serialize(async () => {
-          const missing: WebhookOutcome = { error: "not_found", message: "No webhook trigger with that ID" }
-          const current = await triggerStore.record(triggerID)
-          if (!current) return missing
-          const { trigger, secretHash } = current.value
-          if (trigger.kind !== "webhook" || !trigger.enabled) return missing
-          if (!secretHash || secret.length === 0 || !Tokens.equal(Tokens.digest(secret), secretHash)) return missing
-          if (trigger.requireSignature) {
-            const { timestamp, signature, rawBody: signedBody } = proof ?? {}
-            if (timestamp === undefined || signature === undefined || signedBody === undefined) return missing
-            if (!TriggerSignature.verify(secret, timestamp, signedBody, signature)) return missing
-          }
-          const runAsError = await triggerRunAsError(trigger)
-          if (runAsError) return { error: "bad_request", message: runAsError }
-          const limit = await rateLimit.hit(RateLimit.key("webhook", "trigger", triggerID), {
-            maxRequests: trigger.rateLimitPerMinute,
-            windowMs: 60_000,
-          })
-          if (limit.blocked)
-            return {
-              error: "rate_limited",
-              message: "Webhook trigger is rate limited; try again later.",
-              retryAfterSeconds: limit.retryAfterSeconds,
-            }
-          const body = Trigger.WebhookBody.safeParse(rawBody)
-          if (!body.success)
-            return { error: "bad_request", message: body.error.issues.map((issue) => issue.message).join("; ") }
-          const refused = (cause: unknown): Extract<WebhookOutcome, { error: string }> => {
-            if (
-              cause instanceof Access.NotPublishedError ||
-              cause instanceof Engine.ConflictError ||
-              cause instanceof Engine.UnknownError ||
-              cause instanceof Engine.InputError
-            )
-              return { error: "bad_request", message: message(cause) }
-            if (cause instanceof Integrations.RequestConflictError)
-              return { error: "conflict", message: message(cause) }
-            if (cause instanceof Engine.RunLimitError) return { error: "rate_limited", message: cause.message }
-            throw cause
-          }
-          const caller: RunCaller = { transport: "webhook", triggerID, runAs: trigger.runAs }
-          const identity = { agentID: trigger.agentID, requestID: proof?.requestID, payload: body.data }
-          // A redelivery of a bound request answers before the template, limits or releases are looked at again.
-          const bound = await integrations.constrain(caller, identity).catch(refused)
-          if (bound && "error" in bound) return bound
-          const delivered = async (started: Integrations.Started): Promise<WebhookOutcome> =>
-            bound
-              ? { run: await integrations.project(started.run, bound.binding), replayed: started.replayed }
-              : { run: started.run }
-          const previous = bound && (await integrations.replay(bound).catch(refused))
-          if (previous) return "error" in previous ? previous : delivered(previous)
-          let task: string | undefined
-          if (trigger.taskTemplate !== undefined) {
-            const rendered = Trigger.render(trigger.taskTemplate, body.data)
-            if ("error" in rendered) return { error: "bad_request", message: rendered.error }
-            task = rendered.text
-          }
-          const map = trigger.inputMap
-          const hasMap = map !== undefined && Object.keys(map).length > 0
-          const mapped = hasMap && map !== undefined ? Trigger.mapBody(body.data, map) : { inputs: {} }
-          if ("error" in mapped) return { error: "bad_request", message: mapped.error }
-          const fixed = Trigger.resolveInputs(trigger.inputs, {
-            now: new Date().toISOString(),
-            lastRunAt: null,
-          })
-          const inputs = fixed === undefined && !hasMap ? undefined : { ...(fixed ?? {}), ...mapped.inputs }
-          const admitted = await admitRun(caller, {
-            ...(task === undefined ? {} : { task }),
-            ...(inputs === undefined ? {} : { inputs }),
-            ...identity,
-          }).catch(refused)
-          if ("error" in admitted) return admitted
-          if ((await runs.runningForTrigger(triggerID)) >= trigger.maxConcurrentRuns)
-            return { error: "rate_limited", message: "Webhook trigger has too many concurrent runs; try again later." }
-          return integrations.launch(bound, admitted.start).then(delivered, refused)
-        }),
-    },
-    integrations: {
-      list: async (agentID, actor) => {
-        if (actor) requireAutomation(agentID, actor)
-        return triggerStore.listBindings(agentID)
-      },
-      create: (agentID, input, actor) =>
-        serialize(async () => {
-          requireAutomation(agentID, actor)
-          const parsed = Integration.BindingInput.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          if (!specs.has(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
-          const { caller, version } = parsed.data
-          const target =
-            caller.kind === "agent_key"
-              ? await triggerStore.getKey(caller.keyID)
-              : await triggerStore.get(caller.triggerID)
-          if (target?.agentID !== agentID || ("revokedAt" in target && target.revokedAt !== null))
-            return { errors: [{ path: ["caller"], message: "Name a live key or a trigger of this agent" }] }
-          if (!versionRecordOfAgent(agentID, version)?.release)
-            return { errors: [{ path: ["version"], message: `Version ${version} of this agent is not published` }] }
-          const binding = Integration.Binding.parse({
-            ...parsed.data,
-            id: Id.create("binding"),
-            agentID,
-            createdBy: actor.id,
-            createdAt: new Date().toISOString(),
-            revokedAt: null,
-          })
-          if (!(await triggerStore.createBinding(binding)))
-            return { errors: [{ path: ["caller"], message: "This caller already has a binding; revoke it first" }] }
-          await workspaces.place("binding", binding.id, workspaces.workspaceOf("agent", agentID))
-          await recordConfig("config.binding.created", actor.id, binding.id, version, Hash.sha256(binding))
-          return { binding }
-        }),
-      revoke: (agentID, bindingID, actor) =>
-        serialize(async () => {
-          requireAutomation(agentID, actor)
-          const at = new Date().toISOString()
-          const revoked = await triggerStore.revokeBinding(agentID, bindingID, at)
-          if (revoked && revoked.revokedAt === at)
-            await recordConfig("config.binding.revoked", actor.id, revoked.id, revoked.version, Hash.sha256(revoked))
-          return revoked
-        }),
-      authorize: integrations.authorize,
-      start: (caller, request, traceLink) => integrations.start(caller, request, admitRun, traceLink),
-      project: integrations.project,
-      status: integrations.status,
-    },
-    agentKeys: {
-      list: async (agentID, actor) => {
-        if (actor) requireAutomation(agentID, actor)
-        return triggerStore.listKeys(agentID)
-      },
-      create: (agentID, input, actor) =>
-        serialize(async () => {
-          requireAutomation(agentID, actor)
-          const parsed = Trigger.KeyCreateInput.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          if (!specs.has(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
-          const runAs = parsed.data.runAs ?? actor.id
-          const runAsError = await authorizeRunAs(actor.id, runAs)
-          if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
-          await requireRunAsMember(agentID, runAs)
-          const key = Tokens.secret("xak_")
-          const now = new Date()
-          const createdAt = now.toISOString()
-          const expiresAt =
-            parsed.data.expiresInDays === undefined
-              ? null
-              : new Date(now.getTime() + parsed.data.expiresInDays * 24 * 60 * 60 * 1000).toISOString()
-          const info = Trigger.Key.parse({
-            id: Id.create("agentKey"),
-            agentID,
-            name: parsed.data.name,
-            runAs,
-            createdBy: actor.id,
-            createdAt,
-            expiresAt,
-            lastUsedAt: null,
-            revokedAt: null,
-          })
-          await triggerStore.createKey(info, Tokens.digest(key))
-          await workspaces.place("agentKey", info.id, workspaces.workspaceOf("agent", agentID))
-          await recordConfig("config.key.created", actor.id, info.id, null, Hash.sha256(info))
-          return { key, info }
-        }),
-      revoke: (agentID, keyID, actor) =>
-        serialize(async () => {
-          requireAutomation(agentID, actor)
-          const at = new Date().toISOString()
-          const revoked = await triggerStore.revokeKey(agentID, keyID, at)
-          if (revoked && revoked.revokedAt === at)
-            await recordConfig("config.key.revoked", actor.id, revoked.id, null, Hash.sha256(revoked))
-          return revoked
-        }),
-      authenticate: async (token) => {
-        if (!token.startsWith("xak_")) return undefined
-        const found = await triggerStore.keyByHash(Tokens.digest(token))
-        if (!found || !(await liveKey(found))) return undefined
-        await triggerStore.touchKey(found.id, new Date().toISOString())
-        return { keyID: found.id, agentID: found.agentID, userID: found.runAs }
-      },
-      runAs: async (agentID, keyID) => {
-        const found = (await triggerStore.listKeys(agentID)).find((key) => key.id === keyID)
-        return found && (await liveKey(found)) ? found.runAs : undefined
-      },
-    },
+    ...automation.api,
     registry: {
       list: (query = {}, actor?: Auth.Actor) =>
         [...items.values()]
@@ -8977,7 +8556,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       if (requested.draft) throw new Access.ForbiddenError("Agent API keys may not run agent drafts")
     }
     // A bound caller's request is narrowed to its binding here, so no entry point can widen it.
-    const bound = await integrations.constrain(caller, requested)
+    const bound = await automation.constrain(caller, requested)
     const request = bound?.request ?? requested
     const { task, inputs, label, version, draft, expectedDraftRevision, sessionID, attachments } = request
 
@@ -9062,7 +8641,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     // Naming the agent that was checked makes the engine refuse if the session moves to another meanwhile. A message
     // joining a running session is left as sent.
     const startAs = previous?.status === "running" ? request.agentID : agentID
-    if (bound) await integrations.assertRepeatable(bound)
+    if (bound) await automation.assertRepeatable(bound)
     return {
       ...(agent ? { agent } : {}),
       start: {
