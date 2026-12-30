@@ -703,6 +703,14 @@ that agent took the conversation with.
 - A message to a session whose run is still going joins that run, so it must be plain text: a version, label, draft,
   inputs or files answer `400`.
 
+A trigger's `session` is `new` (also when unset) or `continue` with a `sessionID` and `whenBusy`. A continuing trigger
+takes the admission above on every firing: its `runAs` user must own the session, the session must still use the
+trigger's agent, and the session's version pin applies. While the session's run is going, `skip` (the default) drops the
+firing and `queue` adds its task to that run, only when the same user started it; a trigger with inputs can only `skip`.
+A cron firing that is dropped is a failed entry in the sweep, and a webhook gets `409 conflict` to deliver again. A
+webhook that continues a session needs an `Idempotency-Key` header, so a redelivery answers `200` without adding the
+message again, and its answer carries the run's ID and status but none of its content.
+
 ### Releases
 
 Publishing resolves one immutable release from the draft and stores it with the version: every prompt, skill, policy and

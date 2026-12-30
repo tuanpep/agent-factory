@@ -1237,6 +1237,8 @@ export function create(options: Options) {
     if (!mode?.handoff && previous?.status === "running") {
       // A client run streams the run it started, so it cannot join one.
       if (input.whenBusy === "refuse" || input.client) throw stillRunning()
+      // A trigger's text runs with the joined run's authority, so it only joins a run of its own user.
+      if (input.triggerID !== undefined && previous.userID !== userID) throw stillRunning()
       // Marked before the message is queued, so no later turn can miss it.
       if (input.tainted && isPlainText(input)) await options.store.taintSession(session!.id)
       const running = active.get(previous.id)

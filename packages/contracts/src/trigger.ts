@@ -389,6 +389,19 @@ const fields = {
     .default(DEFAULT_WEBHOOK_MAX_CONCURRENT_RUNS),
   /** Require a timestamped HMAC-SHA256 signature in addition to the trigger secret. */
   requireSignature: z.boolean().default(false),
+  /** Which conversation each firing talks in. Unset means a new run outside any earlier one. */
+  session: z
+    .discriminatedUnion("mode", [
+      z.object({ mode: z.literal("new") }),
+      z.object({
+        mode: z.literal("continue"),
+        /** A session of this trigger's agent that `runAs` owns, checked on every firing. */
+        sessionID: z.string().min(1, "Choose a session").max(200),
+        /** While the session's run is still going: drop this firing, or add its task to that run. */
+        whenBusy: z.enum(["skip", "queue"]).default("skip"),
+      }),
+    ])
+    .optional(),
 }
 
 /** Stored records may still carry a legacy version pin; run starts ignore it until versions reach run start. */
@@ -407,6 +420,7 @@ function refine(
     inputMap?: Record<string, string>
     inputs?: Record<string, unknown>
     requireSignature?: boolean
+    session?: { mode: "new" } | { mode: "continue"; whenBusy: "skip" | "queue" }
   },
   ctx: z.RefinementCtx,
 ) {
@@ -436,6 +450,17 @@ function refine(
       if (error) ctx.addIssue({ code: "custom", path: ["inputMap", key], message: error })
     }
   }
+  // A message that joins a running run is plain text only.
+  if (
+    value.session?.mode === "continue" &&
+    value.session.whenBusy === "queue" &&
+    (value.inputs !== undefined || value.inputMap !== undefined)
+  )
+    ctx.addIssue({
+      code: "custom",
+      path: ["session", "whenBusy"],
+      message: "A trigger with inputs can only skip a busy session",
+    })
   const hasTask = value.taskTemplate !== undefined
   const hasInputs = Object.keys(value.inputMap ?? {}).length > 0 || Object.keys(value.inputs ?? {}).length > 0
   if (!hasTask && !hasInputs)
