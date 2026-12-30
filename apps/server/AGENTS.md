@@ -41,7 +41,8 @@ Bun HTTP + SSE server (Hono app served by `Bun.serve`) around `@xone/builder`. I
   which apps may ask under `mcpServer.signIn`: by published metadata document, fetched with no internal-host approvals,
   or added by an admin. `exchange` and `refresh` take its `accepted` check. `auth/middleware.ts` recognizes the access token
   (`xone_oat_`) before any other credential: it works on the three `mcp.*` routes only, 403 elsewhere, and only when it
-  was issued for `XONE_PUBLIC_ORIGIN` + `/api/mcp`. In `mcp/server.ts` such a caller owns its sessions by grant, its
+  was issued for `XONE_PUBLIC_ORIGIN` + `/api/mcp`, and on each request only while sign-in is on and the client is still
+  accepted (`mcpClients`, which reads the stored settings, not this process's copy). In `mcp/server.ts` such a caller owns its sessions by grant, its
   streams close soon after the grant ends, and it approves tools one call at a time or, by default, not at all. It reads
   files with `resources/read`, only those written by runs of its own grant. `handlers/oauth-metadata.ts` serves the
   `/.well-known` sign-in documents, the only routes outside `/api`; Studio forwards each one by name.

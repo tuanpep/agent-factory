@@ -43,7 +43,8 @@ const Document = z.object({
 
 export function create(options: {
   identity: Pick<IdentityStore.Store, "oauthClient">
-  settings: () => Settings.Info
+  /** Give a read of the stored settings where a change made by another server must count at once. */
+  settings: () => Settings.Info | Promise<Settings.Info>
   /** The outbound transport. Tests point it at a local server. */
   send?: typeof HttpRequest.send
   now?: () => number
@@ -53,35 +54,38 @@ export function create(options: {
   const cache = new Map<string, { until: number; resolved: Resolved }>()
   const fetches = new Map<string, number[]>()
 
-  const signIn = () => {
-    const { mcpServer } = options.settings()
+  const signIn = async () => {
+    const { mcpServer } = await options.settings()
     return mcpServer.enabled && mcpServer.signIn.enabled ? mcpServer.signIn : undefined
   }
-  const listed = (url: URL) => {
-    const current = signIn()
-    return current !== undefined && (current.clients === "any" || current.allowedHosts.includes(url.hostname))
-  }
-  const added = async (clientID: string) => (signIn() ? options.identity.oauthClient(clientID) : undefined)
+  const listed = (current: Settings.Info["mcpServer"]["signIn"], url: URL) =>
+    current.clients === "any" || current.allowedHosts.includes(url.hostname)
 
-  /** Whether the client may still be issued tokens. It never fetches, so anyone may cause this check. */
+  /**
+   * Whether the client may still be issued tokens and use them. It never fetches, so anyone may cause this check.
+   */
   const accepted = async (clientID: string): Promise<boolean> => {
-    if (clientID.startsWith("ocl_")) return (await added(clientID)) !== undefined
+    const current = await signIn()
+    if (!current) return false
+    if (clientID.startsWith("ocl_")) return (await options.identity.oauthClient(clientID)) !== undefined
     const url = documentUrl(clientID)
-    return url !== undefined && listed(url)
+    return url !== undefined && listed(current, url)
   }
 
   /** The client behind an authorization request. `userID` is the signed-in person asking. */
   const resolve = async (clientID: string, userID: string): Promise<Resolved> => {
-    if (!signIn()) return { error: "Signing in apps is turned off." }
+    const current = await signIn()
+    if (!current) return { error: "Signing in apps is turned off." }
     if (clientID.startsWith("ocl_")) {
-      const record = await added(clientID)
+      const record = await options.identity.oauthClient(clientID)
       return record
         ? { client: { id: record.id, name: record.name, redirectURIs: record.redirectURIs } }
         : { error: "Unknown client." }
     }
     const url = documentUrl(clientID)
     if (!url) return { error: "Unknown client: its ID must be the https address of its metadata document." }
-    if (!listed(url)) return { error: `Apps from ${url.hostname} are not accepted. An admin can add the host.` }
+    if (!listed(current, url))
+      return { error: `Apps from ${url.hostname} are not accepted. An admin can add the host.` }
     const cached = cache.get(clientID)
     if (cached && cached.until > now()) return cached.resolved
     const recent = (fetches.get(userID) ?? []).filter((time) => time > now() - FETCH_WINDOW_MS)

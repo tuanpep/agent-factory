@@ -568,10 +568,12 @@ test("a person lists and removes their own connected apps, and an admin anyone's
     (await ctx.person.request(`/api/oauth/grants/${listed[0]!.id}`, { method: "DELETE", origin: null })).status,
   ).toBe(403)
 
-  // Removing still works with signing in turned off again, because the tokens do too.
+  // With signing in turned off the tokens stop, and removing still works, so they stay stopped once it is back on.
   await ctx.configure(false)
-  expect((await ctx.initialize(first.access_token)).status).toBe(200)
+  expect((await ctx.initialize(first.access_token)).status).toBe(401)
   expect((await remove(listed[0]!.id)).status).toBe(204)
+  await ctx.configure(true)
+  expect((await ctx.initialize(second.access_token)).status).toBe(200)
   expect((await ctx.initialize(first.access_token)).status).toBe(401)
   expect((await remove(listed[0]!.id)).status).toBe(404)
   expect(await mine()).toHaveLength(1)
