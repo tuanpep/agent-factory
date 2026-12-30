@@ -1,0 +1,169 @@
+export * as RunHost from "./run-host"
+
+import type { Agent } from "@xone/agent/agent"
+import type { Host } from "@xone/agent/host"
+import { ModelCapabilities } from "@xone/agent/model/capabilities"
+import { Redact } from "@xone/agent/redact"
+import type { Store } from "@xone/agent/store"
+import { Memory } from "@xone/contracts/memory"
+import type { Provider } from "@xone/contracts/provider"
+import type { Run } from "@xone/contracts/run"
+import type { Settings } from "@xone/contracts/settings"
+
+import type { Builder } from "./builder"
+import type { ReleasedAgent } from "./domains/shared"
+import { MemoryStore } from "./memory-store"
+import { ProviderSwitch } from "./provider-switch"
+import type { Secrets } from "./secrets"
+import type { Workspaces } from "./workspaces"
+
+/** What the engine asks of the Builder while a run is going. */
+export interface Input {
+  options: Pick<Builder.Options, "model" | "activeUser" | "native" | "attachments">
+  runs: Store.Store
+  maintainers: ReadonlyMap<string, string[]>
+  workspaces: Workspaces.Service
+  /** Why the automation that started a run may no longer make calls with it. */
+  runRefusal: (run: Run.Info) => Promise<string | undefined>
+  currentProvider: NonNullable<Host.Options["currentProvider"]>
+  providers: ReadonlyMap<string, { info: Provider.Info }>
+  providerKeys: ReadonlyMap<string, string>
+  switchApprovals: () => ProviderSwitch.Approvals
+  memoryStore: MemoryStore.Store
+  settings: () => Settings.Info
+  secrets: Pick<Secrets.Scoped, "valuesFor">
+  refreshSecrets: () => Promise<unknown>
+  runSecrets: ReadonlyMap<string, string[]>
+  redactionValues: () => string[]
+}
+
+export function create(deps: Input): Host.Options {
+  const { options, runs, workspaces, currentProvider, providerKeys, switchApprovals, memoryStore } = deps
+  const { secrets, runSecrets, redactionValues } = deps
+  const agentMaintainers = deps.maintainers
+  const providerRecords = deps.providers
+  const ephemeral = Redact.ephemeral((runID) => runSecrets.get(runID) ?? redactionValues())
+
+  /** Why a run may no longer make tool calls: whoever gave it its authority no longer has it. */
+  async function authorizeCall(run: Run.Info, approvedBy?: string): Promise<string | undefined> {
+    const user = run.userID === undefined ? undefined : await options.activeUser?.(run.userID)
+    if (options.activeUser && run.userID !== undefined) {
+      if (!user) return "The user of this run is no longer active."
+      const maintainers = agentMaintainers.get(run.agentID) ?? []
+      if (user.role !== "admin" && !workspaces.memberOfAgent(run.agentID, run.userID))
+        return "The user of this run no longer belongs to its workspace."
+      if (run.snapshot?.target.kind === "draft" && user.role !== "admin" && !maintainers.includes(run.userID))
+        return "The user of this run may no longer run this agent's draft."
+    }
+    // Only the run's user or an admin may answer for it.
+    if (options.activeUser && approvedBy !== undefined && approvedBy !== run.userID) {
+      if ((await options.activeUser(approvedBy))?.role !== "admin")
+        return "The person who approved this call may no longer approve it."
+    }
+    return deps.runRefusal(run)
+  }
+
+  return {
+    currentProvider,
+    store: runs,
+    authorize: authorizeCall,
+    approveSwitch: async (input) =>
+      ProviderSwitch.refusal({
+        ...input,
+        approvals: switchApprovals(),
+        maxTokens:
+          input.agent.maxOutputTokens ?? (input.agent as ReleasedAgent).release?.maxTokens ?? deps.settings().maxTokens,
+      }),
+    model: options.model,
+    workspaceFiles: async (runID) => {
+      const artifacts = options.native.artifacts
+      if (!artifacts) return []
+      const files = artifacts.listWorkspace ? await artifacts.listWorkspace(runID) : await artifacts.list(runID)
+      return files.map((file) => ({
+        filename: file.filename,
+        ...(file.mediaType === undefined ? {} : { mediaType: file.mediaType }),
+      }))
+    },
+    memory: async ({ agent, userID, task, budgetChars, mode }) => {
+      if (userID !== undefined && (await memoryStore.preferences(userID)).optedOut) return []
+      const settings = agent.memory ?? Memory.DEFAULT_SETTINGS
+      const sharedNamespace = Memory.sharedNamespace(agent.id)
+      const shared =
+        (settings.shared?.access ?? "none") === "none"
+          ? []
+          : await MemoryStore.recall(memoryStore, sharedNamespace, { task, budgetChars, mode })
+      const used = shared.reduce((sum, entry) => sum + entry.text.length, 0)
+      const personalNamespace = Memory.namespace(settings, {
+        ...(userID === undefined ? {} : { userID }),
+        agentID: agent.id,
+      })
+      const remaining = Math.max(0, budgetChars - used)
+      const personal =
+        personalNamespace && personalNamespace !== sharedNamespace
+          ? await MemoryStore.recall(memoryStore, personalNamespace, { task, budgetChars: remaining, mode })
+          : []
+      return [
+        ...shared.map((entry) => ({
+          id: entry.id,
+          text: Memory.promptText(entry),
+          shared: true as const,
+          pinned: entry.pinned,
+        })),
+        ...personal.map((entry) => ({ id: entry.id, text: Memory.promptText(entry), pinned: entry.pinned })),
+      ]
+    },
+    settings: (agent?: Host.Choice): Host.Settings => {
+      const base = { ...deps.settings(), ...(agent as ReleasedAgent | undefined)?.release }
+      const switched = (agent as Agent.Info | undefined)?.approvedSwitch
+      const fallbacks = (switched?.alternatives ?? agent?.fallbacks ?? []).flatMap((fallback) => {
+        const record = providerRecords.get(fallback.provider)
+        const apiKey = providerKeys.get(fallback.provider)
+        if (!record || apiKey === undefined) return []
+        const price = record.info.pricing?.[fallback.model]
+        return [
+          {
+            kind: record.info.kind,
+            api: record.info.api,
+            providerID: fallback.provider,
+            model: fallback.model,
+            capabilities: ModelCapabilities.of(record.info, fallback.model),
+            apiKey,
+            ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
+            ...(price ? { price } : {}),
+          },
+        ]
+      })
+      if (!agent?.provider) return base
+      const record = providerRecords.get(agent.provider)
+      const apiKey = providerKeys.get(agent.provider)
+      const model = agent.model ?? record?.info.models[0]
+      if (!record || apiKey === undefined || model === undefined) return base
+      const price = record.info.pricing?.[model]
+      return {
+        ...base,
+        provider: {
+          kind: record.info.kind,
+          api: record.info.api,
+          providerID: agent.provider,
+          model,
+          capabilities: ModelCapabilities.of(record.info, model),
+          apiKey,
+          ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
+          ...(price ? { price } : {}),
+        },
+        ...(fallbacks.length ? { fallbacks } : {}),
+        ...(switched ? { approvedSwitch: true } : {}),
+      }
+    },
+    ...(options.attachments ? { attachments: options.attachments } : {}),
+    // The run's own list also holds its connections' tokens, which the store redacts.
+    knownSecrets: (runID) => [...(runSecrets.get(runID) ?? []), ...redactionValues()],
+    secretsOf: async (userIDs) => {
+      // A secret saved through another process counts too.
+      await deps.refreshSecrets()
+      return [...redactionValues(), ...userIDs.flatMap((userID) => secrets.valuesFor(userID))]
+    },
+    redactEphemeral: (runID, event) => ephemeral.redact(runID, event),
+    flushEphemeral: (runID) => ephemeral.flush(runID),
+  }
+}
