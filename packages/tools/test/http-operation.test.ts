@@ -643,10 +643,11 @@ describe("HttpOperation", () => {
         response: { select: ["id"], maxBytes: 2000 },
         risk: "write",
       })
-      const tools = compile(ctx.url, [slow, big, post], {
-        limits: { timeoutMs: 40, maxRequestBytes: 30, maxResponseBytes: 2000, retries: 0, rateLimitPerMinute: 0 },
-      })
-      const timed = await call(tools, "orders_slow", {})
+      const limits = { timeoutMs: 1000, maxRequestBytes: 30, maxResponseBytes: 2000, retries: 0, rateLimitPerMinute: 0 }
+      // Only the timeout case gets a short timeout: on a loaded machine it would fire before the size limits do.
+      const hasty = compile(ctx.url, [slow], { limits: { ...limits, timeoutMs: 40 } })
+      const tools = compile(ctx.url, [big, post], { limits })
+      const timed = await call(hasty, "orders_slow", {})
       expect(timed.isError).toBe(true)
       expect(timed.output).toContain("timed out")
       const tooBig = await call(tools, "orders_big", {})
