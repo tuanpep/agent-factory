@@ -10,7 +10,7 @@
   },
   "scripts": {
     "eval:retrieval": "bun src/retrieval-eval-cli.ts",
-    "test": "bun test",
+    "test": "bun test --parallel=4",
     "typecheck": "bun check",
     "typecheck:tsc": "tsc --noEmit"
   },

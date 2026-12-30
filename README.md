@@ -2497,4 +2497,5 @@ their default decisions.
 Tests live in each package's `test/` folder. They avoid mocks: a scripted model adapter, the memory
 store, and a real server on port 0 driven by the real `Client`. The store contract suites run against both
 adapters; PostgreSQL joins when `XONE_TEST_DATABASE_URL` names a server with pgvector where the tests may create databases.
+The suites run in parallel, so that server needs `max_connections` of 200, as the Compose one has.
 Run `bun run test` from the root, or `bun test` inside one package.

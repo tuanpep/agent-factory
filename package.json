@@ -23,7 +23,7 @@
     "check": "bun install --frozen-lockfile && turbo run typecheck lint && bun run check:auth-deps",
     "check:auth-deps": "bun scripts/check-auth-deps.ts",
     "security:scan": "osv-scanner scan --lockfile=bun.lock",
-    "test": "turbo run test"
+    "test": "turbo run test --concurrency=2"
   },
   "workspaces": {
     "packages": [
