@@ -4,6 +4,7 @@ import { Event } from "@xone/contracts/event"
 import { Permission } from "@xone/contracts/permission"
 import { Run } from "@xone/contracts/run"
 import { Session } from "@xone/contracts/session"
+import type { TaskList } from "@xone/contracts/task-list"
 import { Wait } from "@xone/contracts/wait"
 import { SQL } from "bun"
 
@@ -174,6 +175,12 @@ const STEPS = [
   // Whether a session, or a message waiting for a run, took untrusted input.
   `ALTER TABLE session ADD COLUMN tainted BOOLEAN NOT NULL DEFAULT FALSE;
    ALTER TABLE run_message ADD COLUMN tainted BOOLEAN NOT NULL DEFAULT FALSE;`,
+  // A session's task list, one row once something was saved.
+  `CREATE TABLE session_task_list (
+     session_id TEXT COLLATE "C" PRIMARY KEY REFERENCES session (id) ON DELETE CASCADE,
+     revision   INTEGER NOT NULL,
+     data       JSON NOT NULL
+   );`,
 ]
 
 /** The `NOTIFY` channel of run signals. Payloads must stay under PostgreSQL's 8000 bytes. */
@@ -522,6 +529,22 @@ export function connect(sql: SQL): Store.Store {
         await tx`DELETE FROM session WHERE id = ${sessionID}`
         return true
       }),
+    getTaskList: (sessionID) => readTaskList(sql, sessionID),
+    saveTaskList: (sessionID, expectedRevision, value, run) =>
+      sql.begin(async (tx): Promise<Store.TaskListSave> => {
+        if (run && !(await lockRun(tx, run.runID, run.owner))) return { kind: "lost" }
+        const list = { ...value, revision: expectedRevision + 1 }
+        // One statement each way: of two writers at one revision, the second waits for the first and changes nothing.
+        const saved: unknown[] =
+          expectedRevision === 0
+            ? await tx`INSERT INTO session_task_list (session_id, revision, data)
+                VALUES (${sessionID}, ${list.revision}, ${json(value)}::text::json)
+                ON CONFLICT (session_id) DO NOTHING RETURNING revision`
+            : await tx`UPDATE session_task_list SET revision = ${list.revision}, data = ${json(value)}::text::json
+                WHERE session_id = ${sessionID} AND revision = ${expectedRevision} RETURNING revision`
+        if (saved.length) return { kind: "ok", list }
+        return { kind: "conflict", current: await readTaskList(tx, sessionID) }
+      }),
     async renameSession(sessionID, from, to) {
       const rows: unknown[] = await sql`UPDATE session SET title = ${printable(to)}
         WHERE id = ${sessionID} AND title = ${printable(from)} RETURNING id`
@@ -726,6 +749,12 @@ async function insertRun(sql: SQL, input: Store.CreateInput, info: Run.Info) {
   await sql`INSERT INTO run (id, owner, session_id, status, info, parts)
     VALUES (${input.id}, ${input.owner}, ${input.sessionID ?? null}, ${info.status}, ${json(info)}::text::json,
       ${info.parts ? json(info.parts) : null}::text::json)`
+}
+
+async function readTaskList(sql: SQL, sessionID: string): Promise<TaskList.Info | undefined> {
+  const rows: { revision: number; data: string }[] =
+    await sql`SELECT revision, data::text AS data FROM session_task_list WHERE session_id = ${sessionID}`
+  return rows[0] && { ...(JSON.parse(rows[0].data) as TaskList.Value), revision: rows[0].revision }
 }
 
 async function runWaits(sql: SQL, runID: string, status?: Wait.Status) {

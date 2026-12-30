@@ -20,7 +20,6 @@ import { Input } from "@xone/agent/input"
 import { Model } from "@xone/agent/model"
 import { OpenAIModel } from "@xone/agent/model/openai"
 import { RetryModel } from "@xone/agent/model/retry"
-import { ScriptedModel } from "@xone/agent/model/scripted"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Prompts } from "@xone/agent/prompts"
 import { Store } from "@xone/agent/store"
@@ -70,13 +69,9 @@ import { HttpRequest } from "@xone/tools/http-request"
 import { Native } from "@xone/tools/native"
 
 import { Access } from "./access"
-import { AgentTestAssertions } from "./agent-test-assertions"
-import { AgentTestConversation } from "./agent-test-conversation"
-import { AgentTestIsolation } from "./agent-test-isolation"
 import { AgentTestStore } from "./agent-test-store"
-import { AgentTestTrials } from "./agent-test-trials"
+import { AgentTests } from "./agent-tests"
 import { AgentSuggestions } from "./agent-suggestion"
-import { CaseDrafts } from "./case-drafts"
 import { ChangeStore } from "./change-store"
 import { Definitions } from "./domains/definitions"
 import { AgentStore } from "./agent-store"
@@ -102,7 +97,7 @@ import { MarketplaceCatalog } from "./marketplace"
 import { Connections } from "./connections"
 import { Toolboxes } from "./toolboxes"
 import { Triggers } from "./triggers"
-import { conflictFields, inUse, isActor, message, redactText, zodErrors } from "./domains/shared"
+import { conflictFields, inUse, isActor, message, redactText, zodErrors, type ReleasedAgent } from "./domains/shared"
 import { McpServers } from "./mcp-servers"
 import { OpenUI } from "./openui"
 import { MemoryPolicy } from "./memory-policy"
@@ -133,11 +128,6 @@ import { Workspaces } from "./workspaces"
 
 type CompiledInfo = Extract<AgentSpec.Compiled, { agent: Agent.Info }> & {
   ceilingSource: AgentContract.Effective["ceiling"]
-}
-
-/** What a release froze that the engine reads when a run starts, carried on its compiled agent. */
-type ReleasedAgent = Agent.Info & {
-  release?: Pick<ReleaseContract.Platform, "maxTokens" | "compaction" | "toolOutputMaxChars" | "repeatLimit">
 }
 
 type AgentSelector =
@@ -1333,8 +1323,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
   const providerStore = options.providers
   const agentTestStore = options.agentTests ?? AgentTestStore.memory()
-  /** Agent test runs execute one at a time so concurrent callers never interleave scripted model replies. */
-  let agentTestQueue: Promise<unknown> = Promise.resolve()
   const providerRecords = new Map<string, ProviderStore.Record>()
   const providerRevisions = new Map<string, number>()
   const providerKeys = new Map<string, string>()
@@ -1781,6 +1769,12 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       const values = await runSecretValues(input.runID)
       return options.runs.saveResult(owner, Redact.value(input, values) as Store.ResultInput)
     },
+    saveTaskList: async (sessionID, expectedRevision, value, run) => {
+      // A person's edit has no run, so it is screened like the session's title.
+      const values = run ? await runSecretValues(run.runID) : redactionValues()
+      const safe = Redact.value(value, values) as Parameters<Store.Store["saveTaskList"]>[2]
+      return options.runs.saveTaskList(sessionID, expectedRevision, safe, run)
+    },
     sendMessage: async (runID, message, liveSince, tainted, request) => {
       const values = await runSecretValues(runID)
       return options.runs.sendMessage(
@@ -1978,51 +1972,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     flushEphemeral: (runID) => ephemeral.flush(runID),
   })
 
-  async function generateCases(
-    agentID: string,
-    raw: AgentTest.GenerateInput,
-    actor?: Auth.Actor,
-  ): Promise<AgentTest.Drafts | { errors: FieldError[] } | undefined> {
-    const spec = specs.get(agentID)
-    if (!spec) return undefined
-    if (actor) requireAgentMaintainer(agentID, actor)
-    const parsed = AgentTest.GenerateInput.safeParse(raw)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const { count } = parsed.data
-    const agent = registry.get(agentID)
-    const secrets = redactionValues()
-    const excerpts = (await knowledge.excerpts(spec.knowledgeBases ?? [], actor?.id, CaseDrafts.EXCERPT_CHARS)).map(
-      (excerpt) => ({ ...excerpt, text: redactText(excerpt.text, secrets) }),
-    )
-    const documents = [...new Set(excerpts.map((excerpt) => excerpt.document))]
-    const tools = agent ? host.engine.toolNames(agent) : []
-    const messages = CaseDrafts.messages(
-      {
-        description: redactText(spec.description ?? "", secrets),
-        prompt: redactText(agent?.prompt ?? spec.prompt ?? "", secrets),
-        tools,
-        excerpts,
-      },
-      count,
-    )
-    const response = await host
-      .modelFor(spec)
-      .generate({ messages, outputSchema: CaseDrafts.SCHEMA, signal: AbortSignal.timeout(120_000) })
-      .catch((cause: unknown) => ({ failed: redactText(message(cause), redactionValues()) }))
-    if ("failed" in response) return { errors: [{ path: ["model"], message: response.failed }] }
-    const judge = spec.provider !== undefined && providerKeys.has(spec.provider) ? spec.provider : undefined
-    const drafts = CaseDrafts.parse(redactText(response.message.content ?? "", redactionValues()), {
-      count,
-      tools,
-      documents,
-      ...(judge ? { judge } : {}),
-    })
-    if (!drafts.length)
-      return { errors: [{ path: ["model"], message: "The model returned no usable test case. Try again." }] }
-    const cost = response.usage?.cost
-    return AgentTest.Drafts.parse({ drafts, documents, ...(cost === undefined ? {} : { cost }) })
-  }
-
   /** Published toolboxes and knowledge bases an agent of this author could use, as a suggestion may name them. */
   function usableResources(actor?: Auth.Actor) {
     const workspaceID = actor && workspaces.enforced() ? workspaces.targetWorkspace(actor) : undefined
@@ -2138,6 +2087,35 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       : {}),
   })
 
+  const agentTests = AgentTests.create({
+    config,
+    ...(options.model ? { model: options.model } : {}),
+    store: agentTestStore,
+    agents: options.agents,
+    registryStore: options.registry,
+    knowledge,
+    registry,
+    spec: (agentID) => specs.get(agentID),
+    specRevision: (agentID) => specRevisions.get(agentID),
+    item: (id) => items.get(id),
+    itemAtVersion,
+    resolveNode,
+    compileNode,
+    withPartVersions,
+    versionsOf,
+    settings: () => state.settings,
+    provider: (id) => providerRecords.get(id)?.info,
+    providerKey: (id) => providerKeys.get(id),
+    providerKeyError: (id) => providerKeyErrors.get(id),
+    currentProvider,
+    providerModel,
+    modelFor: (spec) => host.modelFor(spec),
+    toolNames: (agent) => host.engine.toolNames(agent),
+    redactionValues,
+    requireMaintainer: requireAgentMaintainer,
+    serialize,
+  })
+
   const usageReport = async (query?: Usage.Query, actor?: Auth.Actor): Promise<Usage.Report> => {
     const parsed = Usage.Query.parse(query ?? {})
     const { groupBy } = parsed
@@ -2232,60 +2210,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       },
     },
     evaluations: scoring.evaluations,
-    agentTests: {
-      generate: generateCases,
-      list: async (agentID) => (specs.has(agentID) ? agentTestStore.listCases(agentID) : undefined),
-      get: (agentID, caseID) => agentTestStore.getCase(agentID, caseID),
-      create: (agentID, input) =>
-        serialize(async () => {
-          if (!specs.has(agentID)) return undefined
-          const parsed = AgentTest.CaseInput.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          const referenceErrors = agentTestReferenceErrors(parsed.data)
-          if (referenceErrors.length) return { errors: referenceErrors }
-          const now = new Date().toISOString()
-          return agentTestStore.createCase(
-            AgentTest.Case.parse({
-              ...parsed.data,
-              id: Id.create("agentTest"),
-              agentID,
-              revision: 1,
-              datasetRevision: 1,
-              createdAt: now,
-              updatedAt: now,
-            }),
-          )
-        }),
-      update: (agentID, caseID, input) =>
-        serialize(async () => {
-          const existing = await agentTestStore.getCase(agentID, caseID)
-          if (!existing) return undefined
-          const parsed = AgentTest.CaseInput.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          const referenceErrors = agentTestReferenceErrors(parsed.data)
-          if (referenceErrors.length) return { errors: referenceErrors }
-          // An update replaces the case, so an optional field left out is removed.
-          const { conversation, script, dataset, approvals, trials, passRate, ...kept } = existing
-          return agentTestStore.updateCase(
-            AgentTest.Case.parse({
-              ...kept,
-              ...parsed.data,
-              revision: existing.revision + 1,
-              datasetRevision:
-                existing.datasetRevision + (datasetHash(parsed.data.dataset) === datasetHash(dataset) ? 0 : 1),
-              updatedAt: new Date().toISOString(),
-            }),
-          )
-        }),
-      remove: (agentID, caseID) => serialize(() => agentTestStore.removeCase(agentID, caseID)),
-      run: queueAgentTest,
-      runs: async (agentID, caseID) => {
-        if (!specs.has(agentID)) return undefined
-        if (!(await agentTestStore.getCase(agentID, caseID))) return undefined
-        return agentTestStore.listRuns(agentID, caseID)
-      },
-      getRun: (agentID, runID) => agentTestStore.getRun(agentID, runID),
-    },
+    agentTests: agentTests.agentTests,
     usage: usageReport,
     memoryStore,
     memory: {
@@ -3512,311 +3437,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
   }
 
-  /** One test run at a time. */
-  function queueAgentTest(agentID: string, input: Parameters<typeof runAgentTestCase>[1]) {
-    const next = agentTestQueue.then(() => runAgentTestCase(agentID, input))
-    agentTestQueue = next.catch(() => undefined)
-    return next
-  }
-
-  /**
-   * Compiles a candidate (draft or published agent version plus optional part pins), runs the saved case as many times
-   * as it asks, evaluates assertions over each run's events, and stores one redacted record. Does not publish agents or registry items, and does
-   * not move labels.
-   */
-  async function runAgentTestCase(
-    agentID: string,
-    raw: {
-      caseID: string
-      candidate: {
-        agent: { version: number } | { draft: true }
-        overrides?: AgentTest.PartOverride[]
-      }
-      model?: AgentTest.Model
-    },
-  ): Promise<AgentTest.Run | { errors: FieldError[] } | undefined> {
-    if (!specs.has(agentID)) return undefined
-    const parsed = AgentTest.RunInput.safeParse(raw)
-    if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    const input = parsed.data
-    const testCase = await agentTestStore.getCase(agentID, input.caseID)
-    if (!testCase) return undefined
-
-    const createdAt = new Date().toISOString()
-    const facts = {
-      caseRevision: testCase.revision,
-      fixtureRevision: { revision: testCase.datasetRevision, hash: datasetHash(testCase.dataset) },
-    }
-    let manifest: ReleaseContract.Manifest | undefined
-    const runID = Id.create("agentTestRun")
-    let identity: AgentTest.Identity | undefined
-    const baseRun = (): AgentTest.Run =>
-      AgentTest.Run.parse({
-        id: runID,
-        caseID: testCase.id,
-        candidate: input.candidate,
-        model: input.model,
-        ...(identity ? { identity } : {}),
-        ...(manifest ? { manifest } : {}),
-        ...facts,
-        status: "pending",
-        results: [],
-        createdAt,
-        finishedAt: null,
-      })
-
-    const finish = async (
-      status: AgentTest.RunStatus,
-      results: AgentTest.AssertionResult[] = [],
-      error?: string,
-    ): Promise<AgentTest.Run> => {
-      const secrets = redactionValues()
-      const record = AgentTest.Run.parse(
-        redactValue(
-          {
-            ...baseRun(),
-            status,
-            results,
-            ...(error === undefined ? {} : { error }),
-            finishedAt: new Date().toISOString(),
-          },
-          secrets,
-        ),
-      )
-      return agentTestStore.createRun(agentID, record)
-    }
-
-    const identityOf = (target: AgentTest.Identity["target"]): AgentTest.Identity => ({
-      target,
-      compiler: ReleaseContract.COMPILER,
-      caseHash: ReleaseGate.caseHash(testCase),
-    })
-
-    let agentSpec: AgentSpecContract.Info
-    let agentVersion: number | undefined
-    let release: ReleaseContract.Info | undefined
-    if ("draft" in input.candidate.agent) {
-      const draft = specs.get(agentID)
-      if (!draft) return undefined
-      agentSpec = draft
-      identity = identityOf({ kind: "draft", revision: specRevisions.get(agentID) ?? 1, hash: Hash.agent(draft) })
-    } else {
-      const record = await options.agents.version(agentID, input.candidate.agent.version)
-      if (!record) return finish("error", [], `Agent has no published version ${input.candidate.agent.version}`)
-      agentSpec = record.spec
-      agentVersion = record.version
-      release = record.release
-      identity = identityOf({ kind: "version", version: record.version, hash: record.hash })
-    }
-
-    const overrideVersions = new Map<string, number>()
-    for (const [index, override] of input.candidate.overrides.entries()) {
-      const live = items.get(override.id)
-      if (!live || live.kind !== override.kind)
-        return finish("error", [], `Override ${index}: unknown ${override.kind} '${override.id}'`)
-      const version = await options.registry.version(override.id, override.version)
-      if (!version)
-        return finish(
-          "error",
-          [],
-          `Override ${index}: ${override.kind} '${live.name}' has no version ${override.version}`,
-        )
-      const restored = itemAtVersion(live, version)
-      if ("error" in restored) return finish("error", [], `Override ${index}: ${restored.error}`)
-      overrideVersions.set(override.id, override.version)
-    }
-
-    // A release is tested as published; anything else is resolved now, the same way publishing would.
-    const resolved = release
-      ? { node: withPartVersions(release.manifest.agent, overrideVersions) }
-      : resolveNode(agentSpec, { partVersions: overrideVersions })
-    const failed = (errors: FieldError[]) =>
-      finish("error", [], errors.map((error) => `${error.path.join(".")}: ${error.message}`).join("; "))
-    if ("errors" in resolved) return failed(resolved.errors)
-    const compiled = compileNode(resolved.node, agentSpec, { agentVersion })
-    if ("errors" in compiled) return failed(compiled.errors)
-    manifest = ReleaseContract.Manifest.parse({ compiler: ReleaseContract.COMPILER, agent: resolved.node })
-    identity = { ...identity!, digest: Release.digest(manifest) }
-
-    await agentTestStore.createRun(agentID, {
-      ...baseRun(),
-      status: "running",
-    })
-
-    const attempt = () => runAgentTestTrial(testCase, input.model, agentSpec, compiled.agent)
-    try {
-      const summary = await AgentTestTrials.run(testCase, attempt, (spent) => redactText(spent, redactionValues()))
-      const finished = AgentTest.Run.parse(
-        redactValue({ ...baseRun(), ...summary, finishedAt: new Date().toISOString() }, redactionValues()),
-      )
-      return (await agentTestStore.updateRun(agentID, finished)) ?? finished
-    } catch (cause) {
-      const secrets = redactionValues()
-      const failed = AgentTest.Run.parse(
-        redactValue(
-          { ...baseRun(), status: "error", error: message(cause), finishedAt: new Date().toISOString() },
-          secrets,
-        ),
-      )
-      return (await agentTestStore.updateRun(agentID, failed)) ?? failed
-    }
-  }
-
-  /** One run of a case behind fresh walls: its own fixtures, files, memory, approvals and store. */
-  async function runAgentTestTrial(
-    testCase: AgentTest.Case,
-    model: AgentTest.Model,
-    agentSpec: AgentSpecContract.Info,
-    compiled: Agent.Info,
-  ): Promise<AgentTestTrials.Attempt> {
-    const isolation = AgentTestIsolation.create({
-      testCase,
-      model,
-      nativeSource: nativeSourceOf,
-      guardrail: (id) => {
-        const item = items.get(id)
-        return item?.kind === "guardrail" ? { name: item.name, type: item.spec.type } : undefined
-      },
-    })
-    const candidate = isolation.agent(compiled)
-    const testAgents: Agent.Registry = {
-      get: (id) => {
-        if (id === agentSpec.id) return candidate
-        const other = registry.get(id)
-        return other && isolation.agent(other)
-      },
-      list: () => [
-        candidate,
-        ...registry.list().flatMap((agent) => (agent.id === agentSpec.id ? [] : [isolation.agent(agent)])),
-      ],
-      default: () => candidate,
-    }
-    const testStore = Store.memory()
-    // Scripted checks wiring with a fixed model; agent uses the candidate's configured provider (never options.model).
-    const scripted = () =>
-      testCase.script
-        ? ScriptedModel.create(testCase.script.map((reply) => ({ ...reply }))).model
-        : (options.model ?? ScriptedModel.create([{ text: "" }]).model)
-    const testHost = Host.create(config, testAgents, {
-      currentProvider,
-      store: testStore,
-      workspaceFiles: async (runID) =>
-        (await isolation.artifacts.listWorkspace(runID)).map((file) => ({
-          filename: file.filename,
-          mediaType: file.mediaType,
-        })),
-      ...(model === "scripted" ? { model: scripted() } : {}),
-      settings: (agent?: Host.Choice): Host.Settings => {
-        const base = {
-          ...state.settings,
-          ...(agent as ReleasedAgent | undefined)?.release,
-          // Test cases run one at a time on their own engine, outside the platform's run limits.
-          runLimits: {},
-          ...(isolation.permissionTimeoutSeconds === undefined
-            ? {}
-            : { permissionTimeoutSeconds: isolation.permissionTimeoutSeconds }),
-        }
-        if (!agent?.provider) return base
-        const record = providerRecords.get(agent.provider)
-        const apiKey = providerKeys.get(agent.provider)
-        const model = agent.model ?? record?.info.models[0]
-        if (!record || apiKey === undefined || model === undefined) return base
-        const price = record.info.pricing?.[model]
-        return {
-          ...base,
-          provider: {
-            kind: record.info.kind,
-            api: record.info.api,
-            model,
-            capabilities: ModelCapabilities.of(record.info, model),
-            apiKey,
-            ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
-            ...(price ? { price } : {}),
-          },
-        }
-      },
-    })
-    // Approvals are answered by the case's script; permission.asked is recorded either way.
-    testHost.engine.subscribeAll((event) => {
-      if (event.type !== "permission.asked") return
-      const reply = isolation.approve(event.request.tool)
-      if (reply) void testHost.engine.permission.reply(event.request.id, reply)
-    })
-
-    // Turns after the first continue a session, which needs a title of its own so that none is generated.
-    const session = testCase.conversation
-      ? await testHost.engine.createSession({ agentID: agentSpec.id, title: testCase.name })
-      : undefined
-    const secrets = redactionValues()
-    const redact = (text: string) => redactText(text, secrets)
-    const { outcome, runs, latencyMs, transcript, cut } = await AgentTestConversation.run({
-      task: testCase.task,
-      conversation: testCase.conversation,
-      redact,
-      userModel: (user) => providerModel(user.provider, user.model),
-      unanswered: () => isolation.strict && isolation.unmatched.length > 0,
-      async send(message, turn) {
-        const started = performance.now()
-        const outcome = await testHost.engine.run({
-          task: message,
-          ...(turn && session ? {} : { agentID: agentSpec.id }),
-          ...(session ? { sessionID: session.id } : {}),
-        })
-        const latencyMs = Math.round(performance.now() - started)
-        return { outcome, latencyMs, runs: await testRuns(testStore, outcome.runID) }
-      },
-    })
-    const files = await Promise.all(runs.map((run) => isolation.artifacts.list(run.info.id)))
-    const results = await AgentTestAssertions.evaluate(
-      testCase.assertions,
-      {
-        outcome,
-        runs,
-        files: [...new Set(files.flat().map((file) => file.filename))],
-        latencyMs,
-        guardrailName: (id) => items.get(id)?.name,
-      },
-      {
-        task: testCase.task,
-        judgeModel: (assertion) => providerModel(assertion.provider, assertion.model),
-        redact,
-        skipJudge: isolation.strict && isolation.unmatched.length > 0,
-        ...(transcript ? { transcript } : {}),
-      },
-    )
-    const unmatched = [...new Set(isolation.unmatched)]
-    return {
-      results,
-      spent: outcome.usage,
-      latencyMs,
-      unmatched,
-      incomplete: isolation.strict && unmatched.length > 0,
-      ...(cut === undefined ? {} : { cut }),
-      ...(transcript ? { transcript } : {}),
-    }
-  }
-
-  /** The run under test and every run it delegated to, with what each recorded. */
-  async function testRuns(store: Store.Store, runID: string): Promise<AgentTestAssertions.Evidence["runs"]> {
-    const info = await store.get(runID)
-    if (!info) return []
-    const [events, writes, children] = await Promise.all([
-      store.events(runID),
-      store.writes(runID),
-      store.children(runID),
-    ])
-    const nested = await Promise.all(children.map((child) => testRuns(store, child.id)))
-    return [{ info, events, writes }, ...nested.flat()]
-  }
-
-  /** The native source a compiled tool came from, when its toolbox holds the platform's built-in tools. */
-  function nativeSourceOf(tool: Tool.Info) {
-    const { toolboxID, toolboxVersion, sourceID } = tool.pin ?? {}
-    if (toolboxID === undefined) return undefined
-    const source = versionsOf(toolboxID).find((entry) => entry.version === toolboxVersion)?.spec.sources[0]
-    return source?.type === "native" && source.id === sourceID ? source.id : undefined
-  }
-
   function itemMaintainerInfos(itemID: string): Registry.Maintainer[] {
     return (itemMaintainers.get(itemID) ?? []).map((id) => ({
       id: id as Registry.Maintainer["id"],
@@ -4897,7 +4517,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     for (const agent of usersOf(item.id)) {
       const cases = await agentTestStore.listCases(agent.id)
       for (const testCase of cases) {
-        const run = await runAgentTestCase(agent.id, {
+        const run = await agentTests.runCase(agent.id, {
           caseID: testCase.id,
           candidate: {
             agent: { draft: true },
@@ -5489,7 +5109,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     for (const testCase of cases) {
       const sides: { side: AgentRelease.Side; fixtures?: AgentTest.Run["fixtureRevision"] }[] = []
       for (const record of baseline ? [baseline, candidate] : [candidate]) {
-        const run = await queueAgentTest(id, {
+        const run = await agentTests.run(id, {
           caseID: testCase.id,
           candidate: { agent: { version: record.version } },
           model,
@@ -6336,30 +5956,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         },
       ]
     return []
-  }
-
-  /** Validates the Studio provider and model references of judges and a simulated user before a case is saved. */
-  function agentTestReferenceErrors(testCase: Pick<AgentTest.Case, "assertions" | "conversation">): FieldError[] {
-    const referenceErrors = (ref: { provider: string; model?: string }, path: FieldError["path"]): FieldError[] => {
-      const record = providerRecords.get(ref.provider)
-      if (!record) return [{ path: [...path, "provider"], message: `Unknown model provider '${ref.provider}'` }]
-      const keyError = providerKeyErrors.get(ref.provider)
-      if (keyError) return [{ path: [...path, "provider"], message: keyError }]
-      if (ref.model !== undefined && !record.info.models.includes(ref.model))
-        return [
-          {
-            path: [...path, "model"],
-            message: `Model '${ref.model}' is not available in provider '${record.info.name}'`,
-          },
-        ]
-      return []
-    }
-    return [
-      ...testCase.assertions.flatMap((assertion, index) =>
-        assertion.type === "judge" ? referenceErrors(assertion, ["assertions", index]) : [],
-      ),
-      ...(testCase.conversation?.type === "simulated" ? referenceErrors(testCase.conversation, ["conversation"]) : []),
-    ]
   }
 
   /** Resolved tool risk and default permission counts for the agent editor summary. */
@@ -9084,21 +8680,6 @@ function sameList(a: readonly string[], b: readonly string[]) {
   const left = new Set(a)
   const right = new Set(b)
   return left.size === right.size && [...left].every((name) => right.has(name))
-}
-
-/** Identifies a dataset's content; a case without one has the empty dataset's. */
-function datasetHash(dataset: AgentTest.Dataset | undefined) {
-  return Hash.sha256(AgentTest.Dataset.parse(dataset ?? {}))
-}
-
-function redactValue(value: unknown, secrets: readonly string[]): unknown {
-  if (typeof value === "string") return redactText(value, secrets)
-  if (Array.isArray(value)) return value.map((item) => redactValue(item, secrets))
-  if (value && typeof value === "object")
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, redactValue(item, secrets)]),
-    )
-  return value
 }
 
 function webhookSecretName(target: Webhook.Target) {

@@ -6,6 +6,7 @@ import type { Permission } from "@xone/contracts/permission"
 import type { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
 import type { Session } from "@xone/contracts/session"
+import type { TaskList } from "@xone/contracts/task-list"
 import { TokenUsage } from "@xone/contracts/token-usage"
 import type { Toolbox } from "@xone/contracts/toolbox"
 import type { Wait } from "@xone/contracts/wait"
@@ -237,6 +238,13 @@ export function keptResult(content: string, used: number): string {
   return content.slice(0, last >= 0xd800 && last <= 0xdbff ? room - 1 : room)
 }
 
+/** `lost`: the run that asked to save is no longer running under that owner, so nothing was stored. */
+export type TaskListSave =
+  | { kind: "ok"; list: TaskList.Info }
+  /** Saved by someone else meanwhile. `current` is what is stored now: undefined at revision 0. */
+  | { kind: "conflict"; current: TaskList.Info | undefined }
+  | { kind: "lost" }
+
 /** A decision to move a pending wait to. */
 export interface WaitDecision {
   status: Exclude<Wait.Status, "pending">
@@ -416,6 +424,19 @@ export interface Store {
   taintSession(sessionID: string): Promise<void>
   updateSession(sessionID: string, input: Session.UpdateInput): Promise<SessionRecord | undefined>
   deleteSession(sessionID: string): Promise<boolean>
+  /** Undefined while nothing was ever saved, which is revision 0. */
+  getTaskList(sessionID: string): Promise<TaskList.Info | undefined>
+  /**
+   * Compare-and-swap: replaces the session's task list only while its revision is still `expectedRevision`, and stores
+   * it at the next one. Clearing is saving an empty list. With `run`, nothing is stored unless that owner holds that
+   * running run. Deleted with its session, and throws for a session that does not exist.
+   */
+  saveTaskList(
+    sessionID: string,
+    expectedRevision: number,
+    value: TaskList.Value,
+    run?: { runID: string; owner: string },
+  ): Promise<TaskListSave>
   /**
    * Compare-and-swap: gives the session the title `to` only while its title is still `from`, so a title a person or
    * another process set meanwhile is kept. Does not touch `updatedAt`. Returns whether it renamed.
@@ -540,6 +561,7 @@ export function memory(): Store {
   const effects = new Map<string, { write: Run.Write; scope: string }>()
   const waiting = new Map<string, Wait.Info>()
   const results = new Map<string, StoredResult>()
+  const taskLists = new Map<string, TaskList.Info>()
   /** Whether a result of run `owned` may be read by `runID`. */
   const visible = (runID: string, owned: string) => {
     const session = runs.get(runID)?.info.sessionID
@@ -789,6 +811,7 @@ export function memory(): Store {
       if (active.length) throw new SessionActiveError(active)
       if (!sessions.delete(sessionID)) return false
       threads.forEach((found, key) => found === sessionID && threads.delete(key))
+      taskLists.delete(sessionID)
       runs.forEach((run, id) => {
         if (run.info.sessionID !== sessionID) return
         runs.delete(id)
@@ -803,6 +826,16 @@ export function memory(): Store {
         })
       })
       return true
+    },
+    getTaskList: async (sessionID) => structuredClone(taskLists.get(sessionID)),
+    async saveTaskList(sessionID, expectedRevision, value, run) {
+      if (run && !holds(run.runID, run.owner)) return { kind: "lost" }
+      const current = taskLists.get(sessionID)
+      if ((current?.revision ?? 0) !== expectedRevision) return { kind: "conflict", current: structuredClone(current) }
+      if (!sessions.has(sessionID)) throw new Error(`Unknown session ${sessionID}`)
+      const list = { ...structuredClone(value), revision: expectedRevision + 1 }
+      taskLists.set(sessionID, list)
+      return { kind: "ok", list: structuredClone(list) }
     },
     async renameSession(sessionID, from, to) {
       const found = sessions.get(sessionID)
