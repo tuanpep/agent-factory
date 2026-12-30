@@ -1661,6 +1661,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     () => state.settings.registry.allowEnv,
     () => redactionValues(),
     approvedInternalHosts,
+    options.native.artifacts && ((file, context) => options.native.artifacts!.write(file, context)),
   )
   const toolboxes = await Toolboxes.create({
     options,
