@@ -31,6 +31,54 @@ const adapters = {
 // One suite, run against every adapter: the port's contract, not an implementation.
 for (const [name, make] of Object.entries(adapters)) {
   describe.skipIf(name === "postgres" && !url)(`Store (${name})`, () => {
+    test("keeps results for their run and its session only, within the limits, until deleted", async () => {
+      await using made = await make()
+      const store = made.store
+      const session = await store.createSession({ id: "ses_a", agentID: "a", agent: "a", title: "t" })
+      const run = { task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" }
+      await store.continueSession({ ...run, id: "run_a", sessionID: session.id }, null)
+      await store.continueSession({ ...run, id: "run_b", sessionID: session.id }, "run_a")
+      await store.create({ ...run, id: "run_c" })
+      const result = { id: "res_1", runID: "run_a", tool: "big", trust: "untrusted" as const, content: "a\u0000é" }
+
+      expect(await store.saveResult("proc_2", result)).toBeUndefined()
+      expect(await store.hasResults("run_a")).toBe(false)
+      expect(await store.saveResult("proc_1", result)).toEqual({ kept: 3, total: 3 })
+      expect(await store.readResult("run_a", "res_1")).toEqual({ ...result, total: 3 })
+      expect(await store.readResult("run_b", "res_1")).toEqual({ ...result, total: 3 })
+      expect(await store.hasResults("run_b")).toBe(true)
+      expect(await store.readResult("run_c", "res_1")).toBeUndefined()
+      expect(await store.hasResults("run_c")).toBe(false)
+      expect(await store.readResult("run_a", "res_missing")).toBeUndefined()
+
+      // Per result, then per run, without splitting a surrogate pair.
+      const long = `${"x".repeat(Store.RESULT_CHARS - 1)}😀`
+      const save = (id: string, content = long) => store.saveResult("proc_1", { ...result, id, content })
+      expect(await save("res_2")).toEqual({ kept: Store.RESULT_CHARS - 1, total: Store.RESULT_CHARS + 1 })
+      for (const id of ["res_3", "res_4", "res_5"]) await save(id, "y".repeat(Store.RESULT_CHARS))
+      expect(await save("res_6", "z".repeat(Store.RESULT_CHARS))).toEqual({ kept: 0, total: Store.RESULT_CHARS })
+      expect(await store.readResult("run_a", "res_6")).toBeUndefined()
+
+      // A run without a session sees its own.
+      await store.saveResult("proc_1", { ...result, id: "res_c", runID: "run_c" })
+      expect(await store.readResult("run_c", "res_c")).toBeDefined()
+
+      const ended = {
+        status: "completed" as const,
+        answer: "",
+        steps: 1,
+        toolCalls: 1,
+        toolErrors: 0,
+        usage: TokenUsage.empty(),
+        messages: [],
+      }
+      await store.finish("run_a", "proc_1", ended)
+      await store.finish("run_b", "proc_1", ended)
+      expect(await store.readResult("run_a", "res_1")).toBeDefined()
+      await store.deleteSession(session.id)
+      expect(await store.readResult("run_a", "res_1")).toBeUndefined()
+    })
+
     test("numbers events per run and replays after a seq", async () => {
       await using made = await make()
       const store = made.store

@@ -315,7 +315,9 @@ describe("context budget", () => {
     if (scenario.compacts) expect(uninterrupted.compacted).toBeGreaterThan(0)
     expect(restarted.compacted).toBe(uninterrupted.compacted)
     expect(restarted.selected).toEqual(uninterrupted.selected)
-    expect(restarted.last).toEqual(uninterrupted.last)
+    // Each of the two runs stores its cleared results under IDs of its own.
+    const unnamed = (messages: unknown) => JSON.stringify(messages).replaceAll(/res_[0-9a-f-]+/g, "res")
+    expect(unnamed(restarted.last)).toEqual(unnamed(uninterrupted.last))
   })
 })
 
