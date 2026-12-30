@@ -52,6 +52,12 @@ export function create({ send, read }: ClientTransport.Transport) {
       removeGrant: async (grantID: string) => void (await send(Api.routes.oauth.removeGrant, { params: { grantID } })),
     },
 
+    oauthMetadata: {
+      /** Answers 404 while an app cannot sign in to the MCP endpoint. */
+      resource: async () =>
+        read(await send(Api.routes.oauthMetadata.resource), Api.routes.oauthMetadata.resource.response),
+    },
+
     oauthClient: {
       list: async () => read(await send(Api.routes.oauthClient.list), Api.routes.oauthClient.list.response),
       create: async (input: z.input<typeof Api.routes.oauthClient.create.body>) =>

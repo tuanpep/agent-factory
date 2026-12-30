@@ -173,7 +173,7 @@ describe.each(["legacy", "auto"] as const)("MCP client mode %s", (mode) => {
     const issued = desk.saved.tokens!
     expect(issued.access_token).toStartWith(OAuth.ACCESS_PREFIX)
 
-    // The access token expires while the client is in use (an MCP session left idle for an hour ends by itself).
+    // The access token expires while the client is in use.
     // The client renews the token by itself: no browser, and the same sign-in and session.
     const start = Date.now()
     setSystemTime(new Date(start + 40 * 60 * 1000))

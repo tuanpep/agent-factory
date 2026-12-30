@@ -420,7 +420,7 @@ export function AgentEditor({
         />
       )}
       <EffectiveConfiguration effective={detail.effective} saved />
-      {id && <McpPanel agentID={id} spec={detail.spec} />}
+      {id && <McpPanel agentID={id} spec={detail.spec} admin={admin} />}
       {id && <A2aPanel agentID={id} live={state.live} admin={admin} />}
     </Stack>
   );

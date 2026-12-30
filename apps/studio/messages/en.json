@@ -1481,13 +1481,43 @@
     },
     "mcp": {
       "title": "Use from MCP clients",
-      "description": "Connect an MCP client to this agent with an agent key.",
+      "description": "Give an MCP client the server address and sign in, or use a key for scripts.",
       "endpoint": "Endpoint URL",
       "copyEndpoint": "Copy URL",
       "config": "Client configuration",
-      "copyConfig": "Copy config",
+      "copyConfig": "Copy configuration",
       "createKey": "Create an agent key",
-      "tool": "Tool as MCP clients see it"
+      "tool": "Tool as MCP clients see it",
+      "signIn": {
+        "title": "Sign in (for people)",
+        "address": "Server address",
+        "steps": "Add this address to your MCP client. It opens your browser, where you sign in and allow or deny it. No key to copy.",
+        "access": "An app you allow can run every agent you can run, not only this one.",
+        "anyApp": "Accepted apps: any app that publishes a client metadata document, and apps an administrator added.",
+        "addedApps": "Accepted apps: only apps an administrator added. No client hosts are listed yet.",
+        "listedApps": "Accepted apps: apps from {hosts}, and apps an administrator added.",
+        "remove": "Remove an app's access"
+      },
+      "blocked": {
+        "endpointOff": {
+          "title": "The MCP endpoint is off",
+          "text": "No MCP client can connect. An administrator turns it on with mcpServer.enabled in the platform settings (PUT /api/settings)."
+        },
+        "signInOff": {
+          "title": "App sign-in is off",
+          "text": "An administrator turns it on with mcpServer.signIn.enabled in the platform settings (PUT /api/settings). The server also needs XONE_PUBLIC_ORIGIN set to the https address of Studio."
+        },
+        "publicOrigin": {
+          "title": "App sign-in is missing the public address",
+          "text": "Sign-in is turned on, but the server has no usable XONE_PUBLIC_ORIGIN. Set it to the https address of Studio (http only for localhost) and restart the server."
+        }
+      },
+      "key": {
+        "title": "Access token, for scripts and unattended use",
+        "hint": "Where nobody can sign in, send an agent key as a bearer token. It reaches only this agent.",
+        "askAdmin": "Ask an administrator to create an agent key.",
+        "personal": "Or use a personal access token with read and write scopes, which reaches every agent you can run"
+      }
     },
     "a2a": {
       "title": "Use from other agents",
