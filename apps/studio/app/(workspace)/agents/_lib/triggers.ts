@@ -8,6 +8,9 @@ export type TriggerDraft = {
   inputMap?: string;
   inputs?: string;
   enabled: boolean;
+  session?: "new" | "continue";
+  sessionID?: string;
+  whenBusy?: "skip" | "queue";
 };
 
 export const emptyTriggerDraft = (): TriggerDraft => ({
@@ -17,6 +20,9 @@ export const emptyTriggerDraft = (): TriggerDraft => ({
   inputMap: "",
   inputs: "",
   enabled: true,
+  session: "new",
+  sessionID: "",
+  whenBusy: "skip",
 });
 
 export type DraftIssues = Record<string, string>;
@@ -61,6 +67,15 @@ export function toTriggerInput(
     ...(taskTemplate === undefined ? {} : { taskTemplate }),
     ...(inputMap === undefined ? {} : { inputMap }),
     ...(inputs === undefined ? {} : { inputs }),
+    ...(draft.session === "continue"
+      ? {
+          session: {
+            mode: "continue",
+            sessionID: draft.sessionID,
+            whenBusy: draft.whenBusy,
+          },
+        }
+      : {}),
     runAs,
     enabled: draft.enabled,
   });

@@ -38,6 +38,70 @@ const stopEnterSubmit = (event: KeyboardEvent<HTMLElement>) => {
   if (event.key === "Enter" && !event.shiftKey) event.preventDefault();
 };
 
+/** Which of the signed-in user's conversations with this agent the trigger continues. */
+function SessionFields({
+  agentID,
+  userID,
+  draft,
+  issues,
+  onChange,
+}: {
+  agentID: string;
+  userID: string;
+  draft: TriggerDraft;
+  issues: DraftIssues;
+  onChange: (patch: Partial<TriggerDraft>) => void;
+}) {
+  const t = useTranslations("Agents.triggers");
+  const load = useCallback(
+    () => client.session.list({ agentIDs: agentID, limit: 100 }),
+    [agentID],
+  );
+  const sessions = useResource(`agent.trigger-sessions:${agentID}`, load);
+  // The trigger runs as this user, who can only hand it conversations of their own.
+  const own = (sessions.data?.items ?? []).filter(
+    (session) => session.userID === userID,
+  );
+  return (
+    <>
+      <Select
+        label={t("sessionID")}
+        description={t("sessionHint")}
+        placeholder={t("sessionPlaceholder")}
+        data={own.map((session) => ({
+          value: session.id,
+          label: session.title,
+        }))}
+        value={draft.sessionID || null}
+        onChange={(value) => onChange({ sessionID: value ?? "" })}
+        error={
+          issues["session.sessionID"] ??
+          (sessions.error !== undefined
+            ? errorMessage(sessions.error)
+            : undefined)
+        }
+        nothingFoundMessage={t("noSessions")}
+        searchable
+      />
+      <Select
+        label={t("whenBusy")}
+        description={t("whenBusyHint")}
+        data={(["skip", "queue"] as const).map((value) => ({
+          value,
+          label: t(`whenBusyOptions.${value}`),
+        }))}
+        value={draft.whenBusy ?? "skip"}
+        onChange={(value) => {
+          if (value === "skip" || value === "queue")
+            onChange({ whenBusy: value });
+        }}
+        error={issues["session.whenBusy"]}
+        allowDeselect={false}
+      />
+    </>
+  );
+}
+
 export function TriggersPanel({
   agentID,
   readOnly = false,
@@ -298,6 +362,14 @@ export function TriggersPanel({
                       <code>{JSON.stringify(trigger.inputs)}</code>
                     </Text>
                   )}
+                  {trigger.session?.mode === "continue" && (
+                    <Text size="xs" c="dimmed">
+                      {t("sessionContinue")}:{" "}
+                      <code>{trigger.session.sessionID}</code>
+                      {" · "}
+                      {t(`whenBusyOptions.${trigger.session.whenBusy}`)}
+                    </Text>
+                  )}
                   <Text size="xs" c="dimmed">
                     {t("runAs")}: {trigger.runAs}
                   </Text>
@@ -385,6 +457,28 @@ export function TriggersPanel({
               minRows={2}
               onKeyDown={stopEnterSubmit}
             />
+            <Select
+              label={t("session")}
+              data={[
+                { value: "new", label: t("sessionNew") },
+                { value: "continue", label: t("sessionContinue") },
+              ]}
+              value={draft.session ?? "new"}
+              onChange={(value) => {
+                if (value === "new" || value === "continue")
+                  updateDraft({ session: value });
+              }}
+              allowDeselect={false}
+            />
+            {draft.session === "continue" && (
+              <SessionFields
+                agentID={agentID}
+                userID={user.id}
+                draft={draft}
+                issues={triggerIssues}
+                onChange={updateDraft}
+              />
+            )}
             <Switch
               label={t("enabled")}
               checked={draft.enabled}

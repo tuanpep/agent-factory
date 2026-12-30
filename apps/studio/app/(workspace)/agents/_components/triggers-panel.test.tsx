@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   keyList: vi.fn(),
   keyCreate: vi.fn(),
   keyRevoke: vi.fn(),
+  sessionList: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -40,6 +41,9 @@ vi.mock("@/app/_lib/client", () => ({
       create: (...args: unknown[]) => mocks.create(...args),
       rotate: (...args: unknown[]) => mocks.rotate(...args),
       remove: (...args: unknown[]) => mocks.remove(...args),
+    },
+    session: {
+      list: (...args: unknown[]) => mocks.sessionList(...args),
     },
     agentKey: {
       list: (...args: unknown[]) => mocks.keyList(...args),
@@ -207,5 +211,46 @@ it("creates a cron trigger from a validated draft", async () => {
       maxConcurrentRuns: 5,
       requireSignature: false,
     }),
+  );
+});
+
+it("creates a trigger that continues one of the user's own conversations", async () => {
+  mocks.list.mockResolvedValue([]);
+  mocks.sessionList.mockReset().mockResolvedValue({
+    items: [
+      { id: "ses_mine", title: "Weekly report", userID: ADMIN_ID },
+      { id: "ses_theirs", title: "Someone else's", userID: "usr_other" },
+    ],
+  });
+  renderPanel();
+  expect(await screen.findByText("No triggers yet.")).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("Task template"), {
+    target: { value: "Morning report" },
+  });
+  fireEvent.click(screen.getByRole("combobox", { name: "Conversation" }));
+  fireEvent.click(await screen.findByText("Continue a conversation"));
+  fireEvent.click(
+    screen.getByRole("combobox", { name: "Conversation to continue" }),
+  );
+  expect(screen.queryByText("Someone else's")).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByText("Weekly report"));
+  fireEvent.click(
+    screen.getByRole("combobox", { name: "When the conversation is busy" }),
+  );
+  fireEvent.click(await screen.findByText("Add to the running reply"));
+  fireEvent.click(screen.getByRole("button", { name: "Create trigger" }));
+
+  await waitFor(() =>
+    expect(mocks.create).toHaveBeenCalledWith(
+      AGENT_ID,
+      expect.objectContaining({
+        session: {
+          mode: "continue",
+          sessionID: "ses_mine",
+          whenBusy: "queue",
+        },
+      }),
+    ),
   );
 });

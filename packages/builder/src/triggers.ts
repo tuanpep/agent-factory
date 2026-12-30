@@ -7,6 +7,7 @@ import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
 import { Integration } from "@xone/contracts/integration"
 import type { Run } from "@xone/contracts/run"
+import { TokenUsage } from "@xone/contracts/token-usage"
 import { Trigger } from "@xone/contracts/trigger"
 
 import { Access } from "./access"
@@ -33,7 +34,7 @@ export interface Input {
     Workspaces.Service,
     "mayManageAutomation" | "enforced" | "assertWritable" | "workspaceOf" | "memberOfAgent" | "place"
   >
-  runs: Pick<Store.Store, "runningForTrigger">
+  runs: Pick<Store.Store, "runningForTrigger" | "getSession" | "get">
   engine: () => Engine.Engine
   artifacts: Artifacts.Service | undefined
   hasAgent: (agentID: string) => boolean
@@ -70,6 +71,23 @@ export function create(deps: Input) {
     if (trigger.runAsBy === undefined) return "Trigger has no recorded run-as authority; save it again"
     return (await authorizeRunAs(trigger.runAsBy, trigger.runAs)) ?? runAsWorkspaceError(trigger.agentID, trigger.runAs)
   }
+  /** Refuses at save a session that no firing could continue. `admitRun` decides again on every firing. */
+  const sessionErrors = async (agentID: string, input: Trigger.Input) => {
+    if (input.session?.mode !== "continue" || !input.enabled) return undefined
+    const session = await runs.getSession(input.session.sessionID)
+    const last = session?.lastRunID ? await runs.get(session.lastRunID) : undefined
+    if (session?.userID === input.runAs && (last?.agentID ?? session.agentID) === agentID) return undefined
+    return [{ path: ["session", "sessionID"], message: "Choose a session of this agent that the runAs user owns" }]
+  }
+  /** `admitRun` for a firing that continues a session: it names the session and says what a busy one means. */
+  const admitInto = (session: ContinuedSession | undefined): Builder.Info["admitRun"] =>
+    session
+      ? (caller, request) =>
+          deps.admitRun(caller, { ...request, sessionID: session.sessionID }).then((admitted) => ({
+            ...admitted,
+            start: { ...admitted.start, whenBusy: session.whenBusy === "skip" ? "refuse" : "queue" },
+          }))
+      : deps.admitRun
   const requireAutomation = (agentID: string, actor: Auth.Actor) => {
     if (!workspaces.mayManageAutomation(agentID, actor)) throw new Access.ForbiddenError("Admin role required")
   }
@@ -109,6 +127,8 @@ export function create(deps: Input) {
           const runAsError = await authorizeRunAs(actor.id, data.runAs)
           if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
           await requireRunAsMember(agentID, data.runAs)
+          const invalidSession = await sessionErrors(agentID, data)
+          if (invalidSession) return { errors: invalidSession }
           const now = new Date().toISOString()
           const secret = data.kind === "webhook" ? Tokens.secret("xwh_") : undefined
           const nextRunAt =
@@ -148,6 +168,8 @@ export function create(deps: Input) {
           const runAsError = await authorizeRunAs(actor.id, data.runAs)
           if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
           await requireRunAsMember(agentID, data.runAs)
+          const invalidSession = await sessionErrors(agentID, data)
+          if (invalidSession) return { errors: invalidSession }
           const now = new Date().toISOString()
           const previous = current.value
           let secret: string | undefined
@@ -263,7 +285,12 @@ export function create(deps: Input) {
               failed.push({ triggerID: trigger.id, message: runAsError })
               continue
             }
-            if ((await runs.runningForTrigger(trigger.id)) >= trigger.maxConcurrentRuns) {
+            const session = continued(trigger)
+            // A queued message starts no run, and one session never has more than one going.
+            if (
+              session?.whenBusy !== "queue" &&
+              (await runs.runningForTrigger(trigger.id)) >= trigger.maxConcurrentRuns
+            ) {
               failed.push({ triggerID: trigger.id, message: "Trigger has too many concurrent runs" })
               continue
             }
@@ -271,21 +298,26 @@ export function create(deps: Input) {
               now: nowIso,
               lastRunAt: item.lastRunAt ?? null,
             })
-            const { run } = await integrations.start(
-              { transport: "cron", triggerID: trigger.id, runAs: trigger.runAs },
-              {
-                ...(trigger.taskTemplate === undefined ? {} : { task: trigger.taskTemplate }),
-                ...(inputs === undefined ? {} : { inputs }),
-                agentID: trigger.agentID,
-                // A bound trigger's occurrence is its request identity, so it runs once.
-                requestID: item.dueAt,
-                payload: { dueAt: item.dueAt },
-              },
-              deps.admitRun,
+            const { run } = await retryQueued(session, () =>
+              integrations.start(
+                { transport: "cron", triggerID: trigger.id, runAs: trigger.runAs },
+                {
+                  ...(trigger.taskTemplate === undefined ? {} : { task: trigger.taskTemplate }),
+                  ...(inputs === undefined ? {} : { inputs }),
+                  agentID: trigger.agentID,
+                  // A bound trigger's occurrence is its request identity, so it runs once.
+                  requestID: item.dueAt,
+                  payload: { dueAt: item.dueAt },
+                },
+                admitInto(session),
+              ),
             )
             started.push(run.id)
           } catch (cause) {
-            failed.push({ triggerID: trigger.id, message: message(cause) })
+            failed.push({
+              triggerID: trigger.id,
+              message: cause instanceof Engine.BusyError ? `Skipped: ${cause.message}` : message(cause),
+            })
           }
         }
         return { started, failed }
@@ -318,7 +350,15 @@ export function create(deps: Input) {
           const body = Trigger.WebhookBody.safeParse(rawBody)
           if (!body.success)
             return { error: "bad_request", message: body.error.issues.map((issue) => issue.message).join("; ") }
+          const session = continued(trigger)
           const refused = (cause: unknown): Extract<Builder.WebhookOutcome, { error: string }> => {
+            // Nothing was stored, so the sender may deliver it again.
+            if (cause instanceof Engine.BusyError) return { error: "conflict", message: cause.message }
+            // The sender holds only the webhook secret, so it learns nothing about the session.
+            if (session && cause instanceof Access.SessionNotFoundError)
+              return { error: "bad_request", message: "This trigger can no longer continue its session" }
+            if (session && cause instanceof Engine.ConflictError)
+              return { error: "bad_request", message: "The session no longer uses this trigger's agent" }
             if (
               cause instanceof Access.NotPublishedError ||
               cause instanceof Engine.ConflictError ||
@@ -336,11 +376,29 @@ export function create(deps: Input) {
           // A redelivery of a bound request answers before the template, limits or releases are looked at again.
           const bound = await integrations.constrain(caller, identity).catch(refused)
           if (bound && "error" in bound) return bound
-          const delivered = async (started: Integrations.Started): Promise<Builder.WebhookOutcome> =>
-            bound
-              ? { run: await integrations.project(started.run, bound.binding), replayed: started.replayed }
-              : { run: started.run }
-          const previous = bound && (await integrations.replay(bound).catch(refused))
+          // A message added to a conversation cannot be taken back, so a redelivery has to be recognisable.
+          const requestID = session && !bound ? Integration.RequestID.safeParse(proof?.requestID) : undefined
+          if (requestID && !requestID.success)
+            return {
+              error: "bad_request",
+              message: `A webhook that continues a session needs a request ID: send ${Integration.REQUEST_ID_HEADER} with up to 200 letters, digits or . _ : ~ -`,
+            }
+          const once =
+            bound ??
+            (requestID && {
+              identity: {
+                caller: Integrations.scopeOf({ kind: "trigger", triggerID: trigger.id }),
+                id: requestID.data,
+                digest: Hash.sha256({ agentID: trigger.agentID, payload: body.data }),
+              },
+            })
+          const delivered = async (started: Integrations.Started): Promise<Builder.WebhookOutcome> => {
+            if (bound)
+              return { run: await integrations.project(started.run, bound.binding), replayed: started.replayed }
+            // The run may hold a conversation and another person's message, so only its receipt goes back.
+            return session ? { run: receipt(started.run), replayed: started.replayed } : { run: started.run }
+          }
+          const previous = once && (await integrations.replay(once).catch(refused))
           if (previous) return "error" in previous ? previous : delivered(previous)
           let task: string | undefined
           if (trigger.taskTemplate !== undefined) {
@@ -357,17 +415,26 @@ export function create(deps: Input) {
             lastRunAt: null,
           })
           const inputs = fixed === undefined && !hasMap ? undefined : { ...(fixed ?? {}), ...mapped.inputs }
-          const admitted = await deps
-            .admitRun(caller, {
+          const launch = async () => {
+            const admitted = await admitInto(session)(caller, {
               ...(task === undefined ? {} : { task }),
               ...(inputs === undefined ? {} : { inputs }),
               ...identity,
             })
-            .catch(refused)
-          if ("error" in admitted) return admitted
-          if ((await runs.runningForTrigger(triggerID)) >= trigger.maxConcurrentRuns)
-            return { error: "rate_limited", message: "Webhook trigger has too many concurrent runs; try again later." }
-          return integrations.launch(bound, admitted.start).then(delivered, refused)
+            if (session?.whenBusy !== "queue" && (await runs.runningForTrigger(triggerID)) >= trigger.maxConcurrentRuns)
+              return undefined
+            return integrations.launch(once, { ...admitted.start, ...(once ? { request: once.identity } : {}) })
+          }
+          return retryQueued(session, launch).then(
+            (started) =>
+              started
+                ? delivered(started)
+                : {
+                    error: "rate_limited" as const,
+                    message: "Webhook trigger has too many concurrent runs; try again later.",
+                  },
+            refused,
+          )
         }),
     },
     integrations: {
@@ -500,5 +567,41 @@ export function create(deps: Input) {
     constrain: integrations.constrain,
     assertRepeatable: integrations.assertRepeatable,
     removeForAgent: (agentID: string) => store.removeForAgent(agentID),
+  }
+}
+
+type ContinuedSession = Extract<NonNullable<Trigger.Info["session"]>, { mode: "continue" }>
+
+function continued(trigger: Trigger.Info): ContinuedSession | undefined {
+  return trigger.session?.mode === "continue" ? trigger.session : undefined
+}
+
+/** A queueing firing that lost the race to start the session's next run joins the winner on a second try. */
+function retryQueued<T>(session: ContinuedSession | undefined, attempt: () => Promise<T>): Promise<T> {
+  return attempt().catch((cause: unknown) => {
+    if (session?.whenBusy === "queue" && cause instanceof Engine.BusyError) return attempt()
+    throw cause
+  })
+}
+
+/** Which run took a delivery and how it stands, with none of its content. */
+function receipt(run: Run.Info): Run.Info {
+  const { id, agentID, agent, model, sessionID, status, createdAt, finishedAt } = run
+  return {
+    id,
+    task: "",
+    agentID,
+    agent,
+    model,
+    parentRunID: null,
+    sessionID,
+    status,
+    createdAt,
+    finishedAt,
+    answer: null,
+    steps: 0,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: TokenUsage.empty(),
   }
 }
