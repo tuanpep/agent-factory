@@ -1,7 +1,7 @@
 name: CI
 
-# A pull request into dev runs only "Check" and "Test". Pull requests into main, pushes to main, merge groups,
-# the weekly schedule and manual runs also build the sites, run the browser tests and scan dependencies.
+# A pull request into dev runs only "Check", "Test" and "Test Studio". Pull requests into main, pushes to main, merge
+# groups, the weekly schedule and manual runs also build the sites, run the browser tests and scan dependencies.
 on:
   push:
     branches: [main]
@@ -62,7 +62,18 @@ jobs:
           XONE_TEST_S3_BUCKET: xone-files
           XONE_TEST_S3_ACCESS_KEY: xone
           XONE_TEST_S3_SECRET_KEY: xone-secret
-        run: bun run test
+        run: bun run test --filter='!@xone/studio'
+
+  # The slowest suite, and one that needs no services, so it gets a runner of its own.
+  test-studio:
+    name: Test Studio
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup
+      - name: Test
+        run: bun run test --filter=@xone/studio
 
   sites:
     name: Build sites and browser tests
