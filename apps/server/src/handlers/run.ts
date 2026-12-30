@@ -250,25 +250,42 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
       sending = sending
         .then(async () => {
           const shown = await Evidence.event(event, (citations) => app.knowledge.resolveCitations(citations, actor))
-          for (const item of translator.push(shown)) {
+          const waitID = AgUi.waitID(shown)
+          const wait = waitID === undefined ? undefined : await engine.store.getWait(waitID)
+          for (const item of translator.push(shown, wait)) {
             const parsed = EventSchemas.parse(item)
             if ("seq" in shown) {
               expansion += 1
               if (expansion > after) send(parsed, expansion)
             } else send(parsed)
           }
-          // An interrupt ends this HTTP stream. A reconnect that already saw it stays open until the reply.
-          if (translator.closed && !(translator.waiting && after >= expansion)) ended.resolve()
+          if (await over()) ended.resolve()
         })
         .catch(() => ended.resolve())
     })
-    void sending.then(() => {
-      if (disconnected.aborted) return ended.resolve()
-      if (translator.closed && !(translator.waiting && after >= expansion)) return ended.resolve()
-      if (!engine.isActive(run.id) && !engine.isFollowing(run.id)) ended.resolve()
-    })
+    void sending
+      .then(async () => {
+        if (disconnected.aborted || (await over())) return ended.resolve()
+        if (!engine.isActive(run.id) && !engine.isFollowing(run.id)) ended.resolve()
+      })
+      .catch(() => ended.resolve())
     await ended.promise
     unsubscribe()
+
+    /**
+     * A finished run ends this HTTP stream, and so does an interrupt once it names every pending wait: a wait is
+     * stored before it is published, so one not yet named is still on its way, as is the reply to one already decided.
+     * A reconnect that already saw the interrupt stays open until the reply.
+     */
+    async function over() {
+      if (!translator.closed) return false
+      if (!translator.waiting) return true
+      if (after >= expansion) return false
+      const pending = (await engine.store.waits({ runID: run.id, status: "pending" })).filter(
+        (wait) => Date.parse(wait.expiresAt) > Date.now(),
+      )
+      return pending.length > 0 && pending.every((wait) => translator.asked(wait.id))
+    }
   }
 }
 

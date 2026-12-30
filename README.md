@@ -1327,7 +1327,7 @@ sequenceDiagram
     E-->>S: push event
     S-->>W: AG-UI SSE, id = expansion seq
   end
-  E-->>W: permission.asked, then RUN_FINISHED interrupt
+  E-->>W: permission.asked, snapshots, then RUN_FINISHED interrupt
   W->>S: POST /api/permissions/:id/reply {once}
   W->>S: GET /api/runs/:id/ag-ui?after=<last expansion seq>
   E->>DB: run.finished
@@ -1348,6 +1348,15 @@ Lifecycle rules:
   uses `?after=<expansion seq>` or `Last-Event-ID`; that sequence counts AG-UI frames produced from stored events, not
   the native event `seq`. A stock AG-UI client can read the stream and cannot resume it: HTTP+SSE AG-UI has no
   resumption, and this route is a GET of a run the server already owns.
+- A run that waits ends its AG-UI run with `outcome.type: "interrupt"`, listing every wait open at that moment, after a
+  `STATE_SNAPSHOT` (always empty) and a `MESSAGES_SNAPSHOT` of this run's messages. Each interrupt has `reason`
+  `tool_call` (approval), `input_required` (question), `confirmation` (review), `yellowduck:connection` or
+  `yellowduck:external`, `expiresAt`, and a `responseSchema` of `{action, data}`, the body of
+  `POST /api/waits/:waitID/reply` with the interrupt `id`. Before AGE-46 the reasons were the wait kinds (`approval`,
+  `question`, `connection`, `review`, `external`): a client that matched those must use the new names. Chat and Studio
+  read neither. What follows on the same run starts with another `RUN_STARTED`. A completed run has
+  `outcome.type: "success"`. Every tool call is marked `metadata.yellowduck.executedBy: "server"`: a client must not run
+  it. The waits of a subagent are on its own run's stream.
 - `GET /api/runs/:runID/events` remains the stored Yellow Duck event log for integrations and tests.
 - An `ask` waits up to `permissionTimeoutSeconds`, then counts as rejected (`permission.replied` has `timedOut: true`).
 - Cancel is explicit: `POST /api/runs/:runID/cancel`. Pending approvals for that run count as rejected, and its
