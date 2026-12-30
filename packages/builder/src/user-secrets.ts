@@ -200,7 +200,7 @@ export async function create(deps: Input) {
     }
   }
 
-  return { api, values, sync: syncSecret, prepareReload }
+  return { api, values, sync: syncSecret, refresh: refreshSecrets, prepareReload }
 
   async function putSecret(
     ownerID: string,

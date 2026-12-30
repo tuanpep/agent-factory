@@ -1903,7 +1903,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     knownSecrets: (runID) => [...(runSecrets.get(runID) ?? []), ...redactionValues()],
     secretsOf: async (userIDs) => {
       // A secret saved through another process counts too.
-      await refreshSecrets()
+      await userSecrets.refresh()
       return [...redactionValues(), ...userIDs.flatMap((userID) => secrets.valuesFor(userID))]
     },
     redactEphemeral: (runID, event) => ephemeral.redact(runID, event),
