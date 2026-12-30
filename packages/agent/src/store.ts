@@ -38,6 +38,21 @@ export interface RequestInput {
   digest: string
 }
 
+/**
+ * A run as a client that chose its own thread and run IDs (AG-UI) knows it. `caller` scopes the client's IDs, so no
+ * caller reaches another's.
+ */
+export interface ClientRun {
+  caller: string
+  threadID: string
+  clientRunID: string
+  runID: string
+  /** The last event of the run that this client run does not stream: 0 for the one that started it. */
+  after: number
+  /** Digest of what the client sent, so a repeat is told apart from a reuse of the ID. */
+  digest: string
+}
+
 /** This caller already used this request identity: nothing was created. */
 export class DuplicateRequestError extends Error {
   override name = "DuplicateRequestError"
@@ -68,6 +83,11 @@ export interface CreateInput {
   origin?: Run.Origin
   /** Bound to the run in the same write. Only for runs without a session. */
   request?: RequestInput
+  /**
+   * The client run that starts it, bound in the same write. A taken client run ID throws `DuplicateRequestError`,
+   * creating nothing.
+   */
+  client?: Omit<ClientRun, "runID">
   /** Tool definitions the compiled agent resolved, kept for recovery. */
   pins?: Toolbox.ToolPin[]
   /** The agent, prompt, skill and policy versions the compiled agent resolved, kept for recovery. */
@@ -324,6 +344,14 @@ export interface Store {
   watch(listener: (signal: Signal) => void): Promise<() => Promise<void>>
   /** Passes live-only events on to watchers. Best effort. */
   relay(signal: Extract<Signal, { kind: "live" }>): Promise<void>
+  /** The session a caller's thread continues, while that session exists. */
+  thread(caller: string, threadID: string): Promise<string | undefined>
+  /** Gives a thread its session, once: answers the session it has, which is another when it already had one. */
+  bindThread(caller: string, threadID: string, sessionID: string): Promise<string>
+  /** A thread's client runs, oldest first. They outlive their runs, so a deleted run is never run again. */
+  clientRuns(caller: string, threadID: string): Promise<ClientRun[]>
+  /** Binds another client run ID to a run. False, changing nothing, when the ID is taken. */
+  bindClientRun(input: ClientRun): Promise<boolean>
   createSession(input: {
     id: string
     agentID: string
@@ -441,6 +469,15 @@ export function memory(): Store {
   const sessions = new Map<string, SessionRecord>()
   const requests = new Map<string, { runID: string; digest: string; caller: string }>()
   const requestKey = (caller: string, id: string) => JSON.stringify([caller, id])
+  const threads = new Map<string, string>()
+  const clients: ClientRun[] = []
+  const threadRuns = (caller: string, threadID: string) =>
+    clients.filter((found) => found.caller === caller && found.threadID === threadID)
+  const bindClient = (input: ClientRun) => {
+    if (threadRuns(input.caller, input.threadID).some((found) => found.clientRunID === input.clientRunID)) return false
+    clients.push(structuredClone(input))
+    return true
+  }
   const leases = new Map<string, number>()
   const rules = new Map<string, Permission.SavedRule>()
   const effects = new Map<string, { write: Run.Write; scope: string }>()
@@ -468,6 +505,10 @@ export function memory(): Store {
     return found
   }
   const insert = (input: CreateInput) => {
+    // Checked first, so a refusal leaves no request identity bound.
+    const client = input.client
+    if (client && threadRuns(client.caller, client.threadID).some((found) => found.clientRunID === client.clientRunID))
+      throw new DuplicateRequestError("This run ID is already bound to a run")
     if (input.request) {
       const key = requestKey(input.request.caller, input.request.id)
       if (requests.has(key)) throw new DuplicateRequestError("This request ID is already bound to a run")
@@ -475,6 +516,7 @@ export function memory(): Store {
     }
     const info = initial(input)
     runs.set(input.id, { info, owner: input.owner, events: [] })
+    if (client) bindClient({ ...client, runID: input.id })
     return info
   }
   const push = (runID: string, input: Event.Input) => {
@@ -493,6 +535,16 @@ export function memory(): Store {
 
   return {
     create: async (input) => insert(input),
+    thread: async (caller, threadID) => threads.get(requestKey(caller, threadID)),
+    async bindThread(caller, threadID, sessionID) {
+      const key = requestKey(caller, threadID)
+      const found = threads.get(key)
+      if (found !== undefined) return found
+      threads.set(key, sessionID)
+      return sessionID
+    },
+    clientRuns: async (caller, threadID) => structuredClone(threadRuns(caller, threadID)),
+    bindClientRun: async (input) => bindClient(input),
     request: async (caller, id) => {
       const found = requests.get(requestKey(caller, id))
       return found && { runID: found.runID, digest: found.digest }
@@ -663,6 +715,7 @@ export function memory(): Store {
         .map((run) => run.info.id)
       if (active.length) throw new SessionActiveError(active)
       if (!sessions.delete(sessionID)) return false
+      threads.forEach((found, key) => found === sessionID && threads.delete(key))
       runs.forEach((run, id) => {
         if (run.info.sessionID !== sessionID) return
         runs.delete(id)

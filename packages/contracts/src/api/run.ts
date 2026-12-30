@@ -110,6 +110,8 @@ export const run = {
    * The stream ends at a terminal run or at an interrupt while the Yellow Duck run stays waiting.
    */
   agUi: { method: "GET", path: "/api/runs/:runID/ag-ui", stream: AgUi.Info },
+  /** Starts or resumes a run from an AG-UI `RunAgentInput` and streams that AG-UI run. */
+  agUiRun: { method: "POST", path: "/api/agents/:agentID/ag-ui", body: AgUi.Input, stream: AgUi.Info },
   cancel: {
     method: "POST",
     path: "/api/runs/:runID/cancel",

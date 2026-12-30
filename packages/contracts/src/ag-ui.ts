@@ -214,6 +214,45 @@ export const Frame = z.object({
 })
 export type Frame = z.infer<typeof Frame>
 
+const clientID = z
+  .string()
+  .min(1)
+  .max(200)
+  // A NUL cannot be stored as text.
+  .refine((value) => !value.includes("\u0000"), "Must not contain a NUL character")
+
+/**
+ * The AG-UI `RunAgentInput` as Yellow Duck reads it (`POST /api/agents/:agentID/ag-ui`). The server's history is the
+ * truth and its tools run on the server: only the last message, the new one from the user, is read; `tools`,
+ * `context` and `state` must be empty; `forwardedProps`, `parentRunId` and `protocolVersion` are ignored.
+ */
+export const Input = z.object({
+  threadId: clientID,
+  runId: clientID,
+  protocolVersion: z.string().optional(),
+  parentRunId: z.string().optional(),
+  state: z.unknown().optional(),
+  messages: z.array(z.looseObject({ id: z.string(), role: z.string(), content: z.unknown().optional() })),
+  tools: z.array(z.unknown()).optional(),
+  context: z.array(z.unknown()).optional(),
+  forwardedProps: z.unknown().optional(),
+  resume: z
+    .array(
+      z.object({
+        interruptId: z.string().min(1).max(200),
+        status: z.enum(["resolved", "cancelled"]),
+        payload: z.unknown().optional(),
+        metadata,
+      }),
+    )
+    .max(100)
+    .optional(),
+})
+export type Input = z.infer<typeof Input>
+
+/** The `payload` of a `resolved` resume entry, as the interrupt's `responseSchema` describes it. */
+export const ResumePayload = z.strictObject({ action: z.string().min(1).max(40), data: z.unknown().optional() })
+
 export type RunRef = {
   id: string
   task: string
@@ -328,8 +367,10 @@ function interruptOf(event: Event.Streamed, wait: Wait.Info | undefined): Interr
  * Expands Yellow Duck run events into AG-UI 1.0 events. Deterministic for a given run and event order, so a
  * reconnect can rebuild the expansion sequence from the stored log.
  */
-export function translator(run: RunRef) {
-  const threadId = run.sessionID ?? run.id
+export function translator(run: RunRef, client?: { threadId: string; runId: string }) {
+  // A client that started the run over AG-UI knows it by its own IDs.
+  const threadId = client?.threadId ?? run.sessionID ?? run.id
+  const runId = client?.runId ?? run.id
   const emitted: Info[] = []
   let started = false
   let stepOpen: string | undefined
@@ -390,7 +431,7 @@ export function translator(run: RunRef) {
     push({
       type: "RUN_STARTED",
       threadId,
-      runId: run.id,
+      runId,
       protocolVersion: PROTOCOL,
       ...(run.parentRunID ? { parentRunId: run.parentRunID } : {}),
     })
@@ -462,7 +503,7 @@ export function translator(run: RunRef) {
     push({
       type: "RUN_FINISHED",
       threadId,
-      runId: run.id,
+      runId,
       outcome: { type: "interrupt", interrupts: [...open.values()].map((item) => item.interrupt) },
     })
     paused = true
@@ -512,6 +553,8 @@ export function translator(run: RunRef) {
       return pushFact(event)
     }
     if (event.type === "tool.called") {
+      // A resumed run can report a call it had started before: the client already has its start.
+      if (tools.has(event.callID)) return pushFact(event)
       openStep(event.step)
       closeMessage()
       tools.set(event.callID, { id: event.callID, name: event.tool })
@@ -574,7 +617,7 @@ export function translator(run: RunRef) {
         push({
           type: "RUN_FINISHED",
           threadId,
-          runId: run.id,
+          runId,
           ...(event.output === undefined || event.output === null ? {} : { result: event.output }),
           outcome: { type: "success" },
           usage: usageOf(event),
@@ -583,7 +626,7 @@ export function translator(run: RunRef) {
         push({
           type: "RUN_FINISHED",
           threadId,
-          runId: run.id,
+          runId,
           outcome: { type: "cancelled" },
           usage: usageOf(event),
         })
@@ -628,6 +671,46 @@ export function translator(run: RunRef) {
       translate(event, wait)
       if (open.size) pause()
       return this.take()
+    },
+  }
+}
+
+/**
+ * Makes the events answering one `RunAgentInput` a single AG-UI run, which the reference client requires to be
+ * consistent in itself. An interrupt is held until `flush`: more events mean the run went on, and then nobody is told
+ * it stopped. No messages snapshot is sent, because a client replaces its whole conversation with one, and the events
+ * already give it every message. Nothing is sent before the run has started.
+ */
+export function single(send: (event: Info) => void) {
+  let started = false
+  let held: Info[] = []
+  /** Subagents this AG-UI run has started and not finished: it may not finish others, or end with one active. */
+  const active = new Set<string>()
+  return {
+    push(event: Info) {
+      if (event.type === "RUN_STARTED") {
+        held = []
+        if (started) return
+        started = true
+        return send(event)
+      }
+      if (!started || event.type === "MESSAGES_SNAPSHOT") return
+      if (event.type === "STATE_SNAPSHOT") return void (held = [event])
+      if (event.type === "RUN_FINISHED" && event.outcome?.type === "interrupt") return void held.push(event)
+      if (event.type === "SUBAGENT_STARTED") active.add(event.subagentRunId)
+      if (event.type === "SUBAGENT_FINISHED" || event.type === "SUBAGENT_ERROR") {
+        if (!active.delete(event.subagentRunId)) return
+      }
+      send(event)
+    },
+    /** Ends the run on the interrupt held, if any. */
+    flush() {
+      if (!held.length) return
+      active.forEach((subagentRunId) =>
+        send({ type: "SUBAGENT_FINISHED", subagentRunId, outcome: { type: "suspended" } }),
+      )
+      active.clear()
+      held.splice(0).forEach(send)
     },
   }
 }

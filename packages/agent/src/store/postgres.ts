@@ -144,6 +144,25 @@ const STEPS = [
      content  JSON NOT NULL,
      PRIMARY KEY (run_id, position)
    );`,
+  // The thread and run IDs a client chose (AG-UI), beside ours. A client run has no reference to its run: a deleted run
+  // is never run again.
+  `CREATE TABLE client_thread (
+     caller     TEXT COLLATE "C" NOT NULL,
+     thread_id  TEXT COLLATE "C" NOT NULL,
+     session_id TEXT COLLATE "C" NOT NULL REFERENCES session (id) ON DELETE CASCADE,
+     PRIMARY KEY (caller, thread_id)
+   );
+   CREATE INDEX client_thread_session ON client_thread (session_id);
+   CREATE TABLE client_run (
+     position      BIGINT GENERATED ALWAYS AS IDENTITY,
+     caller        TEXT COLLATE "C" NOT NULL,
+     thread_id     TEXT COLLATE "C" NOT NULL,
+     client_run_id TEXT COLLATE "C" NOT NULL,
+     run_id        TEXT COLLATE "C" NOT NULL,
+     after_seq     INTEGER NOT NULL,
+     digest        TEXT NOT NULL,
+     PRIMARY KEY (caller, thread_id, client_run_id)
+   );`,
 ]
 
 /** The `NOTIFY` channel of run signals. Payloads must stay under PostgreSQL's 8000 bytes. */
@@ -171,22 +190,65 @@ async function bindRequest(tx: SQL, request: Store.RequestInput, runID: string) 
   if (!bound.length) throw new Store.DuplicateRequestError("This request ID is already bound to a run")
 }
 
+/** False when the caller's thread already uses the client run ID. */
+async function insertClientRun(sql: SQL, input: Store.ClientRun) {
+  const bound: unknown[] = await sql`INSERT INTO client_run
+    (caller, thread_id, client_run_id, run_id, after_seq, digest)
+    VALUES (${input.caller}, ${input.threadID}, ${input.clientRunID}, ${input.runID}, ${input.after}, ${input.digest})
+    ON CONFLICT DO NOTHING RETURNING run_id`
+  return bound.length === 1
+}
+
+/** Binds the client run that starts a run, in the same transaction. */
+async function bindClient(tx: SQL, input: Store.CreateInput) {
+  if (input.client && !(await insertClientRun(tx, { ...input.client, runID: input.id })))
+    throw new Store.DuplicateRequestError("This run ID is already bound to a run")
+}
+
 export function connect(sql: SQL): Store.Store {
   return {
     async create(input) {
       const info = Store.initial(input)
       const request = input.request
-      if (!request) {
+      if (!request && !input.client) {
         await insertRun(sql, input, info)
         return info
       }
       // A concurrent insert of the same identity waits here for the first to commit, then inserts nothing.
       await sql.begin(async (tx) => {
-        await bindRequest(tx, request, input.id)
+        if (request) await bindRequest(tx, request, input.id)
+        await bindClient(tx, input)
         await insertRun(tx, input, info)
       })
       return info
     },
+    async thread(caller, threadID) {
+      const rows: { session_id: string }[] = await sql`SELECT session_id FROM client_thread
+        WHERE caller = ${caller} AND thread_id = ${threadID}`
+      return rows[0]?.session_id
+    },
+    async bindThread(caller, threadID, sessionID) {
+      // The no-op update makes a taken thread answer with its row, also when its insert has not committed yet.
+      const rows: { session_id: string }[] = await sql`INSERT INTO client_thread (caller, thread_id, session_id)
+        VALUES (${caller}, ${threadID}, ${sessionID})
+        ON CONFLICT (caller, thread_id) DO UPDATE SET session_id = client_thread.session_id
+        RETURNING session_id`
+      return rows[0]!.session_id
+    },
+    async clientRuns(caller, threadID) {
+      const rows: { client_run_id: string; run_id: string; after_seq: number; digest: string }[] =
+        await sql`SELECT client_run_id, run_id, after_seq, digest FROM client_run
+          WHERE caller = ${caller} AND thread_id = ${threadID} ORDER BY position`
+      return rows.map((row) => ({
+        caller,
+        threadID,
+        clientRunID: row.client_run_id,
+        runID: row.run_id,
+        after: row.after_seq,
+        digest: row.digest,
+      }))
+    },
+    bindClientRun: (input) => insertClientRun(sql, input),
     async request(caller, id) {
       const rows: { run_id: string; digest: string }[] = await sql`SELECT run_id, digest FROM run_request
         WHERE caller = ${caller} AND request_id = ${id}`
@@ -209,6 +271,7 @@ export function connect(sql: SQL): Store.Store {
         const info = Store.initial(input)
         // Throwing rolls the session back.
         if (input.request) await bindRequest(tx, input.request, input.id)
+        await bindClient(tx, input)
         await insertRun(tx, input, info)
         return info
       }),

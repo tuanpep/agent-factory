@@ -28,6 +28,7 @@
     "zod": "catalog:"
   },
   "devDependencies": {
+    "@ag-ui/client": "1.0.9",
     "@modelcontextprotocol/client": "catalog:",
     "@seriousme/openapi-schema-validator": "2.12.0",
     "@tsconfig/bun": "catalog:",

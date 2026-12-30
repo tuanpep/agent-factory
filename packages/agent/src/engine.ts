@@ -190,6 +190,11 @@ export interface StartInput {
    * throws `Store.DuplicateRequestError`. Only for runs without a session.
    */
   request?: Store.RequestInput
+  /**
+   * The client run that starts it (AG-UI), bound in the same write: a second start with the same ID throws
+   * `Store.DuplicateRequestError`.
+   */
+  client?: Omit<Store.ClientRun, "runID">
   /** Artifact IDs uploaded to the session workspace to include as content parts in the task message. */
   attachments?: readonly string[]
   /** A branch's first run: the history's attachment IDs, mapped to their copies in the branch's workspace. */
@@ -1079,7 +1084,7 @@ export function create(options: Options) {
     const tools = toolsFor(agent)
     if (!mode?.handoff && previous?.status === "running") {
       // A queued message is not stored, so it cannot carry a request identity.
-      if (input.request) throw stillRunning()
+      if (input.request || input.client) throw stillRunning()
       const running = active.get(previous.id)
       if (running && (running.finishing || !running.done)) throw stillRunning()
       if (!isPlainText(input)) throw new QueuedInputError()
@@ -1111,6 +1116,7 @@ export function create(options: Options) {
       ...(input.triggerID ? { triggerID: input.triggerID } : {}),
       ...(origin ? { origin } : {}),
       ...(input.request ? { request: input.request } : {}),
+      ...(input.client ? { client: input.client } : {}),
       ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
       ...(input.attachments?.length ? { attachments: [...input.attachments] } : {}),
       ...(pins.length ? { pins } : {}),
@@ -2232,24 +2238,9 @@ export function create(options: Options) {
     responder: Responder,
     key?: string,
   ): Promise<Answer> {
-    const wait = await getWait(waitID, responder)
-    if (!wait) return { kind: "missing" }
-    if (reply.attempt !== undefined && reply.attempt !== wait.attempt) return { kind: "closed", wait }
-    if (!wait.actions.includes(reply.action))
-      return { kind: "invalid", error: `Action '${reply.action}' is not allowed` }
-    const refusal = reply.action === "reject" || reply.action === "rejected"
-    const given = reply.data ?? {}
-    const checker = Output.compile(wait.schema)
-    if ("error" in checker) return { kind: "invalid", error: checker.error }
-    // A refusal needs none of what a yes must carry.
-    const checked = refusal && wait.kind !== "approval" ? { ok: true as const } : checker.parse(given)
-    if (!checked.ok) return { kind: "invalid", error: checked.error }
-    const data = storable(wait, refusal && wait.kind !== "approval" ? undefined : given)
-    const same = (stored: WaitContract.Info) =>
-      stored.decision?.action === reply.action &&
-      stored.decision.by === responder.id &&
-      JSON.stringify(stored.decision.data) === JSON.stringify(data)
-    if (wait.status !== "pending") return { kind: same(wait) ? "accepted" : "closed", wait }
+    const judged = await judge(waitID, reply, responder)
+    if (judged.kind !== "open") return judged
+    const { wait, refusal, given, data, same } = judged
     const result = await options.store.decideWait(
       waitID,
       {
@@ -2264,8 +2255,37 @@ export function create(options: Options) {
     )
     if (!result) return { kind: "missing" }
     if (!result.won) return { kind: same(result.wait) ? "accepted" : "closed", wait: result.wait }
-    waits.wake(waitID, given)
+    waits.wake(wait.id, given)
     return { kind: "accepted", wait: result.wait }
+  }
+
+  /** What `answer` would say to this reply, deciding nothing. `accepted` can still lose to another reply. */
+  async function checkAnswer(waitID: string, reply: WaitContract.Reply, responder: Responder): Promise<Answer> {
+    const judged = await judge(waitID, reply, responder)
+    return judged.kind === "open" ? { kind: "accepted", wait: judged.wait } : judged
+  }
+
+  /** `open`: a valid reply to a pending wait. */
+  async function judge(waitID: string, reply: WaitContract.Reply, responder: Responder) {
+    const wait = await getWait(waitID, responder)
+    if (!wait) return { kind: "missing" as const }
+    if (reply.attempt !== undefined && reply.attempt !== wait.attempt) return { kind: "closed" as const, wait }
+    if (!wait.actions.includes(reply.action))
+      return { kind: "invalid" as const, error: `Action '${reply.action}' is not allowed` }
+    const refusal = reply.action === "reject" || reply.action === "rejected"
+    const given = reply.data ?? {}
+    const checker = Output.compile(wait.schema)
+    if ("error" in checker) return { kind: "invalid" as const, error: checker.error }
+    // A refusal needs none of what a yes must carry.
+    const checked = refusal && wait.kind !== "approval" ? { ok: true as const } : checker.parse(given)
+    if (!checked.ok) return { kind: "invalid" as const, error: checked.error }
+    const data = storable(wait, refusal && wait.kind !== "approval" ? undefined : given)
+    const same = (stored: WaitContract.Info) =>
+      stored.decision?.action === reply.action &&
+      stored.decision.by === responder.id &&
+      JSON.stringify(stored.decision.data) === JSON.stringify(data)
+    if (wait.status !== "pending") return { kind: same(wait) ? ("accepted" as const) : ("closed" as const), wait }
+    return { kind: "open" as const, wait, refusal, given, data, same }
   }
 
   /**
@@ -2294,6 +2314,7 @@ export function create(options: Options) {
     pendingWaits,
     getWait,
     answer,
+    checkAnswer,
     connected,
     /**
      * Stops watching stored waits without deciding them, so the next process can continue them, and stops listening

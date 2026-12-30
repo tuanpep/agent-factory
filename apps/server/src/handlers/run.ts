@@ -1,4 +1,3 @@
-import { EventSchemas } from "@ag-ui/core/schemas"
 import { Engine } from "@xone/agent/engine"
 import { Api } from "@xone/contracts/api"
 import { Access } from "@xone/builder/access"
@@ -6,13 +5,13 @@ import { Artifacts } from "@xone/builder/artifacts"
 import type { Builder } from "@xone/builder/builder"
 import { Evidence } from "@xone/builder/evidence"
 import { Integrations } from "@xone/builder/integrations"
-import { AgUi } from "@xone/contracts/ag-ui"
 import { Integration } from "@xone/contracts/integration"
 import type { Run as RunContract } from "@xone/contracts/run"
 import { Hono } from "hono"
 import type { Context } from "hono"
 
 import { Middleware } from "../auth/middleware"
+import { AgUiStream } from "../ag-ui-stream"
 import { EventFeed } from "../event-feed"
 import { Http } from "../http"
 import { TraceContext } from "../trace-context"
@@ -171,7 +170,18 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
         if (after === undefined)
           return Http.error("bad_request", "after and Last-Event-ID must be a non-negative integer")
         const actor = Middleware.actorOf(c)
-        return EventFeed.response(c.req.raw, (send, disconnected) => followAgUi(run, actor, after, send, disconnected))
+        return EventFeed.response(c.req.raw, (send, disconnected) => {
+          let expansion = 0
+          return AgUiStream.follow(app, run, actor, disconnected, {
+            behind: () => after >= expansion,
+            write(items, event) {
+              for (const item of items) {
+                if (!("seq" in event)) send(item)
+                else if (++expansion > after) send(item, expansion)
+              }
+            },
+          })
+        })
       })
       /** Only the user who started the run, or an admin, may cancel it. Others are told it does not exist. */
       .post(Api.routes.run.cancel.path, async (c) => {
@@ -232,60 +242,6 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
       void sending.then(() => ended.resolve())
     await ended.promise
     unsubscribe()
-  }
-
-  async function followAgUi(
-    run: RunContract.Info,
-    actor: ReturnType<typeof Middleware.actorOf>,
-    after: number,
-    send: (data: unknown, id?: number) => void,
-    disconnected: AbortSignal,
-  ) {
-    const ended = Promise.withResolvers<void>()
-    disconnected.addEventListener("abort", () => ended.resolve(), { once: true })
-    const translator = AgUi.translator(run)
-    let expansion = 0
-    let sending = Promise.resolve()
-    const unsubscribe = await engine.subscribe(run.id, 0, (event) => {
-      sending = sending
-        .then(async () => {
-          const shown = await Evidence.event(event, (citations) => app.knowledge.resolveCitations(citations, actor))
-          const waitID = AgUi.waitID(shown)
-          const wait = waitID === undefined ? undefined : await engine.store.getWait(waitID)
-          for (const item of translator.push(shown, wait)) {
-            const parsed = EventSchemas.parse(item)
-            if ("seq" in shown) {
-              expansion += 1
-              if (expansion > after) send(parsed, expansion)
-            } else send(parsed)
-          }
-          if (await over()) ended.resolve()
-        })
-        .catch(() => ended.resolve())
-    })
-    void sending
-      .then(async () => {
-        if (disconnected.aborted || (await over())) return ended.resolve()
-        if (!engine.isActive(run.id) && !engine.isFollowing(run.id)) ended.resolve()
-      })
-      .catch(() => ended.resolve())
-    await ended.promise
-    unsubscribe()
-
-    /**
-     * A finished run ends this HTTP stream, and so does an interrupt once it names every pending wait: a wait is
-     * stored before it is published, so one not yet named is still on its way, as is the reply to one already decided.
-     * A reconnect that already saw the interrupt stays open until the reply.
-     */
-    async function over() {
-      if (!translator.closed) return false
-      if (!translator.waiting) return true
-      if (after >= expansion) return false
-      const pending = (await engine.store.waits({ runID: run.id, status: "pending" })).filter(
-        (wait) => Date.parse(wait.expiresAt) > Date.now(),
-      )
-      return pending.length > 0 && pending.every((wait) => translator.asked(wait.id))
-    }
   }
 }
 
