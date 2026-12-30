@@ -54,27 +54,29 @@ jobs:
             target: site
             app: landing
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: Dockerfile
           target: ${{ matrix.target }}
           platforms: linux/amd64
           push: true
-          provenance: false
+          # Never mode=max (the default for a public repository): it records build argument values.
+          provenance: mode=min
+          sbom: true
           build-args: |
             APP=${{ matrix.app }}
             XONE_SERVER_URL=http://server:3001
@@ -100,30 +102,55 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        id: build
         with:
           context: deploy/postgres
           platforms: linux/amd64
-          push: true
-          provenance: false
-          tags: ${{ env.IMAGE_PREFIX }}-postgres:17-pgvector0.8.7
+          provenance: mode=min
+          sbom: true
+          # Pushed without a tag. The next step decides whether the tag moves.
+          outputs: type=image,name=${{ env.IMAGE_PREFIX }}-postgres,push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha,scope=postgres
           cache-to: type=gha,mode=max,scope=postgres
+
+      # Attestations carry timestamps, so every build has a new index digest even when the image is the same. A host
+      # with the containerd image store and Compose 2.x would recreate the database for that. Keep the published index
+      # while its linux/amd64 image is the one just built.
+      - name: Move the tag only when the database image changed
+        env:
+          IMAGE: ${{ env.IMAGE_PREFIX }}-postgres
+          TAG: 17-pgvector0.8.7
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          amd64() {
+            docker buildx imagetools inspect --raw "$1" |
+              jq -r '.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest'
+          }
+          built="$(amd64 "$IMAGE@$DIGEST")"
+          test -n "$built"
+          # Empty when the tag does not exist yet or is a single manifest without attestations.
+          published="$(amd64 "$IMAGE:$TAG" || true)"
+          if [ "$published" = "$built" ]; then
+            echo "$IMAGE:$TAG already holds $built"
+          else
+            docker buildx imagetools create --tag "$IMAGE:$TAG" "$IMAGE@$DIGEST"
+          fi
 
   deploy:
     name: Deploy to VPS
@@ -140,7 +167,7 @@ jobs:
       VPS_USER: ${{ secrets.VPS_USER }}
       DEPLOY_DIR: /opt/agent-factory
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false

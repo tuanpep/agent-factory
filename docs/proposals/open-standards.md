@@ -28,7 +28,7 @@ every **W** claim at its source before building.
 | Agent Plugins 1.1.0 import and export | Planned |
 | OpenAPI description of our API | Planned |
 | Forwarding `traceparent` | Planned |
-| SBOM and SLSA provenance | Planned |
+| SBOM and SLSA provenance on release images | Built; unsigned |
 | AG-UI input | Built |
 | MCP Apps | Planned, later |
 | SCIM, SAML, AuthZEN, OCSF, CloudEvents, AsyncAPI, AI Catalog, MCP Registry, Arazzo, Problem Details, OWASP agentic list | [Trigger only](#when-a-customer-or-feature-needs-it) |
@@ -126,7 +126,9 @@ The latest published OpenAPI version is 3.2.1.
   unchanged `X-Xone-*` headers. See [Outbound webhooks](../../README.md#outbound-webhooks).
 - **W3C Trace Context:** built for inbound `traceparent` on runs started over HTTP, A2A and MCP: the run span links the
   caller's span, also when the run finishes after a restart. It is not forwarded anywhere.
-- **SBOM and SLSA provenance:** `.github/workflows/deploy.yml` sets `provenance: false`. Find out why before changing it.
+- **SBOM and SLSA provenance:** built for release images; the attestations are not signed. `provenance: false` dated from
+  the first version of the Deploy workflow with no recorded reason. See
+  [Release images](../../README.md#release-images-sbom-and-provenance).
 
 ## Also worth doing later
 

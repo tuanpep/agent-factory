@@ -8,6 +8,8 @@ returning `Tool.Info[]`; the caller composes them with its own tools.
 - Imports `@xone/agent` (for `Tool`) only. Never import a product or anything from `apps/`;
   tools for a product or service are Studio toolboxes (HTTP API operations or registry MCP servers).
 - Tool names, descriptions and parameters are part of the model's prompt. Change them deliberately.
+  They also make up the definition hash recovery compares: when a changed core tool still takes old calls, add the
+  old hash to `SUPERSEDED` in `native.ts`.
 - Every model-supplied path goes through `Workspace.resolve`. A new file tool must call it before touching the disk.
 - Tools declare `resources` (file names, hosts) so the permission policy can match them.
 - Errors the model can act on are `Tool.Error`. Outside text (files, web pages) is data: say so in the description.

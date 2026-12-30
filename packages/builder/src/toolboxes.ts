@@ -2700,7 +2700,12 @@ export async function create(deps: Input) {
             path: [...at, "toolName"],
             message: `Tool '${pin.toolName}' has no definition snapshot in toolbox '${head.name}' version ${pin.toolboxVersion}`,
           })
-        else if (hash !== pin.definitionHash || snapshot.hash !== hash)
+        // A native tool is this server's own code, so the snapshot taken at publish may be from an earlier build.
+        else if (
+          version.spec.sources[0]?.type === "native"
+            ? !Native.accepts(tool, pin.definitionHash)
+            : hash !== pin.definitionHash || snapshot.hash !== hash
+        )
           errors.push({
             path: [...at, "definitionHash"],
             message: `Tool '${pin.toolName}' is incompatible: its definition hash changed`,

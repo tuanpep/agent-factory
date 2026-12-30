@@ -30,6 +30,8 @@ export interface Context {
   idempotencyKey?: string
   /** Model reply number; a provider can reuse a call ID in a later reply. */
   step: number
+  /** The run cuts longer output than this; a tool that pages keeps each page within it. */
+  maxOutputChars?: number
   /** Signed-in user who started the run, when there is one. */
   userID?: string
   /** ID of the agent running the call. */

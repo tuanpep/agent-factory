@@ -191,6 +191,35 @@ user, while only their owner and admins may change them. Admins may manage every
   promoting a document or deleting a document needs its owner or an admin. `XONE_TEST_DATABASE_URL` runs the knowledge
   store contract suite against PostgreSQL as well as memory.
 
+### Release images: SBOM and provenance
+
+The Deploy workflow publishes every `ghcr.io/tuanpep/agent-factory-*` image with an SPDX SBOM and SLSA provenance, stored
+next to the image in the registry. Images published before this have neither. With Docker Buildx, after `docker login
+ghcr.io` if the package is private:
+
+```bash
+IMAGE=ghcr.io/tuanpep/agent-factory-server:<commit sha>   # also -chat, -studio, -landing; -postgres:17-pgvector0.8.7
+docker buildx imagetools inspect "$IMAGE"                 # index digest, the linux/amd64 image and its attestation
+docker buildx imagetools inspect "$IMAGE" --format '{{ json .SBOM.SPDX }}' > sbom.spdx.json
+docker buildx imagetools inspect "$IMAGE" --format '{{ json .Provenance.SLSA }}' > provenance.json
+jq -r '.runDetails.builder.id, .runDetails.metadata.buildkit_metadata.vcs.revision' provenance.json
+```
+
+To check an image:
+
+1. The last command prints the GitHub Actions run of this repository that built it and the commit it was built from. For
+   the four app images that commit is the tag.
+2. `.buildDefinition.resolvedDependencies` in `provenance.json` lists the base images by digest.
+3. On a host, `docker image inspect "$IMAGE" --format '{{ json .RepoDigests }}'` shows the digest that was pulled. It
+   should equal the `Digest` that `imagetools inspect` prints. Deploy or audit `<image>@sha256:...` to fix that content.
+
+The attestations are not signed. They record what the build reported, and anyone who can push to the package can replace
+them, so they are not proof against a compromised registry or workflow. Provenance uses `mode=min`, which leaves out
+build argument values. The SBOM covers the final image, not the build stages.
+
+The PostgreSQL tag keeps its published index while the image is unchanged, so its provenance names the earlier run and
+commit that first built that image.
+
 ## Upgrading PostgreSQL storage
 
 Stop all old server processes before migrating and keep them stopped. Do not roll out old and new servers against the
