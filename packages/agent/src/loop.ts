@@ -160,8 +160,11 @@ export interface Options {
   publishEphemeral?: (input: Event.EphemeralInput) => void
   /** Awaited, so nothing happens before the record of what led to it is stored. */
   publish: (input: Event.Input) => unknown
-  /** Follow-up messages queued for this run since the last step; taken and appended before the next step. */
-  takeQueued?: () => Store.QueuedMessage[] | Promise<Store.QueuedMessage[]>
+  /**
+   * Follow-up messages waiting for this run, appended before the next step. `last` asks as the run is about to
+   * complete: when nothing waits, no more are accepted. Those with an ID are asked for until a checkpoint lists them.
+   */
+  takeQueued?: (last?: boolean) => Store.QueuedMessage[] | Promise<Store.QueuedMessage[]>
   /** Declared output contract: structured result schema and/or expected workspace files. */
   output?: Agent.Info["output"]
   /** Rules the answer must meet before it is published. Unset, it is published once it is valid. */
@@ -277,6 +280,8 @@ export interface Checkpoint {
   started?: StartedCall[]
   /** True once the run has taken in untrusted content; memory writes after that wait for review and resumed runs stay tainted. */
   tainted?: boolean
+  /** IDs of the queued messages this conversation holds, or a guard refused; storing this removes them. */
+  taken?: number[]
   /** The validated structured result submitted with `submit_result`. */
   result?: { value: unknown }
   /** Invalid structured-result submissions so far; the run fails after the second. */
@@ -784,6 +789,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       context: _context,
       measured: _measured,
       cut: _cut,
+      taken: _taken,
       background: _background,
       completion,
       ...record
@@ -926,8 +932,17 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     state.completion?.correction
       ? flagged(state.completion.correction.draft, `The correction did not finish: ${why}`)
       : undefined
+  /** `conclude`, then one more read: a message accepted while the answer was being completed is answered too. */
+  const completeRun = async (presentation: Presentation.Info | undefined) => {
+    const published = await conclude(presentation)
+    // With no step left, a message waits for the session's next run.
+    if (published?.status !== "completed" || state.steps >= options.maxSteps) return published
+    const late = await appendQueued(options, state, true)
+    if (late.blocked !== undefined) return stop("blocked", late.blocked)
+    return late.appended ? undefined : published
+  }
   if (resumed && (resumed.state.result !== undefined || state.completion?.candidate?.step === state.steps)) {
-    const published = await conclude(state.completion?.candidate?.presentation)
+    const published = await completeRun(state.completion?.candidate?.presentation)
     if (published) return published
   }
 
@@ -952,7 +967,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       const followUp = await appendQueued(options, state)
       if (followUp.blocked !== undefined) return stop("blocked", followUp.blocked)
       if (followUp.appended) continue
-      const published = await conclude(outcome.presentation)
+      const published = await completeRun(outcome.presentation)
       if (published) return published
       continue
     }
@@ -1166,15 +1181,25 @@ function describeRequired(file: DeclaredFile) {
  * Appends follow-up messages queued since the last step, each through the `input` stage, and checkpoints
  * them before the next model call.
  */
-async function appendQueued(options: Options, state: State): Promise<{ appended: boolean; blocked?: string }> {
-  const queued = (await options.takeQueued?.()) ?? []
+async function appendQueued(
+  options: Options,
+  state: State,
+  last?: boolean,
+): Promise<{ appended: boolean; blocked?: string }> {
+  const queued = ((await options.takeQueued?.(last)) ?? []).filter(
+    (message) => message.id === undefined || !state.taken?.includes(message.id),
+  )
   if (!queued.length) return { appended: false }
   let appended = false
   for (const message of queued) {
     const input = await screenInput(options, message.text)
     await announce(options, input)
     await announceTransforms(options, input.records)
-    if (stopped(input.action)) return { appended, blocked: blockedMessage(input) }
+    if (message.id !== undefined) (state.taken ??= []).push(message.id)
+    if (stopped(input.action)) {
+      await options.checkpoint?.(snapshot(state))
+      return { appended, blocked: blockedMessage(input) }
+    }
     state.messages.push({ role: "user", content: input.content })
     if (message.tainted) state.tainted = true
     appended = true

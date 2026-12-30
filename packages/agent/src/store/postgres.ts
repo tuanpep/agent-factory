@@ -181,6 +181,8 @@ const STEPS = [
      revision   INTEGER NOT NULL,
      data       JSON NOT NULL
    );`,
+  // Set when a run is about to complete, so no message is accepted that it would not read.
+  `ALTER TABLE run ADD COLUMN sealed BOOLEAN NOT NULL DEFAULT FALSE;`,
 ]
 
 /** The `NOTIFY` channel of run signals. Payloads must stay under PostgreSQL's 8000 bytes. */
@@ -292,6 +294,9 @@ export function connect(sql: SQL): Store.Store {
         if (input.request) await bindRequest(tx, input.request, input.id)
         await bindClient(tx, input)
         await insertRun(tx, input, info)
+        // What earlier runs of the session did not read is this run's to answer.
+        await tx`UPDATE run_message SET run_id = ${input.id}
+          WHERE run_id IN (SELECT id FROM run WHERE session_id = ${input.sessionID})`
         return info
       }),
     append: (runID, input, owner) => insertEvent(sql, runID, input, true, owner),
@@ -312,7 +317,6 @@ export function connect(sql: SQL): Store.Store {
         await tx`UPDATE run
           SET status = ${info.status}, info = ${json(info)}::text::json, messages = ${json(final.messages)}::text::json
           WHERE id = ${runID}`
-        await tx`DELETE FROM run_message WHERE run_id = ${runID}`
         // A finished run waits for nothing.
         for (const wait of await runWaits(tx, runID, "pending"))
           await putWait(tx, Store.decided(wait, false, { status: "cancelled" }, Date.now()).wait)
@@ -448,7 +452,7 @@ export function connect(sql: SQL): Store.Store {
       sql.begin(async (tx) => {
         // The row lock makes a racing `finish` either wait for this message or be seen.
         const run = await lockAttended(tx, runID, liveSince)
-        if (!run || run.cancel_requested) return false
+        if (!run || run.cancel_requested || run.sealed) return false
         // Throwing rolls the transaction back.
         if (request) await bindRequest(tx, request, runID)
         await tx`INSERT INTO run_message (run_id, content, tainted)
@@ -457,15 +461,21 @@ export function connect(sql: SQL): Store.Store {
           await tx`UPDATE session SET tainted = TRUE WHERE id = (SELECT session_id FROM run WHERE id = ${runID})`
         return true
       }),
-    async takeMessages(runID, owner) {
-      const rows: { position: string | number; content: string; tainted: boolean }[] = await sql`DELETE FROM run_message
-        WHERE run_id = ${runID}
-          AND EXISTS (SELECT 1 FROM run WHERE id = ${runID} AND owner = ${owner} AND status = 'running')
-        RETURNING position, content::text AS content, tainted`
-      return rows
-        .toSorted((a, b) => Number(a.position) - Number(b.position))
-        .map((row) => ({ text: JSON.parse(row.content) as string, tainted: row.tainted }))
-    },
+    queuedMessages: (runID, owner, last) =>
+      sql.begin(async (tx) => {
+        // The row lock orders this with `sendMessage`, so a sealed run has read everything it accepted.
+        if (!(await lockRun(tx, runID, owner))) return []
+        const rows: { position: string | number; content: string; tainted: boolean }[] =
+          await tx`SELECT position, content::text AS content, tainted FROM run_message
+            WHERE run_id = ${runID} ORDER BY position`
+        const sealed = last === true && !rows.length
+        await tx`UPDATE run SET sealed = ${sealed}::boolean WHERE id = ${runID} AND sealed <> ${sealed}::boolean`
+        return rows.map((row) => ({
+          id: Number(row.position),
+          text: JSON.parse(row.content) as string,
+          tainted: row.tainted,
+        }))
+      }),
     async watch(listener) {
       const subscription = await sql.listen(
         CHANNEL,
@@ -594,10 +604,12 @@ export function connect(sql: SQL): Store.Store {
       return rows.map(readInfo)
     },
     async checkpoint(runID, snapshot, owner) {
-      if (owner === undefined) return putCheckpoint(sql, runID, snapshot)
       await sql.begin(async (tx) => {
-        if (!(await lockRun(tx, runID, owner))) throw new Waits.Superseded()
+        if (owner !== undefined && !(await lockRun(tx, runID, owner))) throw new Waits.Superseded()
         await putCheckpoint(tx, runID, snapshot)
+        if (snapshot.taken?.length)
+          await tx`DELETE FROM run_message WHERE position IN
+            (SELECT jsonb_array_elements_text(${JSON.stringify(snapshot.taken)}::text::jsonb)::bigint)`
       })
     },
     async lastCheckpoint(runID) {
@@ -785,7 +797,8 @@ async function lockRun(sql: SQL, runID: string, owner: string) {
 
 /** Locks the run's row when it is running and its owner's lease was renewed since `liveSince`. */
 async function lockAttended(sql: SQL, runID: string, liveSince: number) {
-  const rows: { cancel_requested: boolean }[] = await sql`SELECT run.cancel_requested FROM run
+  const rows: { cancel_requested: boolean; sealed: boolean }[] = await sql`SELECT run.cancel_requested, run.sealed
+    FROM run
     JOIN process ON process.owner = run.owner
     WHERE run.id = ${runID} AND run.status = 'running' AND process.seen_at >= ${String(liveSince)}::text::bigint
     FOR UPDATE OF run`
