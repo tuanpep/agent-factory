@@ -50,6 +50,11 @@ export interface AuthEvent {
   detail?: string
 }
 
+/** A recorded event. The store numbers them from 1 in the order it recorded them. */
+export interface StoredAuthEvent extends AuthEvent {
+  seq: number
+}
+
 /** Stored account. The server hashes passwords before they reach the store; an invitee has no password yet. */
 export interface Account {
   id: string
@@ -261,8 +266,8 @@ export interface Store {
   deleteRunAsGrant(userID: string, granteeID: string): Promise<boolean>
   /** Appends one identity audit event. */
   recordAuthEvent(event: AuthEvent): Promise<void>
-  /** All identity audit events, oldest first. */
-  authEvents(): Promise<AuthEvent[]>
+  /** All identity audit events, oldest first, by `seq`. */
+  authEvents(): Promise<StoredAuthEvent[]>
   createPersonalAccessToken(token: PersonalAccessToken): Promise<void>
   /** Looks a token up by its stored SHA-256 digest. */
   personalAccessToken(tokenHash: string): Promise<PersonalAccessToken | undefined>
@@ -608,7 +613,7 @@ export function memory(): Store {
     },
     deleteRunAsGrant: async (userID, granteeID) => runAsGrants.delete(grantKey(userID, granteeID)),
     recordAuthEvent: async (event) => void events.push(clone(event)),
-    authEvents: async () => events.map(clone),
+    authEvents: async () => events.map((event, index) => ({ ...clone(event), seq: index + 1 })),
     close: async () => {},
   }
 }

@@ -322,6 +322,7 @@ export async function compose(
     resolveSecret: (name) => resolveSecret(name),
     rateLimit,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
+    identityEvents: () => identity.authEvents(),
     listAccounts: async () =>
       (await identity.listUsers()).map((account) => ({
         id: account.id,

@@ -248,6 +248,9 @@ New identity events: `oauth.granted`, `oauth.denied`, `oauth.revoked` (by whom, 
 event for every hour of every client would bury the rest. Codes, tokens, digests, `state` and PKCE values are never
 recorded or logged, and request logs omit the query of `/oauth/authorize`.
 
+Admins export these events with the rest of the auth audit at `GET /api/audit/auth`. The export reads them from the
+account log, where the store writes each one in the transaction that changed the connection, so nothing is copied.
+
 ## What else must change
 
 - **SSO sign-in forgets where the person was going.** `POST /api/auth/sso/start` takes only a provider, and Studio sends

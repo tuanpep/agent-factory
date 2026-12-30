@@ -86,6 +86,7 @@ import type { Artifacts } from "./artifacts"
 import { AuditReport } from "./audit"
 import { ConnectionStore } from "./connection-store"
 import { AuditStore } from "./audit-store"
+import type { IdentityStore } from "./identity-store"
 import { Extract } from "./extract"
 import { FileStore } from "./file-store"
 import { SkillFiles } from "./file-store/skill-files"
@@ -224,6 +225,8 @@ export interface Options {
   oauthRefreshSkewMs?: number
   /** Append-only auth audit store. Defaults to memory. */
   audit?: AuditStore.Store
+  /** The account log, whose MCP sign-in events the auth audit export includes. */
+  identityEvents?: () => Promise<IdentityStore.StoredAuthEvent[]>
   /** Workspace, team, and membership storage. Defaults to memory. */
   workspaceStore?: WorkspaceStore.Store
   /** Accounts used to backfill the default workspace. */
@@ -4105,7 +4108,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
     auditToolboxCalls: toolboxes.auditToolboxCalls,
     auditToolboxLifecycle: toolboxes.auditToolboxLifecycle,
-    auditAuth: (query = {}) => AuditReport.auth(auditStore, query),
+    auditAuth: async (query = {}) => AuditReport.auth(auditStore, query, await options.identityEvents?.()),
     auditConfig: (query = {}) => AuditReport.config(auditStore, query),
     sync: (options = {}) => {
       const next = writing.then(() => catchUp(options.force))

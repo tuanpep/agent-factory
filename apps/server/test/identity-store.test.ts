@@ -119,9 +119,10 @@ adapters.forEach(([name, skip, open]) => {
           detail: "verify:invalid_code",
         })
         expect(await store.authEvents()).toEqual([
-          { userID: account.id, type: "mfa.enrolled", time: now },
-          { userID: account.id, type: "passkey.registered", time: now, detail: "Laptop" },
+          { seq: 1, userID: account.id, type: "mfa.enrolled", time: now },
+          { seq: 2, userID: account.id, type: "passkey.registered", time: now, detail: "Laptop" },
           {
+            seq: 3,
             userID: account.id,
             type: "mfa.verify_failed",
             time: "2026-01-01T00:00:01.000Z",

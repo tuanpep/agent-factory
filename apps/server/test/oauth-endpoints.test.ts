@@ -251,7 +251,13 @@ test("the whole code flow, renewal and removal work with oauth4webapi", async ()
   expect((await ctx.initialize(first.access_token)).status).toBe(401)
   expect(await ctx.events()).toEqual(["oauth.granted", "oauth.revoked"])
 
-  const recorded = JSON.stringify([await ctx.identity.authEvents(), await ctx.audit.list()])
+  const exported = await ctx.admin.client.audit.auth()
+  expect(exported.items.filter((item) => item.type.startsWith("oauth.")).map((item) => item.type)).toEqual([
+    "oauth.revoked",
+    "oauth.granted",
+    "oauth.client_added",
+  ])
+  const recorded = JSON.stringify([await ctx.identity.authEvents(), await ctx.audit.list(), exported])
   const secrets = [
     answer.get("code")!,
     first.access_token,

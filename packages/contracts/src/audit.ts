@@ -65,6 +65,11 @@ export const AuthType = z.enum([
   "token.revoked",
   "oauth.client_added",
   "oauth.client_removed",
+  "oauth.granted",
+  "oauth.denied",
+  "oauth.revoked",
+  "oauth.code_reused",
+  "oauth.refresh_reused",
   "auth.rate_limited",
   "workspace.created",
   "workspace.archived",
@@ -86,6 +91,9 @@ export type AuthOutcome = z.infer<typeof AuthOutcome>
 /**
  * One auth audit fact. Actor and subject are user IDs (null when unknown or system-initiated). Passwords, tokens and
  * their digests never enter this record.
+ *
+ * `oauth.granted`, `denied`, `revoked`, `code_reused` and `refresh_reused` come from the account log, which numbers its
+ * own `seq`, so `type` and `seq` together identify a record. They carry no IP address or user agent.
  */
 export const AuthRecord = z.object({
   seq: z.number().int().positive(),
@@ -97,6 +105,10 @@ export const AuthRecord = z.object({
   userAgent: z.string().nullable(),
   outcome: AuthOutcome,
   reason: z.string().nullable(),
+  /** MCP sign-in events only: the app, the connection (none on a denial) and the host it returns to. */
+  clientID: z.string().optional(),
+  grantID: z.string().optional(),
+  host: z.string().optional(),
 })
 export type AuthRecord = z.infer<typeof AuthRecord>
 

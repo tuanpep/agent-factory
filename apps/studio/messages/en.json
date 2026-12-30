@@ -966,6 +966,15 @@
           "created": "Token created",
           "revoked": "Token revoked"
         },
+        "oauth": {
+          "client_added": "Sign-in client added",
+          "client_removed": "Sign-in client removed",
+          "granted": "App connected",
+          "denied": "App sign-in denied",
+          "revoked": "App connection ended",
+          "code_reused": "Sign-in code reused",
+          "refresh_reused": "Refresh token reused"
+        },
         "workspace": {
           "created": "Workspace created",
           "archived": "Workspace archived",

@@ -966,6 +966,15 @@
           "created": "Tạo token",
           "revoked": "Thu hồi token"
         },
+        "oauth": {
+          "client_added": "Thêm ứng dụng đăng nhập",
+          "client_removed": "Gỡ ứng dụng đăng nhập",
+          "granted": "Kết nối ứng dụng",
+          "denied": "Từ chối đăng nhập ứng dụng",
+          "revoked": "Kết thúc kết nối ứng dụng",
+          "code_reused": "Mã đăng nhập bị dùng lại",
+          "refresh_reused": "Token làm mới bị dùng lại"
+        },
         "workspace": {
           "created": "Tạo không gian",
           "archived": "Lưu trữ không gian",
