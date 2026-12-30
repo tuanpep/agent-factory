@@ -9,6 +9,7 @@
     "./*": "./src/*.ts"
   },
   "scripts": {
+    "eval:long-task": "bun test/long-task/cli.ts",
     "test": "bun test",
     "typecheck": "bun check",
     "typecheck:tsc": "tsc --noEmit"
