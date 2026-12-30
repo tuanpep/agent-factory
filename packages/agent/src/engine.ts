@@ -32,6 +32,7 @@ import { Title } from "./title"
 import { Tool } from "./tool"
 import { ToolSearch } from "./tool/search"
 import { TaskTool } from "./tool/task"
+import { TasksTool } from "./tool/tasks"
 import { Wait } from "./wait"
 import type { Wait as WaitContract } from "@xone/contracts/wait"
 
@@ -700,6 +701,8 @@ export function create(options: Options) {
   function validateTools(agent: Agent.Info) {
     if ([...agent.tools, ...(agent.deferred ?? [])].some((tool) => tool.name === Loop.ASK_USER))
       throw new globalThis.Error(`'${Loop.ASK_USER}' is a built-in tool and cannot be defined by an agent`)
+    if (agent.taskList && [...agent.tools, ...(agent.deferred ?? [])].some((tool) => tool.name === TasksTool.NAME))
+      throw new globalThis.Error(`'${TasksTool.NAME}' is the built-in tool of an agent's task list`)
     if (
       agent.output?.schema !== undefined &&
       [...agent.tools, ...(agent.deferred ?? [])].some((tool) => tool.name === Output.SUBMIT_RESULT)
@@ -1613,6 +1616,14 @@ export function create(options: Options) {
     return parent && ((await options.authorize?.(parent)) ?? (await refusedAbove(parent)))
   }
 
+  /** The task list of a session, as the run holding it may read and save it. */
+  function tasksOf(sessionID: string, runID: string): Loop.Tasks {
+    return {
+      get: () => options.store.getTaskList(sessionID),
+      save: (revision, value) => options.store.saveTaskList(sessionID, revision, value, { runID, owner }),
+    }
+  }
+
   /** Runs the loop for a stored run and closes it when the loop ends. */
   function launch(info: Run.Info, compiled: Agent.Info, launched: Launch) {
     const { tools, parent, history, attachments, tainted, resume, delegated, settings, recovery, handoff, after } =
@@ -1795,6 +1806,7 @@ export function create(options: Options) {
             dispatch: (id) => options.store.dispatchWrite(owner, id),
             list: () => options.store.writes(info.id),
           },
+          ...(agent.taskList && info.sessionID ? { tasks: tasksOf(info.sessionID, info.id) } : {}),
           results: {
             save: (input) => options.store.saveResult(owner, { ...input, runID: info.id }),
             read: (id) => options.store.readResult(info.id, id),

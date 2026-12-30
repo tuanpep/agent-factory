@@ -31,6 +31,12 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   turn (the Responses API takes it as a system item). A loaded tool whose result compaction summarized or context
   selection left out is searched for again. Claude gets no strict mode on a deferred tool. A follow-up run of a
   session starts without the earlier notices, so Claude thinking from after the first one is left out.
+- A session's task list is derived from the conversation and the store, not from the checkpoint: the latest task list
+  notice says which revision the model was shown. `update_tasks` saves only against that revision, under the run's
+  owner, and the loop appends the stored list as a new notice whenever the revisions differ, which also restores it
+  after compaction. It is offered only to an agent with `taskList` in a session, asks no permission (a `deny` rule still
+  applies), and its text passes the `output` guards (`input` for a person's) and known secrets before it is stored or
+  sent.
 - With a context window (`Behavior.context`), `context-select.ts` chooses each request from the whole conversation and
   `context.selected` records it. Selection is a pure function of the messages and what the checkpoint keeps in
   `context`, so a resumed run chooses alike. It trims the request only, never `state.messages`, and never sends a tool
@@ -132,6 +138,7 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 | `tool/task.ts`          | `TaskTool.create`: the `task` tool through which an agent delegates to its `subagents` (child runs).                                                                                                                                                                                                                        |
 | `delegation.ts`         | `Delegation`: result-contract compatibility for a handoff, and the pool sharing places and budget among children.                                                                                                                                                                                                           |
 | `tool/mcp.ts`           | `McpTools.connect`: MCP server tools as non-strict `Tool.Info` named `<server>_<tool>`; resources of a result become bounded text or files, links read only over `resources/read`.                                                                                                                                          |
+| `tool/tasks.ts`         | `TasksTool`: the `update_tasks` tool of an agent with a task list; the loop screens and saves its list.                                                                                                                                                                                                                     |
 | `tool/skill.ts`         | `SkillTool`: the `skill` tool that loads a skill's instructions and pages through its attached files' text.                                                                                                                                                                                                                 |
 | `model.ts`              | The `Model.Info` port: one call per step, `generate` or optional `stream(request, onDelta)`. Provider-neutral message types, `Model.Error`.                                                                                                                                                                                 |
 | `model/capabilities.ts` | `ModelCapabilities`: per-model record from Studio, exact Claude IDs and safe defaults. No name guessing.                                                                                                                                                                                                                    |

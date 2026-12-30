@@ -44,6 +44,8 @@ export interface Info {
   noRemember?: string[]
   /** Long-term memory scope and read-only switch for the agent. */
   memory?: Memory.Settings
+  /** Gives runs of a session its task list and the `update_tasks` tool. */
+  taskList?: boolean
   /** Knowledge base IDs the agent's knowledge tools may search. */
   knowledgeBases?: string[]
   maxSteps: number

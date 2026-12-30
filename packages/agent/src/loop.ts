@@ -9,6 +9,7 @@ import type { Permission as PermissionContract } from "@xone/contracts/permissio
 import { TOOL_NAMES } from "@xone/contracts/memory"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
+import type { TaskList } from "@xone/contracts/task-list"
 import type { Transform as TransformContract } from "@xone/contracts/transform"
 import { Id } from "@xone/contracts/id"
 import { TokenUsage } from "@xone/contracts/token-usage"
@@ -31,6 +32,7 @@ import { Tool } from "./tool"
 import { Transform } from "./transform"
 import { ResultTool } from "./tool/result"
 import { TaskTool } from "./tool/task"
+import { TasksTool } from "./tool/tasks"
 import { Wait } from "./wait"
 import type { Wait as WaitContract } from "@xone/contracts/wait"
 
@@ -47,6 +49,12 @@ export interface Results {
   save(input: Omit<Store.ResultInput, "runID">): Promise<{ kept: number; total: number } | undefined>
   read(id: string): Promise<Store.StoredResult | undefined>
   any(): Promise<boolean>
+}
+
+/** The session's task list, saved only while the run's owner holds it. */
+export interface Tasks {
+  get(): Promise<TaskList.Info | undefined>
+  save(expectedRevision: number, value: TaskList.Value): Promise<Store.TaskListSave>
 }
 
 export interface Options {
@@ -101,6 +109,8 @@ export interface Options {
    * it a long result is only cut.
    */
   results?: Results
+  /** Offers `update_tasks` and keeps the current list in the conversation. Unset for an agent without a task list. */
+  tasks?: Tasks
   /** Safety net: the model decides when it is done, this decides when it must stop. */
   maxSteps: number
   /**
@@ -506,6 +516,83 @@ function keeperFor(options: Options): Keeper | undefined {
   }
 }
 
+/** What each `update_tasks` call of a run asked to save, until its result is recorded. */
+const taskCalls = new WeakMap<Options, Map<string, TasksTool.Input>>()
+
+function offerTasks(options: Options) {
+  if (!options.tasks || options.tools.definitions().some((tool) => tool.name === TasksTool.NAME)) return
+  const asked = new Map<string, TasksTool.Input>()
+  taskCalls.set(options, asked)
+  options.tools.add([TasksTool.create((callID, input) => asked.set(callID, input))])
+}
+
+/** The revision of the list the model was last shown in this conversation. 0 while it was shown none. */
+function shownRevision(state: State) {
+  return state.messages.findLast(Model.isTaskList)?.taskList.revision ?? 0
+}
+
+/**
+ * A task list as it may be saved and shown: the guards of `stage` over its text, then known secrets, then its limits
+ * again, since a redaction can lengthen it.
+ */
+async function screenTasks(
+  options: Options,
+  list: TasksTool.Input,
+  stage: "input" | "output",
+  meta: Meta = {},
+): Promise<{ value: TasksTool.Input } | { refusal: string; trip: boolean }> {
+  const guards = (options.guards ?? []).filter((guard) => guard.stages.includes(stage) && !guard.answerOnly)
+  const raw = JSON.stringify({ objective: list.objective, items: list.items })
+  const outcome: Guard.Outcome = guards.length
+    ? await Screen.json(policyOf(options), guards, stage, raw, contextOf(options, meta))
+    : { action: "allow", content: raw, findings: [] }
+  await announce(options, outcome, meta.callID)
+  if (stopped(outcome.action)) return { refusal: blockedMessage(outcome), trip: outcome.action === "trip" }
+  const checked = TasksTool.Input.safeParse(parse(Screen.secrets(policyOf(options), outcome.content)))
+  return checked.success
+    ? { value: checked.data }
+    : { refusal: "The task list was not recorded: redacting it broke its limits.", trip: false }
+}
+
+/** Saves what an `update_tasks` call asked for, against the revision the model was shown. */
+async function saveTasks(
+  options: Options,
+  state: State,
+  callID: string,
+  input: TasksTool.Input,
+): Promise<{ outcome: Tool.Outcome; list?: TaskList.Info; blocked?: string }> {
+  const screened = await screenTasks(options, input, "output", { callID, tool: TasksTool.NAME })
+  if ("refusal" in screened)
+    return { outcome: Tool.failure(screened.refusal), ...(screened.trip ? { blocked: screened.refusal } : {}) }
+  const saved = await options.tasks!.save(shownRevision(state), {
+    ...screened.value,
+    by: "agent",
+    tainted: state.tainted,
+  })
+  if (saved.kind === "lost") throw new Superseded()
+  if (saved.kind === "conflict")
+    return {
+      outcome: Tool.failure(
+        "Not saved: the task list changed since you last saw it. The current list follows. Apply your change to it.",
+      ),
+    }
+  return { outcome: { output: `Saved as revision ${saved.list.revision}.`, isError: false }, list: saved.list }
+}
+
+/**
+ * Appends the stored task list when the conversation does not hold its current revision: at the start of a run, after
+ * a save by the agent or a person, and after compaction dropped the earlier notices.
+ */
+async function showTasks(options: Options, state: State) {
+  const list = await options.tasks?.get()
+  if (!list) return
+  if (list.tainted) state.tainted = true
+  if (list.revision === shownRevision(state)) return
+  const screened = await screenTasks(options, list, list.by === "person" ? "input" : "output")
+  if ("refusal" in screened) throw new Refused(screened.refusal)
+  state.messages.push({ role: "system", content: "", taskList: { revision: list.revision, ...screened.value } })
+}
+
 /** Characters of a stored result one page holds. */
 function pageChars(options: Options) {
   return Math.min(ResultTool.PAGE_CHARS, options.toolOutputMaxChars || ResultTool.PAGE_CHARS)
@@ -638,6 +725,8 @@ function transformed(first: Guard.Outcome, result: Transform.Result): Screened {
  * records the outcome and announces `run.finished`.
  */
 export async function execute(options: Options): Promise<Store.Outcome> {
+  // Before `read_result`, which a resumed run may offer sooner than the run it continues did: the order stays.
+  offerTasks(options)
   const keeper = keeperFor(options)
   if (keeper) {
     keepers.set(options, keeper)
@@ -1928,6 +2017,7 @@ async function generate(
     }
   }
 
+  await showTasks(options, state)
   const view = await conversation()
   await announceTransforms(options, view.records)
   const selection = budget ? await choose(view.messages) : undefined
@@ -2625,6 +2715,26 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
       audit: { resources: [], approval: "none" },
     }
   }
+  // It changes only the session's own list, which opting in grants: nobody is asked, but a rule may still deny it.
+  if (call.name === TasksTool.NAME && taskCalls.has(options)) {
+    // A list is shown to people, so it could carry the unpublished answer.
+    if (writesOff) return refused("denied", Tool.failure(CORRECTING))
+    const authority = await options.authority?.()
+    if (authority?.refusal !== undefined)
+      return refused("denied", Tool.failure(authority.refusal), { resources: [], approval: "denied" })
+    if (await denies(parsed))
+      return refused("denied", Tool.failure(`The permission policy does not allow ${TasksTool.NAME}.`), {
+        resources: [],
+        approval: "denied",
+      })
+    return {
+      call,
+      run: () => options.tools.execute(parsed, { runID: options.runID, callID: call.id, step, signal: options.signal }),
+      parallel: false,
+      effect: "read",
+      audit: { resources: [], approval: "none" },
+    }
+  }
   // A transform must not turn a call the rules refuse as written into one they accept.
   if (rewritten(input!.records) && (await denies(prepared)))
     return refused(
@@ -3164,8 +3274,12 @@ function lookedUpAudit(options: Options, call: Model.ToolCall, includeResources:
 
 /** Records one call's result. Returns the blocked answer when a `tool.output` trip ended the run. */
 async function finish(options: Options, state: State, running: Running): Promise<string | undefined> {
-  const settled = await running.outcome
+  const ran = await running.outcome
   const meta = { callID: running.call.id, tool: running.call.name }
+  const asked = taskCalls.get(options)?.get(running.call.id)
+  taskCalls.get(options)?.delete(running.call.id)
+  const tasks = asked && !ran.isError ? await saveTasks(options, state, running.call.id, asked) : undefined
+  const settled: Tool.Outcome = tasks?.outcome ?? ran
   const shorten = (output: string) =>
     options.toolOutputMaxChars ? Tool.truncate(output, options.toolOutputMaxChars) : output
   const keeper = keepers.get(options)
@@ -3180,7 +3294,7 @@ async function finish(options: Options, state: State, running: Running): Promise
     return page.text
   }
   let outcome = settled
-  let blocked: string | undefined
+  let blocked: string | undefined = tasks?.blocked
   let redacted = false
   const { advice, ...recorded } = await settleWrite(options, running, settled, meta)
   // Only what a tool really returned is projected; an error is a message, not its result.
@@ -3301,6 +3415,8 @@ async function finish(options: Options, state: State, running: Running): Promise
     await options.checkpoint?.(snapshot(state))
     return blocked
   }
+  if (tasks?.list)
+    await options.publish({ type: "tasks.updated", step: state.steps, callID: running.call.id, ...tasks.list })
   await options.publish({
     type: "tool.finished",
     step: state.steps,

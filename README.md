@@ -924,6 +924,17 @@ quotas; with a cost limit an unpriced model is refused). Removing any approval s
 the alternative. `model.switched` records the providers and models; `model.failed` says why a failed call did not
 switch. The run audit lists every failed call in `attempts`; one that may have been billed makes usage `partial`.
 
+### Task list
+
+An agent with `taskList: true` (set through the API) keeps an objective and an ordered task list, `open`, `doing`, `done`
+or `dropped`, with each session. Its runs in a session get the built-in `update_tasks` tool, which replaces the whole
+list. Nobody is asked before a save, since it changes nothing outside the session, but a `deny` rule for the tool still
+applies. The current list reaches the model as a message added at the end of the conversation, after the start of a run,
+a change or compaction, so the provider's prompt cache is kept, and it is never summarized or left out. Its text passes
+the guardrails and secret redaction, and a list written from untrusted input taints the runs that read it. A save made
+against an older revision than the stored one is refused. Each save records a `tasks.updated` event. A run without a
+session, such as a delegated child, has no list. Editing it from Chat or Studio is not available yet.
+
 ### Context budget
 
 When the model's provider records a context window (`pricing.<model>.contextTokens`; the smallest recorded one among
