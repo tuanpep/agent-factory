@@ -14,6 +14,7 @@ import { useState } from "react";
 import { formatBytes } from "../lib/format";
 import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
+import { AiGeneratedFileMark } from "./ai-disclosure";
 import { ArtifactDownloadAction, ArtifactPreview } from "./artifact-preview";
 import { IconAction } from "./icon-action";
 import { PromoteArtifactDialog } from "./promote-artifact-dialog";
@@ -103,6 +104,7 @@ function ArtifactCard({
         <Text span size="xs" c="dimmed" flex="none">
           {formatBytes(file.sizeBytes)}
         </Text>
+        <AiGeneratedFileMark />
         <IconEye size={16} aria-hidden style={{ flex: "none" }} />
       </UnstyledButton>
       <ArtifactDownloadAction runID={runID} file={file} />

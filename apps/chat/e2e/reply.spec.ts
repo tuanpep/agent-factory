@@ -298,6 +298,8 @@ test("a reply streams in place, folds its steps and offers icon actions", async 
     ).not.toBeNull();
   }).toPass({ timeout: 10_000, intervals: [50] });
   await expect(previous.getByText(earlier.answer)).toBeVisible();
+  await expect(previous.getByText(en.Agent.aiGenerated)).toBeVisible();
+  await expect(page.getByRole("note")).toHaveText(en.Agent.aiDisclosure);
   await expect(previous.locator("[data-stream-word]")).toHaveCount(0);
   await expect(
     card.getByRole("button", { name: en.Agent.copyAnswer }),

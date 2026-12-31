@@ -32,6 +32,7 @@ import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
 import { AgentAnswer } from "./agent-answer";
 import { AgentAvatar } from "./agent-avatar";
+import { AiGeneratedMark } from "./ai-disclosure";
 import { CopyAction, IconAction } from "./icon-action";
 import { RunActions, type RunStop } from "./run-actions";
 import { DelegatedDecisions, RunApprovals } from "./run-approvals";
@@ -188,6 +189,7 @@ export function RunCard({
           <Text size="xs" fw={600} className={classes["answer-author"]}>
             {run.agent}
           </Text>
+          <AiGeneratedMark />
         </Group>
         <RunSteps run={run} />
         {plan && <AgentAnswer answer={plan.text} />}

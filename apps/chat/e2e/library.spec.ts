@@ -145,6 +145,7 @@ test("library has recents, artifacts and chats tabs with search, filters and dow
   });
   await expect(view).toContainText(entry.filename);
   await expect(view).toContainText(`${agent.name} · 10 B`);
+  await expect(view.getByText(en.Agent.aiGeneratedFile)).toBeVisible();
 
   await page.getByRole("tab", { name: en.Agent.libraryArtifacts }).click();
   await expect(download).toBeVisible();

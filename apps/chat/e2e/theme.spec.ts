@@ -154,6 +154,7 @@ test("run history and saved approvals open from the footer menu", async ({
   ).toBeVisible();
   await page.getByRole("menuitem", { name: en.Agent.runHistory }).click();
   await expect(page).toHaveURL(/view=runs/);
+  await expect(page.getByRole("note")).toHaveText(en.Agent.aiDisclosure);
 });
 
 test("the sidebar collapses, stays collapsed after a reload, and expands", async ({

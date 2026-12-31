@@ -4,6 +4,7 @@ import { Stack, Text } from "@mantine/core";
 import { useTranslations } from "next-intl";
 
 import type { RunView } from "../lib/run-state";
+import { AiGeneratedMark } from "./ai-disclosure";
 import classes from "./agent.module.css";
 import { RunArtifacts } from "./run-artifacts";
 import { RunTrace } from "./run-trace";
@@ -35,6 +36,7 @@ export function RunDetails({
           <Text size="xs" c="dimmed">
             {t("streamPreview")}
           </Text>
+          <AiGeneratedMark />
           <Text size="sm" className={classes.text}>
             {run.typing.text}
           </Text>

@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { client } from "@/modules/auth/client";
 import { downloadArtifact } from "../lib/download-artifact";
 import { MarkdownDocument } from "./agent-answer";
+import { AiGeneratedFileMark } from "./ai-disclosure";
 
 type ArtifactProps = { runID: string; file: Artifact.Info };
 
@@ -80,6 +81,7 @@ export function ArtifactPreview({
     >
       {file && (
         <Stack gap="sm">
+          <AiGeneratedFileMark />
           <ArtifactDownloadAction runID={runID} file={file} labeled />
           <ArtifactPreviewContent
             key={`${runID}:${file.id}`}

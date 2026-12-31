@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Box, Button, Text } from "@mantine/core";
+import { Alert, Box, Button, Stack, Text } from "@mantine/core";
 import { useTranslations } from "next-intl";
 import type { MutableRefObject, ReactNode } from "react";
 import { useEffect } from "react";
@@ -8,6 +8,7 @@ import type { Agent } from "@xone/contracts/agent";
 
 import { useChatDraft } from "../lib/use-chat-draft";
 import type { useAgentRuns } from "../lib/use-agent-runs";
+import { AiDisclosure } from "./ai-disclosure";
 import type { RunStop } from "./run-actions";
 import { TaskComposer } from "./task-composer";
 import classes from "./workspace.module.css";
@@ -87,67 +88,72 @@ export function ChatFooter({
 
   return (
     <Box className={classes.footer}>
-      {tasks}
-      {currentIssue?.kind === "uncertain" && (
-        <Alert color="orange" title={t("sendUncertain")} mb="xs">
-          <Text size="sm">
-            {checkError ??
-              (currentIssue.checked
-                ? t("checkSendUnconfirmed")
-                : t(sessionID ? "checkConversationHint" : "checkHistoryHint"))}
-          </Text>
-          <Button
-            variant="subtle"
-            size="compact-sm"
-            loading={checking}
-            onClick={() => void checkSend()}
-          >
-            {t("checkSend")}
-          </Button>
-          {currentIssue.checked && (
+      <Stack gap="xs">
+        {tasks}
+        {currentIssue?.kind === "uncertain" && (
+          <Alert color="orange" title={t("sendUncertain")}>
+            <Text size="sm">
+              {checkError ??
+                (currentIssue.checked
+                  ? t("checkSendUnconfirmed")
+                  : t(
+                      sessionID ? "checkConversationHint" : "checkHistoryHint",
+                    ))}
+            </Text>
             <Button
               variant="subtle"
-              color="orange"
               size="compact-sm"
-              onClick={enableSend}
+              loading={checking}
+              onClick={() => void checkSend()}
             >
-              {t("enableSend")}
+              {t("checkSend")}
             </Button>
-          )}
-        </Alert>
-      )}
-      <TaskComposer
-        agentChoice={
-          agentChoice
-            ? { ...agentChoice, locked: sendingKey !== null }
-            : undefined
-        }
-        draft={draft}
-        attachments={attachments}
-        runInput={agent?.input}
-        inputValues={inputs}
-        onDraftChange={setDraft}
-        onAttachmentsChange={setAttachments}
-        onInputValuesChange={setInputs}
-        onSubmit={send}
-        stop={stop}
-        isSending={sendingKey === draftKey}
-        disabled={
-          (sendingKey !== null && sendingKey !== draftKey) ||
-          restoring ||
-          conversationLoading ||
-          !!conversationError ||
-          currentIssue?.kind === "uncertain" ||
-          (!sessionID && !agent)
-        }
-        error={
-          currentIssue?.kind === "rejected"
-            ? currentIssue.message === "This agent is unavailable."
-              ? t("assistantPaused")
-              : currentIssue.message
-            : null
-        }
-      />
+            {currentIssue.checked && (
+              <Button
+                variant="subtle"
+                color="orange"
+                size="compact-sm"
+                onClick={enableSend}
+              >
+                {t("enableSend")}
+              </Button>
+            )}
+          </Alert>
+        )}
+        <TaskComposer
+          agentChoice={
+            agentChoice
+              ? { ...agentChoice, locked: sendingKey !== null }
+              : undefined
+          }
+          draft={draft}
+          attachments={attachments}
+          runInput={agent?.input}
+          inputValues={inputs}
+          onDraftChange={setDraft}
+          onAttachmentsChange={setAttachments}
+          onInputValuesChange={setInputs}
+          onSubmit={send}
+          stop={stop}
+          isSending={sendingKey === draftKey}
+          disabled={
+            (sendingKey !== null && sendingKey !== draftKey) ||
+            restoring ||
+            conversationLoading ||
+            !!conversationError ||
+            currentIssue?.kind === "uncertain" ||
+            (!sessionID && !agent)
+          }
+          error={
+            currentIssue?.kind === "rejected"
+              ? currentIssue.message === "This agent is unavailable."
+                ? t("assistantPaused")
+                : currentIssue.message
+              : null
+          }
+        />
+        <AiDisclosure />
+      </Stack>
     </Box>
   );
 }
