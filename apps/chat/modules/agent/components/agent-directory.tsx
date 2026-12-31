@@ -17,6 +17,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import { useEffect, useMemo, useState } from "react";
 
 import { client } from "@/modules/auth/client";
+import { AccessRequestForm } from "./access-request-form";
 
 export function AgentDirectoryPage() {
   const t = useTranslations("Directory");
@@ -125,9 +126,25 @@ export function AgentDirectoryPage() {
                   <Text size="sm">
                     {t("examples")}: {card.examples.join(" ")}
                   </Text>
-                  <Anchor href={`/?agent=${encodeURIComponent(card.id)}`}>
-                    {t("start")}
-                  </Anchor>
+                  {card.usable ? (
+                    <Anchor href={`/?agent=${encodeURIComponent(card.id)}`}>
+                      {t("start")}
+                    </Anchor>
+                  ) : (
+                    <Text size="sm">{t("cannotUse")}</Text>
+                  )}
+                  {card.canRequest ? (
+                    <AccessRequestForm
+                      agentID={card.id}
+                      openRequestID={card.openRequestID}
+                      onSent={() => {
+                        void client.agent
+                          .directory()
+                          .then(setCards)
+                          .catch(() => undefined);
+                      }}
+                    />
+                  ) : null}
                 </Stack>
               </Card>
             ))}

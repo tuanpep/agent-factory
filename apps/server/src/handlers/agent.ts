@@ -22,6 +22,16 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         if ("response" in query) return query.response
         return Http.json(await app.directory(query.data.q, Middleware.actorOf(c)))
       })
+      .post(Api.routes.agent.requestAccess.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.requestAccess.body)
+        if ("response" in input) return input.response
+        const saved = await app.accessRequests.request(c.req.param("agentID"), input.data, Middleware.actorOf(c))
+        if (!saved) return missing()
+        return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved, 201)
+      })
+      .get(Api.routes.agent.accessRequests.path, async (c) =>
+        Http.json(await app.accessRequests.mine(Middleware.actorOf(c))),
+      )
       .get(Api.routes.agent.list.path, async (c) => {
         const query = Http.query(c.req.raw, Api.routes.agent.list.query)
         if ("response" in query) return query.response

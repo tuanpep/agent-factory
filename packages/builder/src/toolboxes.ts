@@ -87,6 +87,8 @@ export interface Input {
   authorizeCreate?: (actor: Auth.Actor) => void
   /** Throws when the caller's workspace role forbids changing this toolbox or proposing changes to it. */
   authorizeWrite?: (toolboxID: string, actor: Auth.Actor) => void
+  /** Extra readers granted by an approved access request. */
+  grantedRead?: (toolboxID: string, userID: string) => boolean
 }
 
 const BUMP_RANK: Record<Toolbox.Bump, number> = { patch: 0, minor: 1, major: 2 }
@@ -317,7 +319,9 @@ export async function create(deps: Input) {
   }
 
   function canReadHead(head: ToolboxStore.HeadRecord, actor: Access.Person): boolean {
-    return Access.canRead(maintainersOf(head), visibilityOf(head), actor)
+    return (
+      Access.canRead(maintainersOf(head), visibilityOf(head), actor) || deps.grantedRead?.(head.id, actor.id) === true
+    )
   }
 
   function requireMaintain(head: ToolboxStore.HeadRecord, actor: Auth.Actor): void {

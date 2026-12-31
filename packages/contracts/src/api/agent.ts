@@ -2,6 +2,7 @@ export * as AgentRoutes from "./agent"
 
 import { z } from "zod"
 
+import { AccessRequest } from "../access-request"
 import { Agent } from "../agent"
 import { AgentDirectory } from "../agent-directory"
 import { AgentGrant } from "../agent-grant"
@@ -34,7 +35,20 @@ export const agent = {
     query: z.object({ q: z.string().trim().max(200).optional() }),
     response: z.array(AgentDirectory.Card),
     tag: "Agents",
-    summary: "List published agents you may use, with what each one reads and changes",
+    summary: "List published agents you may use or that are listed for requests, with what each one reads and changes",
+  },
+  /** Ask to use a listed agent, or for a tool or knowledge base the agent needs. */
+  requestAccess: {
+    method: "POST",
+    path: "/api/agents/:agentID/access-requests",
+    body: AccessRequest.CreateInput,
+    response: AccessRequest.Public,
+  },
+  /** The caller's own access requests. Never names a private toolbox. */
+  accessRequests: {
+    method: "GET",
+    path: "/api/access-requests",
+    response: z.array(AccessRequest.Public),
   },
   create: {
     method: "POST",

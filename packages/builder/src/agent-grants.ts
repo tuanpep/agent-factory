@@ -158,6 +158,22 @@ export async function create(deps: Input) {
     },
     grant: (agentID: string, input: AgentGrant.Input, actor: Auth.Actor) =>
       deps.serialize(() => grant(agentID, input, actor)),
+    /** Person grant used when an access request is approved. The caller already holds the builder lock. */
+    grantPerson: async (agentID: string, userID: string, actor: Auth.Actor) => {
+      if (!deps.agentIDs().includes(agentID)) return
+      if ([...grants.values()].some((item) => item.agentID === agentID && covers(item, userID))) return
+      const saved = remember(
+        await deps.store.insert({
+          id: Id.create("agentGrant"),
+          agentID,
+          audience: { kind: "person", userID },
+          grantedBy: actor.id,
+          expiresAt: null,
+          createdAt: new Date(now()).toISOString(),
+        }),
+      )
+      await deps.recordConfig("config.agent.access_granted", actor.id, agentID, null, Hash.sha256(saved))
+    },
     revoke: (agentID: string, grantID: string, actor: Auth.Actor) =>
       deps.serialize(() => revoke(agentID, grantID, actor)),
     // Called from agent saves, which already hold the builder lock.

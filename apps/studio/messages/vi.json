@@ -1370,6 +1370,7 @@
     "owner": "Chủ sở hữu",
     "backupOwner": "Chủ sở hữu dự phòng",
     "purpose": "Mục đích",
+    "listed": "Hiện trong danh mục với người chưa được dùng",
     "ownerUnconfirmed": "Chủ sở hữu chưa được xác nhận",
     "saveRecord": "Lưu chủ sở hữu và mục đích",
     "confirmOwner": "Xác nhận chủ sở hữu",

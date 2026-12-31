@@ -3,7 +3,7 @@ export * as InboxStore from "./inbox-store"
 import type { Inbox } from "@xone/contracts/inbox"
 
 /** One stored inbox pointer. The wait or run it names stays the source of the message. */
-export type Item = Omit<Inbox.Info, "wait" | "agent" | "expiresAt" | "sessionID"> & {
+export type Item = Omit<Inbox.Info, "wait" | "agent" | "expiresAt" | "sessionID" | "access"> & {
   sessionID?: string
 }
 

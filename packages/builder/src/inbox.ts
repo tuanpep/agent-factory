@@ -9,6 +9,7 @@ import type { Run } from "@xone/contracts/run"
 import type { Wait } from "@xone/contracts/wait"
 
 import { Access } from "./access"
+import type { AccessRequestStore } from "./access-request-store"
 import type { InboxStore } from "./inbox-store"
 import { RunHost } from "./run-host"
 
@@ -17,10 +18,31 @@ export interface Input {
   runs: RunStore.Store
   engine: () => Engine.Engine
   answersFor: (agentID: string) => RunHost.Answers
+  access?: {
+    list: () => AccessRequestStore.Record[]
+    grantors: (record: AccessRequestStore.Record) => Promise<string[]>
+    view: (
+      record: AccessRequestStore.Record,
+      actor: Auth.Actor,
+    ) => Promise<
+      | {
+          id: string
+          agentID: string
+          agentName: string
+          requesterName: string
+          reason: string
+          need: "use" | "tool" | "knowledge"
+          state: "pending" | "approved" | "declined"
+          decisionNote: string | null
+        }
+      | undefined
+    >
+    agentName: (agentID: string) => string | undefined
+  }
   now?: () => number
 }
 
-const WAITING: InboxContract.Kind[] = ["approval", "question", "connection", "review", "external"]
+const WAITING: InboxContract.Kind[] = ["approval", "question", "connection", "review", "external", "access"]
 
 export function create(deps: Input) {
   const now = deps.now ?? Date.now
@@ -84,9 +106,39 @@ export function create(deps: Input) {
     )
   }
 
+  async function offerAccess(record: AccessRequestStore.Record) {
+    if (!deps.access) return
+    if (record.state !== "pending") {
+      await deps.store.closeSource("access", record.id, record.decidedAt ?? new Date(now()).toISOString())
+      const held = (await deps.store.list(record.requesterID)).find(
+        (item) => item.sourceKind === "access" && item.sourceID === record.id && item.kind === "result",
+      )
+      if (!held)
+        await ensure(record.requesterID, {
+          kind: "result",
+          sourceKind: "access",
+          sourceID: record.id,
+          agentID: record.agentID,
+        })
+      return
+    }
+    const grantors = await deps.access.grantors(record)
+    await Promise.all(
+      grantors.map((recipientID) =>
+        ensure(recipientID, {
+          kind: "access",
+          sourceKind: "access",
+          sourceID: record.id,
+          agentID: record.agentID,
+        }),
+      ),
+    )
+  }
+
   async function sync() {
     const pending = await deps.runs.waits({ status: "pending" })
     await Promise.all(pending.map(offerWait))
+    if (deps.access) await Promise.all(deps.access.list().map(offerAccess))
     const decided = await Promise.all(
       (["resolved", "denied", "expired", "cancelled"] as const).map((status) => deps.runs.waits({ status })),
     )
@@ -115,6 +167,31 @@ export function create(deps: Input) {
         ...(run?.sessionID ? { sessionID: run.sessionID } : {}),
         expiresAt: wait.expiresAt,
         wait,
+      }
+    }
+    if (item.sourceKind === "access") {
+      const record = deps.access?.list().find((entry) => entry.id === item.sourceID)
+      if (!record) return undefined
+      const access = await deps.access?.view(record, actor)
+      if (!access) return undefined
+      if (item.kind === "access" && record.state !== "pending") {
+        if (!item.closedAt) await deps.store.save({ ...item, closedAt: new Date(now()).toISOString() })
+        return undefined
+      }
+      if (item.closedAt && item.kind !== "result") return undefined
+      return {
+        ...item,
+        agent: access.agentName,
+        access: {
+          id: access.id,
+          agentID: access.agentID,
+          agentName: access.agentName,
+          requesterName: access.requesterName,
+          reason: access.reason,
+          need: access.need,
+          state: access.state,
+          decisionNote: access.decisionNote,
+        },
       }
     }
     if (item.closedAt) return undefined
@@ -188,6 +265,7 @@ export function create(deps: Input) {
       const item = await deps.store.get(itemID)
       return item ? view(item, actor) : undefined
     },
+    offerAccess,
     read: async (itemID: string, actor: Auth.Actor) => {
       const item = await deps.store.get(itemID)
       if (!item || item.recipientID !== actor.id) return undefined

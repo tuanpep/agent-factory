@@ -79,7 +79,10 @@ import { AgentGrantStore } from "./agent-grant-store"
 import { AgentGrants } from "./agent-grants"
 import { InboxStore } from "./inbox-store"
 import { Inbox } from "./inbox"
+import { AccessRequestStore } from "./access-request-store"
+import { AccessRequests } from "./access-requests"
 import { AgentDirectory as AgentDirectoryView } from "./agent-directory"
+import type { AccessRequest } from "@xone/contracts/access-request"
 
 import { Governance } from "./governance"
 import { AgentPreviews } from "./agent-preview"
@@ -143,6 +146,8 @@ export interface Options {
   agentGrants?: AgentGrantStore.Store
   /** Per-person inbox pointers. Defaults to memory. */
   inbox?: InboxStore.Store
+  /** Access requests and the extra readers an approval grants. Defaults to memory. */
+  accessRequests?: AccessRequestStore.Store
   registry: RegistryStore.Store
   /** Files attached to skills and their extracted text. */
   files: FileStore.Store
@@ -261,6 +266,11 @@ function trackWrites(options: Options, changed: () => Promise<void>) {
     agentGrants: ChangeStore.tracked(
       options.agentGrants ?? AgentGrantStore.memory(),
       ["insert", "remove", "removeByAgent", "markBackfilled"],
+      changed,
+    ),
+    accessRequests: ChangeStore.tracked(
+      options.accessRequests ?? AccessRequestStore.memory(),
+      ["insert", "save", "addReader"],
       changed,
     ),
     registry: ChangeStore.tracked(
@@ -1191,8 +1201,16 @@ export interface Info extends Host.Info {
   auditConfig(query?: Audit.ConfigQuery): Promise<Audit.ConfigExport>
   catalogTools(query?: CatalogContract.Query, actor?: Auth.Actor): CatalogContract.Tool[]
   catalogCategories(actor?: Auth.Actor, workspaceID?: string): CatalogContract.CategoryCount[]
-  /** Published agents the caller may use, described for the directory. */
+  /** Published agents the caller may use, or listed agents they may see, described for the directory. */
   directory(query: string | undefined, actor: Auth.Actor): Promise<AgentDirectory.Card[]>
+  accessRequests: {
+    request(
+      agentID: string,
+      input: AccessRequest.CreateInput,
+      actor: Auth.Actor,
+    ): Promise<AccessRequest.Public | { errors: { path: (string | number)[]; message: string }[] } | undefined>
+    mine(actor: Auth.Actor): Promise<AccessRequest.Public[]>
+  }
   /** Governance records beside agents. */
   /** Who may run each agent. */
   /** Per-person pointers to waiting requests and finished runs. */
@@ -1418,6 +1436,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     ],
   })
   const turnStartedAt = (runID: string) => turnStart(options.runs, runID)
+  const extraReaders = {
+    knowledge: (_baseID: string, _userID: string) => false,
+    toolbox: (_toolboxID: string, _userID: string) => false,
+  }
   const knowledge = await KnowledgeBases.create({
     store: options.knowledgeStore,
     files: options.files,
@@ -1449,6 +1471,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     refresh: () => agents.refresh(),
     zodErrors,
     hidden: (baseID, actor) => workspaceRef.current?.hides("knowledge", baseID, actor) ?? false,
+    grantedRead: (baseID, userID) => extraReaders.knowledge(baseID, userID),
     reach: (actor, workspaceID) => workspaceRef.current?.reach("knowledge", actor, workspaceID) ?? (() => true),
     mayPromote: (run, baseID, actor) => {
       const service = workspaceRef.current
@@ -1596,6 +1619,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     hidden: (toolboxID, actor) => workspaceRef.current?.hides("toolbox", toolboxID, actor) ?? false,
     authorizeCreate: (actor) => void workspaceRef.current?.creationWorkspace(actor),
     authorizeWrite: (toolboxID, actor) => workspaceRef.current?.requireBuilder("toolbox", toolboxID, actor),
+    grantedRead: (toolboxID, userID) => extraReaders.toolbox(toolboxID, userID),
     placed: async (toolboxID, actor) => {
       const workspaceID = actor ? workspaceRef.current?.targetWorkspace(actor) : workspaceRef.current?.defaultID()
       await workspaceRef.current?.place("toolbox", toolboxID, workspaceID)
@@ -1757,6 +1781,41 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     serialize,
     recordConfig,
   })
+  const accountNames = new Map<string, string>()
+  async function rememberAccounts() {
+    const people = (await options.listAccounts?.()) ?? []
+    for (const person of people) accountNames.set(person.id, person.name)
+    return people
+  }
+  function canGrantAccess(record: AccessRequestStore.Record, actor: Auth.Actor) {
+    if (record.need === "use") return Access.isAdmin(actor)
+    if (record.need === "tool")
+      return Access.isAdmin(actor) || toolboxes.maintainerIDs(record.itemID).includes(actor.id)
+    const base = knowledgeRecords.get(record.itemID)
+    return Access.isAdmin(actor) || base?.ownerID === actor.id
+  }
+  const accessRequests = await AccessRequests.create({
+    store: options.accessRequests!,
+    spec: (agentID) => specs.get(agentID),
+    listed: (agentID) => agentRecords.api.get(agentID)?.listed === true,
+    published: (agentID) => latestVersionOfAgent(agentID) !== undefined,
+    agentName: (agentID) => specs.get(agentID)?.name,
+    mayUse: (agentID, actor) => agentGrants.mayUse(agentID, actor),
+    mayUseToolbox,
+    toolbox: (id) => toolboxHeads.get(id),
+    knowledgeBase: (id) => knowledgeRecords.get(id),
+    canGrant: canGrantAccess,
+    grantors: async (record) =>
+      (await rememberAccounts())
+        .filter((person) => !person.disabled && !person.service && canGrantAccess(record, person))
+        .map((person) => person.id),
+    grantUse: (agentID, userID, actor) => agentGrants.grantPerson(agentID, userID, actor),
+    accounts: rememberAccounts,
+    serialize,
+    recordConfig,
+  })
+  extraReaders.knowledge = accessRequests.grantedKnowledge
+  extraReaders.toolbox = accessRequests.grantedToolbox
   const admissions = Admissions.create({
     options,
     definitions: agentMaps,
@@ -1768,6 +1827,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     resolveAgent: agents.resolveAgentFor,
     agentRefusal: (agentID) => agentRecords.api.refusal(agentID, "start"),
     mayUse: (agentID, userID, role) => agentGrants.mayUse(agentID, { id: userID, role }),
+    maySee: (agentID, userID, role) => {
+      const actor = { id: userID, role }
+      return (
+        agentGrants.mayUse(agentID, actor) ||
+        (agentRecords.api.get(agentID)?.listed === true && latestVersionOfAgent(agentID) !== undefined)
+      )
+    },
     principalOf: (agentID) => {
       const record = agentRecords.api.get(agentID)
       return record?.actsAs === "agent" ? (record.principalID ?? undefined) : undefined
@@ -1828,6 +1894,12 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     answersFor: (agentID) => {
       const record = agentRecords.api.get(agentID)
       return record ? { ownerID: record.ownerID, backupOwnerID: record.backupOwnerID } : undefined
+    },
+    access: {
+      list: () => accessRequests.list(),
+      grantors: (record) => accessRequests.grantors(record),
+      view: (record, actor) => accessRequests.view(record, actor),
+      agentName: (agentID) => specs.get(agentID)?.name,
     },
   })
 
@@ -2029,6 +2101,23 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     agents: changeRequests.api,
     registry: registryItems.registry,
     toolboxes: toolboxes.toolboxes,
+    accessRequests: () => accessRequests.list(),
+    canGrantAccess,
+    approveAccess: async (id, note, actor) => {
+      await rememberAccounts()
+      const saved = await accessRequests.approve(id, note, actor)
+      const record = accessRequests.get(id)
+      if (record) await inbox.offerAccess(record)
+      return saved
+    },
+    declineAccess: async (id, note, actor) => {
+      await rememberAccounts()
+      const saved = await accessRequests.decline(id, note, actor)
+      const record = accessRequests.get(id)
+      if (record) await inbox.offerAccess(record)
+      return saved
+    },
+    personName: (userID) => accountNames.get(userID) ?? userID,
   })
 
   const ceilingApi = PolicyCeiling.create({
@@ -2115,6 +2204,17 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     agentRecords: agentRecords.api,
     grants: agentGrants,
     inbox,
+    accessRequests: {
+      request: async (agentID, input, actor) => {
+        const saved = await accessRequests.request(agentID, input, actor)
+        if (saved && !("errors" in saved)) {
+          const record = accessRequests.get(saved.id)
+          if (record) await inbox.offerAccess(record)
+        }
+        return saved
+      },
+      mine: (actor) => accessRequests.mine(actor),
+    },
     directory: (query, actor) =>
       AgentDirectoryView.list({
         agents: [...specs.keys()].flatMap((agentID) => {
@@ -2125,6 +2225,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         published: (agentID) => latestVersionOfAgent(agentID) !== undefined,
         record: (agentID) => agentRecords.api.get(agentID),
         mayUse: (agentID, person) => agentGrants.mayUse(agentID, person),
+        maySee: (agentID, person) => accessRequests.maySee(agentID, person),
+        openRequestID: (agentID, person) => accessRequests.openFor(person.id, agentID)?.id,
+        canRequest: (agentID, person) => accessRequests.missing(agentID, person) !== undefined,
         mayUseToolbox: (toolboxID, person) => mayUseToolbox(toolboxID, person),
         accounts: async () => (await options.listAccounts?.()) ?? [],
         featured: state.settings.directoryFeatured,
@@ -2173,6 +2276,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       await mcp.closeAll()
       await agentTestStore.close()
       await inboxStore.close()
+      await accessRequests.close()
       await workspaces.store.close()
     },
   }
@@ -2200,6 +2304,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     Definitions.adopt(agentMaps, nextAgents)
     await agentRecords.reload()
     await agentGrants.reload()
+    await accessRequests.reload()
+    await rememberAccounts()
     applyRegistryItems()
     state.ceiling = nextConfig.ceiling.value
     state.ceilingRevision = nextConfig.ceiling.revision

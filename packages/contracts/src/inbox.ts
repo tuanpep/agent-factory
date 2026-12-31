@@ -6,11 +6,11 @@ import { Id } from "./id"
 import { Wait } from "./wait"
 
 /** What an inbox row points at. The wait, approval or run stays the single source of the message. */
-export const SourceKind = z.enum(["wait", "approval", "run"])
+export const SourceKind = z.enum(["wait", "approval", "run", "access"])
 export type SourceKind = z.infer<typeof SourceKind>
 
 /** Inbox kinds: a wait's own kind, a governance approval, or a finished run's result. */
-export const Kind = z.enum(["approval", "question", "connection", "review", "external", "result"])
+export const Kind = z.enum(["approval", "question", "connection", "review", "external", "result", "access"])
 export type Kind = z.infer<typeof Kind>
 
 /** One person's pointer to something waiting for them. It holds a read state and no message text. */
@@ -30,6 +30,19 @@ export const Info = z.object({
   expiresAt: z.string().optional(),
   /** Joined from the stored wait when the item points at one. Never stored on the inbox row. */
   wait: Wait.Info.optional(),
+  /** Joined from the stored access request. Never names a private toolbox to the person who asked. */
+  access: z
+    .object({
+      id: z.string().min(1),
+      agentID: z.string().min(1),
+      agentName: z.string(),
+      requesterName: z.string(),
+      reason: z.string(),
+      need: z.enum(["use", "tool", "knowledge"]),
+      state: z.enum(["pending", "approved", "declined"]),
+      decisionNote: z.string().nullable(),
+    })
+    .optional(),
 })
 export type Info = z.infer<typeof Info>
 

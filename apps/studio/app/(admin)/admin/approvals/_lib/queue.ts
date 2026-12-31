@@ -29,5 +29,6 @@ export function toApprovalSearch(filter: ApprovalFilter): string {
 export function subjectHref(item: Approval.Item): string {
   if (item.kind === "agent") return `/agents/${item.subjectID}`;
   if (item.kind === "library") return `/registry/${item.subjectID}`;
+  if (item.kind === "access") return `/agents/${item.subjectID}`;
   return `/toolboxes/${item.subjectID}?tab=versions`;
 }

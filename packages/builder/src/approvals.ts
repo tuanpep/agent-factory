@@ -5,6 +5,7 @@ import type { Auth } from "@xone/contracts/auth"
 import type { ToolboxReview } from "@xone/contracts/toolbox-review"
 
 import { Access } from "./access"
+import type { AccessRequestStore } from "./access-request-store"
 import type { AgentStore } from "./agent-store"
 import type { Builder } from "./builder"
 import type { RegistryStore } from "./registry-store"
@@ -24,21 +25,52 @@ export interface Input {
   agents: Pick<Builder.Info["agents"], "approveChange" | "rejectChange">
   registry: Pick<Builder.Info["registry"], "approveChange" | "rejectChange">
   toolboxes: Pick<Builder.Info["toolboxes"], "approve" | "reject" | "approveChange" | "rejectChange">
+  accessRequests: () => AccessRequestStore.Record[]
+  canGrantAccess: (record: AccessRequestStore.Record, actor: Auth.Actor) => boolean
+  approveAccess: (
+    id: string,
+    note: string | undefined,
+    actor: Auth.Actor,
+  ) => Promise<AccessRequestStore.Record | { errors: FieldError[] } | undefined>
+  declineAccess: (
+    id: string,
+    note: string | undefined,
+    actor: Auth.Actor,
+  ) => Promise<AccessRequestStore.Record | { errors: FieldError[] } | undefined>
+  personName: (userID: string) => string
 }
 
 /** One queue over agent releases, toolbox reviews and library changes. Open reviews are read in place. */
 export function create(deps: Input) {
+  function visible(actor: Auth.Actor) {
+    return items().filter((item) => {
+      if (item.kind !== "access") return Access.canDecide(actor)
+      const record = deps.accessRequests().find((entry) => entry.id === item.id)
+      return record !== undefined && deps.canGrantAccess(record, actor)
+    })
+  }
+
   function list(query: Approval.ListQuery, actor: Auth.Actor): Approval.Item[] {
-    Access.requireDecide(actor)
+    const shown = visible(actor)
+    if (
+      !Access.canDecide(actor) &&
+      shown.length === 0 &&
+      !deps.accessRequests().some((record) => deps.canGrantAccess(record, actor))
+    )
+      Access.requireDecide(actor)
     const state = query.state ?? "pending"
-    return items()
+    return shown
       .filter((item) => (!query.kind || item.kind === query.kind) && (state === "all" || item.state === state))
       .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
   }
 
   function get(id: string, actor: Auth.Actor): Approval.Item | undefined {
-    Access.requireDecide(actor)
-    return items().find((item) => item.id === id)
+    const item = visible(actor).find((entry) => entry.id === id)
+    if (!item && !Access.canDecide(actor)) {
+      const record = deps.accessRequests().find((entry) => entry.id === id)
+      if (!record || !deps.canGrantAccess(record, actor)) Access.requireDecide(actor)
+    }
+    return item
   }
 
   async function approve(id: string, input: Approval.DecideInput, actor: Auth.Actor): Promise<Decided | undefined> {
@@ -55,14 +87,25 @@ export function create(deps: Input) {
     actor: Auth.Actor,
     action: "approve" | "reject",
   ): Promise<Decided | undefined> {
-    Access.requireDecide(actor)
     const parsed = Approval.DecideInput.safeParse(rawInput)
     if (!parsed.success)
       return { errors: parsed.error.issues.map((issue) => ({ path: issue.path.map(String), message: issue.message })) }
+    const access = deps.accessRequests().find((entry) => entry.id === id)
+    if (access) {
+      if (!deps.canGrantAccess(access, actor)) throw new Access.ForbiddenError("You cannot give this access")
+    } else Access.requireDecide(actor)
     const item = items().find((entry) => entry.id === id)
     if (!item) return undefined
     if (item.state !== "pending") return { errors: [{ path: ["state"], message: `Review is already ${item.state}` }] }
     const note = parsed.data.note
+    if (item.kind === "access") {
+      const saved =
+        action === "approve" ? await deps.approveAccess(id, note, actor) : await deps.declineAccess(id, note, actor)
+      if (!saved) return undefined
+      if ("errors" in saved) return { errors: saved.errors }
+      const decided = items().find((entry) => entry.id === id)
+      return decided ? { item: decided } : undefined
+    }
     const saved = await apply(item, note, actor, action)
     if (!saved) return undefined
     if ("errors" in saved) return { errors: saved.errors }
@@ -104,6 +147,8 @@ export function create(deps: Input) {
     for (const change of deps.agentChanges()) add(fromChange("agent", change, deps.agentName(change.agentID)))
     for (const change of deps.registryChanges()) add(fromChange("library", change, deps.registryName(change.itemID)))
     for (const review of deps.toolboxReviews()) add(fromToolboxReview(review, deps.toolboxName(review.toolboxID)))
+    for (const request of deps.accessRequests())
+      add(fromAccess(request, deps.agentName(request.agentID), deps.personName))
     return listed
   }
 
@@ -136,6 +181,31 @@ function fromChange(
     publishedVersion: review.publishedVersion,
     createdAt: review.createdAt,
     decidedAt: review.decidedAt,
+  })
+}
+
+function fromAccess(
+  request: AccessRequestStore.Record,
+  name: string | undefined,
+  personName: (userID: string) => string,
+): Approval.Item {
+  return Approval.Item.parse({
+    id: request.id,
+    kind: "access",
+    subjectID: request.agentID,
+    subjectName: name ?? request.agentID,
+    version: 1,
+    hash: request.id,
+    submitterID: request.requesterID,
+    submitterName: personName(request.requesterID),
+    state: request.state === "declined" ? "rejected" : request.state,
+    note: request.reason,
+    decisionNote: request.decisionNote,
+    reviewerID: request.reviewerID,
+    reviewerName: request.reviewerID ? personName(request.reviewerID) : null,
+    publishedVersion: null,
+    createdAt: request.createdAt,
+    decidedAt: request.decidedAt,
   })
 }
 

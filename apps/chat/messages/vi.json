@@ -377,7 +377,7 @@
   "Directory": {
     "title": "Danh mục",
     "back": "Quay lại trò chuyện",
-    "intro": "Các trợ lý bạn được dùng. Tìm theo việc trợ lý làm.",
+    "intro": "Trợ lý bạn được dùng, và trợ lý được niêm yết mà bạn có thể xin dùng.",
     "search": "Tìm",
     "searchHint": "Mục đích, tên hoặc nhóm",
     "failed": "Không tải được danh mục.",
@@ -395,7 +395,12 @@
     "nothing": "Không có",
     "connections": "Kết nối",
     "examples": "Thử",
-    "start": "Bắt đầu trò chuyện"
+    "start": "Bắt đầu trò chuyện",
+    "cannotUse": "Bạn không dùng được trợ lý này.",
+    "requestAccess": "Xin quyền dùng",
+    "requestReason": "Vì sao bạn cần quyền",
+    "requestSent": "Đã gửi yêu cầu.",
+    "requestFailed": "Không gửi được yêu cầu."
   },
   "Inbox": {
     "title": "Hộp thư",
@@ -415,6 +420,12 @@
     "alreadyAnswered": "Đã có người trả lời.",
     "answerFailed": "Không lưu được câu trả lời.",
     "connection": "Yêu cầu kết nối",
-    "rejectConnection": "Từ chối kết nối"
+    "rejectConnection": "Từ chối kết nối",
+    "accessAsk": "{name} xin dùng {agent}",
+    "accessNote": "Tin nhắn",
+    "accessApprove": "Duyệt",
+    "accessDecline": "Từ chối",
+    "accessApproved": "Bạn dùng được {agent}.",
+    "accessDeclined": "Yêu cầu dùng {agent} bị từ chối."
   }
 }

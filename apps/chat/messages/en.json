@@ -377,7 +377,7 @@
   "Directory": {
     "title": "Directory",
     "back": "Back to chat",
-    "intro": "Agents you can use. Search by what an agent is for.",
+    "intro": "Agents you can use, and listed agents you can ask to use.",
     "search": "Search",
     "searchHint": "Purpose, name, or category",
     "failed": "The directory could not be loaded.",
@@ -395,7 +395,12 @@
     "nothing": "Nothing listed",
     "connections": "Connections",
     "examples": "Try",
-    "start": "Start a chat"
+    "start": "Start a chat",
+    "cannotUse": "You cannot use this agent.",
+    "requestAccess": "Request access",
+    "requestReason": "Why you need access",
+    "requestSent": "Your request was sent.",
+    "requestFailed": "The request could not be sent."
   },
   "Inbox": {
     "title": "Inbox",
@@ -415,6 +420,12 @@
     "alreadyAnswered": "Someone already answered.",
     "answerFailed": "The answer could not be saved.",
     "connection": "Connection request",
-    "rejectConnection": "Reject connection"
+    "rejectConnection": "Reject connection",
+    "accessAsk": "{name} asked to use {agent}",
+    "accessNote": "Message",
+    "accessApprove": "Approve",
+    "accessDecline": "Decline",
+    "accessApproved": "You can use {agent}.",
+    "accessDeclined": "Access to {agent} was declined."
   }
 }
