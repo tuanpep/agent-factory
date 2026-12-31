@@ -10,6 +10,7 @@ import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
+import type { Knowledge } from "@xone/contracts/knowledge"
 import type { Provider } from "@xone/contracts/provider"
 import type { Registry } from "@xone/contracts/registry"
 import type { Release as ReleaseContract } from "@xone/contracts/release"
@@ -63,6 +64,7 @@ export interface Input {
   versionsOf: (toolboxID: string) => ToolboxStore.VersionRecord[]
   semverOf: (record: ToolboxStore.VersionRecord) => string | undefined
   mayUseToolbox: (id: string, actor: Auth.Actor) => boolean
+  knowledgeBase: (id: string) => Knowledge.Info | undefined
   refreshConnections: () => Promise<void>
   requireAgentMaintainer: (agentID: string, actor: Auth.Actor) => void
   requireAgentRead: (agentID: string, actor: Auth.Actor) => void
@@ -344,10 +346,18 @@ export function create(deps: Input) {
       }),
   }
 
-  /** Saves a new agent without publishing it. */
+  /** Saves a new agent without publishing it, refusing knowledge bases its author could not search in a run. */
   async function createDraftAgent(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved> {
     if (actor && workspaces.enforced()) workspaces.creationWorkspace(actor)
-    return saveAgent(input, undefined, actor, { publish: false })
+    const errors = !actor
+      ? []
+      : (input.knowledgeBases ?? []).flatMap((id, index) => {
+          const base = deps.knowledgeBase(id)
+          return base && Access.canRetrieveKnowledge(base, actor.id)
+            ? []
+            : [{ path: ["knowledgeBases", index], message: `Unknown knowledge base '${id}'` }]
+        })
+    return errors.length ? { errors } : saveAgent(input, undefined, actor, { publish: false })
   }
 
   function agentMaintainerInfos(agentID: string): AgentSpecContract.Maintainer[] {

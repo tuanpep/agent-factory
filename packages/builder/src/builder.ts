@@ -1713,6 +1713,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     versionsOf,
     semverOf,
     mayUseToolbox,
+    knowledgeBase: (id) => knowledgeRecords.get(id),
     refreshConnections,
     requireAgentMaintainer,
     requireAgentRead,
