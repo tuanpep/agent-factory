@@ -40,6 +40,7 @@ import { conversationHref } from "../lib/chat-location";
 import { errorMessage, formatBytes } from "../lib/format";
 import { useDebouncedValue } from "../lib/use-debounced-value";
 import { AgentAvatar } from "./agent-avatar";
+import { AiGeneratedFileMark } from "./ai-disclosure";
 import { ArtifactDownloadAction, ArtifactPreview } from "./artifact-preview";
 import classes from "./workspace.module.css";
 
@@ -631,18 +632,21 @@ function ArtifactRow({ file }: { file: Artifact.Entry }) {
           <Text size="sm" fw={500} truncate>
             {file.filename}
           </Text>
-          <Text size="xs" c="dimmed" truncate>
-            {[
-              file.agent,
-              formatBytes(file.sizeBytes),
-              format.dateTime(new Date(file.createdAt), {
-                dateStyle: "medium",
-                timeStyle: "short",
-              }),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </Text>
+          <Group gap="xs" wrap="nowrap">
+            <Text size="xs" c="dimmed" truncate>
+              {[
+                file.agent,
+                formatBytes(file.sizeBytes),
+                format.dateTime(new Date(file.createdAt), {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                }),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Text>
+            <AiGeneratedFileMark />
+          </Group>
         </Stack>
         <IconEye size={16} aria-hidden style={{ flex: "none" }} />
       </UnstyledButton>

@@ -392,7 +392,7 @@ function FileResult({ file }: { file: Search.File }) {
         type="button"
         className={`${classes["nav-item"]} ${classes["search-item"]}`}
         label={file.filename}
-        description={`${file.agent} · ${formatBytes(file.sizeBytes)}`}
+        description={`${file.agent} · ${formatBytes(file.sizeBytes)} · ${t("aiGeneratedFile")}`}
         noWrap
         disabled={state === "downloading"}
         leftSection={

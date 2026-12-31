@@ -11,6 +11,7 @@ test("shows the Vietnamese agent console by default", async ({ page }) => {
   await expect(
     page.getByRole("link", { name: vi.Agent.newChat, exact: true }),
   ).toBeVisible();
+  await expect(page.getByRole("note")).toHaveText(vi.Agent.aiDisclosure);
 });
 
 test("switches to English", async ({ page }) => {
@@ -20,4 +21,5 @@ test("switches to English", async ({ page }) => {
   await expect(
     page.getByRole("link", { name: en.Agent.newChat, exact: true }),
   ).toBeVisible();
+  await expect(page.getByRole("note")).toHaveText(en.Agent.aiDisclosure);
 });

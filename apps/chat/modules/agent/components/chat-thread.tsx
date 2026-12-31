@@ -14,6 +14,7 @@ import { RunTimeline } from "@xone/contracts/run-timeline";
 import { type RunView } from "../lib/run-state";
 import type { useAgentRuns } from "../lib/use-agent-runs";
 import type { RunStop } from "./run-actions";
+import { AiDisclosure } from "./ai-disclosure";
 import { RunCard } from "./run-card";
 import { Transcript } from "./transcript";
 import { TurnSkeleton } from "./workspace-skeleton";
@@ -170,6 +171,7 @@ export function ChatThread({
           }
         />
       ))}
+      {history && <AiDisclosure />}
     </Transcript>
   );
 }
