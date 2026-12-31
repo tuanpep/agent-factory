@@ -459,7 +459,7 @@ export function OverviewPage() {
           )}
           <Group px="lg" py="md" className={classes.footer}>
             {admin && (
-              <Anchor component={Link} href="/audit">
+              <Anchor component={Link} href="/admin/audit">
                 {t("triage.activity")}
               </Anchor>
             )}

@@ -19,6 +19,52 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
   /** Workspace packages ship TypeScript source. */
   transpilePackages: ["@xone/contracts", "@xone/ui"],
+  /** Old administration addresses keep working. `/audit/runs` stays in Studio. */
+  async redirects() {
+    return [
+      { source: "/users", destination: "/admin/users", permanent: true },
+      {
+        source: "/users/:path*",
+        destination: "/admin/users/:path*",
+        permanent: true,
+      },
+      { source: "/members", destination: "/admin/members", permanent: true },
+      { source: "/teams", destination: "/admin/teams", permanent: true },
+      {
+        source: "/providers",
+        destination: "/admin/providers",
+        permanent: true,
+      },
+      {
+        source: "/providers/:path*",
+        destination: "/admin/providers/:path*",
+        permanent: true,
+      },
+      { source: "/ceiling", destination: "/admin/ceiling", permanent: true },
+      {
+        source: "/ceiling/:path*",
+        destination: "/admin/ceiling/:path*",
+        permanent: true,
+      },
+      { source: "/settings", destination: "/admin/settings", permanent: true },
+      {
+        source: "/workspace-secrets",
+        destination: "/admin/workspace-secrets",
+        permanent: true,
+      },
+      { source: "/audit", destination: "/admin/audit", permanent: true },
+      {
+        source: "/audit/auth",
+        destination: "/admin/audit/auth",
+        permanent: true,
+      },
+      {
+        source: "/audit/config",
+        destination: "/admin/audit/config",
+        permanent: true,
+      },
+    ];
+  },
   /** The whole agent API, under this site's own origin: no CORS, no key in the browser. */
   async rewrites() {
     return [

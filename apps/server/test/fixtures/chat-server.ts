@@ -119,6 +119,37 @@ const assistant = await app.builder.agents.create(
   actor,
 )
 if (!("spec" in assistant)) throw new Error("The fixture agent did not compile")
+// Studio's Admin tests need a builder and a workspace admin. Chat leaves this unset, so isolation stays off there.
+if (origin) {
+  const passwordHash = await Password.hash("chat-fixture-password")
+  const builderID = Id.create("user")
+  const workspaceAdminID = Id.create("user")
+  await identity.createUser({
+    id: builderID,
+    email: "builder@example.com",
+    name: "Builder",
+    role: "contributor",
+    passwordHash,
+    disabled: false,
+    createdAt: now,
+    updatedAt: now,
+  })
+  await identity.createUser({
+    id: workspaceAdminID,
+    email: "workspace-admin@example.com",
+    name: "Workspace Admin",
+    role: "contributor",
+    passwordHash,
+    disabled: false,
+    createdAt: now,
+    updatedAt: now,
+  })
+  const current = app.builder.settings.get()
+  const saved = await app.builder.settings.update({ ...current, workspaces: { enforce: true } }, actor)
+  if ("errors" in saved || "conflict" in saved) throw new Error("The fixture could not turn on workspace isolation")
+  await app.builder.workspaces.joinDefault(builderID, "builder")
+  await app.builder.workspaces.joinDefault(workspaceAdminID, "admin")
+}
 const server = Server.listen(app, { hostname: "127.0.0.1", port: Number(process.env.CHAT_FIXTURE_PORT ?? 3148) })
 console.log(`Chat fixture ready: ${server.url.origin}`)
 
