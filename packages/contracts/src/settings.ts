@@ -113,12 +113,14 @@ export const Info = z.object({
   maxTokensCeiling: z.number().int().positive().default(1_000_000),
   /**
    * Summarize older steps once the estimated prompt size passes `triggerTokens`. Keeps `keepRecent` messages. Unset,
-   * the trigger follows the model's recorded context window, or is 24000 when none is recorded.
+   * the trigger follows the model's recorded context window, or is 24000 when none is recorded. `model` is the
+   * admin-chosen model that writes those summaries; unset uses the agent's own model and does not prepare early.
    */
   compaction: z
     .object({
       triggerTokens: z.number().int().positive().optional(),
       keepRecent: z.number().int().positive().default(8),
+      model: ModelChoice.Fallback.optional(),
     })
     .prefault({}),
   /** Tool output longer than this is cut in the middle before the model sees it. */

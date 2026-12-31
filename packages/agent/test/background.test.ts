@@ -234,7 +234,7 @@ describe("background children", () => {
     const info = await dead.engine.start({ task: "go" })
     await until(() => dead.parent.requests.length === 2 && hung === 2)
     await Bun.sleep(10)
-    expect((await store.lastCheckpoint(info.id))?.format).toBe(5)
+    expect((await store.lastCheckpoint(info.id))?.format).toBe(6)
 
     time += 60_000
     const next = setup({

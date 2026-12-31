@@ -314,6 +314,11 @@ describe("Compaction in parts", () => {
     expect(requests).toHaveLength(2)
   })
 
+  test("prepareAt is about 80% of the trigger", () => {
+    expect(Compaction.prepareAt(1000)).toBe(800)
+    expect(Compaction.prepareAt(Compaction.DEFAULT_TRIGGER_TOKENS)).toBe(19_200)
+  })
+
   test("asks nothing of a window too small for its own instructions", async () => {
     const { model, requests } = ScriptedModel.create([{ text: GOOD }])
     const compacted = await Compaction.compact(history([filler(2400)]), model, {
@@ -323,5 +328,66 @@ describe("Compaction in parts", () => {
     })
     expect(compacted).toBeUndefined()
     expect(requests).toHaveLength(0)
+  })
+})
+
+describe("Compaction.prepare", () => {
+  test("a prepared summary is applied when the messages it covers are unchanged", async () => {
+    const summarizer = ScriptedModel.create([{ text: GOOD }])
+    const prepared = await Compaction.prepare(history(), summarizer.model, { keepRecent: 2 })
+    expect(prepared?.summary).toBe(GOOD)
+    expect(summarizer.requests).toHaveLength(1)
+    const none = ScriptedModel.create([])
+    const result = await Compaction.compact(history(), none.model, {
+      triggerTokens: 100,
+      keepRecent: 2,
+      prepared,
+    })
+    expect(none.requests).toHaveLength(0)
+    expect(result?.removed).toBe(3)
+    expect(result?.messages[2]?.content).toBe(`[Summary of earlier steps]\n${GOOD}`)
+  })
+
+  test("a prepared summary is applied after clearing names stored results", async () => {
+    const messages: Model.Message[] = [
+      { role: "system", content: "system" },
+      { role: "user", content: "task" },
+      {
+        role: "assistant",
+        content: null,
+        toolCalls: [{ id: "c1", name: "page", arguments: "{}" }],
+      },
+      { role: "tool", callID: "c1", content: big },
+      { role: "assistant", content: big },
+      { role: "user", content: "recent 1" },
+      { role: "assistant", content: "recent 2" },
+    ]
+    const summarizer = ScriptedModel.create([{ text: GOOD }])
+    const prepared = await Compaction.prepare(messages, summarizer.model, { keepRecent: 2 })
+    const none = ScriptedModel.create([])
+    const result = await Compaction.compact(messages, none.model, {
+      triggerTokens: 100,
+      keepRecent: 2,
+      prepared,
+      clear: async (message) => ({ ...message, content: "[cleared res_1]", resultID: "res_1" }),
+      restore: async (message) => (message.resultID ? { ...message, content: big } : message),
+    })
+    expect(none.requests).toHaveLength(0)
+    expect(result?.messages[2]?.content).toBe(`[Summary of earlier steps]\n${GOOD}`)
+  })
+
+  test("a prepared summary is discarded when the messages it covers have changed", async () => {
+    const summarizer = ScriptedModel.create([{ text: GOOD }])
+    const prepared = await Compaction.prepare(history(), summarizer.model, { keepRecent: 2 })
+    const changed = history()
+    changed[2] = { role: "assistant", content: `${big} changed` }
+    const again = ScriptedModel.create([{ text: GOOD }])
+    const result = await Compaction.compact(changed, again.model, {
+      triggerTokens: 100,
+      keepRecent: 2,
+      prepared,
+    })
+    expect(again.requests).toHaveLength(1)
+    expect(result?.removed).toBe(3)
   })
 })

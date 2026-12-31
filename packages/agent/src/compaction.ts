@@ -9,6 +9,8 @@ const MIN_SUMMARY_CHARS = 40
 export const DEFAULT_TRIGGER_TOKENS = 24_000
 /** The share of a window's room for the prompt that is filled before compacting; the rest covers chars/4 error. */
 const TRIGGER_SHARE = 0.7
+/** Start preparing a summary once the prompt reaches this share of the trigger, so the run need not wait at it. */
+export const PREPARE_SHARE = 0.8
 /** A split message is read in pieces of at least this many characters, or a quarter as many as a call has tokens. */
 const MIN_PIECE_CHARS = 200
 
@@ -17,6 +19,14 @@ export function triggerFor(configured: number | undefined, room: number | undefi
   if (configured !== undefined) return configured
   return room === undefined ? DEFAULT_TRIGGER_TOKENS : Math.max(0, Math.floor(room * TRIGGER_SHARE))
 }
+
+/** The size at which a summary is prepared, before the trigger itself. */
+export function prepareAt(triggerTokens: number): number {
+  return Math.floor(triggerTokens * PREPARE_SHARE)
+}
+
+/** A summary written ahead of the trigger, bound to the messages it covers. */
+export type Prepared = { summary: string; covered: string }
 
 type Measured = { tokens: number; messageCount: number }
 
@@ -34,26 +44,30 @@ type Measured = { tokens: number; messageCount: number }
  * the caller appends the current list again. No summary call passes `maxRequestTokens`: what does not fit one call is
  * summarized in parts, oldest first, each merged into the summary of those before it.
  */
+type CompactOptions = {
+  triggerTokens: number
+  keepRecent: number
+  measured?: Measured
+  signal?: AbortSignal
+  keep?: number
+  maxRequestTokens?: number
+  /**
+   * What takes a result's place once it can be read again, or the result itself when it cannot: the default. Called
+   * in order, only for results not yet cleared.
+   */
+  clear?: (message: Model.ToolMessage, tool: string | undefined) => Promise<Model.ToolMessage>
+  /** A result cleared earlier, as the summarizer is to read it. */
+  restore?: (message: Model.ToolMessage, tool: string | undefined) => Promise<Model.ToolMessage>
+  /** Checks the summary of one part before the next call is handed it. */
+  screen?: (summary: string) => Promise<string>
+  /** A summary prepared earlier. Used only when it still covers the same messages. */
+  prepared?: Prepared
+}
+
 export async function compact(
   messages: Model.Message[],
   model: Model.Info,
-  options: {
-    triggerTokens: number
-    keepRecent: number
-    measured?: Measured
-    signal?: AbortSignal
-    keep?: number
-    maxRequestTokens?: number
-    /**
-     * What takes a result's place once it can be read again, or the result itself when it cannot: the default. Called
-     * in order, only for results not yet cleared.
-     */
-    clear?: (message: Model.ToolMessage, tool: string | undefined) => Promise<Model.ToolMessage>
-    /** A result cleared earlier, as the summarizer is to read it. */
-    restore?: (message: Model.ToolMessage, tool: string | undefined) => Promise<Model.ToolMessage>
-    /** Checks the summary of one part before the next call is handed it. */
-    screen?: (summary: string) => Promise<string>
-  },
+  options: CompactOptions,
 ): Promise<{ removed: number; messages: Model.Message[]; kept?: number } | undefined> {
   if (estimate(messages, options.measured) <= options.triggerTokens) return undefined
   const cut = boundary(messages, Math.max(2, messages.length - options.keepRecent))
@@ -67,7 +81,13 @@ export async function compact(
   const old = await originals(messages, cleared, cut, options.keep, options.restore)
   if (old.length < 2) return unsummarized
 
-  const summary = await summarize(model, old, options)
+  // Bind to the conversation as prepare saw it, before this call cleared results and named their IDs.
+  const now = await covered(messages, options)
+  const ready =
+    now !== undefined && options.prepared?.covered === now && usable(options.prepared.summary)
+      ? options.prepared.summary
+      : undefined
+  const summary = ready ?? (await summarize(model, old, options))
   if (summary === undefined) return unsummarized
 
   const history: Model.Message[] = [
@@ -78,6 +98,32 @@ export async function compact(
   ]
   const at = options.keep === undefined || options.keep < 2 ? options.keep : inside ? 3 : options.keep - cut + 3
   return { removed: old.length, ...rewritten(messages, history, at) }
+}
+
+/**
+ * Writes the summary compact would need, without changing the conversation. Does not store or clear results: the run
+ * still uses them until the trigger. Undefined when there is nothing to summarize or the reply is unusable.
+ */
+export async function prepare(
+  messages: Model.Message[],
+  model: Model.Info,
+  options: Omit<CompactOptions, "triggerTokens" | "measured" | "clear" | "prepared">,
+): Promise<Prepared | undefined> {
+  const cut = boundary(messages, Math.max(2, messages.length - options.keepRecent))
+  const old = await originals(messages, messages, cut, options.keep, options.restore)
+  if (old.length < 2) return undefined
+  const summary = await summarize(model, old, options)
+  return summary === undefined ? undefined : { summary, covered: JSON.stringify(old) }
+}
+
+/** The messages a summary prepared now would cover, as `prepare` records them. */
+export async function covered(
+  messages: Model.Message[],
+  options: Pick<CompactOptions, "keepRecent" | "keep" | "restore">,
+): Promise<string | undefined> {
+  const cut = boundary(messages, Math.max(2, messages.length - options.keepRecent))
+  const old = await originals(messages, messages, cut, options.keep, options.restore)
+  return old.length < 2 ? undefined : JSON.stringify(old)
 }
 
 /** A new history without its task list notices, and where the message at `keep` is in it. */
@@ -164,13 +210,18 @@ async function summarize(
     const reply = await model.generate({ messages: request([...before, ...part]), signal: options.signal })
     const text = reply.message.content?.trim() ?? ""
     // A cut-off or refused summary would silently replace history with part of it, or with none.
-    if (reply.finishReason === "length" || reply.refusal !== undefined || text.length < MIN_SUMMARY_CHARS)
-      return undefined
-    if (!Prompts.SUMMARY_SECTIONS.every((name) => new RegExp(`^#{1,6}[ \\t]*\\**${name}\\b`, "im").test(text)))
-      return undefined
+    if (reply.finishReason === "length" || reply.refusal !== undefined || !usable(text)) return undefined
     summary = (split || rest.length) && options.screen ? await options.screen(text) : text
   }
   return summary
+}
+
+/** A summary long enough and with every required section; one without them never replaces history. */
+function usable(text: string) {
+  return (
+    text.length >= MIN_SUMMARY_CHARS &&
+    Prompts.SUMMARY_SECTIONS.every((name) => new RegExp(`^#{1,6}[ \\t]*\\**${name}\\b`, "im").test(text))
+  )
 }
 
 /** How many of the oldest messages go in one call: all, else whole steps, else one message, else none. */

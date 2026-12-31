@@ -140,7 +140,8 @@ export function create(deps: Input): Host.Options {
       ]
     },
     settings: (agent?: Host.Choice): Host.Settings => {
-      const base = { ...deps.settings(), ...(agent as ReleasedAgent | undefined)?.release }
+      const stored = { ...deps.settings(), ...(agent as ReleasedAgent | undefined)?.release }
+      const base = { ...stored, compaction: resolvedCompaction(stored.compaction) }
       const switched = (agent as Agent.Info | undefined)?.approvedSwitch
       const fallbacks = (switched?.alternatives ?? agent?.fallbacks ?? []).flatMap((fallback) => {
         const record = providerRecords.get(fallback.provider)
@@ -192,5 +193,33 @@ export function create(deps: Input): Host.Options {
     },
     redactEphemeral: (runID, event) => ephemeral.redact(runID, event),
     flushEphemeral: (runID) => ephemeral.flush(runID),
+  }
+
+  /** The admin-chosen summary model, resolved only to the provider they named. Unset or unusable: the agent's model. */
+  function resolvedCompaction(compaction: Settings.Info["compaction"]): Host.Settings["compaction"] {
+    const { triggerTokens, keepRecent, model } = compaction
+    const chosen = model === undefined ? undefined : modelSettings(model.provider, model.model)
+    return {
+      ...(triggerTokens === undefined ? {} : { triggerTokens }),
+      keepRecent,
+      ...(chosen ? { model: chosen } : {}),
+    }
+  }
+
+  function modelSettings(providerID: string, model: string): Host.ModelSettings | undefined {
+    const record = providerRecords.get(providerID)
+    const apiKey = providerKeys.get(providerID)
+    if (!record || apiKey === undefined) return undefined
+    const price = record.info.pricing?.[model]
+    return {
+      kind: record.info.kind,
+      api: record.info.api,
+      providerID,
+      model,
+      capabilities: ModelCapabilities.of(record.info, model),
+      apiKey,
+      ...(record.info.baseUrl ? { baseURL: record.info.baseUrl } : {}),
+      ...(price ? { price } : {}),
+    }
   }
 }

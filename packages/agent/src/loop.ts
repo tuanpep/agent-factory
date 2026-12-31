@@ -115,9 +115,10 @@ export interface Options {
   maxSteps: number
   /**
    * Compact the history once the last request used more than `triggerTokens` input tokens. Off when unset; without
-   * `triggerTokens`, the trigger follows the model's context window (`Compaction.triggerFor`).
+   * `triggerTokens`, the trigger follows the model's context window (`Compaction.triggerFor`). `model` writes the
+   * summary; when set, one is prepared from about 80% of the trigger.
    */
-  compaction?: { triggerTokens?: number; keepRecent: number }
+  compaction?: { triggerTokens?: number; keepRecent: number; model?: Model.Info }
   /**
    * The model's context window. When set, each request is chosen to fit it (see `ContextSelect`), the choice is
    * recorded, and the run stops before a call whose mandatory content cannot fit. Unset sends everything.
@@ -254,7 +255,7 @@ export interface StartedCall {
  * The newest checkpoint version this process continues. Raise it when an older process could not continue one
  * correctly: it then leaves the run for a newer one.
  */
-export const CHECKPOINT_FORMAT = 5
+export const CHECKPOINT_FORMAT = 6
 
 /** How many times one answer or tool request that reached the output limit is asked for again. */
 export const MAX_CONTINUATIONS = 2
@@ -319,6 +320,11 @@ export interface Checkpoint {
    * that does not know it would finish without their answers.
    */
   background?: BackgroundChild[]
+  /**
+   * A summary written before the trigger, applied at the next step boundary if the messages it covers are unchanged.
+   * A process that does not know it would summarize again with the agent's model.
+   */
+  preparedSummary?: Compaction.Prepared
 }
 
 type Submission = { findings: Guard.Finding[]; records?: Transform.Entry[] } & (
@@ -775,6 +781,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       cut: _cut,
       taken: _taken,
       background: _background,
+      preparedSummary: _preparedSummary,
       completion,
       ...record
     } = state
@@ -1676,15 +1683,16 @@ function asksBackground(call: Model.ToolCall): boolean {
 
 function snapshot(state: State): Checkpoint {
   // Only what a run holds decides which processes may continue it: more than one correction, a cut-off reply, rules.
-  const format = state.background
-    ? CHECKPOINT_FORMAT
-    : state.completion?.earlier
-      ? 4
-      : state.cut
-        ? 3
-        : state.completion
-          ? 2
-          : 1
+  const format =
+    state.background || state.preparedSummary
+      ? CHECKPOINT_FORMAT
+      : state.completion?.earlier
+        ? 4
+        : state.cut
+          ? 3
+          : state.completion
+            ? 2
+            : 1
   return { ...structuredClone(state), format }
 }
 
@@ -1700,6 +1708,8 @@ type Memory = {
   trimmed?: Map<string, Guard.Outcome>
   signature?: string
   repeats: number
+  /** A summary being written ahead of the trigger. */
+  preparing?: Promise<Compaction.Prepared | undefined>
 }
 type StepOutcome =
   | { kind: "done"; presentation?: Presentation.Info }
@@ -1990,22 +2000,32 @@ async function generate(
   if (options.compaction) {
     const room = budget ? budget.windowTokens - budget.responseTokens : undefined
     const trigger = Compaction.triggerFor(options.compaction.triggerTokens, room)
-    const compacted = await Compaction.compact(state.messages, options.model, {
-      ...options.compaction,
+    const compactAt = room === undefined ? trigger : Math.min(trigger, room - (memory.measured ? 0 : tools))
+    const compactOptions = {
+      triggerTokens: compactAt,
+      keepRecent: options.compaction.keepRecent,
       // A window smaller than the trigger compacts sooner. A measured size already counts the tool definitions.
       ...(room === undefined
-        ? { triggerTokens: trigger }
+        ? {}
         : {
-            triggerTokens: Math.min(trigger, room - (memory.measured ? 0 : tools)),
             keep: state.context!.task,
             maxRequestTokens: room,
           }),
       measured: memory.measured,
       signal: options.signal,
-      clear: (message, tool) => clearedResult(options, message, tool),
-      restore: (message, tool) => restoredResult(options, message, tool),
-      screen: (summary) => scrub(options, summary),
+      clear: (message: Model.ToolMessage, tool: string | undefined) => clearedResult(options, message, tool),
+      restore: (message: Model.ToolMessage, tool: string | undefined) => restoredResult(options, message, tool),
+      screen: (summary: string) => scrub(options, summary),
+    }
+    const summaryModel = options.compaction.model ? counting(options.compaction.model, state) : options.model
+    const size = Compaction.estimate(state.messages, memory.measured)
+    if (options.compaction.model)
+      await readySummary(options, state, memory, compactOptions, summaryModel, compactAt, size)
+    const compacted = await Compaction.compact(state.messages, summaryModel, {
+      ...compactOptions,
+      ...(state.preparedSummary ? { prepared: state.preparedSummary } : {}),
     })
+    if (size > compactAt) delete state.preparedSummary
     // Clearing may have stored the first result, which brings `read_result` with it.
     definitions = definitionsOf(options)
     if (compacted) {
@@ -3673,6 +3693,55 @@ function shownAnswer(
   } catch {
     return { answer: raw }
   }
+}
+
+/** Counts a compaction model's usage toward the run, so a cheaper summary still spends the budget. */
+function counting(model: Model.Info, state: State): Model.Info {
+  const take = (response: Model.Response) => {
+    if (response.usage) state.usage = TokenUsage.add(state.usage, TokenUsage.of(response.usage))
+    return response
+  }
+  return {
+    ...model,
+    generate: async (request) => take(await model.generate(request)),
+    ...(model.stream ? { stream: async (request, onDelta) => take(await model.stream!(request, onDelta)) } : {}),
+  }
+}
+
+/**
+ * At a step boundary: wait for a summary already being prepared when the trigger is reached, or start preparing once
+ * the prompt is about 80% of the way there. The agent step that follows does not wait.
+ */
+async function readySummary(
+  options: Options,
+  state: State,
+  memory: Memory,
+  compactOptions: {
+    keepRecent: number
+    keep?: number
+    maxRequestTokens?: number
+    signal?: AbortSignal
+    restore?: (message: Model.ToolMessage, tool: string | undefined) => Promise<Model.ToolMessage>
+    screen?: (summary: string) => Promise<string>
+  },
+  model: Model.Info,
+  compactAt: number,
+  size: number,
+) {
+  if (size > compactAt) {
+    if (memory.preparing) {
+      state.preparedSummary = (await memory.preparing) ?? state.preparedSummary
+      delete memory.preparing
+    }
+    return
+  }
+  if (size < Compaction.prepareAt(compactAt)) return
+  const covered = await Compaction.covered(state.messages, compactOptions)
+  if (!covered || state.preparedSummary?.covered === covered || memory.preparing) return
+  memory.preparing = Compaction.prepare(state.messages, model, compactOptions).catch(() => undefined)
+  void memory.preparing.then((prepared) => {
+    if (prepared) state.preparedSummary = prepared
+  })
 }
 
 /** Adds citations not already recorded for the same document passage, keeping first-seen order. */

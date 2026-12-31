@@ -44,7 +44,7 @@ export interface Behavior {
   permissionTimeoutMs: number
   /** What an unattended run does when a tool asks for approval or a question. Defaults to `reject`. */
   unattendedOnAsk?: SettingsContract.Info["unattended"]["onAsk"]
-  compaction?: { triggerTokens?: number; keepRecent: number }
+  compaction?: { triggerTokens?: number; keepRecent: number; model?: Model.Info }
   /** The model's context window, when known. See `Loop.Options.context`. */
   context?: ContextSelect.Window
   toolOutputMaxChars?: number
@@ -90,7 +90,7 @@ export interface Options {
   ruleset?: PermissionContract.Ruleset
   permissionTimeoutMs?: number
   unattendedOnAsk?: SettingsContract.Info["unattended"]["onAsk"]
-  compaction?: { triggerTokens?: number; keepRecent: number }
+  compaction?: { triggerTokens?: number; keepRecent: number; model?: Model.Info }
   context?: ContextSelect.Window
   toolOutputMaxChars?: number
   repeatLimit?: number

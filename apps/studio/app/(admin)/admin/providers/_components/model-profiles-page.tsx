@@ -13,6 +13,7 @@ import {
 } from "@/app/_components/platform-settings";
 import { client } from "@/app/_lib/client";
 import { useResource } from "@/app/_lib/use-request";
+import { CompactionModelSection } from "./compaction-model-section";
 import { ModelProfilesSection } from "./model-profiles-section";
 
 function ModelProfilesForm({
@@ -27,12 +28,19 @@ function ModelProfilesForm({
   onReload: () => void;
 }) {
   const [profiles, setProfiles] = useState(() => settings.modelProfiles ?? []);
+  const [compactionModel, setCompactionModel] = useState(
+    () => settings.compaction.model,
+  );
   const providers = useResource("provider.list", () => client.provider.list());
 
   function submit(event: FormEvent) {
     event.preventDefault();
     void form.save(() =>
-      client.settings.update({ ...settings, modelProfiles: profiles }),
+      client.settings.update({
+        ...settings,
+        modelProfiles: profiles,
+        compaction: { ...settings.compaction, model: compactionModel },
+      }),
     );
   }
 
@@ -49,6 +57,16 @@ function ModelProfilesForm({
           onChange={(next) => {
             form.touched();
             setProfiles(next);
+          }}
+        />
+        <CompactionModelSection
+          model={compactionModel}
+          providers={providers.data ?? []}
+          issues={form.issues}
+          disabled={form.pending}
+          onChange={(next) => {
+            form.touched();
+            setCompactionModel(next);
           }}
         />
         <SettingsSubmit form={form} />

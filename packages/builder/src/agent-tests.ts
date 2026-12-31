@@ -333,7 +333,7 @@ export function create(deps: Input) {
         })),
       ...(model === "scripted" ? { model: scripted() } : {}),
       settings: (agent?: Host.Choice): Host.Settings => {
-        const base = {
+        const stored = {
           ...deps.settings(),
           ...(agent as ReleasedAgent | undefined)?.release,
           // Test cases run one at a time on their own engine, outside the platform's run limits.
@@ -341,6 +341,36 @@ export function create(deps: Input) {
           ...(isolation.permissionTimeoutSeconds === undefined
             ? {}
             : { permissionTimeoutSeconds: isolation.permissionTimeoutSeconds }),
+        }
+        const choice = stored.compaction.model
+        const summary =
+          choice === undefined
+            ? undefined
+            : (() => {
+                const info = deps.provider(choice.provider)
+                const apiKey = deps.providerKey(choice.provider)
+                if (!info || apiKey === undefined) return undefined
+                const price = info.pricing?.[choice.model]
+                return {
+                  kind: info.kind,
+                  api: info.api,
+                  providerID: choice.provider,
+                  model: choice.model,
+                  capabilities: ModelCapabilities.of(info, choice.model),
+                  apiKey,
+                  ...(info.baseUrl ? { baseURL: info.baseUrl } : {}),
+                  ...(price ? { price } : {}),
+                }
+              })()
+        const base = {
+          ...stored,
+          compaction: {
+            ...(stored.compaction.triggerTokens === undefined
+              ? {}
+              : { triggerTokens: stored.compaction.triggerTokens }),
+            keepRecent: stored.compaction.keepRecent,
+            ...(summary ? { model: summary } : {}),
+          },
         }
         if (!agent?.provider) return base
         const info = deps.provider(agent.provider)

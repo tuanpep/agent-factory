@@ -3953,6 +3953,13 @@
       "model": "Mô hình",
       "remove": "Xóa",
       "removeLabel": "Xóa hồ sơ mô hình {name}"
+    },
+    "compactionModel": {
+      "title": "Mô hình nén hội thoại",
+      "description": "Viết tóm tắt hội thoại. Nhà cung cấp khác chỉ nhận hội thoại khi bạn chọn tại đây. Tắt để giữ tóm tắt trên mô hình của tác tử.",
+      "enable": "Chuẩn bị tóm tắt sớm bằng mô hình này",
+      "provider": "Nhà cung cấp",
+      "model": "Mô hình"
     }
   },
   "Reviews": {

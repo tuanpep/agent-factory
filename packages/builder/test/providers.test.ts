@@ -492,6 +492,30 @@ describe("managed model providers", () => {
     expect(ctx.builder.providers.get(provider.id)).toBeUndefined()
   })
 
+  test("a compaction model must name a known provider, and that provider cannot be removed", async () => {
+    await using ctx = await setup({ secretKeyring: keyring(), configuredModel: true })
+    const settings = ctx.builder.settings.get()
+    expect(
+      await ctx.builder.settings.update({
+        ...settings,
+        compaction: { ...settings.compaction, model: { provider: Id.create("provider"), model: "mini" } },
+      }),
+    ).toMatchObject({ errors: [{ path: ["compaction", "model", "provider"] }] })
+    const provider = await createdProvider(
+      ctx.builder,
+      createInput({ name: "Cheap", models: ["mini"], apiKey: "sk-compaction" }),
+    )
+    const current = ctx.builder.settings.get()
+    const saved = await ctx.builder.settings.update({
+      ...current,
+      compaction: { ...current.compaction, model: { provider: provider.id, model: "mini" } },
+    })
+    expect(saved).toMatchObject({ compaction: { model: { provider: provider.id, model: "mini" } } })
+    expect(await ctx.builder.providers.remove(provider.id)).toEqual({
+      errors: [{ path: ["id"], message: "Used by the compaction model" }],
+    })
+  })
+
   test("provider model prices record cached-aware cost in run usage", async () => {
     const apiKey = "sk-provider-secret"
     const seen: { model?: string; authorization: string | null; path: string }[] = []

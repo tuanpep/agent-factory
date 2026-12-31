@@ -54,6 +54,8 @@ export function create(deps: Input) {
         if (profileErrors.length) return { errors: profileErrors }
         const switchErrors = settingSwitchErrors(next.providerSwitch)
         if (switchErrors.length) return { errors: switchErrors }
+        const compactionErrors = settingCompactionErrors(next.compaction.model)
+        if (compactionErrors.length) return { errors: compactionErrors }
         const expectedRevision = input.revision ?? deps.revision()
         let entry: Revision.Entry<Settings.Info>
         try {
@@ -109,6 +111,23 @@ export function create(deps: Input) {
   function settingSwitchErrors(next: Settings.Info["providerSwitch"]): FieldError[] {
     if (!next || Hash.sha256(next) === Hash.sha256(deps.settings().providerSwitch ?? null)) return []
     return ProviderSwitch.settingErrors(next, (id) => deps.provider(id))
+  }
+
+  /** The summary model is an admin choice: an unknown provider or model is refused, never replaced. */
+  function settingCompactionErrors(model: Settings.Info["compaction"]["model"]): FieldError[] {
+    if (!model) return []
+    const before = deps.settings().compaction.model
+    if (before && Hash.sha256(before) === Hash.sha256(model)) return []
+    const info = deps.provider(model.provider)
+    if (!info)
+      return [{ path: ["compaction", "model", "provider"], message: `Unknown model provider '${model.provider}'` }]
+    if (info.models.includes(model.model)) return []
+    return [
+      {
+        path: ["compaction", "model", "model"],
+        message: `Model '${model.model}' is not available in provider '${info.name}'`,
+      },
+    ]
   }
 
   /** Only new or changed profiles are checked, so a provider edit never blocks saving other settings. */
