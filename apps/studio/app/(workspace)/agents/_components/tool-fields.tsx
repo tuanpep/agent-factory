@@ -247,9 +247,12 @@ export function ToolFields({
               tool.source === "toolbox"
                 ? toolboxes.find((item) => item.id === tool.ref)
                 : undefined;
+            const hiddenToolbox = tool.source === "toolbox" && !toolbox;
             const name =
               tool.source === "toolbox"
-                ? `${toolbox?.name ?? tool.ref} ${formatSelector(tool.version ?? "")}`
+                ? hiddenToolbox
+                  ? t("privateToolbox")
+                  : `${toolbox?.name ?? tool.ref} ${formatSelector(tool.version ?? "")}`
                 : tool.ref;
             const coverage =
               tool.tools.length === 0
@@ -292,7 +295,11 @@ export function ToolFields({
                   removeDisabled={disabled}
                 >
                   <Stack gap="sm" style={{ flex: 1, minWidth: 0 }}>
-                    {tool.source === "toolbox" ? (
+                    {hiddenToolbox ? (
+                      <Text size="sm" c="dimmed">
+                        {t("privateToolboxHint")}
+                      </Text>
+                    ) : tool.source === "toolbox" ? (
                       <>
                         <ToolboxVersionFields
                           tool={tool}
@@ -314,7 +321,7 @@ export function ToolFields({
                     ) : (
                       <TagsInput {...onlyTools} />
                     )}
-                    {tool.source === "toolbox" && (
+                    {tool.source === "toolbox" && !hiddenToolbox && (
                       <Switch
                         label={t("discoverOnDemand")}
                         description={t("discoverHint")}

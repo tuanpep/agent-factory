@@ -146,6 +146,34 @@ function Harness({
   );
 }
 
+it("masks a draft toolbox the person cannot read", () => {
+  const hiddenID = "tbx_01900000-0000-7000-8000-000000000099";
+  render(
+    <Harness
+      initial={[
+        {
+          source: "toolbox",
+          ref: hiddenID,
+          version: 1,
+          tools: ["secret_lookup"],
+          discover: false,
+        },
+      ]}
+    />,
+  );
+  expect(screen.getByText("Private toolbox")).toBeInTheDocument();
+  expect(screen.queryByText(hiddenID)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Private toolbox/ }));
+  expect(
+    screen.getByText(
+      "This toolbox is private. Its name, ID and tools stay hidden.",
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(hiddenID)).toBeNull();
+  expect(screen.queryByText("secret_lookup")).toBeNull();
+  expect(mocks.versions).not.toHaveBeenCalled();
+});
+
 it("expands a toolbox card, updates its pin, toggles discover and removes it", async () => {
   const onChange = vi.fn();
   render(

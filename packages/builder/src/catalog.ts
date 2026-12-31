@@ -17,16 +17,15 @@ export function create(deps: Input) {
     catalogTools: (query, actor) =>
       workspaces.scoped(
         "toolbox",
-        deps.toolboxes.catalogTools(query),
+        deps.toolboxes.catalogTools(query, actor),
         (tool) => tool.source.toolboxID,
         actor,
         query?.workspaceID,
       ),
     catalogCategories: (actor, workspaceID) => {
-      if (!actor || !workspaces.enforced()) return deps.toolboxes.catalogCategories()
       const shown = workspaces.scoped(
         "toolbox",
-        deps.toolboxes.catalogTools(),
+        deps.toolboxes.catalogTools({}, actor),
         (tool) => tool.source.toolboxID,
         actor,
         workspaceID,
