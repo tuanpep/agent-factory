@@ -18,6 +18,10 @@ it("formats Vietnamese home strings", () => {
       typeof vi,
   });
   expect(t("Shell.nav.agent")).toBe("Trợ lý");
+  expect(t("Agent.assistantMissing")).toBe(
+    "Trợ lý công ty hiện không dùng được. Hãy chọn trợ lý khác, hoặc nhờ quản trị viên khôi phục.",
+  );
+  expect(t("Agent.activityLabel")).toBe("Việc đã làm");
   expect(t("Shell.settings")).toBe(sharedVi.Shell.settings);
   expect(t("App.name")).toBe("Yellow Duck Chat");
   expect(Object.keys(mergeMessages(sharedEn, en).App)).toContain("language");

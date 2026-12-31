@@ -140,7 +140,13 @@ export function ChatFooter({
           currentIssue?.kind === "uncertain" ||
           (!sessionID && !agent)
         }
-        error={currentIssue?.kind === "rejected" ? currentIssue.message : null}
+        error={
+          currentIssue?.kind === "rejected"
+            ? currentIssue.message === "This agent is unavailable."
+              ? t("assistantPaused")
+              : currentIssue.message
+            : null
+        }
       />
     </Box>
   );

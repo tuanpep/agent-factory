@@ -90,11 +90,21 @@ export function AgentConsole() {
   const key = history ? "runs" : library ? "library" : (sessionID ?? "new");
   const session = state.session;
   const wanted = search.get("agent");
+  const startingChat = !history && !library && sessionID === null;
+  const assistant = state.defaultAgent
+    ? state.agents.find((item) => item.name === state.defaultAgent)
+    : state.agents[0];
   const agent =
     state.agents.find((item) => item.id === chosen) ??
     state.agents.find((item) => item.id === wanted) ??
+    assistant ??
     state.agents[0];
-  const startingChat = !history && !library && sessionID === null;
+  const assistantMissing =
+    startingChat && !!state.defaultAgent && !assistant && !state.loading;
+  const [assistantSeen, setAssistantSeen] = useLocalStorage({
+    key: "chat-assistant-seen",
+    defaultValue: false,
+  });
   const composerAgent = startingChat
     ? agent
     : (state.agents.find((item) => item.id === session?.agentID) ?? agent);
@@ -385,6 +395,21 @@ export function AgentConsole() {
             )}
           </Group>
 
+          {startingChat && assistant && agent?.id === assistant.id && !assistantSeen && (
+            <Alert
+              color="blue"
+              mb="sm"
+              withCloseButton
+              onClose={() => setAssistantSeen(true)}
+            >
+              {t("assistantIntro", { name: assistant.name })}
+            </Alert>
+          )}
+          {assistantMissing && (
+            <Alert color="yellow" mb="sm">
+              {t("assistantMissing")}
+            </Alert>
+          )}
           {library ? (
             <LibraryPage agents={state.agents} onNavigate={navigate} />
           ) : (
