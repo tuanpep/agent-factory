@@ -10,7 +10,6 @@ import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
-import type { Knowledge } from "@xone/contracts/knowledge"
 import type { Provider } from "@xone/contracts/provider"
 import type { Registry } from "@xone/contracts/registry"
 import type { Release as ReleaseContract } from "@xone/contracts/release"
@@ -76,7 +75,11 @@ export interface Input {
     actor: Auth.Actor | undefined,
   ) => { existing?: T; workspaceID: string; taken?: boolean }
   foreignReferences: (spec: AgentSpecContract.Info, workspaceID: string) => FieldError[]
-  unusableReferences: (spec: AgentSpecContract.Info, actor: Auth.Actor, current?: AgentSpecContract.Info) => FieldError[]
+  unusableReferences: (
+    spec: AgentSpecContract.Info,
+    actor: Auth.Actor,
+    current?: AgentSpecContract.Info,
+  ) => FieldError[]
   compile: (
     spec: AgentSpecContract.Info,
     candidate?: AgentSpecContract.Info,
@@ -131,6 +134,7 @@ export function create(deps: Input) {
   const { workspaces, items, itemHistory, resolvedVersionOf, manifestItems, toolboxHeads, versionsOf } = deps
   const { semverOf, refreshConnections, requireAgentMaintainer, requireAgentRead } = deps
   const { versionRecordOfAgent, latestVersionOfAgent, importTarget, foreignReferences, compile } = deps
+  const { mayUseToolbox, unusableReferences } = deps
   const { compiledFor, withChildren, subagentCompiledErrors, switchApprovals, dependentFailure, freeze } = deps
   const { publishLabels, autoPromote, publishVersionFor, reloadAgentReleases, recordConfig } = deps
   const { serialize, refresh } = deps
@@ -597,7 +601,7 @@ export function create(deps: Input) {
             head.name.toLowerCase() === name.toLowerCase() &&
             here("toolbox", head.id) &&
             (!actor ||
-              deps.mayUseToolbox(head.id, actor) ||
+              mayUseToolbox(head.id, actor) ||
               existing?.tools.some((ref) => "toolbox" in ref && ref.toolbox === head.id)),
         )?.id,
     }
@@ -607,6 +611,7 @@ export function create(deps: Input) {
       // A manifest cannot express transforms or completion rules, so importing over an agent keeps the ones it has.
       {
         ...resolved.input,
+        tools: resolved.input.tools.map((ref) => (actor && existing && heldReference(ref, existing, actor)) || ref),
         ...(existing?.transforms ? { transforms: existing.transforms } : {}),
         ...(existing?.completion ? { completion: existing.completion } : {}),
       },
@@ -614,6 +619,23 @@ export function create(deps: Input) {
       actor,
       { publish: false },
     )
+  }
+
+  /**
+   * The reference `existing` already holds for a toolbox the person may not use, when an imported one means the same.
+   * An export names a version by its semver, so an unchanged file would otherwise read as adding the toolbox.
+   */
+  function heldReference(ref: AgentSpecContract.ToolRef, existing: AgentSpecContract.Info, actor: Auth.Actor) {
+    if (!("toolbox" in ref) || mayUseToolbox(ref.toolbox, actor)) return undefined
+    return existing.tools.find((held) => {
+      if (!("toolbox" in held) || held.toolbox !== ref.toolbox) return false
+      const record = versionsOf(held.toolbox).find((entry) => entry.version === held.version)
+      return (
+        record !== undefined &&
+        ref.version === semverOf(record) &&
+        Bun.deepEquals({ ...ref, version: held.version }, held)
+      )
+    })
   }
 
   async function agentConflict(cause: unknown, id: string): Promise<Saved> {

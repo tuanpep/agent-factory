@@ -51,6 +51,8 @@ export interface Input {
   toolboxHeads: ReadonlyMap<string, ToolboxStore.HeadRecord>
   versionsOf: (toolboxID: string) => ToolboxStore.VersionRecord[]
   canReadHead: (head: ToolboxStore.HeadRecord, actor: Auth.Actor) => boolean
+  /** Why a person may not run a draft with these tools. */
+  draftRefusal: (pins: readonly Toolbox.ToolPin[], actor: Auth.Actor) => string | undefined
   pickConnection: Awaited<ReturnType<typeof Connections.create>>["pickConnection"]
   connectionState: Awaited<ReturnType<typeof Connections.create>>["connectionState"]
   refreshConnections: () => Promise<void>
@@ -112,6 +114,8 @@ export function create(deps: Input) {
         refused.push({ path: ["routing"], message: cause.message })
         return undefined
       }))
+    const denied = agent && deps.draftRefusal(Engine.toolPins(agent), actor)
+    if (denied !== undefined) refused.push({ path: ["tools"], message: denied })
     const hiddenToolbox = (toolboxID: string) => {
       const head = toolboxHeads.get(toolboxID)
       return head !== undefined && !canReadHead(head, actor)
@@ -130,7 +134,7 @@ export function create(deps: Input) {
       return { ...body, fingerprint: Hash.sha256(body) }
     }
 
-    if (!agent) {
+    if (!agent || refused.length) {
       if (expectedDraftRevision !== undefined && expectedDraftRevision !== revision)
         throw new Engine.StaleDraftError(expectedDraftRevision, revision)
       return finish({

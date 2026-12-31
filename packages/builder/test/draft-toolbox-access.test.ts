@@ -78,7 +78,9 @@ async function setup(script: ScriptedModel.Reply[] = []) {
   const orders = box.id
   const share = (visibility: Toolbox.Visibility) =>
     builder.toolboxes.maintainers(orders, { maintainers: [admin.id as never], visibility }, admin)
-  const agent = await saved(builder.agents.createDraft(AgentSpec.Input.parse({ name: "helper", prompt: "Help." }), admin))
+  const agent = await saved(
+    builder.agents.createDraft(AgentSpec.Input.parse({ name: "helper", prompt: "Help." }), admin),
+  )
   await builder.agents.maintainers(agent.id, { maintainers: [ada.id as never] }, admin)
   const draftInput = (fields: object = {}): AgentSpec.SaveDraftInput => {
     const { id: _id, ...current } = builder.agents.get(agent.id)!.spec
@@ -174,11 +176,24 @@ test("a maintainer may keep a private tool someone else added, but not change wh
   expect(await ctx.saveDraft(ada, narrow)).toMatchObject(refused)
 })
 
+test("saving a draft refuses a knowledge base its author cannot search", async () => {
+  await using ctx = await setup()
+  const created = await ctx.builder.knowledge.create({ name: "notes", description: "", visibility: "private" }, admin)
+  if (!("base" in created)) throw new Error(JSON.stringify(created))
+  const { base } = created
+  expect(await ctx.saveDraft(ada, { knowledgeBases: [base.id] })).toMatchObject({
+    errors: [{ path: ["knowledgeBases", 0] }],
+  })
+  expect(await ctx.saveDraft(admin, { knowledgeBases: [base.id] })).toHaveProperty("draft")
+  expect(await ctx.saveDraft(ada, { prompt: "Help more." })).toHaveProperty("draft")
+})
+
 test("importing over a draft does not find a private toolbox by its name", async () => {
   await using ctx = await setup()
   await ctx.saveDraft(admin, ctx.withOrders)
   const manifest = (await ctx.builder.agents.export(ctx.agent.id, {}, admin))!
-  const value = "manifest" in manifest ? manifest.manifest : manifest
+  if ("errors" in manifest) throw new Error(JSON.stringify(manifest))
+  const value = { manifest: manifest.manifest }
   // Someone who already has the tool in the draft may import it back.
   expect(await ctx.builder.agents.import(value, ada)).toHaveProperty("spec")
   await ctx.saveDraft(ada, { tools: [] })

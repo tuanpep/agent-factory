@@ -31,7 +31,11 @@ export interface Input {
   versionRecordOfAgent: (agentID: string, version: number) => AgentStore.VersionRecord | undefined
   latestVersionOfAgent: (agentID: string) => AgentStore.VersionRecord | undefined
   foreignReferences: (spec: AgentSpecContract.Info, workspaceID: string) => FieldError[]
-  unusableReferences: (spec: AgentSpecContract.Info, actor: Auth.Actor, current?: AgentSpecContract.Info) => FieldError[]
+  unusableReferences: (
+    spec: AgentSpecContract.Info,
+    actor: Auth.Actor,
+    current?: AgentSpecContract.Info,
+  ) => FieldError[]
   /** Compiles a spec without keeping the result; `candidate` stands in for the subagent with its ID. */
   compile: (spec: AgentSpecContract.Info, candidate?: AgentSpecContract.Info) => object | { errors: FieldError[] }
   switchApprovals: () => ProviderSwitch.Approvals
