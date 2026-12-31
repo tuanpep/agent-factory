@@ -53,7 +53,7 @@ const page = (path = "/agents") =>
   proxy(new NextRequest(`http://localhost:3002${path}`));
 
 it("sends a fresh nonce CSP with strict-dynamic on page responses", async () => {
-  const first = page();
+  const first = await page();
   const policy = first.headers.get("content-security-policy") ?? "";
   const nonce = policy.match(/'nonce-([^']+)'/)?.[1];
   expect(nonce).toBeTruthy();
@@ -64,15 +64,17 @@ it("sends a fresh nonce CSP with strict-dynamic on page responses", async () => 
   expect(policy).toContain("object-src 'none'");
   expect(policy).toContain("base-uri 'none'");
   expect(policy).toContain("frame-ancestors 'none'");
-  expect(page().headers.get("content-security-policy")).not.toBe(policy);
+  expect((await page()).headers.get("content-security-policy")).not.toBe(
+    policy,
+  );
 });
 
 it("allows eval only in development", async () => {
-  expect(page().headers.get("content-security-policy")).not.toContain(
+  expect((await page()).headers.get("content-security-policy")).not.toContain(
     "'unsafe-eval'",
   );
   vi.stubEnv("NODE_ENV", "development");
-  expect(page().headers.get("content-security-policy")).toContain(
+  expect((await page()).headers.get("content-security-policy")).toContain(
     "'unsafe-eval'",
   );
 });
@@ -102,13 +104,33 @@ it("forwards exactly the sign-in metadata paths outside /api", async () => {
   expect(config.matcher).toEqual(expect.arrayContaining(wellKnown));
 });
 
-it("checks the Host of the sign-in metadata like /api", () => {
+it("checks the Host of the sign-in metadata like /api", async () => {
   for (const path of wellKnown) {
     const call = (host: string) =>
       proxy(new NextRequest(`http://internal${path}`, { headers: { host } }));
-    expect(call("rebind.example:3002").status).toBe(403);
-    expect(call("localhost:3002").status).toBe(200);
+    expect((await call("rebind.example:3002")).status).toBe(403);
+    expect((await call("localhost:3002")).status).toBe(200);
   }
+});
+
+it("refuses an Admin address when the session is a builder", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        role: "contributor",
+        workspacesEnforced: true,
+        workspaces: [{ role: "builder" }],
+      }),
+    ),
+  );
+  const refused = await proxy(
+    new NextRequest("http://localhost:3002/admin/users", {
+      headers: { cookie: "xone_session=token" },
+    }),
+  );
+  expect(refused.status).toBe(403);
+  vi.unstubAllGlobals();
 });
 
 /** proxy.ts matches /api with case, so a rewrite that ignored it would forward /API/... unchecked. */

@@ -36,18 +36,83 @@ function pageWithCsp(request: NextRequest) {
   return response;
 }
 
+const WORKSPACE_ADMIN_PATHS = [
+  "/admin/members",
+  "/admin/teams",
+  "/admin/workspace-secrets",
+];
+
+function serverUrl() {
+  return (
+    process.env.XONE_SERVER_URL ??
+    `http://localhost:${process.env.XONE_PORT ?? "3001"}`
+  );
+}
+
+/** Admin pages are refused here, before the page renders. The API still enforces every route. */
+async function refuseAdmin(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+  if (pathname !== "/admin" && !pathname.startsWith("/admin/"))
+    return undefined;
+  const cookie = request.headers.get("cookie") ?? "";
+  const response = await fetch(`${serverUrl()}/api/auth/me`, {
+    headers: { cookie },
+    cache: "no-store",
+  }).catch(() => undefined);
+  if (!response || response.status === 401) {
+    const login = request.nextUrl.clone();
+    login.pathname = "/login";
+    login.search = `?next=${encodeURIComponent(pathname)}`;
+    return NextResponse.redirect(login);
+  }
+  if (!response.ok) return refusalPage(request, 403);
+  const me = (await response.json()) as {
+    role?: string;
+    workspacesEnforced?: boolean;
+    workspaces?: { role?: string }[];
+  };
+  const installAdmin = me.role === "admin";
+  const workspaceAdmin =
+    me.workspacesEnforced === true &&
+    (me.workspaces ?? []).some((item) => item.role === "admin");
+  const workspacePath =
+    pathname === "/admin" ||
+    WORKSPACE_ADMIN_PATHS.some(
+      (path) => pathname === path || pathname.startsWith(`${path}/`),
+    );
+  if (installAdmin || (workspaceAdmin && workspacePath)) return undefined;
+  return refusalPage(request, 403);
+}
+
+function refusalPage(request: NextRequest, status: number) {
+  const vietnamese = request.cookies.get("DX_LOCALE")?.value === "vi";
+  const title = vietnamese ? "Cần quyền quản trị" : "Admin role required";
+  const hint = vietnamese
+    ? "Trang này chỉ dành cho quản trị viên."
+    : "This page is limited to administrators.";
+  const response = new NextResponse(
+    `<!doctype html><html lang="${vietnamese ? "vi" : "en"}"><head><meta charset="utf-8"><title>${title}</title></head><body><h1>${title}</h1><p>${hint}</p><p><a href="/">${vietnamese ? "Về trang chủ" : "Go home"}</a></p></body></html>`,
+    { status, headers: { "content-type": "text/html; charset=utf-8" } },
+  );
+  return response;
+}
+
 /**
  * Runs before the /api and well-known rewrites. Refuses a page on another site a rebound DNS name (`Host`) and
  * cross-site writes (`Origin`); the server also enforces the session policy and cookie Origin checks, so this is
- * defense in depth. Page responses get a per-request nonce CSP.
+ * defense in depth. Page responses get a per-request nonce CSP. An Admin address is refused unless the session may
+ * open it.
  */
-export function proxy(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const forwarded =
     pathname === "/api" ||
     pathname.startsWith("/api/") ||
     WELL_KNOWN.includes(pathname);
-  if (!forwarded) return pageWithCsp(request);
+  if (!forwarded) {
+    const refused = await refuseAdmin(request);
+    return refused ?? pageWithCsp(request);
+  }
   const refusal = Hosts.refusal(
     {
       method: request.method,
@@ -77,6 +142,12 @@ export const config = {
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },
       ],
+    },
+    {
+      source: "/admin",
+    },
+    {
+      source: "/admin/:path*",
     },
   ],
 };

@@ -45,7 +45,7 @@ it("links each tab of an area to its route and marks the current one", () => {
 it("offers a contributor no strip where only one tab is open to them", () => {
   render(
     <AuthProvider value={session("contributor")}>
-      <AreaTabs area="limits" active="/ceiling" />
+      <AreaTabs area="limits" active="/admin/ceiling" />
     </AuthProvider>,
   );
   expect(screen.queryByRole("tablist")).toBeNull();
@@ -54,10 +54,10 @@ it("offers a contributor no strip where only one tab is open to them", () => {
 it("shows an admin the admin tabs", () => {
   render(
     <AuthProvider value={session("admin")}>
-      <AreaTabs area="limits" active="/ceiling" />
+      <AreaTabs area="limits" active="/admin/ceiling" />
     </AuthProvider>,
   );
   expect(
     screen.getByRole("tab", { name: "Platform guardrails" }),
-  ).toHaveAttribute("href", "/ceiling/guardrails");
+  ).toHaveAttribute("href", "/admin/ceiling/guardrails");
 });

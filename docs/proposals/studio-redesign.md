@@ -47,14 +47,14 @@ All URLs keep working. Merged destinations become tabs over the existing routes.
 | — | Home | Adds failed runs and unconfirmed writes to "Needs attention" |
 | Build | Agents · Tools · Library · Knowledge | Tools holds Toolboxes and Catalog as tabs. Library is the registry |
 | Operate | Runs · Reviews · Usage | Runs becomes investigation only |
-| Admin | People · Models · Limits · Settings | Models holds providers and model profiles. Limits holds the permission ceiling and platform guardrails. Settings holds single sign-on and the audit log (tool calls, sign-ins, configuration) |
+| Studio switch | Admin | Shown only to people who may open Admin. Company controls live at `/admin`, with their own menu: People, Models, Limits, Settings and Audit. Workspace admins see members, teams and workspace secrets. Old addresses redirect. Reviews stay in Studio until the approval queue moves them |
 | Account menu | Security · Secrets · Connections · Sessions · Access tokens | Leaves the sidebar for one Account settings area with its own tabs |
 
 This departs from two earlier plans. The [consolidation proposal](studio-consolidation.md) has an Integrations group for
 tools, connections and providers; here each sits with the person who manages it. The canvas folds Registry into Catalog;
 here they stay apart, because one lists callable tools and the other holds reusable content.
 
-Contributors see Runs too: the API already limits the run list to their own runs. Server permissions do not change.
+Contributors see Runs too: the API already limits the run list to their own runs. Opening an Admin address is refused unless the session is an install admin, or a workspace admin opening members, teams or workspace secrets.
 
 ## The workbench
 

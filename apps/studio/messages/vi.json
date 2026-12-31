@@ -75,14 +75,21 @@
       "settings": "Cài đặt",
       "members": "Thành viên",
       "teams": "Nhóm",
-      "workspaceSecrets": "Bí mật không gian"
+      "workspaceSecrets": "Bí mật không gian",
+      "audit": "Nhật ký"
     },
     "groups": {
       "overview": "Tổng quan",
       "build": "Xây dựng",
       "operate": "Vận hành",
-      "govern": "Quản trị"
+      "people": "Người dùng",
+      "models": "Mô hình",
+      "policies": "Chính sách",
+      "settings": "Cài đặt",
+      "audit": "Nhật ký"
     },
+    "openAdmin": "Quản trị",
+    "openStudio": "Studio",
     "accountMenu": "Menu tài khoản",
     "accountSettings": "Cài đặt tài khoản",
     "logout": "Đăng xuất",
@@ -94,7 +101,8 @@
       "tools": "Công cụ",
       "models": "Mô hình",
       "limits": "Giới hạn",
-      "settings": "Cài đặt"
+      "settings": "Cài đặt",
+      "audit": "Nhật ký"
     },
     "tabs": {
       "toolboxes": "Bộ công cụ",

@@ -25,7 +25,7 @@ beforeEach(() => {
 
 function Page() {
   return (
-    <PlatformSettingsPage area="limits" active="/ceiling/guardrails">
+    <PlatformSettingsPage area="limits" active="/admin/ceiling/guardrails">
       {({ settings, form, formRef }) => (
         <form
           ref={formRef}

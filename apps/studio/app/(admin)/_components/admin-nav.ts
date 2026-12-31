@@ -1,0 +1,110 @@
+import {
+  IconGauge,
+  IconKey,
+  IconPlugConnected,
+  IconSettings,
+  IconShield,
+  IconUserCog,
+  IconUsers,
+  IconUsersGroup,
+} from "@tabler/icons-react";
+
+import type { NavigationGroup } from "@/app/(workspace)/_components/shell-nav";
+import { mayUseAdmin } from "@/app/_lib/admin-access";
+import type { Workspace } from "@xone/contracts/workspace";
+
+type NavUser = Pick<Workspace.Me, "role"> &
+  Partial<Pick<Workspace.Me, "workspaces" | "workspacesEnforced">>;
+
+/** Admin menu. Install admins see company controls; workspace admins see only what they manage. */
+export function adminNavigation(user: NavUser): NavigationGroup[] {
+  if (!mayUseAdmin(user)) return [];
+  if (user.role !== "admin") {
+    return [
+      {
+        key: "people",
+        labelKey: "people",
+        items: [
+          { href: "/admin/members", label: "members", icon: IconUserCog },
+          { href: "/admin/teams", label: "teams", icon: IconUsersGroup },
+          {
+            href: "/admin/workspace-secrets",
+            label: "workspaceSecrets",
+            icon: IconKey,
+          },
+        ],
+      },
+    ];
+  }
+  const workspaceAdmin =
+    user.workspacesEnforced &&
+    (user.workspaces ?? []).some((item) => item.role === "admin");
+  return [
+    {
+      key: "people",
+      labelKey: "people",
+      items: [
+        { href: "/admin/users", label: "users", icon: IconUsers },
+        ...(workspaceAdmin
+          ? [
+              { href: "/admin/members", label: "members", icon: IconUserCog },
+              { href: "/admin/teams", label: "teams", icon: IconUsersGroup },
+              {
+                href: "/admin/workspace-secrets",
+                label: "workspaceSecrets",
+                icon: IconKey,
+              },
+            ]
+          : []),
+      ],
+    },
+    {
+      key: "models",
+      labelKey: "models",
+      items: [
+        {
+          href: "/admin/providers",
+          label: "models",
+          icon: IconPlugConnected,
+          area: "models",
+        },
+      ],
+    },
+    {
+      key: "policies",
+      labelKey: "policies",
+      items: [
+        {
+          href: "/admin/ceiling",
+          label: "limits",
+          icon: IconGauge,
+          area: "limits",
+        },
+      ],
+    },
+    {
+      key: "settings",
+      labelKey: "settings",
+      items: [
+        {
+          href: "/admin/settings",
+          label: "settings",
+          icon: IconSettings,
+          area: "settings",
+        },
+      ],
+    },
+    {
+      key: "audit",
+      labelKey: "audit",
+      items: [
+        {
+          href: "/admin/audit",
+          label: "audit",
+          icon: IconShield,
+          area: "audit",
+        },
+      ],
+    },
+  ];
+}

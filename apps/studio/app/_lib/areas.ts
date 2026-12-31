@@ -11,18 +11,22 @@ export const AREAS = {
     { href: "/catalog", label: "catalog" },
   ],
   models: [
-    { href: "/providers", label: "providers", adminOnly: true },
-    { href: "/providers/profiles", label: "modelProfiles", adminOnly: true },
+    { href: "/admin/providers", label: "providers", adminOnly: true },
+    {
+      href: "/admin/providers/profiles",
+      label: "modelProfiles",
+      adminOnly: true,
+    },
   ],
   limits: [
-    { href: "/ceiling", label: "ceiling" },
-    { href: "/ceiling/guardrails", label: "guardrails", adminOnly: true },
+    { href: "/admin/ceiling", label: "ceiling", adminOnly: true },
+    { href: "/admin/ceiling/guardrails", label: "guardrails", adminOnly: true },
   ],
-  settings: [
-    { href: "/settings", label: "sso", adminOnly: true },
-    { href: "/audit", label: "toolCalls", adminOnly: true },
-    { href: "/audit/auth", label: "signIns", adminOnly: true },
-    { href: "/audit/config", label: "configuration", adminOnly: true },
+  settings: [{ href: "/admin/settings", label: "sso", adminOnly: true }],
+  audit: [
+    { href: "/admin/audit", label: "toolCalls", adminOnly: true },
+    { href: "/admin/audit/auth", label: "signIns", adminOnly: true },
+    { href: "/admin/audit/config", label: "configuration", adminOnly: true },
   ],
   account: [
     { href: "/security", label: "security" },

@@ -25,6 +25,8 @@ import { memberAgents } from "@/app/_lib/member-agents";
 import { isAdmin } from "@/app/_lib/roles";
 import { useResource } from "@/app/_lib/use-request";
 import { memberships } from "@/app/_lib/workspace-scope";
+import { adminNavigation } from "@/app/(admin)/_components/admin-nav";
+import { mayUseAdmin } from "@/app/_lib/admin-access";
 import { navigationGroups } from "../shell-nav";
 import {
   buildPaletteItems,
@@ -39,7 +41,13 @@ const loadToolboxes = () => client.toolbox.list();
 const loadRegistry = () => client.registry.list();
 const loadCatalog = () => client.catalog.tools();
 
-function PaletteContent({ onClose }: { onClose: () => void }) {
+function PaletteContent({
+  onClose,
+  surface,
+}: {
+  onClose: () => void;
+  surface: "studio" | "admin";
+}) {
   const t = useTranslations("Palette");
   const tShell = useTranslations("Shell");
   const tKind = useTranslations("Registry.kindSingular");
@@ -67,8 +75,10 @@ function PaletteContent({ onClose }: { onClose: () => void }) {
       detail,
     }));
   // A destination with tabs is listed tab by tab, so each page is found by its own name.
+  const groups =
+    surface === "admin" ? adminNavigation(user) : navigationGroups(user);
   const pages = [
-    ...navigationGroups(user).flatMap((group) =>
+    ...groups.flatMap((group) =>
       group.items.flatMap((item) =>
         item.area
           ? tabPages(item.area, tShell(`nav.${item.label}`))
@@ -81,7 +91,27 @@ function PaletteContent({ onClose }: { onClose: () => void }) {
             ],
       ),
     ),
-    ...tabPages("account", tShell("accountSettings")),
+    ...(surface === "studio" && mayUseAdmin(user)
+      ? [
+          {
+            href: "/admin",
+            label: tShell("openAdmin"),
+            detail: tShell("openAdmin"),
+          },
+        ]
+      : []),
+    ...(surface === "admin"
+      ? [
+          {
+            href: "/",
+            label: tShell("openStudio"),
+            detail: tShell("openStudio"),
+          },
+        ]
+      : []),
+    ...(surface === "studio"
+      ? tabPages("account", tShell("accountSettings"))
+      : []),
   ];
   const items = buildPaletteItems({
     pages,
@@ -318,9 +348,11 @@ function PaletteContent({ onClose }: { onClose: () => void }) {
 export function CommandPalette({
   opened,
   onClose,
+  surface = "studio",
 }: {
   opened: boolean;
   onClose: () => void;
+  surface?: "studio" | "admin";
 }) {
   const t = useTranslations("Palette");
   return (
@@ -332,7 +364,7 @@ export function CommandPalette({
       centered
       closeButtonProps={{ "aria-label": t("close") }}
     >
-      {opened && <PaletteContent onClose={onClose} />}
+      {opened && <PaletteContent onClose={onClose} surface={surface} />}
     </Modal>
   );
 }

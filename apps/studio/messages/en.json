@@ -75,14 +75,21 @@
       "settings": "Settings",
       "members": "Members",
       "teams": "Teams",
-      "workspaceSecrets": "Workspace secrets"
+      "workspaceSecrets": "Workspace secrets",
+      "audit": "Audit"
     },
     "groups": {
       "overview": "Overview",
       "build": "Build",
       "operate": "Operate",
-      "govern": "Admin"
+      "people": "People",
+      "models": "Models",
+      "policies": "Policies",
+      "settings": "Settings",
+      "audit": "Audit"
     },
+    "openAdmin": "Admin",
+    "openStudio": "Studio",
     "accountMenu": "Account menu",
     "accountSettings": "Account settings",
     "logout": "Log out",
@@ -94,7 +101,8 @@
       "tools": "Tools",
       "models": "Models",
       "limits": "Limits",
-      "settings": "Settings"
+      "settings": "Settings",
+      "audit": "Audit"
     },
     "tabs": {
       "toolboxes": "Toolboxes",
