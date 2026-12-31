@@ -225,7 +225,7 @@ function AllAgentsList() {
             <Button
               key={status}
               type="button"
-              variant={query.status === status ? "filled" : "subtle"}
+              variant={query.status === status ? "default" : "subtle"}
               className="studio-touch"
               aria-pressed={query.status === status}
               onClick={() => replaceQuery({ status })}

@@ -1,9 +1,9 @@
 /**
  * Design tokens for the AI console. Ant Design token names (MIT) on Mantine,
  * with this project's own values: colors generated in `palette.ts` from the
- * brand seed, a 6px radius, a 4px spacing grid, and compact (14px text, 32px
+ * brand seed, a 4px radius, a 4px spacing grid, and compact (13px text, 32px
  * controls) sizing. Line heights
- * are generous (about 1.6 for body text) so long agent output stays easy to read.
+ * are generous (about 1.5 for body text) so long agent output stays easy to read.
  */
 import {
   BRAND_SEED,
@@ -65,7 +65,7 @@ export const lightColors = {
   colorPrimaryTextHover: role("brand", "text"),
   colorPrimaryTextActive: role("brand", "text"),
   /** Body text: one step off black, which is gentler on white over long reads. */
-  colorText: n(8),
+  colorText: n(9),
   colorTextSecondary: n(6),
   colorTextTertiary: n(6),
   colorTextDescription: n(6),
@@ -74,8 +74,10 @@ export const lightColors = {
   colorBgContainerDisabled: n(1),
   colorBorderDisabled: n(2),
   colorTextDisabled: n(4),
-  /** Control border. */
+  /** Secondary button edge. Soft, because the label identifies the button. */
   colorBorder: n(3),
+  /** Input border: 3:1 against the surface. */
+  colorBorderControl: n(5),
   /** Dividers, card and table borders. */
   colorBorderSecondary: n(1),
   colorBorderHover: ANTD_COLOR_PRIMARY_STROKE,
@@ -128,7 +130,8 @@ export type SchemeColorKey = keyof SchemeColors;
  */
 export const darkColors: SchemeColors = {
   colorPrimary: BRAND_SEED,
-  colorPrimaryStroke: BRAND_SEED,
+  /** One step lighter than the fill: the seed is just under 3:1 on the dark surface. */
+  colorPrimaryStroke: shade("brand", 4),
   colorLink: role("brand", "darkText"),
   colorPrimaryTextHover: shade("brand", 3),
   colorPrimaryTextActive: shade("brand", 2),
@@ -141,6 +144,7 @@ export const darkColors: SchemeColors = {
   colorBorderDisabled: d(6),
   colorTextDisabled: d(3),
   colorBorder: d(5),
+  colorBorderControl: d(3),
   colorBorderSecondary: d(6),
   colorBorderHover: shade("brand", 4),
   colorBorderActive: shade("brand", 3),
@@ -184,33 +188,33 @@ export const antdColorVars = Object.fromEntries(
   ]),
 ) as Record<SchemeColorKey, string>;
 
-const fontSize = 14;
-const lineHeightBase = 22;
+const fontSize = 13;
+const lineHeightBase = 20;
 
 export const antdScalars = {
   ...lightColors,
   fontSize,
   fontSizeSM: 12,
-  fontSizeLG: 16,
+  fontSizeLG: 14,
   /** Ant `fontSizeXL`: section titles. */
-  fontSizeXL: 18,
+  fontSizeXL: 16,
   /** Ant `fontSizeHeading3`: page titles. */
-  fontSizeHeading3: 22,
-  /** Line boxes: 18, 22, 24, 26 and 30px. */
+  fontSizeHeading3: 20,
+  /** Line boxes: 18, 20, 22, 24 and 28px. */
   lineHeightSM: 18,
   lineHeightBase,
-  lineHeightLG: 24,
-  lineHeightXL: 26,
-  lineHeightHeading3: 30,
+  lineHeightLG: 22,
+  lineHeightXL: 24,
+  lineHeightHeading3: 28,
   controlHeight: 32,
   controlHeightSM: 24,
   controlHeightLG: 40,
   /** Line height of body text as a ratio. */
   lineHeight: lineHeightBase / fontSize,
   controlOutlineWidth: 2,
-  borderRadius: 6,
-  borderRadiusSM: 4,
-  borderRadiusLG: 10,
+  borderRadius: 4,
+  borderRadiusSM: 2,
+  borderRadiusLG: 8,
   borderRadiusXS: 2,
   paddingXXS: 4,
   paddingXS: 8,
@@ -281,7 +285,7 @@ export const antdComponentTokens = {
     fontWeight: 600,
   },
   Input: {
-    /** Focus turns the whole border brand amber and adds a soft ring. */
+    /** Focus turns the whole border brand blue and adds a soft ring. */
     activeBorderColor: V.colorPrimaryStroke,
     activeShadow: `0 0 0 ${antdScalars.controlOutlineWidth}px ${V.controlOutline}`,
     hoverBorderColor: V.colorBorderHover,
@@ -319,12 +323,12 @@ export const antdComponentTokens = {
   Card: {
     borderColor: V.colorBorderSecondary,
   },
-  /** Selected item is filled with the primary color; the track fits its items. */
+  /** Selected item is a neutral raised fill, so it does not compete with the primary action. */
   Segmented: {
     trackBg: V.colorBgInset,
     trackPadding: 2,
-    itemSelectedBg: ANTD_COLOR_PRIMARY,
-    itemSelectedColor: "#000000",
+    itemSelectedBg: V.colorBgContainer,
+    itemSelectedColor: V.colorText,
     itemColor: V.colorTextSecondary,
     /** Block padding so the control matches `controlHeight` (2 + p + 20 + p + 2). */
     itemPaddingBlock: `calc((${S.controlHeight} - 24px) / 2)`,

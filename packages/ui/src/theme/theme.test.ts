@@ -86,7 +86,7 @@ test("uses compact AI-console tokens", () => {
   expect(resolved.colors.green).toContain(ANTD_COLOR_SUCCESS);
   expect(resolved.colors.red).toContain(ANTD_COLOR_ERROR);
   expect(resolved.colors.dark[8]).toBe(darkColors.colorBgContainer);
-  expect(resolved.fontSizes.sm).toBe("14px");
+  expect(resolved.fontSizes.sm).toBe("13px");
   expect(variables.variables["--antd-control-height"]).toBe("32px");
   expect(variables.variables["--antd-control-height-sm"]).toBe("24px");
   expect(variables.variables["--antd-control-height-lg"]).toBe("40px");
