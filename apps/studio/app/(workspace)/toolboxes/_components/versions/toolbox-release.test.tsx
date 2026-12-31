@@ -131,6 +131,7 @@ function spec(name = "orders", description = "Read orders."): Toolbox.Spec {
     category: "sales",
     prefix: "orders",
     enabled: true,
+    composites: [],
     sources: [
       {
         type: "api",

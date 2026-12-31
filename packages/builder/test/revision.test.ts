@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import { Registry } from "@xone/contracts/registry"
+import { Toolbox } from "@xone/contracts/toolbox"
 
 import { Hash } from "../src/hash"
 import { Revision } from "../src/revision"
@@ -155,6 +156,28 @@ describe("canonical content hashes", () => {
         }),
       ),
     ).not.toBe(Hash.agent(spec))
+  })
+
+  test("a toolbox hashes its spec as written, ignoring an empty composites list", () => {
+    const spec = Toolbox.Spec.parse({ name: "orders", prefix: "orders" })
+    const { composites, ...withoutComposites } = spec
+    expect(composites).toEqual([])
+    expect(Hash.toolboxSpec(spec)).toBe(Hash.sha256(withoutComposites))
+    expect(Hash.toolboxSpec({ ...spec, composites: [] })).toBe(Hash.toolboxSpec(withoutComposites))
+    expect(
+      Hash.toolboxSpec(
+        Toolbox.Spec.parse({
+          ...spec,
+          composites: [
+            {
+              name: "lookup",
+              description: "Look up one order.",
+              steps: [{ id: "get", operation: "get_order" }],
+            },
+          ],
+        }),
+      ),
+    ).not.toBe(Hash.toolboxSpec(spec))
   })
 })
 

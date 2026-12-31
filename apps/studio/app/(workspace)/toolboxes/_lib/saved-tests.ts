@@ -49,12 +49,18 @@ export type AssertionEvaluation = {
   failures: string[];
 };
 
-function statusClassOf(result: Toolbox.TestResult): string | undefined {
+function statusCodeOf(result: Toolbox.TestResult): number | undefined {
   if (result.error !== undefined) {
     const match = /status (\d{3})/.exec(result.error);
-    if (match?.[1]) return `${match[1][0]}xx`;
+    if (match?.[1]) return Number(match[1]);
   }
-  if (result.passed) return "2xx";
+  if (result.passed) return 200;
+  return undefined;
+}
+
+function statusClassOf(result: Toolbox.TestResult): string | undefined {
+  const code = statusCodeOf(result);
+  if (code !== undefined) return `${Math.floor(code / 100)}xx`;
   return undefined;
 }
 
@@ -94,8 +100,17 @@ export function evaluateAssertions(
   assertions.forEach((assertion, index) => {
     const label = `Assertion ${index + 1}`;
     if (assertion.status !== undefined) {
+      const code = statusCodeOf(result);
       const actual = statusClassOf(result);
-      if (actual === undefined) {
+      if (typeof assertion.status === "number") {
+        if (code === undefined) {
+          failures.push(`${label}: no response status was recorded.`);
+        } else if (code !== assertion.status) {
+          failures.push(
+            `${label}: expected status ${assertion.status}, received ${code}.`,
+          );
+        }
+      } else if (actual === undefined) {
         failures.push(`${label}: no response status was recorded.`);
       } else if (actual !== assertion.status) {
         failures.push(

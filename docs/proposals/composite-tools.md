@@ -1,6 +1,6 @@
 # Design: composite tools
 
-Status: design, nothing built. Written 2026-12-21 for phase 7 of
+Status: first version built. Written 2026-12-21 for phase 7 of
 [toolbox-v2.md](toolbox-v2.md), named use case
 [the employee flight-booking agent](../usecases/flight-booking.md). The design adds no custom code and keeps the
 phase 5 [no-custom-code decision](phase5-custom-code-decision.md).

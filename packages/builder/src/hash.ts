@@ -2,6 +2,7 @@ export * as Hash from "./hash"
 
 import type { AgentSpec } from "@xone/contracts/agent-spec"
 import { Registry } from "@xone/contracts/registry"
+import type { Toolbox } from "@xone/contracts/toolbox"
 
 /** Registry kinds that carry immutable versions and content hashes. */
 export type VersionedKind = Registry.Kind
@@ -28,6 +29,20 @@ export function canonical(value: unknown): string {
 
 export function sha256(value: unknown): string {
   return new Bun.CryptoHasher("sha256").update(typeof value === "string" ? value : canonical(value)).digest("hex")
+}
+
+/**
+ * Hash of a stored toolbox spec. An empty `composites` list is omitted so versions saved before composites keep
+ * their recorded hash after `Toolbox.Spec` fills the default.
+ */
+export function toolboxSpec(
+  spec: Toolbox.Spec | (Omit<Toolbox.Spec, "composites"> & { composites?: Toolbox.Composite[] }),
+): string {
+  if ((spec.composites ?? []).length === 0) {
+    const { composites: _omit, ...rest } = spec
+    return sha256(rest)
+  }
+  return sha256(spec)
 }
 
 /** One skill file's content hash, used in skill content hashes and file diffs. */

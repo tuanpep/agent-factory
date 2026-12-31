@@ -201,7 +201,7 @@ test.skipIf(!url)("PostgreSQL migrates registry MCP items and agent McpRefs to p
       ownerID: null,
       envFallback: true,
       spec: expectedSpec,
-      hash: Hash.sha256(expectedSpec),
+      hash: Hash.toolboxSpec(expectedSpec),
     })
     expect(
       state.snapshots

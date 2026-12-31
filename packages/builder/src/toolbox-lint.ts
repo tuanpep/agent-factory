@@ -25,6 +25,9 @@ export function lintSpec(spec: Toolbox.Spec): Finding[] {
       findings.push(...lintOperation(operation, spec.prefix, ["sources", sourceIndex, "operations", operationIndex]))
     })
   })
+  ;(spec.composites ?? []).forEach((composite, index) => {
+    findings.push(...lintComposite(composite, spec.prefix, ["composites", index]))
+  })
   return findings
 }
 
@@ -67,6 +70,28 @@ function lintOperation(operation: Toolbox.HttpOperation, prefix: string, at: Pat
     ...nameLengthFindings(toolName, [...at, "name"]),
     ...parameterFindings(operation.parameters, [...at, "parameters"]),
   ]
+}
+
+function lintComposite(composite: Toolbox.Composite, prefix: string, at: Path): Finding[] {
+  const toolName = `${prefix}_${composite.name}`
+  const findings: Finding[] = [
+    ...descriptionFindings(composite.description, [composite.name, toolName], [...at, "description"]),
+    ...nameLengthFindings(toolName, [...at, "name"]),
+    ...parameterFindings(composite.parameters, [...at, "parameters"]),
+  ]
+  if (composite.steps.length === 1)
+    findings.push({
+      severity: "warning",
+      path: [...at, "steps"],
+      message: "A one-step composite adds a second name for the same operation; expose the operation directly.",
+    })
+  if (composite.steps.length > 10)
+    findings.push({
+      severity: "warning",
+      path: [...at, "steps"],
+      message: `This composite has ${composite.steps.length} steps; keep sequences short so a failed step is easy to recover.`,
+    })
+  return findings
 }
 
 function descriptionFindings(description: unknown, names: string[], path: Path): Finding[] {

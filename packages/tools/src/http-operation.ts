@@ -688,6 +688,31 @@ function schemaToZod(schema: unknown): z.ZodType {
   return zod
 }
 
+/** Parses the strict JSON Schema subset used by toolbox operations into a Zod schema. */
+export function inputSchema(parameters: unknown): z.ZodType {
+  return schemaToZod(parameters)
+}
+
+/** Field issues of a parameter or output schema in the shared JSON Schema subset. */
+export function schemaErrors(schema: unknown, base: "parameters" | "output" = "parameters"): Toolbox.FieldError[] {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema))
+    return [
+      {
+        path: [base],
+        message: `${base === "parameters" ? "Parameters" : "Output schema"} must be a JSON Schema object`,
+      },
+    ]
+  const { issues } = compileSchema(schema)
+  const node = schema as Record<string, unknown>
+  if (
+    base === "parameters" &&
+    node.type !== "object" &&
+    !issues.some((issue) => issue.path.length === 1 && issue.path[0] === "type")
+  )
+    issues.push({ path: ["type"], message: "Parameters must have type object." })
+  return issues.map((issue) => ({ path: [base, ...issue.path], message: issue.message }))
+}
+
 function formatSchemaIssues(issues: SchemaIssue[], base: string) {
   return issues.map((issue) => `${[base, ...issue.path.map(String)].join(".")}: ${issue.message}`).join("; ")
 }

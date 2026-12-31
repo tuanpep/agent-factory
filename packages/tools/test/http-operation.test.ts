@@ -318,14 +318,16 @@ describe("HttpOperation", () => {
     try {
       const source = api(ctx.url, [operation({})], { allowHosts: ["127.0.0.1"] })
       expect(
-        HttpOperation.validateSpec({
-          name: "orders",
-          description: "",
-          category: "common",
-          prefix: "orders",
-          enabled: true,
-          sources: [source],
-        }),
+        HttpOperation.validateSpec(
+          Toolbox.Spec.parse({
+            name: "orders",
+            description: "",
+            category: "common",
+            prefix: "orders",
+            enabled: true,
+            sources: [source],
+          }),
+        ),
       ).toEqual([])
       // An author allowlist cannot approve an internal address.
       await expect(Egress.inspect(new URL(`${ctx.url}/orders/1`), { allowHosts: ["127.0.0.1"] })).rejects.toThrow(
@@ -371,14 +373,16 @@ describe("HttpOperation", () => {
           { secret: "ORDERS_TOKEN", header: "Authorization", prefix: "Bearer ", host: "other.example", scheme: "http" },
         ],
       })
-      const errors = HttpOperation.validateSpec({
-        name: "orders",
-        description: "",
-        category: "common",
-        prefix: "orders",
-        enabled: true,
-        sources: [source],
-      })
+      const errors = HttpOperation.validateSpec(
+        Toolbox.Spec.parse({
+          name: "orders",
+          description: "",
+          category: "common",
+          prefix: "orders",
+          enabled: true,
+          sources: [source],
+        }),
+      )
       expect(errors).toEqual([
         {
           path: ["sources", 0, "credentials", 0, "host"],
@@ -1197,14 +1201,16 @@ describe("HttpOperation", () => {
         response: { maxBytes: 2000 },
       })
       const source = api(ctx.url, [reserved, credential])
-      const errors = HttpOperation.validateSpec({
-        name: "orders",
-        description: "",
-        category: "common",
-        prefix: "orders",
-        enabled: true,
-        sources: [source],
-      })
+      const errors = HttpOperation.validateSpec(
+        Toolbox.Spec.parse({
+          name: "orders",
+          description: "",
+          category: "common",
+          prefix: "orders",
+          enabled: true,
+          sources: [source],
+        }),
+      )
       expect(errors.map((error) => error.path.join("."))).toEqual(
         expect.arrayContaining([
           "sources.0.operations.0.bind.host.name",

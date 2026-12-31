@@ -388,6 +388,8 @@ export function create(deps: Input) {
   }
 
   function operationIDOf(spec: Toolbox.Spec, tool: Tool.Info) {
+    const composite = (spec.composites ?? []).find((entry) => `${spec.prefix}_${entry.name}` === tool.name)
+    if (composite) return composite.name
     const source = spec.sources[0]
     if (source?.type === "mcp") return tool.remoteName ?? tool.name
     if (source?.type !== "api" && source?.type !== "openapi") return tool.name

@@ -106,6 +106,8 @@ export const Info = z.strictObject({
   version: z.string().min(1).optional(),
   auth: z.array(Auth).default([]),
   sources: z.array(Source).default([]),
+  /** Declarative composite tools. Older builds reject a manifest that carries this key. */
+  composites: z.array(Toolbox.Composite).default([]),
   tests: z.array(Test).default([]),
 })
 export type Info = z.infer<typeof Info>
