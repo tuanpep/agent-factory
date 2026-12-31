@@ -83,7 +83,7 @@ export const themeComponents = createTheme({
                 }),
             ...(quiet
               ? {
-                  "--input-bd": antdColorVars.colorBorder,
+                  "--input-bd": antdColorVars.colorBorderControl,
                   "--input-bd-focus":
                     antdComponentTokens.Input.activeBorderColor,
                 }

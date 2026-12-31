@@ -7,8 +7,8 @@
 import { generate, presetPalettes } from "@ant-design/colors";
 import { FastColor } from "@ant-design/fast-color";
 
-/** Brand primary, duck yellow: actions, links, focus and selection. */
-export const BRAND_SEED = "#ffc91f";
+/** Product primary: actions, links, focus and selection. The duck mark stays yellow. */
+export const BRAND_SEED = "#3e57d0";
 
 /** Pond blue for neutral information and work in progress, never for actions. */
 export const INFO_SEED = "#1f7fb8";
