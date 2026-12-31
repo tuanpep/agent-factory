@@ -21,7 +21,7 @@ import { Sse } from "@xone/contracts/sse"
 import { Validator } from "@seriousme/openapi-schema-validator"
 import Ajv2020 from "ajv/dist/2020"
 import addFormats from "ajv-formats"
-import { generate } from "openapi-typescript-codegen"
+import { generateApi } from "swagger-typescript-api"
 
 import { tmpProject } from "../../../packages/agent/test/lib/project"
 import { adminActor } from "../../../packages/builder/test/lib/native"
@@ -295,16 +295,24 @@ test("a retiring public route is marked and answers with a Deprecation header", 
 test("a client generated from the served document starts a run and reads its result", async () => {
   await using directory = await tmpProject()
   const output = path.join(directory.directory, "client")
-  await generate({ input: await (await served()).json(), output, httpClient: "fetch" })
-  const client = await import(path.join(output, "index.ts"))
-  client.OpenAPI.BASE = origin
-  client.OpenAPI.TOKEN = token
+  await generateApi({
+    spec: await (await served()).json(),
+    output,
+    fileName: "client.ts",
+    httpClientType: "fetch",
+    silent: true,
+  })
+  const { Api: Client } = await import(path.join(output, "client.ts"))
+  const { api } = new Client({
+    baseUrl: origin,
+    securityWorker: () => ({ headers: { authorization: `Bearer ${token}` } }),
+  })
 
-  const started = await client.RunsService.runCreate({ task: "Say hello" })
-  let run = await client.RunsService.runGet(started.id)
+  const started = (await api.runCreate({ task: "Say hello" })).data
+  let run = (await api.runGet(started.id)).data
   while (run.status === "running") {
     await Bun.sleep(10)
-    run = await client.RunsService.runGet(started.id)
+    run = (await api.runGet(started.id)).data
   }
   expect(run).toMatchObject({ status: "completed", answer: "Hello from the run." })
 })
