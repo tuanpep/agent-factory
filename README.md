@@ -2235,7 +2235,11 @@ A person gives an MCP client the address `<XONE_PUBLIC_ORIGIN>/api/mcp`. The cli
 person signs in as usual, sees which app is asking and where the answer goes, and allows or denies it. Signing in is
 **off** until an admin turns it on. See the [design](docs/proposals/mcp-sign-in.md) for the protocol.
 
-No third-party MCP client has been tested against this yet. Tested clients and versions are still to be recorded.
+MCP Inspector CLI 2.21.0 connected on a local throwaway stack (`XONE_PUBLIC_ORIGIN=http://localhost:3002`) with an
+admin-added client ID, without copying a personal token. It listed `ask_demo-assistant` and called it. Claude Code
+2.1.358 connected on a local throwaway stack with an admin-added client ID and `--callback-port 3118`: `claude mcp
+login` succeeded and `claude mcp list` reported Connected. The trials used that local throwaway stack. CIMD, dynamic
+client registration, token refresh, and a deployed install remain unproven.
 
 #### Turn it on
 
