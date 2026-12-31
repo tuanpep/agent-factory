@@ -1,8 +1,36 @@
 # Agent marketplace
 
-Status: approved to build on 2026-12-25, with every recommendation under "Decisions" accepted. Tracked as
+Status: paused on 2026-12-31. The 2026-12-25 approval to build no longer stands. Tracked then as
 `agent_playground-13u`. Written against `feat/yellow-duck-brand` at `9e95977` plus its uncommitted changes, from source;
 findings marked "ran" were also reproduced against the real builder with memory stores.
+
+The redesign keeps one agent record when a personal agent becomes a company agent. See
+`docs/redesign/06-adrs/004-one-record-across-graduation.md` and conflict C1 in
+`docs/redesign/07-open-questions.md`. Promotion does not copy an agent. Copies remain only as a later, smaller
+idea for internal templates (roadmap step 6.8). This proposal is not the design for that step.
+
+## What the code has
+
+Checked on `dev` at `1b33625`, and on every branch this repository has.
+
+`packages/builder/src/marketplace.ts` is the connector catalog: published toolboxes and custom connections a
+maintainer can add. Studio's Marketplace pages browse that catalog. There is no listing store, no submission
+review, and no installed copy of an agent. `marketplace_listing`, `marketplace_submission`, and
+`marketplace_install` are not in the tree, and `git log --all` has no commit that added them. The branch
+`cursor/marketplace-custom-connections-3eee` added the connector catalog, not the agent marketplace. The missing
+work was never merged. Nothing here should be restored from another branch.
+
+Still true, and already built:
+
+- A draft run, a draft save, and a change request refuse a private toolbox the person cannot read
+  (`packages/builder/test/draft-toolbox-access.test.ts`).
+- A compile error that would name a hidden tool says "A tool you may not see cannot be used"
+  (`packages/builder/src/agent-preview.ts`).
+
+Not built: the filtered tool catalog. On `dev`, `GET /api/catalog/tools` still lists tools from private
+toolboxes. That filter is AGE-91, not a finished part of slice 0.
+
+The sections below are the paused design. Slice statuses in the table are corrected.
 
 ## Summary
 
@@ -247,22 +275,15 @@ return. Copy goes in `en.json` and `vi.json`.
 
 | #         | Slice                                                      | Done when                                                                                                                       |
 | --------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| 0 (built) | Draft toolbox access, masked errors and a filtered catalog | Finding 1 has a failing test that now passes, for new, continued and unpublished-fallback runs, and again before each tool call |
-| 1 (built) | Contracts and stores                                       | Both adapters pass one contract suite, including races                                                                          |
-| 2 (built) | Submit and review                                          | API and Studio work; snapshot survives edits and deletion of its source                                                         |
-| 3 (built) | Browse and install                                         | Two users complete submit → approve → find → install → edit → publish → run                                                     |
-| 4 (built) | Update notices                                             | Notice, diff and separate copy                                                                                                  |
+| 0 (partial) | Draft toolbox access, masked errors and a filtered catalog | Draft access and the masked compile error are in the code. The catalog filter is not; see AGE-91 |
+| 1 (not built) | Contracts and stores                                     | Both adapters pass one contract suite, including races                                                                          |
+| 2 (not built) | Submit and review                                        | API and Studio work; snapshot survives edits and deletion of its source                                                         |
+| 3 (not built) | Browse and install                                       | Two users complete submit → approve → find → install → edit → publish → run                                                     |
+| 4 (not built) | Update notices                                           | Notice, diff and separate copy                                                                                                  |
 
-As built, slice 3 differs in two places. A knowledge base the installer cannot read is left out of the copy instead of
-keeping its ID, because a draft run would name it to the model. Publishing a copy that still refers to a hidden toolbox
-fails with the masked message slice 0 gives ("A tool you may not see cannot be used") rather than "Unknown toolbox".
-
-As built, slice 4 differs in two places. Once a listing is unlisted, `origin` answers `{ listed: false }` and nothing
-else, for everyone. The diff compares the fields of the two filtered views and leaves out `hidden`, so a change in an
-unreadable resource shows as no change at all.
-
-The logic lives in `packages/builder/src/marketplace.ts`, given its dependencies by `builder.ts` as `channels.ts` and
-`integrations.ts` are.
+The notes that used to follow this table described slices 3 and 4 as built, including a knowledge base left out of a
+copy and an unlisted `origin` response. Those behaviors are not in the code. `packages/builder/src/marketplace.ts`
+holds the connector catalog only.
 
 ## Decisions (all accepted as recommended)
 
