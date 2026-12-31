@@ -275,6 +275,74 @@ const STEPS = [
   DROP TABLE IF EXISTS mcp_tool_review;`,
   // Imported MCP drafts must not be connected on their own, in this process or after a restart.
   `ALTER TABLE toolbox_version ADD COLUMN held BOOLEAN NOT NULL DEFAULT false;`,
+  // Empty composites are omitted from hashes so versions saved before composites keep their recorded hash after
+  // Toolbox.Spec fills the default. Credential migration hashed the stored JSON as written, so a spec that already
+  // carried composites: [] was rehashed with that key. Drop the empty list and, when the stored hash included it,
+  // restore the hash drafts and reviews still check.
+  `CREATE OR REPLACE FUNCTION xone_toolbox_canonical(value jsonb) RETURNS text
+  LANGUAGE sql IMMUTABLE STRICT AS $fn$
+    SELECT CASE jsonb_typeof(value)
+      WHEN 'array' THEN '[' || coalesce((
+        SELECT string_agg(xone_toolbox_canonical(item), ',' ORDER BY ord)
+        FROM jsonb_array_elements(value) WITH ORDINALITY AS entries(item, ord)
+      ), '') || ']'
+      WHEN 'object' THEN '{' || coalesce((
+        SELECT string_agg(to_jsonb(key)::text || ':' || xone_toolbox_canonical(val), ',' ORDER BY key COLLATE "C")
+        FROM jsonb_each(value) AS entries(key, val)
+      ), '') || '}'
+      ELSE value::text
+    END
+  $fn$;
+  DO $composites$
+  DECLARE
+    version_row RECORD;
+    change_row RECORD;
+    spec_json JSONB;
+    with_empty TEXT;
+    without_empty TEXT;
+  BEGIN
+    IF to_regclass('toolbox_version') IS NULL THEN
+      RETURN;
+    END IF;
+    FOR version_row IN SELECT id, version, spec, hash FROM toolbox_version LOOP
+      spec_json := version_row.spec::jsonb;
+      IF spec_json ? 'composites'
+        AND jsonb_typeof(spec_json->'composites') = 'array'
+        AND jsonb_array_length(spec_json->'composites') = 0 THEN
+        with_empty := encode(sha256(convert_to(xone_toolbox_canonical(spec_json), 'UTF8')), 'hex');
+        spec_json := spec_json - 'composites';
+        without_empty := encode(sha256(convert_to(xone_toolbox_canonical(spec_json), 'UTF8')), 'hex');
+        UPDATE toolbox_version
+        SET spec = spec_json::text::json,
+            hash = CASE WHEN version_row.hash = with_empty THEN without_empty ELSE version_row.hash END
+        WHERE id = version_row.id AND version = version_row.version;
+        IF version_row.hash = with_empty AND to_regclass('toolbox_review') IS NOT NULL THEN
+          UPDATE toolbox_review
+          SET hash = without_empty
+          WHERE toolbox_id = version_row.id AND version = version_row.version AND hash = with_empty;
+        END IF;
+      END IF;
+    END LOOP;
+    IF to_regclass('toolbox_change_request') IS NULL THEN
+      RETURN;
+    END IF;
+    FOR change_row IN SELECT id, spec, hash FROM toolbox_change_request LOOP
+      spec_json := change_row.spec::jsonb;
+      IF spec_json ? 'composites'
+        AND jsonb_typeof(spec_json->'composites') = 'array'
+        AND jsonb_array_length(spec_json->'composites') = 0 THEN
+        with_empty := encode(sha256(convert_to(xone_toolbox_canonical(spec_json), 'UTF8')), 'hex');
+        spec_json := spec_json - 'composites';
+        without_empty := encode(sha256(convert_to(xone_toolbox_canonical(spec_json), 'UTF8')), 'hex');
+        UPDATE toolbox_change_request
+        SET spec = spec_json::text::json,
+            hash = CASE WHEN change_row.hash = with_empty THEN without_empty ELSE change_row.hash END
+        WHERE id = change_row.id;
+      END IF;
+    END LOOP;
+  END
+  $composites$;
+  DROP FUNCTION IF EXISTS xone_toolbox_canonical(jsonb);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "toolbox", steps: STEPS }
@@ -491,13 +559,22 @@ function json(value: unknown) {
   return JSON.stringify(value)
 }
 
+/** Persist toolbox specs without an empty composites list so stored JSON matches the pre-composites hash. */
+function storedSpec(spec: Toolbox.Spec) {
+  if ((spec.composites ?? []).length === 0) {
+    const { composites: _omit, ...rest } = spec
+    return rest
+  }
+  return spec
+}
+
 export function connect(sql: SQL): Store {
   const insertVersion = async (executor: SQL, version: VersionRecord, snapshots: SnapshotRecord[] = []) => {
     const semver = version.status === "draft" ? null : (version.semver ?? null)
     await executor`INSERT INTO toolbox_version
       (id, version, semver, spec, hash, status, note, reverted_from, deprecated_at, yanked_at, owner_id, env_fallback,
         created_at, published_at, held)
-      VALUES (${version.id}, ${version.version}, ${semver}, ${json(version.spec)}::text::json, ${version.hash},
+      VALUES (${version.id}, ${version.version}, ${semver}, ${json(storedSpec(version.spec))}::text::json, ${version.hash},
         ${version.status}, ${version.note}, ${version.revertedFrom}, ${version.deprecatedAt ?? null}::timestamptz,
         ${version.yankedAt ?? null}::timestamptz, ${version.ownerID}, ${version.envFallback},
         ${version.createdAt}::timestamptz, ${version.publishedAt}::timestamptz, ${version.held ?? false})`
@@ -555,7 +632,7 @@ export function connect(sql: SQL): Store {
         (id, toolbox_id, base_version, revision, state, title, description, spec, hash, author_id, author_name,
           conflicts, created_at, updated_at)
         VALUES (${record.id}, ${record.toolboxID}, ${record.baseVersion}, ${record.revision}, ${record.state},
-          ${record.title}, ${record.description}, ${json(record.spec)}::text::json, ${record.hash},
+          ${record.title}, ${record.description}, ${json(storedSpec(record.spec))}::text::json, ${record.hash},
           ${record.authorID}, ${record.authorName},
           ${record.conflicts === undefined ? null : json(record.conflicts)}::text::json,
           ${record.createdAt}::timestamptz, ${record.updatedAt}::timestamptz)
@@ -568,7 +645,7 @@ export function connect(sql: SQL): Store {
     }
     const rows = await executor`UPDATE toolbox_change_request SET
         base_version = ${record.baseVersion}, revision = ${record.revision}, state = ${record.state},
-        title = ${record.title}, description = ${record.description}, spec = ${json(record.spec)}::text::json,
+        title = ${record.title}, description = ${record.description}, spec = ${json(storedSpec(record.spec))}::text::json,
         hash = ${record.hash}, author_id = ${record.authorID}, author_name = ${record.authorName},
         conflicts = ${record.conflicts === undefined ? null : json(record.conflicts)}::text::json,
         updated_at = ${record.updatedAt}::timestamptz

@@ -171,6 +171,15 @@ function getOrderOperation(overrides: object = {}) {
   }
 }
 
+/** Specs stored before composites omit the empty list, matching the hash those versions recorded. */
+function storedSpecJSON(spec: Toolbox.Spec) {
+  if (spec.composites.length === 0) {
+    const { composites: _omit, ...rest } = spec
+    return JSON.stringify(rest)
+  }
+  return JSON.stringify(spec)
+}
+
 function toolboxInput(baseUrl: string, operations: object[] = [getOrderOperation()], overrides: object = {}) {
   const host = new URL(baseUrl).hostname
   const scheme = new URL(baseUrl).protocol === "http:" ? "http" : "https"
@@ -2516,6 +2525,7 @@ test("toolbox migrations keep the shipped semver step at version 4 and append ma
   expect(steps[4]).toContain("CREATE TABLE toolbox_maintainer")
   expect(steps[8]).toContain("DROP TABLE IF EXISTS mcp_tool_review")
   expect(steps[9]).toContain("ADD COLUMN held")
+  expect(steps[10]).toContain("xone_toolbox_canonical")
 })
 
 test.skipIf(!databaseURL)(
@@ -2605,7 +2615,7 @@ test.skipIf(!databaseURL)(
       ] as const) {
         await sql`INSERT INTO toolbox_version
           (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
-          VALUES (${id}, ${version}, ${JSON.stringify(input)}::text::json, ${"a".repeat(64)}, ${status}, ${null},
+          VALUES (${id}, ${version}, ${storedSpecJSON(input)}::text::json, ${"a".repeat(64)}, ${status}, ${null},
             ${null}, ${null}, true, ${now}::timestamptz, ${status === "published" ? now : null}::timestamptz)`
       }
       await Migrations.applyAll(sql, [plan])
@@ -2706,12 +2716,12 @@ test.skipIf(!databaseURL)(
       for (const id of [ownedID, legacyID]) {
         await sql`INSERT INTO toolbox_version
           (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
-          VALUES (${id}, 1, ${JSON.stringify(legacySpec)}::text::json, ${"a".repeat(64)}, 'published', null, null,
+          VALUES (${id}, 1, ${storedSpecJSON(legacySpec)}::text::json, ${"a".repeat(64)}, 'published', null, null,
             ${id === ownedID ? ownerID : null}, ${id === legacyID}, ${now}::timestamptz, ${now}::timestamptz)`
       }
       await sql`INSERT INTO toolbox_version
         (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
-        VALUES (${ipv6ID}, 1, ${JSON.stringify(ipv6Spec)}::text::json, ${"a".repeat(64)}, 'published', null, null,
+        VALUES (${ipv6ID}, 1, ${storedSpecJSON(ipv6Spec)}::text::json, ${"a".repeat(64)}, 'published', null, null,
           null, true, ${now}::timestamptz, ${now}::timestamptz)`
 
       await Migrations.applyAll(sql, [PostgresToolboxStore.migration])
@@ -2840,8 +2850,8 @@ test.skipIf(!databaseURL)(
       }
       const draftSpec = legacySpecFor("draftreview")
       const pendingSpec = legacySpecFor("pendingreview")
-      const draftLegacyHash = Hash.sha256(draftSpec)
-      const pendingLegacyHash = Hash.sha256(pendingSpec)
+      const draftLegacyHash = Hash.toolboxSpec(draftSpec)
+      const pendingLegacyHash = Hash.toolboxSpec(pendingSpec)
       await sql`INSERT INTO toolbox
         (id, name, enabled, draft_version, published_version, owner_id, env_fallback, created_at, updated_at)
         VALUES
@@ -2849,11 +2859,11 @@ test.skipIf(!databaseURL)(
         (${pendingID}, 'pendingreview', true, 1, null, ${ownerID}, false, ${now}::timestamptz, ${now}::timestamptz)`
       await sql`INSERT INTO toolbox_version
         (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
-        VALUES (${draftID}, 1, ${JSON.stringify(draftSpec)}::text::json, ${draftLegacyHash}, 'draft', null, null,
+        VALUES (${draftID}, 1, ${storedSpecJSON(draftSpec)}::text::json, ${draftLegacyHash}, 'draft', null, null,
           ${ownerID}, false, ${now}::timestamptz, null)`
       await sql`INSERT INTO toolbox_version
         (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
-        VALUES (${pendingID}, 1, ${JSON.stringify(pendingSpec)}::text::json, ${pendingLegacyHash}, 'draft', null, null,
+        VALUES (${pendingID}, 1, ${storedSpecJSON(pendingSpec)}::text::json, ${pendingLegacyHash}, 'draft', null, null,
           ${ownerID}, false, ${now}::timestamptz, null)`
       await sql`INSERT INTO toolbox_review
         (id, toolbox_id, version, hash, submitter_id, submitter_name, state, created_at)
