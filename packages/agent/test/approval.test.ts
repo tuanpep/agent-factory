@@ -95,7 +95,8 @@ describe("right before a call is sent", () => {
     const outcome = await run({
       answer: () => {},
       ruleset: { pay: "allow" },
-      authority: async () => ({ ruleset: { pay: ++checks > 1 ? "ask" : "allow" } }),
+      // The first read is the step that starts; the call is allowed, then the rules ask before it is sent.
+      authority: async () => ({ ruleset: { pay: ++checks > 2 ? "ask" : "allow" } }),
     })
     expect(outcome.asked).toEqual([])
     expect(outcome.sent).toEqual([])
