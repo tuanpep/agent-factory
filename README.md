@@ -222,10 +222,10 @@ commit that first built that image.
 
 ### Continuous integration
 
-A pull request into `dev` typechecks, lints and tests only the packages it affects: the changed ones and those that
+A pull request into `dev` runs only typecheck and lint, on the packages it affects: the changed ones and those that
 depend on them. A change to the root manifest, `turbo.json` or the CI files affects every package. Pull requests into
-`main`, pushes to `main`, the weekly schedule and manual runs cover everything, and also build the sites, run the
-browser tests and scan dependencies. To run the same tests locally:
+`main`, pushes to `main`, the weekly schedule and manual runs cover everything, and also run the tests, build the sites,
+run the browser tests and scan dependencies. So run the tests of the affected packages before merging into `dev`:
 
 ```bash
 TURBO_SCM_BASE=origin/dev bun run test --affected

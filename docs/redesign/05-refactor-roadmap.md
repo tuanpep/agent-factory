@@ -21,8 +21,8 @@ from [02-gap-analysis.md](02-gap-analysis.md).
 - **Effort.** Phases 1–4 add up to about **37–75 developer-weeks**: S up to 3 days, M 1–2 weeks, L 3–6 weeks. It is a
   rough sum by one reader, before testing with a customer, and not a calendar time. Agree it with the people who will
   build.
-- **Tracking.** The repository tracks work in beads (`AGENTS.md`). On approval, each step becomes one issue. This file
-  stays the design, not the task list.
+- **Tracking.** Steps are tracked in Linear, in the "Company-controlled agents" project with one milestone per phase
+  (`AGENTS.md`). Each issue names its step. This file stays the design, not the task list.
 
 ```mermaid
 flowchart LR
