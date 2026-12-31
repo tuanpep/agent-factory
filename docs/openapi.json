@@ -2252,7 +2252,8 @@
                             "type": "string",
                             "enum": [
                               "shared",
-                              "per-user"
+                              "per-user",
+                              "agent"
                             ]
                           },
                           {
@@ -3715,6 +3716,9 @@
           "userID": {
             "type": "string"
           },
+          "principalID": {
+            "type": "string"
+          },
           "triggerID": {
             "type": "string"
           },
@@ -4590,7 +4594,8 @@
                           "type": "string",
                           "enum": [
                             "shared",
-                            "personal"
+                            "personal",
+                            "agent"
                           ]
                         },
                         "ownerID": {
@@ -4714,7 +4719,8 @@
                               "type": "string",
                               "enum": [
                                 "shared",
-                                "personal"
+                                "personal",
+                                "agent"
                               ]
                             },
                             "ownerID": {

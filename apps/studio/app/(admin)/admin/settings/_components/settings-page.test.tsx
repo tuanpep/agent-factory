@@ -14,6 +14,7 @@ vi.mock("@/app/_lib/client", () => ({
       get: (...args: unknown[]) => mocks.get(...args),
       update: (...args: unknown[]) => mocks.update(...args),
     },
+    agent: { list: () => Promise.resolve([]) },
     secret: { list: () => Promise.resolve([]) },
     registry: { list: () => Promise.resolve([]) },
     provider: { list: () => Promise.resolve([]) },

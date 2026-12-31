@@ -4,6 +4,7 @@ import {
   Alert,
   Button,
   Group,
+  MultiSelect,
   NumberInput,
   Paper,
   PasswordInput,
@@ -17,7 +18,7 @@ import {
 import type { Settings } from "@xone/contracts/settings";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
-import { useState, type FormEvent, type RefObject } from "react";
+import { useEffect, useState, type FormEvent, type RefObject } from "react";
 
 import {
   FieldIssueSummary,
@@ -84,6 +85,15 @@ function SsoSettingsForm({
   const [enforceWorkspaces, setEnforceWorkspaces] = useState(
     settings.workspaces.enforce,
   );
+  const [featured, setFeatured] = useState(settings.directoryFeatured);
+  const [agents, setAgents] = useState<{ value: string; label: string }[]>([]);
+  useEffect(() => {
+    void client.agent.list().then((listed) => {
+      setAgents(
+        listed.map((agent) => ({ value: agent.id, label: agent.name })),
+      );
+    });
+  }, []);
   const { issues, pending } = form;
 
   function updateReranker(patch: Partial<RerankerDraft>) {
@@ -146,6 +156,7 @@ function SsoSettingsForm({
         knowledge: { ...settings.knowledge, reranker: ranking.reranker },
         runLimits: limits.runLimits,
         workspaces: { enforce: enforceWorkspaces },
+        directoryFeatured: featured,
       });
     });
     if (!saved) return;
@@ -522,6 +533,20 @@ function SsoSettingsForm({
               }
             />
           )}
+        </FormSection>
+        <FormSection id="directory-settings" title={t("directory.title")}>
+          <MultiSelect
+            label={t("directory.featured")}
+            description={t("directory.featuredHint")}
+            data={agents}
+            value={featured}
+            onChange={(next) => {
+              form.touched();
+              setFeatured(next);
+            }}
+            disabled={pending}
+            searchable
+          />
         </FormSection>
         <FormSection id="telemetry-settings" title={t("telemetry.title")}>
           <Switch

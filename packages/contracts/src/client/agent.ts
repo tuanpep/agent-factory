@@ -11,6 +11,8 @@ export function create({ send, read }: ClientTransport.Transport) {
     agent: {
       list: async (query: z.input<typeof Api.routes.agent.list.query> = {}) =>
         read(await send(Api.routes.agent.list, { query }), Api.routes.agent.list.response),
+      directory: async (query: z.input<typeof Api.routes.agent.directory.query> = {}) =>
+        read(await send(Api.routes.agent.directory, { query }), Api.routes.agent.directory.response),
       /** Fields left out take the spec's defaults. */
       create: async (input: z.input<typeof Api.routes.agent.create.body>) =>
         read(await send(Api.routes.agent.create, { body: input }), Api.routes.agent.create.response),

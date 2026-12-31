@@ -3867,6 +3867,11 @@
       "total": "All users together",
       "unlimited": "No limit"
     },
+    "directory": {
+      "title": "Directory",
+      "featured": "Featured agents",
+      "featuredHint": "These agents appear first in the Chat directory."
+    },
     "workspaces": {
       "title": "Workspaces",
       "enforce": "Isolate workspaces",

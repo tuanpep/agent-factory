@@ -147,6 +147,7 @@ export const MATRIX: Record<string, Policy> = {
   "agentMemory.stats": "authenticated",
 
   "agent.list": "authenticated",
+  "agent.directory": "authenticated",
   "agent.create": "admin-recent",
   "agent.suggest": "admin",
   "agent.createDraft": "admin-recent",

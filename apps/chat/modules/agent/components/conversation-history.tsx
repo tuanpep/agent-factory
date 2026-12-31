@@ -218,6 +218,13 @@ export function ConversationHistory({
             leftSection={<IconLibrary size={18} aria-hidden />}
             onClick={(event) => navigate(event, libraryHref)}
           />
+          <NavLink
+            component="a"
+            className={classes["nav-item"]}
+            href="/directory"
+            label={t("directory")}
+            leftSection={<IconLibrary size={18} aria-hidden />}
+          />
         </Stack>
       </Box>
       <Box className={classes["history-list"]}>
