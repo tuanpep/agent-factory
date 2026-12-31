@@ -52,6 +52,7 @@ export function proposed(input: { agentID: string; published: boolean; ownerID: 
     lastReviewedAt: null,
     reviewDue: null,
     lastUsedAt: null,
+    statusReason: null,
     revision: 1,
   }
 }
@@ -152,9 +153,10 @@ export async function create(deps: Input) {
     const record = records.get(agentID)
     if (!record) return undefined
     if (!actor) return record
-    if (actor.id === record.ownerID || actor.id === record.backupOwnerID || Access.isAdmin(actor)) return record
-    deps.requireAgentRead(agentID, actor)
-    return record
+    const insider = actor.id === record.ownerID || actor.id === record.backupOwnerID || Access.isAdmin(actor)
+    if (!insider) deps.requireAgentRead(agentID, actor)
+    // The reason stays with the people who may pause or suspend. Everyone else only sees that the agent stopped.
+    return insider ? record : { ...record, statusReason: null }
   }
 
   async function personError(id: string, path: string): Promise<FieldError | undefined> {
@@ -273,6 +275,57 @@ export async function create(deps: Input) {
     }
   }
 
+  const stopped = new Set(["paused", "suspended", "offboarding", "offboarded"])
+
+  function mayPause(record: AgentRecord.Info, actor: Auth.Actor) {
+    return Access.isAdmin(actor) || actor.id === record.ownerID || actor.id === record.backupOwnerID
+  }
+
+  /** Launch has no probation bar yet, so a published agent returns to active and a draft-only agent to configuring. */
+  async function restored(agentID: string): Promise<AgentRecord.State> {
+    return (await deps.agents.versions(agentID)).length > 0 ? "active" : "configuring"
+  }
+
+  async function changeState(
+    agentID: string,
+    input: AgentRecord.LifecycleInput,
+    actor: Auth.Actor,
+    next: (
+      record: AgentRecord.Info,
+    ) => AgentRecord.State | { errors: FieldError[] } | Promise<AgentRecord.State | { errors: FieldError[] }>,
+    type: Audit.ConfigType,
+    allowed: (record: AgentRecord.Info) => boolean,
+  ) {
+    const current = records.get(agentID)
+    if (!current) return undefined
+    if (!allowed(current)) throw new Access.ForbiddenError("You may not change this agent's status")
+    const state = await next(current)
+    if (typeof state !== "string") return state
+    try {
+      const saved = remember(
+        await deps.store.save(
+          {
+            ...current,
+            state,
+            statusReason: state === "active" || state === "configuring" ? null : input.reason,
+          },
+          input.expectedRevision,
+        ),
+      )
+      await deps.recordConfig(type, actor.id, agentID, saved.revision, Hash.sha256({ state: saved.state }))
+      return saved
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      await load()
+      return {
+        conflict: {
+          fields: [{ path: ["expectedRevision"], message: "The record changed; reload and retry." }],
+          current: records.get(agentID),
+        },
+      }
+    }
+  }
+
   async function confirm(agentID: string, input: AgentRecord.ConfirmInput, actor: Auth.Actor) {
     Access.requireAdmin(actor)
     const current = records.get(agentID)
@@ -332,6 +385,85 @@ export async function create(deps: Input) {
       deps.serialize(() => confirm(agentID, input, actor)),
     prepareCreate,
     applyCreate,
+    pause: (agentID: string, input: AgentRecord.LifecycleInput, actor: Auth.Actor) =>
+      deps.serialize(() =>
+        changeState(
+          agentID,
+          input,
+          actor,
+          (record) =>
+            record.state === "configuring" || record.state === "probation" || record.state === "active"
+              ? "paused"
+              : { errors: [{ path: ["state"], message: "Only a live agent can be paused" }] },
+          "config.agent.paused",
+          (record) => mayPause(record, actor),
+        ),
+      ),
+    resume: (agentID: string, input: AgentRecord.LifecycleInput, actor: Auth.Actor) =>
+      deps.serialize(() =>
+        changeState(
+          agentID,
+          input,
+          actor,
+          async (record) =>
+            record.state === "paused"
+              ? await restored(agentID)
+              : { errors: [{ path: ["state"], message: "Only a paused agent can be resumed" }] },
+          "config.agent.resumed",
+          (record) => mayPause(record, actor),
+        ),
+      ),
+    suspend: (agentID: string, input: AgentRecord.LifecycleInput, actor: Auth.Actor) =>
+      deps.serialize(() =>
+        changeState(
+          agentID,
+          input,
+          actor,
+          (record) =>
+            stopped.has(record.state) && record.state !== "paused"
+              ? { errors: [{ path: ["state"], message: "This agent cannot be suspended" }] }
+              : "suspended",
+          "config.agent.suspended",
+          () => Access.isAdmin(actor),
+        ),
+      ),
+    lift: (agentID: string, input: AgentRecord.LifecycleInput, actor: Auth.Actor) =>
+      deps.serialize(() =>
+        changeState(
+          agentID,
+          input,
+          actor,
+          async (record) =>
+            record.state === "suspended"
+              ? await restored(agentID)
+              : { errors: [{ path: ["state"], message: "Only a suspended agent can be lifted" }] },
+          "config.agent.lifted",
+          () => Access.isAdmin(actor),
+        ),
+      ),
+    shutdown: (agentID: string, input: AgentRecord.LifecycleInput, actor: Auth.Actor) =>
+      deps.serialize(() =>
+        changeState(
+          agentID,
+          input,
+          actor,
+          (record) =>
+            record.state === "offboarded"
+              ? { errors: [{ path: ["state"], message: "This agent is already shut down" }] }
+              : "offboarded",
+          "config.agent.shutdown",
+          () => Access.isAdmin(actor),
+        ),
+      ),
+    /** Why a new run or a further step must stop. Undefined when the agent may still act. */
+    refusal: (agentID: string, step: "start" | "continue") => {
+      const state = records.get(agentID)?.state
+      if (!state) return undefined
+      if (step === "start" && stopped.has(state)) return "This agent is unavailable."
+      if (step === "continue" && (state === "suspended" || state === "offboarding" || state === "offboarded"))
+        return "This agent is unavailable."
+      return undefined
+    },
   }
 
   return { api, opened, published, removed, reload, backfill, prepareCreate, applyCreate }

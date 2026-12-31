@@ -70,6 +70,41 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         if ("response" in input) return input.response
         return recordResult(await app.agentRecords.confirm(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
       })
+      .post(Api.routes.agent.pauseRecord.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.pauseRecord.body)
+        if ("response" in input) return input.response
+        return recordResult(await app.agentRecords.pause(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
+      })
+      .post(Api.routes.agent.resumeRecord.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.resumeRecord.body)
+        if ("response" in input) return input.response
+        return recordResult(await app.agentRecords.resume(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
+      })
+      .post(Api.routes.agent.suspendRecord.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.suspendRecord.body)
+        if ("response" in input) return input.response
+        return recordResult(await app.agentRecords.suspend(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
+      })
+      .post(Api.routes.agent.liftRecord.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.liftRecord.body)
+        if ("response" in input) return input.response
+        return recordResult(await app.agentRecords.lift(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
+      })
+      .post(Api.routes.agent.shutdownRecord.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.shutdownRecord.body)
+        if ("response" in input) return input.response
+        const actor = Middleware.actorOf(c)
+        const saved = await app.agentRecords.shutdown(c.req.param("agentID"), input.data, actor)
+        if (saved && "agentID" in saved) {
+          const keys = await app.agentKeys.list(saved.agentID, actor)
+          await Promise.all(
+            keys
+              .filter((key) => key.revokedAt === null)
+              .map((key) => app.agentKeys.revoke(saved.agentID, key.id, actor)),
+          )
+        }
+        return recordResult(saved)
+      })
       .put(Api.routes.agent.update.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.update.body)
         if ("response" in input) return input.response

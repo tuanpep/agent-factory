@@ -97,6 +97,7 @@ export interface Options {
   memory?: Engine.MemorySource
   /** Why a run may no longer make tool calls. See `Engine.Options.authorize`. */
   authorize?: Engine.Options["authorize"]
+  agentRefusal?: Engine.Options["agentRefusal"]
   /** See `Engine.Options.approveSwitch`. */
   approveSwitch?: Engine.Options["approveSwitch"]
   /** Content guards applied by the engine at each stage. */
@@ -258,6 +259,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     store: options.store,
     ...(options.memory ? { memory: options.memory } : {}),
     ...(options.authorize ? { authorize: options.authorize } : {}),
+    ...(options.agentRefusal ? { agentRefusal: options.agentRefusal } : {}),
     ...(options.approveSwitch ? { approveSwitch: options.approveSwitch } : {}),
     ...(options.guards ? { guards: options.guards } : {}),
     ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),

@@ -28,6 +28,10 @@ export interface Input {
   draftRefusal: (pins: readonly Toolbox.ToolPin[], actor: Access.Person) => string | undefined
   /** Why the automation that started a run may no longer make calls with it. */
   runRefusal: (run: Run.Info) => Promise<string | undefined>
+  /** Why this agent's state stops a run that is already going. */
+  agentRefusal?: (agentID: string) => string | undefined
+  /** Why this agent may not start a run, including a delegated child. */
+  startRefusal?: (agentID: string) => string | undefined
   currentProvider: NonNullable<Host.Options["currentProvider"]>
   providers: ReadonlyMap<string, { info: Provider.Info }>
   providerKeys: ReadonlyMap<string, string>
@@ -67,6 +71,8 @@ export function create(deps: Input): Host.Options {
       if ((await options.activeUser(approvedBy))?.role !== "admin")
         return "The person who approved this call may no longer approve it."
     }
+    const stopped = deps.agentRefusal?.(run.agentID)
+    if (stopped) return stopped
     return deps.runRefusal(run)
   }
 
@@ -74,6 +80,7 @@ export function create(deps: Input): Host.Options {
     currentProvider,
     store: runs,
     authorize: authorizeCall,
+    ...(deps.startRefusal ? { agentRefusal: deps.startRefusal } : {}),
     approveSwitch: async (input) =>
       ProviderSwitch.refusal({
         ...input,

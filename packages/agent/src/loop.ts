@@ -932,6 +932,8 @@ export async function execute(options: Options): Promise<Store.Outcome> {
 
   while (state.steps < options.maxSteps) {
     if (options.signal?.aborted) return cancel()
+    const held = await options.authority?.()
+    if (held?.refusal !== undefined) return stop("blocked", held.refusal)
     // Also covers the start of the run (step 0): no model call starts once a quota is already over.
     const quota = await overQuota(options, state)
     if (quota) return uncorrected(quota.message) ?? end("budget_exceeded", quota.limit, quota.message)

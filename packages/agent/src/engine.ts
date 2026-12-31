@@ -116,6 +116,8 @@ export interface Options {
    * before each approval and again right before each call is sent. `approvedBy` is who allowed the call.
    */
   authorize?: (run: Run.Info, approvedBy?: string) => Promise<string | undefined>
+  /** Why this agent may not start a run, including a delegated child. */
+  agentRefusal?: (agentID: string) => string | undefined
   /** The host's checks before an approved provider switch. Unset: no run switches. See `SwitchGate`. */
   approveSwitch?: SwitchGate.Approve
   /** Content guards applied at the loop's stages in list order. */
@@ -852,7 +854,7 @@ export function create(options: Options) {
     ).catch((cause: unknown) => {
       pool.release(call.runID, key)
       withdraw()
-      throw cause
+      throw cause instanceof ConflictError ? new Tool.Error(cause.message) : cause
     })
     const stop = () => active.get(child.id)?.controller.abort()
     // The parent may have been cancelled while the child was being stored.
@@ -1274,6 +1276,8 @@ export function create(options: Options) {
     // Resolved once: what is validated here is what runs, whatever labels or drafts move from now on.
     const selected = mode?.agent ?? (await resolveAgentBy(resolvedID, selector))
     if (!selected) throw unknownAgent(resolvedID, selector)
+    const blocked = options.agentRefusal?.(selected.id)
+    if (blocked) throw new ConflictError(blocked)
     const revision = selected.target?.kind === "draft" ? selected.target.revision : undefined
     if (input.expectedDraftRevision !== undefined && input.expectedDraftRevision !== revision)
       throw new StaleDraftError(input.expectedDraftRevision, revision)
