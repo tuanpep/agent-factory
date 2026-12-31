@@ -54,7 +54,7 @@ export interface Settings {
   permissionTimeoutSeconds: number
   /** Unattended ask policy; omitted defaults to reject with feedback. */
   unattended?: SettingsContract.Info["unattended"]
-  compaction: { triggerTokens?: number; keepRecent: number }
+  compaction: { triggerTokens?: number; keepRecent: number; model?: ModelSettings }
   toolOutputMaxChars: number
   repeatLimit: number
   recovery: { leaseSeconds: number; maxResumes: number }
@@ -235,6 +235,15 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     if (model === provider.model) return currentModel(settings)
     return currentModel({ ...settings, provider: { ...provider, model } })
   }
+  const compactionOf = (settings: Settings) => {
+    const { triggerTokens, keepRecent, model } = settings.compaction
+    return {
+      ...(triggerTokens === undefined ? {} : { triggerTokens }),
+      keepRecent,
+      // A model passed in is a test's script: every call, summaries included, goes to it.
+      ...(model && options.model === undefined ? { model: build(settings, model) } : {}),
+    }
+  }
   const engine = Engine.create({
     settings: (agent?: Agent.Info) => {
       const settings = settingsFor(agent)
@@ -243,7 +252,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
         ruleset: settings.permission,
         permissionTimeoutMs: settings.permissionTimeoutSeconds * 1000,
         unattendedOnAsk: settings.unattended?.onAsk ?? "reject",
-        compaction: settings.compaction,
+        compaction: compactionOf(settings),
         context: windowOf(settings),
         toolOutputMaxChars: settings.toolOutputMaxChars,
         repeatLimit: settings.repeatLimit,

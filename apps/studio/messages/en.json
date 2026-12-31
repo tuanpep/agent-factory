@@ -3951,6 +3951,13 @@
       "model": "Model",
       "remove": "Remove",
       "removeLabel": "Remove model profile {name}"
+    },
+    "compactionModel": {
+      "title": "Compaction model",
+      "description": "Writes conversation summaries. Another provider receives the conversation only when you choose it here. Leave this off to keep summaries on the agent's own model.",
+      "enable": "Prepare summaries early with this model",
+      "provider": "Provider",
+      "model": "Model"
     }
   },
   "Reviews": {

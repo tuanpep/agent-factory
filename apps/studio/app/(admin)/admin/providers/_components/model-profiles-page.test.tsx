@@ -30,6 +30,7 @@ it("saves the whole record with only the profiles taken from this tab", async ()
     expect(mocks.update).toHaveBeenCalledWith({
       ...stored,
       modelProfiles: stored.modelProfiles,
+      compaction: { ...stored.compaction, model: stored.compaction.model },
     }),
   );
 });

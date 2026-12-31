@@ -45,6 +45,10 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
   must be accounted there.
 - Without a `compaction.triggerTokens` setting the trigger follows the context window (`Compaction.triggerFor`). A
   summary without the `Prompts.SUMMARY_SECTIONS` headings never replaces history.
+- With `compaction.model`, a summary is prepared once the prompt reaches about 80% of the trigger, applied at the next
+  step boundary, and discarded if the messages it covers have changed. That call's cost counts toward the run's budget.
+  The model is an admin choice: a provider other than the agent's is used only when settings name it, never as a silent
+  fallback. Unset, summaries stay on the agent's model and are written at the trigger.
 - Compaction first replaces only old results that can be read back, naming the ID; one with no ID (`keepResult: false`,
   citations, the run's limit, shorter than its marker) stays word for word. A summary is made from the results, cleared
   ones restored from the store through the `tool.output` guards, so it may hold what knowledge passages said, as a
@@ -163,7 +167,7 @@ them with `AgentSpec.compile`; shared tools live in `@xone/tools`.
 | `loop.ts`               | `Loop.execute`: the step loop. Returns a `Store.Outcome`. `tool.finished` carries audit pin/resources/approval, including parse failures and cancellations via registry lookup.                                                                                                                                             |
 | `engine.ts`             | `Engine.create`: `start` (returns at once), `run` (start and wait), `subscribe(runID, after, fn)`, `subscribeAll`, `cancel`, `isActive`, `recover`.                                                                                                                                                                         |
 | `completion.ts`         | `Completion`: compiled completion rules, the required-evidence check, the judge port, feedback and warning texts.                                                                                                                                                                                                           |
-| `compaction.ts`         | Summarizes older steps once the estimated prompt passes `triggerTokens` (measured usage plus chars/4). One rolling summary.                                                                                                                                                                                                 |
+| `compaction.ts`         | Summarizes older steps once the estimated prompt passes `triggerTokens` (measured usage plus chars/4). One rolling summary. With `compaction.model`, prepares that summary from about 80% of the trigger.                                                                                                                   |
 | `context-select.ts`     | `ContextSelect.select`: what of a conversation fits one request, with a reason and size per candidate.                                                                                                                                                                                                                      |
 | `prompts.ts`            | Default system prompt, the title prompt and the compaction prompt.                                                                                                                                                                                                                                                          |
 | `transform.ts`          | `Transform`: applies an agent's declared transforms of one stage (`run`) or to a request's earlier steps (`trim`), with the policy check the caller passes.                                                                                                                                                                 |

@@ -29,6 +29,7 @@ export interface Input {
   maxTokens: () => number
   retry: () => Settings.Info["retry"]
   profiles: () => Settings.Info["modelProfiles"]
+  compactionModel: () => Settings.Info["compaction"]["model"]
   specs: () => AgentSpecContract.Info[]
   releaseUsersOf: (id: string) => { name: string }[]
   guardrails: () => Registry.Of<"guardrail">[]
@@ -358,6 +359,8 @@ export async function create(deps: Input) {
           .profiles()
           .find((entry) => entry.provider === id || entry.fallbacks.some((fallback) => fallback.provider === id))
         if (profile) return { errors: [{ path: ["id"], message: `Used by model profile '${profile.id}'` }] }
+        if (deps.compactionModel()?.provider === id)
+          return { errors: [{ path: ["id"], message: "Used by the compaction model" }] }
         const guardrails = deps
           .guardrails()
           .filter((item) => item.spec.type === "classifier" && item.spec.provider === id)

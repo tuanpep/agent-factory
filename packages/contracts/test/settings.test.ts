@@ -102,6 +102,18 @@ describe("Settings contracts", () => {
     ).toBe(false)
   })
 
+  test("compaction.model is optional and names a provider and model", () => {
+    expect(Settings.Info.parse({}).compaction.model).toBeUndefined()
+    const provider = Id.create("provider")
+    expect(Settings.Info.parse({ compaction: { model: { provider, model: "mini" } } }).compaction.model).toEqual({
+      provider,
+      model: "mini",
+    })
+    expect(Settings.Info.safeParse({ compaction: { model: { provider: "prv_bad", model: "mini" } } }).success).toBe(
+      false,
+    )
+  })
+
   test("admin settings routes get and replace the whole persisted document", () => {
     expect(Api.routes.settings.get).toMatchObject({
       method: "GET",

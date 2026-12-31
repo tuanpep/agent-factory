@@ -1455,6 +1455,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     maxTokens: () => state.settings.maxTokens,
     retry: () => state.settings.retry,
     profiles: () => state.settings.modelProfiles,
+    compactionModel: () => state.settings.compaction.model,
     specs: () => [...specs.values()],
     releaseUsersOf,
     guardrails: () => [...items.values()].filter((item): item is Registry.Of<"guardrail"> => item.kind === "guardrail"),
