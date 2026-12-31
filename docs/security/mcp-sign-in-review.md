@@ -83,8 +83,11 @@ No test was found for these. Each needs a manual check, a new test, or a written
       `oauth-store.test.ts` (when `XONE_TEST_DATABASE_URL` is set); the flows with `oauth4webapi` and the MCP client use
       memory stores.
 - [ ] Two running servers racing on one code or refresh token. The race tests use two store connections.
-- [ ] Third-party MCP clients. None has been tried (see `README.md`, MCP sign-in). The tests use the MCP SDK client and
-      `oauth4webapi`. How often a real client loses a renewal answer and must sign in again is not measured.
+- [ ] Third-party MCP clients. On a local throwaway stack (`XONE_PUBLIC_ORIGIN=http://localhost:3002`) MCP Inspector
+      CLI 2.21.0 and Claude Code 2.1.358 connected with an admin-added client ID (see `README.md`, MCP sign-in). CIMD,
+      dynamic client registration, token refresh and a deployed install remain unproven. The automated tests still use
+      the MCP SDK client and `oauth4webapi`. How often a real client loses a renewal answer and must sign in again is
+      not measured.
 - [ ] Through the HTTP routes with a live access token: password change, password reset, account deletion and demotion.
       The first three are tested at the store level; demotion of an open MCP session is tested with a personal token
       (`mcp.test.ts` `an open session follows its person's current role`).
