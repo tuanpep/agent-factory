@@ -28,12 +28,13 @@ import {
 } from "./completion-form";
 import { partID } from "./part-refs";
 
-export type AuthModeDraft = "shared" | "per-user" | "per-user-shared";
+export type AuthModeDraft = "shared" | "per-user" | "per-user-shared" | "agent";
 
 export const authModeToDraft = (
   mode: AgentSpec.AuthMode | undefined,
 ): AuthModeDraft => {
   if (mode === "per-user") return "per-user";
+  if (mode === "agent") return "agent";
   if (typeof mode === "object") return "per-user-shared";
   return "shared";
 };
@@ -41,9 +42,11 @@ export const authModeToDraft = (
 export const authModeFromDraft = (value: string): AgentSpec.AuthMode =>
   value === "per-user"
     ? "per-user"
-    : value === "per-user-shared"
-      ? { mode: "per-user", allowShared: true }
-      : "shared";
+    : value === "agent"
+      ? "agent"
+      : value === "per-user-shared"
+        ? { mode: "per-user", allowShared: true }
+        : "shared";
 
 /** A legacy MCP server ref or a published toolbox version the agent takes. No tools listed means all of them. */
 export type ToolDraft = {

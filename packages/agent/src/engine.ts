@@ -187,6 +187,8 @@ export interface StartInput {
   parentRunID?: string
   /** The signed-in user starting it. Ignored for a subagent run, which carries its parent's. */
   userID?: string
+  /** The agent principal that acts. A subagent run carries its parent's. */
+  principalID?: string
   /** The trigger starting it, recorded so per-trigger concurrency limits can count running runs. */
   triggerID?: string
   /** Where the run started from. Server-set; a subagent run inherits its parent's origin. */
@@ -1249,6 +1251,7 @@ export function create(options: Options) {
           }
     const parentRun = input.parentRunID === undefined ? undefined : await options.store.get(input.parentRunID)
     const userID = input.parentRunID === undefined ? input.userID : parentRun?.userID
+    const principalID = input.parentRunID === undefined ? input.principalID : parentRun?.principalID
     const origin = input.parentRunID === undefined ? input.origin : parentRun?.origin
     const sessionID = mode?.handoff ? (input.sessionID ?? parentRun?.sessionID ?? undefined) : input.sessionID
     const session = sessionID === undefined ? undefined : await options.store.getSession(sessionID)
@@ -1336,6 +1339,7 @@ export function create(options: Options) {
       model: settings.model.id,
       owner,
       ...(userID ? { userID } : {}),
+      ...(principalID ? { principalID } : {}),
       ...(input.triggerID ? { triggerID: input.triggerID } : {}),
       ...(origin ? { origin } : {}),
       ...(input.request ? { request: input.request } : {}),

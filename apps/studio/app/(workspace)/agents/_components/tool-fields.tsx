@@ -39,6 +39,7 @@ import {
 function authModeDraft(value: string): AuthModeDraft {
   if (value === "per-user") return "per-user";
   if (value === "per-user-shared") return "per-user-shared";
+  if (value === "agent") return "agent";
   return "shared";
 }
 
@@ -124,6 +125,7 @@ function ToolboxAuthModes({
                 value: "per-user-shared",
                 label: t("authMode.perUserShared"),
               },
+              { value: "agent", label: t("authMode.agent") },
             ];
         const value = auth?.[schemeID] ?? "shared";
         return (

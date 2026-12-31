@@ -17,6 +17,10 @@ const STEPS = [
   // One connection per scheme and owner, so two servers cannot both store one and leave a revoked scheme working.
   `CREATE UNIQUE INDEX toolbox_connection_one
      ON toolbox_connection (toolbox_id, auth_scheme_id, scope, coalesce(owner_id, ''));`,
+  // An agent connection belongs to that agent's principal. The original check allowed only personal and shared.
+  `ALTER TABLE toolbox_connection DROP CONSTRAINT IF EXISTS toolbox_connection_scope_check;
+   ALTER TABLE toolbox_connection
+     ADD CONSTRAINT toolbox_connection_scope_check CHECK (scope IN ('personal', 'shared', 'agent'));`,
 ]
 
 export const migration: Migrations.Plan = { scope: "connection", steps: STEPS }

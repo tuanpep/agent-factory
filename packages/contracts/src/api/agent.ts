@@ -225,6 +225,13 @@ export const agent = {
     body: AgentRecord.UpdateInput,
     response: AgentRecord.Info,
   },
+  /** Choose whether the agent acts as the person or as itself. */
+  actsAsRecord: {
+    method: "POST",
+    path: "/api/agents/:agentID/record/acts-as",
+    body: AgentRecord.ActsAsInput,
+    response: AgentRecord.Info,
+  },
   /** Confirm the owner. Admins only. */
   confirmRecord: {
     method: "POST",

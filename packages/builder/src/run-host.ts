@@ -32,6 +32,8 @@ export interface Input {
   agentRefusal?: (agentID: string) => string | undefined
   /** Why this agent may not start a run, including a delegated child. */
   startRefusal?: (agentID: string) => string | undefined
+  /** Owner and backup who may answer for a run that acted as the agent. */
+  answersFor?: (agentID: string) => { ownerID: string | null; backupOwnerID: string | null } | undefined
   currentProvider: NonNullable<Host.Options["currentProvider"]>
   providers: ReadonlyMap<string, { info: Provider.Info }>
   providerKeys: ReadonlyMap<string, string>
@@ -53,23 +55,34 @@ export function create(deps: Input): Host.Options {
 
   /** Why a run may no longer make tool calls: whoever gave it its authority no longer has it. */
   async function authorizeCall(run: Run.Info, approvedBy?: string): Promise<string | undefined> {
-    const user = run.userID === undefined ? undefined : await options.activeUser?.(run.userID)
-    if (options.activeUser && run.userID !== undefined) {
-      if (!user) return "The user of this run is no longer active."
-      const maintainers = agentMaintainers.get(run.agentID) ?? []
-      if (user.role !== "admin" && !workspaces.memberOfAgent(run.agentID, run.userID))
-        return "The user of this run no longer belongs to its workspace."
-      if (run.snapshot?.target.kind === "draft") {
-        if (user.role !== "admin" && !maintainers.includes(run.userID))
-          return "The user of this run may no longer run this agent's draft."
-        const refusal = deps.draftRefusal(run.pins ?? [], { id: run.userID, role: user.role })
-        if (refusal !== undefined) return refusal
+    const background = run.origin?.kind === "cron" || run.origin?.kind === "webhook" || run.origin?.kind === "agent_key"
+    if (run.principalID && background) {
+      const principal = await options.activeUser?.(run.principalID)
+      if (options.activeUser && !principal) return "The agent's account is no longer active."
+      if (!workspaces.memberOfAgent(run.agentID, run.principalID))
+        return "The agent's account no longer belongs to its workspace."
+    } else {
+      const user = run.userID === undefined ? undefined : await options.activeUser?.(run.userID)
+      if (options.activeUser && run.userID !== undefined) {
+        if (!user) return "The user of this run is no longer active."
+        const maintainers = agentMaintainers.get(run.agentID) ?? []
+        if (user.role !== "admin" && !workspaces.memberOfAgent(run.agentID, run.userID))
+          return "The user of this run no longer belongs to its workspace."
+        if (run.snapshot?.target.kind === "draft") {
+          if (user.role !== "admin" && !maintainers.includes(run.userID))
+            return "The user of this run may no longer run this agent's draft."
+          const refusal = deps.draftRefusal(run.pins ?? [], { id: run.userID, role: user.role })
+          if (refusal !== undefined) return refusal
+        }
       }
     }
-    // Only the run's user or an admin may answer for it.
+    if (run.principalID && approvedBy === run.principalID) return "An agent's account never approves."
+    // Only the run's user or an admin may answer for it. The owner or backup may answer when the agent acted.
     if (options.activeUser && approvedBy !== undefined && approvedBy !== run.userID) {
-      if ((await options.activeUser(approvedBy))?.role !== "admin")
-        return "The person who approved this call may no longer approve it."
+      const approver = await options.activeUser(approvedBy)
+      const answers = run.principalID ? deps.answersFor?.(run.agentID) : undefined
+      const owner = answers !== undefined && (approvedBy === answers.ownerID || approvedBy === answers.backupOwnerID)
+      if (approver?.role !== "admin" && !owner) return "The person who approved this call may no longer approve it."
     }
     const stopped = deps.agentRefusal?.(run.agentID)
     if (stopped) return stopped

@@ -6,8 +6,8 @@ import { Id } from "./id"
 import { Secret } from "./secret"
 import { Toolbox } from "./toolbox"
 
-/** A personal connection belongs to one user; a shared connection belongs to the org and only admins manage it. */
-export const Scope = z.enum(["personal", "shared"])
+/** A personal connection belongs to one user; a shared connection belongs to the org; an agent connection belongs to one agent. */
+export const Scope = z.enum(["personal", "shared", "agent"])
 export type Scope = z.infer<typeof Scope>
 
 export const Status = z.enum(["needs_authorization", "authorized"])
@@ -39,7 +39,7 @@ export const Metadata = z.strictObject({
   authSchemeID: Toolbox.AuthSchemeID,
   scope: Scope,
   status: Status,
-  /** The owning user of a personal connection; null for a shared connection. */
+  /** The owning user of a personal connection, or the agent principal of an agent connection; null for a shared connection. */
   ownerID: Id.User.nullable(),
   /** Workspace of a shared connection. Absent on personal connections and on records stored before workspaces. */
   workspaceID: Id.Workspace.nullable().optional(),
@@ -64,6 +64,8 @@ export const CreateInput = z.strictObject({
   toolboxID: Id.Toolbox,
   authSchemeID: Toolbox.AuthSchemeID,
   scope: Scope.default("personal"),
+  /** Required when scope is `agent`. The agent whose principal owns the connection. */
+  agentID: Id.Agent.optional(),
   /** Name of the stored secret holding the apiKey, bearer or basic credential. */
   secret: Secret.Name.optional(),
   /** Admin-only org OAuth client registration values for a shared oauth2 connection. */

@@ -107,6 +107,7 @@ const STEPS = [
     );
     CREATE INDEX run_as_grant_grantee ON run_as_grant (grantee_id);`,
   `ALTER TABLE account ADD COLUMN region TEXT;`,
+  `ALTER TABLE account ADD COLUMN agent_id TEXT;`,
   `CREATE TABLE oauth_grant (
       id            TEXT COLLATE "C" PRIMARY KEY,
       user_id       TEXT COLLATE "C" NOT NULL REFERENCES account (id) ON DELETE CASCADE,
@@ -202,6 +203,7 @@ interface AccountRow {
   passkeys: unknown
   service: boolean
   region: string | null
+  agent_id: string | null
 }
 
 interface RunAsGrantRow {
@@ -379,6 +381,7 @@ function readAccount(row: AccountRow): Account {
     passwordHash: row.password_hash,
     disabled: row.disabled,
     ...(row.service ? { service: true } : {}),
+    ...(row.agent_id ? { agentID: row.agent_id } : {}),
     ...(row.region === null ? {} : { region: row.region }),
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
@@ -571,12 +574,12 @@ export function connect(sql: SQL): Store {
       const passkeys = passkeyValues(account)
       await sql`INSERT INTO account
         (id, email, name, role, password_hash, disabled, service, created_at, updated_at,
-          mfa_secret, mfa_pending_secret, mfa_recovery_codes, mfa_last_used_step, passkeys, region)
+          mfa_secret, mfa_pending_secret, mfa_recovery_codes, mfa_last_used_step, passkeys, region, agent_id)
         VALUES (${account.id}, ${account.email}, ${account.name}, ${account.role}, ${account.passwordHash},
           ${account.disabled}, ${account.service === true}, ${account.createdAt}::timestamptz,
           ${account.updatedAt}::timestamptz,
           ${mfa.secret}, ${mfa.pending}, ${mfa.recovery}::text::jsonb, ${mfa.lastStep},
-          ${passkeys}::text::jsonb, ${account.region ?? null})`
+          ${passkeys}::text::jsonb, ${account.region ?? null}, ${account.agentID ?? null})`
     },
     async updateUser(account) {
       const mfa = mfaValues(account)
@@ -588,6 +591,7 @@ export function connect(sql: SQL): Store {
         mfa_secret = ${mfa.secret}, mfa_pending_secret = ${mfa.pending},
         mfa_recovery_codes = ${mfa.recovery}::text::jsonb, mfa_last_used_step = ${mfa.lastStep},
         passkeys = ${passkeys}::text::jsonb, region = ${account.region ?? null},
+        agent_id = ${account.agentID ?? null},
         updated_at = ${account.updatedAt}::timestamptz
         WHERE id = ${account.id}`
     },
@@ -611,6 +615,7 @@ export function connect(sql: SQL): Store {
           mfa_secret = ${mfa.secret}, mfa_pending_secret = ${mfa.pending},
           mfa_recovery_codes = ${mfa.recovery}::text::jsonb, mfa_last_used_step = ${mfa.lastStep},
           passkeys = ${passkeys}::text::jsonb, region = ${account.region ?? null},
+          agent_id = ${account.agentID ?? null},
           updated_at = ${account.updatedAt}::timestamptz
           WHERE id = ${account.id}`
         await tx`DELETE FROM auth_session WHERE user_id = ${account.id}`

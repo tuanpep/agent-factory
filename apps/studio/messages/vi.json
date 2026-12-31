@@ -1614,9 +1614,10 @@
     "versionLoadFailed": "Không tải được các phiên bản đã xuất bản.",
     "authMode": {
       "title": "Chế độ xác thực",
-      "hint": "Dùng chung dùng kết nối của tổ chức; theo người dùng dùng kết nối riêng của người dùng mỗi lượt chạy.",
+      "hint": "Dùng chung dùng kết nối của tổ chức; quyền của tôi dùng kết nối của người chạy; quyền của agent dùng kết nối riêng của agent.",
       "shared": "Dùng chung",
-      "perUser": "Theo người dùng",
+      "perUser": "Quyền của tôi",
+      "agent": "Quyền của agent",
       "perUserShared": "Theo người dùng (dự phòng dùng chung)",
       "sharedFallbackHint": "Dự phòng dùng chung chỉ được dùng cho các lượt chạy không có người dùng đăng nhập.",
       "clientCredentialsOnlyShared": "Lược đồ client credentials chỉ có thể dùng kết nối dùng chung.",

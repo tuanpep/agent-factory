@@ -149,6 +149,10 @@ export interface CompileContext {
   authModes?: Record<string, AgentSpecContract.AuthMode>
   /** Explicit resolving user for toolbox tests, instead of looking up the active run. */
   userID?: string | null
+  /** The run choosing a connection. Absent outside a call, where `agentID` names the agent instead. */
+  runID?: string
+  /** The agent whose own connection a preview or call should use. */
+  agentID?: string
 }
 
 interface RedactionScope {
@@ -983,10 +987,10 @@ export async function create(deps: Input) {
     const toolboxID = context.toolboxID
     if (!auth.length) return annotatedTools
     if (toolboxID === undefined) return annotatedTools.map(scopeTool)
-    const connections = (run: { userID?: string }) =>
+    const connections = (run: { runID: string; userID?: string }) =>
       Promise.all(
         auth.map(async (scheme): Promise<Tool.Target> => {
-          const resolved = { ...context, userID: context.userID ?? run.userID }
+          const resolved = { ...context, runID: run.runID, userID: context.userID ?? run.userID }
           const picked = await pickConnection(scheme, resolved)
           const named = { toolboxID, authSchemeID: scheme.id }
           if (!("record" in picked))

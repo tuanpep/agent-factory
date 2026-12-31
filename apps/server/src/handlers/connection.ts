@@ -39,7 +39,9 @@ export function connectionHandlers(app: Builder.Info, identity: IdentityStore.St
    * who sign in with SSO or a passkey have no way to confirm in the sites' dialog yet.
    */
   const sharedStepUp = async (c: Context, id: string) =>
-    (await connections.get(id, Middleware.actorOf(c)))?.scope === "shared" ? Middleware.stepUp(c) : undefined
+    ["shared", "agent"].includes((await connections.get(id, Middleware.actorOf(c)))?.scope ?? "")
+      ? Middleware.stepUp(c)
+      : undefined
   return new Hono()
     .get(Api.routes.connection.list.path, async (c) => {
       const query = Http.query(c.req.raw, Api.routes.connection.list.query)
@@ -58,7 +60,7 @@ export function connectionHandlers(app: Builder.Info, identity: IdentityStore.St
     .post(Api.routes.connection.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.connection.create.body)
       if ("response" in input) return input.response
-      const refused = input.data.scope === "shared" ? Middleware.stepUp(c) : undefined
+      const refused = input.data.scope === "shared" || input.data.scope === "agent" ? Middleware.stepUp(c) : undefined
       if (refused) return refused
       const saved = await connections.create(input.data, Middleware.actorOf(c))
       if ("errors" in saved) return Http.invalid(saved.errors)
@@ -91,7 +93,7 @@ export function connectionHandlers(app: Builder.Info, identity: IdentityStore.St
     .post(Api.routes.connection.oauthStart.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.connection.oauthStart.body)
       if ("response" in input) return input.response
-      const refused = input.data.scope === "shared" ? Middleware.stepUp(c) : undefined
+      const refused = input.data.scope === "shared" || input.data.scope === "agent" ? Middleware.stepUp(c) : undefined
       if (refused) return refused
       const started = await connections.oauthStart(input.data, Middleware.actorOf(c))
       return "errors" in started ? Http.invalid(started.errors) : Http.json(started)

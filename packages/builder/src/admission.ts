@@ -32,6 +32,8 @@ export interface Deps {
   resolveAgent: (agentID: string, selector?: AgentSelector) => Promise<Agent.Info | undefined>
   /** Why this agent may not start a run. */
   agentRefusal?: (agentID: string) => string | undefined
+  /** The principal a run acts as, when the agent acts as itself. */
+  principalOf?: (agentID: string) => string | undefined
 }
 
 export function create(deps: Deps) {
@@ -211,6 +213,7 @@ export function create(deps: Deps) {
         ...(attachments === undefined ? {} : { attachments }),
         files,
         userID: person ? person.actor.id : trigger!.runAs,
+        ...(agentID && deps.principalOf?.(agentID) ? { principalID: deps.principalOf(agentID) } : {}),
         origin: trigger
           ? { kind: trigger.transport, triggerID: trigger.triggerID }
           : key && (bound || (person!.transport !== "mcp" && person!.transport !== "a2a"))

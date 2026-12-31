@@ -38,6 +38,8 @@ export const User = z.object({
   disabled: z.boolean(),
   /** A non-signing identity that triggers and agent keys may run as without a personal grant. */
   service: z.boolean().optional(),
+  /** Set on the principal of one shared agent. That account cannot sign in. */
+  agentID: Id.Agent.optional(),
   /** Set by an admin. Routing rules read it as `user.region`; the user cannot change it. */
   region: ModelChoice.Slug.optional(),
   createdAt: z.string(),

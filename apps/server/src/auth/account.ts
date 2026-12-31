@@ -18,6 +18,7 @@ export function publicUser(account: IdentityStore.Account): Auth.User {
     ...(account.region ? { region: account.region } : {}),
     disabled: account.disabled,
     service: account.service === true,
+    ...(account.agentID ? { agentID: account.agentID as Auth.User["agentID"] } : {}),
     createdAt: account.createdAt,
     updatedAt: account.updatedAt,
   }
