@@ -201,7 +201,7 @@ test.skipIf(!url)("PostgreSQL migrates registry MCP items and agent McpRefs to p
       ownerID: null,
       envFallback: true,
       spec: expectedSpec,
-      hash: Hash.sha256(expectedSpec),
+      hash: Hash.toolboxSpec(expectedSpec),
     })
     expect(
       state.snapshots
@@ -229,7 +229,7 @@ test.skipIf(!url)("PostgreSQL migrates registry MCP items and agent McpRefs to p
       { toolbox: toolboxID, version: 1, tools: ["ping", "a.b"] },
       { toolbox: existingToolboxID, version: 3, tools: ["keep"], discover: true },
     ])
-    expect(migratedVersions[0]!.hash).toBe(Hash.sha256(migratedVersions[0]!.spec))
+    expect(migratedVersions[0]!.hash).toBe(Hash.agent(migratedVersions[0]!.spec))
   } finally {
     await sql.close()
   }
@@ -283,7 +283,7 @@ test.skipIf(!url)("migrated MCP toolboxes compile and run agents from their snap
     expect(versions.map((version) => version.spec.tools)).toEqual([
       [{ toolbox: toolboxID, version: 1, tools: ["ping", "a.b"] }],
     ])
-    expect(versions[0]!.hash).toBe(Hash.sha256(versions[0]!.spec))
+    expect(versions[0]!.hash).toBe(Hash.agent(versions[0]!.spec))
     const registry = PostgresRegistryStore.connect(sql)
     const registryState = await registry.state()
     await registry.setSettings(

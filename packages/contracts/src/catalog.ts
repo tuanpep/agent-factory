@@ -38,6 +38,16 @@ export const Tool = z.object({
       }),
     ),
   }),
+  /** Read-only step list of a composite tool, so Studio and policy authors can see what it runs. */
+  steps: z
+    .array(
+      z.object({
+        id: z.string(),
+        operation: z.string(),
+        risk: Toolbox.Risk,
+      }),
+    )
+    .optional(),
 })
 export type Tool = z.infer<typeof Tool>
 

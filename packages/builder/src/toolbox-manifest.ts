@@ -3,8 +3,11 @@ export * as ToolboxManifest from "./toolbox-manifest"
 import type { Auth } from "@xone/contracts/auth"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { API_VERSION, ExportQuery, ImportInput, Info, parse } from "@xone/contracts/toolbox-manifest"
+import { Tool } from "@xone/agent/tool"
+import { Composite } from "@xone/tools/composite"
 import { HttpOperation } from "@xone/tools/http-operation"
 import { Native } from "@xone/tools/native"
+import { z } from "zod"
 
 import { ToolboxOpenApi } from "./toolbox-openapi"
 
@@ -45,6 +48,7 @@ export function toManifest(spec: Toolbox.Spec, version?: number | string): Info 
     ...(version === undefined ? {} : { version: String(version) }),
     auth: [],
     sources: structuredClone(spec.sources),
+    ...(spec.composites.length ? { composites: structuredClone(spec.composites) } : {}),
     tests: [],
   })
 }
@@ -141,6 +145,7 @@ function convertInfo(
     prefix: manifest.prefix,
     enabled: true,
     sources,
+    composites: structuredClone(manifest.composites),
   })
   if (!parsed.success) return { errors: issuesToFieldErrors(parsed.error.issues, false) }
   return { spec: parsed.data }
@@ -207,13 +212,51 @@ function expandOpenApi(
 
 function validateSpecForManifest(manifest: Info, spec: Toolbox.Spec): Toolbox.FieldError[] {
   const source = spec.sources[0]
-  const errors = source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(spec)
+  const errors = [
+    ...(source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(spec)),
+    ...Composite.validate(spec, manifestBases(spec), {
+      requireSchemas: spec.sources[0]?.type === "api" || spec.sources[0]?.type === "openapi",
+    }),
+  ]
   return errors.map((error) => {
     if (error.path[0] !== "sources" || typeof error.path[1] !== "number") return error
     const manifestSource = manifest.sources[error.path[1]]
     if (manifestSource?.type !== "openapi") return error
     return { path: ["sources", error.path[1], "document"], message: error.message }
   })
+}
+
+function manifestBases(spec: Toolbox.Spec): Composite.Base[] {
+  const source = spec.sources[0]
+  if (!source) return []
+  if (source.type === "api" || source.type === "openapi")
+    return source.operations.map((operation) => ({
+      localName: operation.name,
+      http: true,
+      tool: HttpOperation.create({
+        prefix: spec.prefix,
+        source: source.type === "openapi" ? { ...source, type: "api" } : source,
+        operation,
+        resolveSecret: () => {
+          throw new Error("secret")
+        },
+      }),
+    }))
+  const names = source.type === "native" ? source.tools : (source.tools ?? [])
+  return names.map((name) => ({
+    localName: name,
+    http: false,
+    tool: Tool.define({
+      name: source.type === "native" ? name : `${spec.prefix}_${name}`,
+      description: name,
+      input: z.unknown(),
+      parameters: { type: "object", additionalProperties: false, properties: {}, required: [] },
+      strict: false,
+      execute: async () => "",
+      effect: "read",
+      trust: "trusted",
+    }),
+  }))
 }
 
 function issuesToFieldErrors(

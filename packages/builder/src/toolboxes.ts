@@ -18,8 +18,10 @@ import { Settings } from "@xone/contracts/settings"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { Egress } from "@xone/tools/egress"
+import { Composite } from "@xone/tools/composite"
 import { HttpOperation } from "@xone/tools/http-operation"
 import { Native } from "@xone/tools/native"
+import { z } from "zod"
 import { Access } from "./access"
 import { AuditReport } from "./audit"
 import { FileStore } from "./file-store"
@@ -494,12 +496,16 @@ export async function create(deps: Input) {
   function publishedOperations(version: ToolboxStore.VersionRecord): string[] {
     const source = version.spec.sources[0]
     if (!source) return []
-    if (source.type === "native") return [...source.tools]
-    if (source.type === "mcp")
-      return (toolboxSnapshots.get(snapshotKey(version.id, version.version)) ?? []).map(
-        (snapshot) => snapshot.definition.remoteName ?? snapshot.toolName,
-      )
-    return source.operations.map((operation) => operation.name)
+    const composites = (version.spec.composites ?? []).map((composite) => composite.name)
+    if (source.type === "native") return [...source.tools, ...composites]
+    if (source.type === "mcp") {
+      const compositeTools = new Set(composites.map((name) => `${version.spec.prefix}_${name}`))
+      const mcp = (toolboxSnapshots.get(snapshotKey(version.id, version.version)) ?? [])
+        .filter((snapshot) => !compositeTools.has(snapshot.toolName))
+        .map((snapshot) => snapshot.definition.remoteName ?? snapshot.toolName)
+      return [...mcp, ...composites]
+    }
+    return [...source.operations.map((operation) => operation.name), ...composites]
   }
 
   /**
@@ -929,6 +935,10 @@ export async function create(deps: Input) {
   }
 
   function compileTools(spec: Toolbox.Spec, context: CompileContext = {}): Tool.Info[] {
+    return withComposites(spec, compileBaseTools(spec, context), context)
+  }
+
+  function compileBaseTools(spec: Toolbox.Spec, context: CompileContext = {}): Tool.Info[] {
     const ownerID = context.ownerID ?? null
     const envFallback = context.envFallback ?? true
     const scope = { toolboxID: context.toolboxID, users: [ownerID, context.userID] }
@@ -985,9 +995,14 @@ export async function create(deps: Input) {
       }
       return tool.pin ? { ...annotated, pin: { ...tool.pin, definitionHash: Tool.hash(annotated) } } : annotated
     })
+    return wrapAuthTools(spec, annotatedTools, context)
+  }
+
+  function wrapAuthTools(spec: Toolbox.Spec, tools: Tool.Info[], context: CompileContext): Tool.Info[] {
+    const auth = spec.auth ?? []
+    if (!auth.length) return tools
     const toolboxID = context.toolboxID
-    if (!auth.length) return annotatedTools
-    if (toolboxID === undefined) return annotatedTools.map(scopeTool)
+    if (toolboxID === undefined) return tools.map(scopeTool)
     const connections = (run: { runID: string; userID?: string }) =>
       Promise.all(
         auth.map(async (scheme): Promise<Tool.Target> => {
@@ -1008,7 +1023,115 @@ export async function create(deps: Input) {
           }
         }),
       )
-    return annotatedTools.map((tool) => scopeTool({ ...tool, connections }))
+    return tools.map((tool) => scopeTool({ ...tool, connections }))
+  }
+
+  function withComposites(spec: Toolbox.Spec, bases: Tool.Info[], context: CompileContext): Tool.Info[] {
+    const composites = spec.composites ?? []
+    if (!composites.length) return bases
+    const source = spec.sources[0]
+    if (!source) throw new Error("Toolbox has no source")
+    const catalog = compositeBases(spec, bases)
+    const ownerID = context.ownerID ?? null
+    const envFallback = context.envFallback ?? true
+    const scope = { toolboxID: context.toolboxID, users: [ownerID, context.userID] }
+    const secrets = knownSecrets(spec, ownerID, envFallback, scope)
+    const compiled = Composite.tools({
+      prefix: spec.prefix,
+      composites,
+      bases: catalog,
+      sourceID: source.id,
+      category: spec.category,
+      knownSecrets: secrets,
+      ...(context.toolboxID === undefined ? {} : { toolboxID: context.toolboxID }),
+      ...(context.toolboxVersion === undefined ? {} : { toolboxVersion: context.toolboxVersion }),
+      invoke: (step, args, call) => invokeCompositeStep(spec, catalog, source, context, secrets, step, args, call),
+    })
+    return [...bases, ...wrapAuthTools(spec, compiled, context)]
+  }
+
+  function compositeBases(spec: Toolbox.Spec, tools: Tool.Info[]): Composite.Base[] {
+    const source = spec.sources[0]
+    return tools.map((tool) => ({
+      localName: localNameOf(spec, tool),
+      tool,
+      http: source?.type === "api" || source?.type === "openapi",
+    }))
+  }
+
+  function localNameOf(spec: Toolbox.Spec, tool: Tool.Info): string {
+    const source = spec.sources[0]
+    if (source?.type === "native") return tool.name
+    if (source?.type === "mcp") return tool.remoteName ?? tool.name
+    const prefix = `${spec.prefix}_`
+    return tool.name.startsWith(prefix) ? tool.name.slice(prefix.length) : tool.name
+  }
+
+  async function invokeCompositeStep(
+    spec: Toolbox.Spec,
+    bases: readonly Composite.Base[],
+    source: Toolbox.ToolboxSourceRef,
+    context: CompileContext,
+    secrets: readonly string[],
+    step: Toolbox.CompositeStep,
+    args: Record<string, unknown>,
+    call: Tool.Context,
+  ): Promise<Composite.StepResult> {
+    const base = bases.find((entry) => entry.localName === step.operation)
+    if (!base) return { output: "", error: `Unknown operation '${step.operation}'` }
+    const key = `${call.idempotencyKey ?? `${call.runID}:${call.callID}`}:${step.id}`
+    if (source.type === "api" || source.type === "openapi") {
+      const apiSource: Toolbox.ApiSource = source.type === "openapi" ? { ...source, type: "api" } : source
+      const operation = apiSource.operations.find((entry) => entry.name === step.operation)
+      if (!operation) return { output: "", error: `Unknown operation '${step.operation}'` }
+      const ownerID = context.ownerID ?? null
+      const envFallback = context.envFallback ?? true
+      const auth = spec.auth ?? []
+      try {
+        const result = await HttpOperation.call(
+          {
+            prefix: spec.prefix,
+            source: apiSource,
+            operation,
+            resolveSecret: (name) => resolveSecretValue(name, ownerID, envFallback, context.toolboxID),
+            ...(auth.length
+              ? { auth, resolveAuth: (scheme: Toolbox.AuthScheme) => resolveAuthValue(scheme, context) }
+              : {}),
+            approvedInternalHosts: approvedInternalHosts(),
+            knownSecrets: secrets,
+            signal: call.signal,
+            idempotencyKey: key,
+          },
+          args,
+        )
+        return {
+          output: result.output,
+          ...(result.status === undefined ? {} : { status: result.status }),
+          ...(result.error === undefined ? {} : { error: result.error }),
+          ...(result.unknown ? { unknown: true as const } : {}),
+        }
+      } catch (cause) {
+        const error = cause instanceof Tool.Error ? cause : new Tool.Error(message(cause), { unknown: true })
+        return { output: "", error: error.message, ...(error.unknown ? { unknown: true as const } : {}) }
+      }
+    }
+    try {
+      const parsed = base.tool.input.safeParse(args)
+      if (!parsed.success) {
+        const details = parsed.error.issues.map((issue) => `${issue.path.join(".") || "input"}: ${issue.message}`)
+        return { output: "", error: `Invalid arguments for '${base.tool.name}': ${details.join("; ")}.` }
+      }
+      const result = await base.tool.execute(parsed.data, { ...call, idempotencyKey: key })
+      const output = typeof result === "string" ? result : result.output
+      return { output: Redact.text(output, secrets) }
+    } catch (cause) {
+      const error = cause instanceof Tool.Error ? cause : new Tool.Error(message(cause), { unknown: true })
+      return {
+        output: "",
+        error: Redact.text(error.message, secrets),
+        ...(error.unknown ? { unknown: true as const } : {}),
+      }
+    }
   }
 
   function snapshotsOf(
@@ -1070,7 +1193,11 @@ export async function create(deps: Input) {
     toolboxID?: string,
   ): Toolbox.FieldError[] {
     const source = spec.sources[0]
-    if (source?.type === "mcp") return validateMcpSource(spec, source, ownerID, envFallback)
+    if (source?.type === "mcp") {
+      const mcpErrors = validateMcpSource(spec, source, ownerID, envFallback)
+      if (mcpErrors.length) return mcpErrors
+      return validateComposites(spec, ownerID, envFallback, toolboxID)
+    }
     const apiSpec = source?.type === "openapi" ? { ...spec, sources: [apiSourceOf(source)] } : spec
     const errors = source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(apiSpec)
     if (errors.length) return errors
@@ -1096,7 +1223,55 @@ export async function create(deps: Input) {
     } catch (cause) {
       return [{ path: ["sources"], message: message(cause) }]
     }
-    return []
+    return validateComposites(spec, ownerID, envFallback, toolboxID)
+  }
+
+  function validateComposites(
+    spec: Toolbox.Spec,
+    ownerID: string | null,
+    envFallback: boolean,
+    toolboxID?: string,
+  ): Toolbox.FieldError[] {
+    if (!(spec.composites ?? []).length) return []
+    const source = spec.sources[0]
+    try {
+      const version =
+        toolboxID === undefined
+          ? undefined
+          : (draftOf(toolboxHeads.get(toolboxID)!)?.version ?? publishedOf(toolboxHeads.get(toolboxID)!)?.version)
+      const context = {
+        ownerID,
+        envFallback,
+        ...(toolboxID === undefined ? {} : { toolboxID }),
+        ...(version === undefined ? {} : { toolboxVersion: version }),
+      }
+      if (source?.type === "mcp" && (toolboxID === undefined || version === undefined))
+        return Composite.validate(spec, mcpCompositeBases(spec), { requireSchemas: false })
+      const bases = compileBaseTools(spec, context)
+      return Composite.validate(spec, compositeBases(spec, bases))
+    } catch (cause) {
+      if (source?.type === "mcp") return Composite.validate(spec, mcpCompositeBases(spec), { requireSchemas: false })
+      return [{ path: ["composites"], message: message(cause) }]
+    }
+  }
+
+  function mcpCompositeBases(spec: Toolbox.Spec): Composite.Base[] {
+    const source = spec.sources[0]
+    const names = source?.type === "mcp" ? (source.tools ?? []) : []
+    return names.map((localName) => ({
+      localName,
+      http: false,
+      tool: Tool.define({
+        name: `${spec.prefix}_${localName}`,
+        description: localName,
+        input: z.unknown(),
+        parameters: { type: "object", additionalProperties: false, properties: {}, required: [] },
+        strict: false,
+        execute: async () => "",
+        effect: "read",
+        trust: "untrusted",
+      }),
+    }))
   }
 
   function apiSourceOf(source: Toolbox.OpenApiSource): Toolbox.ApiSource {
@@ -1172,7 +1347,7 @@ export async function create(deps: Input) {
       ...(previous ? { toolboxID: previous.id } : {}),
       users: [ownerID],
     })
-    if (previous && draftOf(previous)?.hash === Hash.sha256(spec)) {
+    if (previous && draftOf(previous)?.hash === Hash.toolboxSpec(spec)) {
       const stored = await toolboxStore.head(previous.id)
       if (
         stored &&
@@ -1231,7 +1406,7 @@ export async function create(deps: Input) {
       id,
       version: versionNumber,
       spec,
-      hash: Hash.sha256(spec),
+      hash: Hash.toolboxSpec(spec),
       status: "draft",
       note: null,
       revertedFrom: null,
@@ -1666,7 +1841,7 @@ export async function create(deps: Input) {
       version: versionNumber,
       semver: nextSemver(head, target.spec, snapshots, release),
       spec: target.spec,
-      hash: Hash.sha256(target.spec),
+      hash: Hash.toolboxSpec(target.spec),
       status: "published",
       note,
       revertedFrom,
@@ -1865,7 +2040,7 @@ export async function create(deps: Input) {
         id: head.id,
         version: versionNumber,
         spec: draft.spec,
-        hash: Hash.sha256(draft.spec),
+        hash: Hash.toolboxSpec(draft.spec),
         status: "draft",
         note: null,
         revertedFrom: null,
@@ -2071,7 +2246,7 @@ export async function create(deps: Input) {
     if (stale && "conflict" in stale) return { conflict: stale.conflict }
     const draft = draftOf(head)
     if (!draft) return { errors: [{ path: ["id"], message: "The toolbox has no draft" }] }
-    if (draft.version !== head.draftVersion || draft.hash !== Hash.sha256(draft.spec))
+    if (draft.version !== head.draftVersion || draft.hash !== Hash.toolboxSpec(draft.spec))
       return {
         errors: [{ path: ["draftVersion"], message: "The draft does not match its stored version; save it again" }],
       }
@@ -2165,7 +2340,7 @@ export async function create(deps: Input) {
       draft.version !== review.version ||
       draft.hash !== review.hash ||
       version.hash !== review.hash ||
-      Hash.sha256(version.spec) !== review.hash
+      Hash.toolboxSpec(version.spec) !== review.hash
     )
       return {
         errors: [
@@ -2263,7 +2438,7 @@ export async function create(deps: Input) {
       title: Redact.text(parsed.data.title ?? "", values),
       description: Redact.text(parsed.data.description ?? "", values),
       spec,
-      hash: Hash.sha256(spec),
+      hash: Hash.toolboxSpec(spec),
       authorID: actor.id,
       authorName: actor.name,
       createdAt: now,
@@ -2324,7 +2499,7 @@ export async function create(deps: Input) {
       description:
         parsed.data.description === undefined ? change.description : Redact.text(parsed.data.description, values),
       spec,
-      hash: Hash.sha256(spec),
+      hash: Hash.toolboxSpec(spec),
       authorID: change.authorID,
       authorName: change.authorName,
       createdAt: change.createdAt,
@@ -2564,7 +2739,7 @@ export async function create(deps: Input) {
     const merged = ToolboxChanges.merge(base.spec, change.spec, latest.spec)
     const scope = changeScope(head.id, [head.ownerID, change.authorID, actor.id])
     const spec = redactSpec(merged.spec, head.ownerID, head.envFallback, scope)
-    const hash = Hash.sha256(spec)
+    const hash = Hash.toolboxSpec(spec)
     const conflicts = merged.conflicts
     const conflictsChanged = JSON.stringify(change.conflicts ?? []) !== JSON.stringify(conflicts)
     if (change.baseVersion === latest.version && change.hash === hash && !conflictsChanged)
@@ -2644,6 +2819,8 @@ export async function create(deps: Input) {
       })
       const operations = Object.fromEntries(
         tools.map((tool) => {
+          const composite = (safe.composites ?? []).find((entry) => `${safe.prefix}_${entry.name}` === tool.name)
+          if (composite) return [tool.name, composite.name]
           const first = safe.sources[0]
           if (first?.type === "native") return [tool.name, tool.name]
           if (first?.type === "mcp") return [tool.name, tool.remoteName ?? tool.name]
@@ -2734,6 +2911,8 @@ export async function create(deps: Input) {
     toolboxID?: string,
     version?: number,
   ): string | undefined {
+    const composite = (spec.composites ?? []).find((entry) => `${spec.prefix}_${entry.name}` === toolName)
+    if (composite) return composite.name
     const source = spec.sources[0]
     if (!source) return undefined
     if (source.type === "native") return source.tools.some((entry) => entry === toolName) ? toolName : undefined
@@ -2776,6 +2955,19 @@ export async function create(deps: Input) {
           source.type === "api" || source.type === "openapi" ? new URL(source.baseUrl).hostname : tool.name
         const pin = tool.pin
         if (!pin) continue
+        const composite = (published.spec.composites ?? []).find(
+          (entry) => `${published.spec.prefix}_${entry.name}` === tool.name,
+        )
+        const steps = composite
+          ? composite.steps.map((step) => {
+              const base = compiledTools.find((candidate) => localNameOf(published.spec, candidate) === step.operation)
+              return {
+                id: step.id,
+                operation: step.operation,
+                risk: base?.risk ?? (base && Tool.effectOf(base) === "read" ? "read" : "write"),
+              }
+            })
+          : undefined
         const entry: Catalog.Tool & Pick<Tool.Info, "annotations" | "outputSchema"> = {
           name: tool.name,
           description: tool.description,
@@ -2798,6 +2990,7 @@ export async function create(deps: Input) {
             default: Tool.effectOf(tool) === "read" ? "allow" : "ask",
             patterns: permissionPatterns(ruleset, tool.name, resource),
           },
+          ...(steps === undefined ? {} : { steps }),
         }
         tools.push(entry)
       }

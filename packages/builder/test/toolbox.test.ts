@@ -2724,7 +2724,7 @@ test.skipIf(!databaseURL)(
       ] as const) {
         const version = loaded.versions.find((entry) => entry.id === id && entry.version === 1)
         if (!version) throw new Error(`Expected migrated toolbox version ${id}`)
-        expect(version.hash).toBe(Hash.sha256(version.spec))
+        expect(version.hash).toBe(Hash.toolboxSpec(version.spec))
         expect(version.hash).not.toBe("a".repeat(64))
         const schemes = version.spec.auth ?? []
         expect(schemes).toHaveLength(2)
@@ -2784,7 +2784,7 @@ test.skipIf(!databaseURL)(
 
       const ipv6Version = loaded.versions.find((entry) => entry.id === ipv6ID && entry.version === 1)
       if (!ipv6Version) throw new Error("Expected migrated IPv6 toolbox version")
-      expect(ipv6Version.hash).toBe(Hash.sha256(ipv6Version.spec))
+      expect(ipv6Version.hash).toBe(Hash.toolboxSpec(ipv6Version.spec))
       expect(ipv6Version.spec.auth).toMatchObject([
         { type: "apiKey", in: "header", name: "X-Api-Key", hosts: ["[::1]"], scheme: "https" },
       ])
@@ -2871,7 +2871,7 @@ test.skipIf(!databaseURL)(
         if (!version) throw new Error(`Expected migrated draft ${id}`)
         expect(version.spec.sources).toMatchObject([{ credentials: [] }])
         expect(version.spec.auth).toMatchObject([{ type: "bearer", hosts: ["api.example.com"] }])
-        expect(version.hash).toBe(Hash.sha256(version.spec))
+        expect(version.hash).toBe(Hash.toolboxSpec(version.spec))
         expect(version.hash).not.toBe(legacyHash)
       }
       expect(stored.reviews.find((entry) => entry.id === pendingReviewID)?.hash).toBe(

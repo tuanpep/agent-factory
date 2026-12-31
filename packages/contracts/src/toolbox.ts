@@ -473,9 +473,14 @@ export type MaintainersInput = z.infer<typeof MaintainersInput>
 export const StatusClass = z.enum(["2xx", "3xx", "4xx", "5xx"])
 export type StatusClass = z.infer<typeof StatusClass>
 
+/** Exact HTTP status a criterion or saved test may require, from 100 to 599. */
+export const StatusCode = z.number().int().min(100).max(599)
+export type StatusCode = z.infer<typeof StatusCode>
+
 /** One assertion a saved test case makes about a live or recorded response. */
 export const Assertion = z.strictObject({
-  status: StatusClass.optional(),
+  /** Status class such as `2xx`, or an exact code such as `200`. */
+  status: z.union([StatusClass, StatusCode]).optional(),
   matchesOutputSchema: z.boolean().optional(),
   /** JSON path within the response output; combine with `equals` or `exists`. */
   path: z.string().min(1).optional(),
@@ -483,6 +488,55 @@ export const Assertion = z.strictObject({
   exists: z.boolean().optional(),
 })
 export type Assertion = z.infer<typeof Assertion>
+
+/** One value mapped into a step input or composite output. */
+export const Value = z.union([
+  z.strictObject({ const: z.unknown() }),
+  /** JSONPath subset starting with `$`, such as `$.origin` or `$` for the whole composite input. */
+  z.strictObject({ input: z.string().min(1) }),
+  /** Path into an earlier step's output; omitted path means the whole output. */
+  z.strictObject({ step: z.string().min(1), output: z.string().min(1).optional() }),
+  /** HTTP response status of an earlier API/OpenAPI step. Rejected for other source kinds. */
+  z.strictObject({ step: z.string().min(1), status: z.literal(true) }),
+])
+export type Value = z.infer<typeof Value>
+
+export const StepID = z
+  .string()
+  .regex(/^[a-z][a-z0-9_]*$/, "Use lowercase letters, digits and _")
+  .max(32)
+export type StepID = z.infer<typeof StepID>
+
+export const CompositeStep = z.strictObject({
+  id: StepID,
+  /** Local operation/tool name in the same toolbox: API operation, native tool or MCP remote tool name. */
+  operation: z.string().min(1),
+  description: z.string().min(1).optional(),
+  /** Target operation arguments; every key is one argument of `operation`. */
+  input: z.record(z.string().min(1), Value).default({}),
+  successCriteria: z.array(Assertion).default([]),
+})
+export type CompositeStep = z.infer<typeof CompositeStep>
+
+const emptyCompositeParameters = () => ({ type: "object", additionalProperties: false, properties: {}, required: [] })
+
+/** A declarative sequence of operations from one toolbox version, compiled into one ordinary tool. */
+export const Composite = z.strictObject({
+  name: OperationName,
+  title: z.string().min(1).optional(),
+  description: z.string().min(1),
+  parameters: z.record(z.string(), z.unknown()).default(emptyCompositeParameters),
+  steps: z.array(CompositeStep).min(1).max(20),
+  /** Mapped result object. Omitted returns the last step's output unchanged. */
+  output: z.record(z.string().min(1), Value).optional(),
+  outputSchema: JsonSchema.Info.optional(),
+  /** Whole composite call; each step keeps its source's own timeout. */
+  timeoutMs: z.number().int().positive().max(300_000).default(30_000),
+  category: Category.optional(),
+  examples: z.array(Example).optional(),
+  deprecated: z.boolean().optional(),
+})
+export type Composite = z.infer<typeof Composite>
 
 /** A saved test case: operation arguments plus response assertions. */
 export const TestCase = z.strictObject({
@@ -502,6 +556,8 @@ export const Spec = z.object({
   /** Auth requirements only; connections supply the values. */
   auth: authSchemes.optional(),
   sources: z.array(ToolboxSourceRef).default([]),
+  /** Declarative sequences of operations from this toolbox version, compiled into ordinary tools. */
+  composites: z.array(Composite).default([]),
   /** Saved test cases carried with the version. */
   tests: z.array(TestCase).optional(),
 })
