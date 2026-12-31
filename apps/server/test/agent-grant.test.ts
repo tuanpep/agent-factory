@@ -1,0 +1,164 @@
+/** AGE-127: who may run an agent. */
+import { afterEach, expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+
+import { Config } from "@xone/agent/config"
+import { ScriptedModel } from "@xone/agent/model/scripted"
+import { Store } from "@xone/agent/store"
+import { AgentGrantStore } from "@xone/builder/agent-grant-store"
+import { AgentStore } from "@xone/builder/agent-store"
+import { Artifacts } from "@xone/builder/artifacts"
+import { ArtifactStore } from "@xone/builder/artifact-store"
+import { FileStore } from "@xone/builder/file-store"
+import { IdentityStore } from "@xone/builder/identity-store"
+import { RegistryStore } from "@xone/builder/registry-store"
+import { SecretStore } from "@xone/builder/secret-store"
+import { Server } from "../src/server"
+import { adminSession, userSession } from "./lib/client"
+
+const cleanup: (() => unknown)[] = []
+afterEach(async () => {
+  await Promise.all(cleanup.splice(0).map((stop) => stop()))
+})
+
+async function setup(input: { agents?: AgentStore.Store; grants?: AgentGrantStore.Store } = {}) {
+  const directory = await mkdtemp(path.join(tmpdir(), "xone-agent-grant-"))
+  const config = await Config.load({ directory })
+  const files = FileStore.memory()
+  const identity = IdentityStore.memory()
+  const agents = input.agents ?? AgentStore.memory()
+  const grants = input.grants ?? AgentGrantStore.memory()
+  const application = await Server.compose(config, {
+    agents,
+    agentGrants: grants,
+    registry: RegistryStore.memory(),
+    secretStore: SecretStore.memory(),
+    identity,
+    files,
+    artifacts: Artifacts.create({ store: ArtifactStore.memory(), files, writes: true }),
+    runs: Store.memory(),
+    model: ScriptedModel.create([{ text: "Done." }]).model,
+  })
+  const server = Server.listen(application, { port: 0 })
+  cleanup.push(
+    () => server.stop(true),
+    () => application.builder.close(),
+    () => rm(directory, { recursive: true, force: true }),
+  )
+  const admin = await adminSession(server.url.origin, identity)
+  return { url: server.url.origin, identity, admin, agents, grants, app: application.builder }
+}
+
+test("a new agent stays open to everyone, and removing the grant hides it", async () => {
+  const ctx = await setup()
+  const created = await ctx.admin.client.agent.create({
+    name: "orders",
+    prompt: "Take orders.",
+    ownerID: ctx.admin.account.id,
+    purpose: "Take orders.",
+  })
+  const ada = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", name: "Ada", role: "contributor" })
+  expect((await ada.client.agent.list()).map((agent) => agent.id)).toContain(created.id)
+  const grants = await ctx.admin.client.agent.grants(created.id)
+  expect(grants).toMatchObject([{ audience: { kind: "everyone" }, grantedBy: null }])
+
+  await ctx.admin.client.agent.revokeGrant(created.id, grants[0]!.id)
+  expect((await ada.client.agent.list()).map((agent) => agent.id)).not.toContain(created.id)
+  expect((await ada.client.search.query({ q: "orders" })).agents.map((agent) => agent.id)).not.toContain(created.id)
+  await expect(ada.client.agent.get(created.id)).rejects.toMatchObject({ status: 404 })
+  const refused = ada.client.run.create({ task: "hi", agentID: created.id })
+  await expect(refused).rejects.toMatchObject({ message: "No agent you can use has that ID" })
+  await expect(refused).rejects.not.toMatchObject({ message: expect.stringContaining("orders") })
+
+  const person = await ctx.admin.client.agent.grant(created.id, {
+    audience: { kind: "person", userID: ada.account.id },
+  })
+  expect((await ada.client.agent.list()).map((agent) => agent.id)).toContain(created.id)
+  const run = await ada.client.run.create({ task: "hi", agentID: created.id })
+  expect(run.id).toEqual(expect.any(String))
+
+  const audit = await ctx.admin.client.audit.config()
+  expect(audit.items.map((entry) => entry.type)).toEqual(
+    expect.arrayContaining(["config.agent.access_granted", "config.agent.access_revoked"]),
+  )
+  await ctx.admin.client.agent.revokeGrant(created.id, person.id)
+})
+
+test("an existing agent gets one everyone grant, and a later restart does not restore a removed grant", async () => {
+  const agents = AgentStore.memory()
+  const grants = AgentGrantStore.memory()
+  const first = await setup({ agents, grants })
+  const created = await first.admin.client.agent.create({
+    name: "legacy",
+    prompt: "Help.",
+    ownerID: first.admin.account.id,
+    purpose: "Help.",
+  })
+  const [everyone] = await first.admin.client.agent.grants(created.id)
+  await first.admin.client.agent.revokeGrant(created.id, everyone!.id)
+  expect(await grants.listByAgent(created.id)).toEqual([])
+
+  const second = await setup({ agents, grants })
+  const admin = await adminSession(second.url, second.identity)
+  expect(await grants.listByAgent(created.id)).toEqual([])
+  const ada = await userSession(second.url, second.identity, {
+    email: "ada@example.test",
+    name: "Ada",
+    role: "contributor",
+  })
+  expect((await ada.client.agent.list()).map((agent) => agent.name)).not.toContain("legacy")
+  void admin
+})
+
+test("a team grant lets a member run the agent and hides it from everyone else", async () => {
+  const ctx = await setup()
+  const created = await ctx.admin.client.agent.create({
+    name: "payroll",
+    prompt: "Help with payroll.",
+    ownerID: ctx.admin.account.id,
+    purpose: "Help with payroll.",
+  })
+  const ada = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", name: "Ada", role: "contributor" })
+  const bob = await userSession(ctx.url, ctx.identity, { email: "bob@example.test", name: "Bob", role: "contributor" })
+  const [space] = await ctx.admin.client.workspace.list()
+  const team = await ctx.admin.client.workspace.createTeam(space!.id, { name: "Payables", grant: "viewer" })
+  await ctx.admin.client.team.update(team.id, { members: [{ userID: ada.account.id, role: "member" }] })
+  const [everyone] = await ctx.admin.client.agent.grants(created.id)
+  await ctx.admin.client.agent.revokeGrant(created.id, everyone!.id)
+  await expect(
+    ctx.admin.client.agent.grant(created.id, {
+      audience: { kind: "team", teamID: team.id },
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    }),
+  ).rejects.toMatchObject({ status: 400 })
+  await ctx.admin.client.agent.grant(created.id, { audience: { kind: "team", teamID: team.id } })
+  expect((await ada.client.agent.list()).map((agent) => agent.id)).toContain(created.id)
+  expect((await bob.client.agent.list()).map((agent) => agent.id)).not.toContain(created.id)
+  await expect(bob.client.run.create({ task: "hi", agentID: created.id })).rejects.toMatchObject({
+    message: "No agent you can use has that ID",
+  })
+})
+
+test("an agent stored before grants existed is usable after the upgrade", async () => {
+  const agents = AgentStore.memory()
+  const grants = AgentGrantStore.memory()
+  const seed = await setup({ agents, grants })
+  const created = await seed.admin.client.agent.create({
+    name: "kept",
+    prompt: "Help.",
+    ownerID: seed.admin.account.id,
+    purpose: "Help.",
+  })
+  await grants.removeByAgent(created.id)
+  const fresh = AgentGrantStore.memory()
+  const upgraded = await setup({ agents, grants: fresh })
+  const ada = await userSession(upgraded.url, upgraded.identity, {
+    email: "ada@example.test",
+    name: "Ada",
+    role: "contributor",
+  })
+  expect((await ada.client.agent.list()).map((agent) => agent.id)).toContain(created.id)
+  expect(await fresh.listByAgent(created.id)).toMatchObject([{ audience: { kind: "everyone" } }])
+})

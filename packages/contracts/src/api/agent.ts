@@ -3,6 +3,7 @@ export * as AgentRoutes from "./agent"
 import { z } from "zod"
 
 import { Agent } from "../agent"
+import { AgentGrant } from "../agent-grant"
 import { AgentRecord } from "../agent-record"
 import { Id } from "../id"
 import { AgentPreview } from "../agent-preview"
@@ -298,6 +299,24 @@ export const agent = {
     path: "/api/agents/:agentID/record/shutdown",
     body: AgentRecord.LifecycleInput,
     response: AgentRecord.Info,
+  },
+  /** Who may run this agent. Admins only. */
+  grants: {
+    method: "GET",
+    path: "/api/agents/:agentID/grants",
+    response: z.array(AgentGrant.Info),
+  },
+  /** Let everyone, a team or a person run this agent. This does not let them edit it. */
+  grant: {
+    method: "POST",
+    path: "/api/agents/:agentID/grants",
+    body: AgentGrant.Input,
+    response: AgentGrant.Info,
+  },
+  /** Remove one grant. */
+  revokeGrant: {
+    method: "DELETE",
+    path: "/api/agents/:agentID/grants/:grantID",
   },
 } as const
 

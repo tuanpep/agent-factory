@@ -61,8 +61,9 @@ export function canManage(ownerID: string | null, actor: Auth.Actor): boolean {
 }
 
 /**
- * Whether a caller may run an agent. An agent-scoped API key may run only its own agent; a signed-in caller may run
- * every agent, since agents are org-wide here and have no per-agent visibility.
+ * Whether an agent-scoped API key may name this agent. A signed-in caller is limited by access grants, which
+ * `AgentGrants.mayUse` decides. A key may run only its own agent, and only while that caller still has a grant
+ * or maintains it.
  */
 export function canRunAgent(agentID: string, agentKey: { agentID: string } | undefined): boolean {
   return agentKey === undefined || agentKey.agentID === agentID

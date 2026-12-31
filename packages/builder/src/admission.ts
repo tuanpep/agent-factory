@@ -32,6 +32,8 @@ export interface Deps {
   resolveAgent: (agentID: string, selector?: AgentSelector) => Promise<Agent.Info | undefined>
   /** Why this agent may not start a run. */
   agentRefusal?: (agentID: string) => string | undefined
+  /** Whether this person may run the agent. A missing grant is refused without naming the agent. */
+  mayUse?: (agentID: string, userID: string, role: Access.Person["role"]) => boolean
   /** The principal a run acts as, when the agent acts as itself. */
   principalOf?: (agentID: string) => string | undefined
 }
@@ -131,6 +133,10 @@ export function create(deps: Deps) {
     }
 
     const spec = agentID === undefined ? undefined : specs.get(agentID)
+    const account = trigger ? await deps.options.activeUser?.(trigger.runAs) : undefined
+    const runner = person?.actor ?? (trigger ? { id: trigger.runAs, role: account?.role ?? "contributor" } : undefined)
+    if (spec && runner && deps.mayUse && !deps.mayUse(spec.id, runner.id, runner.role))
+      throw new Engine.UnknownError("No agent you can use has that ID")
     if (spec) requireRunRights(spec, person, draft)
     if (spec) {
       const refusal = deps.agentRefusal?.(spec.id)
@@ -178,7 +184,11 @@ export function create(deps: Deps) {
     // The engine's own refusal lists every agent of the install.
     if (!agent && person && workspaces.enforced() && !Access.isAdmin(person.actor))
       throw new Engine.UnknownError(
-        spec ? "This agent has no runnable configuration for that selection" : `Unknown agent '${agentID ?? ""}'`,
+        spec && deps.mayUse && !deps.mayUse(spec.id, person.actor.id, person.actor.role)
+          ? "No agent you can use has that ID"
+          : spec
+            ? "This agent has no runnable configuration for that selection"
+            : `Unknown agent '${agentID ?? ""}'`,
       )
     const refusal =
       person && agent?.target?.kind === "draft" ? deps.draftRefusal(Engine.toolPins(agent), person.actor) : undefined

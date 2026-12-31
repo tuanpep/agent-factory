@@ -30,7 +30,7 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
             query.data.workspaceID,
           ),
         )
-        return Http.json(listed.filter((agent) => allowed.has(agent.id)))
+        return Http.json(listed.filter((agent) => allowed.has(agent.id) && app.grants.mayUse(agent.id, actor)))
       })
       .post(Api.routes.agent.create.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.create.body)
@@ -49,7 +49,10 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         return createAgent(app, input.data, Middleware.actorOf(c), true)
       })
       .get(Api.routes.agent.get.path, async (c) => {
-        const found = app.agents.get(c.req.param("agentID"), Middleware.actorOf(c))
+        const actor = Middleware.actorOf(c)
+        const agentID = c.req.param("agentID")
+        if (!app.grants.mayUse(agentID, actor)) return missing()
+        const found = app.agents.get(agentID, actor)
         return found ? Http.json(namedDetail(found, await lookupNames())) : missing()
       })
       .get(Api.routes.agent.tierObserve.path, (c) => Http.json(app.governance.observe(Middleware.actorOf(c))))
@@ -57,6 +60,21 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
       .get(Api.routes.agent.recordPeople.path, async (c) =>
         Http.json(await app.agentRecords.people(Middleware.actorOf(c))),
       )
+      .get(Api.routes.agent.grants.path, (c) => {
+        const found = app.grants.list(c.req.param("agentID"), Middleware.actorOf(c))
+        return found ? Http.json(found) : missing()
+      })
+      .post(Api.routes.agent.grant.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.grant.body)
+        if ("response" in input) return input.response
+        const saved = await app.grants.grant(c.req.param("agentID"), input.data, Middleware.actorOf(c))
+        if (!saved) return missing()
+        return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved, 201)
+      })
+      .delete(Api.routes.agent.revokeGrant.path, async (c) => {
+        const removed = await app.grants.revoke(c.req.param("agentID"), c.req.param("grantID"), Middleware.actorOf(c))
+        return removed ? Http.empty() : missing()
+      })
       .get(Api.routes.agent.record.path, (c) => {
         const found = app.agentRecords.get(c.req.param("agentID"), Middleware.actorOf(c))
         return found ? Http.json(found) : missing()
