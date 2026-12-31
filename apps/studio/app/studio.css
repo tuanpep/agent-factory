@@ -1,29 +1,9 @@
 /* Mantine's published component classes are capitalized. */
 /* stylelint-disable selector-class-pattern */
 :root[data-mantine-color-scheme] {
-  --mantine-font-size-sm: 13px;
-  --mantine-font-size-md: 14px;
-  --mantine-font-size-lg: 16px;
-  --mantine-line-height-sm: 1.5385;
-  --mantine-h1-font-size: 20px;
-  --mantine-h1-line-height: 1.4;
   --mantine-h4-font-size: 16px;
   --mantine-h4-line-height: 1.5;
-  --mantine-radius-default: 4px;
-  --mantine-radius-sm: 4px;
-  --mantine-radius-md: 8px;
   --studio-header-height: 48px;
-}
-
-:root[data-mantine-color-scheme="light"] {
-  --studio-field-border: #918d80;
-  --antd-color-bg-layout: #faf9f6;
-  --antd-color-border-secondary: #f1efe9;
-  --mantine-color-text: #1c1a14;
-}
-
-:root[data-mantine-color-scheme="dark"] {
-  --studio-field-border: var(--antd-stroke-accessible);
 }
 
 body {
@@ -46,7 +26,6 @@ body {
 .studio-header .studio-jump {
   width: clamp(180px, 27vw, 380px);
   margin-inline-start: 24px;
-  border-color: var(--studio-field-border);
   color: var(--mantine-color-dimmed);
   font-weight: 400;
 }
@@ -60,15 +39,6 @@ body {
   padding-inline: 4px;
   border: 1px solid var(--antd-color-border);
   border-radius: 4px;
-}
-
-.mantine-Input-input[data-variant="default"]:not(
-    [data-error],
-    [data-disabled],
-    :disabled,
-    :focus-within
-  ) {
-  border-color: var(--studio-field-border);
 }
 
 .studio-surface {
@@ -103,6 +73,13 @@ body {
 
 .studio-segments .mantine-Button-root {
   --button-height: 28px;
+}
+
+/* A selected filter is a neutral raised fill, so it does not compete with the primary action. */
+.studio-segments .mantine-Button-root[aria-pressed="true"] {
+  --button-bd: 0;
+
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
 }
 
 @media (width < 48em) {
