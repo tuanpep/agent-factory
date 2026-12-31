@@ -1,6 +1,6 @@
 # ADR 002 · Admin Console as a gated area of the Studio app
 
-**Status:** proposed, 31 December 2026 · **Report:** §1 point 4, §6e, §6f, §7 trade-offs
+**Status:** accepted, 31 December 2026 · **Report:** §1 point 4, §6e, §6f, §7 trade-offs
 
 ## Context
 

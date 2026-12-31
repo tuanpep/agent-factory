@@ -1,6 +1,6 @@
 # ADR 004 · One agent record from personal to company
 
-**Status:** proposed, 31 December 2026 · **Report:** §1 point 3, §6d, §7 opportunity 2
+**Status:** accepted, 31 December 2026 · **Report:** §1 point 3, §6d, §7 opportunity 2
 
 ## Context
 

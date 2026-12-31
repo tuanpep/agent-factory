@@ -1,6 +1,6 @@
 # ADR 003 · Agent identity and credentials
 
-**Status:** proposed, 31 December 2026 · **Report:** §1 point 7, §5.3, §6c, "Features where the market is split"
+**Status:** accepted, 31 December 2026 · **Report:** §1 point 7, §5.3, §6c, "Features where the market is split"
 
 ## Context
 
