@@ -20,6 +20,9 @@ const mocks = vi.hoisted(() => ({
   registry: vi.fn(),
   toolboxes: vi.fn(),
   providers: vi.fn(),
+  record: vi.fn(),
+  recordPeople: vi.fn(),
+  settings: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -34,6 +37,8 @@ vi.mock("@/app/_lib/client", () => ({
       specs: (...args: unknown[]) => mocks.specs(...args),
       list: () => mocks.list(),
       get: (...args: unknown[]) => mocks.get(...args),
+      record: (...args: unknown[]) => mocks.record(...args),
+      recordPeople: (...args: unknown[]) => mocks.recordPeople(...args),
       create: vi.fn(),
       update: vi.fn(),
       remove: vi.fn(),
@@ -41,6 +46,7 @@ vi.mock("@/app/_lib/client", () => ({
     registry: { items: (...args: unknown[]) => mocks.registry(...args) },
     toolbox: { list: (...args: unknown[]) => mocks.toolboxes(...args) },
     provider: { list: (...args: unknown[]) => mocks.providers(...args) },
+    settings: { get: (...args: unknown[]) => mocks.settings(...args) },
   },
 }));
 
@@ -108,6 +114,14 @@ beforeEach(() => {
   mocks.registry.mockReset().mockResolvedValue([]);
   mocks.toolboxes.mockReset().mockResolvedValue([]);
   mocks.providers.mockReset().mockResolvedValue([]);
+  mocks.record
+    .mockReset()
+    .mockRejectedValue(Object.assign(new Error("missing"), { status: 404 }));
+  mocks.recordPeople.mockReset().mockResolvedValue([]);
+  mocks.settings.mockReset().mockResolvedValue({
+    governance: { mode: "observe" },
+    registry: { autoPromote: false },
+  });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {

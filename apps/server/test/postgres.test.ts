@@ -37,7 +37,7 @@ import { SQL } from "bun"
 import { tmpDatabase, url } from "../../../packages/agent/test/lib/postgres"
 import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
 import { Server } from "../src/server"
-import { ADMIN, seedUser, tokenFor } from "./lib/client"
+import { ADMIN, seedUser, tokenFor, withCreateDefaults } from "./lib/client"
 
 function makeStores(databaseUrl: string) {
   const sql = Database.open(databaseUrl)
@@ -78,7 +78,7 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
   await setupSql.close()
   const one = makeStores(database.url)
   const two = makeStores(database.url)
-  await seedUser(one.identity, { ...ADMIN, role: "admin" })
+  const admin = await seedUser(one.identity, { ...ADMIN, role: "admin" })
   if (seed) await seed(one)
   const directories: string[] = []
   const started: { server: ReturnType<typeof Server.listen>; close: () => Promise<unknown> }[] = []
@@ -111,8 +111,8 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
   const first = await listen(one)
   const second = await listen(two)
   const token = await tokenFor(first.url.origin, ADMIN.email, ADMIN.password)
-  const client = Client.create({ baseUrl: first.url.origin, token })
-  const secondClient = Client.create({ baseUrl: second.url.origin, token })
+  const client = withCreateDefaults(Client.create({ baseUrl: first.url.origin, token }), admin.account.id)
+  const secondClient = withCreateDefaults(Client.create({ baseUrl: second.url.origin, token }), admin.account.id)
   return {
     databaseUrl: database.url,
     first,

@@ -26,7 +26,12 @@ export const agent = {
     tag: "Agents",
     summary: "List the agents you can run",
   },
-  create: { method: "POST", path: "/api/agents", body: AgentSpec.Input, response: AgentSpec.Info },
+  create: {
+    method: "POST",
+    path: "/api/agents",
+    body: AgentSpec.Input.and(AgentRecord.CreateFields),
+    response: AgentSpec.Info,
+  },
   get: {
     method: "GET",
     path: "/api/agents/:agentID",
@@ -44,7 +49,12 @@ export const agent = {
     response: AgentSuggestion.Info,
   },
   /** Creates an agent that has no published version, using only resources the caller can use. */
-  createDraft: { method: "POST", path: "/api/agents/drafts", body: AgentSpec.Input, response: AgentSpec.Info },
+  createDraft: {
+    method: "POST",
+    path: "/api/agents/drafts",
+    body: AgentSpec.Input.and(AgentRecord.CreateFields),
+    response: AgentSpec.Info,
+  },
   draft: { method: "GET", path: "/api/agents/:agentID/draft", response: AgentSpec.Draft },
   preview: {
     method: "GET",
@@ -202,10 +212,24 @@ export const agent = {
     body: Manifest.AgentImportInput,
     response: AgentSpec.Info,
   },
-  /** Governance record stored beside the agent. Changing it is a later step. */
+  /** Governance record stored beside the agent. */
   record: {
     method: "GET",
     path: "/api/agents/:agentID/record",
+    response: AgentRecord.Info,
+  },
+  /** Change owner, backup or purpose without creating a version. */
+  updateRecord: {
+    method: "PUT",
+    path: "/api/agents/:agentID/record",
+    body: AgentRecord.UpdateInput,
+    response: AgentRecord.Info,
+  },
+  /** Confirm the owner. Admins only. */
+  confirmRecord: {
+    method: "POST",
+    path: "/api/agents/:agentID/record/confirm",
+    body: AgentRecord.ConfirmInput,
     response: AgentRecord.Info,
   },
   /** Every agent record, for admins. */
@@ -213,6 +237,12 @@ export const agent = {
     method: "GET",
     path: "/api/agent-records",
     response: z.array(AgentRecord.Info),
+  },
+  /** Active people who may be an owner or backup. */
+  recordPeople: {
+    method: "GET",
+    path: "/api/agent-record-people",
+    response: z.array(AgentRecord.Person),
   },
 } as const
 

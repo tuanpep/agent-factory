@@ -1,6 +1,8 @@
 import { Engine } from "@xone/agent/engine"
 import { Api } from "@xone/contracts/api"
+import type { AgentRecord } from "@xone/contracts/agent-record"
 import type { AgentSpec } from "@xone/contracts/agent-spec"
+import type { Auth } from "@xone/contracts/auth"
 import type { Builder } from "@xone/builder/builder"
 import type { IdentityStore } from "@xone/builder/identity-store"
 import { Hono } from "hono"
@@ -33,7 +35,7 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
       .post(Api.routes.agent.create.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.create.body)
         if ("response" in input) return input.response
-        return respond(await app.agents.create(input.data, Middleware.actorOf(c)), 201)
+        return createAgent(app, input.data, Middleware.actorOf(c), false)
       })
       .post(Api.routes.agent.suggest.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.suggest.body)
@@ -44,16 +46,29 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
       .post(Api.routes.agent.createDraft.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.createDraft.body)
         if ("response" in input) return input.response
-        return respond(await app.agents.createDraft(input.data, Middleware.actorOf(c)), 201)
+        return createAgent(app, input.data, Middleware.actorOf(c), true)
       })
       .get(Api.routes.agent.get.path, async (c) => {
         const found = app.agents.get(c.req.param("agentID"), Middleware.actorOf(c))
         return found ? Http.json(namedDetail(found, await lookupNames())) : missing()
       })
       .get(Api.routes.agent.records.path, (c) => Http.json(app.agentRecords.list(Middleware.actorOf(c))))
+      .get(Api.routes.agent.recordPeople.path, async (c) =>
+        Http.json(await app.agentRecords.people(Middleware.actorOf(c))),
+      )
       .get(Api.routes.agent.record.path, (c) => {
         const found = app.agentRecords.get(c.req.param("agentID"), Middleware.actorOf(c))
         return found ? Http.json(found) : missing()
+      })
+      .put(Api.routes.agent.updateRecord.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.updateRecord.body)
+        if ("response" in input) return input.response
+        return recordResult(await app.agentRecords.update(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
+      })
+      .post(Api.routes.agent.confirmRecord.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.confirmRecord.body)
+        if ("response" in input) return input.response
+        return recordResult(await app.agentRecords.confirm(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
       })
       .put(Api.routes.agent.update.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.update.body)
@@ -245,8 +260,17 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
           input.data.agentID !== undefined
             ? app.agents.get(input.data.agentID)
             : app.agents.list().find((entry) => entry.spec.name.toLowerCase() === manifest.name.toLowerCase())
-        const saved = await app.agents.import(input.data, Middleware.actorOf(c))
+        const actor = Middleware.actorOf(c)
+        const prepared =
+          input.data.agentID !== undefined || existing
+            ? undefined
+            : await app.agentRecords.prepareCreate(input.data, actor)
+        if (prepared && "errors" in prepared) return Http.invalid(prepared.errors)
+        const { ownerID: _ownerID, backupOwnerID: _backupOwnerID, purpose: _purpose, ...importBody } = input.data
+        const saved = await app.agents.import(importBody, actor)
         if (!saved) return missing()
+        if (prepared && "fields" in prepared && "spec" in saved)
+          await app.agentRecords.applyCreate(saved.spec.id, prepared.fields)
         return respond(saved, existing ? 200 : 201)
       })
       .put(Api.routes.agent.maintainers.path, async (c) => {
@@ -364,6 +388,33 @@ function agentDetailResult(saved: Builder.SavedAgentDetail, lookup: Map<string, 
 
 function missingTest() {
   return Http.error("not_found", "No test case with that ID")
+}
+
+async function createAgent(
+  app: Builder.Info,
+  input: AgentSpec.Input & AgentRecord.CreateFields,
+  actor: Auth.Actor,
+  draft: boolean,
+) {
+  const prepared = await app.agentRecords.prepareCreate(input, actor)
+  if ("errors" in prepared) return Http.invalid(prepared.errors)
+  const { ownerID: _ownerID, backupOwnerID: _backupOwnerID, purpose: _purpose, ...spec } = input
+  const saved = draft ? await app.agents.createDraft(spec, actor) : await app.agents.create(spec, actor)
+  if ("spec" in saved) await app.agentRecords.applyCreate(saved.spec.id, prepared.fields)
+  return respond(saved, 201)
+}
+
+function recordResult(
+  saved:
+    | AgentRecord.Info
+    | { errors: { path: (string | number)[]; message: string }[] }
+    | { conflict: { fields: { path: (string | number)[]; message: string }[]; current: AgentRecord.Info | undefined } }
+    | undefined,
+) {
+  if (!saved) return missing()
+  if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
+  if ("errors" in saved) return Http.invalid(saved.errors)
+  return Http.json(saved)
 }
 
 function respond(saved: Builder.Saved, status = 200) {

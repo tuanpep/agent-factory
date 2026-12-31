@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   specs: vi.fn(),
   list: vi.fn(),
   remove: vi.fn(),
+  records: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -30,6 +31,7 @@ vi.mock("@/app/_lib/client", () => ({
       specs: (...args: unknown[]) => mocks.specs(...args),
       list: (...args: unknown[]) => mocks.list(...args),
       remove: (...args: unknown[]) => mocks.remove(...args),
+      records: (...args: unknown[]) => mocks.records(...args),
     },
   },
 }));
@@ -108,6 +110,7 @@ beforeEach(() => {
   mocks.push.mockReset();
   mocks.remove.mockReset().mockResolvedValue(undefined);
   mocks.specs.mockReset().mockResolvedValue(storedAgents);
+  mocks.records.mockReset().mockResolvedValue([]);
   mocks.searchParams = new URLSearchParams();
   mocks.list.mockReset().mockResolvedValue(
     storedAgents.map(({ spec }) => ({

@@ -14,6 +14,8 @@ import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
 
+import { Client } from "@xone/contracts/client"
+
 import { Server } from "../src/server"
 import { adminSession, userSession } from "./lib/client"
 
@@ -50,7 +52,12 @@ async function setup() {
 test("a maintainer reads an agent record and an admin lists every record", async () => {
   const ctx = await setup()
   expect(ctx.app.settings.get().governance.mode).toBe("enforce")
-  const created = await ctx.admin.client.agent.createDraft({ name: "sketch", prompt: "Draft." })
+  const created = await ctx.admin.client.agent.createDraft({
+    name: "sketch",
+    prompt: "Draft.",
+    ownerID: ctx.admin.account.id,
+    purpose: "Sketch orders.",
+  })
   const record = await ctx.admin.client.agent.record(created.id)
   expect(record).toMatchObject({
     agentID: created.id,
@@ -58,11 +65,78 @@ test("a maintainer reads an agent record and an admin lists every record", async
     state: "configuring",
     ownerConfirmedAt: null,
     actsAs: "user",
-    purpose: "",
+    purpose: "Sketch orders.",
   })
   expect(await ctx.admin.client.agent.records()).toEqual([record])
 
   const contributor = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", role: "contributor" })
   await expect(contributor.client.agent.record(created.id)).rejects.toMatchObject({ status: 403 })
   await expect(contributor.client.agent.records()).rejects.toMatchObject({ status: 403 })
+})
+
+test("owner, backup and purpose change without a new version", async () => {
+  const ctx = await setup()
+  const raw = Client.create({ baseUrl: ctx.url, token: ctx.admin.token })
+  await expect(raw.agent.create({ name: "orders", prompt: "Take orders." })).rejects.toMatchObject({
+    status: 400,
+  })
+  await expect(
+    raw.agent.import({ manifest: { apiVersion: "xone.dev/agent/v1", name: "imported" } }),
+  ).rejects.toMatchObject({ status: 400 })
+  const created = await ctx.admin.client.agent.create({
+    name: "orders",
+    prompt: "Take orders.",
+    ownerID: ctx.admin.account.id,
+    purpose: "Take orders.",
+  })
+  const before = await ctx.admin.client.agent.versions(created.id)
+  const record = await ctx.admin.client.agent.record(created.id)
+  const ada = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", name: "Ada", role: "contributor" })
+  const bob = await userSession(ctx.url, ctx.identity, { email: "bob@example.test", name: "Bob", role: "contributor" })
+
+  await expect(
+    ada.client.agent.updateRecord(created.id, { purpose: "Nope.", expectedRevision: record.revision }),
+  ).rejects.toMatchObject({ status: 403 })
+
+  const handed = await ctx.admin.client.agent.updateRecord(created.id, {
+    ownerID: ada.account.id,
+    backupOwnerID: bob.account.id,
+    purpose: "Handle orders.",
+    expectedRevision: record.revision,
+  })
+  expect(handed).toMatchObject({ ownerID: ada.account.id, backupOwnerID: bob.account.id, purpose: "Handle orders." })
+  expect(handed.ownerConfirmedAt).toBeNull()
+  expect((await ctx.admin.client.agent.versions(created.id)).map((entry) => entry.hash)).toEqual(
+    before.map((entry) => entry.hash),
+  )
+
+  await expect(
+    ctx.admin.client.agent.updateRecord(created.id, {
+      purpose: "Stale.",
+      expectedRevision: record.revision,
+    }),
+  ).rejects.toMatchObject({ status: 409 })
+
+  const owned = await ada.client.agent.updateRecord(created.id, {
+    purpose: "Owned orders.",
+    expectedRevision: handed.revision,
+  })
+  expect(owned.purpose).toBe("Owned orders.")
+
+  const confirmed = await ctx.admin.client.agent.confirmRecord(created.id, { expectedRevision: owned.revision })
+  expect(confirmed.ownerConfirmedAt).toEqual(expect.any(String))
+
+  const audit = await ctx.admin.client.audit.config()
+  expect(
+    audit.items.some((item) => item.type === "config.agent.owner_changed" && item.actor === ctx.admin.account.id),
+  ).toBe(true)
+  expect(JSON.stringify(audit.items)).not.toContain("Handle orders.")
+
+  const settings = await ctx.admin.client.settings.get()
+  await ctx.admin.client.settings.update({ ...settings, governance: { mode: "observe" } })
+  const observed = await raw.agent.create({ name: "notes", prompt: "Notes." })
+  expect(await ctx.admin.client.agent.record(observed.id)).toMatchObject({
+    ownerID: ctx.admin.account.id,
+    purpose: "",
+  })
 })

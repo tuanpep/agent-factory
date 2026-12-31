@@ -70,13 +70,25 @@ function AllAgentsList() {
   );
   const query = useMemo(() => parseAgentListQuery(params), [params]);
   const resource = useResource("agent.specs", loadAgentSpecs);
+  const records = useResource("agent.records", () => client.agent.records());
   const [deleteError, setDeleteError] = useState<string>();
 
   const agents = useMemo(() => resource.data ?? [], [resource.data]);
-  const visible = useMemo(
-    () => filterAndSortAgents(agents, query),
-    [agents, query],
+  const unconfirmed = useMemo(
+    () =>
+      new Set(
+        (records.data ?? [])
+          .filter((record) => !record.ownerConfirmedAt)
+          .map((record) => record.agentID),
+      ),
+    [records.data],
   );
+  const visible = useMemo(() => {
+    const listed = filterAndSortAgents(agents, query);
+    return query.owner === "unconfirmed"
+      ? listed.filter(({ spec }) => unconfirmed.has(spec.id))
+      : listed;
+  }, [agents, query, unconfirmed]);
   const categories = useMemo(() => agentCategories(agents), [agents]);
 
   const replaceQuery = useCallback(
@@ -268,6 +280,22 @@ function AllAgentsList() {
                 clearable
                 size="sm"
                 w={180}
+              />
+              <Select
+                aria-label={t("ownerFilter")}
+                data={[
+                  { value: "all", label: t("ownerFilterAll") },
+                  { value: "unconfirmed", label: t("ownerUnconfirmedFilter") },
+                ]}
+                value={query.owner ?? "all"}
+                onChange={(value) =>
+                  replaceQuery({
+                    owner: value === "unconfirmed" ? "unconfirmed" : undefined,
+                  })
+                }
+                allowDeselect={false}
+                size="sm"
+                w={200}
               />
               <Select
                 aria-label={t("sort")}

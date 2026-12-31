@@ -86,7 +86,8 @@ their paths (`--json` prints `{ local: { ok, errors } }`). `diff <manifest>` res
 name, exports the latest published version (or `--version <n>`), ignores `version`/`xone-id` (and `lock` unless
 `--lock`), and exits 1 on differences. `push <manifest>` validates and imports a draft through the real `Client`; it
 never publishes. `--expected-draft-revision <n>` is the server's optimistic guard, and `agent push --locked` asks
-the server to verify every lock entry. `pull <name-or-id>` exports the draft or `--version`; a skill writes a folder
+the server to verify every lock entry. A new agent also takes `--owner`, `--backup` and `--purpose`. In enforce mode
+the owner and purpose are required; in observe mode a missing owner defaults to the signed-in person. `pull <name-or-id>` exports the draft or `--version`; a skill writes a folder
 when `--out` is a path (or the zip bytes when it ends in `.zip`), prompt writes Markdown, policy/agent write YAML, and
 `--format json|yaml|md|zip` selects another form. Agent exports accept `--lock`.
 

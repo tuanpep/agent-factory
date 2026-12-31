@@ -95,7 +95,10 @@ describe("agent records", () => {
       accounts: [{ ...admin, disabled: false }],
     })
     expect(ctx.builder.settings.get().governance.mode).toBe("enforce")
-    const created = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "helper", prompt: "Help." }), admin)
+    const created = await ctx.builder.agents.create(
+      { ...AgentSpec.Input.parse({ name: "helper", prompt: "Help." }), ownerID: admin.id, purpose: "Help people." },
+      admin,
+    )
     if (!("spec" in created)) throw new Error(JSON.stringify(created))
     const record = ctx.builder.agentRecords.get(created.spec.id, admin)
     expect(record).toMatchObject({
@@ -104,12 +107,16 @@ describe("agent records", () => {
       state: "active",
       ownerID: admin.id,
       ownerConfirmedAt: null,
-      purpose: "",
+      purpose: "Help people.",
       riskTier: null,
       actsAs: "user",
     })
     const draft = await ctx.builder.agents.createDraft(
-      AgentSpec.Input.parse({ name: "sketch", prompt: "Draft." }),
+      {
+        ...AgentSpec.Input.parse({ name: "sketch", prompt: "Draft." }),
+        ownerID: admin.id,
+        purpose: "Sketch.",
+      },
       admin,
     )
     if (!("spec" in draft)) throw new Error(JSON.stringify(draft))
@@ -181,7 +188,10 @@ describe("agent records", () => {
 
   test("removing an agent drops its record and keeps the version hash out of the record", async () => {
     await using ctx = await setup({ accounts: [{ ...admin, disabled: false }] })
-    const created = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "temp", prompt: "Temp." }), admin)
+    const created = await ctx.builder.agents.create(
+      { ...AgentSpec.Input.parse({ name: "temp", prompt: "Temp." }), ownerID: admin.id, purpose: "Temp." },
+      admin,
+    )
     if (!("spec" in created)) throw new Error(JSON.stringify(created))
     const exported = await ctx.builder.agents.export(created.spec.id, {}, admin)
     expect(JSON.stringify(exported)).not.toContain("ownerConfirmedAt")

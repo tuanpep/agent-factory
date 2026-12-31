@@ -39,3 +39,38 @@ export const Info = z.object({
   revision: z.number().int().positive(),
 })
 export type Info = z.infer<typeof Info>
+
+/** Owner, backup and purpose sent when a shared agent is created. */
+export const CreateFields = z.object({
+  ownerID: Id.User.optional(),
+  backupOwnerID: Id.User.nullable().optional(),
+  purpose: z.string().trim().max(500).optional(),
+})
+export type CreateFields = z.infer<typeof CreateFields>
+
+/** Replace owner, backup or purpose. `expectedRevision` stops two editors from overwriting each other. */
+export const UpdateInput = z
+  .object({
+    ownerID: Id.User.optional(),
+    backupOwnerID: Id.User.nullable().optional(),
+    purpose: z.string().trim().max(500).optional(),
+    expectedRevision: z.number().int().positive(),
+  })
+  .refine((input) => input.ownerID !== undefined || input.backupOwnerID !== undefined || input.purpose !== undefined, {
+    message: "Change the owner, backup or purpose",
+  })
+export type UpdateInput = z.infer<typeof UpdateInput>
+
+/** Confirm the current owner, optionally naming a new one in the same step. */
+export const ConfirmInput = z.object({
+  expectedRevision: z.number().int().positive(),
+  ownerID: Id.User.optional(),
+})
+export type ConfirmInput = z.infer<typeof ConfirmInput>
+
+/** An active person who may own an agent. */
+export const Person = z.object({
+  id: Id.User,
+  name: z.string(),
+})
+export type Person = z.infer<typeof Person>
