@@ -24,6 +24,7 @@ describe("Settings contracts", () => {
       recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },
       permissionTimeoutSeconds: 600,
       unattended: { onAsk: "reject" },
+      governance: { mode: "observe" },
     })
   })
 

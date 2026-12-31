@@ -1,0 +1,243 @@
+import { describe, expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+
+import { tmpDatabase } from "../../agent/test/lib/postgres"
+import { PostgresAgentRecordStore } from "../src/agent-record-store/postgres"
+import { PostgresAgentStore } from "../src/agent-store/postgres"
+
+import { Config } from "@xone/agent/config"
+import { ScriptedModel } from "@xone/agent/model/scripted"
+import { Store } from "@xone/agent/store"
+import { AgentSpec } from "@xone/contracts/agent-spec"
+import { Id } from "@xone/contracts/id"
+import { Settings } from "@xone/contracts/settings"
+
+import { AgentRecordStore } from "../src/agent-record-store"
+import { AgentRecords } from "../src/agent-records"
+import { AgentStore } from "../src/agent-store"
+import { Builder } from "../src/builder"
+import { FileStore } from "../src/file-store"
+import { Hash } from "../src/hash"
+import { RegistryStore } from "../src/registry-store"
+
+const admin = {
+  id: Id.create("user"),
+  email: "admin@example.test",
+  name: "Admin",
+  role: "admin" as const,
+}
+const person = {
+  id: Id.create("user"),
+  email: "ada@example.test",
+  name: "Ada",
+  role: "contributor" as const,
+}
+const disabled = {
+  id: Id.create("user"),
+  email: "old@example.test",
+  name: "Old",
+  role: "contributor" as const,
+}
+const service = {
+  id: Id.create("user"),
+  email: "bot@example.test",
+  name: "Bot",
+  role: "contributor" as const,
+}
+
+async function setup(
+  options: {
+    agents?: AgentStore.Store
+    registry?: RegistryStore.Store
+    records?: AgentRecordStore.Store
+    accounts?: {
+      id: string
+      name: string
+      email: string
+      role: "admin" | "contributor"
+      disabled: boolean
+      service?: boolean
+    }[]
+  } = {},
+) {
+  const directory = await mkdtemp(path.join(tmpdir(), "xone-agent-records-"))
+  const config = await Config.load({ directory })
+  const agents = options.agents ?? AgentStore.memory()
+  const registry = options.registry ?? RegistryStore.memory()
+  const records = options.records ?? AgentRecordStore.memory()
+  const builder = await Builder.create(config, {
+    agents,
+    registry,
+    files: FileStore.memory(),
+    runs: Store.memory(),
+    native: { workspaceDir: path.join(directory, "workspace") },
+    model: ScriptedModel.create([]).model,
+    agentRecords: records,
+    ...(options.accounts ? { listAccounts: async () => options.accounts! } : {}),
+  })
+  return {
+    builder,
+    agents,
+    registry,
+    records,
+    [Symbol.asyncDispose]: async () => {
+      await builder.close()
+      await rm(directory, { recursive: true, force: true })
+    },
+  }
+}
+
+describe("agent records", () => {
+  test("a new install starts governance in enforce and stores a record for each new agent", async () => {
+    await using ctx = await setup({
+      accounts: [{ ...admin, disabled: false }],
+    })
+    expect(ctx.builder.settings.get().governance.mode).toBe("enforce")
+    const created = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "helper", prompt: "Help." }), admin)
+    if (!("spec" in created)) throw new Error(JSON.stringify(created))
+    const record = ctx.builder.agentRecords.get(created.spec.id, admin)
+    expect(record).toMatchObject({
+      agentID: created.spec.id,
+      scope: "company",
+      state: "active",
+      ownerID: admin.id,
+      ownerConfirmedAt: null,
+      purpose: "",
+      riskTier: null,
+      actsAs: "user",
+    })
+    const draft = await ctx.builder.agents.createDraft(
+      AgentSpec.Input.parse({ name: "sketch", prompt: "Draft." }),
+      admin,
+    )
+    if (!("spec" in draft)) throw new Error(JSON.stringify(draft))
+    expect(ctx.builder.agentRecords.get(draft.spec.id, admin)?.state).toBe("configuring")
+  })
+
+  test("backfills every stored agent and a second start writes nothing", async () => {
+    const agents = AgentStore.memory()
+    const registry = RegistryStore.memory()
+    const records = AgentRecordStore.memory()
+    await registry.setSettings(Settings.Info.parse({}), 0)
+    const published = AgentSpec.Info.parse({
+      id: Id.create("agent"),
+      name: "published",
+      prompt: "Published.",
+    })
+    const draftOnly = AgentSpec.Info.parse({
+      id: Id.create("agent"),
+      name: "draft-only",
+      prompt: "Draft.",
+    })
+    const none = AgentSpec.Info.parse({ id: Id.create("agent"), name: "none", prompt: "None." })
+    const onlyDisabled = AgentSpec.Info.parse({
+      id: Id.create("agent"),
+      name: "disabled",
+      prompt: "Disabled.",
+    })
+    await agents.create(published)
+    await agents.publish(published.id, { author: admin.id })
+    await agents.saveMaintainers(published.id, [disabled.id, person.id, admin.id])
+    await agents.create(draftOnly)
+    await agents.saveMaintainers(draftOnly.id, [service.id, person.id])
+    await agents.create(none)
+    await agents.create(onlyDisabled)
+    await agents.saveMaintainers(onlyDisabled.id, [disabled.id, service.id])
+    const hash = (await agents.versions(published.id))[0]!.hash
+    expect(hash).toBe(Hash.agent(published))
+
+    const accounts = [
+      { ...admin, disabled: false },
+      { ...person, disabled: false },
+      { ...disabled, disabled: true },
+      { ...service, disabled: false, service: true },
+    ]
+    await using first = await setup({ agents, registry, records, accounts })
+    expect(first.builder.settings.get().governance.mode).toBe("observe")
+    expect(first.builder.agentRecords.list(admin)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          agentID: published.id,
+          state: "active",
+          ownerID: person.id,
+          ownerConfirmedAt: null,
+        }),
+        expect.objectContaining({ agentID: draftOnly.id, state: "configuring", ownerID: person.id }),
+        expect.objectContaining({ agentID: none.id, ownerID: null, state: "configuring" }),
+        expect.objectContaining({ agentID: onlyDisabled.id, ownerID: null }),
+      ]),
+    )
+    expect((await agents.versions(published.id))[0]!.hash).toBe(hash)
+    const snapshot = await records.list()
+    await first.builder.close()
+
+    await using second = await setup({ agents, registry, records, accounts })
+    expect(await records.list()).toEqual(snapshot)
+    expect((await agents.versions(published.id))[0]!.hash).toBe(hash)
+    expect(second.builder.agentRecords.get(published.id, admin)?.ownerID).toBe(person.id)
+  })
+
+  test("removing an agent drops its record and keeps the version hash out of the record", async () => {
+    await using ctx = await setup({ accounts: [{ ...admin, disabled: false }] })
+    const created = await ctx.builder.agents.create(AgentSpec.Input.parse({ name: "temp", prompt: "Temp." }), admin)
+    if (!("spec" in created)) throw new Error(JSON.stringify(created))
+    const exported = await ctx.builder.agents.export(created.spec.id, {}, admin)
+    expect(JSON.stringify(exported)).not.toContain("ownerConfirmedAt")
+    expect(await ctx.builder.agents.remove(created.spec.id, admin)).toBe(true)
+    expect(ctx.builder.agentRecords.get(created.spec.id, admin)).toBeUndefined()
+  })
+
+  test("proposed owner skips disabled people and service accounts", () => {
+    expect(
+      AgentRecords.proposedOwner(
+        [disabled.id, service.id, person.id],
+        [
+          { id: disabled.id, disabled: true },
+          { id: service.id, disabled: false, service: true },
+          { id: person.id, disabled: false },
+        ],
+      ),
+    ).toBe(person.id)
+    expect(AgentRecords.proposedOwner([disabled.id], [{ id: disabled.id, disabled: true }])).toBeNull()
+    expect(AgentRecords.proposedOwner([], [])).toBeNull()
+  })
+
+  test.skipIf(!process.env.XONE_TEST_DATABASE_URL)(
+    "PostgreSQL backfill writes each record once and leaves version hashes unchanged",
+    async () => {
+      await using database = await tmpDatabase()
+      const agents = await PostgresAgentStore.open(database.url)
+      const records = await PostgresAgentRecordStore.open(database.url)
+      const registry = RegistryStore.memory()
+      await registry.setSettings(Settings.Info.parse({}), 0)
+      const published = AgentSpec.Info.parse({
+        id: Id.create("agent"),
+        name: "published",
+        prompt: "Published.",
+      })
+      await agents.create(published)
+      await agents.publish(published.id, { author: admin.id })
+      await agents.saveMaintainers(published.id, [person.id])
+      const hash = (await agents.versions(published.id))[0]!.hash
+      const accounts = [
+        { ...admin, disabled: false },
+        { ...person, disabled: false },
+      ]
+      await using first = await setup({ agents, registry, records, accounts })
+      expect(first.builder.agentRecords.get(published.id, admin)).toMatchObject({
+        ownerID: person.id,
+        state: "active",
+        ownerConfirmedAt: null,
+      })
+      const snapshot = await records.list()
+      await first.builder.close()
+      await using second = await setup({ agents, registry, records, accounts })
+      expect(second.builder.agentRecords.list(admin)).toEqual(snapshot)
+      expect((await agents.versions(published.id))[0]!.hash).toBe(hash)
+      await agents.close()
+      await records.close()
+    },
+  )
+})

@@ -47,6 +47,7 @@ export interface Input {
   workspaces: Pick<Workspaces.Service, "workspaceOf">
   requireAgentMaintainer: (agentID: string, actor: Auth.Actor) => void
   requireAgentRead: (agentID: string, actor: Auth.Actor) => void
+  agentRecords: { published(agentID: string): Promise<unknown> }
   versionRecordOfAgent: (agentID: string, version: number) => AgentStore.VersionRecord | undefined
   latestVersionOfAgent: (agentID: string) => AgentStore.VersionRecord | undefined
   refreshConnections: () => Promise<unknown>
@@ -204,6 +205,7 @@ export function create(deps: Input) {
       hash: record.hash,
       actor: meta.author,
     })
+    await deps.agentRecords.published(spec.id)
     if (promote && previousProduction !== record.version) {
       const action =
         previousProduction !== undefined && record.version < previousProduction ? "rolled_back" : "promoted"
