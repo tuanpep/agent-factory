@@ -580,24 +580,22 @@ test("a missing required output file is nudged once and then recorded as a warni
   })
 })
 
-test("always with remember saves a rule that can be listed and forgotten", async () => {
+test("always with remember does not cover a write", async () => {
   const ctx = await setup([...writeScript(), ...writeScript()])
   const run = await ctx.client.run.create({ task: "write" })
   await follow(ctx.client, run.id, 0, (event) => {
     if (event.type === "permission.asked") void ctx.client.permission.reply(event.request.id, "always", undefined, true)
     return event.type === "run.finished"
   })
-  const rules = await ctx.client.permission.rules()
-  expect(rules).toMatchObject([{ tool: "write_file", pattern: "r.md", action: "allow" }])
-
-  // A later run is not asked again.
-  const again = await ctx.client.run.create({ task: "write" })
-  const events = await follow(ctx.client, again.id, 0, (event) => event.type === "run.finished")
-  expect(events.some((event) => event.type === "permission.asked")).toBe(false)
-
-  await ctx.client.permission.forget(rules[0]!.id)
   expect(await ctx.client.permission.rules()).toEqual([])
-  await expect(ctx.client.permission.forget(rules[0]!.id)).rejects.toMatchObject({ status: 404 })
+
+  // A later write still asks.
+  const again = await ctx.client.run.create({ task: "write" })
+  const events = await follow(ctx.client, again.id, 0, (event) => {
+    if (event.type === "permission.asked") void ctx.client.permission.reply(event.request.id, "once")
+    return event.type === "run.finished"
+  })
+  expect(events.some((event) => event.type === "permission.asked")).toBe(true)
 })
 
 test("memory API lists, approves, discards and deletes only the signed-in user's memories", async () => {
@@ -821,13 +819,11 @@ test("only the run's user or an admin may see, answer or cancel its approvals an
 
   await alice.client.permission.reply(asked.request.id, "always", undefined, true)
   await follow(alice.client, run.id, asked.seq, (event) => event.type === "run.finished")
-  const [rule] = await alice.client.permission.rules()
-  expect(rule).toMatchObject({ userID: alice.account.id, tool: "write_file", pattern: "r.md" })
+  expect(await alice.client.permission.rules()).toEqual([])
   expect(await bob.client.permission.rules()).toEqual([])
-  expect(await ctx.client.permission.rules()).toHaveLength(1)
-  await expect(bob.client.permission.forget(rule!.id)).rejects.toMatchObject({ status: 404 })
+  expect(await ctx.client.permission.rules()).toEqual([])
 
-  // Alice's remembered approval does not cover Bob's run of the same agent; an admin may answer it.
+  // A write is asked again. An admin may answer Bob's run.
   const other = await bob.client.run.create({ task: "write" })
   const bobAsked = (await follow(bob.client, other.id, 0, (event) => event.type === "permission.asked")).at(
     -1,
@@ -836,9 +832,6 @@ test("only the run's user or an admin may see, answer or cancel its approvals an
   await ctx.client.permission.reply(bobAsked.request.id, "once")
   const finished = await follow(bob.client, other.id, bobAsked.seq, (event) => event.type === "run.finished")
   expect(finished.at(-1)).toMatchObject({ type: "run.finished", status: "completed" })
-
-  await alice.client.permission.forget(rule!.id)
-  expect(await ctx.client.permission.rules()).toEqual([])
 })
 
 test("only the run's user or an admin may read its run, session, events, artifacts and search hits", async () => {

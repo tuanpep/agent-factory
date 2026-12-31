@@ -20,6 +20,7 @@ const STEPS = [
       team_id             TEXT COLLATE "C",
       purpose             TEXT NOT NULL DEFAULT '',
       risk_tier           TEXT CHECK (risk_tier IN ('read-only', 'assisted', 'sensitive')),
+      live_tier           TEXT CHECK (live_tier IN ('read-only', 'assisted', 'sensitive')),
       acts_as             TEXT NOT NULL CHECK (acts_as IN ('user', 'agent')),
       principal_id        TEXT COLLATE "C",
       owner_confirmed_at  TIMESTAMPTZ,
@@ -32,6 +33,7 @@ const STEPS = [
       updated_at          TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
     );`,
   `ALTER TABLE agent_record ADD COLUMN IF NOT EXISTS status_reason TEXT;`,
+  `ALTER TABLE agent_record ADD COLUMN IF NOT EXISTS live_tier TEXT CHECK (live_tier IN ('read-only', 'assisted', 'sensitive'));`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent_record", steps: STEPS }
@@ -48,7 +50,7 @@ export async function open(url: string): Promise<Store> {
 
 /** Borrows a migrated pool; the caller is responsible for closing it. */
 export function connect(sql: SQL): Store {
-  const columns = sql`agent_id, scope, state, owner_id, backup_owner_id, team_id, purpose, risk_tier, acts_as,
+  const columns = sql`agent_id, scope, state, owner_id, backup_owner_id, team_id, purpose, risk_tier, live_tier, acts_as,
     principal_id, owner_confirmed_at, last_reviewed_at, review_due, last_used_at, status_reason, revision`
   return {
     async get(agentID) {
@@ -61,11 +63,11 @@ export function connect(sql: SQL): Store {
     },
     async insertIfAbsent(record) {
       await sql`INSERT INTO agent_record (
-          agent_id, scope, state, owner_id, backup_owner_id, team_id, purpose, risk_tier, acts_as, principal_id,
+          agent_id, scope, state, owner_id, backup_owner_id, team_id, purpose, risk_tier, live_tier, acts_as, principal_id,
           owner_confirmed_at, last_reviewed_at, review_due, last_used_at, status_reason, revision
         ) VALUES (
           ${record.agentID}, ${record.scope}, ${record.state}, ${record.ownerID}, ${record.backupOwnerID},
-          ${record.teamID}, ${record.purpose}, ${record.riskTier}, ${record.actsAs}, ${record.principalID},
+          ${record.teamID}, ${record.purpose}, ${record.riskTier}, ${record.liveTier}, ${record.actsAs}, ${record.principalID},
           ${record.ownerConfirmedAt}, ${record.lastReviewedAt}, ${record.reviewDue}, ${record.lastUsedAt},
           ${record.statusReason}, ${record.revision}
         ) ON CONFLICT (agent_id) DO NOTHING`
@@ -83,6 +85,7 @@ export function connect(sql: SQL): Store {
           team_id = ${record.teamID},
           purpose = ${record.purpose},
           risk_tier = ${record.riskTier},
+          live_tier = ${record.liveTier},
           acts_as = ${record.actsAs},
           principal_id = ${record.principalID},
           owner_confirmed_at = ${record.ownerConfirmedAt},
@@ -120,6 +123,7 @@ interface Row {
   team_id: string | null
   purpose: string
   risk_tier: string | null
+  live_tier: string | null
   acts_as: string
   principal_id: string | null
   owner_confirmed_at: Date | string | null
@@ -142,6 +146,7 @@ function read(row: Row): AgentRecord.Info {
     teamID: row.team_id,
     purpose: row.purpose,
     riskTier: row.risk_tier,
+    liveTier: row.live_tier,
     actsAs: row.acts_as,
     principalID: row.principal_id,
     ownerConfirmedAt: iso(row.owner_confirmed_at),

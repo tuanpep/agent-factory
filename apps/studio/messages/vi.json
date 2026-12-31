@@ -72,6 +72,7 @@
       "users": "Người dùng",
       "models": "Mô hình",
       "limits": "Giới hạn",
+      "tiers": "Mức rủi ro",
       "settings": "Cài đặt",
       "members": "Thành viên",
       "teams": "Nhóm",
@@ -3211,6 +3212,20 @@
       "emptyTitle": "Chưa có nhà cung cấp mô hình",
       "emptyDescription": "Thêm nhà cung cấp mô hình để chọn mô hình của nó trong trợ lý."
     }
+  },
+  "Tiers": {
+    "title": "Mức rủi ro",
+    "description": "Mỗi mức tham gia giới hạn quyền. Khi ra mắt, một thao tác ghi vẫn hỏi người, và lựa chọn luôn cho phép không áp dụng cho thao tác ghi.",
+    "empty": "Chưa có trợ lý.",
+    "tier": "Mức",
+    "unset": "Chưa đặt",
+    "read-only": "Chỉ đọc",
+    "assisted": "Có hỗ trợ",
+    "sensitive": "Nhạy cảm",
+    "proposed": "Đề xuất: {tier}",
+    "pending": "Mức lỏng hơn chờ bản phát hành tiếp theo",
+    "changes": "Sẽ đổi: {tools}",
+    "reload": "Tải lại"
   },
   "Ceiling": {
     "title": "Giới hạn quyền",

@@ -21,6 +21,7 @@ import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
 import { Hash } from "../src/hash"
 import { RegistryStore } from "../src/registry-store"
+import { publishNative } from "./lib/native"
 
 const admin = {
   id: Id.create("user"),
@@ -243,6 +244,51 @@ describe("agent records", () => {
     accounts[1]!.disabled = false
     expect(ctx.builder.agentRecords.get(kept.spec.id, admin)?.ownerID).toBe(backup.id)
     expect(ctx.builder.agentRecords.get(paused.spec.id, admin)?.state).toBe("paused")
+  })
+
+  test("tightening a tier applies at once and loosening waits for a release", async () => {
+    await using ctx = await setup({ accounts: [{ ...admin, disabled: false }] })
+    const files = await publishNative(ctx.builder, { name: "files", tools: ["write_file"] })
+    const created = await ctx.builder.agents.create(
+      {
+        ...AgentSpec.Input.parse({
+          name: "helper",
+          prompt: "Help.",
+          tools: [{ toolbox: files.id, version: files.version }],
+          permission: { write_file: "allow" },
+        }),
+        ownerID: admin.id,
+        purpose: "Help people.",
+      },
+      admin,
+    )
+    if (!("spec" in created)) throw new Error(JSON.stringify(created))
+    const before = ctx.builder.agentRecords.get(created.spec.id, admin)!
+    const tightened = await ctx.builder.agentRecords.setTier(
+      created.spec.id,
+      { riskTier: "read-only", expectedRevision: before.revision },
+      admin,
+    )
+    if (!tightened || !("revision" in tightened)) throw new Error(JSON.stringify(tightened))
+    expect(tightened).toMatchObject({ riskTier: "read-only", liveTier: "read-only" })
+    expect(ctx.builder.engine.agents.get(created.spec.id)?.permission?.write_file).toBe("deny")
+    const loosened = await ctx.builder.agentRecords.setTier(
+      created.spec.id,
+      { riskTier: "assisted", expectedRevision: tightened.revision },
+      admin,
+    )
+    if (!loosened || !("revision" in loosened)) throw new Error(JSON.stringify(loosened))
+    expect(loosened).toMatchObject({ riskTier: "assisted", liveTier: "read-only" })
+    expect(ctx.builder.engine.agents.get(created.spec.id)?.permission?.write_file).toBe("deny")
+    const report = ctx.builder.governance.observe(admin).find((row) => row.agentID === created.spec.id)
+    expect(report?.pendingRelease).toBe(true)
+    const published = await ctx.builder.agents.publish(created.spec.id, {}, admin)
+    if (!published || !("version" in published)) throw new Error(JSON.stringify(published))
+    expect(ctx.builder.agentRecords.get(created.spec.id, admin)).toMatchObject({
+      riskTier: "assisted",
+      liveTier: "assisted",
+    })
+    expect(ctx.builder.engine.agents.get(created.spec.id)?.permission?.write_file).toBe("ask")
   })
 
   test("proposed owner skips disabled people and service accounts", () => {

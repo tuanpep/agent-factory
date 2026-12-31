@@ -45,6 +45,9 @@ async function setup(runModel: ScriptedModel.Reply[] | Model.Info = [], memoryEm
     native: { workspaceDir: path.join(directory, "workspace") },
     model,
   })
+  builder.engine.subscribeAll((event) => {
+    if (event.type === "permission.asked") void builder.engine.permission.reply(event.request.id, "once")
+  })
   const toolbox = await publishNative(builder, {
     name: "memory-eval",
     tools: ["memory_save", "memory_search", "memory_update", "memory_forget", "read_file"],

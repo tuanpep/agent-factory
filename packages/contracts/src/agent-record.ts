@@ -30,6 +30,8 @@ export const Info = z.object({
   teamID: Id.Team.nullable(),
   purpose: z.string(),
   riskTier: RiskTier.nullable(),
+  /** The tier runs use. A tighter tier applies at once; a looser one waits for the next release. */
+  liveTier: RiskTier.nullable().default(null),
   actsAs: ActsAs,
   principalID: Id.User.nullable(),
   ownerConfirmedAt: z.string().nullable(),
@@ -83,6 +85,31 @@ export const LifecycleInput = z.object({
   expectedRevision: z.number().int().positive(),
 })
 export type LifecycleInput = z.infer<typeof LifecycleInput>
+
+/** Admin sets the tier. Tightening applies at once; loosening waits for the next release. */
+export const TierInput = z.object({
+  riskTier: RiskTier,
+  expectedRevision: z.number().int().positive(),
+})
+export type TierInput = z.infer<typeof TierInput>
+
+/** One agent whose calls would change if its tier and the launch write rule were enforced. */
+export const TierReport = z.object({
+  agentID: Id.Agent,
+  name: z.string(),
+  riskTier: RiskTier.nullable(),
+  liveTier: RiskTier.nullable(),
+  proposed: RiskTier,
+  pendingRelease: z.boolean(),
+  changes: z.array(
+    z.object({
+      tool: z.string(),
+      from: z.enum(["allow", "ask", "deny"]),
+      to: z.enum(["allow", "ask", "deny"]),
+    }),
+  ),
+})
+export type TierReport = z.infer<typeof TierReport>
 
 /** An active person who may own an agent. */
 export const Person = z.object({

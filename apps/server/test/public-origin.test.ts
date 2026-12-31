@@ -59,7 +59,12 @@ async function setup(options: { publicOrigin?: string } = {}) {
   const url = server.url.origin
   const admin = await adminSession(url, identity)
   const settings = await admin.client.settings.get()
-  await admin.client.settings.update({ ...settings, permission: { write_file: "allow" }, a2aServer: { enabled: true } })
+  await admin.client.settings.update({
+    ...settings,
+    permission: { write_file: "allow" },
+    governance: { mode: "observe" },
+    a2aServer: { enabled: true },
+  })
   const toolbox = await admin.client.toolbox.create({
     name: "core",
     description: "Core tools.",

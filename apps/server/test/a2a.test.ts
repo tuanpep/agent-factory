@@ -619,7 +619,11 @@ test("a file the run wrote is an artifact the same agent key can download", asyn
     { text: "Wrote it" },
   ])
   const current = await ctx.admin.client.settings.get()
-  await ctx.admin.client.settings.update({ ...current, permission: { write_file: "allow" } })
+  await ctx.admin.client.settings.update({
+    ...current,
+    permission: { write_file: "allow" },
+    governance: { mode: "observe" },
+  })
   await ctx.admin.client.agent.publish(ctx.runner.id)
   const key = await ctx.admin.client.agentKey.create(ctx.runner.id, { name: "A2A" })
   const client = await connect(ctx, key.key)

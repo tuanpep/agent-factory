@@ -140,3 +140,29 @@ test("owner, backup and purpose change without a new version", async () => {
     purpose: "",
   })
 })
+
+test("an admin sets a risk tier and a builder cannot", async () => {
+  const ctx = await setup()
+  const created = await ctx.admin.client.agent.createDraft({
+    name: "sketch",
+    prompt: "Draft.",
+    ownerID: ctx.admin.account.id,
+    purpose: "Sketch orders.",
+  })
+  const record = await ctx.admin.client.agent.record(created.id)
+  const contributor = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", role: "contributor" })
+  await expect(contributor.client.agent.tierObserve()).rejects.toMatchObject({ status: 403 })
+  await expect(
+    contributor.client.agent.tierRecord(created.id, { riskTier: "assisted", expectedRevision: record.revision }),
+  ).rejects.toMatchObject({ status: 403 })
+  const saved = await ctx.admin.client.agent.tierRecord(created.id, {
+    riskTier: "assisted",
+    expectedRevision: record.revision,
+  })
+  expect(saved).toMatchObject({ riskTier: "assisted", liveTier: "assisted" })
+  const report = await ctx.admin.client.agent.tierObserve()
+  expect(report.find((row) => row.agentID === created.id)).toMatchObject({
+    riskTier: "assisted",
+    proposed: "read-only",
+  })
+})

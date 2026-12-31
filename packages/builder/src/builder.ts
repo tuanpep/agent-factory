@@ -70,6 +70,7 @@ import { Definitions } from "./domains/definitions"
 import { AgentStore } from "./agent-store"
 import { AgentRecordStore } from "./agent-record-store"
 import { AgentRecords } from "./agent-records"
+import { Governance } from "./governance"
 import { AgentPreviews } from "./agent-preview"
 import type { Artifacts } from "./artifacts"
 import { AuditReport } from "./audit"
@@ -860,6 +861,9 @@ export interface Info extends Host.Info {
       actor: Auth.Actor,
     ): Promise<SavedRegistryChange | undefined>
   }
+  governance: {
+    observe(actor: Auth.Actor): AgentRecord.TierReport[]
+  }
   ceiling: {
     get(): Registry.CeilingDetail
     set(
@@ -1207,6 +1211,7 @@ export interface Info extends Host.Info {
     lift: AgentRecords.Service["api"]["lift"]
     shutdown: AgentRecords.Service["api"]["shutdown"]
     handOver: AgentRecords.Service["api"]["handOver"]
+    setTier: AgentRecords.Service["api"]["setTier"]
     refusal: AgentRecords.Service["api"]["refusal"]
     actsAs: AgentRecords.Service["api"]["actsAs"]
   }
@@ -1311,6 +1316,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     state.settings = saved.value
     state.settingsRevision = saved.revision
   }
+  let recompile = () => {}
   const agentRecords = await AgentRecords.create({
     store: options.agentRecords!,
     agents: options.agents,
@@ -1319,6 +1325,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     serialize,
     mode: () => state.settings.governance.mode,
     recordConfig,
+    refresh: () => recompile(),
     ...(input.createAgentPrincipal ? { createPrincipal: input.createAgentPrincipal } : {}),
   })
   const parts = AgentParts.create({
@@ -1643,7 +1650,12 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     settings: () => state.settings,
     ceilingID: () => state.ceiling,
     recover: (info) => recovery.restoreAgent(info),
+    govern: (agentID) => ({
+      tier: agentRecords.api.get(agentID)?.liveTier ?? null,
+      enforce: state.settings.governance.mode === "enforce",
+    }),
   })
+  recompile = agents.refresh
   const { registry } = agents
   const recovery = AgentRecovery.create({
     options,
@@ -2018,6 +2030,27 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     plugins: plugins.api,
     ...catalog.api,
     agentRecords: agentRecords.api,
+    governance: {
+      observe: (actor) => {
+        Access.requireAdmin(actor)
+        return agentRecords.api.list(actor).flatMap((record) => {
+          const compiled = agents.ungovernedFor(record.agentID) ?? agents.compiledFor(record.agentID)
+          if (!compiled) return []
+          const tools = [...compiled.agent.tools, ...(compiled.agent.deferred ?? [])]
+          return [
+            {
+              agentID: record.agentID,
+              name: compiled.agent.name,
+              riskTier: record.riskTier,
+              liveTier: record.liveTier,
+              proposed: Governance.proposed(tools),
+              pendingRelease: record.riskTier !== record.liveTier,
+              changes: Governance.changes(compiled.agent, record.liveTier ?? record.riskTier),
+            },
+          ]
+        })
+      },
+    },
     ...reports.api,
     auditToolboxCalls: toolboxes.auditToolboxCalls,
     auditToolboxLifecycle: toolboxes.auditToolboxLifecycle,

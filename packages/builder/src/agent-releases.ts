@@ -245,8 +245,11 @@ export function create(deps: Input) {
     const frozen = freeze(spec, actor)
     if ("errors" in frozen) return frozen
     const latest = latestVersionOfAgent(id)
-    if (latest && latest.hash === Hash.agent(spec) && latest.release?.digest === frozen.release.digest)
+    if (latest && latest.hash === Hash.agent(spec) && latest.release?.digest === frozen.release.digest) {
+      // The definition did not change, but a looser tier still waits for this release.
+      await deps.agentRecords.published(spec.id)
       return { version: agentVersion(latest) }
+    }
     const failed = dependentFailure(id, spec, publishLabels())
     if (failed) return { errors: [{ path: ["mode"], message: `'${failed}' uses this agent as a subagent` }] }
     const published = await publishVersionFor(spec, {

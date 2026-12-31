@@ -193,6 +193,12 @@ export function create({ send, read }: ClientTransport.Transport) {
           await send(Api.routes.agent.actsAsRecord, { params: { agentID }, body: input }),
           Api.routes.agent.actsAsRecord.response,
         ),
+      tierRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.tierRecord.body>) =>
+        read(
+          await send(Api.routes.agent.tierRecord, { params: { agentID }, body: input }),
+          Api.routes.agent.tierRecord.response,
+        ),
+      tierObserve: async () => read(await send(Api.routes.agent.tierObserve), Api.routes.agent.tierObserve.response),
       confirmRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.confirmRecord.body>) =>
         read(
           await send(Api.routes.agent.confirmRecord, { params: { agentID }, body: input }),
