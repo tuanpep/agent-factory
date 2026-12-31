@@ -394,6 +394,9 @@ export const AgentImportInput = z
     agentID: Id.Agent.optional(),
     expectedDraftRevision: PositiveVersion.optional(),
     locked: z.boolean().default(false),
+    ownerID: Id.User.optional(),
+    backupOwnerID: Id.User.nullable().optional(),
+    purpose: z.string().trim().max(500).optional(),
   })
   .transform((input) => ({ ...input, manifest: strippedAgent(input.manifest) }))
 export type AgentImportInput = z.output<typeof AgentImportInput>

@@ -6,6 +6,7 @@ import { AgentRecord } from "@xone/contracts/agent-record"
 import type { SQL } from "bun"
 
 import type { Store } from "../agent-record-store"
+import { Revision } from "../revision"
 
 const STEPS = [
   `CREATE TABLE agent_record (
@@ -90,7 +91,14 @@ export function connect(sql: SQL): Store {
           updated_at = clock_timestamp()
         WHERE agent_id = ${record.agentID} AND revision = ${expectedRevision}
         RETURNING ${columns}`
-      if (!row) throw new Error(`Agent record '${record.agentID}' changed while saving`)
+      if (!row) {
+        const [latest] = await sql<Row[]>`SELECT ${columns} FROM agent_record WHERE agent_id = ${record.agentID}`
+        const current = latest ? read(latest) : undefined
+        throw new Revision.ConflictError(
+          `Agent record '${record.agentID}' changed while saving`,
+          current ? { value: current, revision: current.revision } : undefined,
+        )
+      }
       return read(row)
     },
     async remove(agentID) {

@@ -2,6 +2,8 @@ export * as AgentRecordStore from "./agent-record-store"
 
 import type { AgentRecord } from "@xone/contracts/agent-record"
 
+import { Revision } from "./revision"
+
 /** Where agent records live. One row per agent, beside the versioned definition. */
 export interface Store {
   get(agentID: string): Promise<AgentRecord.Info | undefined>
@@ -33,7 +35,10 @@ export function memory(): Store {
     save: async (record, expectedRevision) => {
       const existing = records.get(record.agentID)
       if (!existing || existing.revision !== expectedRevision)
-        throw new Error(`Agent record '${record.agentID}' changed while saving`)
+        throw new Revision.ConflictError(
+          `Agent record '${record.agentID}' changed while saving`,
+          existing ? { value: clone(existing), revision: existing.revision } : undefined,
+        )
       const next = { ...record, revision: expectedRevision + 1 }
       records.set(record.agentID, clone(next))
       return clone(next)

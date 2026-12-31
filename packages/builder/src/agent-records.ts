@@ -1,14 +1,18 @@
 export * as AgentRecords from "./agent-records"
 
 import type { AgentRecord } from "@xone/contracts/agent-record"
+import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 
 import { Access } from "./access"
 import type { AgentRecordStore } from "./agent-record-store"
 import type { AgentStore } from "./agent-store"
+import { Hash } from "./hash"
+import { Revision } from "./revision"
 
 export interface Account {
   id: string
+  name?: string
   disabled: boolean
   service?: boolean
 }
@@ -19,7 +23,17 @@ export interface Input {
   listAccounts?: () => Promise<Account[]>
   requireAgentRead: (agentID: string, actor: Auth.Actor) => void
   serialize: <T>(task: () => Promise<T>) => Promise<T>
+  mode: () => "observe" | "enforce"
+  recordConfig: (
+    type: Audit.ConfigType,
+    actor: string | null,
+    target: string,
+    version: number | null,
+    hash: string | null,
+  ) => Promise<unknown>
 }
+
+type FieldError = { path: (string | number)[]; message: string }
 
 /** The record a newly stored or backfilled agent starts with. */
 export function proposed(input: { agentID: string; published: boolean; ownerID: string | null }): AgentRecord.Info {
@@ -134,10 +148,169 @@ export async function create(deps: Input) {
     await backfill()
   }
 
+  function visible(agentID: string, actor?: Auth.Actor) {
+    const record = records.get(agentID)
+    if (!record) return undefined
+    if (!actor) return record
+    if (actor.id === record.ownerID || actor.id === record.backupOwnerID || Access.isAdmin(actor)) return record
+    deps.requireAgentRead(agentID, actor)
+    return record
+  }
+
+  async function personError(id: string, path: string): Promise<FieldError | undefined> {
+    const listed = await accounts()
+    const account = listed.find((item) => item.id === id)
+    if (!account || account.disabled || account.service)
+      return { path: [path], message: "Choose an active person, not a service account" }
+    return undefined
+  }
+
+  async function prepareCreate(fields: AgentRecord.CreateFields, actor?: Auth.Actor) {
+    if (!actor)
+      return {
+        fields: {
+          ownerID: fields.ownerID,
+          backupOwnerID: fields.backupOwnerID ?? null,
+          purpose: fields.purpose?.trim() ?? "",
+        },
+      }
+    const ownerID = fields.ownerID ?? (deps.mode() === "observe" ? actor.id : undefined)
+    const purpose = fields.purpose?.trim() ?? ""
+    const errors: FieldError[] = []
+    if (deps.mode() === "enforce" && !ownerID) errors.push({ path: ["ownerID"], message: "Name an owner" })
+    if (deps.mode() === "enforce" && !purpose) errors.push({ path: ["purpose"], message: "Say what this agent is for" })
+    if (ownerID) {
+      const refused = await personError(ownerID, "ownerID")
+      if (refused) errors.push(refused)
+    }
+    if (fields.backupOwnerID) {
+      const refused = await personError(fields.backupOwnerID, "backupOwnerID")
+      if (refused) errors.push(refused)
+      if (fields.backupOwnerID === ownerID)
+        errors.push({ path: ["backupOwnerID"], message: "The backup must be a different person" })
+    }
+    if (errors.length) return { errors }
+    return { fields: { ownerID, backupOwnerID: fields.backupOwnerID ?? null, purpose } }
+  }
+
+  async function applyCreate(
+    agentID: string,
+    fields: { ownerID?: string; backupOwnerID: string | null; purpose: string },
+  ) {
+    const current = records.get(agentID)
+    if (!current) return
+    const next = {
+      ...current,
+      ownerID: fields.ownerID ?? current.ownerID,
+      backupOwnerID: fields.backupOwnerID,
+      purpose: fields.purpose,
+    }
+    if (
+      next.ownerID === current.ownerID &&
+      next.backupOwnerID === current.backupOwnerID &&
+      next.purpose === current.purpose
+    )
+      return current
+    return remember(await deps.store.save(next, current.revision))
+  }
+
+  async function update(agentID: string, input: AgentRecord.UpdateInput, actor: Auth.Actor) {
+    const current = records.get(agentID)
+    if (!current) return undefined
+    if (!Access.isAdmin(actor) && actor.id !== current.ownerID)
+      throw new Access.ForbiddenError("Only the owner or an admin may change this")
+    if (input.ownerID !== undefined && !input.ownerID)
+      return { errors: [{ path: ["ownerID"], message: "Name the new owner" }] }
+    const errors: FieldError[] = []
+    if (input.ownerID) {
+      const refused = await personError(input.ownerID, "ownerID")
+      if (refused) errors.push(refused)
+    }
+    if (input.backupOwnerID) {
+      const refused = await personError(input.backupOwnerID, "backupOwnerID")
+      if (refused) errors.push(refused)
+    }
+    const ownerID = input.ownerID ?? current.ownerID
+    const backupOwnerID = input.backupOwnerID === undefined ? current.backupOwnerID : input.backupOwnerID
+    if (backupOwnerID && backupOwnerID === ownerID)
+      errors.push({ path: ["backupOwnerID"], message: "The backup must be a different person" })
+    if (errors.length) return { errors }
+    const ownerChanged = input.ownerID !== undefined && input.ownerID !== current.ownerID
+    try {
+      const saved = remember(
+        await deps.store.save(
+          {
+            ...current,
+            ownerID,
+            backupOwnerID,
+            purpose: input.purpose ?? current.purpose,
+            ownerConfirmedAt: ownerChanged ? null : current.ownerConfirmedAt,
+          },
+          input.expectedRevision,
+        ),
+      )
+      await deps.recordConfig(
+        "config.agent.owner_changed",
+        actor.id,
+        agentID,
+        saved.revision,
+        Hash.sha256({
+          ownerID: saved.ownerID,
+          backupOwnerID: saved.backupOwnerID,
+          purpose: saved.purpose,
+        }),
+      )
+      return saved
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      await load()
+      return {
+        conflict: {
+          fields: [{ path: ["expectedRevision"], message: "The record changed; reload and retry." }],
+          current: records.get(agentID),
+        },
+      }
+    }
+  }
+
+  async function confirm(agentID: string, input: AgentRecord.ConfirmInput, actor: Auth.Actor) {
+    Access.requireAdmin(actor)
+    const current = records.get(agentID)
+    if (!current) return undefined
+    const ownerID = input.ownerID ?? current.ownerID
+    if (!ownerID) return { errors: [{ path: ["ownerID"], message: "Name an owner before confirming" }] }
+    const refused = await personError(ownerID, "ownerID")
+    if (refused) return { errors: [refused] }
+    try {
+      const saved = remember(
+        await deps.store.save(
+          { ...current, ownerID, ownerConfirmedAt: new Date().toISOString() },
+          input.expectedRevision,
+        ),
+      )
+      await deps.recordConfig(
+        "config.agent.owner_changed",
+        actor.id,
+        agentID,
+        saved.revision,
+        Hash.sha256({ ownerID: saved.ownerID, confirmed: true }),
+      )
+      return saved
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      await load()
+      return {
+        conflict: {
+          fields: [{ path: ["expectedRevision"], message: "The record changed; reload and retry." }],
+          current: records.get(agentID),
+        },
+      }
+    }
+  }
+
   const api = {
     get: (agentID: string, actor?: Auth.Actor) => {
-      if (actor) deps.requireAgentRead(agentID, actor)
-      const record = records.get(agentID)
+      const record = visible(agentID, actor)
       return record ? structuredClone(record) : undefined
     },
     list: (actor?: Auth.Actor) => {
@@ -146,9 +319,22 @@ export async function create(deps: Input) {
         .map((record) => structuredClone(record))
         .toSorted((a, b) => a.agentID.localeCompare(b.agentID))
     },
+    people: async (actor?: Auth.Actor) => {
+      if (!actor) throw new Access.ForbiddenError("Sign in to list people")
+      return (await accounts())
+        .filter((account) => !account.disabled && !account.service)
+        .map((account) => ({ id: account.id, name: account.name ?? account.id }))
+        .toSorted((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+    },
+    update: (agentID: string, input: AgentRecord.UpdateInput, actor: Auth.Actor) =>
+      deps.serialize(() => update(agentID, input, actor)),
+    confirm: (agentID: string, input: AgentRecord.ConfirmInput, actor: Auth.Actor) =>
+      deps.serialize(() => confirm(agentID, input, actor)),
+    prepareCreate,
+    applyCreate,
   }
 
-  return { api, opened, published, removed, reload, backfill }
+  return { api, opened, published, removed, reload, backfill, prepareCreate, applyCreate }
 }
 
 export type Service = Awaited<ReturnType<typeof create>>

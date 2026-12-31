@@ -40,6 +40,7 @@ Manifest commands for skill, prompt, policy and agent:
   xone <kind> validate <manifest> [--json]
   xone <kind> diff <manifest> [--id <item-id>] [--version <n>] [--lock] [--json]
   xone <kind> push <manifest> [--id <item-id>] [--expected-draft-revision <n>] [--locked] [--json]
+                       agent push also takes [--owner <user-id>] [--backup <user-id>] [--purpose <text>]
   xone <kind> pull <name-or-id> [--id <item-id>] [--version <n>] [--format yaml|json|md|zip]
                        [--out <file-or-folder>] [--lock]
   xone <kind> promote <name-or-id> [--id <item-id>] [--changelog <text>] [--json]
@@ -558,12 +559,14 @@ async function diffKind(kind: Formats.Kind, args: string[], io: Io, url?: string
 async function pushKind(kind: Formats.Kind, args: string[], io: Io, url?: string) {
   const options = parseOptions(args, {
     flags: ["json", "locked", "lock"],
-    values: ["id", "expected-draft-revision", "expected-draft-version"],
+    values: ["id", "expected-draft-revision", "expected-draft-version", "owner", "backup", "purpose"],
   })
   if (options.positionals.length !== 1) throw new Errors.Usage(`${kind} push takes one manifest file`)
   const json = options.flags.has("json")
   const locked = options.flags.has("locked") || options.flags.has("lock")
   if (locked && kind !== "agent") throw new Errors.Usage("--locked is only used with agent push")
+  if (kind !== "agent" && (options.values.owner || options.values.backup || options.values.purpose))
+    throw new Errors.Usage("--owner, --backup and --purpose are only used with agent push")
   const expected = positive(
     options.values["expected-draft-revision"] ?? options.values["expected-draft-version"],
     "--expected-draft-revision",
@@ -582,6 +585,9 @@ async function pushKind(kind: Formats.Kind, args: string[], io: Io, url?: string
       ...(id === undefined ? {} : { agentID: id }),
       ...(expected === undefined ? {} : { expectedDraftRevision: expected }),
       ...(locked ? { locked: true } : {}),
+      ...(options.values.owner ? { ownerID: options.values.owner } : {}),
+      ...(options.values.backup ? { backupOwnerID: options.values.backup } : {}),
+      ...(options.values.purpose ? { purpose: options.values.purpose } : {}),
     })
     if (json)
       io.stdout(

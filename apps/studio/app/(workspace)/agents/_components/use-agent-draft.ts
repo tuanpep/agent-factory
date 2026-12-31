@@ -48,6 +48,7 @@ export function useAgentDraft({
   onReload,
   onIssues,
   onClearIssues,
+  createFields,
 }: {
   id?: string;
   detail?: AgentSpec.Detail;
@@ -56,6 +57,7 @@ export function useAgentDraft({
   onReload?: () => void;
   onIssues: (found: Issues) => void;
   onClearIssues: () => void;
+  createFields?: { ownerID?: string; purpose?: string };
 }) {
   const tRules = useTranslations("Rules");
   const tCompletion = useTranslations("Agents.completion.issues");
@@ -135,7 +137,13 @@ export function useAgentDraft({
     onClearIssues();
     setSaveError(undefined);
     if (!id) {
-      const result = await runDetailed(() => client.agent.create(found.input));
+      const result = await runDetailed(() =>
+        client.agent.create({
+          ...found.input,
+          ...(createFields?.ownerID ? { ownerID: createFields.ownerID } : {}),
+          ...(createFields?.purpose ? { purpose: createFields.purpose } : {}),
+        }),
+      );
       if ("failure" in result) return fail(result.failure);
       invalidate("agent");
       router.push(`/agents/${result.value.id}`);

@@ -1955,7 +1955,11 @@ test("agent manifest routes export YAML with a lock, import drafts and enforce a
   expect(lockedManifest.lock.every((entry) => /^[0-9a-f]{64}$/.test(entry.hash))).toBe(true)
 
   const importPath = Api.routes.agent.import.path
-  const copy = await post(importPath, ctx.token, { manifest: { ...manifest, name: "copywriter" } })
+  const copy = await post(importPath, ctx.token, {
+    manifest: { ...manifest, name: "copywriter" },
+    ownerID: (await ctx.client.auth.me()).id,
+    purpose: "Test agent.",
+  })
   expect(copy.status).toBe(201)
   const copyAgent = (await copy.json()) as {
     id: string

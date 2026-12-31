@@ -6,6 +6,7 @@ import type { Host } from "@xone/agent/host"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Tool } from "@xone/agent/tool"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
+import type { AgentRecord } from "@xone/contracts/agent-record"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
@@ -72,6 +73,17 @@ export interface Input {
     opened(agentID: string, published: boolean, actor?: Auth.Actor): Promise<unknown>
     published(agentID: string): Promise<unknown>
     removed(agentID: string): Promise<void>
+    prepareCreate(
+      fields: AgentRecord.CreateFields,
+      actor?: Auth.Actor,
+    ): Promise<
+      | { fields: { ownerID?: string; backupOwnerID: string | null; purpose: string } }
+      | { errors: { path: (string | number)[]; message: string }[] }
+    >
+    applyCreate(
+      agentID: string,
+      fields: { ownerID?: string; backupOwnerID: string | null; purpose: string },
+    ): Promise<unknown>
   }
   versionRecordOfAgent: (agentID: string, version: number) => AgentStore.VersionRecord | undefined
   latestVersionOfAgent: (agentID: string) => AgentStore.VersionRecord | undefined
@@ -352,7 +364,10 @@ export function create(deps: Input) {
   }
 
   /** Saves a new agent without publishing it, refusing knowledge bases its author could not search in a run. */
-  async function createDraftAgent(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved> {
+  async function createDraftAgent(
+    input: AgentSpecContract.Input & AgentRecord.CreateFields,
+    actor?: Auth.Actor,
+  ): Promise<Saved> {
     if (actor && workspaces.enforced()) workspaces.creationWorkspace(actor)
     const errors = !actor
       ? []
@@ -379,13 +394,18 @@ export function create(deps: Input) {
   }
 
   async function saveAgent(
-    input: AgentSpecContract.Input & { revision?: number },
+    input: AgentSpecContract.Input & { revision?: number } & AgentRecord.CreateFields,
     existing: { id: string; expectedRevision: number } | undefined,
     actor?: Auth.Actor,
     options_: { publish?: boolean } = {},
   ): Promise<Saved> {
     await refreshConnections()
-    const { changelog, revision: _revision, ...fields } = input
+    const { changelog, revision: _revision, ownerID, backupOwnerID, purpose, ...fields } = input
+    const supplied = !existing && (ownerID !== undefined || backupOwnerID !== undefined || purpose !== undefined)
+    const created = supplied
+      ? await deps.agentRecords.prepareCreate({ ownerID, backupOwnerID, purpose }, actor)
+      : undefined
+    if (created && "errors" in created) return created
     if (!existing && actor) {
       if (!workspaces.enforced()) Access.requireAdmin(actor)
       else workspaces.creationWorkspace(actor)
@@ -466,6 +486,7 @@ export function create(deps: Input) {
     }
     refresh()
     await deps.agentRecords.opened(entry.value.id, currentVersion !== undefined, actor)
+    if (created && "fields" in created) await deps.agentRecords.applyCreate(entry.value.id, created.fields)
     if (currentVersion) await deps.agentRecords.published(entry.value.id)
     await recordConfig(
       existing === undefined ? "config.agent.created" : "config.agent.updated",

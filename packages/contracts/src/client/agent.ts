@@ -3,7 +3,6 @@ export * as AgentClient from "./agent"
 import type { z } from "zod"
 
 import { Api } from "../api"
-import type { AgentSpec } from "../agent-spec"
 import type { Score } from "../score"
 import { ClientTransport } from "./transport"
 
@@ -13,7 +12,7 @@ export function create({ send, read }: ClientTransport.Transport) {
       list: async (query: z.input<typeof Api.routes.agent.list.query> = {}) =>
         read(await send(Api.routes.agent.list, { query }), Api.routes.agent.list.response),
       /** Fields left out take the spec's defaults. */
-      create: async (input: z.input<typeof AgentSpec.Input>) =>
+      create: async (input: z.input<typeof Api.routes.agent.create.body>) =>
         read(await send(Api.routes.agent.create, { body: input }), Api.routes.agent.create.response),
       get: async (agentID: string) =>
         read(await send(Api.routes.agent.get, { params: { agentID } }), Api.routes.agent.get.response),
@@ -184,7 +183,18 @@ export function create({ send, read }: ClientTransport.Transport) {
       },
       record: async (agentID: string) =>
         read(await send(Api.routes.agent.record, { params: { agentID } }), Api.routes.agent.record.response),
+      updateRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.updateRecord.body>) =>
+        read(
+          await send(Api.routes.agent.updateRecord, { params: { agentID }, body: input }),
+          Api.routes.agent.updateRecord.response,
+        ),
+      confirmRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.confirmRecord.body>) =>
+        read(
+          await send(Api.routes.agent.confirmRecord, { params: { agentID }, body: input }),
+          Api.routes.agent.confirmRecord.response,
+        ),
       records: async () => read(await send(Api.routes.agent.records), Api.routes.agent.records.response),
+      recordPeople: async () => read(await send(Api.routes.agent.recordPeople), Api.routes.agent.recordPeople.response),
     },
 
     agentTest: {

@@ -468,14 +468,14 @@ export interface Info extends Host.Info {
     list(actor?: Auth.Actor, workspaceID?: string): (AgentSpecContract.Detail & { warnings?: FieldError[] })[]
     /** Summaries of the agents the actor maintains that cannot run now: broken, or published and not promoted. */
     unlisted(actor: Auth.Actor): AgentContract.Summary[]
-    create(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
+    create(input: AgentSpecContract.Input & AgentRecord.CreateFields, actor?: Auth.Actor): Promise<Saved>
     /** Proposes a spec, tools and test cases from a description, limited to what the actor can use. Saves nothing. */
     suggest(
       input: AgentSuggestionContract.Input,
       actor?: Auth.Actor,
     ): Promise<AgentSuggestionContract.Info | { errors: FieldError[] }>
     /** Saves an agent with no published version. Refuses toolboxes and knowledge bases the actor cannot use. */
-    createDraft(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved>
+    createDraft(input: AgentSpecContract.Input & AgentRecord.CreateFields, actor?: Auth.Actor): Promise<Saved>
     /** Undefined when there is no such agent. */
     update(
       id: string,
@@ -1149,10 +1149,46 @@ export interface Info extends Host.Info {
   auditConfig(query?: Audit.ConfigQuery): Promise<Audit.ConfigExport>
   catalogTools(query?: CatalogContract.Query, actor?: Auth.Actor): CatalogContract.Tool[]
   catalogCategories(actor?: Auth.Actor, workspaceID?: string): CatalogContract.CategoryCount[]
-  /** Governance records beside agents. Readable; writes come in later steps. */
+  /** Governance records beside agents. */
   agentRecords: {
     get(agentID: string, actor?: Auth.Actor): AgentRecord.Info | undefined
     list(actor?: Auth.Actor): AgentRecord.Info[]
+    people(actor?: Auth.Actor): Promise<AgentRecord.Person[]>
+    prepareCreate(
+      fields: AgentRecord.CreateFields,
+      actor?: Auth.Actor,
+    ): Promise<
+      | { fields: { ownerID?: string; backupOwnerID: string | null; purpose: string } }
+      | { errors: { path: (string | number)[]; message: string }[] }
+    >
+    applyCreate(
+      agentID: string,
+      fields: { ownerID?: string; backupOwnerID: string | null; purpose: string },
+    ): Promise<unknown>
+    update(
+      agentID: string,
+      input: AgentRecord.UpdateInput,
+      actor: Auth.Actor,
+    ): Promise<
+      | AgentRecord.Info
+      | { errors: { path: (string | number)[]; message: string }[] }
+      | {
+          conflict: { fields: { path: (string | number)[]; message: string }[]; current: AgentRecord.Info | undefined }
+        }
+      | undefined
+    >
+    confirm(
+      agentID: string,
+      input: AgentRecord.ConfirmInput,
+      actor: Auth.Actor,
+    ): Promise<
+      | AgentRecord.Info
+      | { errors: { path: (string | number)[]; message: string }[] }
+      | {
+          conflict: { fields: { path: (string | number)[]; message: string }[]; current: AgentRecord.Info | undefined }
+        }
+      | undefined
+    >
   }
   /**
    * Brings memory up to date with what other processes stored; `force` reloads even when no change was recorded. True
@@ -1197,13 +1233,6 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     knowledgeBase: (id) => knowledgeRecords.get(id),
   })
   const { requireAgentMaintainer, requireAgentRead, importTarget, foreignReferences } = access
-  const agentRecords = await AgentRecords.create({
-    store: options.agentRecords!,
-    agents: options.agents,
-    ...(input.listAccounts ? { listAccounts: input.listAccounts } : {}),
-    requireAgentRead,
-    serialize,
-  })
   const { mayUseToolbox, unusableReferences, draftRefusal } = access
   const webhooks = ReleaseWebhooks.create({
     options,
@@ -1262,6 +1291,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     state.settings = saved.value
     state.settingsRevision = saved.revision
   }
+  const agentRecords = await AgentRecords.create({
+    store: options.agentRecords!,
+    agents: options.agents,
+    ...(input.listAccounts ? { listAccounts: input.listAccounts } : {}),
+    requireAgentRead,
+    serialize,
+    mode: () => state.settings.governance.mode,
+    recordConfig,
+  })
   const parts = AgentParts.create({
     items,
     itemHistory,

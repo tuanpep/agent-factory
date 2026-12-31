@@ -78,6 +78,7 @@ export type AgentEditorProps = {
   providers: Provider.Info[];
   readOnly?: boolean;
   onReload?: () => void;
+  createFields?: { ownerID?: string; purpose?: string };
 };
 
 /** Controlled P3 agent editor with ordered references, tools, rules and saved effective config. */
@@ -90,6 +91,7 @@ export function AgentEditor({
   providers,
   readOnly = false,
   onReload,
+  createFields,
 }: AgentEditorProps) {
   const t = useTranslations("Agents");
   const user = useOptionalAuth()?.user ?? { id: "", role: "admin" as const };
@@ -125,6 +127,7 @@ export function AgentEditor({
     onReload,
     onIssues: fieldIssues.show,
     onClearIssues: fieldIssues.clear,
+    createFields,
   });
   const { draft, update, release, serverErrors, conflict, pending, guard } =
     form;

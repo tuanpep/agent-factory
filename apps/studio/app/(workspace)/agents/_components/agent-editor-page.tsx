@@ -5,7 +5,7 @@ import type { Provider } from "@xone/contracts/provider";
 import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { useTranslations } from "next-intl";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 
 import { AuthorOnly } from "@/app/_components/auth/admin-only";
 import { useAuth } from "@/app/_components/auth/auth-context";
@@ -19,6 +19,10 @@ import { isAdmin } from "@/app/_lib/roles";
 import { useResource } from "@/app/_lib/use-request";
 import { fetchAgentDraft } from "../_lib/history";
 import { AgentEditor } from "./agent-editor";
+import {
+  AgentCreateRecordFields,
+  AgentRecordPanel,
+} from "./agent-record-panel";
 
 const loadAgentSpecs = () => client.agent.specs();
 /**
@@ -82,8 +86,27 @@ function useEditorOptions(): {
 
 function NewAgentContent() {
   const { options, error, onRetry } = useEditorOptions();
+  const [ownerID, setOwnerID] = useState<string | null>(null);
+  const [purpose, setPurpose] = useState("");
   if (!options) return <LoadState error={error} onRetry={onRetry} />;
-  return <AgentEditor {...options} readOnly={false} />;
+  return (
+    <>
+      <AgentCreateRecordFields
+        ownerID={ownerID}
+        purpose={purpose}
+        onOwner={setOwnerID}
+        onPurpose={setPurpose}
+      />
+      <AgentEditor
+        {...options}
+        readOnly={false}
+        createFields={{
+          ...(ownerID ? { ownerID } : {}),
+          ...(purpose.trim() ? { purpose: purpose.trim() } : {}),
+        }}
+      />
+    </>
+  );
 }
 
 /** Create route: admins and workspace builders only. */
@@ -156,13 +179,16 @@ function ExistingAgent({
     );
   }
   return (
-    <AgentEditor
-      detail={detail.data}
-      draftRecord={draft.data}
-      {...options}
-      readOnly={readOnly}
-      onReload={onReload}
-    />
+    <>
+      <AgentRecordPanel agentID={id} />
+      <AgentEditor
+        detail={detail.data}
+        draftRecord={draft.data}
+        {...options}
+        readOnly={readOnly}
+        onReload={onReload}
+      />
+    </>
   );
 }
 

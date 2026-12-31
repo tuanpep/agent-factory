@@ -248,7 +248,18 @@ test("skill, prompt, policy and agent validate, push, diff, pull and promote", a
       skills: { skill: string; label: string }[]
       policies: { policy: string; label: string }[]
     }
-  }>(await runCli(factory, dir, ["agent", "push", "travel-planner.yaml", "--json"]))
+  }>(
+    await runCli(factory, dir, [
+      "agent",
+      "push",
+      "travel-planner.yaml",
+      "--json",
+      "--owner",
+      (await factory.client.auth.me()).id,
+      "--purpose",
+      "Plan trips.",
+    ]),
+  )
   expect(pushedAgent).toMatchObject({
     created: true,
     detail: {

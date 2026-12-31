@@ -16,11 +16,12 @@ import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
 import { Client } from "@xone/contracts/client"
+
 import { Toolbox } from "@xone/contracts/toolbox"
 import { Trigger } from "@xone/contracts/trigger"
 
 import { Server } from "../src/server"
-import { ADMIN, adminSession, tokenFor, userSession } from "./lib/client"
+import { ADMIN, adminSession, tokenFor, userSession, withCreateDefaults } from "./lib/client"
 
 const cleanup: (() => unknown)[] = []
 afterEach(async () => {
@@ -111,7 +112,7 @@ test("with isolation on, a member of one workspace cannot read the other workspa
   const created = await fetch(`${ctx.url}/api/agents?workspaceID=${finance.id}`, {
     method: "POST",
     headers: { authorization: `Bearer ${outsider.token}`, "content-type": "application/json" },
-    body: JSON.stringify({ name: "invoices" }),
+    body: JSON.stringify({ name: "invoices", ownerID: outsider.account.id, purpose: "Test agent." }),
   })
   expect(created.status).toBe(201)
   expect((await outsider.client.agent.list({ workspaceID: finance.id })).map((item) => item.name)).toEqual(["invoices"])
@@ -137,16 +138,19 @@ async function isolated(script: ScriptedModel.Reply[] = []) {
   const finance = await admin.client.workspace.create({ name: "Finance", slug: "finance" })
   const member = await userSession(ctx.url, ctx.identity, { email: "member@example.test", role: "contributor" })
   await admin.client.workspace.invite(finance.id, { email: member.account.email, name: "Member", role: "builder" })
-  const scoped = (token: string, workspaceID: string) =>
-    Client.create({
-      baseUrl: ctx.url,
-      token,
-      fetch: Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
-        const url = new URL(input instanceof Request ? input.url : String(input))
-        url.searchParams.set("workspaceID", workspaceID)
-        return fetch(url, init)
-      }, fetch),
-    })
+  const scoped = (token: string, workspaceID: string, ownerID: string) =>
+    withCreateDefaults(
+      Client.create({
+        baseUrl: ctx.url,
+        token,
+        fetch: Object.assign((input: RequestInfo | URL, init?: RequestInit) => {
+          const url = new URL(input instanceof Request ? input.url : String(input))
+          url.searchParams.set("workspaceID", workspaceID)
+          return fetch(url, init)
+        }, fetch),
+      }),
+      ownerID,
+    )
   /** Gives the member this role in Finance, or removes them. */
   const role = (next?: "viewer" | "builder" | "operator" | "admin") =>
     admin.client.workspace.setMembers(finance.id, {
@@ -166,7 +170,16 @@ async function isolated(script: ScriptedModel.Reply[] = []) {
     await client.run.agUi(run.id, { onEvent: () => undefined })
     return client.run.get(run.id)
   }
-  return { ...ctx, admin, finance, member, inFinance: scoped(admin.token, finance.id), role, call, finished }
+  return {
+    ...ctx,
+    admin,
+    finance,
+    member,
+    inFinance: scoped(admin.token, finance.id, admin.account.id),
+    role,
+    call,
+    finished,
+  }
 }
 
 test("tool catalog, registry categories and search follow the selected workspace", async () => {
