@@ -78,7 +78,7 @@ it("shows the saved decision instead of controls for a request already closed", 
   expect((await screen.findByText(/already closed/)).textContent).toContain(
     "Allowed once.",
   );
-  expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
 });
 
 it("replaces stale controls with the decision a refused reply finds", async () => {
@@ -90,13 +90,13 @@ it("replaces stale controls with the decision a refused reply finds", async () =
   }));
   prompt(onReply);
 
-  fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
 
   expect((await screen.findByText(/already closed/)).textContent).toContain(
     "Nobody answered in time.",
   );
   await waitFor(() =>
-    expect(screen.queryByRole("button", { name: "Decline" })).toBeNull(),
+    expect(screen.queryByRole("button", { name: "Reject" })).toBeNull(),
   );
   expect(onReply).toHaveBeenCalledOnce();
 });

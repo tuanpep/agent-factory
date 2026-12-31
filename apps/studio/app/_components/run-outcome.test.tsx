@@ -212,7 +212,7 @@ it("shows a waiting approval to read, with the call still only proposed", async 
     screen.getByRole("group", { name: "Approval needed" }),
   ).toHaveTextContent("tickets_create_ticket");
   expect(
-    screen.queryByRole("button", { name: /Allow|Decline|Edit/ }),
+    screen.queryByRole("button", { name: /Approve|Reject|Change this/ }),
   ).not.toBeInTheDocument();
   expect(screen.queryByRole("img", { name: "Done" })).not.toBeInTheDocument();
 });
@@ -327,17 +327,17 @@ describe("a request that is already closed", () => {
     expect(await screen.findByText(/already closed/)).toHaveTextContent(
       "Allowed once.",
     );
-    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 
   it("replaces stale controls with the decision a refused reply finds", async () => {
     outcome(async () => closed);
 
-    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
 
     expect(await screen.findByText(/already closed/)).toHaveTextContent(
       "Allowed once.",
     );
-    expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
   });
 });

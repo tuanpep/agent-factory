@@ -209,7 +209,7 @@ it("keeps a waiting approval on screen without a reconnecting notice", () => {
   );
   expect(screen.getByRole("group", { name: "Approval needed" })).toBeTruthy();
   expect(screen.queryByText(/Reconnecting/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Edit arguments" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Decline" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Change this" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Reject" })).toBeTruthy();
 });

@@ -11,7 +11,7 @@ import {
   Textarea,
   TextInput,
 } from "@mantine/core";
-import { IconCheck, IconChecks, IconX } from "@tabler/icons-react";
+import { IconCheck, IconChecks, IconPencil, IconX } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
@@ -54,11 +54,15 @@ export function RunApproval({
   ) => Promise<unknown>;
 }) {
   const t = useTranslations("RunOutcome");
-  const [sending, setSending] = useState<RunApprovalReply | null>(null);
+  const [sending, setSending] = useState<RunApprovalReply | "change" | null>(
+    null,
+  );
   const [feedback, setFeedback] = useState("");
   const [remember, setRemember] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
   const [editedArguments, setEditedArguments] = useState(args);
+  const [instruction, setInstruction] = useState("");
   const [error, setError] = useState<string | null>(null);
   const hasWildcard = resources.some((resource) => /[?*]/.test(resource));
   const changed = editedArguments.trim() !== args.trim();
@@ -76,13 +80,16 @@ export function RunApproval({
       prompt.current?.focus();
   }, [edited, prompt]);
 
-  async function reply(value: RunApprovalReply) {
+  async function reply(
+    value: RunApprovalReply,
+    options: { edit?: boolean; instruction?: string } = {},
+  ) {
     if (!onReply) return;
     answered();
-    setSending(value);
+    setSending(options.edit || options.instruction ? "change" : value);
     setError(null);
     let edit: { arguments: string } | undefined;
-    if (value !== "reject" && changed) {
+    if (options.edit && changed) {
       try {
         JSON.parse(editedArguments);
       } catch {
@@ -92,8 +99,10 @@ export function RunApproval({
       }
       edit = { arguments: editedArguments };
     }
-    // On success the run's next event replaces this prompt.
-    const message = value === "reject" ? feedback.trim() : "";
+    const message =
+      value === "reject"
+        ? (options.instruction ?? feedback).trim()
+        : (options.instruction ?? "").trim();
     await onReply(
       value,
       message || undefined,
@@ -105,6 +114,18 @@ export function RunApproval({
       setError(cause instanceof Error ? cause.message : String(cause));
       setSending(null);
     });
+  }
+
+  async function sendChange() {
+    if (changed) {
+      await reply("once", { edit: true });
+      return;
+    }
+    if (!instruction.trim()) {
+      setError(t("approval.changeNeeded"));
+      return;
+    }
+    await reply("reject", { instruction });
   }
 
   return (
@@ -141,50 +162,20 @@ export function RunApproval({
           ))
         ) : (
           <Stack gap={4}>
-            <Group justify="space-between" gap="xs">
-              <Text size="xs" fw={500}>
-                {t("arguments")}
-              </Text>
-              {onReply && !settled && (
-                <Button
-                  size="compact-xs"
-                  variant="subtle"
-                  disabled={sending !== null}
-                  onClick={() => setEditing(!editing)}
-                >
-                  {editing
-                    ? t("approval.previewArguments")
-                    : t("approval.editArguments")}
-                </Button>
-              )}
-            </Group>
-            {editing ? (
-              <Textarea
-                size="xs"
-                aria-label={t("approval.editArguments")}
-                autosize
-                minRows={3}
-                maxRows={10}
-                value={editedArguments}
-                onChange={(event) =>
-                  setEditedArguments(event.currentTarget.value)
-                }
-                disabled={sending !== null}
-              />
-            ) : (
-              args.trim() !== "{}" && (
-                <Code
-                  block
-                  mah="9rem"
-                  tabIndex={0}
-                  aria-label={t("arguments")}
-                  style={{ overflow: "auto" }}
-                >
-                  {prettyJson(args)}
-                </Code>
-              )
+            <Text size="xs" fw={500}>
+              {t("arguments")}
+            </Text>
+            {args.trim() !== "{}" && (
+              <Code
+                block
+                mah="9rem"
+                tabIndex={0}
+                aria-label={t("arguments")}
+                style={{ overflow: "auto" }}
+              >
+                {prettyJson(args)}
+              </Code>
             )}
-            {changed && <Text size="xs">{t("approval.editNote")}</Text>}
           </Stack>
         )}
         {onReply && args.includes("***") && (
@@ -195,40 +186,98 @@ export function RunApproval({
           <>
             <Group gap="sm">
               <Button
-                variant="filled"
+                variant="default"
                 size="xs"
                 leftSection={<IconCheck size={14} aria-hidden />}
                 loading={sending === "once"}
                 disabled={sending !== null && sending !== "once"}
                 onClick={() => void reply("once")}
               >
-                {t(changed ? "approval.checkEdit" : "approval.approve")}
+                {t("approval.approve")}
               </Button>
               <Button
                 size="xs"
                 variant="default"
-                color="red"
                 leftSection={<IconX size={14} aria-hidden />}
                 loading={sending === "reject"}
                 disabled={sending !== null && sending !== "reject"}
-                onClick={() => void reply("reject")}
+                onClick={() => setRejecting(true)}
               >
                 {t("approval.reject")}
               </Button>
+              <Button
+                size="xs"
+                variant="default"
+                leftSection={<IconPencil size={14} aria-hidden />}
+                disabled={sending !== null}
+                onClick={() => setChanging(true)}
+              >
+                {t("approval.change")}
+              </Button>
             </Group>
+            {rejecting && (
+              <Stack gap="xs">
+                <TextInput
+                  size="xs"
+                  aria-label={t("approval.feedbackLabel")}
+                  placeholder={t("approval.feedbackPlaceholder")}
+                  maxLength={2000}
+                  value={feedback}
+                  onChange={(event) => setFeedback(event.currentTarget.value)}
+                  disabled={sending !== null}
+                />
+                <Button
+                  size="xs"
+                  variant="default"
+                  loading={sending === "reject"}
+                  disabled={sending !== null && sending !== "reject"}
+                  onClick={() => void reply("reject")}
+                >
+                  {t("approval.sendReject")}
+                </Button>
+              </Stack>
+            )}
+            {changing && (
+              <Stack gap="xs">
+                <Textarea
+                  size="xs"
+                  aria-label={t("approval.editArguments")}
+                  autosize
+                  minRows={3}
+                  maxRows={10}
+                  value={editedArguments}
+                  onChange={(event) =>
+                    setEditedArguments(event.currentTarget.value)
+                  }
+                  disabled={sending !== null}
+                />
+                <TextInput
+                  size="xs"
+                  aria-label={t("approval.instruction")}
+                  placeholder={t("approval.instructionPlaceholder")}
+                  maxLength={2000}
+                  value={instruction}
+                  onChange={(event) =>
+                    setInstruction(event.currentTarget.value)
+                  }
+                  disabled={sending !== null}
+                />
+                {changed && <Text size="xs">{t("approval.editNote")}</Text>}
+                <Button
+                  size="xs"
+                  variant="default"
+                  loading={sending === "change"}
+                  disabled={sending !== null && sending !== "change"}
+                  onClick={() => void sendChange()}
+                >
+                  {changed ? t("approval.checkEdit") : t("approval.sendChange")}
+                </Button>
+              </Stack>
+            )}
             {!simple && (
               <details>
                 <summary>{t("approval.options")}</summary>
                 <Stack gap="sm" mt="xs">
-                  <TextInput
-                    size="xs"
-                    aria-label={t("approval.feedbackLabel")}
-                    placeholder={t("approval.feedbackPlaceholder")}
-                    maxLength={2000}
-                    value={feedback}
-                    onChange={(event) => setFeedback(event.currentTarget.value)}
-                    disabled={sending !== null}
-                  />
                   <Text size="xs">{t("approval.scope")}</Text>
                   {resources.length === 0 && (
                     <Text size="xs">{t("approval.savedToolScope")}</Text>
