@@ -22,3 +22,14 @@ it("formats Vietnamese home strings", () => {
   expect(t("App.name")).toBe("Yellow Duck Chat");
   expect(Object.keys(mergeMessages(sharedEn, en).App)).toContain("language");
 });
+
+it("formats Vietnamese directory strings", () => {
+  const t = createTranslator({
+    locale: "vi",
+    messages: mergeMessages(sharedVi, vi) as unknown as typeof sharedVi &
+      typeof vi,
+  });
+  expect(t("Directory.title")).toBe("Danh mục");
+  expect(t("Directory.start")).toBe("Bắt đầu trò chuyện");
+  expect(t("Agent.directory")).toBe("Danh mục");
+});

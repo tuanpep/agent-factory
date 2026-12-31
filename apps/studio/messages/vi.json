@@ -3869,6 +3869,11 @@
       "total": "Tất cả người dùng",
       "unlimited": "Không giới hạn"
     },
+    "directory": {
+      "title": "Danh mục",
+      "featured": "Trợ lý nổi bật",
+      "featuredHint": "Các trợ lý này hiện trước trong danh mục của Chat."
+    },
     "workspaces": {
       "title": "Không gian làm việc",
       "enforce": "Tách không gian làm việc",

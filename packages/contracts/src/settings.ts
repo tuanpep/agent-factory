@@ -105,6 +105,8 @@ export const Info = z.object({
   maxStepsCeiling: z.number().int().positive().default(100),
   /** The agent that takes tasks when a request names none. The first primary agent when unset. */
   defaultAgent: z.string().min(1).optional(),
+  /** Agent IDs the directory shows first. An admin sets them. */
+  directoryFeatured: z.array(Id.Agent).default([]),
   /** The most tokens of one model reply, reasoning included, for agents that set no output limit. */
   maxTokens: z.number().int().positive().default(8192),
   /** Hard ceiling for any agent's run token budget; compile clamps larger values with a warning. */

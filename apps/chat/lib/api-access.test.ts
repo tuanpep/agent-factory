@@ -4,6 +4,7 @@ import { isAllowed } from "./api-access";
 
 it("forwards what Chat calls", () => {
   expect(isAllowed("GET", "/api/agents")).toBe(true);
+  expect(isAllowed("GET", "/api/directory")).toBe(true);
   expect(isAllowed("POST", "/api/runs")).toBe(true);
   expect(isAllowed("GET", "/api/runs/run_1-a/ag-ui")).toBe(true);
   expect(isAllowed("GET", "/api/runs/run_1-a/events")).toBe(false);

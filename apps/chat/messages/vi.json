@@ -134,6 +134,7 @@
     "newChat": "Cuộc trò chuyện mới",
     "historyLabel": "Lịch sử trò chuyện",
     "library": "Thư viện",
+    "directory": "Danh mục",
     "libraryRecents": "Gần đây",
     "libraryArtifacts": "Tệp",
     "libraryChats": "Trò chuyện",
@@ -364,5 +365,28 @@
       "clearConfirm": "Xóa danh sách",
       "clearChanged": "Đây là danh sách hiện tại. Xóa danh sách này?"
     }
+  },
+  "Directory": {
+    "title": "Danh mục",
+    "back": "Quay lại trò chuyện",
+    "intro": "Các trợ lý bạn được dùng. Tìm theo việc trợ lý làm.",
+    "search": "Tìm",
+    "searchHint": "Mục đích, tên hoặc nhóm",
+    "failed": "Không tải được danh mục.",
+    "loading": "Đang tải danh mục",
+    "empty": "Không có trợ lý nào khớp.",
+    "featured": "Nổi bật",
+    "myAccess": "Dùng quyền của tôi",
+    "agentAccess": "Dùng quyền của trợ lý",
+    "owner": "Chủ sở hữu: {name}",
+    "noOwner": "Chưa có chủ sở hữu",
+    "reviewed": "Xem lại lần cuối {date}",
+    "notReviewed": "Chưa xem lại",
+    "reads": "Đọc",
+    "changes": "Thay đổi",
+    "nothing": "Không có",
+    "connections": "Kết nối",
+    "examples": "Thử",
+    "start": "Bắt đầu trò chuyện"
   }
 }

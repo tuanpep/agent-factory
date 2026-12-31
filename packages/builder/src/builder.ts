@@ -17,6 +17,7 @@ import { Store } from "@xone/agent/store"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentPreview } from "@xone/contracts/agent-preview"
 import { AgentSuggestion as AgentSuggestionContract } from "@xone/contracts/agent-suggestion"
+import type { AgentDirectory } from "@xone/contracts/agent-directory"
 import type { AgentGrant } from "@xone/contracts/agent-grant"
 import type { AgentRecord } from "@xone/contracts/agent-record"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
@@ -73,6 +74,7 @@ import { AgentRecordStore } from "./agent-record-store"
 import { AgentRecords } from "./agent-records"
 import { AgentGrantStore } from "./agent-grant-store"
 import { AgentGrants } from "./agent-grants"
+import { AgentDirectory as AgentDirectoryView } from "./agent-directory"
 
 import { Governance } from "./governance"
 import { AgentPreviews } from "./agent-preview"
@@ -1176,6 +1178,8 @@ export interface Info extends Host.Info {
   auditConfig(query?: Audit.ConfigQuery): Promise<Audit.ConfigExport>
   catalogTools(query?: CatalogContract.Query, actor?: Auth.Actor): CatalogContract.Tool[]
   catalogCategories(actor?: Auth.Actor, workspaceID?: string): CatalogContract.CategoryCount[]
+  /** Published agents the caller may use, described for the directory. */
+  directory(query: string | undefined, actor: Auth.Actor): Promise<AgentDirectory.Card[]>
   /** Governance records beside agents. */
   /** Who may run each agent. */
   grants: {
@@ -2066,6 +2070,22 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     ...catalog.api,
     agentRecords: agentRecords.api,
     grants: agentGrants,
+    directory: (query, actor) =>
+      AgentDirectoryView.list({
+        agents: [...specs.keys()].flatMap((agentID) => {
+          const found = agents.compiledFor(agentID)
+          return found ? [found.agent] : []
+        }),
+        spec: (agentID) => specs.get(agentID),
+        published: (agentID) => latestVersionOfAgent(agentID) !== undefined,
+        record: (agentID) => agentRecords.api.get(agentID),
+        mayUse: (agentID, person) => agentGrants.mayUse(agentID, person),
+        mayUseToolbox: (toolboxID, person) => mayUseToolbox(toolboxID, person),
+        accounts: async () => (await options.listAccounts?.()) ?? [],
+        featured: state.settings.directoryFeatured,
+        query,
+        actor,
+      }),
     governance: {
       observe: (actor) => {
         Access.requireAdmin(actor)

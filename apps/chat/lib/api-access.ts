@@ -47,6 +47,7 @@ const allowed = [
   auth.acceptInvite,
   auth.acceptReset,
   agent.list,
+  agent.directory,
   artifact.list,
   artifact.link,
   artifact.download,

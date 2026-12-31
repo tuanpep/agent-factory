@@ -3,6 +3,7 @@ export * as AgentRoutes from "./agent"
 import { z } from "zod"
 
 import { Agent } from "../agent"
+import { AgentDirectory } from "../agent-directory"
 import { AgentGrant } from "../agent-grant"
 import { AgentRecord } from "../agent-record"
 import { Id } from "../id"
@@ -26,6 +27,14 @@ export const agent = {
     public: true,
     tag: "Agents",
     summary: "List the agents you can run",
+  },
+  directory: {
+    method: "GET",
+    path: "/api/directory",
+    query: z.object({ q: z.string().trim().max(200).optional() }),
+    response: z.array(AgentDirectory.Card),
+    tag: "Agents",
+    summary: "List published agents you may use, with what each one reads and changes",
   },
   create: {
     method: "POST",

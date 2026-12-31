@@ -89,8 +89,11 @@ export function AgentConsole() {
   const pinnedAgents = state.pinnedAgentIDs;
   const key = history ? "runs" : library ? "library" : (sessionID ?? "new");
   const session = state.session;
+  const wanted = search.get("agent");
   const agent =
-    state.agents.find((item) => item.id === chosen) ?? state.agents[0];
+    state.agents.find((item) => item.id === chosen) ??
+    state.agents.find((item) => item.id === wanted) ??
+    state.agents[0];
   const startingChat = !history && !library && sessionID === null;
   const composerAgent = startingChat
     ? agent

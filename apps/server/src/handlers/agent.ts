@@ -17,6 +17,11 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
       : new Map<string, string>()
   return (
     new Hono()
+      .get(Api.routes.agent.directory.path, async (c) => {
+        const query = Http.query(c.req.raw, Api.routes.agent.directory.query)
+        if ("response" in query) return query.response
+        return Http.json(await app.directory(query.data.q, Middleware.actorOf(c)))
+      })
       .get(Api.routes.agent.list.path, async (c) => {
         const query = Http.query(c.req.raw, Api.routes.agent.list.query)
         if ("response" in query) return query.response

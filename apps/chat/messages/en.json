@@ -134,6 +134,7 @@
     "newChat": "New chat",
     "historyLabel": "Chat history",
     "library": "Library",
+    "directory": "Directory",
     "libraryRecents": "Recents",
     "libraryArtifacts": "Artifacts",
     "libraryChats": "Chats",
@@ -364,5 +365,28 @@
       "clearConfirm": "Clear list",
       "clearChanged": "This is the current list. Clear it?"
     }
+  },
+  "Directory": {
+    "title": "Directory",
+    "back": "Back to chat",
+    "intro": "Agents you can use. Search by what an agent is for.",
+    "search": "Search",
+    "searchHint": "Purpose, name, or category",
+    "failed": "The directory could not be loaded.",
+    "loading": "Loading the directory",
+    "empty": "No agent matches that search.",
+    "featured": "Featured",
+    "myAccess": "Uses my access",
+    "agentAccess": "Uses agent access",
+    "owner": "Owner: {name}",
+    "noOwner": "No owner named",
+    "reviewed": "Last reviewed {date}",
+    "notReviewed": "Not reviewed yet",
+    "reads": "Reads",
+    "changes": "Changes",
+    "nothing": "Nothing listed",
+    "connections": "Connections",
+    "examples": "Try",
+    "start": "Start a chat"
   }
 }
