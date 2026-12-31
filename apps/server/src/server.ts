@@ -567,6 +567,9 @@ export function create(
           purgeSecrets: (userID, actor) => app.secrets.purgeOwner(userID, actor),
           joined: (userID, role) => app.workspaces.joinDefault(userID, role),
           left: (userID) => app.workspaces.removeUser(userID),
+          disabled: async (userID, actor) => {
+            await app.agentRecords.handOver(userID, actor)
+          },
         }),
       )
       .route("/", workspaceHandlers(app, identity, { audit, mailer, publicUrl }))

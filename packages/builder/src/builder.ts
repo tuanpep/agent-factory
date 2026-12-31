@@ -1206,6 +1206,7 @@ export interface Info extends Host.Info {
     suspend: AgentRecords.Service["api"]["suspend"]
     lift: AgentRecords.Service["api"]["lift"]
     shutdown: AgentRecords.Service["api"]["shutdown"]
+    handOver: AgentRecords.Service["api"]["handOver"]
     refusal: AgentRecords.Service["api"]["refusal"]
     actsAs: AgentRecords.Service["api"]["actsAs"]
   }

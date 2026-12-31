@@ -375,6 +375,69 @@ export async function create(deps: Input) {
     }
   }
 
+  const live = new Set<AgentRecord.State>(["configuring", "probation", "active"])
+
+  /**
+   * Moves each shared agent this person owns to its backup, or pauses it when no active backup remains.
+   * Safe to repeat: an agent whose owner already changed is left alone. Re-enabling the person does not undo this.
+   */
+  async function handOver(userID: string, actor: Auth.Actor) {
+    const listed = await accounts()
+    const active = (id: string | null) => {
+      if (!id || id === userID) return false
+      if (listed.length === 0) return true
+      const account = listed.find((item) => item.id === id)
+      return account !== undefined && !account.disabled && !account.service
+    }
+    const moved: AgentRecord.Info[] = []
+    for (const current of [...records.values()]) {
+      if (current.ownerID !== userID || current.scope === "personal" || current.state === "offboarded") continue
+      try {
+        if (active(current.backupOwnerID) && current.backupOwnerID) {
+          const saved = remember(
+            await deps.store.save(
+              {
+                ...current,
+                ownerID: current.backupOwnerID,
+                backupOwnerID: null,
+                ownerConfirmedAt: null,
+              },
+              current.revision,
+            ),
+          )
+          await deps.recordConfig(
+            "config.agent.owner_changed",
+            actor.id,
+            current.agentID,
+            saved.revision,
+            Hash.sha256({ ownerID: saved.ownerID, backupOwnerID: null }),
+          )
+          moved.push(saved)
+          continue
+        }
+        if (!live.has(current.state)) continue
+        const saved = remember(
+          await deps.store.save(
+            { ...current, state: "paused", statusReason: "The owner was disabled." },
+            current.revision,
+          ),
+        )
+        await deps.recordConfig(
+          "config.agent.paused",
+          actor.id,
+          current.agentID,
+          saved.revision,
+          Hash.sha256({ state: saved.state }),
+        )
+        moved.push(saved)
+      } catch (cause) {
+        if (!(cause instanceof Revision.ConflictError)) throw cause
+        await load()
+      }
+    }
+    return moved
+  }
+
   async function confirm(agentID: string, input: AgentRecord.ConfirmInput, actor: Auth.Actor) {
     Access.requireAdmin(actor)
     const current = records.get(agentID)
@@ -492,6 +555,7 @@ export async function create(deps: Input) {
           () => Access.isAdmin(actor),
         ),
       ),
+    handOver: (userID: string, actor: Auth.Actor) => deps.serialize(() => handOver(userID, actor)),
     shutdown: (agentID: string, input: AgentRecord.LifecycleInput, actor: Auth.Actor) =>
       deps.serialize(() =>
         changeState(
