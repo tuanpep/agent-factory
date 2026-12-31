@@ -113,13 +113,17 @@ export function create(deps: Input) {
     publish: (id, input, actor) => serialize(() => publishAgent(id, input, actor)),
     promote: (id, label, input, actor) => serialize(() => promoteAgent(id, label, input, actor)),
     versions: async (id, actor) => {
-      if (!specs.has(id)) return undefined
+      if (!specs.has(id)) {
+        if (actor && !Access.isAdmin(actor)) return undefined
+        const stored = await deps.store.versions(id)
+        return stored.length ? stored.map(agentVersionSummary) : undefined
+      }
       if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
       return (agentVersionRecords.get(id) ?? (await deps.store.versions(id))).map(agentVersionSummary)
     },
     version: async (id, version, actor) => {
-      if (!specs.has(id)) return undefined
-      if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+      if (!specs.has(id) && actor && !Access.isAdmin(actor)) return undefined
+      if (specs.has(id) && actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
       const record =
         agentVersionRecords.get(id)?.find((entry) => entry.version === version) ??
         (await deps.store.version(id, version))
@@ -252,6 +256,7 @@ export function create(deps: Input) {
     })
     if (!published.ok) return draftConflict(published.cause, id)
     refresh()
+    await recordConfig("config.agent.published", actor?.id ?? null, id, published.record.version, published.record.hash)
     return { version: agentVersion(published.record) }
   }
 
@@ -319,6 +324,7 @@ export function create(deps: Input) {
       agentRouting.set(id, routing)
     }
     refresh()
+    await recordConfig("config.agent.promoted", actor?.id ?? null, id, input.version, target.hash)
     if (current !== input.version) {
       const action = current !== undefined && input.version < current ? "rolled_back" : "promoted"
       await emitWebhook({

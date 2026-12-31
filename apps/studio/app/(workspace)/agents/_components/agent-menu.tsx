@@ -74,7 +74,7 @@ export function useAgentMenu({
         confirmLabel={tCommon("delete")}
         pending={pending}
       >
-        <Text size="sm">{tCommon("confirmDelete", { name: name ?? "" })}</Text>
+        <Text size="sm">{t("retireConfirm", { name: name ?? "" })}</Text>
       </ConfirmModal>
     ),
   };

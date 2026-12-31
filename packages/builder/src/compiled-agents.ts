@@ -159,6 +159,7 @@ export function create(deps: Input) {
    * from their exact published versions instead, so a promotion cannot change a session's permissions mid-conversation.
    */
   async function resolveAgentFor(id: string, selector?: AgentSelector): Promise<Agent.Info | undefined> {
+    if (!specs.has(id)) return undefined
     const target = selectorTarget(id, selector)
     const pins = pinnedPolicies(selector)
     if (target === undefined) return undefined

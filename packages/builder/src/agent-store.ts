@@ -79,6 +79,7 @@ export interface Store {
   saveDraft(agentID: string, spec: AgentSpec.Info, expectedRevision?: number): Promise<Revision.Entry<AgentSpec.Info>>
   /** The draft row with its labels, or undefined when the agent does not exist. */
   draft(agentID: string): Promise<DraftRecord | undefined>
+  /** Retires the agent. Versions, labels and approvals stay stored. */
   remove(id: string): Promise<void>
   /** Oldest first. */
   versions(agentID: string): Promise<VersionRecord[]>
@@ -222,6 +223,8 @@ export function memory(): Store {
   const movements = new Map<string, AgentRelease.Movement[]>()
   const releasePolicies = new Map<string, AgentRelease.Policy>()
   const reports = new Map<string, AgentRelease.Report[]>()
+  const retired = new Set<string>()
+  const live = (id: string) => records.has(id) && !retired.has(id)
   const clone = (entry: { value: AgentSpec.Info; revision: number }): Revision.Entry<AgentSpec.Info> => ({
     value: structuredClone(entry.value),
     revision: entry.revision,
@@ -245,8 +248,9 @@ export function memory(): Store {
     else routing.delete(agentID)
   }
   return {
-    list: async () => [...records.values()].map((entry) => structuredClone(entry.value)),
-    entries: async () => [...records.values()].map(clone),
+    list: async () =>
+      [...records.entries()].filter(([id]) => !retired.has(id)).map(([, entry]) => structuredClone(entry.value)),
+    entries: async () => [...records.entries()].filter(([id]) => !retired.has(id)).map(([, entry]) => clone(entry)),
     async create(spec) {
       const now = new Date().toISOString()
       const entry = { value: structuredClone(spec), revision: 1, createdAt: now, updatedAt: now }
@@ -254,7 +258,7 @@ export function memory(): Store {
       return clone(entry)
     },
     async update(spec, expectedRevision) {
-      const current = records.get(spec.id)
+      const current = live(spec.id) ? records.get(spec.id) : undefined
       if (!current || current.revision !== expectedRevision) {
         throw new Revision.ConflictError(`Agent ${spec.id} changed while saving`, current ? clone(current) : undefined)
       }
@@ -268,7 +272,7 @@ export function memory(): Store {
       return clone(next)
     },
     async saveDraft(agentID, spec, expectedRevision) {
-      const current = records.get(agentID)
+      const current = live(agentID) ? records.get(agentID) : undefined
       if (!current) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
       if (expectedRevision !== undefined && current.revision !== expectedRevision) {
         throw new Revision.ConflictError(`Agent ${agentID} changed while saving`, clone(current))
@@ -283,7 +287,7 @@ export function memory(): Store {
       return clone(next)
     },
     async draft(agentID) {
-      const current = records.get(agentID)
+      const current = live(agentID) ? records.get(agentID) : undefined
       if (!current) return undefined
       return {
         agentID,
@@ -296,16 +300,7 @@ export function memory(): Store {
       }
     },
     async remove(id) {
-      records.delete(id)
-      history.delete(id)
-      drafts.delete(id)
-      labels.delete(id)
-      maintainerRecords.delete(id)
-      for (const [changeID, change] of changeRecords) if (change.agentID === id) changeRecords.delete(changeID)
-      routing.delete(id)
-      movements.delete(id)
-      releasePolicies.delete(id)
-      reports.delete(id)
+      if (records.has(id)) retired.add(id)
     },
     versions: async (agentID) =>
       (history.get(agentID) ?? []).map(cloneVersion).toSorted((a, b) => a.version - b.version),
@@ -314,7 +309,7 @@ export function memory(): Store {
       return found && cloneVersion(found)
     },
     async publish(agentID, options) {
-      const current = records.get(agentID)
+      const current = live(agentID) ? records.get(agentID) : undefined
       if (!current) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
       if (options.expectedRevision !== undefined && current.revision !== options.expectedRevision) {
         throw new Revision.ConflictError(`Agent ${agentID} changed while saving`, clone(current))

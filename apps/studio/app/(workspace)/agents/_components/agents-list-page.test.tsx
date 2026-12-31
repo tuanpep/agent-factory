@@ -278,7 +278,9 @@ it("confirms and removes an agent from the list", async () => {
   const row = within(link.closest("tr")!);
   fireEvent.click(row.getByRole("button", { name: "Delete" }));
   const dialog = await screen.findByRole("dialog", { name: "Delete" });
-  expect(dialog).toHaveTextContent("Delete orders-agent?");
+  expect(dialog).toHaveTextContent(
+    "Retire orders-agent? It can no longer run, and its name can be used again. Versions and approvals stay available to admins.",
+  );
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith(READY_ID));
   await waitFor(() =>

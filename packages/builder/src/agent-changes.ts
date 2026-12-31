@@ -1,6 +1,7 @@
 export * as AgentChanges from "./agent-changes"
 
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import { Change } from "@xone/contracts/change"
 import { Id } from "@xone/contracts/id"
@@ -22,7 +23,7 @@ type SavedAgentChange = Builder.SavedAgentChange
 
 /** Everything agent change requests need from the Builder. */
 export interface Input {
-  store: Pick<AgentStore.Store, "changeRequests" | "saveChangeRequest" | "saveDraft">
+  store: Pick<AgentStore.Store, "changeRequests" | "saveChangeRequest" | "saveDraft" | "versions">
   /** The loaded agents, which a reload replaces in place. Change requests and approved drafts are written here. */
   definitions: Awaited<ReturnType<typeof Definitions.agents>>
   workspaces: Pick<Workspaces.Service, "requireBuilder" | "workspaceOf">
@@ -65,6 +66,13 @@ export interface Input {
   refresh: () => void
   /** The Builder's write queue. */
   serialize: <T>(task: () => Promise<T>) => Promise<T>
+  recordConfig: (
+    type: Audit.ConfigType,
+    actor: string | null,
+    target: string,
+    version: number | null,
+    hash: string | null,
+  ) => Promise<unknown>
 }
 
 export function create(deps: Input) {
@@ -85,17 +93,15 @@ export function create(deps: Input) {
     | "rejectChange"
     | "rebaseChange"
   > = {
-    changes: (id, query = {}, actor) => {
-      if (!specs.has(id)) return undefined
-      if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+    changes: async (id, query = {}, actor) => {
+      if (!(await readable(id, actor))) return undefined
       return agentChangesOf(id)
         .filter((change) => !query.state || change.state === query.state)
         .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
         .map(toAgentChange)
     },
-    change: (id, changeID, actor) => {
-      if (!specs.has(id)) return undefined
-      if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+    change: async (id, changeID, actor) => {
+      if (!(await readable(id, actor))) return undefined
       const change = agentChangeByID(id, changeID)
       return change && toAgentChange(change)
     },
@@ -110,6 +116,14 @@ export function create(deps: Input) {
   async function reloadAgentChanges(): Promise<void> {
     agentChanges.clear()
     for (const change of await deps.store.changeRequests()) agentChanges.set(change.id, change)
+  }
+
+  async function readable(id: string, actor?: Auth.Actor) {
+    if (specs.has(id)) {
+      if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+      return true
+    }
+    return Boolean(actor && Access.isAdmin(actor) && (await deps.store.versions(id)).length)
   }
 
   function agentChangesOf(agentID: string): AgentStore.ChangeRequestRecord[] {
@@ -440,6 +454,7 @@ export function create(deps: Input) {
     }
     const saved = await persistAgentChange(next, change.revision)
     if (!saved) return agentChangeConflictAfterReload(agentID, changeID, change.revision)
+    await deps.recordConfig("config.agent.approved", actor.id, agentID, published.record.version, published.record.hash)
     return { change: toAgentChange(saved) }
   }
 
@@ -493,6 +508,7 @@ export function create(deps: Input) {
     }
     const saved = await persistAgentChange(next, change.revision)
     if (!saved) return agentChangeConflictAfterReload(agentID, changeID, change.revision)
+    await deps.recordConfig("config.agent.rejected", actor.id, agentID, change.baseVersion, change.hash)
     return { change: toAgentChange(saved) }
   }
 

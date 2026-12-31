@@ -250,10 +250,10 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         const saved = await app.agents.maintainers(c.req.param("agentID"), input.data, Middleware.actorOf(c))
         return saved ? agentDetailResult(saved, await lookupNames()) : missing()
       })
-      .get(Api.routes.agent.changes.path, (c) => {
+      .get(Api.routes.agent.changes.path, async (c) => {
         const query = Http.query(c.req.raw, Api.routes.agent.changes.query)
         if ("response" in query) return query.response
-        const changes = app.agents.changes(c.req.param("agentID"), query.data, Middleware.actorOf(c))
+        const changes = await app.agents.changes(c.req.param("agentID"), query.data, Middleware.actorOf(c))
         return changes ? Http.json(changes) : missing()
       })
       .post(Api.routes.agent.openChange.path, async (c) => {
@@ -262,8 +262,8 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         const saved = await app.agents.openChange(c.req.param("agentID"), input.data, Middleware.actorOf(c))
         return saved ? agentSavedChange(saved, 201) : missing()
       })
-      .get(Api.routes.agent.change.path, (c) => {
-        const change = app.agents.change(c.req.param("agentID"), c.req.param("changeID"), Middleware.actorOf(c))
+      .get(Api.routes.agent.change.path, async (c) => {
+        const change = await app.agents.change(c.req.param("agentID"), c.req.param("changeID"), Middleware.actorOf(c))
         return change ? Http.json(change) : missingAgentChange()
       })
       .put(Api.routes.agent.updateChange.path, async (c) => {
