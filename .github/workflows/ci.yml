@@ -1,7 +1,8 @@
 name: CI
 
-# A pull request into dev runs only "Check", "Test" and "Test Studio". Pull requests into main, pushes to main, merge
-# groups, the weekly schedule and manual runs also build the sites, run the browser tests and scan dependencies.
+# A pull request into dev checks and tests only the packages it affects. Pull requests into main, pushes to main, merge
+# groups, the weekly schedule and manual runs check and test everything, build the sites, run the browser tests and scan
+# dependencies. Put new heavy work in jobs with the same `if` as "sites", so it never slows a pull request into dev.
 on:
   push:
     branches: [main]
@@ -19,6 +20,12 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+env:
+  AFFECTED: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && '--affected' || '' }}
+  # A pull request is checked out as its merge into the base branch, so the first parent is the base. Needs two commits.
+  TURBO_SCM_BASE: HEAD^1
+  TURBO_TELEMETRY_DISABLED: 1
+
 jobs:
   check:
     name: Check
@@ -26,9 +33,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
       - uses: ./.github/actions/setup
-      - name: Typecheck, lint and auth dependency pins
-        run: bun run check
+      - name: Typecheck and lint
+        run: bunx turbo run typecheck lint $AFFECTED
+      - name: Auth dependency pins
+        run: bun run check:auth-deps
       # Fails when the change breaks a public route without following the rule in docs/public-api.md.
       - name: Check the public API against the base branch
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -44,14 +55,41 @@ jobs:
           fi
 
   test:
-    name: Test
+    name: Test (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: packages
+            filter: --filter=!@xone/server --filter=!@xone/studio
+          - name: server
+            filter: --filter=@xone/server
+          - name: studio 1/2
+            filter: --filter=@xone/studio
+            args: -- --shard=1/2
+          - name: studio 2/2
+            filter: --filter=@xone/studio
+            args: -- --shard=2/2
+    env:
+      FILTER: ${{ matrix.filter }}
+      ARGS: ${{ matrix.args }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
       - uses: ./.github/actions/setup
+      - name: See whether the tests to run need PostgreSQL and MinIO
+        id: plan
+        run: |
+          bunx turbo run test $AFFECTED $FILTER --dry=json > "$RUNNER_TEMP/plan.json"
+          services="$(jq '[.tasks[].taskId] | any(IN("@xone/agent#test", "@xone/builder#test", "@xone/server#test"))' \
+            "$RUNNER_TEMP/plan.json")"
+          echo "services=$services" >> "$GITHUB_OUTPUT"
       # The same services, credentials and bucket as local development.
       - name: Start PostgreSQL and MinIO
+        if: steps.plan.outputs.services == 'true'
         run: |
           docker compose up -d --quiet-pull --wait postgres minio
           docker compose run --quiet-pull --rm minio-init
@@ -62,50 +100,41 @@ jobs:
           XONE_TEST_S3_BUCKET: xone-files
           XONE_TEST_S3_ACCESS_KEY: xone
           XONE_TEST_S3_SECRET_KEY: xone-secret
-        run: bun run test --filter='!@xone/studio'
-
-  # The slowest suite, and one that needs no services, so it gets a runner of its own.
-  test-studio:
-    name: Test Studio
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: ./.github/actions/setup
-      - name: Test
-        run: bun run test --filter=@xone/studio
+        run: bun run test $AFFECTED $FILTER $ARGS
 
   sites:
-    name: Build sites and browser tests
+    name: Build and browser tests (${{ matrix.app }})
     if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [chat, studio, landing]
+    defaults:
+      run:
+        working-directory: apps/${{ matrix.app }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/setup
-      - name: Build Chat, Studio and the landing page
+      - name: Build
+        if: matrix.app == 'landing'
         run: bun run build
       - name: Install the browser Playwright drives
-        working-directory: apps/chat
+        if: matrix.app != 'landing'
         run: bunx playwright install --with-deps chromium
-      # Each config starts the seeded server and rebuilds its site to proxy to it.
-      - name: Chat browser tests
-        working-directory: apps/chat
-        run: bun run test:e2e
-      - name: Studio browser tests
-        if: ${{ !cancelled() }}
-        working-directory: apps/studio
+      # Playwright starts the seeded server, then builds the site and serves it.
+      - name: Build and browser tests
+        if: matrix.app != 'landing'
         run: bun run test:e2e
       - name: Keep failure traces and reports
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.app != 'landing' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: browser-test-results
+          name: browser-test-results-${{ matrix.app }}
           path: |
-            apps/chat/test-results
-            apps/chat/playwright-report
-            apps/studio/test-results
-            apps/studio/playwright-report
+            apps/${{ matrix.app }}/test-results
+            apps/${{ matrix.app }}/playwright-report
           if-no-files-found: ignore
           retention-days: 14
 

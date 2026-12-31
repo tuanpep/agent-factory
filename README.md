@@ -220,6 +220,17 @@ build argument values. The SBOM covers the final image, not the build stages.
 The PostgreSQL tag keeps its published index while the image is unchanged, so its provenance names the earlier run and
 commit that first built that image.
 
+### Continuous integration
+
+A pull request into `dev` typechecks, lints and tests only the packages it affects: the changed ones and those that
+depend on them. A change to the root manifest, `turbo.json` or the CI files affects every package. Pull requests into
+`main`, pushes to `main`, the weekly schedule and manual runs cover everything, and also build the sites, run the
+browser tests and scan dependencies. To run the same tests locally:
+
+```bash
+TURBO_SCM_BASE=origin/dev bun run test --affected
+```
+
 ### Production deploys
 
 The Deploy workflow runs after CI succeeds on `main`. A manual run needs the same: a commit of `main` whose CI passed. A

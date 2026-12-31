@@ -121,6 +121,8 @@ Adapted from opencode's guide.
   `XONE_TEST_DATABASE_URL` is set). A new adapter joins its suite.
 - A schema change is a new step at the end of the adapter's `STEPS`. Never edit a step that has shipped.
 - Test the implementation; do not copy logic into tests.
+- A test that reads a file outside its package and its dependencies lists it under `inputs` in the package's
+  `turbo.json`. CI runs only affected packages on pull requests into `dev`, and would skip the test otherwise.
 - Tests live in `<package>/test/`. Use `await using` with `tmpProject()` for anything that touches files.
 
 ## Commits
