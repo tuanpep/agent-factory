@@ -1278,6 +1278,7 @@
     "filteredEmptyTitle": "No matching agents",
     "filteredEmptyDescription": "Try a different search or filter.",
     "edit": "Edit",
+    "retireConfirm": "Retire {name}? It can no longer run, and its name can be used again. Versions and approvals stay available to admins.",
     "readOnlyTitle": "Read-only",
     "readOnlyHint": "Only administrators can create, edit or delete agents.",
     "conflictTitle": "Conflict",

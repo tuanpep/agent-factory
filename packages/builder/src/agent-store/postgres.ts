@@ -334,6 +334,10 @@ const STEPS = [
       info      JSON NOT NULL
     );
   CREATE INDEX agent_release_report_agent ON agent_release_report (agent_id, id);`,
+  // Retirement keeps the row, its versions and approvals. A retired name may be used again.
+  `ALTER TABLE agent ADD COLUMN retired_at TIMESTAMPTZ;
+  DROP INDEX agent_name;
+  CREATE UNIQUE INDEX agent_name ON agent (lower(name)) WHERE retired_at IS NULL;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }
@@ -448,18 +452,19 @@ const readLabels = (rows: LabelRow[]): Record<string, number> =>
 export function connect(sql: SQL): AgentStore.Store {
   const entries = async (): Promise<Revision.Entry<AgentSpec.Info>[]> => {
     const rows: { spec: string; revision: number }[] =
-      await sql`SELECT spec::text AS spec, revision::int AS revision FROM agent ORDER BY created_at, id`
+      await sql`SELECT spec::text AS spec, revision::int AS revision FROM agent WHERE retired_at IS NULL ORDER BY created_at, id`
     return rows.map((row) => ({ value: AgentSpec.Info.parse(JSON.parse(row.spec)), revision: row.revision }))
   }
   const current = async (id: string): Promise<Revision.Entry<AgentSpec.Info> | undefined> => {
     const rows: { spec: string; revision: number }[] =
-      await sql`SELECT spec::text AS spec, revision::int AS revision FROM agent WHERE id = ${id}`
+      await sql`SELECT spec::text AS spec, revision::int AS revision FROM agent WHERE id = ${id} AND retired_at IS NULL`
     const row = rows[0]
     return row && { value: AgentSpec.Info.parse(JSON.parse(row.spec)), revision: row.revision }
   }
   return {
     async list() {
-      const rows: { spec: string }[] = await sql`SELECT spec::text AS spec FROM agent ORDER BY created_at, id`
+      const rows: { spec: string }[] =
+        await sql`SELECT spec::text AS spec FROM agent WHERE retired_at IS NULL ORDER BY created_at, id`
       return rows.map((row) => AgentSpec.Info.parse(JSON.parse(row.spec)))
     },
     entries,
@@ -471,7 +476,7 @@ export function connect(sql: SQL): AgentStore.Store {
     async update(spec, expectedRevision) {
       const rows: { revision: number }[] = await sql`UPDATE agent
         SET name = ${spec.name}, spec = ${JSON.stringify(spec)}::text::json, updated_at = now(), revision = revision + 1
-        WHERE id = ${spec.id} AND revision = ${expectedRevision} RETURNING revision::int AS revision`
+        WHERE id = ${spec.id} AND revision = ${expectedRevision} AND retired_at IS NULL RETURNING revision::int AS revision`
       if (rows[0]) return { value: spec, revision: rows[0].revision }
       throw new Revision.ConflictError(`Agent ${spec.id} changed while saving`, await current(spec.id))
     },
@@ -482,11 +487,11 @@ export function connect(sql: SQL): AgentStore.Store {
           ? await sql`UPDATE agent
               SET name = ${stored.name}, spec = ${JSON.stringify(stored)}::text::json, updated_at = now(),
                 revision = revision + 1
-              WHERE id = ${agentID} RETURNING revision::int AS revision`
+              WHERE id = ${agentID} AND retired_at IS NULL RETURNING revision::int AS revision`
           : await sql`UPDATE agent
               SET name = ${stored.name}, spec = ${JSON.stringify(stored)}::text::json, updated_at = now(),
                 revision = revision + 1
-              WHERE id = ${agentID} AND revision = ${expectedRevision} RETURNING revision::int AS revision`
+              WHERE id = ${agentID} AND revision = ${expectedRevision} AND retired_at IS NULL RETURNING revision::int AS revision`
       if (rows[0]) return { value: stored, revision: rows[0].revision }
       const latest = await current(agentID)
       if (!latest) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
@@ -494,7 +499,7 @@ export function connect(sql: SQL): AgentStore.Store {
     },
     async draft(agentID) {
       const rows: DraftRow[] = await sql`SELECT id, spec::text AS spec, revision::int AS revision, created_at,
-        updated_at FROM agent WHERE id = ${agentID}`
+        updated_at FROM agent WHERE id = ${agentID} AND retired_at IS NULL`
       const row = rows[0]
       if (!row) return undefined
       const spec = AgentSpec.Info.parse(JSON.parse(row.spec))
@@ -511,7 +516,8 @@ export function connect(sql: SQL): AgentStore.Store {
       }
     },
     async remove(id) {
-      await sql`DELETE FROM agent WHERE id = ${id}`
+      await sql`UPDATE agent SET retired_at = clock_timestamp(), updated_at = clock_timestamp()
+        WHERE id = ${id} AND retired_at IS NULL`
     },
     async versions(agentID) {
       const rows: VersionRow[] =
@@ -528,7 +534,8 @@ export function connect(sql: SQL): AgentStore.Store {
     publish: (agentID, options) =>
       sql.begin(async (tx) => {
         const rows: { spec: string; revision: number }[] =
-          await tx`SELECT spec::text AS spec, revision::int AS revision FROM agent WHERE id = ${agentID} FOR UPDATE`
+          await tx`SELECT spec::text AS spec, revision::int AS revision FROM agent
+            WHERE id = ${agentID} AND retired_at IS NULL FOR UPDATE`
         const row = rows[0]
         if (!row) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
         const spec = AgentSpec.Info.parse(JSON.parse(row.spec))
@@ -732,8 +739,7 @@ export function connect(sql: SQL): AgentStore.Store {
             review = EXCLUDED.review, conflicts = EXCLUDED.conflicts, updated_at = EXCLUDED.updated_at`
         return
       }
-      const updated: { id: string }[] =
-        await sql`UPDATE agent_change_request SET
+      const updated: { id: string }[] = await sql`UPDATE agent_change_request SET
             base_version = ${record.baseVersion}, revision = ${record.revision}, state = ${record.state},
             title = ${record.title}, description = ${record.description},
             spec = ${JSON.stringify(record.spec)}::text::json, hash = ${record.hash},

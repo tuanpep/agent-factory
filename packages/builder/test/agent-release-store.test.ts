@@ -153,7 +153,8 @@ adapters.forEach(([name, skip, open]) => {
       expect(await store.labels(id)).toEqual({ latest: 2, production: 1 })
       expect((await store.draft(id))?.labels).toEqual({ latest: 2, production: 1 })
       await store.remove(id)
-      expect(await store.labels(id)).toEqual({})
+      expect((await store.list()).some((agent) => agent.id === id)).toBe(false)
+      expect(await store.labels(id)).toEqual({ latest: 2, production: 1 })
     })
 
     test("records movements with their revision and lets one of two writers move a binding", async () => {
@@ -182,7 +183,7 @@ adapters.forEach(([name, skip, open]) => {
       await store.saveReleasePolicy(id, undefined)
       expect(await store.releasePolicy(id)).toBeUndefined()
       await store.remove(id)
-      expect(await store.releaseHistory(id)).toEqual([])
+      expect((await store.releaseHistory(id)).length).toBeGreaterThan(0)
     })
 
     test("stores label routing weights and session splits", async () => {
@@ -214,7 +215,7 @@ adapters.forEach(([name, skip, open]) => {
       expect(await store.sessionLabel("session_two")).toBe("production")
 
       await store.remove(id)
-      expect(await store.routing(id)).toEqual({})
+      expect(await store.routing(id)).toEqual({ production: 90 })
     })
   })
 })
@@ -234,7 +235,7 @@ test.skipIf(!url)("PostgreSQL backfills production labels to each agent's latest
         scope: PostgresAgentStore.migration.scope,
         // Labels, instruction drafts, maintainers, label routing and the MCP version rewrite ship after the
         // version table, so stop before them.
-        steps: PostgresAgentStore.migration.steps.slice(0, -7),
+        steps: PostgresAgentStore.migration.steps.slice(0, -8),
       },
     ])
     await sql`INSERT INTO agent (id, name, spec, revision)

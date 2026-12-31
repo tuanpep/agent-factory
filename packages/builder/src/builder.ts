@@ -543,8 +543,8 @@ export interface Info extends Host.Info {
       id: string,
       query?: AgentSpecContract.ChangeListQuery,
       actor?: Auth.Actor,
-    ): AgentSpecContract.ChangeRequest[] | undefined
-    change(id: string, changeID: string, actor?: Auth.Actor): AgentSpecContract.ChangeRequest | undefined
+    ): Promise<AgentSpecContract.ChangeRequest[] | undefined>
+    change(id: string, changeID: string, actor?: Auth.Actor): Promise<AgentSpecContract.ChangeRequest | undefined>
     openChange(
       id: string,
       input: AgentSpecContract.OpenChangeInput,
@@ -1858,6 +1858,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     publishVersionFor,
     refresh: agents.refresh,
     serialize,
+    recordConfig,
   })
 
   const ceilingApi = PolicyCeiling.create({

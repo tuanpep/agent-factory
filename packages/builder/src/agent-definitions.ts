@@ -145,8 +145,7 @@ export function create(deps: Input) {
   const { compiledFor, withChildren, subagentCompiledErrors, switchApprovals, dependentFailure, freeze } = deps
   const { publishLabels, autoPromote, publishVersionFor, reloadAgentReleases, recordConfig } = deps
   const { serialize, refresh } = deps
-  const { specs, specRevisions, agentMaintainers, agentVersionRecords, agentLabels, agentRouting, agentChanges } =
-    deps.definitions
+  const { specs, specRevisions, agentMaintainers, agentVersionRecords, agentLabels, agentRouting } = deps.definitions
 
   const api: Pick<
     Builder.Info["agents"],
@@ -266,8 +265,9 @@ export function create(deps: Input) {
       }),
     draft: (id, actor) =>
       serialize(async () => {
+        if (!specs.has(id)) return undefined
         if (actor && workspaces.hides("agent", id, actor)) return undefined
-        if (actor && specs.has(id)) requireAgentRead(id, actor)
+        if (actor) requireAgentRead(id, actor)
         return agentDraftView(id)
       }),
     saveDraft: (id, input, actor) => serialize(() => saveDraftAgent(id, input, actor)),
@@ -305,7 +305,6 @@ export function create(deps: Input) {
         agentVersionRecords.delete(id)
         agentLabels.delete(id)
         agentMaintainers.delete(id)
-        for (const [changeID, change] of agentChanges) if (change.agentID === id) agentChanges.delete(changeID)
         agentRouting.delete(id)
         refresh()
         await deps.agentRecords.removed(id)
@@ -510,6 +509,7 @@ export function create(deps: Input) {
     specs.set(id, entry.value)
     specRevisions.set(id, entry.revision)
     refresh()
+    await recordConfig("config.agent.draft_saved", actor?.id ?? null, id, entry.revision, Hash.agent(entry.value))
     const draft = await agentDraftView(id)
     return draft ? { draft } : { errors: [{ path: ["id"], message: `Agent '${id}' no longer exists` }] }
   }

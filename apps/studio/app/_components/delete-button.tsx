@@ -11,12 +11,15 @@ export function DeleteButton({
   onConfirm,
   disabled,
   pending,
+  confirm,
 }: {
   name: string;
   /** Resolves true when the delete succeeded so the modal can close. */
   onConfirm: () => void | boolean | Promise<void | boolean>;
   disabled?: boolean;
   pending?: boolean;
+  /** Replaces the default "cannot be undone" sentence. */
+  confirm?: string;
 }) {
   const t = useTranslations("Common");
   const [opened, { open, close }] = useDisclosure(false);
@@ -34,7 +37,7 @@ export function DeleteButton({
         confirmLabel={t("delete")}
         pending={pending}
       >
-        <Text size="sm">{t("confirmDelete", { name })}</Text>
+        <Text size="sm">{confirm ?? t("confirmDelete", { name })}</Text>
       </ConfirmModal>
     </>
   );

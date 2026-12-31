@@ -1278,6 +1278,7 @@
     "filteredEmptyTitle": "Không có trợ lý khớp",
     "filteredEmptyDescription": "Thử từ khóa hoặc bộ lọc khác.",
     "edit": "Sửa",
+    "retireConfirm": "Ngừng dùng {name}? Trợ lý không chạy được nữa và tên có thể dùng lại. Quản trị viên vẫn xem được các phiên bản và phê duyệt.",
     "readOnlyTitle": "Chỉ xem",
     "readOnlyHint": "Chỉ quản trị viên mới có thể tạo, sửa hoặc xóa trợ lý.",
     "conflictTitle": "Xung đột",

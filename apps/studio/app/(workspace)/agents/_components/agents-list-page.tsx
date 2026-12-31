@@ -182,7 +182,11 @@ function AllAgentsList() {
           <Anchor component={Link} href={`/agents/${spec.id}`} size="sm">
             {t("edit")}
           </Anchor>
-          <DeleteButton name={spec.name} onConfirm={() => remove(spec.id)} />
+          <DeleteButton
+            name={spec.name}
+            confirm={t("retireConfirm", { name: spec.name })}
+            onConfirm={() => remove(spec.id)}
+          />
         </Group>
       ),
     },
