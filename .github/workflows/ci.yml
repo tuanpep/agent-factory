@@ -1,7 +1,7 @@
 name: CI
 
-# A pull request into dev runs only "Check", "Test" and "Test Studio". Pull requests into main, pushes to main, merge
-# groups, the weekly schedule and manual runs also build the sites, run the browser tests and scan dependencies.
+# A pull request into dev runs only "Check". Pull requests into main, pushes to main, merge groups, the weekly schedule
+# and manual runs also run the tests, build the sites, run the browser tests and scan dependencies.
 on:
   push:
     branches: [main]
@@ -45,6 +45,7 @@ jobs:
 
   test:
     name: Test
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -67,6 +68,7 @@ jobs:
   # The slowest suite, and one that needs no services, so it gets a runner of its own.
   test-studio:
     name: Test Studio
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
