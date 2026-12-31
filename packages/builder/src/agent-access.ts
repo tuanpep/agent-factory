@@ -90,7 +90,7 @@ export function create(deps: Input) {
   /**
    * The toolboxes and knowledge bases a definition names that its author may not use. What `current`, the definition
    * being edited, already names in exactly the same way is left alone, so a maintainer who may not use a colleague's
-   * tool can still edit the rest. Running the draft and publishing check again.
+   * tool can still edit the rest. Runs check again who may use a toolbox in a draft and who may search a base.
    */
   function unusableReferences(
     spec: Pick<AgentSpecContract.Info, "tools" | "knowledgeBases">,
@@ -107,7 +107,7 @@ export function create(deps: Input) {
       ),
       ...(spec.knowledgeBases ?? []).flatMap((id, index) => {
         const base = deps.knowledgeBase(id)
-        return (base && Access.canRetrieveKnowledge(base, actor.id)) || current?.knowledgeBases?.includes(id)
+        return (base && Access.canReadKnowledge(base, actor)) || current?.knowledgeBases?.includes(id)
           ? []
           : [{ path: ["knowledgeBases", index], message: `Unknown knowledge base '${id}'` }]
       }),
