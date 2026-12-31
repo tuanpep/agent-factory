@@ -113,6 +113,31 @@ it("checks the Host of the sign-in metadata like /api", async () => {
   }
 });
 
+it("lets a non-admin approver open the approval queue and refuses other Admin pages", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        role: "contributor",
+        approver: true,
+      }),
+    ),
+  );
+  const allowed = await proxy(
+    new NextRequest("http://localhost:3002/admin/approvals", {
+      headers: { cookie: "xone_session=token" },
+    }),
+  );
+  expect(allowed.status).toBe(200);
+  const refused = await proxy(
+    new NextRequest("http://localhost:3002/admin/users", {
+      headers: { cookie: "xone_session=token" },
+    }),
+  );
+  expect(refused.status).toBe(403);
+  vi.unstubAllGlobals();
+});
+
 it("refuses an Admin address when the session is a builder", async () => {
   vi.stubGlobal(
     "fetch",

@@ -63,6 +63,7 @@ const nextConfig: NextConfig = {
         destination: "/admin/audit/config",
         permanent: true,
       },
+      { source: "/reviews", destination: "/admin/approvals", permanent: true },
     ];
   },
   /** The whole agent API, under this site's own origin: no CORS, no key in the browser. */

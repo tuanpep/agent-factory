@@ -31,14 +31,29 @@ export class SessionNotFoundError extends Error {
 }
 
 /** The part of an actor that decides what they may use. */
-export type Person = Pick<Auth.Actor, "id" | "role">
+export type Person = Pick<Auth.Actor, "id" | "role"> & { approver?: boolean }
 
 export function actor(user: Auth.User): Auth.Actor {
-  return { id: user.id, email: user.email, name: user.name, role: user.role }
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    ...(user.approver === true || (user.approver === undefined && user.role === "admin") ? { approver: true } : {}),
+  }
 }
 
 export function isAdmin(actor: Person): boolean {
   return actor.role === "admin"
+}
+
+/** Admins decide, and so does anyone an admin has given the approver duty. */
+export function canDecide(actor: Person & { approver?: boolean }): boolean {
+  return isAdmin(actor) || actor.approver === true
+}
+
+export function requireDecide(actor: Person & { approver?: boolean }): void {
+  if (!canDecide(actor)) throw new ForbiddenError("Approver duty required")
 }
 
 /** Workspace roles, lowest to highest. Install admin is treated as workspace admin by the workspace service. */

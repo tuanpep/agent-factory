@@ -292,6 +292,10 @@ export function authenticate(options: {
       email: resolved.account.email,
       name: resolved.account.name,
       role: resolved.account.role,
+      ...(resolved.account.approver === true ||
+      (resolved.account.approver === undefined && resolved.account.role === "admin")
+        ? { approver: true }
+        : {}),
     })
     context.set("authMethod", resolved.method)
     context.set("recent", recent)

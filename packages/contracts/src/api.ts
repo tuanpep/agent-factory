@@ -9,6 +9,7 @@ import { ToolboxRoutes } from "./api/toolbox"
 import { RegistryRoutes } from "./api/registry"
 import { RunRoutes } from "./api/run"
 import { WorkspaceRoutes } from "./api/workspace"
+import { ApprovalRoutes } from "./api/approval"
 
 export { SyncChange, SyncInput, SyncResult } from "./api/toolbox"
 
@@ -46,6 +47,7 @@ export const routes = {
   marketplace: ToolboxRoutes.marketplace,
   toolbox: ToolboxRoutes.toolbox,
   review: ToolboxRoutes.review,
+  approval: ApprovalRoutes.approval,
   audit: PlatformRoutes.audit,
   registry: RegistryRoutes.registry,
   plugin: RegistryRoutes.plugin,

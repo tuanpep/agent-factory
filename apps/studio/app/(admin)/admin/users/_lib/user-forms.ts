@@ -12,6 +12,7 @@ export type UpdateUserForm = {
   name: string;
   role: string;
   disabled: boolean;
+  approver: boolean;
   /** Empty clears it. */
   region?: string;
 };
@@ -38,6 +39,7 @@ export function validateUpdateUser(
     name: form.name.trim(),
     role: form.role,
     disabled: form.disabled,
+    approver: form.approver,
     region: form.region === undefined ? undefined : form.region.trim() || null,
   });
   return parsed.success
@@ -45,15 +47,16 @@ export function validateUpdateUser(
     : { issues: toIssues(parsed.error.issues) };
 }
 
-/** True when an edit changes the saved name, role, region or disabled flag. */
+/** True when an edit changes the saved name, role, duty, region or disabled flag. */
 export function updateUserChanged(
-  user: Pick<Auth.User, "name" | "role" | "disabled" | "region">,
+  user: Pick<Auth.User, "name" | "role" | "disabled" | "region" | "approver">,
   form: UpdateUserForm,
 ): boolean {
   return (
     form.name.trim() !== user.name ||
     form.role !== user.role ||
     form.disabled !== user.disabled ||
+    form.approver !== (user.approver ?? user.role === "admin") ||
     (form.region !== undefined && form.region.trim() !== (user.region ?? ""))
   );
 }

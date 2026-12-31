@@ -8,6 +8,7 @@ it("shows an install admin the company controls", () => {
       group.items.map((item) => item.href),
     ),
   ).toEqual([
+    "/admin/approvals",
     "/admin/users",
     "/admin/providers",
     "/admin/ceiling",
@@ -15,6 +16,14 @@ it("shows an install admin the company controls", () => {
     "/admin/settings",
     "/admin/audit",
   ]);
+});
+
+it("shows a non-admin approver only the approval queue", () => {
+  expect(
+    adminNavigation({ role: "contributor", approver: true }).flatMap((group) =>
+      group.items.map((item) => item.href),
+    ),
+  ).toEqual(["/admin/approvals"]);
 });
 
 it("shows a workspace admin only members, teams and secrets", () => {

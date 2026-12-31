@@ -39,12 +39,18 @@ it("reports every invalid create field", () => {
 });
 
 it("validates edits and detects meaningful changes", () => {
-  const user = { name: "Alice", role: "admin", disabled: false } as const;
+  const user = {
+    name: "Alice",
+    role: "admin",
+    disabled: false,
+    approver: true,
+  } as const;
   expect(
     updateUserChanged(user, {
       name: " Alice ",
       role: "admin",
       disabled: false,
+      approver: true,
     }),
   ).toBe(false);
   expect(
@@ -52,6 +58,7 @@ it("validates edits and detects meaningful changes", () => {
       name: "Alice",
       role: "contributor",
       disabled: false,
+      approver: true,
     }),
   ).toBe(true);
   expect(
@@ -59,18 +66,30 @@ it("validates edits and detects meaningful changes", () => {
       name: "Alice",
       role: "admin",
       disabled: true,
+      approver: true,
     }),
   ).toBe(true);
   expect(
-    validateUpdateUser({ name: " Bob ", role: "contributor", disabled: true }),
+    validateUpdateUser({
+      name: " Bob ",
+      role: "contributor",
+      disabled: true,
+      approver: true,
+    }),
   ).toEqual({
-    input: { name: "Bob", role: "contributor", disabled: true },
+    input: {
+      name: "Bob",
+      role: "contributor",
+      disabled: true,
+      approver: true,
+    },
   });
 
   const invalid = validateUpdateUser({
     name: " ",
     role: "owner",
     disabled: false,
+    approver: false,
   });
   if ("issues" in invalid) {
     expect(Object.keys(invalid.issues).sort()).toEqual(["name", "role"]);

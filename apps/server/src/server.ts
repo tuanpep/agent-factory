@@ -69,6 +69,7 @@ import { settingsHandlers } from "./handlers/settings"
 import { tokenHandlers } from "./handlers/token"
 import { marketplaceHandlers } from "./handlers/marketplace"
 import { toolboxHandlers } from "./handlers/toolbox"
+import { approvalHandlers } from "./handlers/approval"
 import { triggerHandlers } from "./handlers/trigger"
 import { integrationHandlers } from "./handlers/integration"
 import { usageHandlers } from "./handlers/usage"
@@ -331,6 +332,7 @@ export async function compose(
         name: account.name,
         email: account.email,
         role: account.role,
+        approver: account.approver ?? account.role === "admin",
         disabled: account.disabled,
         ...(account.service ? { service: true } : {}),
         ...(account.agentID ? { agentID: account.agentID } : {}),
@@ -626,6 +628,7 @@ export function create(
       .route("/", usageHandlers(app))
       .route("/", marketplaceHandlers(app, identity))
       .route("/", toolboxHandlers(app, identity))
+      .route("/", approvalHandlers(app))
       .route("/", auditHandlers(app, identity))
       .notFound(() => Http.error("not_found", "Not found"))
       .onError((cause) => {

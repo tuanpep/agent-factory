@@ -2570,7 +2570,7 @@ export async function create(deps: Input) {
     rawInput: ToolboxReview.ChangeDecideInput,
     actor: Auth.Actor,
   ): Promise<Builder.SavedChange | undefined> {
-    requireMaintain(head, actor)
+    if (!Access.canDecide(actor)) requireMaintain(head, actor)
     const change = changeByID(head.id, changeID)
     if (!change) return undefined
     if (change.authorID === actor.id && !Access.isAdmin(actor))
@@ -2662,7 +2662,7 @@ export async function create(deps: Input) {
     rawInput: ToolboxReview.ChangeDecideInput,
     actor: Auth.Actor,
   ): Promise<Builder.SavedChange | undefined> {
-    requireMaintain(head, actor)
+    if (!Access.canDecide(actor)) requireMaintain(head, actor)
     const change = changeByID(head.id, changeID)
     if (!change) return undefined
     const parsed = ToolboxReview.ChangeDecideInput.safeParse(rawInput)
@@ -3241,14 +3241,14 @@ export async function create(deps: Input) {
       serialize(async () => {
         const head = activeHead(id)
         if (!head) return undefined
-        Access.requireAdmin(actor)
+        Access.requireDecide(actor)
         return approveToolbox(head, reviewID, input, actor)
       }),
     reject: (id, reviewID, input, actor) =>
       serialize(async () => {
         const head = activeHead(id)
         if (!head) return undefined
-        Access.requireAdmin(actor)
+        Access.requireDecide(actor)
         return rejectToolbox(head, reviewID, input, actor)
       }),
     reviewQueue: async (query, actor) => {
@@ -3424,6 +3424,8 @@ export async function create(deps: Input) {
       return head ? maintainersOf(head) : []
     },
     reconnectToolboxMcp,
+    reviewRecords: () => [...toolboxReviews.values()].flat(),
+    changeRecords: () => [...toolboxChangeRequests.values()],
     prepareReload,
     secretValuesForPins,
     runSecretValues,

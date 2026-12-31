@@ -302,3 +302,31 @@ adapters.forEach(([name, skip, open]) => {
     })
   })
 })
+
+adapters.forEach(([name, skip, open]) => {
+  describe.skipIf(skip)(`identity store approver: ${name}`, () => {
+    test("persists the approver duty beside the role", async () => {
+      const { store, dispose } = await open()
+      try {
+        const now = "2026-01-01T00:00:00.000Z"
+        const account = {
+          id: Id.create("user"),
+          email: "pat@example.test",
+          name: "Pat",
+          role: "contributor" as const,
+          approver: true,
+          passwordHash: "",
+          disabled: false,
+          createdAt: now,
+          updatedAt: now,
+        }
+        await store.createUser(account)
+        expect((await store.user(account.id))?.approver).toBe(true)
+        await store.updateUser({ ...account, approver: false, updatedAt: "2026-01-02T00:00:00.000Z" })
+        expect((await store.user(account.id))?.approver).toBe(false)
+      } finally {
+        await dispose()
+      }
+    })
+  })
+})

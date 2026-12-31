@@ -765,7 +765,7 @@ export async function create(deps: Input) {
     rawInput: Registry.ChangeDecideInput,
     actor: Auth.Actor,
   ): Promise<SavedRegistryChange | undefined> {
-    requireItemMaintainer(item.id, actor)
+    if (!Access.canDecide(actor)) requireItemMaintainer(item.id, actor)
     const change = registryChangeByID(item.id, changeID)
     if (!change) return undefined
     if (change.authorID === actor.id && !Access.isAdmin(actor))
@@ -850,7 +850,7 @@ export async function create(deps: Input) {
     rawInput: Registry.ChangeDecideInput,
     actor: Auth.Actor,
   ): Promise<SavedRegistryChange | undefined> {
-    requireItemMaintainer(item.id, actor)
+    if (!Access.canDecide(actor)) requireItemMaintainer(item.id, actor)
     const change = registryChangeByID(item.id, changeID)
     if (!change) return undefined
     const parsed = Registry.ChangeDecideInput.safeParse(rawInput)
@@ -1721,6 +1721,7 @@ export async function create(deps: Input) {
     pluginExportSkill,
     migrateSkillFiles,
     prepareReload,
+    changeRecords: () => [...registryChanges.values()],
   }
 }
 

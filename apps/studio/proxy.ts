@@ -42,6 +42,8 @@ const WORKSPACE_ADMIN_PATHS = [
   "/admin/workspace-secrets",
 ];
 
+const APPROVER_PATHS = ["/admin/approvals"];
+
 function serverUrl() {
   return (
     process.env.XONE_SERVER_URL ??
@@ -68,19 +70,25 @@ async function refuseAdmin(request: NextRequest) {
   if (!response.ok) return refusalPage(request, 403);
   const me = (await response.json()) as {
     role?: string;
+    approver?: boolean;
     workspacesEnforced?: boolean;
     workspaces?: { role?: string }[];
   };
   const installAdmin = me.role === "admin";
+  const approver = me.approver === true;
   const workspaceAdmin =
     me.workspacesEnforced === true &&
     (me.workspaces ?? []).some((item) => item.role === "admin");
-  const workspacePath =
-    pathname === "/admin" ||
-    WORKSPACE_ADMIN_PATHS.some(
-      (path) => pathname === path || pathname.startsWith(`${path}/`),
-    );
-  if (installAdmin || (workspaceAdmin && workspacePath)) return undefined;
+  const matches = (paths: readonly string[]) =>
+    paths.some((path) => pathname === path || pathname.startsWith(`${path}/`));
+  const workspacePath = pathname === "/admin" || matches(WORKSPACE_ADMIN_PATHS);
+  const approverPath = pathname === "/admin" || matches(APPROVER_PATHS);
+  if (
+    installAdmin ||
+    (workspaceAdmin && workspacePath) ||
+    (approver && approverPath)
+  )
+    return undefined;
   return refusalPage(request, 403);
 }
 

@@ -371,7 +371,7 @@ export function OverviewPage() {
             <Anchor
               component={Link}
               size="xs"
-              href={admin ? "/reviews" : "/toolboxes?review=pending"}
+              href={admin ? "/admin/approvals" : "/toolboxes?review=pending"}
             >
               {t(
                 admin ? "reviews.shortcutAdmin" : "reviews.shortcutContributor",

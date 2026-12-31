@@ -1117,6 +1117,7 @@ async function linkAccount(
     email,
     name: claims.name ?? email.split("@")[0] ?? email,
     role: provider.defaultRole,
+    approver: provider.defaultRole === "admin",
     passwordHash: "",
     disabled: false,
     createdAt: now,

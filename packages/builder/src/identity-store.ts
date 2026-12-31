@@ -61,6 +61,8 @@ export interface Account {
   email: string
   name: string
   role: Auth.Role
+  /** Duty beside the role. Undefined is treated as true for admins and false otherwise. */
+  approver?: boolean
   /** Set by an admin only; routing rules read it. */
   region?: string
   passwordHash: string | null

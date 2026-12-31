@@ -98,6 +98,7 @@ export function userHandlers(
         email,
         name: input.data.name,
         role: input.data.role,
+        approver: input.data.role === "admin",
         passwordHash: null,
         disabled: false,
         createdAt: now,
@@ -138,6 +139,8 @@ export function userHandlers(
         ...account,
         name: input.data.name ?? account.name,
         role: input.data.role ?? account.role,
+        approver:
+          input.data.approver ?? (input.data.role === "admin" ? true : (account.approver ?? account.role === "admin")),
         disabled: input.data.disabled ?? account.disabled,
         region: input.data.region === undefined ? account.region : (input.data.region ?? undefined),
         updatedAt: new Date().toISOString(),

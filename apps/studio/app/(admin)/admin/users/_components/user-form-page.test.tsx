@@ -147,6 +147,7 @@ it("edits a user loaded from the list and saves changed fields", async () => {
       name: "Alice B",
       role: "contributor",
       disabled: true,
+      approver: false,
     }),
   );
 });
