@@ -63,8 +63,7 @@ export interface Input {
   toolboxHeads: ReadonlyMap<string, ToolboxStore.HeadRecord>
   versionsOf: (toolboxID: string) => ToolboxStore.VersionRecord[]
   semverOf: (record: ToolboxStore.VersionRecord) => string | undefined
-  canReadHead: (head: ToolboxStore.HeadRecord, actor: Auth.Actor) => boolean
-  knowledgeBase: (id: string) => Knowledge.Info | undefined
+  mayUseToolbox: (id: string, actor: Auth.Actor) => boolean
   refreshConnections: () => Promise<void>
   requireAgentMaintainer: (agentID: string, actor: Auth.Actor) => void
   requireAgentRead: (agentID: string, actor: Auth.Actor) => void
@@ -77,6 +76,7 @@ export interface Input {
     actor: Auth.Actor | undefined,
   ) => { existing?: T; workspaceID: string; taken?: boolean }
   foreignReferences: (spec: AgentSpecContract.Info, workspaceID: string) => FieldError[]
+  unusableReferences: (spec: AgentSpecContract.Info, actor: Auth.Actor, current?: AgentSpecContract.Info) => FieldError[]
   compile: (
     spec: AgentSpecContract.Info,
     candidate?: AgentSpecContract.Info,
@@ -129,7 +129,7 @@ export interface Input {
 
 export function create(deps: Input) {
   const { workspaces, items, itemHistory, resolvedVersionOf, manifestItems, toolboxHeads, versionsOf } = deps
-  const { semverOf, canReadHead, refreshConnections, requireAgentMaintainer, requireAgentRead } = deps
+  const { semverOf, refreshConnections, requireAgentMaintainer, requireAgentRead } = deps
   const { versionRecordOfAgent, latestVersionOfAgent, importTarget, foreignReferences, compile } = deps
   const { compiledFor, withChildren, subagentCompiledErrors, switchApprovals, dependentFailure, freeze } = deps
   const { publishLabels, autoPromote, publishVersionFor, reloadAgentReleases, recordConfig } = deps
@@ -340,26 +340,10 @@ export function create(deps: Input) {
       }),
   }
 
-  /** Saves a new agent without publishing it, refusing toolboxes and knowledge bases the author cannot use. */
+  /** Saves a new agent without publishing it. */
   async function createDraftAgent(input: AgentSpecContract.Input, actor?: Auth.Actor): Promise<Saved> {
     if (actor && workspaces.enforced()) workspaces.creationWorkspace(actor)
-    const errors = !actor
-      ? []
-      : [
-          ...input.tools.flatMap((ref, index) => {
-            const head = "toolbox" in ref ? toolboxHeads.get(ref.toolbox) : undefined
-            return head && !canReadHead(head, actor)
-              ? [{ path: ["tools", index], message: `Unknown toolbox '${head.id}'` }]
-              : []
-          }),
-          ...(input.knowledgeBases ?? []).flatMap((id, index) => {
-            const base = deps.knowledgeBase(id)
-            return base && Access.canRetrieveKnowledge(base, actor.id)
-              ? []
-              : [{ path: ["knowledgeBases", index], message: `Unknown knowledge base '${id}'` }]
-          }),
-        ]
-    return errors.length ? { errors } : saveAgent(input, undefined, actor, { publish: false })
+    return saveAgent(input, undefined, actor, { publish: false })
   }
 
   function agentMaintainerInfos(agentID: string): AgentSpecContract.Maintainer[] {
@@ -400,6 +384,8 @@ export function create(deps: Input) {
           : workspaces.defaultID(),
     )
     if (foreign.length) return { errors: foreign }
+    const unusable = actor ? unusableReferences(spec, actor, specs.get(spec.id)) : []
+    if (unusable.length) return { errors: unusable }
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
@@ -484,6 +470,8 @@ export function create(deps: Input) {
     if (boundErrors.length) return { errors: boundErrors }
     const foreign = foreignReferences(spec, workspaces.workspaceOf("agent", id))
     if (foreign.length) return { errors: foreign }
+    const unusable = actor ? unusableReferences(spec, actor, specs.get(spec.id)) : []
+    if (unusable.length) return { errors: unusable }
     const others = [...specs.values()].filter((other) => other.id !== id)
     if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
@@ -604,7 +592,13 @@ export function create(deps: Input) {
         [...deps.providers.values()].find((record) => record.info.name.toLowerCase() === name.toLowerCase())?.info.id,
       toolbox: (name) =>
         [...toolboxHeads.values()].find(
-          (head) => !head.deletedAt && head.name.toLowerCase() === name.toLowerCase() && here("toolbox", head.id),
+          (head) =>
+            !head.deletedAt &&
+            head.name.toLowerCase() === name.toLowerCase() &&
+            here("toolbox", head.id) &&
+            (!actor ||
+              deps.mayUseToolbox(head.id, actor) ||
+              existing?.tools.some((ref) => "toolbox" in ref && ref.toolbox === head.id)),
         )?.id,
     }
     const resolved = await ManifestImport.agentInput(manifest, locked, lookup)

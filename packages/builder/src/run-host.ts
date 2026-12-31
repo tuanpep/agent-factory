@@ -9,7 +9,9 @@ import { Memory } from "@xone/contracts/memory"
 import type { Provider } from "@xone/contracts/provider"
 import type { Run } from "@xone/contracts/run"
 import type { Settings } from "@xone/contracts/settings"
+import type { Toolbox } from "@xone/contracts/toolbox"
 
+import type { Access } from "./access"
 import type { Builder } from "./builder"
 import type { ReleasedAgent } from "./domains/shared"
 import { MemoryStore } from "./memory-store"
@@ -23,6 +25,7 @@ export interface Input {
   runs: Store.Store
   maintainers: ReadonlyMap<string, string[]>
   workspaces: Workspaces.Service
+  draftRefusal: (pins: readonly Toolbox.ToolPin[], actor: Access.Person) => string | undefined
   /** Why the automation that started a run may no longer make calls with it. */
   runRefusal: (run: Run.Info) => Promise<string | undefined>
   currentProvider: NonNullable<Host.Options["currentProvider"]>
@@ -52,8 +55,12 @@ export function create(deps: Input): Host.Options {
       const maintainers = agentMaintainers.get(run.agentID) ?? []
       if (user.role !== "admin" && !workspaces.memberOfAgent(run.agentID, run.userID))
         return "The user of this run no longer belongs to its workspace."
-      if (run.snapshot?.target.kind === "draft" && user.role !== "admin" && !maintainers.includes(run.userID))
-        return "The user of this run may no longer run this agent's draft."
+      if (run.snapshot?.target.kind === "draft") {
+        if (user.role !== "admin" && !maintainers.includes(run.userID))
+          return "The user of this run may no longer run this agent's draft."
+        const refusal = deps.draftRefusal(run.pins ?? [], { id: run.userID, role: user.role })
+        if (refusal !== undefined) return refusal
+      }
     }
     // Only the run's user or an admin may answer for it.
     if (options.activeUser && approvedBy !== undefined && approvedBy !== run.userID) {

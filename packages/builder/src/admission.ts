@@ -5,6 +5,7 @@ import { Engine } from "@xone/agent/engine"
 import { Input } from "@xone/agent/input"
 import type { Store } from "@xone/agent/store"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
+import type { Toolbox } from "@xone/contracts/toolbox"
 
 import { Access } from "./access"
 import type { Builder } from "./builder"
@@ -22,6 +23,8 @@ export interface Deps {
   options: Pick<Builder.Options, "activeUser" | "artifacts">
   definitions: Awaited<ReturnType<typeof Definitions.agents>>
   workspaces: Workspaces.Service
+  /** Why a person may not run a draft with these tools. */
+  draftRefusal: (pins: readonly Toolbox.ToolPin[], actor: Access.Person) => string | undefined
   runs: Pick<Store.Store, "get" | "getSession">
   /** Integration bindings. Triggers, which own them, start runs through `admitRun` and are created after it. */
   automation: () => Pick<ReturnType<typeof Triggers.create>, "constrain" | "assertRepeatable">
@@ -169,6 +172,9 @@ export function create(deps: Deps) {
       throw new Engine.UnknownError(
         spec ? "This agent has no runnable configuration for that selection" : `Unknown agent '${agentID ?? ""}'`,
       )
+    const refusal =
+      person && agent?.target?.kind === "draft" ? deps.draftRefusal(Engine.toolPins(agent), person.actor) : undefined
+    if (refusal !== undefined) throw new Access.ForbiddenError(refusal)
     if (agent) {
       const checked = Input.validate(agent.input, {
         ...(task === undefined ? {} : { task }),

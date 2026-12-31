@@ -31,6 +31,7 @@ export interface Input {
   versionRecordOfAgent: (agentID: string, version: number) => AgentStore.VersionRecord | undefined
   latestVersionOfAgent: (agentID: string) => AgentStore.VersionRecord | undefined
   foreignReferences: (spec: AgentSpecContract.Info, workspaceID: string) => FieldError[]
+  unusableReferences: (spec: AgentSpecContract.Info, actor: Auth.Actor, current?: AgentSpecContract.Info) => FieldError[]
   /** Compiles a spec without keeping the result; `candidate` stands in for the subagent with its ID. */
   compile: (spec: AgentSpecContract.Info, candidate?: AgentSpecContract.Info) => object | { errors: FieldError[] }
   switchApprovals: () => ProviderSwitch.Approvals
@@ -65,7 +66,7 @@ export interface Input {
 export function create(deps: Input) {
   const { workspaces, compile, switchApprovals, serialize, refresh } = deps
   const { requireAgentMaintainer, requireAgentRead, versionRecordOfAgent, latestVersionOfAgent } = deps
-  const { foreignReferences, dependentFailure, freeze, draftConflict } = deps
+  const { foreignReferences, unusableReferences, dependentFailure, freeze, draftConflict } = deps
   const { publishLabels, autoPromote, publishVersionFor } = deps
   const { specs, specRevisions, agentMaintainers, agentChanges } = deps.definitions
 
@@ -264,6 +265,8 @@ export function create(deps: Input) {
       id: agentID,
     })
     if (!candidateInput.success) return { errors: zodErrors(candidateInput.error.issues) }
+    const unusable = unusableReferences(candidateInput.data, actor, change.spec)
+    if (unusable.length) return { errors: unusable }
     const errors = agentChangeErrors(candidateInput.data)
     if (errors.length) return { errors }
     const now = new Date().toISOString()

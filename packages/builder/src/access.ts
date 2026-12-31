@@ -30,11 +30,14 @@ export class SessionNotFoundError extends Error {
   override name = "SessionNotFoundError"
 }
 
+/** The part of an actor that decides what they may use. */
+export type Person = Pick<Auth.Actor, "id" | "role">
+
 export function actor(user: Auth.User): Auth.Actor {
   return { id: user.id, email: user.email, name: user.name, role: user.role }
 }
 
-export function isAdmin(actor: Auth.Actor): boolean {
+export function isAdmin(actor: Person): boolean {
   return actor.role === "admin"
 }
 
@@ -65,12 +68,12 @@ export function canRunAgent(agentID: string, agentKey: { agentID: string } | und
   return agentKey === undefined || agentKey.agentID === agentID
 }
 
-export function isMaintainer(maintainers: readonly string[], actor: Auth.Actor): boolean {
+export function isMaintainer(maintainers: readonly string[], actor: Person): boolean {
   return maintainers.includes(actor.id)
 }
 
 /** Admins maintain every toolbox; other users maintain the toolboxes that list them. */
-export function canMaintain(maintainers: readonly string[], actor: Auth.Actor): boolean {
+export function canMaintain(maintainers: readonly string[], actor: Person): boolean {
   return isAdmin(actor) || isMaintainer(maintainers, actor)
 }
 
@@ -78,7 +81,7 @@ export function canMaintain(maintainers: readonly string[], actor: Auth.Actor): 
 export function canRead(
   maintainers: readonly string[],
   visibility: Toolbox.Visibility | undefined,
-  actor: Auth.Actor,
+  actor: Person,
 ): boolean {
   return canMaintain(maintainers, actor) || visibility === "org"
 }

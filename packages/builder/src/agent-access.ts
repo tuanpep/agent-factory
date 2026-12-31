@@ -3,9 +3,12 @@ export * as AgentAccess from "./agent-access"
 import { AgentSpec } from "@xone/agent/agent-spec"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import type { Auth } from "@xone/contracts/auth"
+import type { Knowledge } from "@xone/contracts/knowledge"
+import type { Toolbox } from "@xone/contracts/toolbox"
 
 import { Access } from "./access"
 import { subagentRefID } from "./domains/shared"
+import type { ToolboxStore } from "./toolbox-store"
 import type { Workspaces } from "./workspaces"
 
 type FieldError = AgentSpecContract.FieldError
@@ -15,6 +18,10 @@ export interface Input {
   maintainers: ReadonlyMap<string, string[]>
   /** The Builder loads workspaces after the domains that need these checks are created. */
   workspaces: () => Workspaces.Service
+  /** The Builder loads toolboxes after the domains that need these checks are created. */
+  toolbox: (id: string) => ToolboxStore.HeadRecord | undefined
+  canReadToolbox: (head: ToolboxStore.HeadRecord, actor: Access.Person) => boolean
+  knowledgeBase: (id: string) => Knowledge.Info | undefined
 }
 
 export function create(deps: Input) {
@@ -75,5 +82,55 @@ export function create(deps: Input) {
       .map(([field]) => ({ path: [field], message: "An agent may use only resources in its own workspace" }))
   }
 
-  return { requireAgentMaintainer, requireAgentRead, importTarget, foreignReferences }
+  function mayUseToolbox(id: string, actor: Access.Person): boolean {
+    const head = deps.toolbox(id)
+    return !head || deps.canReadToolbox(head, actor)
+  }
+
+  /**
+   * The toolboxes and knowledge bases a definition names that its author may not use. What `current`, the definition
+   * being edited, already names in exactly the same way is left alone, so a maintainer who may not use a colleague's
+   * tool can still edit the rest. Running the draft and publishing check again.
+   */
+  function unusableReferences(
+    spec: Pick<AgentSpecContract.Info, "tools" | "knowledgeBases">,
+    actor: Auth.Actor,
+    current?: AgentSpecContract.Info,
+  ): FieldError[] {
+    return [
+      ...spec.tools.flatMap((ref, index) =>
+        !("toolbox" in ref) ||
+        mayUseToolbox(ref.toolbox, actor) ||
+        current?.tools.some((held) => Bun.deepEquals(held, ref))
+          ? []
+          : [{ path: ["tools", index], message: `Unknown toolbox '${ref.toolbox}'` }],
+      ),
+      ...(spec.knowledgeBases ?? []).flatMap((id, index) => {
+        const base = deps.knowledgeBase(id)
+        return (base && Access.canRetrieveKnowledge(base, actor.id)) || current?.knowledgeBases?.includes(id)
+          ? []
+          : [{ path: ["knowledgeBases", index], message: `Unknown knowledge base '${id}'` }]
+      }),
+    ]
+  }
+
+  /**
+   * Why a person may not run a draft that compiled to these tools. A shared credential answers for whoever runs it, and
+   * nobody with access has published the draft, so each person needs access themselves.
+   */
+  function draftRefusal(pins: readonly Toolbox.ToolPin[], actor: Access.Person): string | undefined {
+    return pins.every((pin) => pin.toolboxID === undefined || mayUseToolbox(pin.toolboxID, actor))
+      ? undefined
+      : "This agent's draft uses a private toolbox you have no access to. Ask an admin or the toolbox's maintainer to share it with you."
+  }
+
+  return {
+    requireAgentMaintainer,
+    requireAgentRead,
+    importTarget,
+    foreignReferences,
+    mayUseToolbox,
+    unusableReferences,
+    draftRefusal,
+  }
 }

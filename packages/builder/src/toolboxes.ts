@@ -309,7 +309,7 @@ export async function create(deps: Input) {
     return head.visibility ?? "private"
   }
 
-  function canReadHead(head: ToolboxStore.HeadRecord, actor: Auth.Actor): boolean {
+  function canReadHead(head: ToolboxStore.HeadRecord, actor: Access.Person): boolean {
     return Access.canRead(maintainersOf(head), visibilityOf(head), actor)
   }
 

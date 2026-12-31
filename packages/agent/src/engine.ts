@@ -2791,7 +2791,8 @@ function isPlainText(input: StartInput) {
   )
 }
 
-function toolPins(agent: Agent.Info) {
+/** The toolbox definitions an agent's tools were compiled from, recorded on its runs. */
+export function toolPins(agent: Agent.Info) {
   return [...agent.tools, ...(agent.deferred ?? [])].flatMap((tool) => (tool.pin ? [tool.pin] : []))
 }
 

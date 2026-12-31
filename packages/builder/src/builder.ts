@@ -1174,8 +1174,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const { specs, specRevisions, agentMaintainers } = agentMaps
   const known = Definitions.queries(agentMaps)
   const { versionRecordOfAgent, latestVersionOfAgent, usersOf, releaseUsersOf } = known
-  const access = AgentAccess.create({ maintainers: agentMaintainers, workspaces: () => workspaces })
+  const access = AgentAccess.create({
+    maintainers: agentMaintainers,
+    workspaces: () => workspaces,
+    toolbox: (id) => toolboxes.toolboxHeads.get(id),
+    canReadToolbox: (head, actor) => toolboxes.canReadHead(head, actor),
+    knowledgeBase: (id) => knowledgeRecords.get(id),
+  })
   const { requireAgentMaintainer, requireAgentRead, importTarget, foreignReferences } = access
+  const { mayUseToolbox, unusableReferences, draftRefusal } = access
   const webhooks = ReleaseWebhooks.create({
     options,
     settings: () => state.settings,
@@ -1596,6 +1603,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     options,
     definitions: agentMaps,
     workspaces,
+    draftRefusal,
     runs,
     automation: () => automation,
     defaultAgentID: () => registry.default()?.id,
@@ -1625,6 +1633,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       runs,
       maintainers: agentMaintainers,
       workspaces,
+      draftRefusal,
       runRefusal: (run) => automation.runRefusal(run),
       currentProvider,
       providers: providerRecords,
@@ -1703,8 +1712,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     toolboxHeads,
     versionsOf,
     semverOf,
-    canReadHead,
-    knowledgeBase: (id) => knowledgeRecords.get(id),
+    mayUseToolbox,
     refreshConnections,
     requireAgentMaintainer,
     requireAgentRead,
@@ -1712,6 +1720,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     latestVersionOfAgent,
     importTarget,
     foreignReferences,
+    unusableReferences,
     compile,
     draftCompiled: agents.draftCompiled,
     draftFailure: agents.draftFailure,
@@ -1784,6 +1793,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     latestVersionOfAgent,
     refreshConnections,
     foreignReferences,
+    unusableReferences,
     compile,
     freeze,
     dependentFailure,
@@ -1806,6 +1816,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     versionRecordOfAgent,
     latestVersionOfAgent,
     foreignReferences,
+    unusableReferences,
     compile,
     switchApprovals,
     dependentFailure,
