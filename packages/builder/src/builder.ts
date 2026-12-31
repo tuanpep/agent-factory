@@ -46,6 +46,7 @@ import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { Trigger } from "@xone/contracts/trigger"
 import { Usage } from "@xone/contracts/usage"
+import type { Inbox as InboxContract } from "@xone/contracts/inbox"
 import { Integration } from "@xone/contracts/integration"
 import { Native } from "@xone/tools/native"
 
@@ -74,6 +75,8 @@ import { AgentRecordStore } from "./agent-record-store"
 import { AgentRecords } from "./agent-records"
 import { AgentGrantStore } from "./agent-grant-store"
 import { AgentGrants } from "./agent-grants"
+import { InboxStore } from "./inbox-store"
+import { Inbox } from "./inbox"
 import { AgentDirectory as AgentDirectoryView } from "./agent-directory"
 
 import { Governance } from "./governance"
@@ -136,6 +139,8 @@ export interface Options {
   agentRecords?: AgentRecordStore.Store
   /** Who may run each agent. Defaults to memory. */
   agentGrants?: AgentGrantStore.Store
+  /** Per-person inbox pointers. Defaults to memory. */
+  inbox?: InboxStore.Store
   registry: RegistryStore.Store
   /** Files attached to skills and their extracted text. */
   files: FileStore.Store
@@ -1182,6 +1187,13 @@ export interface Info extends Host.Info {
   directory(query: string | undefined, actor: Auth.Actor): Promise<AgentDirectory.Card[]>
   /** Governance records beside agents. */
   /** Who may run each agent. */
+  /** Per-person pointers to waiting requests and finished runs. */
+  inbox: {
+    list(actor: Auth.Actor, query: InboxContract.Query): Promise<InboxContract.Page>
+    count(actor: Auth.Actor): Promise<InboxContract.Count>
+    get(itemID: string, actor: Auth.Actor): Promise<InboxContract.Info | undefined>
+    read(itemID: string, actor: Auth.Actor): Promise<InboxContract.Info | undefined>
+  }
   grants: {
     mayUse(agentID: string, actor: Auth.Actor | undefined): boolean
     list(agentID: string, actor: Auth.Actor): AgentGrant.Info[] | undefined
@@ -1800,6 +1812,16 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       redactionValues,
     }),
   )
+  const inboxStore = options.inbox ?? InboxStore.memory()
+  const inbox = Inbox.create({
+    store: inboxStore,
+    runs,
+    engine: () => host.engine,
+    answersFor: (agentID) => {
+      const record = agentRecords.api.get(agentID)
+      return record ? { ownerID: record.ownerID, backupOwnerID: record.backupOwnerID } : undefined
+    },
+  })
 
   const scoring = Scores.create({
     store: options.scores ?? ScoreStore.memory(),
@@ -2071,6 +2093,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     ...catalog.api,
     agentRecords: agentRecords.api,
     grants: agentGrants,
+    inbox,
     directory: (query, actor) =>
       AgentDirectoryView.list({
         agents: [...specs.keys()].flatMap((agentID) => {
@@ -2124,9 +2147,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       knowledge.stop()
       semanticMemory.stop()
       // Waiting calls stop here and stay stored, for the next process to continue.
+      inbox.stop()
       await host.engine.close()
       await mcp.closeAll()
       await agentTestStore.close()
+      await inboxStore.close()
       await workspaces.store.close()
     },
   }

@@ -97,6 +97,8 @@ export interface Options {
   memory?: Engine.MemorySource
   /** Why a run may no longer make tool calls. See `Engine.Options.authorize`. */
   authorize?: Engine.Options["authorize"]
+  mayAnswer?: Engine.Options["mayAnswer"]
+  ownedWait?: Engine.Options["ownedWait"]
   agentRefusal?: Engine.Options["agentRefusal"]
   /** See `Engine.Options.approveSwitch`. */
   approveSwitch?: Engine.Options["approveSwitch"]
@@ -252,6 +254,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
         ruleset: settings.permission,
         permissionTimeoutMs: settings.permissionTimeoutSeconds * 1000,
         unattendedOnAsk: settings.unattended?.onAsk ?? "reject",
+        unattendedWaitMs: (settings.unattended?.waitSeconds ?? 86_400) * 1000,
         compaction: compactionOf(settings),
         context: windowOf(settings),
         toolOutputMaxChars: settings.toolOutputMaxChars,
@@ -268,6 +271,8 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     store: options.store,
     ...(options.memory ? { memory: options.memory } : {}),
     ...(options.authorize ? { authorize: options.authorize } : {}),
+    ...(options.mayAnswer ? { mayAnswer: options.mayAnswer } : {}),
+    ...(options.ownedWait ? { ownedWait: options.ownedWait } : {}),
     ...(options.agentRefusal ? { agentRefusal: options.agentRefusal } : {}),
     ...(options.approveSwitch ? { approveSwitch: options.approveSwitch } : {}),
     ...(options.guards ? { guards: options.guards } : {}),

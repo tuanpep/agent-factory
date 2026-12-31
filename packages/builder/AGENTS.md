@@ -117,8 +117,8 @@ delegation refs), `agent-parts.ts` (part resolution, pins and the ceiling), `age
 and their credentials), `agent-freeze.ts` (release manifests, resolved and compiled), `compiled-agents.ts` (the compile
 cache, recompiling, the engine's live registry and session label routing), `agent-recovery.ts` (rebuilding what a
 stored run was accepted with), `admission.ts` (`admitRun`, run rights and agent selection), `agent-access.ts` (agent
-rights and workspace boundaries), `run-host.ts` (what the engine asks of the Builder during a run) and
-`release-webhooks.ts` (signed publish and label webhooks). The `agent-*` domains take the loaded agent
+rights and workspace boundaries), `run-host.ts` (what the engine asks of the Builder during a run), `inbox.ts` (who sees each waiting request or
+result, and the read state of that pointer) and `release-webhooks.ts` (signed publish and label webhooks). The `agent-*` domains take the loaded agent
 definitions (`domains/definitions.ts`), which reload replaces in place, because compiling reads the same maps.
 Helpers both `builder.ts` and domains use are in `domains/shared.ts`, and lookups over the loaded definitions in
 `domains/definitions.ts`. `builder.ts` itself keeps the public types, construction order, the write queue, change

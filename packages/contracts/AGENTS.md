@@ -26,6 +26,7 @@ parsing and framing.
 | `task-list.ts`         | `TaskList.Value`, `Info`: a session's objective and ordered items, with their limits.                                                                                                           |
 | `search.ts`            | `Search.Query`, `Search.Result`: matching conversations, agents and files for the sidebar search.                                                                                               |
 | `permission.ts`        | `Action`, `Ruleset`, `Request`, `Reply` (`once`, `always`, `reject`), `ReplyInput`, `SavedRule`.                                                                                                |
+| `inbox.ts`             | `Inbox.Info`, `Query`, `Page`, `Count`: a person's pointer to a wait, approval or finished run, with read state and no message text.                                                            |
 | `preferences.ts`       | `Info`, `UpdateInput`: per-install Chat preferences such as pinned agents.                                                                                                                      |
 | `provider.ts`          | `Info`, `Input`, `CreateInput`, `UpdateInput`, `FieldError`: Studio-managed model providers with write-only API keys.                                                                           |
 | `settings.ts`          | `Settings.Info`: persisted platform behavior settings, including registry env allowlist and egress approvals.                                                                                   |

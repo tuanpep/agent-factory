@@ -12,6 +12,7 @@ import { RunAudit } from "../run-audit"
 import { Score } from "../score"
 import { Session } from "../session"
 import { TaskList } from "../task-list"
+import { Inbox } from "../inbox"
 import { Wait } from "../wait"
 
 export const artifact = {
@@ -286,6 +287,38 @@ export const wait = {
     tag: "Waits",
     summary: "Answer a waiting request",
     description: "`action` is one of the request's `actions` and `data` follows its `schema`.",
+  },
+} as const
+
+export const inbox = {
+  list: {
+    method: "GET",
+    path: "/api/inbox",
+    query: Inbox.Query,
+    response: Inbox.Page,
+    tag: "Inbox",
+    summary: "List the caller's inbox",
+  },
+  count: {
+    method: "GET",
+    path: "/api/inbox/count",
+    response: Inbox.Count,
+    tag: "Inbox",
+    summary: "Count the caller's waiting inbox items",
+  },
+  get: {
+    method: "GET",
+    path: "/api/inbox/:itemID",
+    response: Inbox.Info,
+    tag: "Inbox",
+    summary: "Read one inbox item",
+  },
+  read: {
+    method: "POST",
+    path: "/api/inbox/:itemID/read",
+    response: Inbox.Info,
+    tag: "Inbox",
+    summary: "Mark an inbox item read",
   },
 } as const
 

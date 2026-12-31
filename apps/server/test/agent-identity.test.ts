@@ -303,7 +303,17 @@ test("a scheduled run cannot use a toolbox only its creator can use", async () =
   })
   const due = await ctx.app.triggers.runDue(new Date(Date.now() + 120_000))
   expect(due.started).toHaveLength(1)
-  const scheduled = await finished(ctx, due.started[0]!)
+  const runID = due.started[0]!
+  let waiting = await ctx.admin.client.wait.list(runID)
+  for (let attempt = 0; attempt < 100 && waiting.length === 0; attempt++) {
+    await Bun.sleep(20)
+    waiting = await ctx.admin.client.wait.list(runID)
+  }
+  expect(waiting).toHaveLength(1)
+  expect(waiting[0]?.kind).toBe("connection")
+  expect(api.seen).toEqual([])
+  await ctx.admin.client.wait.reply(waiting[0]!.id, { action: "rejected" })
+  const scheduled = await finished(ctx, runID)
   expect(scheduled.principalID).toBeTruthy()
   expect(api.seen).toEqual([])
 })

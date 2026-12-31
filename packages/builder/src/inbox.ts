@@ -1,0 +1,198 @@
+export * as Inbox from "./inbox"
+
+import type { Engine } from "@xone/agent/engine"
+import type { Store as RunStore } from "@xone/agent/store"
+import type { Auth } from "@xone/contracts/auth"
+import { Id } from "@xone/contracts/id"
+import type { Inbox as InboxContract } from "@xone/contracts/inbox"
+import type { Run } from "@xone/contracts/run"
+import type { Wait } from "@xone/contracts/wait"
+
+import { Access } from "./access"
+import type { InboxStore } from "./inbox-store"
+import { RunHost } from "./run-host"
+
+export interface Input {
+  store: InboxStore.Store
+  runs: RunStore.Store
+  engine: () => Engine.Engine
+  answersFor: (agentID: string) => RunHost.Answers
+  now?: () => number
+}
+
+const WAITING: InboxContract.Kind[] = ["approval", "question", "connection", "review", "external"]
+
+export function create(deps: Input) {
+  const now = deps.now ?? Date.now
+
+  function responderOf(actor: Auth.Actor): Engine.Responder {
+    return { id: actor.id, admin: Access.isAdmin(actor) }
+  }
+
+  function recipientsOf(run: Run.Info) {
+    return RunHost.recipients(run, run.principalID ? deps.answersFor(run.agentID) : undefined)
+  }
+
+  async function ensure(recipientID: string, item: Omit<InboxStore.Item, "id" | "recipientID" | "createdAt">) {
+    const existing = await deps.store.find(recipientID, item.sourceKind, item.sourceID)
+    if (existing) return existing
+    return deps.store.insert({
+      ...item,
+      id: Id.create("inbox"),
+      recipientID,
+      createdAt: new Date(now()).toISOString(),
+    })
+  }
+
+  async function offerWait(wait: Wait.Info) {
+    const run = await deps.runs.get(wait.runID)
+    if (!run) return
+    const open = wait.status === "pending" && Date.parse(wait.expiresAt) > now()
+    if (!open) {
+      await deps.store.closeSource("wait", wait.id, new Date(now()).toISOString())
+      return
+    }
+    const kind = wait.kind
+    await Promise.all(
+      recipientsOf(run).map((recipientID) =>
+        ensure(recipientID, {
+          kind,
+          sourceKind: "wait",
+          sourceID: wait.id,
+          runID: run.id,
+          ...(run.sessionID ? { sessionID: run.sessionID } : {}),
+          agentID: run.agentID,
+        }),
+      ),
+    )
+  }
+
+  async function offerResult(run: Run.Info) {
+    if (run.status === "running" || run.parentRunID) return
+    const people = run.userID ? [run.userID] : recipientsOf(run)
+    await Promise.all(
+      people.map((recipientID) =>
+        ensure(recipientID, {
+          kind: "result",
+          sourceKind: "run",
+          sourceID: run.id,
+          runID: run.id,
+          ...(run.sessionID ? { sessionID: run.sessionID } : {}),
+          agentID: run.agentID,
+        }),
+      ),
+    )
+  }
+
+  async function sync() {
+    const pending = await deps.runs.waits({ status: "pending" })
+    await Promise.all(pending.map(offerWait))
+    const decided = await Promise.all(
+      (["resolved", "denied", "expired", "cancelled"] as const).map((status) => deps.runs.waits({ status })),
+    )
+    await Promise.all(
+      decided.flat().map((wait) => deps.store.closeSource("wait", wait.id, wait.decision?.at ?? wait.expiresAt)),
+    )
+  }
+
+  async function view(item: InboxStore.Item, actor: Auth.Actor): Promise<InboxContract.Info | undefined> {
+    if (item.recipientID !== actor.id) return undefined
+    if (item.sourceKind === "wait") {
+      const wait = await deps.engine().getWait(item.sourceID, responderOf(actor))
+      if (!wait || wait.status !== "pending" || Date.parse(wait.expiresAt) <= now()) {
+        if (!item.closedAt) await deps.store.save({ ...item, closedAt: new Date(now()).toISOString() })
+        return undefined
+      }
+      const run = await deps.runs.get(wait.runID)
+      if (
+        run &&
+        !RunHost.mayAnswer(run, responderOf(actor), run.principalID ? deps.answersFor(run.agentID) : undefined)
+      )
+        return undefined
+      return {
+        ...item,
+        ...(run?.agent ? { agent: run.agent } : {}),
+        ...(run?.sessionID ? { sessionID: run.sessionID } : {}),
+        expiresAt: wait.expiresAt,
+        wait,
+      }
+    }
+    if (item.closedAt) return undefined
+    const run = item.runID ? await deps.runs.get(item.runID) : undefined
+    return {
+      ...item,
+      ...(run?.agent ? { agent: run.agent } : {}),
+      ...(run?.sessionID ? { sessionID: run.sessionID } : {}),
+    }
+  }
+
+  async function listed(actor: Auth.Actor, query: InboxContract.Query) {
+    await sync()
+    const rows = await deps.store.list(actor.id)
+    const views = (await Promise.all(rows.map((item) => view(item, actor)))).filter(
+      (item): item is InboxContract.Info => item !== undefined,
+    )
+    const filtered = query.kind
+      ? views.filter((item) => item.kind === query.kind)
+      : views.filter((item) => WAITING.includes(item.kind))
+    const offset = query.offset ?? 0
+    const limit = query.limit ?? 50
+    return { items: filtered.slice(offset, offset + limit), total: filtered.length }
+  }
+
+  const stop = deps.engine().subscribeAll((event) => {
+    void (async () => {
+      if (event.type === "permission.asked" || event.type === "input.requested") {
+        const wait = await deps.runs.getWait(event.request.id)
+        if (wait) await offerWait(wait)
+      }
+      if (event.type === "wait.opened") {
+        const wait = await deps.runs.getWait(event.requestID)
+        if (wait) await offerWait(wait)
+      }
+      if (event.type === "permission.replied" || event.type === "input.replied" || event.type === "wait.closed") {
+        await deps.store.closeSource("wait", event.requestID, new Date(now()).toISOString())
+      }
+      if (event.type === "run.finished") {
+        const run = await deps.runs.get(event.runID)
+        if (run) await offerResult(run)
+        const leftover = await deps.runs.waits({ runID: event.runID })
+        await Promise.all(
+          leftover
+            .filter((wait) => wait.status !== "pending")
+            .map((wait) => deps.store.closeSource("wait", wait.id, new Date(now()).toISOString())),
+        )
+      }
+    })().catch((cause: unknown) => console.error("Could not update the inbox.", cause))
+  })
+
+  void sync().catch((cause: unknown) => console.error("Could not load the inbox.", cause))
+
+  return {
+    stop,
+    list: listed,
+    count: async (actor: Auth.Actor) => {
+      await sync()
+      const rows = await deps.store.list(actor.id)
+      const open = (
+        await Promise.all(
+          rows.map(async (item) => {
+            const shown = await view(item, actor)
+            return shown && WAITING.includes(shown.kind) ? shown : undefined
+          }),
+        )
+      ).filter((item): item is InboxContract.Info => item !== undefined)
+      return { waiting: open.length, unread: open.filter((item) => item.readAt === undefined).length }
+    },
+    get: async (itemID: string, actor: Auth.Actor) => {
+      const item = await deps.store.get(itemID)
+      return item ? view(item, actor) : undefined
+    },
+    read: async (itemID: string, actor: Auth.Actor) => {
+      const item = await deps.store.get(itemID)
+      if (!item || item.recipientID !== actor.id) return undefined
+      const saved = item.readAt ? item : await deps.store.save({ ...item, readAt: new Date(now()).toISOString() })
+      return view(saved, actor)
+    },
+  }
+}

@@ -44,6 +44,8 @@ export interface Behavior {
   permissionTimeoutMs: number
   /** What an unattended run does when a tool asks for approval or a question. Defaults to `reject`. */
   unattendedOnAsk?: SettingsContract.Info["unattended"]["onAsk"]
+  /** How long a background ask of an agent with an owner waits. Defaults to 24 hours. */
+  unattendedWaitMs?: number
   compaction?: { triggerTokens?: number; keepRecent: number; model?: Model.Info }
   /** The model's context window, when known. See `Loop.Options.context`. */
   context?: ContextSelect.Window
@@ -90,6 +92,7 @@ export interface Options {
   ruleset?: PermissionContract.Ruleset
   permissionTimeoutMs?: number
   unattendedOnAsk?: SettingsContract.Info["unattended"]["onAsk"]
+  unattendedWaitMs?: number
   compaction?: { triggerTokens?: number; keepRecent: number; model?: Model.Info }
   context?: ContextSelect.Window
   toolOutputMaxChars?: number
@@ -116,6 +119,13 @@ export interface Options {
    * before each approval and again right before each call is sent. `approvedBy` is who allowed the call.
    */
   authorize?: (run: Run.Info, approvedBy?: string) => Promise<string | undefined>
+  /**
+   * Whether this person may answer a wait of this run, by who they are now. Unset: the wait's `actor` or an admin.
+   * The builder passes the same rule `authorizeCall` uses.
+   */
+  mayAnswer?: (run: Run.Info, responder: Responder) => boolean | Promise<boolean>
+  /** True when background asks of this agent wait for a person instead of following `unattendedOnAsk`. */
+  ownedWait?: (agentID: string) => boolean
   /** Why this agent may not start a run, including a delegated child. */
   agentRefusal?: (agentID: string) => string | undefined
   /** The host's checks before an approved provider switch. Unset: no run switches. See `SwitchGate`. */
@@ -444,6 +454,28 @@ export function create(options: Options) {
     slots.add(slot)
     return () => void slots.delete(slot)
   }
+  /** The place each live top-level run holds. A waiting run gives it back until it continues. */
+  const heldSlots = new Map<string, () => void>()
+  const holdSlot = (runID: string, free: (() => void) | undefined) => {
+    if (free) heldSlots.set(runID, free)
+  }
+  const pauseSlot = (runID: string) => {
+    heldSlots.get(runID)?.()
+    heldSlots.delete(runID)
+  }
+  const resumeSlot = (runID: string, userID: string | undefined) => {
+    if (heldSlots.has(runID) || !active.has(runID)) return
+    heldSlots.set(runID, occupy(userID))
+  }
+  const slotRun = (runID: string) => {
+    let id: string | undefined = runID
+    while (id) {
+      const parent: string | null | undefined = runInfos.get(id)?.parentRunID
+      if (!parent) return id
+      id = parent
+    }
+    return runID
+  }
   /** Checks the limits and takes a place in one step, so starts that race cannot both take the last one. */
   function takeSlot(userID: string | undefined, limits: Behavior["runLimits"]) {
     if (
@@ -663,12 +695,28 @@ export function create(options: Options) {
     checkSubagents(agent)
   })
 
-  const waits = Wait.create({
+  const storedWaits = Wait.create({
     store: options.store,
     owner,
     now,
     ...(options.waitPollMs === undefined ? {} : { pollMs: options.waitPollMs }),
   })
+  const waits: Wait.Waits = {
+    ...storedWaits,
+    async open(opening, binding) {
+      const stored = await storedWaits.open(opening, binding)
+      pauseSlot(slotRun(opening.runID))
+      return stored
+    },
+    async settle(wait, local) {
+      const closed = await storedWaits.settle(wait, local)
+      const root = slotRun(wait.runID)
+      const pending = await options.store.waits({ status: "pending" })
+      const still = pending.some((item) => slotRun(item.runID) === root && Date.parse(item.expiresAt) > now())
+      if (!still) resumeSlot(root, runInfos.get(root)?.userID)
+      return closed
+    },
+  }
   const holds = Wait.holds(waits, publish, now)
   const secretsOf = (runID: string) => options.knownSecrets?.(runID) ?? []
   const initial = snapshot(options)
@@ -1688,6 +1736,7 @@ export function create(options: Options) {
       launched
     // A resumed run was accepted before, so it takes its place without being checked.
     const freeSlot = launched.freeSlot ?? (parent ? undefined : occupy(info.userID))
+    holdSlot(info.id, freeSlot)
     // A child taken over after a restart shares its parent's budget again, and gets no more than it was given before.
     const { maxSteps: _, ...given } = info.snapshot?.limits ?? { maxSteps: 0, ...compiled.budget }
     const shared =
@@ -1707,12 +1756,19 @@ export function create(options: Options) {
     const detached = recovery !== undefined || (parent !== undefined && takenOver.has(parent.runID))
     if (detached) takenOver.add(info.id)
     // A caller that could only be asked by the process that is gone cannot answer now, whatever the settings say.
+    const ownedWait = options.ownedWait?.(info.agentID) === true
     const unattendedOnAsk =
       detached && lostCaller(info.origin)
         ? "reject"
         : isUnattendedOrigin(info.origin)
-          ? (settings.unattendedOnAsk ?? "reject")
+          ? ownedWait
+            ? "wait"
+            : (settings.unattendedOnAsk ?? "reject")
           : undefined
+    const askTimeoutMs =
+      ownedWait && isUnattendedOrigin(info.origin)
+        ? (settings.unattendedWaitMs ?? 86_400_000)
+        : settings.permissionTimeoutMs
     // An A2A run's approvals and account connections wait for a person only when its caller was admitted so.
     const approvalsOnAsk =
       info.origin?.kind !== "a2a"
@@ -1814,6 +1870,11 @@ export function create(options: Options) {
     let superseded = false
     const done = Promise.resolve(after)
       .then(systemPrompt)
+      .then(async (loaded) => {
+        const pending = await options.store.waits({ runID: info.id, status: "pending" })
+        if (pending.some((wait) => Date.parse(wait.expiresAt) > now())) pauseSlot(slotRun(info.id))
+        return loaded
+      })
       .then(({ prompt, preferences }) =>
         Loop.execute({
           ...(settings.context ? { context: settings.context } : {}),
@@ -1840,7 +1901,7 @@ export function create(options: Options) {
             rules,
             agent.id,
             noRemember,
-            settings.permissionTimeoutMs,
+            askTimeoutMs,
             info.userID,
             approvalsOnAsk,
             // Said outright: left out, questions would follow the approvals.
@@ -1848,7 +1909,7 @@ export function create(options: Options) {
           ),
           // A token client has no page to connect an account on, so its connect asks count as unattended.
           connection: connection.scoped(
-            settings.permissionTimeoutMs,
+            askTimeoutMs,
             info.userID,
             info.origin?.kind === "api" ? (settings.unattendedOnAsk ?? "reject") : approvalsOnAsk,
           ),
@@ -1937,7 +1998,7 @@ export function create(options: Options) {
                 ...input,
                 runID: info.id,
                 ...(info.userID === undefined ? {} : { actor: info.userID }),
-                timeoutMs: settings.permissionTimeoutMs,
+                timeoutMs: askTimeoutMs,
                 ...(unattendedOnAsk === "reject" ? { unattended: true } : {}),
               },
               binding,
@@ -2014,6 +2075,7 @@ export function create(options: Options) {
         ].forEach((map) => map.delete(info.id))
         pool.clear(info.id)
         // Before the last event is out, so whoever hears the run ended may start another.
+        pauseSlot(info.id)
         freeSlot?.()
         if (parent) children.get(parent.runID)?.delete(info.id)
         const event = await close(info.id, total).catch((cause: unknown) => {
@@ -2470,8 +2532,12 @@ export function create(options: Options) {
   }
 
   /** Whether this person may answer a wait, by what they are now. */
-  function mayAnswer(wait: WaitContract.Info, responder: Responder) {
+  async function mayAnswer(wait: WaitContract.Info, responder: Responder) {
     if (wait.role === "admin") return responder.admin
+    if (options.mayAnswer) {
+      const run = runInfos.get(wait.runID) ?? (await options.store.get(wait.runID))
+      if (run) return options.mayAnswer(run, responder)
+    }
     return responder.admin || (wait.actor !== undefined && wait.actor === responder.id)
   }
 
@@ -2480,13 +2546,14 @@ export function create(options: Options) {
   /** Pending waits this person may answer, oldest first. */
   async function pendingWaits(responder: Responder, runID?: string) {
     const found = await options.store.waits({ status: "pending", ...(runID === undefined ? {} : { runID }) })
-    return found.filter((wait) => isOpen(wait) && mayAnswer(wait, responder))
+    const allowed = await Promise.all(found.map(async (wait) => isOpen(wait) && (await mayAnswer(wait, responder))))
+    return found.filter((_, index) => allowed[index])
   }
 
   /** A wait of any status, for someone who may answer it. */
   async function getWait(waitID: string, responder: Responder) {
     const wait = await options.store.getWait(waitID)
-    return wait && mayAnswer(wait, responder) ? wait : undefined
+    return wait && (await mayAnswer(wait, responder)) ? wait : undefined
   }
 
   /** The reply's data as it may be stored. An edit that holds a secret cannot be kept at all. */
@@ -2845,6 +2912,7 @@ function snapshot(options: Options, agent?: Agent.Info): Behavior {
     ruleset: options.ruleset,
     permissionTimeoutMs: options.permissionTimeoutMs,
     unattendedOnAsk: options.unattendedOnAsk,
+    unattendedWaitMs: options.unattendedWaitMs,
     compaction: options.compaction,
     context: options.context,
     toolOutputMaxChars: options.toolOutputMaxChars,

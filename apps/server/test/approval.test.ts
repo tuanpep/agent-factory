@@ -434,7 +434,10 @@ describe("authority is checked again before the call", () => {
 
   test("a revoked API key's run sends nothing, even once approved", async () => {
     const ctx = await setup([ticket()])
-    await ctx.app.settings.update({ ...ctx.app.settings.get(), unattended: { onAsk: "wait" } })
+    await ctx.app.settings.update({
+      ...ctx.app.settings.get(),
+      unattended: { ...ctx.app.settings.get().unattended, onAsk: "wait" },
+    })
     const created = await ctx.admin.client.agentKey.create(ctx.agent.id, { name: "ci" })
     const keyed = Client.create({ baseUrl: ctx.url, token: created.key })
     const run = await keyed.run.create({ task: "File the ticket." })

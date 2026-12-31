@@ -213,7 +213,10 @@ export function agUiHandlers(app: Builder.Info) {
       let seen = 0
       await AgUiStream.follow(app, run, actor, disconnected, {
         client: { threadId: client.threadID, runId: client.clientRunID },
-        unattended: run.origin?.kind === "agent_key" && app.settings.get().unattended.onAsk === "reject",
+        unattended:
+          run.origin?.kind === "agent_key" &&
+          app.settings.get().unattended.onAsk === "reject" &&
+          !app.agentRecords.get(run.agentID)?.ownerID,
         behind: () => seen <= after,
         write(items, event) {
           if ("seq" in event) seen = event.seq

@@ -23,14 +23,17 @@ describe("Settings contracts", () => {
       knowledge: { context: true },
       recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },
       permissionTimeoutSeconds: 600,
-      unattended: { onAsk: "reject" },
+      unattended: { onAsk: "reject", waitSeconds: 86_400 },
       governance: { mode: "observe" },
     })
   })
 
   test("unattended ask policy defaults to reject and accepts wait", () => {
-    expect(Settings.Info.parse({}).unattended).toEqual({ onAsk: "reject" })
-    expect(Settings.Info.parse({ unattended: { onAsk: "wait" } }).unattended).toEqual({ onAsk: "wait" })
+    expect(Settings.Info.parse({}).unattended).toEqual({ onAsk: "reject", waitSeconds: 86_400 })
+    expect(Settings.Info.parse({ unattended: { onAsk: "wait" } }).unattended).toEqual({
+      onAsk: "wait",
+      waitSeconds: 86_400,
+    })
     expect(Settings.Info.safeParse({ unattended: { onAsk: "block" } }).success).toBe(false)
   })
 

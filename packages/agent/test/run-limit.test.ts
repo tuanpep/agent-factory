@@ -98,6 +98,34 @@ describe("run limits", () => {
     ctx.release()
   })
 
+  test("a waiting run gives back its place so another run can start", async () => {
+    const store = Store.memory()
+    const scripted = ScriptedModel.create([
+      { calls: [{ name: "write_file", arguments: { filename: "r.md", content: "hi" } }] },
+      { text: "Done." },
+      { text: "Other." },
+    ])
+    const engine = Engine.create({
+      model: scripted.model,
+      agents: Agent.registry([lead, helper]),
+      store,
+      ruleset: { "*": "allow", write_file: "ask" },
+      permissionTimeoutMs: 60_000,
+      runLimits: { total: 1 },
+    })
+    const waiting = await engine.start({ task: "Write", userID: "user_a" })
+    let asked = ""
+    for (let attempt = 0; attempt < 100 && !asked; attempt++) {
+      asked = (await engine.pendingWaits({ id: "user_a", admin: false }))[0]?.id ?? ""
+      if (!asked) await Bun.sleep(5)
+    }
+    expect(asked).not.toBe("")
+    const other = await engine.start({ task: "Other", userID: "user_b" })
+    expect(other.id).not.toBe(waiting.id)
+    await engine.answer(asked, { action: "once" }, { id: "user_a", admin: false })
+    await Promise.all([finished(engine, waiting.id), finished(engine, other.id)])
+  })
+
   test("a resumed run is not refused when every place is taken, and takes one itself", async () => {
     const store = Store.memory()
     // A process that stops after its first step: the model never answers the second call.

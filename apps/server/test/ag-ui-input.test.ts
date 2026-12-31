@@ -296,7 +296,7 @@ test("one user cannot continue another's thread", async () => {
 test("an agent key starts a run but cannot answer its interrupts", async () => {
   const ctx = await setup([write("note.txt"), { text: "Done." }])
   const settings = await ctx.admin.client.settings.get()
-  await ctx.admin.client.settings.update({ ...settings, unattended: { onAsk: "wait" } })
+  await ctx.admin.client.settings.update({ ...settings, unattended: { ...settings.unattended, onAsk: "wait" } })
   const { key } = await ctx.admin.client.agentKey.create(ctx.agentID, { name: "AG-UI" })
   const chat = ctx.client(key, "thread")
   await chat.say("write", "run-1")
@@ -317,13 +317,16 @@ test("an agent key starts a run but cannot answer its interrupts", async () => {
   expect(await ctx.runsOf()).toHaveLength(1)
 })
 
-test("an unattended key run that rejects its own ask streams to the end", async () => {
-  const ctx = await setup([write("note.txt"), { text: "Not written." }])
+test("an unattended key run of an owned agent waits for a person", async () => {
+  const ctx = await setup([write("note.txt"), { text: "Written." }])
   const { key } = await ctx.admin.client.agentKey.create(ctx.agentID, { name: "AG-UI" })
   const chat = ctx.client(key)
   await chat.say("write")
-  expect(chat.agent.pendingInterrupts).toEqual([])
-  expect(answerTo(chat.agent)).toBe("Not written.")
+  expect(chat.agent.pendingInterrupts).toMatchObject([{ reason: "tool_call" }])
+  const [run] = await ctx.runsOf()
+  await ctx.admin.client.permission.reply(chat.agent.pendingInterrupts[0]!.id, "once")
+  await ctx.admin.client.run.events(run!.id, { onEvent() {} })
+  expect((await ctx.admin.client.run.get(run!.id)).status).toBe("completed")
 })
 
 test("a run ID reused with other input is refused", async () => {
