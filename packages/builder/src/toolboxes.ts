@@ -3164,9 +3164,25 @@ export async function create(deps: Input) {
         return redactData(checks, change.spec, head.ownerID, head.envFallback, scope)
       }),
   }
-  const catalogTools: Builder.Info["catalogTools"] = (query = {}) => filterCatalogTools(buildCatalogTools(), query)
-  const catalogCategories: Builder.Info["catalogCategories"] = () => {
-    const grouped = Map.groupBy(buildCatalogTools(), (tool) => tool.category)
+  /** Native tools stay visible. Other tools follow toolbox read access. No actor keeps the unfiltered list for internal callers. */
+  function catalogVisible(tool: Catalog.Tool, actor?: Auth.Actor) {
+    if (!actor) return true
+    const head = toolboxHeads.get(tool.source.toolboxID)
+    if (!head || head.deletedAt) return false
+    const published = publishedOf(head)
+    if (published?.spec.sources[0]?.type === "native") return true
+    return canReadHead(head, actor)
+  }
+  const catalogTools: Builder.Info["catalogTools"] = (query = {}, actor) =>
+    filterCatalogTools(
+      buildCatalogTools().filter((tool) => catalogVisible(tool, actor)),
+      query,
+    )
+  const catalogCategories: Builder.Info["catalogCategories"] = (actor) => {
+    const grouped = Map.groupBy(
+      buildCatalogTools().filter((tool) => catalogVisible(tool, actor)),
+      (tool) => tool.category,
+    )
     return [...grouped]
       .map(([name, tools]) => ({ name, count: tools.length }))
       .toSorted((left, right) => left.name.localeCompare(right.name))

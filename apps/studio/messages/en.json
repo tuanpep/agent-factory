@@ -1359,6 +1359,8 @@
       "mcp": "MCP",
       "toolbox": "Toolbox"
     },
+    "privateToolbox": "Private toolbox",
+    "privateToolboxHint": "This toolbox is private. Its name, ID and tools stay hidden.",
     "allTools": "All tools",
     "onlyTools": "Only these tools",
     "toolCoverage": "{count} selected",

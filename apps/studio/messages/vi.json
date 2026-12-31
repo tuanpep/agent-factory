@@ -1361,6 +1361,8 @@
       "mcp": "MCP",
       "toolbox": "Bộ công cụ"
     },
+    "privateToolbox": "Bộ công cụ riêng tư",
+    "privateToolboxHint": "Bộ công cụ này là riêng tư. Tên, mã và công cụ của nó được ẩn.",
     "allTools": "Tất cả công cụ",
     "onlyTools": "Chỉ các công cụ này",
     "toolCoverage": "Đã chọn {count}",
