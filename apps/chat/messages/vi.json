@@ -135,6 +135,8 @@
     "historyLabel": "Lịch sử trò chuyện",
     "library": "Thư viện",
     "directory": "Danh mục",
+    "inbox": "Hộp thư",
+    "inboxCount": "Hộp thư, {count} đang chờ",
     "libraryRecents": "Gần đây",
     "libraryArtifacts": "Tệp",
     "libraryChats": "Trò chuyện",
@@ -394,5 +396,25 @@
     "connections": "Kết nối",
     "examples": "Thử",
     "start": "Bắt đầu trò chuyện"
+  },
+  "Inbox": {
+    "title": "Hộp thư",
+    "back": "Về trò chuyện",
+    "loading": "Đang tải hộp thư",
+    "failed": "Không tải được hộp thư.",
+    "empty": "Không có gì đang chờ.",
+    "agent": "Trợ lý",
+    "changes": "Có thay đổi",
+    "reads": "Chỉ đọc",
+    "timeLeft": "Còn {time}",
+    "openConversation": "Mở cuộc trò chuyện",
+    "results": "Kết quả gần đây",
+    "noResults": "Chưa có kết quả gần đây.",
+    "group": "{count} yêu cầu giống nhau từ {agent}",
+    "expired": "Yêu cầu này đã hết hạn.",
+    "alreadyAnswered": "Đã có người trả lời.",
+    "answerFailed": "Không lưu được câu trả lời.",
+    "connection": "Yêu cầu kết nối",
+    "rejectConnection": "Từ chối kết nối"
   }
 }

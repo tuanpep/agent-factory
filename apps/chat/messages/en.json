@@ -135,6 +135,8 @@
     "historyLabel": "Chat history",
     "library": "Library",
     "directory": "Directory",
+    "inbox": "Inbox",
+    "inboxCount": "Inbox, {count} waiting",
     "libraryRecents": "Recents",
     "libraryArtifacts": "Artifacts",
     "libraryChats": "Chats",
@@ -394,5 +396,25 @@
     "connections": "Connections",
     "examples": "Try",
     "start": "Start a chat"
+  },
+  "Inbox": {
+    "title": "Inbox",
+    "back": "Back to chat",
+    "loading": "Loading the inbox",
+    "failed": "The inbox could not be loaded.",
+    "empty": "Nothing is waiting.",
+    "agent": "Agent",
+    "changes": "Changes something",
+    "reads": "Reads only",
+    "timeLeft": "{time} left",
+    "openConversation": "Open conversation",
+    "results": "Recent results",
+    "noResults": "No recent results.",
+    "group": "{count} similar requests from {agent}",
+    "expired": "This request expired.",
+    "alreadyAnswered": "Someone already answered.",
+    "answerFailed": "The answer could not be saved.",
+    "connection": "Connection request",
+    "rejectConnection": "Reject connection"
   }
 }

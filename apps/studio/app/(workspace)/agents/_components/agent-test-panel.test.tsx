@@ -319,7 +319,7 @@ it("answers an approval only when asked, and reads the run again on a conflict",
   render(<Harness />);
 
   // A reload restores the session and answers nothing by itself.
-  const allow = await screen.findByRole("button", { name: "Allow once" });
+  const allow = await screen.findByRole("button", { name: "Approve" });
   expect(screen.getByText(/A server restart ends it/)).toBeInTheDocument();
   expect(mocks.reply).not.toHaveBeenCalled();
   expect(mocks.create).not.toHaveBeenCalled();

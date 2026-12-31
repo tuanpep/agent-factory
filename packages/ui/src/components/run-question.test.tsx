@@ -46,7 +46,8 @@ it("moves focus to the next prompt, then to the run, after an answer", async () 
     ).toHaveFocus(),
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send rejection" }));
   (document.activeElement as HTMLElement).blur();
   await waitFor(() =>
     expect(screen.getByRole("group", { name: "Run" })).toHaveFocus(),

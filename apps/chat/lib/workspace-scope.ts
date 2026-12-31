@@ -37,6 +37,8 @@ const LIST_PATHS = new Set([
   "/api/knowledge/preview",
   "/api/artifacts",
   "/api/waits",
+  "/api/inbox",
+  "/api/inbox/count",
   "/api/permissions",
   "/api/permissions/rules",
   "/api/connections",

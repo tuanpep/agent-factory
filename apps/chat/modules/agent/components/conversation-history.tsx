@@ -35,12 +35,14 @@ import {
   IconArchiveOff,
   IconPinFilled,
   IconSearch,
+  IconInbox,
 } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import type { Agent } from "@xone/contracts/agent";
 import type { Session } from "@xone/contracts/session";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 
+import { client } from "@/modules/auth/client";
 import { AgentAvatar } from "./agent-avatar";
 import { SessionFilterPopover } from "./session-filter-popover";
 import {
@@ -180,6 +182,24 @@ export function ConversationHistory({
   }
 
   const startingChat = !history && !library && sessionID === null;
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => {
+    let current = true;
+    const refresh = () => {
+      void client.inbox
+        .count()
+        .then((count) => {
+          if (current) setWaiting(count.waiting);
+        })
+        .catch(() => undefined);
+    };
+    refresh();
+    const timer = setInterval(refresh, 2000);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, []);
   return (
     <Stack
       className={classes.history}
@@ -224,6 +244,15 @@ export function ConversationHistory({
             href="/directory"
             label={t("directory")}
             leftSection={<IconLibrary size={18} aria-hidden />}
+          />
+          <NavLink
+            component="a"
+            className={classes["nav-item"]}
+            href="/inbox"
+            label={
+              waiting > 0 ? t("inboxCount", { count: waiting }) : t("inbox")
+            }
+            leftSection={<IconInbox size={18} aria-hidden />}
           />
         </Stack>
       </Box>
