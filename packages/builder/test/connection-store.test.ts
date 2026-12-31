@@ -114,9 +114,25 @@ adapters.forEach(([name, skip, open]) => {
         const created = await store.create(personal)
         expect(created.revision).toBe(1)
         await store.create(shared)
+        const agentOwner = Id.create("user")
+        const agent = apiKeyRecord({
+          scope: "agent",
+          ownerID: agentOwner,
+          secretOwnerID: versionOwner,
+          secret: "AGENT_TOKEN",
+        })
+        await store.create(agent)
 
         const all = await store.list()
-        expect(all.map((record) => record.id)).toEqual([personal.id, shared.id].sort())
+        expect(all.map((record) => record.id)).toEqual([personal.id, shared.id, agent.id].sort())
+        expect(
+          await store.find({
+            toolboxID: agent.toolboxID,
+            authSchemeID: agent.authSchemeID,
+            scope: "agent",
+            ownerID: agentOwner,
+          }),
+        ).toEqual(agent)
         expect(await store.get(personal.id)).toEqual(personal)
         expect(await store.get(Id.create("connection"))).toBeUndefined()
 

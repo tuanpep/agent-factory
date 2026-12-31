@@ -65,6 +65,11 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         if ("response" in input) return input.response
         return recordResult(await app.agentRecords.update(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
       })
+      .post(Api.routes.agent.actsAsRecord.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.actsAsRecord.body)
+        if ("response" in input) return input.response
+        return recordResult(await app.agentRecords.actsAs(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
+      })
       .post(Api.routes.agent.confirmRecord.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.confirmRecord.body)
         if ("response" in input) return input.response
@@ -83,12 +88,18 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
       .post(Api.routes.agent.suspendRecord.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.suspendRecord.body)
         if ("response" in input) return input.response
-        return recordResult(await app.agentRecords.suspend(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
+        const saved = await app.agentRecords.suspend(c.req.param("agentID"), input.data, Middleware.actorOf(c))
+        if (saved && "principalID" in saved && saved.principalID)
+          await app.connections.setPrincipalDisabled(saved.principalID, true)
+        return recordResult(saved)
       })
       .post(Api.routes.agent.liftRecord.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.liftRecord.body)
         if ("response" in input) return input.response
-        return recordResult(await app.agentRecords.lift(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
+        const saved = await app.agentRecords.lift(c.req.param("agentID"), input.data, Middleware.actorOf(c))
+        if (saved && "principalID" in saved && saved.principalID)
+          await app.connections.setPrincipalDisabled(saved.principalID, false)
+        return recordResult(saved)
       })
       .post(Api.routes.agent.shutdownRecord.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.shutdownRecord.body)
@@ -102,6 +113,7 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
               .filter((key) => key.revokedAt === null)
               .map((key) => app.agentKeys.revoke(saved.agentID, key.id, actor)),
           )
+          if (saved.principalID) await app.connections.setPrincipalDisabled(saved.principalID, true)
         }
         return recordResult(saved)
       })

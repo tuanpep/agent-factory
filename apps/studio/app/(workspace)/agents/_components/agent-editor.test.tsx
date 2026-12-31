@@ -285,7 +285,7 @@ it("saves per-scheme auth modes chosen for a pinned toolbox to the draft", async
   fireEvent.click(screen.getByRole("button", { name: /^Orders v2/ }));
   const mode = await screen.findByRole("combobox", { name: "orders_key" });
   fireEvent.click(mode);
-  fireEvent.click(screen.getByText("Per user"));
+  fireEvent.click(screen.getByText("My access"));
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
 
   await waitFor(() => expect(save.requests).toHaveLength(1));

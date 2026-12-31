@@ -19,9 +19,9 @@ import { Scoring } from "./scoring"
 import { Toolbox } from "./toolbox"
 import { Transform } from "./transform"
 
-/** How a tool resolves one auth scheme: the org connection, or the connection of the run's user. */
+/** How a tool resolves one auth scheme: the org connection, the run user's connection, or the agent's own. */
 export const AuthMode = z.union([
-  z.enum(["shared", "per-user"]),
+  z.enum(["shared", "per-user", "agent"]),
   z.strictObject({ mode: z.literal("per-user"), allowShared: z.literal(true) }),
 ])
 export type AuthMode = z.infer<typeof AuthMode>
@@ -43,7 +43,8 @@ export const ToolboxRef = z.strictObject({
   discover: z.boolean().optional(),
   /**
    * Per auth scheme: `shared` uses the org connection; `per-user` uses the run user's connection and fails in a
-   * non-interactive run unless `{ mode: "per-user", allowShared: true }` explicitly allows the shared fallback.
+   * non-interactive run unless `{ mode: "per-user", allowShared: true }` explicitly allows the shared fallback;
+   * `agent` uses the agent's own connection. When a person is present, `per-user` is their access and `agent` is the agent's.
    */
   auth: z.record(Toolbox.AuthSchemeID, AuthMode).optional(),
 })

@@ -188,6 +188,11 @@ export function create({ send, read }: ClientTransport.Transport) {
           await send(Api.routes.agent.updateRecord, { params: { agentID }, body: input }),
           Api.routes.agent.updateRecord.response,
         ),
+      actsAsRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.actsAsRecord.body>) =>
+        read(
+          await send(Api.routes.agent.actsAsRecord, { params: { agentID }, body: input }),
+          Api.routes.agent.actsAsRecord.response,
+        ),
       confirmRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.confirmRecord.body>) =>
         read(
           await send(Api.routes.agent.confirmRecord, { params: { agentID }, body: input }),

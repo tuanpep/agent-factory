@@ -21,7 +21,7 @@ export const ConnectionRef = z.object({
   toolboxID: z.string(),
   authSchemeID: z.string(),
   /** Absent when there is no connection to use yet. */
-  scope: z.enum(["shared", "personal"]).optional(),
+  scope: z.enum(["shared", "personal", "agent"]).optional(),
   /** Owner of a personal connection. */
   ownerID: z.string().optional(),
   connectionID: z.string().optional(),

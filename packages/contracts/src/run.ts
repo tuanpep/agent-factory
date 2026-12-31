@@ -334,6 +334,8 @@ export const Info = z.object({
    * approvals or cancel it. Absent on runs stored before this was recorded, which only admins may act on.
    */
   userID: z.string().optional(),
+  /** The agent principal that acted. Absent on runs stored before agents had their own account, and when the agent acts as the person. */
+  principalID: z.string().optional(),
   /** The trigger that started this run, used to enforce per-trigger concurrency limits. */
   triggerID: z.string().optional(),
   /**

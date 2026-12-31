@@ -173,6 +173,7 @@ export const MATRIX: Record<string, Policy> = {
   "agent.import": "admin-recent",
   "agent.record": "authenticated",
   "agent.updateRecord": "authenticated",
+  "agent.actsAsRecord": "authenticated",
   "agent.confirmRecord": "admin",
   "agent.records": "admin",
   "agent.recordPeople": "authenticated",

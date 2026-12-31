@@ -29,6 +29,10 @@ export interface Input {
   store: TriggerStore.Store
   rateLimit: RateLimit.Store
   authorizeRunAs?: Builder.Options["authorizeRunAs"]
+  /** True when background work of this agent uses the agent's own account. */
+  actsAsAgent?: (agentID: string) => boolean
+  principalOf?: (agentID: string) => string | undefined
+  principalActive?: (principalID: string) => Promise<boolean>
   listAccounts?: Builder.Options["listAccounts"]
   workspaces: Pick<
     Workspaces.Service,
@@ -68,6 +72,12 @@ export function create(deps: Input) {
     (key.expiresAt === null || Date.parse(key.expiresAt) > Date.now()) &&
     !(await authorizeRunAs(key.createdBy, key.runAs))
   const triggerRunAsError = async (trigger: Trigger.Info) => {
+    if (deps.actsAsAgent?.(trigger.agentID)) {
+      const principal = deps.principalOf?.(trigger.agentID)
+      if (!principal || (deps.principalActive && !(await deps.principalActive(principal))))
+        return "The agent's account is not active"
+      return runAsWorkspaceError(trigger.agentID, principal)
+    }
     if (trigger.runAsBy === undefined) return "Trigger has no recorded run-as authority; save it again"
     return (await authorizeRunAs(trigger.runAsBy, trigger.runAs)) ?? runAsWorkspaceError(trigger.agentID, trigger.runAs)
   }
@@ -550,7 +560,11 @@ export function create(deps: Input) {
     if (keyID !== undefined) {
       const key = await store.getKey(keyID)
       const expired = !!key?.expiresAt && Date.parse(key.expiresAt) <= Date.now()
-      if (!key || key.revokedAt !== null || expired || (await authorizeRunAs(key.createdBy, key.runAs)))
+      if (!key || key.revokedAt !== null || expired) return "The API key that started this run is no longer valid."
+      if (run.principalID) {
+        if (deps.principalActive && !(await deps.principalActive(run.principalID)))
+          return "The API key that started this run is no longer valid."
+      } else if (await authorizeRunAs(key.createdBy, key.runAs))
         return "The API key that started this run is no longer valid."
     }
     if (run.triggerID !== undefined) {

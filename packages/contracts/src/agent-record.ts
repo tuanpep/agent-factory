@@ -70,6 +70,13 @@ export const ConfirmInput = z.object({
 })
 export type ConfirmInput = z.infer<typeof ConfirmInput>
 
+/** Switch whose access the agent uses. Switching to the agent creates its principal the first time. */
+export const ActsAsInput = z.object({
+  actsAs: ActsAs,
+  expectedRevision: z.number().int().positive(),
+})
+export type ActsAsInput = z.infer<typeof ActsAsInput>
+
 /** Why an agent is being paused, resumed, suspended, lifted or shut down. */
 export const LifecycleInput = z.object({
   reason: z.string().trim().min(1).max(500),

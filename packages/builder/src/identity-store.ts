@@ -67,6 +67,8 @@ export interface Account {
   disabled: boolean
   /** Non-signing service accounts may be selected as a run-as identity without a grant. */
   service?: boolean
+  /** Set on the principal of one shared agent. */
+  agentID?: string
   createdAt: string
   updatedAt: string
   mfa?: Mfa

@@ -15,6 +15,7 @@ export interface Account {
   name?: string
   disabled: boolean
   service?: boolean
+  agentID?: string
 }
 
 export interface Input {
@@ -31,6 +32,8 @@ export interface Input {
     version: number | null,
     hash: string | null,
   ) => Promise<unknown>
+  /** Creates the non-signing principal of one agent. */
+  createPrincipal?: (agentID: string, name: string) => Promise<string>
 }
 
 type FieldError = { path: (string | number)[]; message: string }
@@ -326,6 +329,52 @@ export async function create(deps: Input) {
     }
   }
 
+  async function setActsAs(agentID: string, input: AgentRecord.ActsAsInput, actor: Auth.Actor) {
+    const current = records.get(agentID)
+    if (!current) return undefined
+    if (!mayPause(current, actor)) throw new Access.ForbiddenError("You may not change whose access this agent uses")
+    if (current.state === "offboarded")
+      return { errors: [{ path: ["actsAs"], message: "A shut down agent cannot change whose access it uses" }] }
+    const principalID =
+      input.actsAs === "user"
+        ? current.principalID
+        : (current.principalID ??
+          (await accounts()).find((account) => account.agentID === agentID && !account.disabled)?.id ??
+          (deps.createPrincipal
+            ? await deps.createPrincipal(
+                agentID,
+                (await deps.agents.list()).find((agent) => agent.id === agentID)?.name ?? agentID,
+              )
+            : undefined))
+    if (input.actsAs === "agent" && !principalID)
+      return { errors: [{ path: ["actsAs"], message: "This install cannot create an agent account" }] }
+    try {
+      const saved = remember(
+        await deps.store.save(
+          { ...current, actsAs: input.actsAs, principalID: principalID ?? null },
+          input.expectedRevision,
+        ),
+      )
+      await deps.recordConfig(
+        "config.agent.acts_as_changed",
+        actor.id,
+        agentID,
+        saved.revision,
+        Hash.sha256({ actsAs: saved.actsAs, principalID: saved.principalID }),
+      )
+      return saved
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      await load()
+      return {
+        conflict: {
+          fields: [{ path: ["expectedRevision"], message: "The record changed; reload and retry." }],
+          current: records.get(agentID),
+        },
+      }
+    }
+  }
+
   async function confirm(agentID: string, input: AgentRecord.ConfirmInput, actor: Auth.Actor) {
     Access.requireAdmin(actor)
     const current = records.get(agentID)
@@ -383,6 +432,8 @@ export async function create(deps: Input) {
       deps.serialize(() => update(agentID, input, actor)),
     confirm: (agentID: string, input: AgentRecord.ConfirmInput, actor: Auth.Actor) =>
       deps.serialize(() => confirm(agentID, input, actor)),
+    actsAs: (agentID: string, input: AgentRecord.ActsAsInput, actor: Auth.Actor) =>
+      deps.serialize(() => setActsAs(agentID, input, actor)),
     prepareCreate,
     applyCreate,
     pause: (agentID: string, input: AgentRecord.LifecycleInput, actor: Auth.Actor) =>

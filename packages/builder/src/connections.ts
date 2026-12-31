@@ -6,6 +6,7 @@ import { Tool } from "@xone/agent/tool"
 import { Api } from "@xone/contracts/api"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
+import type { AgentRecord } from "@xone/contracts/agent-record"
 import type { Connection } from "@xone/contracts/connection"
 import { Id } from "@xone/contracts/id"
 import { Toolbox } from "@xone/contracts/toolbox"
@@ -75,6 +76,8 @@ export interface Input {
   mayManageShared?: (toolboxID: string, actor: Auth.Actor) => boolean
   placed?: (connectionID: string, toolboxID: string) => Promise<void>
   hidden?: (toolboxID: string, actor: Auth.Actor) => boolean
+  /** The agent record, read when a call chooses an agent connection. */
+  agentOf?: (agentID: string) => AgentRecord.Info | undefined
 }
 
 type ConnectionListener = () => Promise<void>
@@ -106,7 +109,7 @@ function watchConnectionWrites(store: ConnectionStore.Store, listener: Connectio
 export async function create(deps: Input) {
   const { options, secretBox, effectiveEnvFallback, secrets, sessionScoped, runSecrets, approvedInternalHosts } = deps
   const { activeHead, publishedOf, draftOf, versionsOf, serialize, changed, syncSecret, recordConfig } = deps
-  const { workspaceOf, mayManageShared, placed, hidden } = deps
+  const { workspaceOf, mayManageShared, placed, hidden, agentOf } = deps
   /** Only shared connections resolve workspace secrets; a personal one uses its owner's own. */
   const vaultOf = (record: Pick<ConnectionStore.Record, "scope" | "toolboxID">) =>
     record.scope === "shared" ? workspaceOf?.(record.toolboxID) : undefined
@@ -496,6 +499,11 @@ export async function create(deps: Input) {
       if (record.ownerID === null || (context.userID != null && context.userID !== record.ownerID))
         throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' does not belong to its user`)
     }
+    if (record.scope === "agent") {
+      const principal = await principalOfCurrentRun(context)
+      if (record.ownerID === null || principal !== record.ownerID)
+        throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' does not belong to this agent`)
+    }
     if (scheme.type === "oauth2") return resolveOAuthValue(record, scheme)
     if (!record.secret)
       throw new Tool.Error(`Connection '${record.id}' for auth scheme '${scheme.id}' has no secret reference`)
@@ -548,6 +556,42 @@ export async function create(deps: Input) {
     return usableConnection(shared, scheme, toolboxID, true)
   }
 
+  async function currentRun(context?: Toolboxes.CompileContext) {
+    const runID = context?.runID ?? sessionScoped.getStore()?.runID
+    return runID ? await options.runs.get(runID) : undefined
+  }
+
+  async function principalOfCurrentRun(context?: Toolboxes.CompileContext) {
+    const run = await currentRun(context)
+    return run?.principalID ?? null
+  }
+
+  function backgroundRun(run: { origin?: { kind: string } } | undefined) {
+    const kind = run?.origin?.kind
+    return kind === "cron" || kind === "webhook" || kind === "agent_key" || kind === "channel"
+  }
+
+  async function pickAgentConnection(
+    scheme: Toolbox.AuthScheme,
+    toolboxID: string,
+    context: Toolboxes.CompileContext,
+  ): Promise<PickedConnection> {
+    const run = await currentRun(context)
+    const agentID = run?.agentID ?? context.agentID
+    const record = agentID ? agentOf?.(agentID) : undefined
+    if (!record || record.actsAs !== "agent" || !record.principalID)
+      return { state: "missing", error: `Auth scheme '${scheme.id}' needs this agent's own connection` }
+    if (record.state === "suspended" || record.state === "offboarding" || record.state === "offboarded")
+      return { state: "disabled", error: `Connection for auth scheme '${scheme.id}' is stopped with its agent` }
+    const owned = await connectionStore.find({
+      toolboxID,
+      authSchemeID: scheme.id,
+      scope: "agent",
+      ownerID: record.principalID,
+    })
+    return usableConnection(owned, scheme, toolboxID, false)
+  }
+
   async function pickConnection(
     scheme: Toolbox.AuthScheme,
     context: Toolboxes.CompileContext,
@@ -555,6 +599,12 @@ export async function create(deps: Input) {
     const toolboxID = context.toolboxID
     if (!toolboxID) throw new Tool.Error(`Auth scheme '${scheme.id}' is not bound to a toolbox`)
     const mode = context.authModes?.[scheme.id] ?? "shared"
+    if (mode === "agent") return pickAgentConnection(scheme, toolboxID, context)
+    const run = await currentRun(context)
+    const acting = run ? agentOf?.(run.agentID) : undefined
+    // Background work of an agent that acts as itself never borrows the creator's personal connection.
+    if (acting?.actsAs === "agent" && backgroundRun(run) && mode !== "shared")
+      return pickAgentConnection(scheme, toolboxID, context)
     const perUser = mode !== "shared"
     const allowShared = typeof mode === "object" && mode.allowShared
     if (!perUser) return pickSharedConnection(scheme, toolboxID)
@@ -663,7 +713,9 @@ export async function create(deps: Input) {
     state: ConnectionState | "connected",
     toolbox: string,
   ): Promise<Pick<Tool.Target, "connect">> {
-    if ((context.authModes?.[scheme.id] ?? "shared") === "shared" || context.userID == null) return {}
+    const mode = context.authModes?.[scheme.id] ?? "shared"
+    // An agent connection is approved by an admin. The person in the run cannot supply it.
+    if (mode === "shared" || mode === "agent" || context.userID == null) return {}
     if (state === "connected" || state === "disabled") return {}
     // Saving a key again does not move a key connection to a changed scheme; signing in again does for OAuth.
     if (scheme.type !== "oauth2") return state === "outdated" ? {} : { connect: { toolbox } }
@@ -755,6 +807,8 @@ export async function create(deps: Input) {
       .filter((record) => {
         if (hidden?.(record.toolboxID, actor)) return false
         if (record.scope === "personal") return record.ownerID === actor.id || Access.isAdmin(actor)
+        if (record.scope === "agent")
+          return mayManageShared ? mayManageShared(record.toolboxID, actor) : Access.isAdmin(actor)
         return mayManageShared ? mayManageShared(record.toolboxID, actor) : Access.isAdmin(actor)
       })
       .map(connectionMetadata)
@@ -764,7 +818,7 @@ export async function create(deps: Input) {
   async function getConnection(id: string, actor: Auth.Actor): Promise<Connection.Metadata | undefined> {
     const record = await connectionStore.get(id)
     if (!record || hidden?.(record.toolboxID, actor)) return undefined
-    if (record.scope === "shared") {
+    if (record.scope === "shared" || record.scope === "agent") {
       if (!(mayManageShared ? mayManageShared(record.toolboxID, actor) : Access.isAdmin(actor))) return undefined
     } else if (!Access.canManage(record.ownerID, actor)) return undefined
     return connectionMetadata(record)
@@ -777,12 +831,20 @@ export async function create(deps: Input) {
     const found = visibleSchemeOf(actor, input.toolboxID, input.authSchemeID)
     if ("error" in found) return { errors: [{ path: ["toolboxID"], message: found.error }] }
     const scheme = found.scheme
-    if (input.scope === "shared") {
+    if (input.scope === "shared" || input.scope === "agent") {
       if (mayManageShared) {
         if (!mayManageShared(input.toolboxID, actor)) throw new Access.ForbiddenError("Workspace admin role required")
       } else Access.requireAdmin(actor)
     }
-    const ownerID = input.scope === "personal" ? actor.id : null
+    if (input.scope === "agent" && scheme.type === "oauth2")
+      return { errors: [{ path: ["scope"], message: "An agent connection uses a stored secret" }] }
+    const agentPrincipal = input.scope === "agent" ? (input.agentID ? agentOf?.(input.agentID) : undefined) : undefined
+    if (
+      input.scope === "agent" &&
+      (!agentPrincipal || agentPrincipal.actsAs !== "agent" || !agentPrincipal.principalID)
+    )
+      return { errors: [{ path: ["agentID"], message: "Switch the agent to its own access before connecting it" }] }
+    const ownerID = input.scope === "personal" ? actor.id : input.scope === "agent" ? agentPrincipal!.principalID : null
     const existing = await connectionStore.find({
       toolboxID: input.toolboxID,
       authSchemeID: input.authSchemeID,
@@ -940,7 +1002,7 @@ export async function create(deps: Input) {
     if (!entry) return undefined
     const record = entry.value
     if (hidden?.(record.toolboxID, actor)) return undefined
-    if (record.scope === "shared") {
+    if (record.scope === "shared" || record.scope === "agent") {
       if (!(mayManageShared ? mayManageShared(record.toolboxID, actor) : Access.isAdmin(actor))) return undefined
     } else if (!Access.canManage(record.ownerID, actor)) return undefined
     if (record.disabled && input.disabled === false && !Access.isAdmin(actor))
@@ -1061,7 +1123,7 @@ export async function create(deps: Input) {
   async function removeConnection(id: string, actor: Auth.Actor): Promise<boolean> {
     const record = await connectionStore.get(id)
     if (!record || hidden?.(record.toolboxID, actor)) return false
-    if (record.scope === "shared") {
+    if (record.scope === "shared" || record.scope === "agent") {
       if (!(mayManageShared ? mayManageShared(record.toolboxID, actor) : Access.isAdmin(actor))) return false
     } else if (!Access.canManage(record.ownerID, actor)) return false
     const removed = await deleteConnection(record, actor.id)
@@ -1081,6 +1143,8 @@ export async function create(deps: Input) {
       return {
         errors: [{ path: ["authSchemeID"], message: "OAuth start needs an authorization-code auth scheme" }],
       }
+    if (input.scope === "agent")
+      return { errors: [{ path: ["scope"], message: "An agent connection uses a stored secret" }] }
     if (input.scope === "shared") {
       if (mayManageShared) {
         if (!mayManageShared(input.toolboxID, actor)) throw new Access.ForbiddenError("Workspace admin role required")
@@ -1382,10 +1446,22 @@ export async function create(deps: Input) {
     remove: (id, actor) => serialize(() => removeConnection(id, actor)),
     oauthStart: (input, actor) => serialize(() => startOAuth(input, actor)),
     oauthCallback: (query) => serialize(() => finishOAuth(query)),
+    setPrincipalDisabled: (principalID, disabled) => setPrincipalConnections(principalID, disabled),
   }
 
   async function removeToolboxConnections(toolboxID: string, actorID: string) {
     for (const record of await connectionStore.list({ toolboxID })) await deleteConnection(record, actorID)
+    await refreshConnections()
+  }
+
+  /** Disable or restore every connection owned by one agent principal. */
+  async function setPrincipalConnections(principalID: string, disabled: boolean) {
+    await refreshConnections()
+    for (const entry of await connectionStore.entries()) {
+      const record = entry.value
+      if (record.scope !== "agent" || record.ownerID !== principalID || record.disabled === disabled) continue
+      await connectionStore.update({ ...record, disabled, updatedAt: new Date().toISOString() }, entry.revision)
+    }
     await refreshConnections()
   }
 
@@ -1407,5 +1483,6 @@ export async function create(deps: Input) {
     pickConnection,
     connectable,
     connectionState,
+    setPrincipalConnections,
   }
 }

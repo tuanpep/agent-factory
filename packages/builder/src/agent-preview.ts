@@ -220,7 +220,7 @@ export function create(deps: Input) {
           hidden.add("tools")
           continue
         }
-        const requires = await requirementsOf(version, pin.toolboxID, authModes.get(pin.toolboxID), actor)
+        const requires = await requirementsOf(version, pin.toolboxID, authModes.get(pin.toolboxID), actor, owner.id)
         const effect = Tool.effectOf(tool)
         const approval = approvalOf(owner, rules, tool.name, effect)
         found.push({
@@ -351,9 +351,11 @@ export function create(deps: Input) {
     toolboxID: string,
     authModes: Record<string, AgentSpecContract.AuthMode> | undefined,
     actor: Auth.Actor,
+    agentID: string,
   ): Promise<AgentPreview.Requirement[]> {
     const context: Toolboxes.CompileContext = {
       toolboxID,
+      agentID,
       userID: actor.id,
       ownerID: version.ownerID,
       envFallback: version.envFallback,
@@ -362,10 +364,11 @@ export function create(deps: Input) {
     const connections: AgentPreview.Requirement[] = []
     for (const scheme of version.spec.auth ?? []) {
       const picked = await pickConnection(scheme, context)
+      const mode = authModes?.[scheme.id] ?? "shared"
       connections.push({
         kind: "connection",
         authSchemeID: scheme.id,
-        mode: (authModes?.[scheme.id] ?? "shared") === "shared" ? "shared" : "per-user",
+        mode: mode === "shared" ? "shared" : mode === "agent" ? "agent" : "per-user",
         state: "record" in picked ? connectionState(picked.record, scheme, context) : picked.state,
       })
     }

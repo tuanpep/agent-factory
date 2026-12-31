@@ -1612,9 +1612,10 @@
     "versionLoadFailed": "Could not load published versions.",
     "authMode": {
       "title": "Auth modes",
-      "hint": "Shared uses the org connection; per user uses each run user's own connection.",
+      "hint": "Shared uses the org connection; per user uses each run user's own connection; agent uses this agent's own connection.",
       "shared": "Shared",
-      "perUser": "Per user",
+      "perUser": "My access",
+      "agent": "Agent access",
       "perUserShared": "Per user (shared fallback)",
       "sharedFallbackHint": "Shared fallback is used only for runs without a signed-in user.",
       "clientCredentialsOnlyShared": "Client-credentials schemes can only use a shared connection.",

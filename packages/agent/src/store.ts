@@ -89,6 +89,8 @@ export interface CreateInput {
   owner: string
   /** The signed-in user who started it, when there is one. */
   userID?: string
+  /** The agent principal that acted, when the agent acts as itself. */
+  principalID?: string
   /** The trigger that started it, when a trigger did; used for per-trigger concurrency limits. */
   triggerID?: string
   /** Server-set origin of the run, inherited by subagent runs. */
@@ -994,6 +996,7 @@ export function initial(input: CreateInput): Run.Info {
     parentRunID: input.parentRunID ?? null,
     sessionID: input.sessionID ?? null,
     ...(input.userID ? { userID: input.userID } : {}),
+    ...(input.principalID ? { principalID: input.principalID } : {}),
     ...(input.triggerID ? { triggerID: input.triggerID } : {}),
     ...(input.origin ? { origin: input.origin } : {}),
     ...(input.request ? { request: { caller: input.request.caller, id: input.request.id } } : {}),

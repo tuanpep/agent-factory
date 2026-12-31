@@ -24,6 +24,7 @@ import { SecretBox } from "@xone/builder/secret-box"
 import { SecretStore } from "@xone/builder/secret-store"
 import { Artifact } from "@xone/contracts/artifact"
 import { Hosts } from "@xone/contracts/hosts"
+import { Id } from "@xone/contracts/id"
 import { Knowledge } from "@xone/contracts/knowledge"
 import { AgentPlugin } from "@xone/contracts/agent-plugin"
 import { Registry } from "@xone/contracts/registry"
@@ -331,7 +332,26 @@ export async function compose(
         role: account.role,
         disabled: account.disabled,
         ...(account.service ? { service: true } : {}),
+        ...(account.agentID ? { agentID: account.agentID } : {}),
       })),
+    createAgentPrincipal: async (agentID, name) => {
+      const now = new Date().toISOString()
+      const id = Id.create("user")
+      await identity.createUser({
+        id,
+        email: `${id}@agent.invalid`,
+        name,
+        role: "contributor",
+        passwordHash: null,
+        disabled: false,
+        service: true,
+        agentID,
+        createdAt: now,
+        updatedAt: now,
+      })
+      await holder.builder?.workspaces.joinDefault(id, "viewer")
+      return id
+    },
     isAdminOwner,
     authorizeRunAs,
     activeUser: async (userID: string) => {

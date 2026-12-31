@@ -200,8 +200,18 @@ export interface Options {
   workspaceStore?: WorkspaceStore.Store
   /** Accounts used to backfill the default workspace. */
   listAccounts?: () => Promise<
-    { id: string; name: string; email: string; role: Auth.Role; disabled: boolean; service?: boolean }[]
+    {
+      id: string
+      name: string
+      email: string
+      role: Auth.Role
+      disabled: boolean
+      service?: boolean
+      agentID?: string
+    }[]
   >
+  /** Creates the non-signing principal of one shared agent. */
+  createAgentPrincipal?: (agentID: string, name: string) => Promise<string>
   /** In place of the model the config names, for tests. */
   model?: Model.Info
   /** In place of the configured embedding model, for tests. */
@@ -1003,6 +1013,8 @@ export interface Info extends Host.Info {
     oauthStart(input: Connection.OAuthStartInput, actor: Auth.Actor): Promise<OAuthStartResult>
     /** Consumes one pending attempt atomically; never trusts a user or connection ID from the query. */
     oauthCallback(query: Connection.OAuthCallbackQuery): Promise<{ ok: boolean; connection?: Connection.Metadata }>
+    /** Stop or restore the connections of one agent principal. */
+    setPrincipalDisabled(principalID: string, disabled: boolean): Promise<void>
   }
   /** Curated marketplace connectors and guided custom connection drafts. Adding copies a toolbox; it never publishes. */
   marketplace: {
@@ -1195,6 +1207,7 @@ export interface Info extends Host.Info {
     lift: AgentRecords.Service["api"]["lift"]
     shutdown: AgentRecords.Service["api"]["shutdown"]
     refusal: AgentRecords.Service["api"]["refusal"]
+    actsAs: AgentRecords.Service["api"]["actsAs"]
   }
   /**
    * Brings memory up to date with what other processes stored; `force` reloads even when no change was recorded. True
@@ -1305,6 +1318,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     serialize,
     mode: () => state.settings.governance.mode,
     recordConfig,
+    ...(input.createAgentPrincipal ? { createPrincipal: input.createAgentPrincipal } : {}),
   })
   const parts = AgentParts.create({
     items,
@@ -1492,6 +1506,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       await workspaceRef.current?.place("connection", connectionID, workspaceID)
     },
     hidden: (toolboxID, actor) => workspaceRef.current?.hides("toolbox", toolboxID, actor) ?? false,
+    agentOf: (agentID) => agentRecords.api.get(agentID),
   })
   const { connectionRecords, refreshConnections, unwatchConnections, pickConnection, connectionState } = connections
   const mcp = McpServers.pool(
@@ -1681,6 +1696,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     defaultAgentID: () => registry.default()?.id,
     resolveAgent: agents.resolveAgentFor,
     agentRefusal: (agentID) => agentRecords.api.refusal(agentID, "start"),
+    principalOf: (agentID) => {
+      const record = agentRecords.api.get(agentID)
+      return record?.actsAs === "agent" ? (record.principalID ?? undefined) : undefined
+    },
   })
   const { admitRun, requireRunRights, selectAgent } = admissions
   const automation = Triggers.create({
@@ -1688,6 +1707,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     rateLimit: options.rateLimit ?? RateLimit.memory(),
     authorizeRunAs: options.authorizeRunAs,
     listAccounts: options.listAccounts,
+    actsAsAgent: (agentID) => agentRecords.api.get(agentID)?.actsAs === "agent",
+    principalOf: (agentID) => agentRecords.api.get(agentID)?.principalID ?? undefined,
+    principalActive: async (principalID) => (await options.activeUser?.(principalID)) !== undefined,
     workspaces,
     runs,
     engine: () => host.engine,
@@ -1710,6 +1732,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       runRefusal: (run) => automation.runRefusal(run),
       agentRefusal: (agentID) => agentRecords.api.refusal(agentID, "continue"),
       startRefusal: (agentID) => agentRecords.api.refusal(agentID, "start"),
+      answersFor: (agentID) => {
+        const record = agentRecords.api.get(agentID)
+        return record ? { ownerID: record.ownerID, backupOwnerID: record.backupOwnerID } : undefined
+      },
       currentProvider,
       providers: providerRecords,
       providerKeys,
