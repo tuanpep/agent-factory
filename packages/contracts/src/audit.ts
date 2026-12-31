@@ -161,6 +161,8 @@ export const ConfigType = z.enum([
   "config.agent.lifted",
   "config.agent.shutdown",
   "config.agent.tier_changed",
+  "config.agent.access_granted",
+  "config.agent.access_revoked",
   "config.trigger.created",
   "config.trigger.updated",
   "config.trigger.removed",

@@ -45,6 +45,7 @@ export function searchHandlers(app: Builder.Info, artifacts: Artifacts.Service) 
       .filter(
         (agent) =>
           allowed.has(agent.id) &&
+          app.grants.mayUse(agent.id, actor) &&
           (!needle || agent.name.toLowerCase().includes(needle) || agent.description.toLowerCase().includes(needle)),
       )
       .slice(0, limit)

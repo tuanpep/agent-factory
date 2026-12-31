@@ -763,6 +763,7 @@ export function runnable(app: Builder.Info, caller: Caller): AgentSpec.Info[] {
   return app.agents.list().flatMap((entry) => {
     if (!Access.canRunAgent(entry.spec.id, caller.agentKey)) return []
     if (!caller.agentKey && !app.workspaces.mayRun(entry.spec.id, caller.actor)) return []
+    if (!app.grants.mayUse(entry.spec.id, caller.actor)) return []
     const spec = app.agents.runnable(entry.spec.id, caller.agentKey ? undefined : caller.actor)
     return spec && spec.mode !== "subagent" && spec.description.trim() !== "" ? [spec] : []
   })

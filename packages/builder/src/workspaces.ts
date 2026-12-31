@@ -102,6 +102,10 @@ export interface Service {
   mayManageAutomation(agentID: string, actor: Auth.Actor): boolean
   mayManageShared(toolboxID: string, actor: Auth.Actor): boolean
   memberOfAgent(agentID: string, userID: string): boolean
+  /** Whether this team is stored, whether or not workspace isolation is on. */
+  hasTeam(teamID: string): boolean
+  /** Whether this person is on the team. */
+  inTeam(teamID: string, userID: string): boolean
   listSecrets(workspaceID: string, actor: Auth.Actor): Promise<Workspace.SecretMetadata[] | undefined>
   putSecret(
     workspaceID: string,
@@ -722,6 +726,12 @@ export async function create(deps: Deps): Promise<Service> {
     mayManageShared(toolboxID, actor) {
       if (!deps.settings().workspaces.enforce) return Access.isAdmin(actor)
       return Access.workspaceAtLeast(roleOf(workspaceOf("toolbox", toolboxID), actor), "admin")
+    },
+    hasTeam(teamID) {
+      return teams.has(teamID)
+    },
+    inTeam(teamID, userID) {
+      return teamMembers.some((item) => item.teamID === teamID && item.userID === userID)
     },
     memberOfAgent(agentID, userID) {
       if (!deps.settings().workspaces.enforce) return true

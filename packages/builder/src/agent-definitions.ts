@@ -85,6 +85,10 @@ export interface Input {
       fields: { ownerID?: string; backupOwnerID: string | null; purpose: string },
     ): Promise<unknown>
   }
+  grants: {
+    opened(agentID: string): Promise<unknown>
+    removed(agentID: string): Promise<void>
+  }
   versionRecordOfAgent: (agentID: string, version: number) => AgentStore.VersionRecord | undefined
   latestVersionOfAgent: (agentID: string) => AgentStore.VersionRecord | undefined
   importTarget: <T extends { id: string }>(
@@ -320,6 +324,7 @@ export function create(deps: Input) {
         agentRouting.delete(id)
         refresh()
         await deps.agentRecords.removed(id)
+        await deps.grants.removed(id)
         await recordConfig("config.agent.removed", actor?.id ?? null, id, latest?.version ?? null, latest?.hash ?? null)
         return true
       }),
@@ -486,6 +491,7 @@ export function create(deps: Input) {
     }
     refresh()
     await deps.agentRecords.opened(entry.value.id, currentVersion !== undefined, actor)
+    if (existing === undefined) await deps.grants.opened(entry.value.id)
     if (created && "fields" in created) await deps.agentRecords.applyCreate(entry.value.id, created.fields)
     if (currentVersion) await deps.agentRecords.published(entry.value.id)
     await recordConfig(

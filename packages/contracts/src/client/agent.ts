@@ -204,6 +204,12 @@ export function create({ send, read }: ClientTransport.Transport) {
           await send(Api.routes.agent.confirmRecord, { params: { agentID }, body: input }),
           Api.routes.agent.confirmRecord.response,
         ),
+      grants: async (agentID: string) =>
+        read(await send(Api.routes.agent.grants, { params: { agentID } }), Api.routes.agent.grants.response),
+      grant: async (agentID: string, input: z.input<typeof Api.routes.agent.grant.body>) =>
+        read(await send(Api.routes.agent.grant, { params: { agentID }, body: input }), Api.routes.agent.grant.response),
+      revokeGrant: async (agentID: string, grantID: string) =>
+        void (await send(Api.routes.agent.revokeGrant, { params: { agentID, grantID } })),
       records: async () => read(await send(Api.routes.agent.records), Api.routes.agent.records.response),
       recordPeople: async () => read(await send(Api.routes.agent.recordPeople), Api.routes.agent.recordPeople.response),
       pauseRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.pauseRecord.body>) =>

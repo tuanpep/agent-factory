@@ -55,6 +55,7 @@ export const prefixes = {
   authToken: "atk",
   workspace: "wsp",
   team: "tem",
+  agentGrant: "agr",
   workspaceInvite: "win",
 } as const
 export type Kind = keyof typeof prefixes
@@ -101,6 +102,7 @@ export const OAuthRequest = schema(prefixes.oauthRequest)
 export const AuthToken = schema(prefixes.authToken)
 export const Workspace = schema(prefixes.workspace)
 export const Team = schema(prefixes.team)
+export const AgentGrant = schema(prefixes.agentGrant)
 export const WorkspaceInvite = schema(prefixes.workspaceInvite)
 
 export function create(kind: Kind) {

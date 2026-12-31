@@ -17,6 +17,7 @@ import { Store } from "@xone/agent/store"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentPreview } from "@xone/contracts/agent-preview"
 import { AgentSuggestion as AgentSuggestionContract } from "@xone/contracts/agent-suggestion"
+import type { AgentGrant } from "@xone/contracts/agent-grant"
 import type { AgentRecord } from "@xone/contracts/agent-record"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { AgentRelease } from "@xone/contracts/agent-release"
@@ -70,6 +71,9 @@ import { Definitions } from "./domains/definitions"
 import { AgentStore } from "./agent-store"
 import { AgentRecordStore } from "./agent-record-store"
 import { AgentRecords } from "./agent-records"
+import { AgentGrantStore } from "./agent-grant-store"
+import { AgentGrants } from "./agent-grants"
+
 import { Governance } from "./governance"
 import { AgentPreviews } from "./agent-preview"
 import type { Artifacts } from "./artifacts"
@@ -128,6 +132,8 @@ export interface Options {
   agents: AgentStore.Store
   /** Governance records stored beside agents. Defaults to memory. */
   agentRecords?: AgentRecordStore.Store
+  /** Who may run each agent. Defaults to memory. */
+  agentGrants?: AgentGrantStore.Store
   registry: RegistryStore.Store
   /** Files attached to skills and their extracted text. */
   files: FileStore.Store
@@ -241,6 +247,11 @@ function trackWrites(options: Options, changed: () => Promise<void>) {
     agentRecords: ChangeStore.tracked(
       options.agentRecords ?? AgentRecordStore.memory(),
       ["insertIfAbsent", "save", "remove"],
+      changed,
+    ),
+    agentGrants: ChangeStore.tracked(
+      options.agentGrants ?? AgentGrantStore.memory(),
+      ["insert", "remove", "removeByAgent", "markBackfilled"],
       changed,
     ),
     registry: ChangeStore.tracked(
@@ -1166,6 +1177,17 @@ export interface Info extends Host.Info {
   catalogTools(query?: CatalogContract.Query, actor?: Auth.Actor): CatalogContract.Tool[]
   catalogCategories(actor?: Auth.Actor, workspaceID?: string): CatalogContract.CategoryCount[]
   /** Governance records beside agents. */
+  /** Who may run each agent. */
+  grants: {
+    mayUse(agentID: string, actor: Auth.Actor | undefined): boolean
+    list(agentID: string, actor: Auth.Actor): AgentGrant.Info[] | undefined
+    grant(
+      agentID: string,
+      input: AgentGrant.Input,
+      actor: Auth.Actor,
+    ): Promise<AgentGrant.Info | { errors: { path: (string | number)[]; message: string }[] } | undefined>
+    revoke(agentID: string, grantID: string, actor: Auth.Actor): Promise<true | undefined>
+  }
   agentRecords: {
     get(agentID: string, actor?: Auth.Actor): AgentRecord.Info | undefined
     list(actor?: Auth.Actor): AgentRecord.Info[]
@@ -1699,6 +1721,17 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     resume: () => semanticMemory.resume(),
     recordConfig,
   })
+  const agentGrants = await AgentGrants.create({
+    store: options.agentGrants!,
+    agentIDs: () => [...specs.keys()],
+    maintains: (agentID, actor) => Access.canMaintain(agentMaintainers.get(agentID) ?? [], actor),
+    teamExists: (teamID) => workspaces.hasTeam(teamID),
+    inTeam: (teamID, userID) => workspaces.inTeam(teamID, userID),
+    personExists: async (userID) =>
+      ((await input.listAccounts?.()) ?? []).some((account) => account.id === userID && !account.disabled),
+    serialize,
+    recordConfig,
+  })
   const admissions = Admissions.create({
     options,
     definitions: agentMaps,
@@ -1709,6 +1742,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     defaultAgentID: () => registry.default()?.id,
     resolveAgent: agents.resolveAgentFor,
     agentRefusal: (agentID) => agentRecords.api.refusal(agentID, "start"),
+    mayUse: (agentID, userID, role) => agentGrants.mayUse(agentID, { id: userID, role }),
     principalOf: (agentID) => {
       const record = agentRecords.api.get(agentID)
       return record?.actsAs === "agent" ? (record.principalID ?? undefined) : undefined
@@ -1834,6 +1868,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     requireAgentMaintainer,
     requireAgentRead,
     agentRecords,
+    grants: agentGrants,
     versionRecordOfAgent,
     latestVersionOfAgent,
     importTarget,
@@ -2030,6 +2065,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     plugins: plugins.api,
     ...catalog.api,
     agentRecords: agentRecords.api,
+    grants: agentGrants,
     governance: {
       observe: (actor) => {
         Access.requireAdmin(actor)
@@ -2096,6 +2132,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     const previous = state.settings
     Definitions.adopt(agentMaps, nextAgents)
     await agentRecords.reload()
+    await agentGrants.reload()
     applyRegistryItems()
     state.ceiling = nextConfig.ceiling.value
     state.ceilingRevision = nextConfig.ceiling.revision
