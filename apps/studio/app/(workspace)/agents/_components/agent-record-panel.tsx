@@ -6,6 +6,7 @@ import {
   Group,
   Select,
   Stack,
+  Switch,
   Text,
   TextInput,
 } from "@mantine/core";
@@ -26,6 +27,7 @@ export function AgentRecordPanel({ agentID }: { agentID: string }) {
   const [ownerID, setOwnerID] = useState<string | null>(null);
   const [backupOwnerID, setBackupOwnerID] = useState<string | null>(null);
   const [purpose, setPurpose] = useState("");
+  const [listed, setListed] = useState(false);
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
 
@@ -35,6 +37,7 @@ export function AgentRecordPanel({ agentID }: { agentID: string }) {
     setOwnerID(next.ownerID);
     setBackupOwnerID(next.backupOwnerID);
     setPurpose(next.purpose);
+    setListed(next.listed);
   };
 
   const load = async () => {
@@ -76,6 +79,7 @@ export function AgentRecordPanel({ agentID }: { agentID: string }) {
         ...(ownerID ? { ownerID } : {}),
         backupOwnerID,
         purpose,
+        listed,
       });
       setRecord(saved);
     } catch (cause) {
@@ -131,6 +135,12 @@ export function AgentRecordPanel({ agentID }: { agentID: string }) {
         label={t("purpose")}
         value={purpose}
         onChange={(event) => setPurpose(event.currentTarget.value)}
+        disabled={!canEdit}
+      />
+      <Switch
+        label={t("listed")}
+        checked={listed}
+        onChange={(event) => setListed(event.currentTarget.checked)}
         disabled={!canEdit}
       />
       {canEdit && (

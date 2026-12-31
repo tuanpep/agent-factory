@@ -56,6 +56,8 @@ export interface Input {
   placed?: (baseID: string, actor: Auth.Actor) => Promise<void>
   authorizeCreate?: (actor: Auth.Actor) => void
   authorizeWrite?: (baseID: string, actor: Auth.Actor) => void
+  /** Extra readers granted by an approved access request. */
+  grantedRead?: (baseID: string, userID: string) => boolean
 }
 
 export async function create(deps: Input) {
@@ -64,7 +66,10 @@ export async function create(deps: Input) {
   const records = new Map<string, Knowledge.Info>()
   for (const base of await store.listBases()) records.set(base.id, base)
   const canRead = (base: Knowledge.Info, actor?: Auth.Actor) =>
-    (!actor || Access.canReadKnowledge(base, actor)) && !(actor && deps.hidden?.(base.id, actor))
+    (!actor || Access.canReadKnowledge(base, actor) || deps.grantedRead?.(base.id, actor.id) === true) &&
+    !(actor && deps.hidden?.(base.id, actor))
+  const canRetrieve = (base: Knowledge.Info, userID: string | undefined) =>
+    Access.canRetrieveKnowledge(base, userID) || (userID !== undefined && deps.grantedRead?.(base.id, userID) === true)
   const requireManage = (base: Knowledge.Info, actor: Auth.Actor) => {
     if (!Access.canManage(base.ownerID, actor))
       throw new Access.ForbiddenError("Only the knowledge base owner or an admin may change it")
@@ -219,7 +224,7 @@ export async function create(deps: Input) {
     async list({ baseIDs, userID }) {
       return baseIDs.flatMap((id) => {
         const base = records.get(id)
-        return base && Access.canRetrieveKnowledge(base, userID)
+        return base && canRetrieve(base, userID)
           ? [{ id: base.id, name: base.name, description: base.description }]
           : []
       })
@@ -227,7 +232,7 @@ export async function create(deps: Input) {
     async search({ baseIDs, userID, query, limit }) {
       const allowed = baseIDs.filter((id) => {
         const base = records.get(id)
-        return base !== undefined && Access.canRetrieveKnowledge(base, userID)
+        return base !== undefined && canRetrieve(base, userID)
       })
       if (!allowed.length) return []
       return search(allowed, query, limit)
@@ -236,7 +241,7 @@ export async function create(deps: Input) {
       const document = await store.getDocument(documentID)
       if (!document || !baseIDs.includes(document.knowledgeBaseID)) return undefined
       const base = records.get(document.knowledgeBaseID)
-      if (!base || !Access.canRetrieveKnowledge(base, userID)) return undefined
+      if (!base || !canRetrieve(base, userID)) return undefined
       const found = await store.documentPassages(documentID)
       return {
         document,
@@ -651,7 +656,7 @@ export async function create(deps: Input) {
     async excerpts(ids: readonly string[], userID: string | undefined, maxChars: number) {
       const readable = ids.flatMap((id) => {
         const base = records.get(id)
-        return base && Access.canRetrieveKnowledge(base, userID) ? [base] : []
+        return base && canRetrieve(base, userID) ? [base] : []
       })
       const documents = (await Promise.all(readable.map((base) => store.listDocuments(base.id)))).flat()
       const passages = await Promise.all(

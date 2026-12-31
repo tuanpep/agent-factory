@@ -22,5 +22,11 @@ export const Card = z.object({
   featured: z.boolean(),
   /** Present when the agent acts as itself and may see more than the person can see alone. */
   accessNote: z.string().nullable(),
+  /** False when the person may see the card and not run the agent. */
+  usable: z.boolean(),
+  /** Open request this person already sent, if any. Never names a private toolbox. */
+  openRequestID: z.string().nullable(),
+  /** True when this person can ask for a grant, a tool, or a knowledge base the agent needs. */
+  canRequest: z.boolean(),
 })
 export type Card = z.infer<typeof Card>

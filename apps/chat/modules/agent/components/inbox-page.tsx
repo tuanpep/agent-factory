@@ -9,6 +9,7 @@ import {
   Loader,
   Stack,
   Text,
+  Textarea,
   Title,
 } from "@mantine/core";
 import type { Inbox } from "@xone/contracts/inbox";
@@ -45,7 +46,9 @@ export function InboxPage() {
     setFailed(false);
     if (!previous || answering.current) return;
     const gone = previous.filter(
-      (item) => !page.items.some((entry) => entry.id === item.id),
+      (item) =>
+        item.sourceKind === "wait" &&
+        !page.items.some((entry) => entry.id === item.id),
     );
     if (gone.length === 0) return;
     const closed = await Promise.all(
@@ -82,9 +85,10 @@ export function InboxPage() {
       await client.inbox.read(item.id).catch(() => undefined);
       await load();
     } catch (cause) {
-      const closed = await client.wait
-        .settled(item.sourceID)
-        .catch(() => undefined);
+      const closed =
+        item.sourceKind === "wait"
+          ? await client.wait.settled(item.sourceID).catch(() => undefined)
+          : undefined;
       if (closed) {
         setNotice(
           closed.status === "expired" ? t("expired") : t("alreadyAnswered"),
@@ -135,16 +139,31 @@ export function InboxPage() {
       <Stack gap="xs">
         <Title order={2}>{t("results")}</Title>
         {results.length === 0 ? <Text c="dimmed">{t("noResults")}</Text> : null}
-        {results.map((item) => (
-          <Group key={item.id} justify="space-between">
-            <Text size="sm">{item.agent ?? t("agent")}</Text>
-            {item.sessionID ? (
-              <Anchor href={`/${conversationHref(item.sessionID)}`}>
-                {t("openConversation")}
-              </Anchor>
-            ) : null}
-          </Group>
-        ))}
+        {results.map((item) =>
+          item.access ? (
+            <Stack key={item.id} gap={4}>
+              <Text size="sm">
+                {item.access.state === "approved"
+                  ? t("accessApproved", { agent: item.access.agentName })
+                  : t("accessDeclined", { agent: item.access.agentName })}
+              </Text>
+              {item.access.decisionNote ? (
+                <Text size="sm" c="dimmed">
+                  {item.access.decisionNote}
+                </Text>
+              ) : null}
+            </Stack>
+          ) : (
+            <Group key={item.id} justify="space-between">
+              <Text size="sm">{item.agent ?? t("agent")}</Text>
+              {item.sessionID ? (
+                <Anchor href={`/${conversationHref(item.sessionID)}`}>
+                  {t("openConversation")}
+                </Anchor>
+              ) : null}
+            </Group>
+          ),
+        )}
       </Stack>
     </Stack>
   );
@@ -167,9 +186,11 @@ function InboxCard({
         <Text size="sm" fw={600}>
           {item.agent ?? t("agent")}
         </Text>
-        <Badge variant="light">
-          {effect === "unsafe" ? t("changes") : t("reads")}
-        </Badge>
+        {item.kind !== "access" ? (
+          <Badge variant="light">
+            {effect === "unsafe" ? t("changes") : t("reads")}
+          </Badge>
+        ) : null}
         {left ? <Text size="sm">{t("timeLeft", { time: left })}</Text> : null}
         {item.sessionID ? (
           <Anchor size="sm" href={`/${conversationHref(item.sessionID)}`}>
@@ -225,11 +246,76 @@ function InboxCard({
           }
         />
       ) : null}
+      {item.kind === "access" && item.access ? (
+        <AccessDecision item={item} onAnswer={onAnswer} />
+      ) : null}
       {item.kind !== "approval" &&
       item.kind !== "question" &&
-      item.kind !== "connection" ? (
+      item.kind !== "connection" &&
+      item.kind !== "access" ? (
         <Text size="sm">{wait?.tool ?? item.kind}</Text>
       ) : null}
+    </Stack>
+  );
+}
+
+function AccessDecision({
+  item,
+  onAnswer,
+}: {
+  item: Inbox.Info;
+  onAnswer: (send: () => Promise<unknown>) => Promise<void>;
+}) {
+  const t = useTranslations("Inbox");
+  const [note, setNote] = useState("");
+  const access = item.access;
+  if (!access) return null;
+  return (
+    <Stack gap="xs">
+      <Text size="sm">
+        {t("accessAsk", {
+          name: access.requesterName,
+          agent: access.agentName,
+        })}
+      </Text>
+      <Text size="sm">{access.reason}</Text>
+      <Textarea
+        label={t("accessNote")}
+        value={note}
+        onChange={(event) => setNote(event.currentTarget.value)}
+        maxLength={500}
+        minRows={2}
+        autosize
+      />
+      <Group>
+        <Button
+          size="xs"
+          onClick={() =>
+            void onAnswer(() =>
+              client.approval.approve(
+                access.id,
+                note.trim() ? { note: note.trim() } : {},
+              ),
+            )
+          }
+        >
+          {t("accessApprove")}
+        </Button>
+        <Button
+          size="xs"
+          variant="default"
+          onClick={() =>
+            void onAnswer(() =>
+              client.approval.reject(
+                access.id,
+                note.trim() ? { note: note.trim() } : {},
+              ),
+            )
+          }
+        >
+          {t("accessDecline")}
+        </Button>
+      </Group>
     </Stack>
   );
 }

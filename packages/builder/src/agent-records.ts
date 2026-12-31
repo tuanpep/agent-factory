@@ -60,6 +60,7 @@ export function proposed(input: { agentID: string; published: boolean; ownerID: 
     reviewDue: null,
     lastUsedAt: null,
     statusReason: null,
+    listed: false,
     revision: 1,
   }
 }
@@ -257,6 +258,7 @@ export async function create(deps: Input) {
             ownerID,
             backupOwnerID,
             purpose: input.purpose ?? current.purpose,
+            listed: input.listed ?? current.listed,
             ownerConfirmedAt: ownerChanged ? null : current.ownerConfirmedAt,
           },
           input.expectedRevision,
@@ -271,8 +273,17 @@ export async function create(deps: Input) {
           ownerID: saved.ownerID,
           backupOwnerID: saved.backupOwnerID,
           purpose: saved.purpose,
+          listed: saved.listed,
         }),
       )
+      if (saved.listed !== current.listed)
+        await deps.recordConfig(
+          "config.agent.listed_changed",
+          actor.id,
+          agentID,
+          saved.revision,
+          Hash.sha256({ listed: saved.listed }),
+        )
       return saved
     } catch (cause) {
       if (!(cause instanceof Revision.ConflictError)) throw cause

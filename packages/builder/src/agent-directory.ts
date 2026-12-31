@@ -12,13 +12,16 @@ import { Governance } from "./governance"
 
 const OPEN = new Set<AgentRecord.State>(["active", "probation"])
 
-/** Cards for published agents this person may run. Paused, unpublished and ungranted agents are left out. */
+/** Cards for published agents this person may run, or listed agents they may see and request. Hidden agents never appear. */
 export async function list(input: {
   agents: Agent.Info[]
   spec(agentID: string): AgentSpec.Info | undefined
   published(agentID: string): boolean
   record(agentID: string): AgentRecord.Info | undefined
   mayUse(agentID: string, actor: Auth.Actor): boolean
+  maySee(agentID: string, actor: Auth.Actor): boolean
+  openRequestID(agentID: string, actor: Auth.Actor): string | undefined
+  canRequest(agentID: string, actor: Auth.Actor): boolean
   mayUseToolbox(toolboxID: string, actor: Access.Person): boolean
   accounts(): Promise<{ id: string; name: string }[]>
   featured: readonly string[]
@@ -33,8 +36,14 @@ export async function list(input: {
       const record = input.record(agent.id)
       const spec = input.spec(agent.id)
       if (!record || !spec || !input.published(agent.id) || !OPEN.has(record.state)) return []
-      if (!input.mayUse(agent.id, input.actor)) return []
-      const card = { ...describe(agent, spec, record, people, input), featured: featured.has(agent.id) }
+      if (!input.maySee(agent.id, input.actor)) return []
+      const card = {
+        ...describe(agent, spec, record, people, input),
+        featured: featured.has(agent.id),
+        usable: input.mayUse(agent.id, input.actor),
+        openRequestID: input.openRequestID(agent.id, input.actor) ?? null,
+        canRequest: input.canRequest(agent.id, input.actor),
+      }
       if (needle && !matches(card, needle)) return []
       return [card]
     })
@@ -83,6 +92,9 @@ function describe(
     examples,
     actsAs: record.actsAs,
     featured: false,
+    usable: true,
+    openRequestID: null,
+    canRequest: false,
     accessNote:
       record.actsAs === "agent"
         ? "This agent uses its own access. It may see more than you can see on your own."

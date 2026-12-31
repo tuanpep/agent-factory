@@ -1370,6 +1370,7 @@
     "owner": "Owner",
     "backupOwner": "Backup owner",
     "purpose": "Purpose",
+    "listed": "Show in the directory to people who cannot use it",
     "ownerUnconfirmed": "Owner not confirmed",
     "saveRecord": "Save owner and purpose",
     "confirmOwner": "Confirm owner",

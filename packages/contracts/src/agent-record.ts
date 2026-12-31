@@ -40,6 +40,11 @@ export const Info = z.object({
   lastUsedAt: z.string().nullable(),
   /** Private reason for a pause, suspension or shutdown. Run callers are told only that the agent is unavailable. */
   statusReason: z.string().nullable().default(null),
+  /**
+   * Whether people without a grant may see this agent in the directory. Default is false, so a hidden agent never
+   * appears. Seeing it does not let them run it.
+   */
+  listed: z.boolean().default(false),
   revision: z.number().int().positive(),
 })
 export type Info = z.infer<typeof Info>
@@ -58,11 +63,19 @@ export const UpdateInput = z
     ownerID: Id.User.optional(),
     backupOwnerID: Id.User.nullable().optional(),
     purpose: z.string().trim().max(500).optional(),
+    listed: z.boolean().optional(),
     expectedRevision: z.number().int().positive(),
   })
-  .refine((input) => input.ownerID !== undefined || input.backupOwnerID !== undefined || input.purpose !== undefined, {
-    message: "Change the owner, backup or purpose",
-  })
+  .refine(
+    (input) =>
+      input.ownerID !== undefined ||
+      input.backupOwnerID !== undefined ||
+      input.purpose !== undefined ||
+      input.listed !== undefined,
+    {
+      message: "Change the owner, backup, purpose or directory listing",
+    },
+  )
 export type UpdateInput = z.infer<typeof UpdateInput>
 
 /** Confirm the current owner, optionally naming a new one in the same step. */

@@ -15,6 +15,7 @@ const {
   inbox,
   secret,
   memory,
+  approval,
 } = Api.routes;
 
 /** Every call Chat makes. Building agents, the registry and the ceiling are Studio's, so they are not forwarded. */
@@ -49,6 +50,8 @@ const allowed = [
   auth.acceptReset,
   agent.list,
   agent.directory,
+  agent.requestAccess,
+  agent.accessRequests,
   artifact.list,
   artifact.link,
   artifact.download,
@@ -83,6 +86,8 @@ const allowed = [
   inbox.count,
   inbox.get,
   inbox.read,
+  approval.approve,
+  approval.reject,
   permission.rules,
   permission.forget,
   connection.list,

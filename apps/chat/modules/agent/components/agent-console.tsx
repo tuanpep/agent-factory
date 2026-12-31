@@ -24,9 +24,10 @@ import { DuckMark } from "@xone/ui/components/duck-mark";
 import { SettingsDialog } from "@xone/ui/components/settings-dialog";
 import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { accountSettings } from "@/app/_components/account-source";
+import { client } from "@/modules/auth/client";
 import { ReauthDialog } from "@/modules/auth/reauth-dialog";
 import { SecurityDialog } from "@/modules/auth/security-dialog";
 
@@ -67,6 +68,10 @@ export function AgentConsole() {
   const sessionID = history || library ? null : search.get("chat");
   const state = useAgentRuns(sessionID, history);
   const [chosen, setChosen] = useState<string | null>(null);
+  const [listedOnly, setListedOnly] = useState<{
+    id: string;
+    openRequestID: string | null;
+  } | null>(null);
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [sendingKey, setSendingKey] = useState<string | null>(null);
   const [stopAttempts, setStopAttempts] = useState(
@@ -90,6 +95,28 @@ export function AgentConsole() {
   const key = history ? "runs" : library ? "library" : (sessionID ?? "new");
   const session = state.session;
   const wanted = search.get("agent");
+  useEffect(() => {
+    if (!wanted || state.agents.some((item) => item.id === wanted)) {
+      setListedOnly(null);
+      return;
+    }
+    let current = true;
+    void client.agent
+      .directory()
+      .then((cards) => {
+        if (!current) return;
+        const card = cards.find((item) => item.id === wanted && !item.usable);
+        setListedOnly(
+          card ? { id: card.id, openRequestID: card.openRequestID } : null,
+        );
+      })
+      .catch(() => {
+        if (current) setListedOnly(null);
+      });
+    return () => {
+      current = false;
+    };
+  }, [wanted, state.agents]);
   const startingChat = !history && !library && sessionID === null;
   const assistant = state.defaultAgent
     ? state.agents.find((item) => item.name === state.defaultAgent)
@@ -105,9 +132,11 @@ export function AgentConsole() {
     key: "chat-assistant-seen",
     defaultValue: false,
   });
-  const composerAgent = startingChat
-    ? agent
-    : (state.agents.find((item) => item.id === session?.agentID) ?? agent);
+  const composerAgent = listedOnly
+    ? undefined
+    : startingChat
+      ? agent
+      : (state.agents.find((item) => item.id === session?.agentID) ?? agent);
   const title = library
     ? t("library")
     : history
@@ -395,16 +424,19 @@ export function AgentConsole() {
             )}
           </Group>
 
-          {startingChat && assistant && agent?.id === assistant.id && !assistantSeen && (
-            <Alert
-              color="blue"
-              mb="sm"
-              withCloseButton
-              onClose={() => setAssistantSeen(true)}
-            >
-              {t("assistantIntro", { name: assistant.name })}
-            </Alert>
-          )}
+          {startingChat &&
+            assistant &&
+            agent?.id === assistant.id &&
+            !assistantSeen && (
+              <Alert
+                color="blue"
+                mb="sm"
+                withCloseButton
+                onClose={() => setAssistantSeen(true)}
+              >
+                {t("assistantIntro", { name: assistant.name })}
+              </Alert>
+            )}
           {assistantMissing && (
             <Alert color="yellow" mb="sm">
               {t("assistantMissing")}
@@ -437,6 +469,8 @@ export function AgentConsole() {
             draftKey={key}
             sessionID={sessionID}
             agent={composerAgent}
+            requestAgentID={listedOnly?.id}
+            requestOpenID={listedOnly?.openRequestID}
             busy={busy}
             state={state}
             navigate={navigate}

@@ -10,6 +10,7 @@ import { useChatDraft } from "../lib/use-chat-draft";
 import type { useAgentRuns } from "../lib/use-agent-runs";
 import { AiDisclosure } from "./ai-disclosure";
 import type { RunStop } from "./run-actions";
+import { AccessRequestForm } from "./access-request-form";
 import { TaskComposer } from "./task-composer";
 import classes from "./workspace.module.css";
 
@@ -18,6 +19,8 @@ export function ChatFooter({
   draftKey,
   sessionID,
   agent,
+  requestAgentID,
+  requestOpenID,
   busy,
   state,
   navigate,
@@ -33,6 +36,8 @@ export function ChatFooter({
   draftKey: string;
   sessionID: string | null;
   agent: ReturnType<typeof useAgentRuns>["agents"][number] | undefined;
+  requestAgentID?: string | null;
+  requestOpenID?: string | null;
   busy: boolean;
   state: ReturnType<typeof useAgentRuns>;
   navigate: (href: string) => void;
@@ -152,6 +157,18 @@ export function ChatFooter({
               : null
           }
         />
+        {requestAgentID ? (
+          <AccessRequestForm
+            agentID={requestAgentID}
+            openRequestID={requestOpenID}
+          />
+        ) : null}
+        {!requestAgentID &&
+        currentIssue?.kind === "rejected" &&
+        currentIssue.message === "You cannot use this agent" &&
+        agent ? (
+          <AccessRequestForm agentID={agent.id} />
+        ) : null}
         <AiDisclosure />
       </Stack>
     </Box>

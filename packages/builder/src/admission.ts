@@ -34,6 +34,8 @@ export interface Deps {
   agentRefusal?: (agentID: string) => string | undefined
   /** Whether this person may run the agent. A missing grant is refused without naming the agent. */
   mayUse?: (agentID: string, userID: string, role: Access.Person["role"]) => boolean
+  /** Listed agents a person may see and not run. A hidden agent stays unnamed. */
+  maySee?: (agentID: string, userID: string, role: Access.Person["role"]) => boolean
   /** The principal a run acts as, when the agent acts as itself. */
   principalOf?: (agentID: string) => string | undefined
 }
@@ -135,8 +137,10 @@ export function create(deps: Deps) {
     const spec = agentID === undefined ? undefined : specs.get(agentID)
     const account = trigger ? await deps.options.activeUser?.(trigger.runAs) : undefined
     const runner = person?.actor ?? (trigger ? { id: trigger.runAs, role: account?.role ?? "contributor" } : undefined)
-    if (spec && runner && deps.mayUse && !deps.mayUse(spec.id, runner.id, runner.role))
+    if (spec && runner && deps.mayUse && !deps.mayUse(spec.id, runner.id, runner.role)) {
+      if (deps.maySee?.(spec.id, runner.id, runner.role)) throw new Access.ForbiddenError("You cannot use this agent")
       throw new Engine.UnknownError("No agent you can use has that ID")
+    }
     if (spec) requireRunRights(spec, person, draft)
     if (spec) {
       const refusal = deps.agentRefusal?.(spec.id)
@@ -185,7 +189,9 @@ export function create(deps: Deps) {
     if (!agent && person && workspaces.enforced() && !Access.isAdmin(person.actor))
       throw new Engine.UnknownError(
         spec && deps.mayUse && !deps.mayUse(spec.id, person.actor.id, person.actor.role)
-          ? "No agent you can use has that ID"
+          ? deps.maySee?.(spec.id, person.actor.id, person.actor.role)
+            ? "You cannot use this agent"
+            : "No agent you can use has that ID"
           : spec
             ? "This agent has no runnable configuration for that selection"
             : `Unknown agent '${agentID ?? ""}'`,

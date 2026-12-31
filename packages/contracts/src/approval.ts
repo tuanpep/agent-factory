@@ -11,7 +11,7 @@ import { Id } from "./id"
 export const Kind = z.enum(["agent", "toolbox", "library", "access", "promotion", "hiring", "provider"])
 export type Kind = z.infer<typeof Kind>
 
-export const LIVE_KINDS = ["agent", "toolbox", "library"] as const satisfies readonly Kind[]
+export const LIVE_KINDS = ["agent", "toolbox", "library", "access"] as const satisfies readonly Kind[]
 
 export const State = z.enum(["pending", "approved", "rejected", "superseded"])
 export type State = z.infer<typeof State>
