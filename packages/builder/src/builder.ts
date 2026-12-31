@@ -1189,6 +1189,12 @@ export interface Info extends Host.Info {
         }
       | undefined
     >
+    pause: AgentRecords.Service["api"]["pause"]
+    resume: AgentRecords.Service["api"]["resume"]
+    suspend: AgentRecords.Service["api"]["suspend"]
+    lift: AgentRecords.Service["api"]["lift"]
+    shutdown: AgentRecords.Service["api"]["shutdown"]
+    refusal: AgentRecords.Service["api"]["refusal"]
   }
   /**
    * Brings memory up to date with what other processes stored; `force` reloads even when no change was recorded. True
@@ -1674,6 +1680,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     automation: () => automation,
     defaultAgentID: () => registry.default()?.id,
     resolveAgent: agents.resolveAgentFor,
+    agentRefusal: (agentID) => agentRecords.api.refusal(agentID, "start"),
   })
   const { admitRun, requireRunRights, selectAgent } = admissions
   const automation = Triggers.create({
@@ -1701,6 +1708,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       workspaces,
       draftRefusal,
       runRefusal: (run) => automation.runRefusal(run),
+      agentRefusal: (agentID) => agentRecords.api.refusal(agentID, "continue"),
+      startRefusal: (agentID) => agentRecords.api.refusal(agentID, "start"),
       currentProvider,
       providers: providerRecords,
       providerKeys,
@@ -1759,6 +1768,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     redactionValues,
     requireMaintainer: requireAgentMaintainer,
     serialize,
+    agentRefusal: (agentID) => agentRecords.api.refusal(agentID, "start"),
+    authorize: async (run) => agentRecords.api.refusal(run.agentID, "continue"),
   })
 
   const definitions = AgentDefinitions.create({

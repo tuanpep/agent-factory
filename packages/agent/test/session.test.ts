@@ -373,7 +373,10 @@ describe("sessions", () => {
     const second = await engine.run({ task: "second", sessionID: session.id })
     expect(second.status).toBe("completed")
     expect(scripted.requests[1]!.messages[0]!.content).toContain("You help v1.")
-    expect(selectors.at(-1)).toEqual({ version: 1, policyPins: [policyV1] })
+    expect(selectors.filter((selector) => selector !== undefined).at(-1)).toEqual({
+      version: 1,
+      policyPins: [policyV1],
+    })
 
     const byVersion = await engine.run({ task: "version", agentID: "assistant", version: 2 })
     expect(byVersion.status).toBe("completed")

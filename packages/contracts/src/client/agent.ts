@@ -195,6 +195,31 @@ export function create({ send, read }: ClientTransport.Transport) {
         ),
       records: async () => read(await send(Api.routes.agent.records), Api.routes.agent.records.response),
       recordPeople: async () => read(await send(Api.routes.agent.recordPeople), Api.routes.agent.recordPeople.response),
+      pauseRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.pauseRecord.body>) =>
+        read(
+          await send(Api.routes.agent.pauseRecord, { params: { agentID }, body: input }),
+          Api.routes.agent.pauseRecord.response,
+        ),
+      resumeRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.resumeRecord.body>) =>
+        read(
+          await send(Api.routes.agent.resumeRecord, { params: { agentID }, body: input }),
+          Api.routes.agent.resumeRecord.response,
+        ),
+      suspendRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.suspendRecord.body>) =>
+        read(
+          await send(Api.routes.agent.suspendRecord, { params: { agentID }, body: input }),
+          Api.routes.agent.suspendRecord.response,
+        ),
+      liftRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.liftRecord.body>) =>
+        read(
+          await send(Api.routes.agent.liftRecord, { params: { agentID }, body: input }),
+          Api.routes.agent.liftRecord.response,
+        ),
+      shutdownRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.shutdownRecord.body>) =>
+        read(
+          await send(Api.routes.agent.shutdownRecord, { params: { agentID }, body: input }),
+          Api.routes.agent.shutdownRecord.response,
+        ),
     },
 
     agentTest: {

@@ -244,6 +244,41 @@ export const agent = {
     path: "/api/agent-record-people",
     response: z.array(AgentRecord.Person),
   },
+  /** Stop new runs. Runs already going finish. */
+  pauseRecord: {
+    method: "POST",
+    path: "/api/agents/:agentID/record/pause",
+    body: AgentRecord.LifecycleInput,
+    response: AgentRecord.Info,
+  },
+  /** Let a paused agent start again. */
+  resumeRecord: {
+    method: "POST",
+    path: "/api/agents/:agentID/record/resume",
+    body: AgentRecord.LifecycleInput,
+    response: AgentRecord.Info,
+  },
+  /** Stop new runs and runs already going, before their next step. */
+  suspendRecord: {
+    method: "POST",
+    path: "/api/agents/:agentID/record/suspend",
+    body: AgentRecord.LifecycleInput,
+    response: AgentRecord.Info,
+  },
+  /** Let a suspended agent start again. */
+  liftRecord: {
+    method: "POST",
+    path: "/api/agents/:agentID/record/lift",
+    body: AgentRecord.LifecycleInput,
+    response: AgentRecord.Info,
+  },
+  /** End the agent for good. The record stays. */
+  shutdownRecord: {
+    method: "POST",
+    path: "/api/agents/:agentID/record/shutdown",
+    body: AgentRecord.LifecycleInput,
+    response: AgentRecord.Info,
+  },
 } as const
 
 export const agentTest = {

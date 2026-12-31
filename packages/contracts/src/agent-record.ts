@@ -36,6 +36,8 @@ export const Info = z.object({
   lastReviewedAt: z.string().nullable(),
   reviewDue: z.string().nullable(),
   lastUsedAt: z.string().nullable(),
+  /** Private reason for a pause, suspension or shutdown. Run callers are told only that the agent is unavailable. */
+  statusReason: z.string().nullable().default(null),
   revision: z.number().int().positive(),
 })
 export type Info = z.infer<typeof Info>
@@ -67,6 +69,13 @@ export const ConfirmInput = z.object({
   ownerID: Id.User.optional(),
 })
 export type ConfirmInput = z.infer<typeof ConfirmInput>
+
+/** Why an agent is being paused, resumed, suspended, lifted or shut down. */
+export const LifecycleInput = z.object({
+  reason: z.string().trim().min(1).max(500),
+  expectedRevision: z.number().int().positive(),
+})
+export type LifecycleInput = z.infer<typeof LifecycleInput>
 
 /** An active person who may own an agent. */
 export const Person = z.object({

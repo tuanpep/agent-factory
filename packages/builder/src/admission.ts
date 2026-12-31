@@ -30,6 +30,8 @@ export interface Deps {
   automation: () => Pick<ReturnType<typeof Triggers.create>, "constrain" | "assertRepeatable">
   defaultAgentID: () => string | undefined
   resolveAgent: (agentID: string, selector?: AgentSelector) => Promise<Agent.Info | undefined>
+  /** Why this agent may not start a run. */
+  agentRefusal?: (agentID: string) => string | undefined
 }
 
 export function create(deps: Deps) {
@@ -128,6 +130,10 @@ export function create(deps: Deps) {
 
     const spec = agentID === undefined ? undefined : specs.get(agentID)
     if (spec) requireRunRights(spec, person, draft)
+    if (spec) {
+      const refusal = deps.agentRefusal?.(spec.id)
+      if (refusal) throw new Access.ForbiddenError(refusal)
+    }
 
     // The engine keeps these pins over anything the request names, so a different name is refused, not dropped.
     const held = session && Engine.sessionPin(session, previous)

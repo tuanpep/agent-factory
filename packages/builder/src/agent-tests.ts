@@ -13,6 +13,7 @@ import { AgentTest } from "@xone/contracts/agent-test"
 import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
 import type { Registry } from "@xone/contracts/registry"
+import type { Run } from "@xone/contracts/run"
 import { Release as ReleaseContract } from "@xone/contracts/release"
 import type { Settings } from "@xone/contracts/settings"
 
@@ -78,6 +79,10 @@ export interface Input {
   redactionValues: () => string[]
   requireMaintainer: (agentID: string, actor: Auth.Actor) => void
   serialize: <T>(task: () => Promise<T>) => Promise<T>
+  /** Why this agent may not start a Studio test. */
+  agentRefusal?: (agentID: string) => string | undefined
+  /** Why a Studio test that is already going must stop before its next step. */
+  authorize?: (run: Run.Info) => Promise<string | undefined>
 }
 
 export function create(deps: Input) {
@@ -319,6 +324,8 @@ export function create(deps: Input) {
     const testHost = Host.create(deps.config, testAgents, {
       currentProvider: deps.currentProvider,
       store: testStore,
+      ...(deps.agentRefusal ? { agentRefusal: deps.agentRefusal } : {}),
+      ...(deps.authorize ? { authorize: deps.authorize } : {}),
       workspaceFiles: async (runID) =>
         (await isolation.artifacts.listWorkspace(runID)).map((file) => ({
           filename: file.filename,
