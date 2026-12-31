@@ -1,8 +1,20 @@
 # Agent marketplace
 
-Status: approved to build on 2026-12-25, with every recommendation under "Decisions" accepted. Tracked as
-`agent_playground-13u`. Written against `feat/yellow-duck-brand` at `9e95977` plus its uncommitted changes, from source;
-findings marked "ran" were also reproduced against the real builder with memory stores.
+Status: **paused** on 2026-12-31. Do not build from this proposal. It was approved on 2026-12-25, with every
+recommendation under "Decisions" accepted, and tracked as `agent_playground-13u`. Written against
+`feat/yellow-duck-brand` at `9e95977` plus its uncommitted changes, from source; findings marked "ran" were also
+reproduced against the real builder with memory stores.
+
+[ADR 004](../redesign/06-adrs/004-one-record-across-graduation.md) replaces sharing by copy: sharing an agent keeps the
+same record. See conflict C1 in [open questions](../redesign/07-open-questions.md).
+
+| Part                                                                        | Now                                                                          |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Finding 1, draft runs and toolbox access                                    | Fixed                                                                        |
+| Listings, submissions, review, snapshots, installs, update notices          | Not built. Sharing an agent follows ADR 004                                  |
+| Snapshot format, secret checks, hiding what a viewer cannot read, readiness | May be reused, smaller, for internal department templates (roadmap step 6.8) |
+
+`packages/builder/src/marketplace.ts` and the `/api/marketplace` routes are the connector catalog, not this proposal.
 
 ## Summary
 
@@ -245,24 +257,18 @@ return. Copy goes in `en.json` and `vi.json`.
 
 ## Slices
 
-| #         | Slice                                                      | Done when                                                                                                                       |
-| --------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| 0 (built) | Draft toolbox access, masked errors and a filtered catalog | Finding 1 has a failing test that now passes, for new, continued and unpublished-fallback runs, and again before each tool call |
-| 1 (built) | Contracts and stores                                       | Both adapters pass one contract suite, including races                                                                          |
-| 2 (built) | Submit and review                                          | API and Studio work; snapshot survives edits and deletion of its source                                                         |
-| 3 (built) | Browse and install                                         | Two users complete submit → approve → find → install → edit → publish → run                                                     |
-| 4 (built) | Update notices                                             | Notice, diff and separate copy                                                                                                  |
+| #   | Slice                                                      | State                                                               | Done when                                                                                                                       |
+| --- | ---------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 0   | Draft toolbox access, masked errors and a filtered catalog | Access checks and masked errors built. Filtered catalog: see AGE-91 | Finding 1 has a failing test that now passes, for new, continued and unpublished-fallback runs, and again before each tool call |
+| 1   | Contracts and stores                                       | Not built                                                           | Both adapters pass one contract suite, including races                                                                          |
+| 2   | Submit and review                                          | Not built                                                           | API and Studio work; snapshot survives edits and deletion of its source                                                         |
+| 3   | Browse and install                                         | Not built                                                           | Two users complete submit → approve → find → install → edit → publish → run                                                     |
+| 4   | Update notices                                             | Not built                                                           | Notice, diff and separate copy                                                                                                  |
 
-As built, slice 3 differs in two places. A knowledge base the installer cannot read is left out of the copy instead of
-keeping its ID, because a draft run would name it to the model. Publishing a copy that still refers to a hidden toolbox
-fails with the masked message slice 0 gives ("A tool you may not see cannot be used") rather than "Unknown toolbox".
+Earlier versions of this page marked slices 0 to 4 as built and described how slices 3 and 4 differed from the design.
+The code for slices 1 to 4 is in no branch or commit of this repository, so it was never pushed or merged here.
 
-As built, slice 4 differs in two places. Once a listing is unlisted, `origin` answers `{ listed: false }` and nothing
-else, for everyone. The diff compares the fields of the two filtered views and leaves out `hidden`, so a change in an
-unreadable resource shows as no change at all.
-
-The logic lives in `packages/builder/src/marketplace.ts`, given its dependencies by `builder.ts` as `channels.ts` and
-`integrations.ts` are.
+The draft access checks of slice 0 are tracked as done in AGE-89 and AGE-90.
 
 ## Decisions (all accepted as recommended)
 
