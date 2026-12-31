@@ -37,6 +37,7 @@ export async function admin(identity: IdentityStore.Store, env: Record<string, s
     email: parsed.data.email,
     name: parsed.data.name,
     role: parsed.data.role,
+    approver: true,
     passwordHash: await Password.hash(passwordCheck.data),
     disabled: false,
     createdAt: now,

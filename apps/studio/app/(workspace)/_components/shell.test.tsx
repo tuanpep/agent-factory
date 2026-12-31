@@ -147,11 +147,7 @@ it("shows admins the Admin switch and keeps company pages out of Studio", () => 
     "href",
     "/admin",
   );
-  const operate = screen.getByRole("group", { name: "Operate" });
-  expect(
-    within(operate).getByRole("link", { name: "Reviews" }),
-  ).toHaveAttribute("href", "/reviews");
-  for (const hidden of ["Limits", "Models", "People", "Settings"]) {
+  for (const hidden of ["Limits", "Models", "People", "Settings", "Reviews"]) {
     expect(screen.queryByRole("link", { name: hidden })).toBeNull();
   }
 });

@@ -39,7 +39,6 @@ it("shows admins Studio destinations and no Admin pages", () => {
     "/registry",
     "/knowledge",
     "/audit/runs",
-    "/reviews",
     "/usage",
   ]);
 });

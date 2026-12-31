@@ -1,0 +1,163 @@
+export * as Approvals from "./approvals"
+
+import { Approval } from "@xone/contracts/approval"
+import type { Auth } from "@xone/contracts/auth"
+import type { ToolboxReview } from "@xone/contracts/toolbox-review"
+
+import { Access } from "./access"
+import type { AgentStore } from "./agent-store"
+import type { Builder } from "./builder"
+import type { RegistryStore } from "./registry-store"
+
+type FieldError = { path: (string | number)[]; message: string }
+
+export type Decided =
+  { item: Approval.Item } | { errors: FieldError[] } | { conflict: { fields: FieldError[]; current: unknown } }
+
+export interface Input {
+  agentChanges: () => AgentStore.ChangeRequestRecord[]
+  agentName: (agentID: string) => string | undefined
+  registryChanges: () => RegistryStore.ChangeRequestRecord[]
+  registryName: (itemID: string) => string | undefined
+  toolboxReviews: () => ToolboxReview.Record[]
+  toolboxName: (toolboxID: string) => string | undefined
+  agents: Pick<Builder.Info["agents"], "approveChange" | "rejectChange">
+  registry: Pick<Builder.Info["registry"], "approveChange" | "rejectChange">
+  toolboxes: Pick<Builder.Info["toolboxes"], "approve" | "reject" | "approveChange" | "rejectChange">
+}
+
+/** One queue over agent releases, toolbox reviews and library changes. Open reviews are read in place. */
+export function create(deps: Input) {
+  function list(query: Approval.ListQuery, actor: Auth.Actor): Approval.Item[] {
+    Access.requireDecide(actor)
+    const state = query.state ?? "pending"
+    return items()
+      .filter((item) => (!query.kind || item.kind === query.kind) && (state === "all" || item.state === state))
+      .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+  }
+
+  function get(id: string, actor: Auth.Actor): Approval.Item | undefined {
+    Access.requireDecide(actor)
+    return items().find((item) => item.id === id)
+  }
+
+  async function approve(id: string, input: Approval.DecideInput, actor: Auth.Actor): Promise<Decided | undefined> {
+    return decide(id, input, actor, "approve")
+  }
+
+  async function reject(id: string, input: Approval.DecideInput, actor: Auth.Actor): Promise<Decided | undefined> {
+    return decide(id, input, actor, "reject")
+  }
+
+  async function decide(
+    id: string,
+    rawInput: Approval.DecideInput,
+    actor: Auth.Actor,
+    action: "approve" | "reject",
+  ): Promise<Decided | undefined> {
+    Access.requireDecide(actor)
+    const parsed = Approval.DecideInput.safeParse(rawInput)
+    if (!parsed.success)
+      return { errors: parsed.error.issues.map((issue) => ({ path: issue.path.map(String), message: issue.message })) }
+    const item = items().find((entry) => entry.id === id)
+    if (!item) return undefined
+    if (item.state !== "pending") return { errors: [{ path: ["state"], message: `Review is already ${item.state}` }] }
+    const note = parsed.data.note
+    const saved = await apply(item, note, actor, action)
+    if (!saved) return undefined
+    if ("errors" in saved) return { errors: saved.errors }
+    if ("conflict" in saved) return { conflict: saved.conflict }
+    const decided = items().find((entry) => entry.id === id)
+    return decided ? { item: decided } : undefined
+  }
+
+  async function apply(item: Approval.Item, note: string | undefined, actor: Auth.Actor, action: "approve" | "reject") {
+    const changeInput = { expectedRevision: item.revision ?? 0, ...(note ? { note } : {}) }
+    if (item.kind === "agent" && item.changeID && item.revision)
+      return action === "approve"
+        ? deps.agents.approveChange(item.subjectID, item.changeID, changeInput, actor)
+        : deps.agents.rejectChange(item.subjectID, item.changeID, changeInput, actor)
+    if (item.kind === "library" && item.changeID && item.revision)
+      return action === "approve"
+        ? deps.registry.approveChange(item.subjectID, item.changeID, changeInput, actor)
+        : deps.registry.rejectChange(item.subjectID, item.changeID, changeInput, actor)
+    if (item.kind === "toolbox" && item.changeID && item.revision)
+      return action === "approve"
+        ? deps.toolboxes.approveChange(item.subjectID, item.changeID, changeInput, actor)
+        : deps.toolboxes.rejectChange(item.subjectID, item.changeID, changeInput, actor)
+    const draftInput = { expectedDraftVersion: item.version, ...(note ? { note } : {}) }
+    if (item.kind === "toolbox")
+      return action === "approve"
+        ? deps.toolboxes.approve(item.subjectID, item.id, draftInput, actor)
+        : deps.toolboxes.reject(item.subjectID, item.id, draftInput, actor)
+    return { errors: [{ path: ["kind"], message: `Reviews of kind '${item.kind}' are not decided here yet` }] }
+  }
+
+  function items(): Approval.Item[] {
+    const seen = new Set<string>()
+    const listed: Approval.Item[] = []
+    const add = (item: Approval.Item | undefined) => {
+      if (!item || seen.has(item.id)) return
+      seen.add(item.id)
+      listed.push(item)
+    }
+    for (const change of deps.agentChanges()) add(fromChange("agent", change, deps.agentName(change.agentID)))
+    for (const change of deps.registryChanges()) add(fromChange("library", change, deps.registryName(change.itemID)))
+    for (const review of deps.toolboxReviews()) add(fromToolboxReview(review, deps.toolboxName(review.toolboxID)))
+    return listed
+  }
+
+  return { list, get, approve, reject }
+}
+
+function fromChange(
+  kind: "agent" | "library",
+  change: AgentStore.ChangeRequestRecord | RegistryStore.ChangeRequestRecord,
+  name: string | undefined,
+): Approval.Item | undefined {
+  const review = change.review
+  if (!review) return undefined
+  return Approval.Item.parse({
+    id: review.id,
+    kind,
+    subjectID: "agentID" in change ? change.agentID : change.itemID,
+    subjectName: name ?? ("agentID" in change ? change.agentID : change.itemID),
+    changeID: change.id,
+    revision: review.revision,
+    version: review.version,
+    hash: review.hash,
+    submitterID: review.submitterID,
+    submitterName: review.submitterName,
+    state: review.state,
+    note: review.note,
+    decisionNote: review.decisionNote,
+    reviewerID: review.reviewerID,
+    reviewerName: review.reviewerName,
+    publishedVersion: review.publishedVersion,
+    createdAt: review.createdAt,
+    decidedAt: review.decidedAt,
+  })
+}
+
+function fromToolboxReview(review: ToolboxReview.Record, name: string | undefined): Approval.Item {
+  return Approval.Item.parse({
+    id: review.id,
+    kind: "toolbox",
+    subjectID: review.toolboxID,
+    subjectName: name ?? review.toolboxID,
+    ...(review.changeID ? { changeID: review.changeID } : {}),
+    ...(review.revision ? { revision: review.revision } : {}),
+    version: review.version,
+    hash: review.hash,
+    submitterID: review.submitterID,
+    submitterName: review.submitterName,
+    state: review.state,
+    note: review.note,
+    decisionNote: review.decisionNote,
+    reviewerID: review.reviewerID,
+    reviewerName: review.reviewerName,
+    publishedVersion: review.publishedVersion,
+    createdAt: review.createdAt,
+    decidedAt: review.decidedAt,
+  })
+}

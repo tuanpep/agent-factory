@@ -198,6 +198,7 @@ function EditUserForm({ user }: { user: Auth.User }) {
     name: user.name,
     role: user.role,
     disabled: user.disabled,
+    approver: user.approver ?? user.role === "admin",
     region: user.region ?? "",
   });
   const [issues, setIssues] = useState<Issues>({});
@@ -275,11 +276,31 @@ function EditUserForm({ user }: { user: Auth.User }) {
               label={t("fields.role")}
               data={roleOptions}
               value={draft.role}
-              onChange={(value) => setDraft({ ...draft, role: value ?? "" })}
+              onChange={(value) =>
+                setDraft({
+                  ...draft,
+                  role: value ?? "",
+                  approver: value === "admin" ? true : draft.approver,
+                })
+              }
               allowDeselect={false}
               error={issues.role}
               disabled={pending}
               required
+            />
+            <Switch
+              id={fieldAnchorId("approver")}
+              label={t("fields.approver")}
+              description={t("edit.approverHint")}
+              checked={draft.approver}
+              onChange={(event) =>
+                setDraft({
+                  ...draft,
+                  approver: event.currentTarget.checked,
+                })
+              }
+              error={issues.approver}
+              disabled={pending || draft.role === "admin"}
             />
             <TextInput
               id={fieldAnchorId("region")}

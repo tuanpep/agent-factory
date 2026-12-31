@@ -8,6 +8,7 @@ import {
   IconUserCog,
   IconUsers,
   IconUsersGroup,
+  IconClipboardCheck,
 } from "@tabler/icons-react";
 
 import type { NavigationGroup } from "@/app/(workspace)/_components/shell-nav";
@@ -15,32 +16,59 @@ import { mayUseAdmin } from "@/app/_lib/admin-access";
 import type { Workspace } from "@xone/contracts/workspace";
 
 type NavUser = Pick<Workspace.Me, "role"> &
-  Partial<Pick<Workspace.Me, "workspaces" | "workspacesEnforced">>;
+  Partial<Pick<Workspace.Me, "approver" | "workspaces" | "workspacesEnforced">>;
+
+const APPROVALS = {
+  href: "/admin/approvals",
+  label: "approvals",
+  icon: IconClipboardCheck,
+};
 
 /** Admin menu. Install admins see company controls; workspace admins see only what they manage. */
 export function adminNavigation(user: NavUser): NavigationGroup[] {
   if (!mayUseAdmin(user)) return [];
   if (user.role !== "admin") {
+    const workspaceAdmin =
+      user.workspacesEnforced &&
+      (user.workspaces ?? []).some((item) => item.role === "admin");
     return [
-      {
-        key: "people",
-        labelKey: "people",
-        items: [
-          { href: "/admin/members", label: "members", icon: IconUserCog },
-          { href: "/admin/teams", label: "teams", icon: IconUsersGroup },
-          {
-            href: "/admin/workspace-secrets",
-            label: "workspaceSecrets",
-            icon: IconKey,
-          },
-        ],
-      },
+      ...(user.approver
+        ? [
+            {
+              key: "approvals" as const,
+              labelKey: "approvals",
+              items: [APPROVALS],
+            },
+          ]
+        : []),
+      ...(workspaceAdmin
+        ? [
+            {
+              key: "people" as const,
+              labelKey: "people",
+              items: [
+                { href: "/admin/members", label: "members", icon: IconUserCog },
+                { href: "/admin/teams", label: "teams", icon: IconUsersGroup },
+                {
+                  href: "/admin/workspace-secrets",
+                  label: "workspaceSecrets",
+                  icon: IconKey,
+                },
+              ],
+            },
+          ]
+        : []),
     ];
   }
   const workspaceAdmin =
     user.workspacesEnforced &&
     (user.workspaces ?? []).some((item) => item.role === "admin");
   return [
+    {
+      key: "approvals",
+      labelKey: "approvals",
+      items: [APPROVALS],
+    },
     {
       key: "people",
       labelKey: "people",

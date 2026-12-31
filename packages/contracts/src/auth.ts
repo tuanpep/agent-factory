@@ -35,6 +35,8 @@ export const User = z.object({
   email: z.string(),
   name: z.string(),
   role: Role,
+  /** Install duty beside the role. Admins receive it at first; an admin may give it to a contributor. */
+  approver: z.boolean().optional(),
   disabled: z.boolean(),
   /** A non-signing identity that triggers and agent keys may run as without a personal grant. */
   service: z.boolean().optional(),
@@ -72,6 +74,7 @@ export const Actor = z.object({
   email: z.string(),
   name: z.string(),
   role: Role,
+  approver: z.boolean().optional(),
 })
 export type Actor = z.infer<typeof Actor>
 
@@ -93,6 +96,8 @@ export const UpdateUserInput = z.object({
   name: z.string().min(1).optional(),
   role: Role.optional(),
   disabled: z.boolean().optional(),
+  /** Gives or takes the approver duty. Beside the role, not a role of its own. */
+  approver: z.boolean().optional(),
   /** Null clears it. */
   region: ModelChoice.Slug.nullable().optional(),
 })

@@ -26,6 +26,7 @@ import { AgentTest } from "@xone/contracts/agent-test"
 import { Api } from "@xone/contracts/api"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
+import type { Approval } from "@xone/contracts/approval"
 import type { Catalog as CatalogContract } from "@xone/contracts/catalog"
 import type { Connection } from "@xone/contracts/connection"
 import { Knowledge } from "@xone/contracts/knowledge"
@@ -66,6 +67,7 @@ import { AgentTests } from "./agent-tests"
 import { AgentDefinitions } from "./agent-definitions"
 import { RunRedaction } from "./run-redaction"
 import { AgentChanges } from "./agent-changes"
+import { Approvals } from "./approvals"
 import { AgentReleases } from "./agent-releases"
 import { AgentSuggestions } from "./agent-suggestion"
 import { ChangeStore } from "./change-store"
@@ -1140,6 +1142,12 @@ export interface Info extends Host.Info {
       actor: Auth.Actor,
     ): Promise<Toolbox.Check[] | { errors: Toolbox.FieldError[] } | undefined>
   }
+  approvals: {
+    list(query: Approval.ListQuery, actor: Auth.Actor): Approval.Item[]
+    get(id: string, actor: Auth.Actor): Approval.Item | undefined
+    approve(id: string, input: Approval.DecideInput, actor: Auth.Actor): Promise<Approvals.Decided | undefined>
+    reject(id: string, input: Approval.DecideInput, actor: Auth.Actor): Promise<Approvals.Decided | undefined>
+  }
   workspaces: Workspaces.Service
   /** The agent a session or run without one would use. */
   defaultAgentID(): string | undefined
@@ -2011,6 +2019,18 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     recordConfig,
   })
 
+  const approvals = Approvals.create({
+    agentChanges: () => changeRequests.records(),
+    agentName: (agentID) => specs.get(agentID)?.name,
+    registryChanges: () => registryItems.changeRecords(),
+    registryName: (itemID) => items.get(itemID)?.name,
+    toolboxReviews: () => toolboxes.reviewRecords(),
+    toolboxName: (toolboxID) => toolboxes.activeHead(toolboxID)?.name,
+    agents: changeRequests.api,
+    registry: registryItems.registry,
+    toolboxes: toolboxes.toolboxes,
+  })
+
   const ceilingApi = PolicyCeiling.create({
     store: options.registry,
     current: () => ({ policyID: state.ceiling, revision: state.ceilingRevision }),
@@ -2089,6 +2109,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     connections: connections.connections,
     marketplace: marketplace.marketplace,
     toolboxes: toolboxes.toolboxes,
+    approvals,
     plugins: plugins.api,
     ...catalog.api,
     agentRecords: agentRecords.api,

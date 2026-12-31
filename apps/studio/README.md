@@ -5,25 +5,26 @@ Mantine UI; depends only on `@xone/contracts` and `@xone/ui`.
 
 `bun run dev` from the repo root starts it on http://127.0.0.1:3002 together with Chat and the agent server.
 
-| Path                                              | What it is                                                                                                                       |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `/login`                                          | Email/password sign-in; sets the HttpOnly session cookie used by `/api/*`                                                        |
-| `/`                                               | Overview workbench: counts, runs, spend, broken agents, toolbox drafts, pending reviews, role-aware shortcuts                    |
-| `/agents`, `/agents/new`, `/agents/[id]`          | Agents list (search/filter/sort in URL) and workbench (`?tab=`, see below); creating is admin                                    |
-| `/toolboxes`, `/toolboxes/new`, `/toolboxes/[id]` | Toolboxes list and tabbed editor (`?tab=general\|auth\|sources\|operations\|test\|versions\|changes\|settings`, `?op=`)          |
-| `/registry`, `/registry/new`, `/registry/[id]`    | Registry list with kind tabs (`?kind=policy\|guardrail\|skill\|prompt`) and per-kind editors; admin writes and files             |
-| `/catalog`, `/catalog/[tool]`                     | Compiled tool catalog with `?q=`/`?category=` server filters and read-only detail route                                          |
-| `/providers`, `/providers/new`, `/providers/[id]` | Admin multi-model provider list and editor with write-only API keys                                                              |
-| `/providers/profiles`                             | Admin model profiles that routing rules may select                                                                               |
-| `/users`, `/users/new`, `/users/[id]`             | Admin user list and editor with inline password reset                                                                            |
-| `/secrets`, `/secrets/new`                        | Own write-only secret metadata list and upsert route                                                                             |
-| `/reviews`                                        | Admin toolbox review queue (`?state=pending\|approved\|rejected\|superseded\|all`); a pending row opens the toolbox Versions tab |
-| `/ceiling`                                        | Policy ceiling form; both roles view, admins save                                                                                |
-| `/ceiling/guardrails`                             | Admin platform guardrails                                                                                                        |
-| `/audit`                                          | Admin toolbox-call audit export with URL filters (`from`, `to`, `toolboxID`, `runID`, `limit`)                                   |
-| `/audit/auth`, `/audit/config`                    | Admin sign-in and configuration audit                                                                                            |
-| `/audit/runs`                                     | Run investigation; contributors see their own runs                                                                               |
-| `/settings`                                       | Admin single sign-on                                                                                                             |
+| Path                                              | What it is                                                                                                              |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `/login`                                          | Email/password sign-in; sets the HttpOnly session cookie used by `/api/*`                                               |
+| `/`                                               | Overview workbench: counts, runs, spend, broken agents, toolbox drafts, pending reviews, role-aware shortcuts           |
+| `/agents`, `/agents/new`, `/agents/[id]`          | Agents list (search/filter/sort in URL) and workbench (`?tab=`, see below); creating is admin                           |
+| `/toolboxes`, `/toolboxes/new`, `/toolboxes/[id]` | Toolboxes list and tabbed editor (`?tab=general\|auth\|sources\|operations\|test\|versions\|changes\|settings`, `?op=`) |
+| `/registry`, `/registry/new`, `/registry/[id]`    | Registry list with kind tabs (`?kind=policy\|guardrail\|skill\|prompt`) and per-kind editors; admin writes and files    |
+| `/catalog`, `/catalog/[tool]`                     | Compiled tool catalog with `?q=`/`?category=` server filters and read-only detail route                                 |
+| `/providers`, `/providers/new`, `/providers/[id]` | Admin multi-model provider list and editor with write-only API keys                                                     |
+| `/providers/profiles`                             | Admin model profiles that routing rules may select                                                                      |
+| `/users`, `/users/new`, `/users/[id]`             | Admin user list and editor with inline password reset                                                                   |
+| `/secrets`, `/secrets/new`                        | Own write-only secret metadata list and upsert route                                                                    |
+| `/reviews`                                        | Redirects to `/admin/approvals`                                                                                         |
+| `/admin/approvals`                                | Admin approval queue for agent releases, toolbox reviews and library changes                                            |
+| `/ceiling`                                        | Policy ceiling form; both roles view, admins save                                                                       |
+| `/ceiling/guardrails`                             | Admin platform guardrails                                                                                               |
+| `/audit`                                          | Admin toolbox-call audit export with URL filters (`from`, `to`, `toolboxID`, `runID`, `limit`)                          |
+| `/audit/auth`, `/audit/config`                    | Admin sign-in and configuration audit                                                                                   |
+| `/audit/runs`                                     | Run investigation; contributors see their own runs                                                                      |
+| `/settings`                                       | Admin single sign-on                                                                                                    |
 
 Design language: `docs/proposals/studio-design-language.md`. Navigation: `docs/proposals/studio-redesign.md`.
 
@@ -45,7 +46,7 @@ Roles are enforced by the server; hiding or disabling UI is UX only. Signed-in u
 Agents, Toolboxes, Library (registry), Catalog, the permission ceiling, their own Runs and their own account pages.
 Contributors have read-only Agents and Library screens and no admin navigation; they manage and validate their own toolbox drafts and submit them for review. Admins
 create, edit and delete agents and registry items; publish and roll back admin-owned or legacy toolboxes and
-approve/reject contributor submissions; and manage Providers, Reviews, Users and Audit. Writes use the browser
+approve/reject contributor submissions; and manage Providers, Approvals, Users and Audit. Writes use the browser
 `client.*` from the single `app/_lib/client.ts` door, never a feature `actions.ts`.
 
 The server requires a signed-in session; the first admin is created at startup from `XONE_BOOTSTRAP_ADMIN_EMAIL` and

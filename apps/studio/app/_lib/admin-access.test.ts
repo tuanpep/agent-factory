@@ -36,3 +36,12 @@ it("keeps a builder out of Admin", () => {
   expect(mayUseAdmin(builder)).toBe(false);
   expect(mayOpenAdminPath(builder, "/admin")).toBe(false);
 });
+
+it("lets a non-admin approver open only the approval queue", () => {
+  const approver = { role: "contributor" as const, approver: true };
+  expect(mayUseAdmin(approver)).toBe(true);
+  expect(mayOpenAdminPath(approver, "/admin")).toBe(true);
+  expect(mayOpenAdminPath(approver, "/admin/approvals")).toBe(true);
+  expect(mayOpenAdminPath(approver, "/admin/users")).toBe(false);
+  expect(adminHome(approver)).toBe("/admin/approvals");
+});

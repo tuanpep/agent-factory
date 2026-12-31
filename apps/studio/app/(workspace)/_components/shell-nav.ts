@@ -2,7 +2,6 @@ import type { Auth } from "@xone/contracts/auth";
 import {
   IconBooks,
   IconChartBar,
-  IconClipboardCheck,
   IconFileSearch,
   IconHome,
   IconLibrary,
@@ -30,7 +29,8 @@ export type NavigationGroupKey =
   | "models"
   | "policies"
   | "settings"
-  | "audit";
+  | "audit"
+  | "approvals";
 
 /** `labelKey` is a key under `Shell.groups` in the app's messages. */
 export type NavigationGroup = {
@@ -66,12 +66,6 @@ const NAVIGATION: {
     labelKey: "operate",
     items: [
       { href: "/audit/runs", label: "runs", icon: IconFileSearch },
-      {
-        href: "/reviews",
-        label: "reviews",
-        icon: IconClipboardCheck,
-        adminOnly: true,
-      },
       { href: "/usage", label: "usage", icon: IconChartBar },
     ],
   },

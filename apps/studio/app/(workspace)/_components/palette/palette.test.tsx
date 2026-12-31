@@ -422,7 +422,7 @@ it("shows admin-only pages for admins", async () => {
     .getAllByRole("option")
     .map((option) => option.textContent ?? "")
     .join("\n");
-  expect(pageText).toContain("Reviews");
+  expect(pageText).not.toContain("Reviews");
   expect(pageText).toContain("Admin");
   expect(pageText).not.toContain("Providers");
   expect(pageText).not.toContain("People");

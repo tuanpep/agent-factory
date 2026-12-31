@@ -68,6 +68,7 @@
       "knowledge": "Knowledge",
       "runs": "Runs",
       "reviews": "Reviews",
+      "approvals": "Approvals",
       "usage": "Usage",
       "users": "People",
       "models": "Models",
@@ -84,6 +85,7 @@
       "build": "Build",
       "operate": "Operate",
       "people": "People",
+      "approvals": "Approvals",
       "models": "Models",
       "policies": "Policies",
       "settings": "Settings",
@@ -426,6 +428,7 @@
       "name": "Name",
       "role": "Role",
       "disabled": "Disabled",
+      "approver": "Approver",
       "region": "Region"
     },
     "roles": {
@@ -452,6 +455,7 @@
     },
     "edit": {
       "disableHint": "Disabling signs the user out everywhere and revokes active sessions.",
+      "approverHint": "Lets this person decide reviews in Admin. Admins keep the duty.",
       "failed": "Could not update user",
       "regionHint": "Lowercase letters, digits and -. Agent routing rules read it; the user cannot change it."
     },
@@ -460,6 +464,80 @@
     },
     "empty": {
       "title": "No users"
+    }
+  },
+  "Approvals": {
+    "title": "Approval queue",
+    "filter": {
+      "label": "Review state filter",
+      "states": {
+        "pending": "Pending",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "superseded": "Superseded"
+      },
+      "all": "All states"
+    },
+    "table": {
+      "label": "Approval queue",
+      "columns": {
+        "subject": "Subject",
+        "version": "Version",
+        "submitter": "Submitter",
+        "submitted": "Submitted",
+        "state": "State",
+        "actions": "Actions"
+      }
+    },
+    "kinds": {
+      "agent": "Agent release",
+      "toolbox": "Toolbox",
+      "library": "Library",
+      "access": "Access",
+      "promotion": "Promotion",
+      "hiring": "Hiring",
+      "provider": "Provider location"
+    },
+    "version": "v{version}",
+    "approve": "Approve",
+    "reject": "Reject",
+    "approveLabel": "Approve {name}",
+    "rejectLabel": "Reject {name}",
+    "reviewedBy": "Reviewed by {name}",
+    "decision": {
+      "approveTitle": "Approve {name}?",
+      "rejectTitle": "Reject {name}?",
+      "approveBody": "Approving publishes {name}.",
+      "rejectBody": "Rejecting returns {name} without publishing it.",
+      "note": "Decision note (optional)",
+      "confirmApprove": "Approve review",
+      "confirmReject": "Reject review"
+    },
+    "notices": {
+      "approved": "Approved {name}.",
+      "rejected": "Rejected {name}."
+    },
+    "empty": {
+      "pending": {
+        "title": "No pending reviews",
+        "description": "Agent releases, toolbox reviews and library changes waiting for a decision appear here."
+      },
+      "approved": {
+        "title": "No approved reviews",
+        "description": "Approved reviews appear here after a decision."
+      },
+      "rejected": {
+        "title": "No rejected reviews",
+        "description": "Rejected reviews appear here after a decision."
+      },
+      "superseded": {
+        "title": "No superseded reviews",
+        "description": "Reviews replaced by a newer submission appear here."
+      },
+      "all": {
+        "title": "No reviews yet",
+        "description": "Submitted reviews appear here for a decision."
+      }
     }
   },
   "Secrets": {

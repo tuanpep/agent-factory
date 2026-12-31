@@ -141,7 +141,17 @@ test("session fixation: login rotates a pre-set cookie session and returns no to
   expect(token).toBeTruthy()
   expect(token).not.toBe(attackerToken)
   expect(body).not.toHaveProperty("token")
-  expect(jsonKeys(body)).toEqual(["createdAt", "disabled", "email", "id", "name", "role", "service", "updatedAt"])
+  expect(jsonKeys(body)).toEqual([
+    "approver",
+    "createdAt",
+    "disabled",
+    "email",
+    "id",
+    "name",
+    "role",
+    "service",
+    "updatedAt",
+  ])
   expect(body.email).toBe(ADMIN.email)
   expect(JSON.stringify(body)).not.toContain(token!)
   expect(JSON.stringify(body)).not.toContain(attackerToken)
@@ -512,7 +522,17 @@ test("logout revokes only the current session; password change, reset and disabl
   })
   expect(changedResponse.status).toBe(200)
   const changed = (await changedResponse.json()) as Record<string, unknown>
-  expect(jsonKeys(changed)).toEqual(["createdAt", "disabled", "email", "id", "name", "role", "service", "updatedAt"])
+  expect(jsonKeys(changed)).toEqual([
+    "approver",
+    "createdAt",
+    "disabled",
+    "email",
+    "id",
+    "name",
+    "role",
+    "service",
+    "updatedAt",
+  ])
   expect(JSON.stringify(changed)).not.toContain("new-sessions-pass-456")
   expect(JSON.stringify(changed)).not.toContain("passwordHash")
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session2}` } })).status).toBe(401)
@@ -627,7 +647,17 @@ test("session tokens and credentials never leak in auth, user, error or audit re
   const cookieToken = jar.cookie("xone_session")!
   const loginBody = JSON.parse(loginText) as Record<string, unknown>
   expect(loginBody).not.toHaveProperty("token")
-  expect(jsonKeys(loginBody)).toEqual(["createdAt", "disabled", "email", "id", "name", "role", "service", "updatedAt"])
+  expect(jsonKeys(loginBody)).toEqual([
+    "approver",
+    "createdAt",
+    "disabled",
+    "email",
+    "id",
+    "name",
+    "role",
+    "service",
+    "updatedAt",
+  ])
   expect(loginText).not.toContain(cookieToken)
   expect(loginText).not.toContain(ADMIN.password)
   expect(loginText).not.toContain("passwordHash")
@@ -724,6 +754,8 @@ test("session tokens and credentials never leak in auth, user, error or audit re
 
 test("auth contracts contain no password hints, knowledge-based answers or stored-token fields", () => {
   expect(Object.keys(Auth.User.shape).toSorted()).toEqual([
+    "agentID",
+    "approver",
     "createdAt",
     "disabled",
     "email",

@@ -9,6 +9,7 @@ import { ToolboxClient } from "./client/toolbox"
 import { RegistryClient } from "./client/registry"
 import { RunClient } from "./client/run"
 import { WorkspaceClient } from "./client/workspace"
+import { ApprovalClient } from "./client/approval"
 import { ClientTransport } from "./client/transport"
 
 export { Error, type ExportedFile, type Options } from "./client/transport"
@@ -25,6 +26,7 @@ export function create(options: ClientTransport.Options = {}) {
   const registry = RegistryClient.create(transport)
   const run = RunClient.create(transport)
   const workspace = WorkspaceClient.create(transport)
+  const approval = ApprovalClient.create(transport)
 
   return {
     health: platform.health,
@@ -53,6 +55,7 @@ export function create(options: ClientTransport.Options = {}) {
     marketplace: toolbox.marketplace,
     toolbox: toolbox.toolbox,
     review: toolbox.review,
+    approval: approval.approval,
     audit: platform.audit,
     registry: registry.registry,
     plugin: registry.plugin,

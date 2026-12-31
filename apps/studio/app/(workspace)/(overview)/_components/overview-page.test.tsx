@@ -255,7 +255,7 @@ it("calls the review queue for admins and shows the New agent action", async () 
   expect(screen.queryByText("admin-own-pending")).toBeNull();
   expect(screen.getByRole("link", { name: "Review queue" })).toHaveAttribute(
     "href",
-    "/reviews",
+    "/admin/approvals",
   );
   expect(
     screen.getByRole("link", { name: "View broken agents" }),

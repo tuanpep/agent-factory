@@ -68,6 +68,7 @@
       "knowledge": "Kho tri thức",
       "runs": "Lượt chạy",
       "reviews": "Duyệt",
+      "approvals": "Phê duyệt",
       "usage": "Sử dụng",
       "users": "Người dùng",
       "models": "Mô hình",
@@ -84,6 +85,7 @@
       "build": "Xây dựng",
       "operate": "Vận hành",
       "people": "Người dùng",
+      "approvals": "Phê duyệt",
       "models": "Mô hình",
       "policies": "Chính sách",
       "settings": "Cài đặt",
@@ -426,6 +428,7 @@
       "name": "Tên",
       "role": "Vai trò",
       "disabled": "Vô hiệu hóa",
+      "approver": "Người duyệt",
       "region": "Khu vực"
     },
     "roles": {
@@ -452,6 +455,7 @@
     },
     "edit": {
       "disableHint": "Vô hiệu hóa sẽ đăng xuất người dùng khỏi mọi nơi và thu hồi các phiên đang hoạt động.",
+      "approverHint": "Cho phép người này quyết định các bản duyệt trong Quản trị. Quản trị viên luôn giữ quyền này.",
       "failed": "Không cập nhật được người dùng",
       "regionHint": "Chữ thường, chữ số và -. Quy tắc định tuyến của tác tử đọc giá trị này; người dùng không thể tự đổi."
     },
@@ -460,6 +464,80 @@
     },
     "empty": {
       "title": "Không có người dùng"
+    }
+  },
+  "Approvals": {
+    "title": "Hàng chờ phê duyệt",
+    "filter": {
+      "label": "Lọc theo trạng thái duyệt",
+      "states": {
+        "pending": "Chờ duyệt",
+        "approved": "Đã duyệt",
+        "rejected": "Từ chối",
+        "superseded": "Đã thay thế"
+      },
+      "all": "Tất cả trạng thái"
+    },
+    "table": {
+      "label": "Hàng chờ phê duyệt",
+      "columns": {
+        "subject": "Đối tượng",
+        "version": "Phiên bản",
+        "submitter": "Người gửi",
+        "submitted": "Đã gửi",
+        "state": "Trạng thái",
+        "actions": "Thao tác"
+      }
+    },
+    "kinds": {
+      "agent": "Phát hành trợ lý",
+      "toolbox": "Bộ công cụ",
+      "library": "Thư viện",
+      "access": "Quyền truy cập",
+      "promotion": "Thăng cấp",
+      "hiring": "Tuyển dụng",
+      "provider": "Vị trí nhà cung cấp"
+    },
+    "version": "v{version}",
+    "approve": "Duyệt",
+    "reject": "Từ chối",
+    "approveLabel": "Duyệt {name}",
+    "rejectLabel": "Từ chối {name}",
+    "reviewedBy": "Đã duyệt bởi {name}",
+    "decision": {
+      "approveTitle": "Duyệt {name}?",
+      "rejectTitle": "Từ chối {name}?",
+      "approveBody": "Duyệt sẽ phát hành {name}.",
+      "rejectBody": "Từ chối sẽ trả {name} mà không phát hành.",
+      "note": "Ghi chú quyết định (không bắt buộc)",
+      "confirmApprove": "Duyệt bản này",
+      "confirmReject": "Từ chối bản này"
+    },
+    "notices": {
+      "approved": "Đã duyệt {name}.",
+      "rejected": "Đã từ chối {name}."
+    },
+    "empty": {
+      "pending": {
+        "title": "Không có bản chờ duyệt",
+        "description": "Phát hành trợ lý, duyệt bộ công cụ và thay đổi thư viện đang chờ quyết định sẽ hiện ở đây."
+      },
+      "approved": {
+        "title": "Không có bản đã duyệt",
+        "description": "Các bản đã duyệt sẽ hiện ở đây sau khi có quyết định."
+      },
+      "rejected": {
+        "title": "Không có bản bị từ chối",
+        "description": "Các bản bị từ chối sẽ hiện ở đây sau khi có quyết định."
+      },
+      "superseded": {
+        "title": "Không có bản đã thay thế",
+        "description": "Các bản bị thay bởi lần gửi mới hơn sẽ hiện ở đây."
+      },
+      "all": {
+        "title": "Chưa có bản duyệt",
+        "description": "Các bản đã gửi sẽ hiện ở đây để quyết định."
+      }
     }
   },
   "Secrets": {

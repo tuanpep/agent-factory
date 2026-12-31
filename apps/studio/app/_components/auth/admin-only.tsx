@@ -26,6 +26,13 @@ export function AdminOnly({ children }: { children: ReactNode }) {
   return <Refusal builder={false} />;
 }
 
+/** Renders the approval queue for an admin or a person with the approver duty. */
+export function ApproverOnly({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  if (user.role === "admin" || user.approver === true) return <>{children}</>;
+  return <Refusal builder={false} />;
+}
+
 function Refusal({ builder }: { builder: boolean }) {
   const t = useTranslations("Auth");
   return (

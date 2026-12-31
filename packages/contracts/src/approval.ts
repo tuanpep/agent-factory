@@ -1,0 +1,52 @@
+export * as Approval from "./approval"
+
+import { z } from "zod"
+
+import { Id } from "./id"
+
+/**
+ * Review kinds the queue can hold. `agent`, `toolbox` and `library` are live. `access`, `promotion`, `hiring` and
+ * `provider` are reserved for later governance decisions and never appear until those flows exist.
+ */
+export const Kind = z.enum(["agent", "toolbox", "library", "access", "promotion", "hiring", "provider"])
+export type Kind = z.infer<typeof Kind>
+
+export const LIVE_KINDS = ["agent", "toolbox", "library"] as const satisfies readonly Kind[]
+
+export const State = z.enum(["pending", "approved", "rejected", "superseded"])
+export type State = z.infer<typeof State>
+
+/** One review, read from the source that owns it. The queue stores no copy of an open review. */
+export const Item = z.object({
+  id: z.string().min(1),
+  kind: Kind,
+  subjectID: z.string().min(1),
+  subjectName: z.string().min(1),
+  changeID: Id.ChangeRequest.optional(),
+  revision: z.number().int().positive().optional(),
+  version: z.number().int().positive(),
+  hash: z.string(),
+  submitterID: Id.User,
+  submitterName: z.string(),
+  state: State,
+  note: z.string().nullable(),
+  decisionNote: z.string().nullable(),
+  reviewerID: Id.User.nullable(),
+  reviewerName: z.string().nullable(),
+  publishedVersion: z.number().int().positive().nullable(),
+  createdAt: z.string(),
+  decidedAt: z.string().nullable(),
+})
+export type Item = z.infer<typeof Item>
+
+export const ListQuery = z.object({
+  kind: Kind.optional(),
+  /** Omit or pass `pending` for open reviews. `all` returns every recorded review. */
+  state: z.union([State, z.literal("all")]).optional(),
+})
+export type ListQuery = z.infer<typeof ListQuery>
+
+export const DecideInput = z.object({
+  note: z.string().trim().max(500).optional(),
+})
+export type DecideInput = z.infer<typeof DecideInput>

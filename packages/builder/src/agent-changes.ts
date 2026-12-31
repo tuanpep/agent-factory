@@ -351,7 +351,7 @@ export function create(deps: Input) {
     actor: Auth.Actor,
   ): Promise<SavedAgentChange | undefined> {
     if (!specs.has(agentID)) return undefined
-    requireAgentMaintainer(agentID, actor)
+    if (!Access.canDecide(actor)) requireAgentMaintainer(agentID, actor)
     const change = agentChangeByID(agentID, changeID)
     if (!change) return undefined
     if (change.authorID === actor.id && !Access.isAdmin(actor))
@@ -465,7 +465,7 @@ export function create(deps: Input) {
     actor: Auth.Actor,
   ): Promise<SavedAgentChange | undefined> {
     if (!specs.has(agentID)) return undefined
-    requireAgentMaintainer(agentID, actor)
+    if (!Access.canDecide(actor)) requireAgentMaintainer(agentID, actor)
     const change = agentChangeByID(agentID, changeID)
     if (!change) return undefined
     const parsed = AgentSpecContract.ChangeDecideInput.safeParse(rawInput)
@@ -553,5 +553,5 @@ export function create(deps: Input) {
     return { change: toAgentChange(saved) }
   }
 
-  return { api }
+  return { api, records: () => [...agentChanges.values()] }
 }
