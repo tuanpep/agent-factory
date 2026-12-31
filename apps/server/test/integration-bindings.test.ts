@@ -432,7 +432,10 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       const ctx = await setup(adapter)
       const clerk = await ctx.agent("gate", { tools: ctx.tools })
       await clerk.bind()
-      await ctx.app.settings.update({ ...ctx.app.settings.get(), unattended: { onAsk: "wait" } })
+      await ctx.app.settings.update({
+        ...ctx.app.settings.get(),
+        unattended: { ...ctx.app.settings.get().unattended, onAsk: "wait" },
+      })
 
       // An MCP client that offers to approve is not asked, and the call does not send the write.
       const session = await mcp(ctx.url, clerk.key, { elicitation: {} })

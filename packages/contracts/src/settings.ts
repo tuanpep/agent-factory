@@ -285,10 +285,16 @@ export const Info = z.object({
   /**
    * What an unattended run (cron, webhook or agent API key) does when a tool asks for approval or a question.
    * `reject` answers immediately with feedback for the model; `wait` waits for a reply or the permission timeout.
+   * A background request of an agent with an owner waits for `waitSeconds` even when `onAsk` is `reject`.
    */
   unattended: z
     .object({
       onAsk: z.enum(["reject", "wait"]).default("reject"),
+      /**
+       * How long a background request of an agent with an owner waits for a person. Defaults to 24 hours.
+       * Interactive asks still use `permissionTimeoutSeconds`.
+       */
+      waitSeconds: z.number().int().positive().default(86_400),
     })
     .prefault({}),
   /** Optional daily/monthly cost quotas per signed-in user and per agent, in US dollars. */

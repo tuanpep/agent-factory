@@ -337,7 +337,7 @@ for (const [name, skip, database] of [
       await using ctx = await serve(await data.open())
       // A run started with a token is unattended, and would otherwise be refused at once instead of waiting.
       const settings = await ctx.client.settings.get()
-      await ctx.client.settings.update({ ...settings, unattended: { onAsk: "wait" } })
+      await ctx.client.settings.update({ ...settings, unattended: { ...settings.unattended, onAsk: "wait" } })
       const clock = await publishNative(ctx.builder, { name: "clock", tools: ["get_current_time"] })
       const agent = await ctx.client.agent.create({
         name: "timekeeper",

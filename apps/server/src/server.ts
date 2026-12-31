@@ -72,6 +72,7 @@ import { toolboxHandlers } from "./handlers/toolbox"
 import { triggerHandlers } from "./handlers/trigger"
 import { integrationHandlers } from "./handlers/integration"
 import { usageHandlers } from "./handlers/usage"
+import { inboxHandlers } from "./handlers/inbox"
 import { waitHandlers } from "./handlers/wait"
 import { writeHandlers } from "./handlers/write"
 import { runAsHandlers, userHandlers } from "./handlers/user"
@@ -617,6 +618,7 @@ export function create(
       .route("/", sessionHandlers(app, artifacts))
       .route("/", permissionHandlers(app))
       .route("/", waitHandlers(app))
+      .route("/", inboxHandlers(app))
       .route("/", writeHandlers(app))
       .route("/", registryHandlers(app, identity))
       .route("/", pluginHandlers(app))

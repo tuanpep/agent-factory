@@ -12,6 +12,7 @@ import type { Score } from "../score"
 import type { Session } from "../session"
 import type { TaskList } from "../task-list"
 import { Sse } from "../sse"
+import type { Inbox } from "../inbox"
 import type { Wait } from "../wait"
 import { ClientTransport } from "./transport"
 
@@ -238,6 +239,21 @@ export function create({ send, read }: ClientTransport.Transport) {
       },
       reply: async (waitID: string, reply: Wait.Reply) =>
         read(await send(Api.routes.wait.reply, { params: { waitID }, body: reply }), Api.routes.wait.reply.response),
+    },
+
+    inbox: {
+      list: async (query?: Inbox.Query) =>
+        read(
+          await send(Api.routes.inbox.list, {
+            query: query ? ClientTransport.definedNumbers(query) : undefined,
+          }),
+          Api.routes.inbox.list.response,
+        ),
+      count: async () => read(await send(Api.routes.inbox.count), Api.routes.inbox.count.response),
+      get: async (itemID: string) =>
+        read(await send(Api.routes.inbox.get, { params: { itemID } }), Api.routes.inbox.get.response),
+      read: async (itemID: string) =>
+        read(await send(Api.routes.inbox.read, { params: { itemID } }), Api.routes.inbox.read.response),
     },
 
     permission: {

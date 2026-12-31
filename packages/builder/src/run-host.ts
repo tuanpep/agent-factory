@@ -1,6 +1,7 @@
 export * as RunHost from "./run-host"
 
 import type { Agent } from "@xone/agent/agent"
+import type { Engine } from "@xone/agent/engine"
 import type { Host } from "@xone/agent/host"
 import { ModelCapabilities } from "@xone/agent/model/capabilities"
 import { Redact } from "@xone/agent/redact"
@@ -46,6 +47,19 @@ export interface Input {
   redactionValues: () => string[]
 }
 
+export type Answers = { ownerID: string | null; backupOwnerID: string | null } | undefined
+
+/** Who may answer a wait of this run: the person it is for, or the owner and backup when the agent acted. */
+export function recipients(run: Run.Info, answers: Answers): string[] {
+  if (run.principalID) return [answers?.ownerID, answers?.backupOwnerID].filter((id): id is string => !!id)
+  return run.userID ? [run.userID] : []
+}
+
+/** The engine and `authorizeCall` share this rule. Admins stay as a recorded fallback. */
+export function mayAnswer(run: Run.Info, responder: Pick<Engine.Responder, "id" | "admin">, answers: Answers) {
+  return responder.admin || recipients(run, answers).includes(responder.id)
+}
+
 export function create(deps: Input): Host.Options {
   const { options, runs, workspaces, currentProvider, providerKeys, switchApprovals, memoryStore } = deps
   const { secrets, runSecrets, redactionValues } = deps
@@ -77,12 +91,11 @@ export function create(deps: Input): Host.Options {
       }
     }
     if (run.principalID && approvedBy === run.principalID) return "An agent's account never approves."
-    // Only the run's user or an admin may answer for it. The owner or backup may answer when the agent acted.
-    if (options.activeUser && approvedBy !== undefined && approvedBy !== run.userID) {
+    if (options.activeUser && approvedBy !== undefined) {
       const approver = await options.activeUser(approvedBy)
       const answers = run.principalID ? deps.answersFor?.(run.agentID) : undefined
-      const owner = answers !== undefined && (approvedBy === answers.ownerID || approvedBy === answers.backupOwnerID)
-      if (approver?.role !== "admin" && !owner) return "The person who approved this call may no longer approve it."
+      if (!mayAnswer(run, { id: approvedBy, admin: approver?.role === "admin" }, answers))
+        return "The person who approved this call may no longer approve it."
     }
     const stopped = deps.agentRefusal?.(run.agentID)
     if (stopped) return stopped
@@ -93,6 +106,9 @@ export function create(deps: Input): Host.Options {
     currentProvider,
     store: runs,
     authorize: authorizeCall,
+    mayAnswer: (run, responder) =>
+      mayAnswer(run, responder, run.principalID ? deps.answersFor?.(run.agentID) : undefined),
+    ownedWait: (agentID) => !!deps.answersFor?.(agentID)?.ownerID,
     ...(deps.startRefusal ? { agentRefusal: deps.startRefusal } : {}),
     approveSwitch: async (input) =>
       ProviderSwitch.refusal({

@@ -6,6 +6,7 @@ import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresStore } from "@xone/agent/store/postgres"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
 import { PostgresAgentGrantStore } from "@xone/builder/agent-grant-store/postgres"
+import { PostgresInboxStore } from "@xone/builder/inbox-store/postgres"
 import { PostgresAgentRecordStore } from "@xone/builder/agent-record-store/postgres"
 import { PostgresAgentTestStore } from "@xone/builder/agent-test-store/postgres"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
@@ -49,6 +50,7 @@ const adapters = [
   PostgresAgentStore,
   PostgresAgentRecordStore,
   PostgresAgentGrantStore,
+  PostgresInboxStore,
   PostgresRegistryStore,
   PostgresArtifactStore,
   PostgresToolboxStore,
@@ -80,6 +82,7 @@ const [
   agentAdapter,
   agentRecordAdapter,
   agentGrantAdapter,
+  inboxAdapter,
   registryAdapter,
   ,
   toolboxAdapter,
@@ -103,6 +106,7 @@ const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
 const agentRecords = agentRecordAdapter.connect(sql)
 const agentGrants = agentGrantAdapter.connect(sql)
+const inbox = inboxAdapter.connect(sql)
 const registry = registryAdapter.connect(sql)
 const toolboxes = toolboxAdapter.connect(sql)
 const identity = identityAdapter.connect(sql)
@@ -148,6 +152,7 @@ const application = await Server.compose(config, {
   agents: store,
   agentRecords,
   agentGrants,
+  inbox,
   registry,
   toolboxes,
   identity,

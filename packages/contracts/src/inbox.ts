@@ -1,0 +1,53 @@
+export * as Inbox from "./inbox"
+
+import { z } from "zod"
+
+import { Id } from "./id"
+import { Wait } from "./wait"
+
+/** What an inbox row points at. The wait, approval or run stays the single source of the message. */
+export const SourceKind = z.enum(["wait", "approval", "run"])
+export type SourceKind = z.infer<typeof SourceKind>
+
+/** Inbox kinds: a wait's own kind, a governance approval, or a finished run's result. */
+export const Kind = z.enum(["approval", "question", "connection", "review", "external", "result"])
+export type Kind = z.infer<typeof Kind>
+
+/** One person's pointer to something waiting for them. It holds a read state and no message text. */
+export const Info = z.object({
+  id: Id.Inbox,
+  recipientID: Id.User,
+  kind: Kind,
+  sourceKind: SourceKind,
+  sourceID: z.string().min(1),
+  runID: z.string().optional(),
+  sessionID: z.string().optional(),
+  agentID: z.string().optional(),
+  agent: z.string().optional(),
+  readAt: z.string().optional(),
+  closedAt: z.string().optional(),
+  createdAt: z.string(),
+  expiresAt: z.string().optional(),
+  /** Joined from the stored wait when the item points at one. Never stored on the inbox row. */
+  wait: Wait.Info.optional(),
+})
+export type Info = z.infer<typeof Info>
+
+export const Query = z.object({
+  kind: Kind.optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+})
+export type Query = z.infer<typeof Query>
+
+export const Page = z.object({
+  items: z.array(Info),
+  total: z.number().int().nonnegative(),
+})
+export type Page = z.infer<typeof Page>
+
+export const Count = z.object({
+  waiting: z.number().int().nonnegative(),
+  unread: z.number().int().nonnegative(),
+})
+export type Count = z.infer<typeof Count>

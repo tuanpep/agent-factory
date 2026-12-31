@@ -255,43 +255,39 @@ test("runs record a server-set origin that a client cannot spoof", async () => {
   await follow(ctx.client, keyRun.id, 0, (event) => event.type === "run.finished")
 })
 
-test("an unattended run rejects an ask by default and waits when configured", async () => {
-  const ctx = await setup(writeScript())
-  const created = await ctx.client.agentKey.create(ctx.assistantID, { name: "CI" })
-  const keyed = Client.create({ baseUrl: ctx.url, token: created.key })
-  const rejected = await keyed.run.create({ task: "write a report" })
-  const rejectedEvents = await follow(ctx.client, rejected.id, 0, (event) => event.type === "run.finished")
+test("an unattended run rejects an ask when the agent has no owner, and waits when it does", async () => {
+  const rejected = await setup(writeScript())
+  const rejectedKey = await rejected.client.agentKey.create(rejected.assistantID, { name: "CI" })
+  const rejectedRun = await Client.create({ baseUrl: rejected.url, token: rejectedKey.key }).run.create({
+    task: "write a report",
+  })
+  const rejectedEvents = await follow(rejected.client, rejectedRun.id, 0, (event) => event.type === "run.finished")
   expect(rejectedEvents.find((event) => event.type === "permission.replied")).toMatchObject({
     reply: "reject",
     timedOut: false,
     unattended: true,
   })
-  expect(rejectedEvents.find((event) => event.type === "tool.finished")).toMatchObject({
-    approval: "rejected",
-    output: expect.stringContaining("unattended"),
-  })
   expect(rejectedEvents.at(-1)).toMatchObject({ type: "run.finished", status: "completed" })
-  expect(await ctx.client.run.artifacts(rejected.id)).toEqual([])
+  expect(await rejected.client.run.artifacts(rejectedRun.id)).toEqual([])
 
-  const waiting = await setup(writeScript())
-  await waiting.client.settings.update({
-    ...(await waiting.client.settings.get()),
-    unattended: { onAsk: "wait" },
-  })
-  const waitingKey = await waiting.client.agentKey.create(waiting.assistantID, { name: "CI" })
-  const keyedWaiting = Client.create({ baseUrl: waiting.url, token: waitingKey.key })
-  const waited = await keyedWaiting.run.create({ task: "write a report" })
+  const ctx = await setup(writeScript())
+  const adminID = (await ctx.identity.listUsers()).find((account) => account.role === "admin")!.id
+  const record = await ctx.client.agent.record(ctx.assistantID)
+  await ctx.client.agent.updateRecord(ctx.assistantID, { ownerID: adminID, expectedRevision: record.revision })
+  const created = await ctx.client.agentKey.create(ctx.assistantID, { name: "CI" })
+  const keyed = Client.create({ baseUrl: ctx.url, token: created.key })
+  const waited = await keyed.run.create({ task: "write a report" })
   const waitedEvents: Event.Streamed[] = []
-  await waiting.client.run.events(waited.id, {
+  await ctx.client.run.events(waited.id, {
     onEvent(event) {
       waitedEvents.push(event)
-      if (event.type === "permission.asked") void waiting.client.permission.reply(event.request.id, "once")
+      if (event.type === "permission.asked") void ctx.client.permission.reply(event.request.id, "once")
     },
   })
   const waitedReply = waitedEvents.find((event) => event.type === "permission.replied")
   expect(waitedReply).toMatchObject({ reply: "once", timedOut: false })
   expect(waitedReply).not.toHaveProperty("unattended")
-  const [artifact] = await waiting.client.run.artifacts(waited.id)
+  const [artifact] = await ctx.client.run.artifacts(waited.id)
   expect(artifact).toMatchObject({ filename: "r.md" })
 })
 

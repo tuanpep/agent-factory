@@ -64,6 +64,7 @@ export function create(options: ClientTransport.Options = {}) {
     search: platform.search,
     session: run.session,
     wait: run.wait,
+    inbox: run.inbox,
     permission: run.permission,
   }
 }

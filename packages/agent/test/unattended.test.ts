@@ -42,7 +42,37 @@ function setup(
   return { engine, scripted, files: tools.files, events }
 }
 
+function finished(engine: Engine.Engine, runID: string) {
+  return new Promise<void>((resolve) =>
+    engine.subscribe(runID, 0, (event) => {
+      if (event.type === "run.finished") resolve()
+    }),
+  )
+}
+
 describe("unattended runs", () => {
+  test("a background ask of an owned agent waits instead of rejecting", async () => {
+    const ctx = setup([write, { text: "Written." }], {
+      ownedWait: () => true,
+      unattendedWaitMs: 60_000,
+    })
+    const started = await ctx.engine.start({
+      task: "write",
+      origin: { kind: "cron", triggerID: "trg_1" },
+      userID: "usr_a",
+    })
+    let waitID = ""
+    for (let attempt = 0; attempt < 100 && !waitID; attempt++) {
+      waitID = (await ctx.engine.pendingWaits({ id: "usr_a", admin: false }))[0]?.id ?? ""
+      if (!waitID) await Bun.sleep(5)
+    }
+    expect(waitID).not.toBe("")
+    expect(ctx.events.find((event) => event.type === "permission.replied")).toBeUndefined()
+    await ctx.engine.answer(waitID, { action: "once" }, { id: "usr_a", admin: false })
+    await finished(ctx.engine, started.id)
+    expect(ctx.files.get("r.md")).toBe("# hi")
+  })
+
   test("a cron run records its origin and rejects a permission ask immediately with feedback", async () => {
     const ctx = setup([write, { text: "Not written." }], { permissionTimeoutMs: 50 })
     const origin = { kind: "cron" as const, triggerID: "trg_1" }

@@ -14,8 +14,9 @@ export function responderOf(actor: Auth.Actor): Engine.Responder {
 }
 
 /**
- * Stored pending requests. Each belongs to the user who started its run, or to admins: anyone else is told it does not
- * exist. A decided wait keeps answering `get` with the decision, so a reply whose response was lost can be read back.
+ * Stored pending requests. Each belongs to the person the run is for, or to the owner and backup when the agent acted.
+ * Admins stay a recorded fallback. Anyone else is told it does not exist. A decided wait keeps answering `get` with the
+ * decision, so a reply whose response was lost can be read back.
  */
 /** Pending requests in workspaces the caller still belongs to. */
 export async function reachableWaits(app: Builder.Info, actor: Auth.Actor, runID?: string, workspaceID?: string) {

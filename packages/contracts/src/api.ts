@@ -59,6 +59,7 @@ export const routes = {
   search: PlatformRoutes.search,
   session: RunRoutes.session,
   wait: RunRoutes.wait,
+  inbox: RunRoutes.inbox,
   permission: RunRoutes.permission,
 } as const
 
