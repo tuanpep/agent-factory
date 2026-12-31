@@ -131,6 +131,14 @@ Three structural facts shape the plan:
 
 - **Self-approval is blocked except for admins** in three places: `packages/builder/src/agent-changes.ts:343-344`,
   `packages/builder/src/toolboxes.ts:2391`, `packages/builder/src/registry-items.ts:771`.
+- **A fourth route has no such check.** The older toolbox review requires an admin but never compares them with the
+  author (`packages/builder/src/toolboxes.ts:2132-2178`, `packages/builder/src/toolboxes.ts:3035-3043`), so an admin can
+  approve their own toolbox.
+- **Labels are not a gate at run time.** A run may name any label or exact version, and admission passes it on without
+  asking whether that version was approved (`packages/builder/src/admission.ts:156-169`). Publishing always moves
+  `latest` (`packages/builder/src/agent-releases.ts:141-142`).
+- **Versions published before releases existed** still follow live labels (`README.md:730-731`), so what they run can
+  change after publishing.
 - **The change-request path is optional.** Any maintainer can publish directly
   (`packages/builder/src/agent-releases.ts:226-256`), and `autoPromote`, on by default
   (`packages/contracts/src/settings.ts:171`), then moves `production` unless a release policy guards it

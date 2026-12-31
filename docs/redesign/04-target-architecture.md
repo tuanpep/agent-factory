@@ -117,7 +117,7 @@ flowchart TB
 | New module | Job | Why there |
 |---|---|---|
 | `packages/builder/src/agent-records.ts` | Owner, purpose, tier, state, principal, grants | Shared by admission, releases, connections and triggers |
-| `packages/builder/src/approvals.ts` | One queue, separation of duties, decisions | Replaces three separate self-approval checks with one rule |
+| `packages/builder/src/approvals.ts` | One queue, separation of duties, decisions | Replaces three separate self-approval checks, and one route that has none, with one rule |
 | `packages/builder/src/inbox.ts` | Who should see what; read state | Joins waits, approvals and results |
 | `packages/builder/src/governance.ts` | Compiles tiers, locations and data rules into existing permission and guardrail inputs | Keeps the engine unaware of policy names |
 | `packages/builder/src/retention.ts` | Applies one policy to every store; honors holds | Retention code is scattered today (01 §3) |
@@ -132,16 +132,12 @@ One such check already runs for each tool call (`packages/builder/src/run-host.t
 
 ```mermaid
 stateDiagram-v2
-    [*] --> requested: team lead asks in Chat
-    [*] --> configuring: builder starts in Studio
+    [*] --> configuring: builder starts, or a hire request is approved
     [*] --> personal: employee creates own agent
-    requested --> approved: Admin approves the need
-    requested --> rejected: Admin declines
-    approved --> configuring: builder assigned
     configuring --> probation: release approved by someone who did not build it
     probation --> active: evidence meets the bar
     probation --> configuring: evidence fails
-    personal --> configuring: promotion submitted and accepted
+    personal --> probation: promotion approved
     personal --> offboarded: creator deletes or leaves
     active --> paused: owner pauses
     paused --> active: owner resumes
@@ -153,12 +149,17 @@ stateDiagram-v2
     active --> offboarding: end of need or no owner
     suspended --> offboarding: Admin shuts down
     offboarding --> offboarded: credentials revoked, work reassigned
-    rejected --> [*]
     offboarded --> [*]
 ```
 
-`personal` is drawn as a state for clarity. In data it is `scope: personal` with `state: active` (03 §4). During
-`configuring` after a promotion, the creator's last personal version keeps working for them alone.
+`personal` is drawn as a state for clarity. In data it is `scope: personal` with `state: active` (03 §4).
+
+**State describes the live agent; approvals describe what is waiting.** Two cases follow from this:
+
+- **A hire request** is an approval item, not an agent. Its record and ID are created, in `configuring`, once Admin
+  approves. A rejected request leaves no empty agent behind.
+- **A candidate version**, for a promotion or an update, never changes the state. The personal agent stays `active` and
+  its schedules keep running until approval. A rejection changes nothing.
 
 | State | New runs | Runs in progress | Triggers, keys, MCP, A2A | Who changes it |
 |---|---|---|---|---|
@@ -169,23 +170,23 @@ stateDiagram-v2
 | suspended | Refused | Stopped before the next step | Refused | Admin |
 | offboarded | Refused | Stopped | Revoked | Admin |
 
-At launch the hire flow and probation evidence do not exist yet (both Next). Agents go from `configuring` to `active`
-through a release approval, and because every write already needs a person (§6g), an active launch agent has the same
-limits probation will later impose.
+At launch the hire flow and probation evidence do not exist yet (both Next, 6.2 and 6.3). Until then agents go from
+`configuring` to `active` through a release approval, and because every write already needs a person (§6g), an active
+launch agent has the same limits probation will later impose.
 
 ## 4. Where rules are enforced
 
 | # | Point | Rule | Code today | Change | § |
 |---|---|---|---|---|---|
-| E1 | HTTP route | Role and recent sign-in | `apps/server/src/auth/policy.ts` | Add `approver` duty and new routes | §6c |
-| E2 | Run admission | Agent state, access grant, scope | `packages/builder/src/admission.ts:41-57`, `packages/builder/src/admission.ts:94` | Add checks inside `requireRunRights` | §6a, §6c |
-| E3 | Every tool call, child runs included | Is this agent still allowed to act? Is this approver still allowed? | `packages/builder/src/run-host.ts:51-71` (`authorizeCall`) | Add agent state, and accept owner and backup as approvers. Admission does not see child runs, so this check catches them | §6b, §6c |
+| E1 | HTTP route | Role and recent sign-in | `apps/server/src/auth/policy.ts` | Add the `approver` duty (2.3) and new routes | §6c |
+| E2 | Run admission | Agent state, access grant, scope, and **is the resolved version approved?** | `packages/builder/src/admission.ts:41-57`, `packages/builder/src/admission.ts:94` | Add state and grant checks inside `requireRunRights`. Check the version after `selectAgent`, so `latest`, an exact version and a version pinned to a chat are all covered. Maintainers may still test their own | §6a, §6c |
+| E3 | Every tool call, child runs included | Is this agent, and the version it runs, still allowed to act? Is this approver still allowed? | `packages/builder/src/run-host.ts:51-71` (`authorizeCall`) | Add agent state, and accept owner and backup as approvers. Admission does not see child runs, so this check catches them | §6b, §6c |
 | E4 | Between steps | Suspended? Over budget? | `packages/agent/src/loop.ts:935-937` | Add the state check beside the quota check, so a suspended agent makes no further model call | §6c |
 | E5 | Tool call | Tier: allow, ask or deny | `packages/agent/src/permission/policy.ts:97-99` | Tier rules join the ceiling; the strictest wins | §1, §6g |
 | E6 | Credential use | Personal, shared or agent connection | `packages/builder/src/connections.ts:546-626` | Resolve `agent` scope by principal; refuse others | §5.3 |
-| E7 | Model and processor call | Is this location approved for this agent? | `packages/builder/src/provider-switch.ts` checks switches only | Check every provider, embedding, reranker, OCR and judge call | §6g |
+| E7 | Every exit: model and processor calls, tool calls, channels, webhooks, audit push, telemetry | Is this location approved for this agent? | `packages/builder/src/provider-switch.ts` checks switches only | Check every provider, embedding, reranker, OCR and judge call, and every other exit against its stated location | §6g |
 | E8 | Input, tool result, output, memory, upload | Sensitive-data rules | `packages/agent/src/guardrail.ts:141-229` | Default policy; add uploads | §6c |
-| E9 | Publish and promote | Separation of duties and evidence | `packages/builder/src/agent-releases.ts:226-339` | One `approvals` check on all routes to `production` | §6c, §6g |
+| E9 | Publish and promote | Separation of duties and evidence | `packages/builder/src/agent-releases.ts:226-339` | One `approvals` check on all four review routes and on publishing. E2 is the backstop | §6c, §6g |
 | E10 | Deletion | Legal hold, then retention | `packages/agent/src/store/postgres.ts:531-541` | Ask `retention` first | §6c |
 
 A release is frozen when published, but stricter platform rules still apply to it (`README.md:724-726`). Tightening a
@@ -196,7 +197,7 @@ tier therefore takes effect on live agents at once, and loosening needs a new re
 **One stream.** Add categories and types to the existing append-only store. New types: `agent.version_published`,
 `agent.promoted`, `agent.release_approved`, `agent.release_rejected`, `agent.draft_saved`, `agent.owner_changed`,
 `agent.state_changed`, `agent.tier_changed`, `agent.access_granted`, `agent.access_revoked`, `run.finished`,
-`action.approved`, `action.executed`, `retention.applied`, `hold.placed`, `hold.released`, `scim.user_changed`,
+`action.approved`, `action.executed`, `action.settled`, `retention.applied`, `hold.placed`, `hold.released`, `scim.user_changed`,
 `audit.exported`. Every event names the actor and, when an agent acted, its principal. No event carries content.
 
 ```mermaid
@@ -225,6 +226,11 @@ flowchart LR
 
 Actual periods depend on sector and country, which are open (07, Q1). When a user deletes a chat under hold, it
 disappears from their view and the content is kept for the holder of the hold only.
+
+**Backups are outside the product's reach.** Deleted content stays in the customer's own backups until those expire, so
+the policy page must say so and ask for the backup period. After a restore, deletions made since that backup are applied
+again before the system opens to users. The list of deletions must therefore be kept outside the backup, for example in
+the exported audit stream.
 
 **Export.** Two routes: a paged pull (JSON Lines with a cursor), and a push to security tools through an outbox with
 retries. Signing reuses `packages/builder/src/webhook-signature.ts`. Delivery is at least once, so each event keeps its
@@ -319,11 +325,11 @@ A share inside the creator's own small team, where everyone uses their own acces
 
 | Need | Answer in this design |
 |---|---|
-| SSO, SCIM | Existing sign-in, plus a directory endpoint that disables leavers and flags agents they own |
+| SSO, SCIM | Existing sign-in, plus a directory endpoint that disables leavers and hands their agents to the backup owner, or pauses them |
 | RBAC | Admin, approver, builder and user, with per-agent access |
 | Audit | One append-only stream, exportable and pushed out |
 | Retention and hold | One policy page; hold beats deletion |
-| Residency | Every processor has a location and an approval, including a customer-hosted model |
+| Residency | Every processor and every other exit has a location and an approval, including a customer-hosted model |
 | DLP | A default policy at input, tool result, output, memory and upload |
 | Accountability | Named owner and backup, separate approver, evidence pack per version |
 

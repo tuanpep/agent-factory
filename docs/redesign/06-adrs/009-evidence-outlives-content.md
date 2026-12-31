@@ -26,6 +26,8 @@ too.
 
 ## Consequences
 
+- Backups are outside the product. Deletions are applied again after a restore (04 §5).
 - Deletion must be explained honestly: the text goes, a record that work happened stays.
-- Evidence still names people. Whether it must be erased or masked on request is a legal question (07 Q3).
-- Facts are derived at the end of each run and must be tested to hold no content.
+- Evidence still names people. Whether it must be erased or masked on request is a legal question (07 Q3). Run facts
+  (step 1.6) are not built until it is answered.
+- Facts are derived at the end of each run, revised when a person later settles an uncertain write, and must be tested to hold no content.

@@ -5,13 +5,13 @@ What the report leaves open, where it and the code or approved documents disagre
 
 ## 1. Decisions needed
 
-Nothing here blocks steps 1.1–1.3.
+Nothing here blocks steps 1.1–1.5. **Q3 blocks step 1.6.**
 
 | # | Question | Why it matters | Default until answered | Needed before |
 |---|---|---|---|---|
 | **Q1** | Which **sector and country** is the first customer in? | Sets retention, hold, residency and personal-data rules | No periods preset; Admin must choose | 3.1, 3.2, 3.3 |
 | **Q2** | Does this customer have a security or AI team, or **one IT team** for everything? | Decides who can approve, and how simple Admin must be | One small IT team (§6f) | 2.3 |
-| **Q3** | May evidence that names a person survive their **erasure request**? | ADR 009 keeps it. This needs legal advice | Kept, with names maskable | 3.1 |
+| **Q3** | May evidence that names a person survive their **erasure request**? | ADR 009 keeps it. This needs legal advice | None. Step 1.6 waits for the answer; keeping facts with names maskable is my proposal | 1.6 |
 | **Q4** | Which **first job** proves the value, and for whom? | §"Open questions" 5; also open in `docs/profile/open-questions.md:7-8` | None | Phase 4 |
 | **Q5** | Are you **committed to model neutrality**? | The report recommends yes | Yes (ADR 007) | 3.2 |
 | **Q6** | Will customers bring **their own model keys**? | Changes price, support and cost reports | Yes when self-hosted | 3.6 |
@@ -63,8 +63,9 @@ These are not reasons to deviate. They need a ruling.
 
 I followed it, but these would change what you tell a buyer.
 
-1. **Evidence can be deleted today.** The report does not mention it. It should come before legal hold (ADR 009, step 1.3).
-2. **The separation gap is wider than stated.** Closing the admin exemption alone leaves direct publishing open (01 §3).
+1. **Evidence can be deleted today.** The report does not mention it. It should come before legal hold (ADR 009, steps
+   1.3 and 1.6).
+2. **The separation gap is wider than stated.** Closing the admin exemption alone leaves direct publishing, an older toolbox review and runs that name `latest` or an exact version (01 §3, step 3.4).
 3. **Personal-data detection does exist**, as an opt-in guardrail. Sales material should say "available, not yet default".
 4. **The Reviews page covers toolboxes only.** The agent queue is new work, not a move.
 5. **The MVP is large.** 32 of 52 features are MVP, and most of the L-sized ones carry the regulated controls. If time is short, cut
@@ -93,14 +94,15 @@ Most serious first. Protections are at the end of [05-refactor-roadmap.md](05-re
 3. **3.5 Tiers** and **3.4 Separation of duties** can stop agents and releases that work today.
 4. **2.4 SCIM** can disable people by mistake.
 5. **4.2 Inbox** widens who may answer for a run.
-6. **1.3 Evidence** changes what "delete" means.
+6. **1.3 and 1.6 Evidence** change what "delete" means.
 
 ## 7. Not verified
 
 - Nothing was run. All findings come from reading source at `5f61f73`.
 - Load behavior at 1,000 employees. Workspace placements are held in memory
   (`packages/builder/src/workspaces.ts:147-197`) and audit exports read whole tables (01 §3); both need a test.
-- Whether every internal model call passes one place where a location check could sit (step 3.2 begins with that list).
+- Whether every internal model call passes one place where a location check could sit (step 3.2 begins with that list). Where a tool's or webhook's receiver stores data cannot be detected; an admin has to
+  state it.
 - How several server processes learn quickly that an agent was suspended (step 1.4).
 - Effort sizes are estimates by one reader, not agreed with the people who will build.
 - The report's market claims were not rechecked, as instructed.

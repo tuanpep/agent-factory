@@ -124,7 +124,7 @@ erDiagram
 
 | Entity | Key fields | Base today | Change | § |
 |---|---|---|---|---|
-| **Agent** (`agent_record`) | `agent_id`, `scope`, `state`, `owner_id`, `backup_owner_id`, `team_id`, `purpose`, `risk_tier`, `acts_as`, `principal_id`, `owner_confirmed_at`, `last_reviewed_at`, `review_due`, `last_used_at`, `revision` | `agent` table (`packages/builder/src/agent-store/postgres.ts:17-24`), maintainers | New one-to-one table. Maintainers remain "who may edit" | §5.3, §6c |
+| **Agent** (`agent_record`) | `agent_id`, `scope`, `state`, `owner_id`, `backup_owner_id`, `team_id`, `purpose`, `risk_tier`, `acts_as`, `principal_id`, `owner_confirmed_at`, `last_reviewed_at`, `review_due`, `last_used_at`, `revision` | `agent` table (`packages/builder/src/agent-store/postgres.ts:17-24`), maintainers | New one-to-one table. Maintainers remain "who may edit". `state` describes the live agent only; a version waiting for approval is an open **Approval**, not a state | §5.3, §6c |
 | **AgentVersion** | version, spec, hash, release manifest, author, `approved_by`, `approval_id`, `contributors` | `packages/builder/src/agent-store/postgres.ts:29-38`, `packages/contracts/src/release.ts:87-113` | Record author and approver separately | §6c, §6g |
 | **Job description** | role name, purpose, tasks in scope, out of scope, systems, limits, escalation contact, KPIs | None | New, one page. Next priority; MVP keeps only owner and purpose | §5.3, §6b, §6f |
 | **KPI / reading** | name, unit, target, direction, period; value, source, date | Scores exist (`packages/contracts/src/score.ts`) but are not outcomes | New: 3–5 per shared agent, reviewed monthly | §5.3 |
@@ -143,9 +143,9 @@ erDiagram
 | Entity | Key fields | Base today | Change | § |
 |---|---|---|---|---|
 | **Run** | id, agent, version, `user_id`, `principal_id`, origin, status, usage | `packages/contracts/src/run.ts:317-369` | Add the acting principal, so "on behalf of" and "acted as" are both recorded | §5.3, §6c |
-| **Run fact** | run, agent, version, principal, user, actions, approvals, writes, usage, times | Computed on demand, content-free (`packages/contracts/src/run-audit.ts`) | Stored once at the end of each run. Outlives the conversation | §5.3, §6c |
+| **Run fact** | run, agent, version, principal, user, actions, approvals, writes, usage, times | Computed on demand, content-free (`packages/contracts/src/run-audit.ts`) | Stored at the end of each run and outlives the conversation. If a person later settles an uncertain write (`packages/agent/src/engine.ts:2452-2462`), the fact gets a new revision and an audit event | §5.3, §6c |
 | **Inbox item** | `kind` (approval, question, connection, result), recipient, source, `read_at`, `closed_at` | Stored waits (`packages/contracts/src/wait.ts:36-60`) | New row per recipient. It points to its source and holds no message text | §6a |
-| **Approval** | `kind` (release, access, promotion, hire, provider location), subject, version, requester, evidence, decision, decided by | Three separate review shapes: `packages/contracts/src/change.ts`, `packages/contracts/src/toolbox-review.ts`, `packages/contracts/src/agent-spec.ts:528-543` | New row for new kinds; existing reviews appear in the queue through adapters | §6c, §6f |
+| **Approval** | `kind` (release, access, promotion, hire, provider location), subject (empty for a hire until an agent exists), version, requester, evidence, decision, decided by | Three separate review shapes: `packages/contracts/src/change.ts`, `packages/contracts/src/toolbox-review.ts`, `packages/contracts/src/agent-spec.ts:528-543` | New row for new kinds; existing reviews appear in the queue through adapters. A hire request lives here; its agent record is created only once approved | §6c, §6f |
 
 An action approval inside a run stays a *wait*. A governance decision is an *approval*. Both can raise an Inbox item.
 
@@ -173,13 +173,13 @@ Graduation changes fields on one record. It never copies the agent (§1 point 3,
 | | Personal | Submitted | Shared |
 |---|---|---|---|
 | Agent ID | `agt_X` | `agt_X` | `agt_X` |
-| `scope` | `personal` | `personal`, with an open promotion approval | `team` or `company` |
-| `state` | `active` | `active`: the creator keeps using it | `probation`, then `active` |
+| `scope` | `personal` | `personal` until approval; the open promotion approval holds the candidate | `team` or `company` |
+| `state` | `active` | `active`: the creator keeps using version 3, and its schedules keep running | `probation`, then `active` |
 | Owner | Creator | Creator proposes an owner and a backup | Confirmed owner and backup |
 | Acts as | The creator | The creator | The agent for background work; the user for interactive work with "my access" |
 | Connections | Creator's own | Listed, none carried over | Re-authorized as agent access, approved by Admin |
 | Risk tier | Read-only | Proposed | Approved |
-| Versions | 1, 2, 3 | 4 is the cleaned candidate | 4 is approved; history stays |
+| Versions | 1, 2, 3 | 4 is the cleaned candidate; it cannot run outside tests | 4 is approved; history stays |
 | Runs, chats | Creator's | Creator's | Creator's old chats stay private to them |
 | Memory | Creator's | Not copied | Starts empty and off (§6g) |
 | Test cases | – | Drafted from chats the creator picked, after redaction | Stored with the agent |
@@ -202,6 +202,8 @@ The last point is the one real cost of "one record": history exists, but part of
 | Existing data | Becomes | Risk |
 |---|---|---|
 | Agent with a published version | `scope: company`, `state: active`, owner proposed, `owner_confirmed_at` empty | Nothing stops working. Admin sees a "confirm owner" list |
+| Live versions published before approvals existed | Marked "approved before governance"; Admin confirms each one | Otherwise step 3.4 would stop every agent at once |
+| Versions with no frozen release | Marked "must be republished" | They follow live labels (`README.md:730-731`), so approving one proves nothing |
 | Agent with only a draft | `state: configuring` | None: only maintainers can run it today (`packages/builder/src/admission.ts:52-56`) |
 | Owner | First maintainer in stored order who is an enabled person, else empty | The guess can be wrong, so it is shown as unconfirmed |
 | Who may run | One "everyone" grant per agent | Keeps today's behavior exactly |

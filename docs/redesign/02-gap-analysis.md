@@ -46,7 +46,7 @@ The test was written for agents. Where a feature is not an agent, the persona ta
 | F21 | Knowledge bases | Q4 | Studio | **Keep** | Sensitive-data rules also cover uploads | §6b, §6c |
 | F22 | Test cases | Q4 | Studio | **Change** | Opened to builders; simpler for non-developers | §6b |
 | F23 | Scores and evaluations | Q4 | Studio | **Keep** | Quality reviews stay in Studio | §6b, §6e |
-| F24 | Versions and rollback | Q4 | Studio | **Change** | Shared agents move `production` only through an approval | §6b, §6c |
+| F24 | Versions and rollback | Q4 | Studio | **Change** | Shared agents run only approved versions, whichever label or version is asked for | §6b, §6c |
 | F25 | Release policy, comparison | Q4 | Studio | **Merge** | Becomes the evidence part of one release approval | §6b, §6c |
 | F26 | Agent change requests | Q4 | Shared | **Merge** | Studio submits; the decision moves to the Admin queue | §6c |
 | F27 | Triggers | Q2 | Studio | **Change** | Shared triggers run as the agent; personal schedules reach Chat in Next | §6a, §6b |
@@ -129,7 +129,7 @@ All 52 rows of §6a–6d. Status is **Exists**, **Partial** or **Missing**, chec
 |---|---|---|---|---|---|---|---|
 | A1 Agent registry with required owner | §5.4, §6c | Admin Console | Missing | `packages/contracts/src/agent-spec.ts:243-299`, `packages/builder/src/agent-definitions.ts:363-374` | **New** record beside the agent (1.1, 1.2, 2.2) | L | MVP |
 | A2 Agent identity and credentials | §5.3, §6c | Admin Console | Missing | `packages/contracts/src/connection.ts:9-11`, `apps/server/src/handlers/user.ts:256-275` | **New**: agent principal and agent-owned connections (1.5) | L | MVP |
-| A3 Approval queue for shared agents | §6c | Admin Console | Partial, toolboxes only | `apps/studio/app/(workspace)/reviews/_lib/queue.ts:1-2`, `packages/builder/src/agent-changes.ts:333-425` | **Merge** into one queue (2.3) | L | MVP |
+| A3 Approval queue for shared agents | §6c | Admin Console | Partial, toolboxes only | `apps/studio/app/(workspace)/reviews/_lib/queue.ts:1-2`, `packages/builder/src/agent-changes.ts:333-425` | **Merge** into one queue, with a new `approver` duty (2.3) | L | MVP |
 | A4 SSO, MFA, roles and teams | §6c, §6e | Admin Console | Exists, in Studio nav | `apps/studio/app/(workspace)/_components/shell-nav.ts:80-137` | **Move** (2.1) | M | MVP |
 | A5 Permission ceiling and risk tiers | §1, §6c | Admin Console | Partial | `packages/builder/src/policy-ceiling.ts`, `packages/agent/src/permission/policy.ts:97-99` | **Change**: tiers compile into the ceiling (3.5) | M | MVP |
 | A6 Pause, suspend and shut down | §6c | Admin Console | Partial, per run | `apps/server/src/handlers/run.ts`, `packages/builder/src/admission.ts:129-130` | **New** per-agent control (1.4) | M | MVP |
@@ -138,9 +138,9 @@ All 52 rows of §6a–6d. Status is **Exists**, **Partial** or **Missing**, chec
 | A9 Model providers and allowed models | §6c, §6g | Admin Console | Exists | `packages/builder/src/providers.ts`, `packages/contracts/src/provider.ts` | **Move**, and add approval (2.1, 3.2) | S | MVP |
 | A10 SCIM user provisioning | §6c, §6f | Admin Console | Missing | `packages/builder/src/identity-store/postgres.ts` | **New** (2.4) | L | MVP |
 | A11 Retention and legal hold | §6c, §6g | Admin Console | Partial | `packages/contracts/src/settings.ts:141-142`, `packages/contracts/src/settings.ts:326-327`, `packages/builder/src/sampling.ts:71-73` | **Merge**, and add conversations, runs and hold (3.1) | L | MVP |
-| A12 Residency and processing locations | §6c, §6g | Admin Console | Partial | `packages/contracts/src/provider-switch.ts:57-62`, `packages/contracts/src/provider.ts` | **New** location on every processor (3.2) | M | MVP |
+| A12 Residency and processing locations | §6c, §6g | Admin Console | Partial | `packages/contracts/src/provider-switch.ts:57-62`, `packages/contracts/src/provider.ts` | **New** location on every processor and every other exit (3.2) | M | MVP |
 | A13 Sensitive-data rules (DLP) | §6c, §6g | Admin Console | Partial: detection exists, opt-in | `packages/contracts/src/guardrail.ts:59-78`, `packages/contracts/src/settings.ts:148-151` | **Change**: a default policy, more stages (3.3) | M | MVP |
-| A14 Separation of duties on release | §6c, §6g | Studio submits, Admin approves | Partial | `packages/builder/src/agent-changes.ts:343-344`, `packages/builder/src/agent-releases.ts:226-256` | **Change**: cover every route to production (3.4) | M | MVP |
+| A14 Separation of duties on release | §6c, §6g | Studio submits, Admin approves | Partial | `packages/builder/src/agent-changes.ts:343-344`, `packages/builder/src/agent-releases.ts:226-256`, `packages/builder/src/toolboxes.ts:2132-2178`, `packages/builder/src/admission.ts:156-169` | **Change**: cover every approval route and check again when a run starts (3.4) | L | MVP |
 | A15 Evidence pack per version | §6c, §6g | Studio builds, Admin exports | Partial | `packages/contracts/src/release.ts:87-113`, `packages/contracts/src/agent-release.ts:82-109` | **New** export of existing facts (3.7) | M | MVP |
 | A16 Portfolio analytics | §6c | Admin Console | Partial | `packages/contracts/src/usage.ts:8-36` | **Change**: add outcomes (6.4) | M | Next |
 | A17 Discovery of agents built elsewhere | §6c, §6f | Admin Console | Missing | – | **New** (7.3) | L | Later |

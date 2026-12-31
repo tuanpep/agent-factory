@@ -12,8 +12,9 @@ old versions.
 
 Keep one agent ID and one record for life. Graduation changes scope, owner, identity, tier and state, and publishes a new
 cleaned version. Governance fields live beside the versioned definition, in `agent_record`, so they never change a version
-hash. Versions from before the first approved one are visible only to the creator and approvers. Memory, conversations and
-connections never carry over. A rejected promotion changes nothing for the creator.
+hash. Versions from before the first approved one are visible only to the creator and approvers. Memory, conversations
+and connections never carry over. While a promotion waits, the candidate sits in an approval and the agent stays
+personal and `active`, so a rejected promotion changes nothing for the creator.
 
 ## Alternatives
 
