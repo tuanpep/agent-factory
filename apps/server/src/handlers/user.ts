@@ -80,6 +80,8 @@ export function userHandlers(
     purgeSecrets?: (userID: string, actor: Auth.Actor) => Promise<void>
     joined?: (userID: string, role: "admin" | "builder" | "viewer") => Promise<void>
     left?: (userID: string) => Promise<void>
+    /** Moves or pauses shared agents the disabled person owns. Called again on a later disable so a partial pass can finish. */
+    disabled?: (userID: string, actor: Auth.Actor) => Promise<void>
   } = {},
 ) {
   const audit = options.audit ?? AuditStore.memory()
@@ -156,6 +158,7 @@ export function userHandlers(
       }
       if (disabling) await identity.updateUserAndRevokeSessions(next)
       else await identity.updateUser(next)
+      if (next.disabled) await options.disabled?.(account.id, actor)
       const meta = AuditStore.requestMeta(c.req.raw, c.env)
       if (next.role !== account.role)
         await audit.append({
@@ -210,6 +213,7 @@ export function userHandlers(
       }
       // Signed out first, so nothing the user still has open can store a secret after the purge.
       await identity.updateUserAndRevokeSessions({ ...account, disabled: true, updatedAt: new Date().toISOString() })
+      await options.disabled?.(account.id, actor)
       await options.purgeSecrets?.(account.id, actor)
       await options.purgeMemory?.(account.id)
       await options.left?.(account.id)

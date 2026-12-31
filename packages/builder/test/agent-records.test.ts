@@ -199,6 +199,52 @@ describe("agent records", () => {
     expect(ctx.builder.agentRecords.get(created.spec.id, admin)).toBeUndefined()
   })
 
+  test("disabling an owner moves the agent to its backup or pauses it", async () => {
+    const accounts = [
+      { ...admin, disabled: false },
+      { ...person, disabled: false },
+      { id: Id.create("user"), name: "Bea", email: "bea@example.test", role: "contributor" as const, disabled: false },
+    ]
+    const backup = accounts[2]!
+    await using ctx = await setup({ accounts })
+    const kept = await ctx.builder.agents.create(
+      {
+        ...AgentSpec.Input.parse({ name: "kept", prompt: "Kept." }),
+        ownerID: person.id,
+        backupOwnerID: backup.id,
+        purpose: "Keep going.",
+      },
+      admin,
+    )
+    const paused = await ctx.builder.agents.create(
+      {
+        ...AgentSpec.Input.parse({ name: "alone", prompt: "Alone." }),
+        ownerID: person.id,
+        purpose: "No backup.",
+      },
+      admin,
+    )
+    if (!("spec" in kept) || !("spec" in paused)) throw new Error("create failed")
+    accounts[1]!.disabled = true
+    const moved = await ctx.builder.agentRecords.handOver(person.id, admin)
+    expect(moved).toHaveLength(2)
+    expect(ctx.builder.agentRecords.get(kept.spec.id, admin)).toMatchObject({
+      ownerID: backup.id,
+      backupOwnerID: null,
+      ownerConfirmedAt: null,
+      state: "active",
+    })
+    expect(ctx.builder.agentRecords.get(paused.spec.id, admin)).toMatchObject({
+      ownerID: person.id,
+      state: "paused",
+      statusReason: "The owner was disabled.",
+    })
+    expect(await ctx.builder.agentRecords.handOver(person.id, admin)).toEqual([])
+    accounts[1]!.disabled = false
+    expect(ctx.builder.agentRecords.get(kept.spec.id, admin)?.ownerID).toBe(backup.id)
+    expect(ctx.builder.agentRecords.get(paused.spec.id, admin)?.state).toBe("paused")
+  })
+
   test("proposed owner skips disabled people and service accounts", () => {
     expect(
       AgentRecords.proposedOwner(
