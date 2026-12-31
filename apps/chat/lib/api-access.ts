@@ -72,6 +72,7 @@ const allowed = [
   session.branch,
   session.tasks,
   session.saveTasks,
+  settings.get,
   settings.preferences,
   settings.updatePreferences,
   permission.reply,

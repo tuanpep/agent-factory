@@ -55,6 +55,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     pinnedAgentIDs: [],
     revision: 0,
   });
+  const [defaultAgent, setDefaultAgent] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -540,6 +541,12 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
           if (current()) setPreferences(found);
         })
         .catch(() => undefined),
+      client.settings
+        .get()
+        .then((found) => {
+          if (current()) setDefaultAgent(found.defaultAgent);
+        })
+        .catch(() => undefined),
     ]);
   }, [show, refreshSessions]);
 
@@ -807,6 +814,7 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     updateSession,
     deleteSession,
     pinnedAgentIDs: preferences.pinnedAgentIDs,
+    defaultAgent,
     updatePreferences,
     refreshArtifacts,
     start,
