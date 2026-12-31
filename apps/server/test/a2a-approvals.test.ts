@@ -627,6 +627,7 @@ test("an expired connection ends the wait and tells the agent why", async () => 
   await ctx.admin.client.settings.update({
     ...settings,
     permission: { tickets_create_ticket: "allow" },
+    governance: { mode: "observe" },
     permissionTimeoutSeconds: 1,
   })
   await ctx.admin.client.agent.publish(ctx.desk.id)
@@ -643,6 +644,7 @@ test("an agent key's connection is refused at once unless unattended runs wait",
   await ctx.admin.client.settings.update({
     ...(await ctx.admin.client.settings.get()),
     permission: { tickets_create_ticket: "allow" },
+    governance: { mode: "observe" },
   })
   await ctx.admin.client.agent.publish(ctx.desk.id)
   const done = await send(await ctx.connect((await ctx.agentKey()).key), "File a ticket.")

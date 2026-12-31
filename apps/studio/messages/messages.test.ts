@@ -147,6 +147,7 @@ it.each([
       email: "x",
       host: "x",
       hosts: "x",
+      tier: "x",
     }),
   );
   expect(failed).toEqual([]);

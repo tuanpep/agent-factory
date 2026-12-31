@@ -23,6 +23,7 @@ import { Native } from "@xone/tools/native"
 import { Access } from "./access"
 import { AuditReport } from "./audit"
 import { FileStore } from "./file-store"
+import { Governance } from "./governance"
 import { Hash } from "./hash"
 import { KnowledgeBases } from "./knowledge-bases"
 import { McpServers } from "./mcp-servers"
@@ -1725,6 +1726,11 @@ export async function create(deps: Input) {
       toolboxID: head.id,
       users: [actor.id],
     })
+    const published = publishedOf(head)
+    if (published && Governance.riskChanged(published.spec, draft.spec))
+      return {
+        errors: [{ path: ["review"], message: "Changing a tool's risk label needs review before publishing" }],
+      }
     const note = input.note === undefined ? null : Redact.text(input.note, values)
     return publishVersion(head, draft, note, null, undefined, { requestedBump: input.bump })
   }

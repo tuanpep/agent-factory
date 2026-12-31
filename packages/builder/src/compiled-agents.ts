@@ -9,8 +9,10 @@ import type { Release as ReleaseContract } from "@xone/contracts/release"
 import type { Run } from "@xone/contracts/run"
 import type { Session } from "@xone/contracts/session"
 import type { Settings } from "@xone/contracts/settings"
+import type { AgentRecord } from "@xone/contracts/agent-record"
 
 import type { AgentCompiler } from "./agent-compiler"
+import { Governance } from "./governance"
 import type { AgentFreeze } from "./agent-freeze"
 import type { AgentParts } from "./agent-parts"
 import type { AgentStore } from "./agent-store"
@@ -39,6 +41,8 @@ export interface Input {
   ceilingID: () => string | null
   /** Rebuilds what a run was accepted with. */
   recover: NonNullable<Agent.Registry["recover"]>
+  /** Tier runs currently use, and whether governance is enforced. */
+  govern?: (agentID: string) => { tier: AgentRecord.RiskTier | null; enforce: boolean }
 }
 
 export function create(deps: Input) {
@@ -46,10 +50,12 @@ export function create(deps: Input) {
   const { specs, specRevisions, agentVersionRecords, agentLabels, agentRouting } = deps.definitions
   const { pinnedItem } = deps.parts
   const { compile, resolveSubagentRef } = deps.compiler
-  const { versionRecordOfAgent, agentWithCurrentName } = Definitions.queries(deps.definitions)
+  const { versionRecordOfAgent, latestVersionOfAgent, agentWithCurrentName } = Definitions.queries(deps.definitions)
   const routingRandom = options.random ?? Math.random
   /** Every agent draft and published version as it last compiled. */
   const compiled = new Map<string, Builder.CompiledInfo>()
+  /** The same compilations before the tier and the launch write rule are applied. */
+  const ungoverned = new Map<string, Builder.CompiledInfo>()
   const pinnedCompiled = new Map<string, Builder.CompiledInfo | null>()
   const broken = new Map<string, FieldError[]>()
 
@@ -225,7 +231,7 @@ export function create(deps: Input) {
       ...(ceilingItem ? { ceiling: ceilingItem } : {}),
     })
     const identity = target === "draft" ? draftTarget(spec) : record && versionTarget(record)
-    const resolved = "errors" in result || !identity ? null : identified(result, identity)
+    const resolved = "errors" in result || !identity ? null : identified(governed(id, result), identity)
     pinnedCompiled.set(key, resolved)
     return resolved ? candidate(resolved, spec) : undefined
   }
@@ -263,6 +269,12 @@ export function create(deps: Input) {
 
   function versionTarget(record: AgentStore.VersionRecord): Run.Target {
     return { kind: "version", version: record.version, hash: record.hash }
+  }
+
+  function governed<T extends { agent: Agent.Info }>(agentID: string, result: T): T {
+    const rule = deps.govern?.(agentID)
+    if (!rule) return result
+    return { ...result, agent: Governance.hold(result.agent, rule.tier, rule.enforce) }
   }
 
   /** Stamps a compilation with the saved definition it came from, so both are always read together. */
@@ -311,25 +323,35 @@ export function create(deps: Input) {
     pinnedCompiled.clear()
     const draftKey = compileKey(spec.id, "draft")
     compiled.delete(draftKey)
+    ungoverned.delete(draftKey)
     broken.delete(draftKey)
     const result = compile(spec)
     if ("errors" in result) broken.set(draftKey, result.errors)
-    else compiled.set(draftKey, identified(result, draftTarget(spec)))
+    else {
+      const plain = identified(result, draftTarget(spec))
+      ungoverned.set(draftKey, plain)
+      compiled.set(draftKey, identified(governed(spec.id, result), draftTarget(spec)))
+    }
     for (const record of agentVersionRecords.get(spec.id) ?? []) {
       const versionKey = compileKey(spec.id, record.version)
       compiled.delete(versionKey)
+      ungoverned.delete(versionKey)
       broken.delete(versionKey)
       const versionResult = record.release
         ? compileNode(record.release.manifest.agent, record.spec, { agentVersion: record.version })
         : compile(record.spec, undefined, { agentVersion: record.version })
       if ("errors" in versionResult) broken.set(versionKey, versionResult.errors)
-      else compiled.set(versionKey, identified(versionResult, versionTarget(record)))
+      else {
+        ungoverned.set(versionKey, identified(versionResult, versionTarget(record)))
+        compiled.set(versionKey, identified(governed(spec.id, versionResult), versionTarget(record)))
+      }
     }
   }
 
   /** Recompiles everything: a rename or an item edit changes what agents see. */
   function refresh() {
     compiled.clear()
+    ungoverned.clear()
     pinnedCompiled.clear()
     broken.clear()
     specs.forEach(recompileAgent)
@@ -386,6 +408,8 @@ export function create(deps: Input) {
     recompileLabelFollowers,
     recompileItemConsumers,
     compiledFor,
+    ungovernedFor: (agentID: string) =>
+      ungoverned.get(compileKey(agentID, latestVersionOfAgent(agentID)?.version ?? "draft")),
     resolveAgentFor,
     withChildren,
     subagentCompiledErrors,

@@ -72,6 +72,7 @@
       "users": "People",
       "models": "Models",
       "limits": "Limits",
+      "tiers": "Risk tiers",
       "settings": "Settings",
       "members": "Members",
       "teams": "Teams",
@@ -3209,6 +3210,20 @@
       "emptyTitle": "No model providers",
       "emptyDescription": "Add a model provider to choose its models in agents."
     }
+  },
+  "Tiers": {
+    "title": "Risk tiers",
+    "description": "A tier joins the permission ceiling. At launch a write still asks a person, and a saved always cannot cover it.",
+    "empty": "No agents yet.",
+    "tier": "Tier",
+    "unset": "Not set",
+    "read-only": "Read-only",
+    "assisted": "Assisted",
+    "sensitive": "Sensitive",
+    "proposed": "Proposed: {tier}",
+    "pending": "A looser tier waits for the next release",
+    "changes": "Would change: {tools}",
+    "reload": "Reload"
   },
   "Ceiling": {
     "title": "Ceiling",

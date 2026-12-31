@@ -52,6 +52,7 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         const found = app.agents.get(c.req.param("agentID"), Middleware.actorOf(c))
         return found ? Http.json(namedDetail(found, await lookupNames())) : missing()
       })
+      .get(Api.routes.agent.tierObserve.path, (c) => Http.json(app.governance.observe(Middleware.actorOf(c))))
       .get(Api.routes.agent.records.path, (c) => Http.json(app.agentRecords.list(Middleware.actorOf(c))))
       .get(Api.routes.agent.recordPeople.path, async (c) =>
         Http.json(await app.agentRecords.people(Middleware.actorOf(c))),
@@ -69,6 +70,11 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         const input = await Http.body(c.req.raw, Api.routes.agent.actsAsRecord.body)
         if ("response" in input) return input.response
         return recordResult(await app.agentRecords.actsAs(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
+      })
+      .put(Api.routes.agent.tierRecord.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.tierRecord.body)
+        if ("response" in input) return input.response
+        return recordResult(await app.agentRecords.setTier(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
       })
       .post(Api.routes.agent.confirmRecord.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.confirmRecord.body)

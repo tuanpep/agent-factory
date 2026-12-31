@@ -417,7 +417,11 @@ test("output artifacts come back as resource links", async () => {
     { text: "Wrote it." },
   ])
   const current = await ctx.admin.client.settings.get()
-  await ctx.admin.client.settings.update({ ...current, permission: { write_file: "allow" } })
+  await ctx.admin.client.settings.update({
+    ...current,
+    permission: { write_file: "allow" },
+    governance: { mode: "observe" },
+  })
   // A published version keeps the rules it was published under; publishing again picks up the looser one.
   await ctx.admin.client.agent.publish(ctx.runner.id)
   const session = await connect(ctx, ctx.token)
@@ -551,7 +555,11 @@ test("a progressToken receives step.finished and tool.called as notifications/pr
     { text: "Wrote it." },
   ])
   const current = await ctx.admin.client.settings.get()
-  await ctx.admin.client.settings.update({ ...current, permission: { write_file: "allow" } })
+  await ctx.admin.client.settings.update({
+    ...current,
+    permission: { write_file: "allow" },
+    governance: { mode: "observe" },
+  })
   const session = await connect(ctx, ctx.token)
   const response = await post(
     ctx,

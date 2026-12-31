@@ -188,7 +188,11 @@ async function setup(adapter: keyof typeof adapters) {
 
   /** An agent that files tickets without an approval. */
   const clerk = async () => {
-    await app.settings.update({ ...app.settings.get(), permission: { [TICKET_TOOL]: "allow" } })
+    await app.settings.update({
+      ...app.settings.get(),
+      permission: { [TICKET_TOOL]: "allow" },
+      governance: { mode: "observe" },
+    })
     return agent("clerk", { tools, description: "Files tickets." })
   }
 

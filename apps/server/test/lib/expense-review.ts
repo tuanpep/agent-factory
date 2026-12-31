@@ -189,6 +189,7 @@ export async function start(
   await app.settings.update({
     ...app.settings.get(),
     permission: { write_file: "allow" },
+    governance: { mode: "observe" },
     egress: { approvedInternalHosts: ["127.0.0.1"] },
   })
   const server = Server.listen(application, { port: 0 })

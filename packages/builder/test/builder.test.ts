@@ -328,7 +328,11 @@ test("an explicit platform tool rule can still allow a non-read tool", async () 
     tools: ["read_file", "write_file"],
   })
   const initial = ctx.builder.settings.get()
-  await ctx.builder.settings.update({ ...initial, permission: { write_file: "allow" } })
+  await ctx.builder.settings.update({
+    ...initial,
+    permission: { write_file: "allow" },
+    governance: { mode: "observe" },
+  })
   const saved = await ctx.builder.agents.create(
     spec({ name: "writer", tools: [{ toolbox: files.id, version: files.version }] }),
     adminActor,
@@ -338,6 +342,9 @@ test("an explicit platform tool rule can still allow a non-read tool", async () 
     read_file: "allow",
     write_file: "allow",
   })
+  const observed = ctx.builder.settings.get()
+  await ctx.builder.settings.update({ ...observed, governance: { mode: "enforce" } })
+  expect(ctx.builder.engine.agents.get(saved.spec.id)?.permission?.write_file).toBe("ask")
 })
 
 test("a wildcard deny from a policy or agent spec beats effect defaults", async () => {

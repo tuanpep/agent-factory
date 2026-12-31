@@ -7,6 +7,7 @@ import type { Auth } from "@xone/contracts/auth"
 import { Access } from "./access"
 import type { AgentRecordStore } from "./agent-record-store"
 import type { AgentStore } from "./agent-store"
+import { Governance } from "./governance"
 import { Hash } from "./hash"
 import { Revision } from "./revision"
 
@@ -34,6 +35,8 @@ export interface Input {
   ) => Promise<unknown>
   /** Creates the non-signing principal of one agent. */
   createPrincipal?: (agentID: string, name: string) => Promise<string>
+  /** Recompiles agents after a tier that runs use has changed. */
+  refresh?: () => void
 }
 
 type FieldError = { path: (string | number)[]; message: string }
@@ -49,6 +52,7 @@ export function proposed(input: { agentID: string; published: boolean; ownerID: 
     teamID: null,
     purpose: "",
     riskTier: null,
+    liveTier: null,
     actsAs: "user",
     principalID: null,
     ownerConfirmedAt: null,
@@ -138,8 +142,12 @@ export async function create(deps: Input) {
 
   async function published(agentID: string) {
     const current = records.get(agentID)
-    if (!current || current.state !== "configuring") return current
-    return remember(await deps.store.save({ ...current, state: "active" }, current.revision))
+    if (!current) return current
+    const state = current.state === "configuring" ? "active" : current.state
+    if (state === current.state && current.liveTier === current.riskTier) return current
+    const saved = remember(await deps.store.save({ ...current, state, liveTier: current.riskTier }, current.revision))
+    deps.refresh?.()
+    return saved
   }
 
   async function removed(agentID: string) {
@@ -438,6 +446,43 @@ export async function create(deps: Input) {
     return moved
   }
 
+  async function setTier(agentID: string, input: AgentRecord.TierInput, actor: Auth.Actor) {
+    Access.requireAdmin(actor)
+    const current = records.get(agentID)
+    if (!current) return undefined
+    const tighten = current.liveTier !== input.riskTier && Governance.tightens(input.riskTier, current.liveTier)
+    try {
+      const saved = remember(
+        await deps.store.save(
+          {
+            ...current,
+            riskTier: input.riskTier,
+            liveTier: tighten || current.liveTier === null ? input.riskTier : current.liveTier,
+          },
+          input.expectedRevision,
+        ),
+      )
+      await deps.recordConfig(
+        "config.agent.tier_changed",
+        actor.id,
+        agentID,
+        saved.revision,
+        Hash.sha256({ riskTier: saved.riskTier, liveTier: saved.liveTier }),
+      )
+      if (saved.liveTier !== current.liveTier) deps.refresh?.()
+      return saved
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      await load()
+      return {
+        conflict: {
+          fields: [{ path: ["expectedRevision"], message: "The record changed; reload and retry." }],
+          current: records.get(agentID),
+        },
+      }
+    }
+  }
+
   async function confirm(agentID: string, input: AgentRecord.ConfirmInput, actor: Auth.Actor) {
     Access.requireAdmin(actor)
     const current = records.get(agentID)
@@ -556,6 +601,8 @@ export async function create(deps: Input) {
         ),
       ),
     handOver: (userID: string, actor: Auth.Actor) => deps.serialize(() => handOver(userID, actor)),
+    setTier: (agentID: string, input: AgentRecord.TierInput, actor: Auth.Actor) =>
+      deps.serialize(() => setTier(agentID, input, actor)),
     shutdown: (agentID: string, input: AgentRecord.LifecycleInput, actor: Auth.Actor) =>
       deps.serialize(() =>
         changeState(

@@ -239,6 +239,19 @@ export const agent = {
     body: AgentRecord.ConfirmInput,
     response: AgentRecord.Info,
   },
+  /** Set the risk tier. Tightening applies at once; loosening waits for the next release. */
+  tierRecord: {
+    method: "PUT",
+    path: "/api/agents/:agentID/record/tier",
+    body: AgentRecord.TierInput,
+    response: AgentRecord.Info,
+  },
+  /** Agents whose calls would change under their tier and the launch write rule. */
+  tierObserve: {
+    method: "GET",
+    path: "/api/agent-tiers",
+    response: z.array(AgentRecord.TierReport),
+  },
   /** Every agent record, for admins. */
   records: {
     method: "GET",

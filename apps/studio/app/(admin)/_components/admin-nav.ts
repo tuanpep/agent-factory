@@ -1,6 +1,7 @@
 import {
   IconGauge,
   IconKey,
+  IconShieldCheck,
   IconPlugConnected,
   IconSettings,
   IconShield,
@@ -79,6 +80,11 @@ export function adminNavigation(user: NavUser): NavigationGroup[] {
           label: "limits",
           icon: IconGauge,
           area: "limits",
+        },
+        {
+          href: "/admin/tiers",
+          label: "tiers",
+          icon: IconShieldCheck,
         },
       ],
     },
