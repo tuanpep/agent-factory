@@ -399,6 +399,15 @@ export const Info = z.object({
       enforce: z.boolean().default(false),
     })
     .prefault({}),
+  /**
+   * Observe records what later governance steps would refuse; enforce applies those refusals. Existing installs parse
+   * as observe. A new install with no saved settings and no agents starts in enforce.
+   */
+  governance: z
+    .object({
+      mode: z.enum(["observe", "enforce"]).default("observe"),
+    })
+    .prefault({}),
   /** Browser and bearer session lifetimes. Idle slides forward on use; absolute caps total age. */
   session: z
     .object({

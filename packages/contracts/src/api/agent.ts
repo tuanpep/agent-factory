@@ -3,6 +3,7 @@ export * as AgentRoutes from "./agent"
 import { z } from "zod"
 
 import { Agent } from "../agent"
+import { AgentRecord } from "../agent-record"
 import { Id } from "../id"
 import { AgentPreview } from "../agent-preview"
 import { AgentRelease } from "../agent-release"
@@ -200,6 +201,18 @@ export const agent = {
     path: "/api/agents/import",
     body: Manifest.AgentImportInput,
     response: AgentSpec.Info,
+  },
+  /** Governance record stored beside the agent. Changing it is a later step. */
+  record: {
+    method: "GET",
+    path: "/api/agents/:agentID/record",
+    response: AgentRecord.Info,
+  },
+  /** Every agent record, for admins. */
+  records: {
+    method: "GET",
+    path: "/api/agent-records",
+    response: z.array(AgentRecord.Info),
   },
 } as const
 

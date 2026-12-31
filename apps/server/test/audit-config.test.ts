@@ -240,10 +240,11 @@ test("configuration changes emit config facts with actor, target, version and ha
     version: 2,
     hash,
   })
+  // A new install stores governance.mode enforce before any admin edit, so that edit is revision 2.
   expect(byType("config.settings.updated")[0]).toMatchObject({
     actor: adminID,
     target: "settings",
-    version: 1,
+    version: 2,
     hash,
   })
   expect(byType("config.ceiling.updated")[0]).toMatchObject({

@@ -68,6 +68,11 @@ export interface Input {
   refreshConnections: () => Promise<void>
   requireAgentMaintainer: (agentID: string, actor: Auth.Actor) => void
   requireAgentRead: (agentID: string, actor: Auth.Actor) => void
+  agentRecords: {
+    opened(agentID: string, published: boolean, actor?: Auth.Actor): Promise<unknown>
+    published(agentID: string): Promise<unknown>
+    removed(agentID: string): Promise<void>
+  }
   versionRecordOfAgent: (agentID: string, version: number) => AgentStore.VersionRecord | undefined
   latestVersionOfAgent: (agentID: string) => AgentStore.VersionRecord | undefined
   importTarget: <T extends { id: string }>(
@@ -303,6 +308,7 @@ export function create(deps: Input) {
         for (const [changeID, change] of agentChanges) if (change.agentID === id) agentChanges.delete(changeID)
         agentRouting.delete(id)
         refresh()
+        await deps.agentRecords.removed(id)
         await recordConfig("config.agent.removed", actor?.id ?? null, id, latest?.version ?? null, latest?.hash ?? null)
         return true
       }),
@@ -460,6 +466,8 @@ export function create(deps: Input) {
       currentVersion = published.record
     }
     refresh()
+    await deps.agentRecords.opened(entry.value.id, currentVersion !== undefined, actor)
+    if (currentVersion) await deps.agentRecords.published(entry.value.id)
     await recordConfig(
       existing === undefined ? "config.agent.created" : "config.agent.updated",
       actor?.id ?? null,

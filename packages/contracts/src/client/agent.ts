@@ -182,6 +182,9 @@ export function create({ send, read }: ClientTransport.Transport) {
           created: response.status === 201,
         }
       },
+      record: async (agentID: string) =>
+        read(await send(Api.routes.agent.record, { params: { agentID } }), Api.routes.agent.record.response),
+      records: async () => read(await send(Api.routes.agent.records), Api.routes.agent.records.response),
     },
 
     agentTest: {

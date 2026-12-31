@@ -17,6 +17,7 @@ import { Store } from "@xone/agent/store"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentPreview } from "@xone/contracts/agent-preview"
 import { AgentSuggestion as AgentSuggestionContract } from "@xone/contracts/agent-suggestion"
+import type { AgentRecord } from "@xone/contracts/agent-record"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { AgentRelease } from "@xone/contracts/agent-release"
 import { AgentTest } from "@xone/contracts/agent-test"
@@ -67,6 +68,8 @@ import { AgentSuggestions } from "./agent-suggestion"
 import { ChangeStore } from "./change-store"
 import { Definitions } from "./domains/definitions"
 import { AgentStore } from "./agent-store"
+import { AgentRecordStore } from "./agent-record-store"
+import { AgentRecords } from "./agent-records"
 import { AgentPreviews } from "./agent-preview"
 import type { Artifacts } from "./artifacts"
 import { AuditReport } from "./audit"
@@ -122,6 +125,8 @@ export interface Options {
   /** Runs, their events and sessions. The caller opens every store and closes it. */
   runs: Store.Store
   agents: AgentStore.Store
+  /** Governance records stored beside agents. Defaults to memory. */
+  agentRecords?: AgentRecordStore.Store
   registry: RegistryStore.Store
   /** Files attached to skills and their extracted text. */
   files: FileStore.Store
@@ -220,6 +225,11 @@ function trackWrites(options: Options, changed: () => Promise<void>) {
     agents: ChangeStore.tracked(
       options.agents,
       ["create", "update", "saveDraft", "remove", "publish", "promote", "saveMaintainers", "saveChangeRequest"],
+      changed,
+    ),
+    agentRecords: ChangeStore.tracked(
+      options.agentRecords ?? AgentRecordStore.memory(),
+      ["insertIfAbsent", "save", "remove"],
       changed,
     ),
     registry: ChangeStore.tracked(
@@ -1139,6 +1149,11 @@ export interface Info extends Host.Info {
   auditConfig(query?: Audit.ConfigQuery): Promise<Audit.ConfigExport>
   catalogTools(query?: CatalogContract.Query, actor?: Auth.Actor): CatalogContract.Tool[]
   catalogCategories(actor?: Auth.Actor, workspaceID?: string): CatalogContract.CategoryCount[]
+  /** Governance records beside agents. Readable; writes come in later steps. */
+  agentRecords: {
+    get(agentID: string, actor?: Auth.Actor): AgentRecord.Info | undefined
+    list(actor?: Auth.Actor): AgentRecord.Info[]
+  }
   /**
    * Brings memory up to date with what other processes stored; `force` reloads even when no change was recorded. True
    * when it reloaded. Apps call it on a timer.
@@ -1182,6 +1197,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     knowledgeBase: (id) => knowledgeRecords.get(id),
   })
   const { requireAgentMaintainer, requireAgentRead, importTarget, foreignReferences } = access
+  const agentRecords = await AgentRecords.create({
+    store: options.agentRecords!,
+    agents: options.agents,
+    ...(input.listAccounts ? { listAccounts: input.listAccounts } : {}),
+    requireAgentRead,
+    serialize,
+  })
   const { mayUseToolbox, unusableReferences, draftRefusal } = access
   const webhooks = ReleaseWebhooks.create({
     options,
@@ -1233,6 +1255,12 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     ceilingRevision: configState.ceiling.revision,
     settings: configState.settings.value,
     settingsRevision: configState.settings.revision,
+  }
+  // Existing installs keep observe. A fresh install with no saved settings and no agents starts enforced.
+  if (state.settingsRevision === 0 && specs.size === 0) {
+    const saved = await options.registry.setSettings({ ...state.settings, governance: { mode: "enforce" } }, 0)
+    state.settings = saved.value
+    state.settingsRevision = saved.revision
   }
   const parts = AgentParts.create({
     items,
@@ -1717,6 +1745,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     refreshConnections,
     requireAgentMaintainer,
     requireAgentRead,
+    agentRecords,
     versionRecordOfAgent,
     latestVersionOfAgent,
     importTarget,
@@ -1791,6 +1820,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     workspaces,
     requireAgentMaintainer,
     requireAgentRead,
+    agentRecords,
     versionRecordOfAgent,
     latestVersionOfAgent,
     refreshConnections,
@@ -1910,6 +1940,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     toolboxes: toolboxes.toolboxes,
     plugins: plugins.api,
     ...catalog.api,
+    agentRecords: agentRecords.api,
     ...reports.api,
     auditToolboxCalls: toolboxes.auditToolboxCalls,
     auditToolboxLifecycle: toolboxes.auditToolboxLifecycle,
@@ -1954,6 +1985,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
 
     const previous = state.settings
     Definitions.adopt(agentMaps, nextAgents)
+    await agentRecords.reload()
     applyRegistryItems()
     state.ceiling = nextConfig.ceiling.value
     state.ceilingRevision = nextConfig.ceiling.revision

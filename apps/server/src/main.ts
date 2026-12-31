@@ -5,6 +5,7 @@ import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresStore } from "@xone/agent/store/postgres"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
+import { PostgresAgentRecordStore } from "@xone/builder/agent-record-store/postgres"
 import { PostgresAgentTestStore } from "@xone/builder/agent-test-store/postgres"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
@@ -45,6 +46,7 @@ const sql = Database.open(config.databaseURL)
 const adapters = [
   PostgresStore,
   PostgresAgentStore,
+  PostgresAgentRecordStore,
   PostgresRegistryStore,
   PostgresArtifactStore,
   PostgresToolboxStore,
@@ -74,6 +76,7 @@ await Migrations.applyAll(
 const [
   runAdapter,
   agentAdapter,
+  agentRecordAdapter,
   registryAdapter,
   ,
   toolboxAdapter,
@@ -95,6 +98,7 @@ const [
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
+const agentRecords = agentRecordAdapter.connect(sql)
 const registry = registryAdapter.connect(sql)
 const toolboxes = toolboxAdapter.connect(sql)
 const identity = identityAdapter.connect(sql)
@@ -138,6 +142,7 @@ const mailer = openMailer(process.env)
 const application = await Server.compose(config, {
   runs,
   agents: store,
+  agentRecords,
   registry,
   toolboxes,
   identity,

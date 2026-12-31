@@ -284,9 +284,16 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["agentTest.getRun"]).toBe("authenticated")
 })
 
-const ADMIN_ONLY_AGENT_READS = ["agent.specs", "trigger.list", "agentKey.list"]
+const ADMIN_ONLY_AGENT_READS = ["agent.specs", "agent.records", "trigger.list", "agentKey.list"]
 
-const MAINTAINER_AGENT_READS = ["agent.get", "agent.versions", "agent.version", "agent.diff", "agent.export"]
+const MAINTAINER_AGENT_READS = [
+  "agent.get",
+  "agent.record",
+  "agent.versions",
+  "agent.version",
+  "agent.diff",
+  "agent.export",
+]
 
 test("full agent specs, history, triggers and key metadata are admin-only", async () => {
   for (const key of ADMIN_ONLY_AGENT_READS) expect(Policy.MATRIX[key], key).toBe("admin")

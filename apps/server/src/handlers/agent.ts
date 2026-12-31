@@ -50,6 +50,11 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         const found = app.agents.get(c.req.param("agentID"), Middleware.actorOf(c))
         return found ? Http.json(namedDetail(found, await lookupNames())) : missing()
       })
+      .get(Api.routes.agent.records.path, (c) => Http.json(app.agentRecords.list(Middleware.actorOf(c))))
+      .get(Api.routes.agent.record.path, (c) => {
+        const found = app.agentRecords.get(c.req.param("agentID"), Middleware.actorOf(c))
+        return found ? Http.json(found) : missing()
+      })
       .put(Api.routes.agent.update.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.update.body)
         if ("response" in input) return input.response
