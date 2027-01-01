@@ -166,3 +166,70 @@ test("an admin sets a risk tier and a builder cannot", async () => {
     proposed: "read-only",
   })
 })
+
+test("a disabled person or a service account cannot be owner or backup", async () => {
+  const ctx = await setup()
+  const gone = await userSession(ctx.url, ctx.identity, { email: "old@example.test" })
+  await ctx.identity.updateUser({ ...gone.account, disabled: true })
+  const bot = await userSession(ctx.url, ctx.identity, { email: "bot@example.test" })
+  await ctx.identity.updateUser({ ...bot.account, service: true })
+  const created = await ctx.admin.client.agent.create({ name: "orders", prompt: "Take orders." })
+  const record = await ctx.admin.client.agent.record(created.id)
+  const expectedRevision = record.revision
+
+  for (const id of [gone.account.id, bot.account.id]) {
+    await expect(
+      ctx.admin.client.agent.updateRecord(created.id, { ownerID: id, expectedRevision }),
+    ).rejects.toMatchObject({ status: 400 })
+    await expect(
+      ctx.admin.client.agent.updateRecord(created.id, { backupOwnerID: id, expectedRevision }),
+    ).rejects.toMatchObject({ status: 400 })
+    await expect(
+      ctx.admin.client.agent.confirmRecord(created.id, { ownerID: id, expectedRevision }),
+    ).rejects.toMatchObject({ status: 400 })
+    await expect(ctx.admin.client.agent.create({ name: "notes", prompt: "Notes.", ownerID: id })).rejects.toMatchObject(
+      { status: 400 },
+    )
+  }
+  expect(await ctx.admin.client.agent.record(created.id)).toEqual(record)
+})
+
+test("the backup cannot be confirmed as owner while still the backup", async () => {
+  const ctx = await setup()
+  const ada = await userSession(ctx.url, ctx.identity, { email: "ada@example.test" })
+  const created = await ctx.admin.client.agent.create({
+    name: "orders",
+    prompt: "Take orders.",
+    backupOwnerID: ada.account.id,
+  })
+  const record = await ctx.admin.client.agent.record(created.id)
+  await expect(
+    ctx.admin.client.agent.confirmRecord(created.id, {
+      ownerID: ada.account.id,
+      expectedRevision: record.revision,
+    }),
+  ).rejects.toMatchObject({ status: 400 })
+  expect(await ctx.admin.client.agent.record(created.id)).toEqual(record)
+})
+
+test("every change to a record adds one audit record", async () => {
+  const ctx = await setup()
+  const ada = await userSession(ctx.url, ctx.identity, { email: "ada@example.test" })
+  const created = await ctx.admin.client.agent.create({ name: "orders", prompt: "Take orders." })
+  const changes = async () =>
+    (await ctx.admin.client.audit.config()).items.filter((item) => item.type === "config.agent.owner_changed").length
+  const before = await changes()
+  const record = await ctx.admin.client.agent.record(created.id)
+  const purposed = await ctx.admin.client.agent.updateRecord(created.id, {
+    purpose: "Handle orders.",
+    expectedRevision: record.revision,
+  })
+  expect(await changes()).toBe(before + 1)
+  const backed = await ctx.admin.client.agent.updateRecord(created.id, {
+    backupOwnerID: ada.account.id,
+    expectedRevision: purposed.revision,
+  })
+  expect(await changes()).toBe(before + 2)
+  await ctx.admin.client.agent.confirmRecord(created.id, { expectedRevision: backed.revision })
+  expect(await changes()).toBe(before + 3)
+})
