@@ -82,12 +82,26 @@ export type Attempt = z.infer<typeof Attempt>
 export const ActionState = z.enum(["running", "waiting", "done", "failed", "unknown", "notRun", "rejected"])
 export type ActionState = z.infer<typeof ActionState>
 
+/**
+ * Why the agent could call a tool: where the tool comes from. The definitions that grant it are the run's release, and
+ * what decided this call is `approval`. Names only, never a description or an argument.
+ */
+export const Grant = z.object({
+  /** `toolbox`: one of the agent's toolboxes. `platform`: a tool the engine itself adds, such as search or delegation. */
+  source: z.enum(["toolbox", "platform"]),
+  toolboxID: z.string().optional(),
+  toolbox: z.string().optional(),
+  version: z.number().int().positive().optional(),
+})
+export type Grant = z.infer<typeof Grant>
+
 /** One tool call. */
 export const Action = z.object({
   step: z.number().int(),
   callID: z.string(),
   tool: z.string(),
   effect: z.enum(["read", "idempotent", "unsafe"]).optional(),
+  grant: Grant.optional(),
   resources: z.array(z.string()),
   approval: z.enum(["allowed", "denied", "rejected", "none"]).optional(),
   notRun: Event.NotRun.optional(),

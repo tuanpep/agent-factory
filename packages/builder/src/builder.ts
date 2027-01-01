@@ -760,17 +760,22 @@ export interface Info extends Host.Info {
       input: AgentTest.GenerateInput,
       actor?: Auth.Actor,
     ): Promise<AgentTest.Drafts | { errors: FieldError[] } | undefined>
-    list(agentID: string): Promise<AgentTest.Case[] | undefined>
-    get(agentID: string, caseID: string): Promise<AgentTest.Case | undefined>
-    create(agentID: string, input: AgentTest.CaseInput): Promise<AgentTest.Case | { errors: FieldError[] } | undefined>
+    list(agentID: string, actor?: Auth.Actor): Promise<AgentTest.Case[] | undefined>
+    get(agentID: string, caseID: string, actor?: Auth.Actor): Promise<AgentTest.Case | undefined>
+    create(
+      agentID: string,
+      input: AgentTest.CaseInput,
+      actor?: Auth.Actor,
+    ): Promise<AgentTest.Case | { errors: FieldError[] } | undefined>
     /** Undefined when there is no such case on that agent. */
     update(
       agentID: string,
       caseID: string,
       input: AgentTest.CaseInput,
+      actor?: Auth.Actor,
     ): Promise<AgentTest.Case | { errors: FieldError[] } | undefined>
     /** False when there is no such case on that agent. */
-    remove(agentID: string, caseID: string): Promise<boolean>
+    remove(agentID: string, caseID: string, actor?: Auth.Actor): Promise<boolean>
     /**
      * Runs one saved case against a candidate resolution. Undefined when the agent or case is missing. Cases run
      * one at a time on this builder. `overrides` and `model` default when omitted (scripted model, no part pins).
@@ -785,10 +790,11 @@ export interface Info extends Host.Info {
         }
         model?: AgentTest.Model
       },
+      actor?: Auth.Actor,
     ): Promise<AgentTest.Run | { errors: FieldError[] } | undefined>
     /** Newest first. Undefined when there is no such agent or case. */
-    runs(agentID: string, caseID: string): Promise<AgentTest.Run[] | undefined>
-    getRun(agentID: string, runID: string): Promise<AgentTest.Run | undefined>
+    runs(agentID: string, caseID: string, actor?: Auth.Actor): Promise<AgentTest.Run[] | undefined>
+    getRun(agentID: string, runID: string, actor?: Auth.Actor): Promise<AgentTest.Run | undefined>
   }
   /** Agent Plugins packages imported as skill and MCP server drafts, and exported from published ones. */
   plugins: PluginImport.Info & PluginExport.Info
@@ -1432,6 +1438,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
   const releaseRule = ReleaseRule.create({
     mode: () => state.settings.governance.mode,
+    isolated: () => state.settings.workspaces.enforce,
     store: options.agents,
     definitions: agentMaps,
     record: (agentID) => agentRecords.api.get(agentID),
@@ -2032,6 +2039,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     toolNames: (agent) => host.engine.toolNames(agent),
     redactionValues,
     requireMaintainer: requireAgentMaintainer,
+    requireReader: (agentID, actor) => {
+      if (workspaces.hides("agent", agentID, actor)) throw new Access.ForbiddenError("No agent with that ID")
+    },
     serialize,
     agentRefusal: (agentID) => agentRecords.api.refusal(agentID, "start"),
     authorize: async (run) => agentRecords.api.refusal(run.agentID, "continue"),
@@ -2189,7 +2199,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     agents: changeRequests.api,
     registry: registryItems.registry,
     toolboxes: toolboxes.toolboxes,
-    enforced: releaseRule.enforced,
+    refusesContributor: (actor) => releaseRule.enforced() || releaseRule.builder(actor),
     contributorsOfChange: releaseRule.contributorsOfChange,
     toolboxContributors: toolboxes.reviewContributors,
     versionItems: () => versionItems(),
@@ -2394,6 +2404,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     spec: (agentID) => specs.get(agentID),
     versionRecordOfAgent,
     scoring,
+    toolboxName: (toolboxID) => toolboxHeads.get(toolboxID)?.name,
     runSecretValues,
   })
 

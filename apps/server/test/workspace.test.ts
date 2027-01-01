@@ -116,8 +116,14 @@ test("with isolation on, a member of one workspace cannot read the other workspa
     body: JSON.stringify({ name: "invoices", ownerID: outsider.account.id, purpose: "Test agent." }),
   })
   expect(created.status).toBe(201)
-  expect((await outsider.client.agent.list({ workspaceID: finance.id })).map((item) => item.name)).toEqual(["invoices"])
-  expect((await admin.client.agent.list({ workspaceID: finance.id })).map((item) => item.name)).toEqual(["invoices"])
+  // A builder's publish is not live until someone else approves it, so only its maintainers find it.
+  expect(await outsider.client.agent.list({ workspaceID: finance.id })).toEqual([])
+  expect(
+    (await outsider.client.agent.list({ workspaceID: finance.id, maintained: "true" })).map((item) => item.name),
+  ).toEqual(["invoices"])
+  expect((await admin.client.agent.list({ workspaceID: finance.id, maintained: "true" })).map((item) => item.name)).toEqual([
+    "invoices",
+  ])
   expect((await admin.client.agent.specs({ workspaceID: finance.id })).map((item) => item.spec.name)).toEqual([
     "invoices",
   ])

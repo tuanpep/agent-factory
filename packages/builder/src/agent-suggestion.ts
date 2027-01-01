@@ -54,8 +54,14 @@ export const SCHEMA: Model.OutputSchema = {
   },
 }
 
+const REFINE = `You are refining an existing draft. The description is the author's change request. Start from the
+current draft, change only what the request asks, and keep its name. "tools" and "knowledgeBases" are the complete
+sets the changed agent needs, including those the draft already has and still needs. Give no test cases: "cases" is [].`
+
 export interface Material {
   description: string
+  /** The draft being refined, naming only tools and knowledge bases also listed below. */
+  current?: { name: string; description: string; prompt: string; tools: string[]; knowledgeBases: string[] }
   toolboxes: readonly Toolbox[]
   knowledgeBases: readonly KnowledgeBase[]
 }
@@ -67,11 +73,12 @@ export function messages(material: Material): Model.Message[] {
   )
   const bases = material.knowledgeBases.map((base) => `${base.id} (${line(base.name)}): ${line(base.description)}`)
   return [
-    { role: "system", content: SYSTEM },
+    { role: "system", content: material.current ? `${SYSTEM}\n\n${REFINE}` : SYSTEM },
     {
       role: "user",
       content: [
         `Description:\n${material.description}`,
+        ...(material.current ? [`Current draft:\n${JSON.stringify(material.current)}`] : []),
         `Tools:\n${within(tools)}`,
         `Knowledge bases:\n${within(bases)}`,
       ].join("\n\n"),
@@ -90,7 +97,7 @@ function within(lines: readonly string[]) {
  */
 export function parse(
   content: string,
-  options: Omit<Material, "description"> & { description: string; judge?: string; taken: readonly string[] },
+  options: Material & { judge?: string; taken: readonly string[] },
 ): AgentSuggestion.Info | undefined {
   const found = /\{[\s\S]*\}/.exec(content)?.[0]
   if (found === undefined) return undefined
@@ -107,17 +114,22 @@ export function parse(
   })
   const bases = list(reply.knowledgeBases)
   return AgentSuggestion.Info.parse({
-    name: freeName(text(reply.name), options.taken),
-    description: (text(reply.description) || options.description).slice(0, AgentSpec.Bounds.description),
+    name: options.current ? options.current.name : freeName(text(reply.name), options.taken),
+    description: (text(reply.description) || (options.current?.description ?? options.description)).slice(
+      0,
+      AgentSpec.Bounds.description,
+    ),
     prompt,
     tools,
     knowledgeBases: options.knowledgeBases.filter((base) => bases.has(base.id)),
-    cases: CaseDrafts.parse(found, {
-      count: CASES,
-      tools: tools.flatMap((box) => box.operations.map((entry) => entry.tool)),
-      documents: [],
-      ...(options.judge ? { judge: options.judge } : {}),
-    }),
+    cases: options.current
+      ? []
+      : CaseDrafts.parse(found, {
+          count: CASES,
+          tools: tools.flatMap((box) => box.operations.map((entry) => entry.tool)),
+          documents: [],
+          ...(options.judge ? { judge: options.judge } : {}),
+        }),
   })
 }
 
@@ -220,23 +232,59 @@ export function create(deps: Input) {
         description: redactText(base.description, secrets),
       })),
     }
+    const refining = parsed.data.current && currentDraft(parsed.data.current, material, secrets)
+    const asked = { ...material, ...(refining ? { current: refining.current } : {}) }
     const response = await deps
       .modelFor(provider === undefined ? {} : { provider })
       .generate({
-        messages: messages(material),
+        messages: messages(asked),
         outputSchema: SCHEMA,
         signal: AbortSignal.timeout(120_000),
       })
       .catch((cause: unknown) => ({ failed: redactText(message(cause), redactionValues()) }))
     if ("failed" in response) return { errors: [{ path: ["model"], message: response.failed }] }
     const suggestion = parse(redactText(response.message.content ?? "", redactionValues()), {
-      ...material,
+      ...asked,
       taken: [...specs.values()].map((spec) => spec.name),
       ...(provider === undefined ? {} : { judge: provider }),
     })
     if (!suggestion) return { errors: [{ path: ["model"], message: "The model returned no usable draft. Try again." }] }
     const cost = response.usage?.cost
-    return { ...suggestion, ...(cost === undefined ? {} : { cost }) }
+    return {
+      ...suggestion,
+      ...(refining ? { kept: refining.kept } : {}),
+      ...(cost === undefined ? {} : { cost }),
+    }
+  }
+
+  /**
+   * The draft as the model may see it: only what is offered to this author, so a refinement never names anything else.
+   * What is left out is reported back for the editor to keep.
+   */
+  function currentDraft(
+    draft: AgentSuggestion.Current,
+    offered: Pick<Material, "toolboxes" | "knowledgeBases">,
+    secrets: readonly string[],
+  ) {
+    const boxes = new Map<string, Toolbox>(offered.toolboxes.map((box) => [box.toolbox, box]))
+    const bases = new Set<string>(offered.knowledgeBases.map((base) => base.id))
+    return {
+      current: {
+        name: draft.name,
+        description: redactText(draft.description, secrets),
+        prompt: redactText(draft.prompt, secrets),
+        tools: draft.tools.flatMap((ref) =>
+          (boxes.get(ref.toolbox)?.operations ?? [])
+            .filter((entry) => !ref.tools || ref.tools.includes(entry.operation))
+            .map((entry) => entry.tool),
+        ),
+        knowledgeBases: draft.knowledgeBases.filter((id) => bases.has(id)),
+      },
+      kept: {
+        toolboxes: draft.tools.map((ref) => ref.toolbox).filter((id) => !boxes.has(id)),
+        knowledgeBases: draft.knowledgeBases.filter((id) => !bases.has(id)),
+      },
+    }
   }
 
   return suggestAgent

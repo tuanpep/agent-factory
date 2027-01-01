@@ -417,6 +417,12 @@ const WORKSPACE_DELEGATED = new Set([
   "agent.suggest",
   "agent.createDraft",
   "agent.import",
+  // A builder writes and runs the cases of the agents they maintain.
+  "agentTest.create",
+  "agentTest.generate",
+  "agentTest.update",
+  "agentTest.remove",
+  "agentTest.run",
   "trigger.list",
   "trigger.create",
   "trigger.update",

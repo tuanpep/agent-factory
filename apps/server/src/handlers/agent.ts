@@ -281,13 +281,13 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         return "errors" in result ? Http.invalid(result.errors) : Http.json(result)
       })
       .get(Api.routes.agentTest.list.path, async (c) => {
-        const cases = await app.agentTests.list(c.req.param("agentID"))
+        const cases = await app.agentTests.list(c.req.param("agentID"), Middleware.actorOf(c))
         return cases ? Http.json(cases) : missing()
       })
       .post(Api.routes.agentTest.create.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agentTest.create.body)
         if ("response" in input) return input.response
-        const saved = await app.agentTests.create(c.req.param("agentID"), input.data)
+        const saved = await app.agentTests.create(c.req.param("agentID"), input.data, Middleware.actorOf(c))
         if (!saved) return missing()
         return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved, 201)
       })
@@ -295,31 +295,36 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         const input = await Http.body(c.req.raw, Api.routes.agentTest.run.body)
         if ("response" in input) return input.response
         // Builder awaits the candidate run; the response is a finished (or error) record clients can also poll by id.
-        const run = await app.agentTests.run(c.req.param("agentID"), input.data)
+        const run = await app.agentTests.run(c.req.param("agentID"), input.data, Middleware.actorOf(c))
         if (!run) return missingTest()
         return "errors" in run ? Http.invalid(run.errors) : Http.json(run, 201)
       })
       .get(Api.routes.agentTest.runs.path, async (c) => {
-        const runs = await app.agentTests.runs(c.req.param("agentID"), c.req.param("testID"))
+        const runs = await app.agentTests.runs(c.req.param("agentID"), c.req.param("testID"), Middleware.actorOf(c))
         return runs ? Http.json(runs) : missingTest()
       })
       .get(Api.routes.agentTest.get.path, async (c) => {
-        const found = await app.agentTests.get(c.req.param("agentID"), c.req.param("testID"))
+        const found = await app.agentTests.get(c.req.param("agentID"), c.req.param("testID"), Middleware.actorOf(c))
         return found ? Http.json(found) : missingTest()
       })
       .put(Api.routes.agentTest.update.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agentTest.update.body)
         if ("response" in input) return input.response
-        const saved = await app.agentTests.update(c.req.param("agentID"), c.req.param("testID"), input.data)
+        const saved = await app.agentTests.update(
+          c.req.param("agentID"),
+          c.req.param("testID"),
+          input.data,
+          Middleware.actorOf(c),
+        )
         if (!saved) return missingTest()
         return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved)
       })
       .delete(Api.routes.agentTest.remove.path, async (c) => {
-        const removed = await app.agentTests.remove(c.req.param("agentID"), c.req.param("testID"))
+        const removed = await app.agentTests.remove(c.req.param("agentID"), c.req.param("testID"), Middleware.actorOf(c))
         return removed ? Http.empty() : missingTest()
       })
       .get(Api.routes.agentTest.getRun.path, async (c) => {
-        const found = await app.agentTests.getRun(c.req.param("agentID"), c.req.param("runID"))
+        const found = await app.agentTests.getRun(c.req.param("agentID"), c.req.param("runID"), Middleware.actorOf(c))
         return found ? Http.json(found) : Http.error("not_found", "No test run with that ID")
       })
       .get(Api.routes.agent.export.path, async (c) => {

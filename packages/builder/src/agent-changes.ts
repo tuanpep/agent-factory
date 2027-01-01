@@ -60,6 +60,7 @@ export interface Input {
     meta: {
       changelog: string | null
       author: string
+      actor?: Auth.Actor
       expectedRevision?: number
       promote: boolean
       release: Pick<ReleaseContract.Info, "digest" | "manifest">
@@ -438,6 +439,7 @@ export function create(deps: Input) {
     const published = await publishVersionFor(entry.value, {
       changelog: decisionNote,
       author: actor.id,
+      actor,
       expectedRevision: entry.revision,
       promote: autoPromote(),
       release: frozen.release,
