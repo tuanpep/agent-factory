@@ -1,5 +1,6 @@
 // @vitest-environment node
 
+import { existsSync } from "node:fs";
 import { buildCustomRoute } from "next/dist/server/lib/router-utils/filesystem";
 import { NextRequest } from "next/server";
 import { afterEach, expect, it, vi } from "vitest";
@@ -172,4 +173,52 @@ it("does not rewrite a differently cased /api path to the server", async () => {
   expect(match("/api/agents")).toBeTruthy();
   expect(match("/API/agents")).toBe(false);
   expect(match("/Api/agents")).toBe(false);
+});
+
+/** Every address an Admin page had before it moved, including pages below it. */
+it("leads every old Admin address to an existing page", async () => {
+  const redirects = (await nextConfig.redirects?.()) ?? [];
+  const routes = redirects.map((redirect) =>
+    buildCustomRoute(
+      "redirect",
+      redirect,
+      undefined,
+      nextConfig.experimental?.caseSensitiveRoutes,
+    ),
+  );
+  const moved = {
+    "/users": "users",
+    "/users/new": "users/new",
+    "/users/usr_1": "users/[id]",
+    "/members": "members",
+    "/teams": "teams",
+    "/providers": "providers",
+    "/providers/new": "providers/new",
+    "/providers/profiles": "providers/profiles",
+    "/providers/prv_1": "providers/[id]",
+    "/ceiling": "ceiling",
+    "/ceiling/guardrails": "ceiling/guardrails",
+    "/settings": "settings",
+    "/workspace-secrets": "workspace-secrets",
+    "/audit": "audit",
+    "/audit/auth": "audit/auth",
+    "/audit/config": "audit/config",
+    "/reviews": "approvals",
+  };
+  for (const [from, page] of Object.entries(moved)) {
+    const index = routes.findIndex((route) => route.match(from));
+    const params = routes[index]?.match(from) as Record<string, string[]>;
+    const rest = params?.path?.join("/");
+    const target = redirects[index]?.destination.replace(
+      "/:path*",
+      rest ? `/${rest}` : "",
+    );
+    expect(target, from).toBe(
+      `/admin/${page.replace("[id]", from.split("/").at(-1)!)}`,
+    );
+    const file = `./app/(admin)/admin/${page}/page.tsx`;
+    expect(existsSync(new URL(file, import.meta.url)), file).toBe(true);
+  }
+  /** Run history stays a builder page. */
+  expect(routes.some((route) => route.match("/audit/runs"))).toBe(false);
 });
