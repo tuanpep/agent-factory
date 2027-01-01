@@ -3262,6 +3262,19 @@
       "allTools": "Tất cả công cụ",
       "empty": "Chưa có trợ lý nào dùng bộ công cụ này.",
       "unpublished": "Trợ lý dùng được bộ công cụ này sau khi xuất bản."
+    },
+    "process": {
+      "title": "Quy trình cố định",
+      "hint": "Chỉ hiển thị định nghĩa. Không thể chỉnh sửa tại đây.",
+      "steps": "Các bước của {name}",
+      "step": "{number}. {step}",
+      "checks": "{count, plural, other {# điều kiện kiểm tra}}",
+      "fromInput": "đầu vào {path}",
+      "fromConstant": "giá trị cố định {value}",
+      "fromStep": "{path} của bước {step}",
+      "fromStatus": "mã trạng thái của bước {step}",
+      "result": "Kết quả",
+      "lastStep": "Đầu ra của bước cuối, giữ nguyên."
     }
   },
   "Catalog": {

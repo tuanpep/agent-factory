@@ -3262,6 +3262,19 @@
       "allTools": "All tools",
       "empty": "No agents use this toolbox yet.",
       "unpublished": "Agents can use this toolbox once it is published."
+    },
+    "process": {
+      "title": "Fixed processes",
+      "hint": "A view of the definition. It cannot be edited here.",
+      "steps": "Steps of {name}",
+      "step": "{number}. {step}",
+      "checks": "{count, plural, one {# check} other {# checks}}",
+      "fromInput": "input {path}",
+      "fromConstant": "fixed value {value}",
+      "fromStep": "{path} of step {step}",
+      "fromStatus": "status of step {step}",
+      "result": "Result",
+      "lastStep": "The last step's output, unchanged."
     }
   },
   "Catalog": {

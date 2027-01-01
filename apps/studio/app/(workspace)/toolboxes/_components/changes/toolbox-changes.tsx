@@ -43,6 +43,7 @@ import {
 } from "../../_lib/change-requests";
 import { canMaintainToolbox } from "../../_lib/settings";
 import { diffSpecs } from "../../_lib/toolbox-diff";
+import { ProcessDiagrams } from "../process/process-diagrams";
 
 const BUMP_COLORS: Record<Bump, string> = {
   major: "red",
@@ -338,6 +339,7 @@ function ChangeEvidence({
           />
         )}
       </Stack>
+      <ProcessDiagrams composites={selected.spec.composites} />
       {canRun && (
         <Stack gap="sm">
           <Text size="sm" fw={600}>
