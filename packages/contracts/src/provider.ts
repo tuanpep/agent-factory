@@ -109,6 +109,16 @@ export type CapabilityOverride = z.infer<typeof CapabilityOverride>
 /** Recorded capabilities keyed by model name. */
 const capabilities = z.record(z.string().trim().min(1), CapabilityOverride)
 
+/** The host a provider's calls go to: its base URL's, or the vendor's public one. */
+export function host(provider: { kind?: Kind; baseUrl?: string }): string {
+  return new URL(endpoint(provider)).host
+}
+
+export function endpoint(provider: { kind?: Kind; baseUrl?: string }): string {
+  if (provider.baseUrl) return provider.baseUrl
+  return provider.kind === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1"
+}
+
 /** A Studio-managed model provider; one endpoint and key shared by its models. The API key is write-only. */
 export const Info = z.object({
   id: Id.Provider,

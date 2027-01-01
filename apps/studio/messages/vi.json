@@ -4010,6 +4010,24 @@
     }
   },
   "Settings": {
+    "processing": {
+      "title": "Nơi xử lý dữ liệu",
+      "hint": "Ghi rõ nơi xử lý của từng dịch vụ nhận dữ liệu công ty và phê duyệt dịch vụ đó. Yellow Duck thực thi theo những gì bạn khai báo nhưng không thể chứng minh điều đó.",
+      "mode": "Dịch vụ chưa được phê duyệt",
+      "modeHint": "Quan sát chỉ ghi lại những gì lẽ ra bị từ chối. Bắt buộc sẽ từ chối, và người xây dựng chỉ chọn được nhà cung cấp mô hình đã phê duyệt.",
+      "observe": "Quan sát",
+      "enforce": "Bắt buộc",
+      "add": "Thêm dịch vụ",
+      "service": "Dịch vụ",
+      "host": "Máy chủ",
+      "location": "Nơi xử lý",
+      "operator": "Đơn vị vận hành",
+      "approved": "Đã phê duyệt",
+      "remove": "Xóa",
+      "removeLabel": "Xóa {host}",
+      "notStated": "{host}: chưa khai báo nơi xử lý",
+      "state": "Khai báo nơi xử lý cho {host}"
+    },
     "intro": "Cấu hình đăng nhập một lần cho Studio và Chat, và nội dung mà dữ liệu đo từ xa xuất ra.",
     "title": "Cài đặt",
     "runLimits": {

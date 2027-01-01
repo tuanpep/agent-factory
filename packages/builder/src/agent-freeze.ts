@@ -5,7 +5,7 @@ import { AgentSpec } from "@xone/agent/agent-spec"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import type { Auth } from "@xone/contracts/auth"
 import type { Knowledge } from "@xone/contracts/knowledge"
-import type { Provider } from "@xone/contracts/provider"
+import { Provider } from "@xone/contracts/provider"
 import { Registry } from "@xone/contracts/registry"
 import { Release as ReleaseContract } from "@xone/contracts/release"
 import type { Run } from "@xone/contracts/run"
@@ -19,6 +19,7 @@ import { Completion } from "./completion"
 import { Definitions } from "./domains/definitions"
 import { subagentRefID, type ReleasedAgent } from "./domains/shared"
 import { Hash } from "./hash"
+import type { Processing } from "./processing"
 import { ProviderSwitch } from "./provider-switch"
 import { Release } from "./release"
 import { Routing } from "./routing"
@@ -38,6 +39,8 @@ export interface Input {
   settings: () => Settings.Info
   ceilingID: () => string | null
   providers: ReadonlyMap<string, { info: Provider.Info }>
+  /** Which model services may be picked, and where they were stated to process data. */
+  processing: Pick<Processing.Service, "offered" | "location">
   knowledgeBase: (id: string) => Knowledge.Info | undefined
   canReadKnowledge: (base: Knowledge.Info, actor?: Auth.Actor) => boolean
   toolboxHeads: ToolboxDomain["toolboxHeads"]
@@ -97,6 +100,17 @@ export function create(deps: Input) {
 
     const unapproved = ProviderSwitch.errors(spec, switchApprovals())
     if (unapproved.length) return { errors: unapproved }
+    const unlocated = [spec.provider, ...spec.fallbacks.map((fallback) => fallback.provider)].flatMap((id, index) => {
+      const info = id === undefined ? undefined : providerRecords.get(id)?.info
+      if (!info || deps.processing.offered(Provider.endpoint(info))) return []
+      return [
+        {
+          path: index === 0 ? ["provider"] : ["fallbacks", index - 1, "provider"],
+          message: `Model provider '${info.name}' is not approved for processing`,
+        },
+      ]
+    })
+    if (unlocated.length) return { errors: unlocated }
     const compiled = compile(spec, undefined, { partVersions: context.partVersions })
     if ("errors" in compiled) return compiled
     const resolution = resolveSpecParts(spec, context.partVersions)
@@ -167,6 +181,7 @@ export function create(deps: Input) {
       : undefined
 
     const provider = spec.provider === undefined ? undefined : providerRecords.get(spec.provider)?.info
+    const location = provider && deps.processing.location(Provider.endpoint(provider))
     return {
       node: {
         agentID: spec.id,
@@ -174,6 +189,7 @@ export function create(deps: Input) {
         model: {
           provider: spec.provider ?? null,
           ...(provider ? { kind: provider.kind ?? "openai" } : {}),
+          ...(location === undefined ? {} : { location }),
           model: spec.provider === undefined ? null : (spec.model ?? provider?.models[0] ?? null),
           fallbacks: spec.fallbacks.map((fallback) => ({ provider: fallback.provider, model: fallback.model })),
           ...(spec.providerSwitch

@@ -49,8 +49,13 @@ import {
   validateSsoSettings,
   type SsoProviderDraft,
 } from "../_lib/sso-settings";
+import {
+  serviceDraft,
+  validateServices,
+} from "../_lib/processing-settings";
 import { validateRunLimits } from "../_lib/run-limits";
 import { CreateWorkspace } from "./create-workspace";
+import { ProcessingSection } from "./processing-section";
 
 function SsoSettingsForm({
   settings,
@@ -69,6 +74,12 @@ function SsoSettingsForm({
   const refresh = session?.refresh;
   const [drafts, setDrafts] = useState<SsoProviderDraft[]>(() =>
     settings.sso.providers.map(draftOf),
+  );
+  const [processingMode, setProcessingMode] = useState(
+    settings.processing.mode,
+  );
+  const [services, setServices] = useState(() =>
+    settings.processing.services.map(serviceDraft),
   );
   const [exportContent, setExportContent] = useState(
     settings.telemetry.exportContent,
@@ -125,11 +136,18 @@ function SsoSettingsForm({
     const parsed = validateSsoSettings(drafts, adminID);
     const ranking = validateReranker(reranker);
     const limits = validateRunLimits({ perUser, total });
-    if ("issues" in parsed || "issues" in ranking || "issues" in limits) {
+    const processing = validateServices(services);
+    if (
+      "issues" in parsed ||
+      "issues" in ranking ||
+      "issues" in limits ||
+      "issues" in processing
+    ) {
       form.invalid({
         ...("issues" in parsed ? parsed.issues : {}),
         ...("issues" in ranking ? ranking.issues : {}),
         ...("issues" in limits ? limits.issues : {}),
+        ...("issues" in processing ? processing.issues : {}),
       });
       return;
     }
@@ -152,6 +170,10 @@ function SsoSettingsForm({
       return client.settings.update({
         ...settings,
         sso: { providers: parsed.providers },
+        processing: {
+          mode: processingMode,
+          services: processing.services,
+        },
         telemetry: { exportContent },
         knowledge: { ...settings.knowledge, reranker: ranking.reranker },
         runLimits: limits.runLimits,
@@ -164,6 +186,7 @@ function SsoSettingsForm({
     if (enforceWorkspaces !== settings.workspaces.enforce) await refresh?.();
     setDrafts(parsed.providers.map(draftOf));
     setReranker(rerankerDraft(ranking.reranker));
+    setServices(processing.services.map(serviceDraft));
     invalidate("secret.list");
   }
 
@@ -548,6 +571,20 @@ function SsoSettingsForm({
             searchable
           />
         </FormSection>
+        <ProcessingSection
+          mode={processingMode}
+          services={services}
+          issues={issues}
+          disabled={pending}
+          onMode={(mode) => {
+            form.touched();
+            setProcessingMode(mode);
+          }}
+          onServices={(next) => {
+            form.touched();
+            setServices(next);
+          }}
+        />
         <FormSection id="telemetry-settings" title={t("telemetry.title")}>
           <Switch
             label={t("telemetry.exportContent")}

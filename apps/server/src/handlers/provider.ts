@@ -1,6 +1,6 @@
 import type { Builder } from "@xone/builder/builder"
 import { Api } from "@xone/contracts/api"
-import type { Provider } from "@xone/contracts/provider"
+import { Provider } from "@xone/contracts/provider"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
@@ -9,7 +9,15 @@ import { Http } from "../http"
 export function providerHandlers(app: Builder.Info) {
   const providers = app.providers
   return new Hono()
-    .get(Api.routes.provider.list.path, () => Http.json(providers.list()))
+    .get(Api.routes.provider.list.path, (c) => {
+      // Once locations are enforced, builders are offered approved services only; admins still manage every one.
+      const all = providers.list()
+      return Http.json(
+        Middleware.actorOf(c)?.role === "admin"
+          ? all
+          : all.filter((provider) => app.processing.offered(Provider.endpoint(provider))),
+      )
+    })
     .post(Api.routes.provider.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.provider.create.body)
       if ("response" in input) return input.response

@@ -58,6 +58,7 @@ export interface RunOptions {
   /** When set, live calls must target this origin; `null` rejects every live call. Undefined leaves it unchecked. */
   approvedOrigin?: string | null
   approvedInternalHosts?: readonly string[]
+  gate?: (url: URL) => void
   /** Use recorded fixtures instead of calling the live API. */
   replay?: boolean
   fixtures?: readonly Fixture[]
@@ -524,6 +525,7 @@ async function runCase(
         }
       : {}),
     approvedInternalHosts: options.approvedInternalHosts,
+    gate: options.gate,
     knownSecrets: secrets,
   }
   let response: HttpOperation.CallResult

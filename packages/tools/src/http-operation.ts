@@ -38,6 +38,8 @@ export interface ToolOptions {
   /** Resolves one declared auth scheme to its credential value at the sending edge. */
   resolveAuth?: (scheme: Toolbox.AuthScheme) => string | Promise<string>
   approvedInternalHosts?: readonly string[]
+  /** Passed to the egress policy of every request. */
+  gate?: (url: URL) => void
   /** Every known secret value, so output and error text redact secrets not bound to this request too. */
   knownSecrets?: readonly string[]
 }
@@ -306,6 +308,7 @@ export async function call(
         policy: {
           allowHosts: source.allowHosts.length ? source.allowHosts : undefined,
           approvedInternalHosts: options.approvedInternalHosts,
+          gate: options.gate,
         },
         signal: options.signal,
         timeoutMs: source.limits.timeoutMs,

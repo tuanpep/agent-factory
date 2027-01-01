@@ -79,6 +79,8 @@ export interface Input {
   turnStartedAt: (runID: string) => Promise<string | undefined>
   knowledge: Pick<Awaited<ReturnType<typeof KnowledgeBases.create>>, "toolStore">
   approvedInternalHosts: () => readonly string[]
+  /** Passed to the egress policy of every tool request. */
+  gate: (url: URL) => void
   connections: Pick<
     Awaited<ReturnType<typeof Connections.create>>,
     | "connectionRecords"
@@ -182,7 +184,7 @@ interface RedactionScope {
 export async function create(deps: Input) {
   const { options, releaseUsersOf, refresh, serialize, mcp, secrets, effectiveEnvFallback, redactionValues } = deps
   const { guardrailSecrets, runSecrets, sessionScoped, memoryStore, turnStartedAt, knowledge } = deps
-  const { approvedInternalHosts, ceiling, syncSecret, workspaceOf, hidden, placed } = deps
+  const { approvedInternalHosts, gate, ceiling, syncSecret, workspaceOf, hidden, placed } = deps
   const { connectionRecords, refreshConnections, connectionValue, resolveAuthValue } = deps.connections
   const { pickConnection, connectable, connectionState, removeToolboxConnections } = deps.connections
 
@@ -965,6 +967,7 @@ export async function create(deps: Input) {
     if (source.type === "native")
       return Native.tools({
         ...options.native,
+        gate,
         memory: memoryStore,
         isOptedOut: async (userID) => (await memoryStore.preferences(userID)).optedOut,
         memoryStartedAt: turnStartedAt,
@@ -997,6 +1000,7 @@ export async function create(deps: Input) {
       resolveSecret: (name) => resolveSecretValue(name, ownerID, envFallback, context.toolboxID),
       ...(auth.length ? { auth, resolveAuth: (scheme: Toolbox.AuthScheme) => resolveAuthValue(scheme, context) } : {}),
       approvedInternalHosts: approvedInternalHosts(),
+      gate,
       knownSecrets: knownSecrets(spec, ownerID, envFallback, scope),
     })
     const operations = new Map<string, Toolbox.HttpOperation>(
@@ -1115,6 +1119,7 @@ export async function create(deps: Input) {
               ? { auth, resolveAuth: (scheme: Toolbox.AuthScheme) => resolveAuthValue(scheme, context) }
               : {}),
             approvedInternalHosts: approvedInternalHosts(),
+            gate,
             knownSecrets: secrets,
             signal: call.signal,
             idempotencyKey: key,
@@ -1695,6 +1700,7 @@ export async function create(deps: Input) {
           }
         : {}),
       approvedInternalHosts: approvedInternalHosts(),
+      gate,
       knownSecrets: values,
     })
     const registry = Tool.registry([tool])
@@ -3557,6 +3563,7 @@ export async function create(deps: Input) {
             : {}),
           approvedOrigin: baseSource ? urlOrigin(baseSource.baseUrl) : null,
           approvedInternalHosts: approvedInternalHosts(),
+          gate,
         })
         return redactData(checks, change.spec, head.ownerID, head.envFallback, scope)
       }),
