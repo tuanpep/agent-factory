@@ -70,7 +70,7 @@ export function create(options: {
       if (!caller || !owns(run, run.agentID, caller)) return false
       await app.projects.refresh()
       if (!(await app.projects.readable([run], caller.actor)).length) return false
-      if (!runnable(app, caller).some((spec) => spec.id === run.agentID)) return false
+      if (!runnable(app, caller, "a2a").some((spec) => spec.id === run.agentID)) return false
       if (app.workspaces.enforced() && app.workspaces.hides("run", run.id, caller.actor)) return false
       return !(await boundKey(app, caller))
     },

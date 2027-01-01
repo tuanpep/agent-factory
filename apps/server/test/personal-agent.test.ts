@@ -170,10 +170,10 @@ const DECISIONS = {
   /** Names an agent, session, run or wait in its path: someone else's answers like an ID that does not exist. */
   path: {
     agent: `requestAccess personalDefinition get update draft preview saveDraft publish promote releasePolicy
-      setReleasePolicy removeReleasePolicy compareReleases releaseReports releaseHistory versions version diff deprecate
+      setReleasePolicy removeReleasePolicy compareReleases releaseReports releaseHistory versions version evidence diff deprecate
       maintainers changes openChange change updateChange submitChange approveChange rejectChange rebaseChange remove
       scores scoreRuns scoreLabels evaluations export record updateRecord actsAsRecord confirmRecord tierRecord
-      pauseRecord resumeRecord suspendRecord liftRecord shutdownRecord grants grant revokeGrant`,
+      pauseRecord resumeRecord suspendRecord liftRecord shutdownRecord exposureRecord grants grant revokeGrant`,
     agentMemory: "list create update remove stats",
     agentTest: "generate list create get update remove run runs getRun",
     trigger: "list create update remove rotate",
@@ -190,9 +190,9 @@ const DECISIONS = {
   },
   /** Returns agents, runs or their names without naming one: checked below for what it lets out. */
   filtered: {
-    agent: "list directory accessRequests specs records tierObserve releaseObserve",
+    agent: "list directory accessRequests specs records registry tierObserve releaseObserve",
     approval: "list get approve reject",
-    audit: "toolboxCalls config",
+    audit: "toolboxCalls config stream",
     registry: "usage",
     toolbox: "get",
     catalog: "tools",
@@ -262,6 +262,7 @@ const DECISIONS = {
     plugin: "preview apply export",
     settings: "get update ceiling setCeiling preferences updatePreferences",
     evaluationConsent: "get",
+    externalAgent: "list create import update remove",
   },
 } satisfies Record<string, Record<string, string>>
 
@@ -278,7 +279,7 @@ const ROUTES = Object.entries(Api.routes).flatMap(([group, routes]) =>
 )
 
 /** Lists an admin may read names in: the registry and the money reports. */
-const ADMIN_MAY_NAME = new Set(["agent.records", "usage.get", "spend.get"])
+const ADMIN_MAY_NAME = new Set(["agent.records", "agent.registry", "usage.get", "spend.get"])
 
 test("every route has a decision about personal agents", () => {
   const all = Object.values(DECISIONS).flatMap(decided)

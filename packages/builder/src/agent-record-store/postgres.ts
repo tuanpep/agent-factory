@@ -35,6 +35,9 @@ const STEPS = [
   `ALTER TABLE agent_record ADD COLUMN IF NOT EXISTS status_reason TEXT;`,
   `ALTER TABLE agent_record ADD COLUMN IF NOT EXISTS live_tier TEXT CHECK (live_tier IN ('read-only', 'assisted', 'sensitive'));`,
   `ALTER TABLE agent_record ADD COLUMN IF NOT EXISTS listed BOOLEAN NOT NULL DEFAULT FALSE;`,
+  `ALTER TABLE agent_record
+      ADD COLUMN IF NOT EXISTS mcp_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      ADD COLUMN IF NOT EXISTS a2a_enabled BOOLEAN NOT NULL DEFAULT TRUE;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent_record", steps: STEPS }
@@ -52,7 +55,8 @@ export async function open(url: string): Promise<Store> {
 /** Borrows a migrated pool; the caller is responsible for closing it. */
 export function connect(sql: SQL): Store {
   const columns = sql`agent_id, scope, state, owner_id, backup_owner_id, team_id, purpose, risk_tier, live_tier, acts_as,
-    principal_id, owner_confirmed_at, last_reviewed_at, review_due, last_used_at, status_reason, listed, revision`
+    principal_id, owner_confirmed_at, last_reviewed_at, review_due, last_used_at, status_reason, listed,
+    mcp_enabled, a2a_enabled, revision`
   return {
     async get(agentID) {
       const [row] = await sql<Row[]>`SELECT ${columns} FROM agent_record WHERE agent_id = ${agentID}`
@@ -65,12 +69,13 @@ export function connect(sql: SQL): Store {
     async insertIfAbsent(record) {
       await sql`INSERT INTO agent_record (
           agent_id, scope, state, owner_id, backup_owner_id, team_id, purpose, risk_tier, live_tier, acts_as, principal_id,
-          owner_confirmed_at, last_reviewed_at, review_due, last_used_at, status_reason, listed, revision
+          owner_confirmed_at, last_reviewed_at, review_due, last_used_at, status_reason, listed, mcp_enabled,
+          a2a_enabled, revision
         ) VALUES (
           ${record.agentID}, ${record.scope}, ${record.state}, ${record.ownerID}, ${record.backupOwnerID},
           ${record.teamID}, ${record.purpose}, ${record.riskTier}, ${record.liveTier}, ${record.actsAs}, ${record.principalID},
           ${record.ownerConfirmedAt}, ${record.lastReviewedAt}, ${record.reviewDue}, ${record.lastUsedAt},
-          ${record.statusReason}, ${record.listed}, ${record.revision}
+          ${record.statusReason}, ${record.listed}, ${record.mcp}, ${record.a2a}, ${record.revision}
         ) ON CONFLICT (agent_id) DO NOTHING`
       const [row] = await sql<Row[]>`SELECT ${columns} FROM agent_record WHERE agent_id = ${record.agentID}`
       const stored = row ? read(row) : undefined
@@ -95,6 +100,8 @@ export function connect(sql: SQL): Store {
           last_used_at = ${record.lastUsedAt},
           status_reason = ${record.statusReason},
           listed = ${record.listed},
+          mcp_enabled = ${record.mcp},
+          a2a_enabled = ${record.a2a},
           revision = revision + 1,
           updated_at = clock_timestamp()
         WHERE agent_id = ${record.agentID} AND revision = ${expectedRevision}
@@ -134,6 +141,8 @@ interface Row {
   last_used_at: Date | string | null
   status_reason: string | null
   listed: boolean | null
+  mcp_enabled: boolean
+  a2a_enabled: boolean
   revision: number
 }
 
@@ -158,6 +167,8 @@ function read(row: Row): AgentRecord.Info {
     lastUsedAt: iso(row.last_used_at),
     statusReason: row.status_reason ?? null,
     listed: row.listed === true,
+    mcp: row.mcp_enabled,
+    a2a: row.a2a_enabled,
     revision: row.revision,
   })
 }

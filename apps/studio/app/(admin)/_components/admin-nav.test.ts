@@ -12,10 +12,12 @@ it("shows an install admin the company controls", () => {
     "/admin/users",
     "/admin/directory",
     "/admin/providers",
+    "/admin/agents",
     "/admin/ceiling",
     "/admin/tiers",
     "/admin/spend",
     "/admin/portfolio",
+    "/admin/external-agents",
     "/admin/settings",
     "/admin/audit",
   ]);

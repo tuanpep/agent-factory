@@ -10,7 +10,7 @@ import {
 import { tokenRowKey } from "./tokens";
 
 it("lists the contract scopes and starts with read selected", () => {
-  expect(TOKEN_SCOPES).toEqual(["read", "write", "admin"]);
+  expect(TOKEN_SCOPES).toEqual(["read", "write", "admin", "audit"]);
   expect(DEFAULT_TOKEN_FORM).toEqual({
     name: "",
     scopes: ["read"],

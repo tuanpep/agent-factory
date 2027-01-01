@@ -19,6 +19,8 @@ import type { AgentPreview } from "@xone/contracts/agent-preview"
 import { AgentSuggestion as AgentSuggestionContract } from "@xone/contracts/agent-suggestion"
 import type { AgentDirectory } from "@xone/contracts/agent-directory"
 import type { AgentGrant } from "@xone/contracts/agent-grant"
+import type { AgentRegistry } from "@xone/contracts/agent-registry"
+import type { EvidencePack } from "@xone/contracts/evidence-pack"
 import type { AgentRecord } from "@xone/contracts/agent-record"
 import type { ReleaseApproval as ReleaseApprovalContract } from "@xone/contracts/release-approval"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
@@ -87,11 +89,16 @@ import { ChangeStore } from "./change-store"
 import { Definitions } from "./domains/definitions"
 import { AgentStore } from "./agent-store"
 import { AgentRecordStore } from "./agent-record-store"
+import { ExternalAgentStore } from "./external-agent-store"
+import { ExternalAgents } from "./external-agents"
 import { AgentRecords } from "./agent-records"
+import { AgentRegistryView } from "./agent-registry"
 import { AgentGrantStore } from "./agent-grant-store"
 import { AgentGrants } from "./agent-grants"
 import { InboxStore } from "./inbox-store"
 import { Inbox } from "./inbox"
+import { TeamView } from "./team-view"
+import { AssistantRouting } from "./assistant-routing"
 import { AccessRequestStore } from "./access-request-store"
 import { AccessRequests } from "./access-requests"
 import { AgentDirectory as AgentDirectoryView } from "./agent-directory"
@@ -106,6 +113,9 @@ import { AuditReport } from "./audit"
 import { ConnectionStore } from "./connection-store"
 import { AuditStore } from "./audit-store"
 import type { DirectoryStore } from "./directory-store"
+import { AuditStreamStore } from "./audit-stream-store"
+import { AuditStreamView } from "./audit-stream"
+import { EvidencePackView } from "./evidence-pack"
 import type { IdentityStore } from "./identity-store"
 import { Extract } from "./extract"
 import { FileStore } from "./file-store"
@@ -162,6 +172,8 @@ export interface Options {
   agents: AgentStore.Store
   /** Governance records stored beside agents. Defaults to memory. */
   agentRecords?: AgentRecordStore.Store
+  /** Agents an admin recorded that run in other tools. Kept in memory when unset. */
+  externalAgents?: ExternalAgentStore.Store
   /** Probations, earned grants and reversals. Defaults to memory. */
   autonomy?: AutonomyStore.Store
   /** What saved agent tests cost. Defaults to memory. */
@@ -242,8 +254,10 @@ export interface Options {
   audit?: AuditStore.Store
   /** What each finished run did, kept after its chat is deleted. Defaults to memory. */
   runFacts?: RunFactStore.Store
+  /** The numbered audit stream. Defaults to memory. */
+  auditStream?: AuditStreamStore.Store
   /** The account log, whose MCP sign-in events the auth audit export includes. */
-  identityEvents?: () => Promise<IdentityStore.StoredAuthEvent[]>
+  identityEvents?: (after?: number) => Promise<IdentityStore.StoredAuthEvent[]>
   /** Workspace, team, and membership storage. Defaults to memory. */
   workspaceStore?: WorkspaceStore.Store
   /** The company directory's users and groups. Their team memberships apply on the next request. */
@@ -1264,6 +1278,8 @@ export interface Info extends Host.Info {
    * when there is no such run or it is not theirs.
    */
   auditRun(runID: string, actor: Auth.Actor): Promise<RunAuditContract.Info | undefined>
+  /** The one stream of audit records: search, pull and push. Apps call `tick` on a timer. */
+  auditStream: Pick<AuditStreamView.Service, "read" | "tick" | "collect">
   /** Admin audit export of toolbox calls from stored runs. */
   auditToolboxCalls(query?: Audit.Query): Promise<Audit.Export>
   /** Scores recorded for finished runs, oldest first. */
@@ -1312,6 +1328,13 @@ export interface Info extends Host.Info {
     mine(actor: Auth.Actor): Promise<AccessRequest.Public[]>
   }
   /** Governance records beside agents. */
+  /** Every agent with owner, status, spend and reach, for admins. */
+  agentRegistry(actor?: Auth.Actor, channels?: ReadonlySet<string>): Promise<AgentRegistry.Report>
+  /**
+   * The evidence behind one published version, for its maintainers, admins and approvers. Undefined when there is no
+   * such version.
+   */
+  evidencePack(agentID: string, version: number, actor?: Auth.Actor): Promise<EvidencePack.Info | undefined>
   /** Who may run each agent. */
   /** Per-person pointers to waiting requests and finished runs. */
   inbox: {
@@ -1322,6 +1345,10 @@ export interface Info extends Host.Info {
     /** Puts a spending warning in the inbox of whoever is to be told. Runs and settings changes already ask for it. */
     checkSpend(): Promise<void>
   }
+  /** What a team lead sees about the agents that serve their team. */
+  teamView: ReturnType<typeof TeamView.create>
+  /** The admin's inventory of agents that run elsewhere. Nothing here calls them. */
+  externalAgents: ReturnType<typeof ExternalAgents.create>
   grants: {
     mayUse(agentID: string, actor: Auth.Actor | undefined): boolean
     list(agentID: string, actor: Auth.Actor): AgentGrant.Info[] | undefined
@@ -1385,6 +1412,7 @@ export interface Info extends Host.Info {
     shutdown: AgentRecords.Service["api"]["shutdown"]
     handOver: AgentRecords.Service["api"]["handOver"]
     setTier: AgentRecords.Service["api"]["setTier"]
+    setExposure: AgentRecords.Service["api"]["setExposure"]
     refusal: AgentRecords.Service["api"]["refusal"]
     actsAs: AgentRecords.Service["api"]["actsAs"]
   }
@@ -2071,8 +2099,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     releaseRule,
   })
   const { admitRun, requireRunRights, selectAgent } = admissions
+  const triggerStore = options.triggers ?? TriggerStore.memory()
   const automation = Triggers.create({
-    store: options.triggers ?? TriggerStore.memory(),
+    store: triggerStore,
     rateLimit: options.rateLimit ?? RateLimit.memory(),
     authorizeRunAs: options.authorizeRunAs,
     listAccounts: options.listAccounts,
@@ -2114,6 +2143,25 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         return agentGrants.mayUse(agentID, { id: child.userID, role }) ? undefined : "You cannot use this agent"
       },
       releaseRefusal: releaseRule.refusal,
+      delegates: AssistantRouting.create({
+        assistant: () => state.settings.defaultAgent,
+        agentIDs: () => [...specs.keys()],
+        spec: (agentID) => specs.get(agentID),
+        record: (agentID) => agentRecords.api.get(agentID),
+        resolve: agents.resolveAgentFor,
+        published: (agentID) => latestVersionOfAgent(agentID) !== undefined,
+        mayUse: (agentID, person) => agentGrants.mayUse(agentID, person),
+        refusal: (agentID, agent) =>
+          agentRecords.api.refusal(agentID, "start") ??
+          releaseRule.refusal(agentID, agent.target) ??
+          releaseRule.treeRefusal(agent),
+        person: async (userID) => {
+          if (!options.activeUser) return { id: userID, role: "contributor" }
+          const account = await options.activeUser(userID)
+          return account && { id: userID, role: account.role }
+        },
+        workspaces,
+      }),
       floor: (agent) =>
         state.settings.governance.mode === "enforce"
           ? Governance.rules(
@@ -2171,7 +2219,25 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
   })
 
+  const externalAgentStore = options.externalAgents ?? ExternalAgentStore.memory()
+  const externalAgents = ExternalAgents.create({
+    store: externalAgentStore,
+    record: (type, actor, target) => recordConfig(type, actor, target, null, null),
+  })
   const scoreStore = options.scores ?? ScoreStore.memory()
+  const teamView = TeamView.create({
+    workspaces: workspaces.store,
+    teams: () => workspaces.allTeams(),
+    records: () => agentRecords.api.list(),
+    grantedTo: agentGrants.grantedToTeam,
+    agentName: (agentID) => specs.get(agentID)?.name,
+    accounts: async () => (await options.listAccounts?.()) ?? [],
+    facts: runFacts.list,
+    runs,
+    spendWarnings: spend.warnings,
+    audit: auditStore,
+  })
+
   const scoring = Scores.create({
     store: scoreStore,
     runs: options.runs,
@@ -2663,8 +2729,36 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     autonomy: autonomy.api,
     projects,
     portfolio,
+    evidencePack: EvidencePackView.create({
+      store: options.agents,
+      tests: agentTestStore,
+      record: async (agentID) => agentRecords.api.get(agentID),
+      accounts: async () => (await options.listAccounts?.()) ?? [],
+      providerName: (id) => providerRecords.get(id)?.info.name,
+      toolboxName: (id) => toolboxHeads.get(id)?.name,
+      knowledgeBaseName: (id) => knowledgeRecords.get(id)?.name,
+      requireRead: (agentID, actor) => {
+        const hidden = personal.hidden(agentID, actor.id) || workspaces.hides("agent", agentID, actor)
+        if (hidden) throw new Access.ForbiddenError("No agent with that ID")
+        // An approver reads what they are asked to approve; everyone else needs to maintain the agent.
+        if (!Access.canDecide(actor)) requireAgentRead(agentID, actor)
+      },
+      secrets: (userIDs) => [...redactionValues(), ...userIDs.flatMap((id) => secrets.valuesFor(id))],
+    }),
+    agentRegistry: AgentRegistryView.create({
+      agents: () => options.agents.list(),
+      record: (agentID) => agentRecords.api.get(agentID),
+      usage: (query, actor) => reports.api.usage(query, actor),
+      accounts: async () => (await options.listAccounts?.()) ?? [],
+      lastUsed: () => factStore.lastUsed(),
+      published: (agentID) => latestVersionOfAgent(agentID) !== undefined,
+      reachable: (now) => triggerStore.reachable(now),
+      endpoints: () => ({ mcp: state.settings.mcpServer.enabled, a2a: state.settings.a2aServer.enabled }),
+    }),
     grants: agentGrants,
     inbox,
+    teamView,
+    externalAgents,
     spend: spend.report,
     accessRequests: {
       request: async (agentID, input, actor) => {
@@ -2725,6 +2819,17 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       },
     },
     ...reports.api,
+    auditStream: AuditStreamView.create({
+      store: options.auditStream ?? AuditStreamStore.memory(),
+      audit: auditStore,
+      facts: factStore,
+      ...(options.identityEvents ? { accountEvents: options.identityEvents } : {}),
+      secrets: (actor) => [...redactionValues(), ...(actor ? secrets.valuesFor(actor) : [])],
+      settings: () => state.settings,
+      ...(options.resolveSecret ? { resolveSecret: async (name: string) => options.resolveSecret!(name) } : {}),
+      approvedInternalHosts: () => state.settings.egress.approvedInternalHosts,
+      report: (message) => console.error(message),
+    }),
     runFacts: { list: runFacts.list, backfill: runFacts.backfill },
     auditToolboxCalls: toolboxes.auditToolboxCalls,
     auditToolboxLifecycle: toolboxes.auditToolboxLifecycle,

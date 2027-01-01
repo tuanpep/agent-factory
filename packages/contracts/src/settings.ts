@@ -255,6 +255,10 @@ export const Info = z.object({
    */
   webhooks: z.preprocess((value) => (Array.isArray(value) ? { targets: value } : value), Webhook.Config),
   /**
+   * Where audit records are pushed as they arrive, signed with an admin-owned secret. Absent: nothing is sent.
+   */
+  auditPush: z.object({ url: z.url({ protocol: /^https?$/ }), secretName: Secret.Name }).optional(),
+  /**
    * Serving stored agents as MCP tools at `/api/mcp`. A new install saves `enabled: false`. The default stays `true`
    * because it is what an existing install that never saved the setting parses as.
    */

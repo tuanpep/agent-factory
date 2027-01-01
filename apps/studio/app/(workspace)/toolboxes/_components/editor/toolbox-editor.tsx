@@ -53,6 +53,7 @@ import { mayBuild } from "@/app/_lib/workspace-scope";
 import { ToolboxAgentsPanel } from "../agents/agents-panel";
 import { AuthSchemesPanel } from "./auth-schemes-panel";
 import { ToolboxChanges } from "../changes/toolbox-changes";
+import { ProcessDiagrams } from "../process/process-diagrams";
 import { ForkModal } from "../fork-modal";
 import { SettingsPanel } from "../settings/settings-panel";
 import { GeneralPanel } from "./general-panel";
@@ -652,26 +653,29 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       />
     ),
     operations: (
-      <OperationsPanel
-        sources={draft.sources}
-        issues={issues}
-        validation={validation}
-        labels={labels}
-        readOnly={!canManage}
-        selected={searchParams.get("op") ?? undefined}
-        toolboxID={loaded?.id}
-        expectedDraftVersion={expected.draftVersion}
-        revision={`${
-          loaded
-            ? `${loaded.id}:${loaded.draftVersion}:${loaded.draftHash}`
-            : "new"
-        }:${editorRevision}`}
-        dirty={guard.dirty}
-        onSelect={changeOperationSelection}
-        onChange={changeSources}
-        onImported={applyImportedDetail}
-        onConflict={showConflict}
-      />
+      <Stack gap="md">
+        <ProcessDiagrams composites={loaded?.spec.composites ?? []} />
+        <OperationsPanel
+          sources={draft.sources}
+          issues={issues}
+          validation={validation}
+          labels={labels}
+          readOnly={!canManage}
+          selected={searchParams.get("op") ?? undefined}
+          toolboxID={loaded?.id}
+          expectedDraftVersion={expected.draftVersion}
+          revision={`${
+            loaded
+              ? `${loaded.id}:${loaded.draftVersion}:${loaded.draftHash}`
+              : "new"
+          }:${editorRevision}`}
+          dirty={guard.dirty}
+          onSelect={changeOperationSelection}
+          onChange={changeSources}
+          onImported={applyImportedDetail}
+          onConflict={showConflict}
+        />
+      </Stack>
     ),
     test: (
       <TestPanel

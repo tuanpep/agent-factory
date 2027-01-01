@@ -135,6 +135,7 @@
     "historyLabel": "Chat history",
     "library": "Library",
     "directory": "Directory",
+    "myTeam": "My team",
     "inbox": "Inbox",
     "projects": "Projects",
     "inboxCount": "Inbox, {count} waiting",
@@ -473,5 +474,56 @@
     "spendAgent": "The agent {name}",
     "spendDay": "{who} has spent {spent} of its {limit} limit for today.",
     "spendMonth": "{who} has spent {spent} of its {limit} limit for this month."
+  },
+  "Team": {
+    "title": "My team",
+    "back": "Back to chat",
+    "failed": "Could not load the team view.",
+    "loading": "Loading the team view",
+    "notLead": "You do not lead a team.",
+    "team": "Team",
+    "month": "Month",
+    "exceptions": "Needs attention",
+    "noExceptions": "Nothing needs attention.",
+    "kind": {
+      "failure": "Failures",
+      "long_wait": "Waiting over 4 hours",
+      "limit": "Limits reached",
+      "spend": "Spending limit close"
+    },
+    "count": "{count, plural, one {# time} other {# times}}",
+    "agents": "Agents",
+    "noAgents": "No agent serves this team yet.",
+    "agent": "Agent",
+    "owner": "Owner",
+    "noOwner": "No owner",
+    "status": "Status",
+    "state": {
+      "configuring": "Setting up",
+      "probation": "On probation",
+      "active": "Active",
+      "paused": "Paused",
+      "suspended": "Suspended",
+      "offboarding": "Shutting down",
+      "offboarded": "Shut down"
+    },
+    "runs": "Runs",
+    "completed": "Completed",
+    "people": "People served",
+    "toolErrors": "Tool errors",
+    "averageTime": "Average time",
+    "seconds": "{count} s",
+    "before": "Month before: {value}",
+    "markReviewed": "Mark month reviewed",
+    "reviewed": "Reviewed by {name} on {date}",
+    "notReviewed": "Not reviewed yet"
+  },
+  "Suggestions": {
+    "title": "Worth a look",
+    "expiring": "{count, plural, one {# request expires within a day} other {# requests expire within a day}}",
+    "results": "{count, plural, one {# finished result you have not read} other {# finished results you have not read}}",
+    "memory": "{count, plural, one {# memory suggestion to review} other {# memory suggestions to review}}",
+    "setting": "Suggestions",
+    "settingHint": "Point out things worth a look when you start a chat. Nothing is done for you, and it costs nothing. Kept on this browser."
   }
 }

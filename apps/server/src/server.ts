@@ -81,6 +81,8 @@ import { autonomyHandlers } from "./handlers/autonomy"
 import { projectHandlers } from "./handlers/project"
 import { usageHandlers } from "./handlers/usage"
 import { inboxHandlers } from "./handlers/inbox"
+import { teamViewHandlers } from "./handlers/team-view"
+import { externalAgentHandlers } from "./handlers/external-agent"
 import { waitHandlers } from "./handlers/wait"
 import { writeHandlers } from "./handlers/write"
 import { directorySyncHandlers } from "./handlers/directory-sync"
@@ -279,7 +281,7 @@ export async function compose(
     createRunAsGrant: (grant) => identity.createRunAsGrant(grant),
     deleteRunAsGrant: (userID, granteeID) => identity.deleteRunAsGrant(userID, granteeID),
     recordAuthEvent: (event) => identity.recordAuthEvent(event),
-    authEvents: () => identity.authEvents(),
+    authEvents: (after) => identity.authEvents(after),
     createPersonalAccessToken: (token) => identity.createPersonalAccessToken(token),
     personalAccessToken: (tokenHash) => identity.personalAccessToken(tokenHash),
     listPersonalAccessTokensForUser: (userID) => identity.listPersonalAccessTokensForUser(userID),
@@ -337,7 +339,7 @@ export async function compose(
     resolveSecret: (name) => resolveSecret(name),
     rateLimit,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
-    identityEvents: () => identity.authEvents(),
+    identityEvents: (after) => identity.authEvents(after),
     listAccounts: async () =>
       (await identity.listUsers()).map((account) => ({
         id: account.id,
@@ -635,7 +637,7 @@ export function create(
       .route("/", keyringHandlers(app, { stores: sealedStores, box: secretBox, audit }))
       .route("/", memoryHandlers(app))
       .route("/", knowledgeHandlers(app))
-      .route("/", agentHandlers(app, identity))
+      .route("/", agentHandlers(app, identity, channels))
       .route("/", triggerHandlers(app, identity))
       .route("/", integrationHandlers(app))
       .route("/", channelHandlers(channels, app))
@@ -675,6 +677,8 @@ export function create(
       .route("/", permissionHandlers(app))
       .route("/", waitHandlers(app))
       .route("/", inboxHandlers(app))
+      .route("/", teamViewHandlers(app))
+      .route("/", externalAgentHandlers(app))
       .route("/", writeHandlers(app))
       .route("/", registryHandlers(app, identity))
       .route("/", pluginHandlers(app))

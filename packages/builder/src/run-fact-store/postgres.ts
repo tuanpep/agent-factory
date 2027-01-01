@@ -21,6 +21,9 @@ const STEPS = [
    CREATE INDEX run_fact_agent ON run_fact (agent_id, run_id);
    CREATE INDEX run_fact_user ON run_fact (user_id, run_id);
    CREATE INDEX run_fact_finished ON run_fact (finished_at);`,
+  // Numbered so the audit stream can follow the table.
+  `ALTER TABLE run_fact ADD COLUMN seq BIGSERIAL;
+   CREATE UNIQUE INDEX run_fact_seq ON run_fact (seq);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "run-fact", steps: STEPS }
@@ -43,10 +46,14 @@ const read = (row: Row) => RunFact.Info.parse(JSON.parse(row.data))
 export function connect(sql: SQL): Store {
   return {
     async append(fact) {
-      const rows: unknown[] = await sql`INSERT INTO run_fact (run_id, revision, agent_id, user_id, finished_at, data)
-        VALUES (${fact.runID}, ${fact.revision}, ${fact.agentID}, ${fact.userID ?? null}, ${fact.finishedAt},
-          ${JSON.stringify(fact)}::text::json)
-        ON CONFLICT DO NOTHING RETURNING run_id`
+      // One writer at a time, so a reader that follows `seq` never passes a row that is still being written.
+      const rows: unknown[] = await sql.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(hashtext('xone.run_fact'))`
+        return tx`INSERT INTO run_fact (run_id, revision, agent_id, user_id, finished_at, data)
+          VALUES (${fact.runID}, ${fact.revision}, ${fact.agentID}, ${fact.userID ?? null}, ${fact.finishedAt},
+            ${JSON.stringify(fact)}::text::json)
+          ON CONFLICT DO NOTHING RETURNING run_id`
+      })
       return rows.length === 1
     },
     async latest(runIDs) {
@@ -69,6 +76,16 @@ export function connect(sql: SQL): Store {
           AND (${query.to ?? null}::text IS NULL OR f.finished_at <= ${query.to ?? null})
         ORDER BY f.run_id DESC LIMIT ${limit}`
       return rows.map(read)
+    },
+    async since(seq, limit) {
+      const rows: (Row & { seq: string })[] = await sql`SELECT seq, data::text AS data FROM run_fact
+        WHERE seq > ${seq} ORDER BY seq LIMIT ${limit}`
+      return rows.map((row) => ({ seq: Number(row.seq), fact: read(row) }))
+    },
+    async lastUsed() {
+      const rows: { agent_id: string; at: string }[] = await sql`SELECT agent_id, max(finished_at) AS at FROM run_fact
+        WHERE data->>'workClass' <> 'test' GROUP BY agent_id`
+      return new Map(rows.map((row) => [row.agent_id, row.at]))
     },
     close: async () => {},
   }

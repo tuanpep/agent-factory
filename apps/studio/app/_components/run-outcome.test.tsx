@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   writes: vi.fn(),
   review: vi.fn(),
   settled: vi.fn(async (): Promise<unknown> => undefined),
+  get: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -340,4 +341,32 @@ describe("a request that is already closed", () => {
     );
     expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
   });
+});
+
+it("shows what happened inside a delegated call when it is opened", async () => {
+  const { info, events } = recorded("success");
+  const call = events.find((event) => event.type === "subagent.started")!;
+  mocks.artifacts.mockResolvedValue([]);
+  mocks.get.mockResolvedValue({
+    ...info,
+    id: call.childRunID,
+    agent: call.agent,
+    answer: "The limit is 500.",
+  });
+  mocks.agUi.mockResolvedValue(undefined);
+  render(
+    <RunOutcome
+      run={info}
+      events={events.filter((event) => "seq" in event)}
+      reconnecting={false}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Open run" }));
+
+  const opened = await screen.findByRole("group", {
+    name: `Call to ${call.agent}`,
+  });
+  expect(opened).toHaveTextContent("Completed");
+  expect(mocks.get).toHaveBeenCalledWith(call.childRunID);
 });

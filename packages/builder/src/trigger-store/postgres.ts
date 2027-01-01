@@ -196,6 +196,12 @@ export function connect(sql: SQL): Store {
       })
     },
 
+    async reachable(now) {
+      const triggers: { agent_id: string }[] = await sql`SELECT DISTINCT agent_id FROM trigger WHERE enabled`
+      const keys: { agent_id: string }[] = await sql`SELECT DISTINCT agent_id FROM agent_api_key
+        WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ${now}::timestamptz)`
+      return { triggers: triggers.map((row) => row.agent_id), keys: keys.map((row) => row.agent_id) }
+    },
     listKeys,
     async getKey(id) {
       const rows = await sql<KeyRow[]>`SELECT ${keyColumns} FROM agent_api_key WHERE id = ${id}`

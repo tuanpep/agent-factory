@@ -8,12 +8,13 @@ import { Id } from "@xone/contracts/id"
 
 import { Policy } from "./auth/policy"
 
-/** What an admin may do with someone else's personal agent: see that it exists, stop it, and open it on record. */
+/** What an admin may do with someone else's personal agent: see that it exists, stop it or cut an endpoint, and open it on record. */
 export const ADMIN_ROUTES: ReadonlySet<string> = new Set([
   "agent.record",
   "agent.suspendRecord",
   "agent.liftRecord",
   "agent.shutdownRecord",
+  "agent.exposureRecord",
   "agent.personalDefinition",
 ])
 

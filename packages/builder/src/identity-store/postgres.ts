@@ -934,8 +934,9 @@ export function connect(sql: SQL): Store {
     async recordAuthEvent(event) {
       await addEvent(sql, event)
     },
-    async authEvents() {
-      const rows = await sql<EventRow[]>`SELECT id, user_id, type, detail, created_at FROM auth_event ORDER BY id`
+    async authEvents(after = 0) {
+      const rows = await sql<EventRow[]>`SELECT id, user_id, type, detail, created_at FROM auth_event
+        WHERE id > ${after} ORDER BY id`
       return rows.map(readEvent)
     },
     close: async () => {},
