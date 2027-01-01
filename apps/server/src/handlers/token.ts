@@ -44,8 +44,11 @@ export function tokenHandlers(identity: IdentityStore.Store, options: { audit?: 
       const actor = Middleware.actorOf(c)
       const scopes = [...new Set(input.data.scopes)]
       const callerScopes = Middleware.tokenScopesOf(c)
-      if (scopes.includes("admin") && (actor.role !== "admin" || (callerScopes && !callerScopes.includes("admin"))))
-        return Http.error("forbidden", "Only an admin can grant the admin scope")
+      if (
+        scopes.some((scope) => scope === "admin" || scope === "audit") &&
+        (actor.role !== "admin" || (callerScopes && !callerScopes.includes("admin")))
+      )
+        return Http.error("forbidden", "Only an admin can grant the admin and audit scopes")
       const now = new Date()
       const createdAt = now.toISOString()
       const expiresAt = new Date(

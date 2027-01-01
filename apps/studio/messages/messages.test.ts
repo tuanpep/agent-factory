@@ -148,6 +148,15 @@ it.each([
       host: "x",
       hosts: "x",
       tier: "x",
+      // Shared examples, earned autonomy and the portfolio.
+      answer: "x",
+      note: "x",
+      runs: 1,
+      needed: 1,
+      reversals: 1,
+      approved: 1,
+      up: 1,
+      down: 1,
     }),
   );
   expect(failed).toEqual([]);

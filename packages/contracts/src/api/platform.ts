@@ -3,6 +3,7 @@ export * as PlatformRoutes from "./platform"
 import { z } from "zod"
 
 import { Audit } from "../audit"
+import { AuditStream } from "../audit-stream"
 import { RunFact } from "../run-fact"
 import { Evaluation } from "../evaluation"
 import { Health } from "../health"
@@ -57,6 +58,13 @@ export const audit = {
     response: Audit.ConfigExport,
   },
   /** What each finished run did, kept after its chat is deleted. */
+  /** Every audit record in one shape: search newest first, or pull oldest first with `after`. */
+  stream: {
+    method: "GET",
+    path: "/api/audit/stream",
+    query: AuditStream.Query,
+    response: AuditStream.Page,
+  },
   runs: {
     method: "GET",
     path: "/api/audit/runs",

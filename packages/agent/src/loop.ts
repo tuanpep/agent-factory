@@ -2175,9 +2175,11 @@ async function generate(
       if (content) output(content)
     }
   }
+  let heard = false
   const response =
     options.publishEphemeral && model.stream
       ? await model.stream(request, (delta) => {
+          heard = true
           if (prefix === undefined) return emit(delta)
           prefix += delta
           if (Presentation.USE.startsWith(prefix)) return
@@ -2220,6 +2222,8 @@ async function generate(
       : message.content
   if (prefix && !control) emit(prefix)
   const streamed = streamActive && !control
+  // A provider may answer a streamed request without a single delta: the guards then read the reply's own text.
+  if (streamed && !heard && !refused && content) emit(content)
   if (streamed) flushStreams()
   const streamedText = parts.join("")
   const reasoning =

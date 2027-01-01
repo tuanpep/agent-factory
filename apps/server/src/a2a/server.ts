@@ -166,7 +166,7 @@ export function a2aHandlers(
     const actor = Middleware.actorOf(c)
     const agentKey = Middleware.agentKeyOf(c)
     const caller: Caller = { actor, agentKey, approvals: "none", owner: agentKey?.id ?? actor.id }
-    const spec = runnable(app, caller).find((candidate) => candidate.id === c.req.param("agentID"))
+    const spec = runnable(app, caller, "a2a").find((candidate) => candidate.id === c.req.param("agentID"))
     if (!spec) return Http.error("not_found", "No agent with that ID")
     return { caller, spec }
   }

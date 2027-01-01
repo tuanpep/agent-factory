@@ -329,7 +329,8 @@ export type PasskeyMfaVerifyInput = z.infer<typeof PasskeyMfaVerifyInput>
 export const PasskeySignInResult = z.union([User, TokenResult])
 export type PasskeySignInResult = z.infer<typeof PasskeySignInResult>
 
-export const Scope = z.enum(["read", "write", "admin"])
+/** `audit` reads the audit stream and nothing else. Only an admin may grant it. */
+export const Scope = z.enum(["read", "write", "admin", "audit"])
 export type Scope = z.infer<typeof Scope>
 
 export const DEFAULT_TOKEN_EXPIRY_DAYS = 90

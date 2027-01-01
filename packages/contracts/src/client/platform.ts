@@ -4,6 +4,7 @@ import type { z } from "zod"
 
 import { Api } from "../api"
 import type { Audit } from "../audit"
+import type { AuditStream } from "../audit-stream"
 import type { RunFact } from "../run-fact"
 import type { Search } from "../search"
 import type { Usage } from "../usage"
@@ -42,6 +43,11 @@ export function create({ send, read }: ClientTransport.Transport) {
         read(
           await send(Api.routes.audit.config, { query: ClientTransport.definedNumbers(query) }),
           Api.routes.audit.config.response,
+        ),
+      stream: async (query: AuditStream.Query = {}) =>
+        read(
+          await send(Api.routes.audit.stream, { query: ClientTransport.definedNumbers(query) }),
+          Api.routes.audit.stream.response,
         ),
       runs: async (query: RunFact.Query = {}) =>
         read(

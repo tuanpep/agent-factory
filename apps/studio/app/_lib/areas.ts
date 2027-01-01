@@ -27,6 +27,7 @@ export const AREAS = {
     { href: "/admin/audit", label: "toolCalls", adminOnly: true },
     { href: "/admin/audit/auth", label: "signIns", adminOnly: true },
     { href: "/admin/audit/config", label: "configuration", adminOnly: true },
+    { href: "/admin/audit/stream", label: "allRecords", adminOnly: true },
   ],
   account: [
     { href: "/security", label: "security" },

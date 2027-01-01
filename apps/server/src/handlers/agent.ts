@@ -4,13 +4,16 @@ import type { AgentRecord } from "@xone/contracts/agent-record"
 import type { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Auth } from "@xone/contracts/auth"
 import type { Builder } from "@xone/builder/builder"
+import type { Channels } from "@xone/builder/channels"
 import type { IdentityStore } from "@xone/builder/identity-store"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
 
-export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store) {
+export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store, channels?: Channels.Service) {
+  const channelAgents = async () =>
+    new Set(((await channels?.list()) ?? []).flatMap((binding) => (binding.disabledAt ? [] : [binding.agentID])))
   const lookupNames = async () =>
     identity
       ? new Map((await identity.listUsers()).map((account) => [account.id, account.name]))
@@ -83,6 +86,11 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
       .get(Api.routes.agent.releaseObserve.path, async (c) =>
         Http.json(await app.governance.releases(Middleware.actorOf(c))),
       )
+      .get(Api.routes.agent.registry.path, async (c) =>
+        Http.json(await app.agentRegistry(Middleware.actorOf(c), await channelAgents()), 200, {
+          "Cache-Control": "no-store",
+        }),
+      )
       .get(Api.routes.agent.records.path, (c) => Http.json(app.agentRecords.list(Middleware.actorOf(c))))
       .get(Api.routes.agent.recordPeople.path, async (c) =>
         Http.json(await app.agentRecords.people(Middleware.actorOf(c))),
@@ -120,6 +128,13 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         const input = await Http.body(c.req.raw, Api.routes.agent.tierRecord.body)
         if ("response" in input) return input.response
         return recordResult(await app.agentRecords.setTier(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
+      })
+      .put(Api.routes.agent.exposureRecord.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.exposureRecord.body)
+        if ("response" in input) return input.response
+        return recordResult(
+          await app.agentRecords.setExposure(c.req.param("agentID"), input.data, Middleware.actorOf(c)),
+        )
       })
       .post(Api.routes.agent.confirmRecord.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.confirmRecord.body)
@@ -258,6 +273,18 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
           return Http.error("bad_request", "Version must be a positive integer")
         const found = await app.agents.version(c.req.param("agentID"), version, Middleware.actorOf(c))
         return found ? Http.json(found) : missing()
+      })
+      .get(Api.routes.agent.evidence.path, async (c) => {
+        const version = Number(c.req.param("version"))
+        if (!Number.isInteger(version) || version < 1)
+          return Http.error("bad_request", "Version must be a positive integer")
+        const agentID = c.req.param("agentID")
+        const pack = await app.evidencePack(agentID, version, Middleware.actorOf(c))
+        return pack
+          ? Http.json(pack, 200, {
+              "content-disposition": `attachment; filename="evidence-${pack.agent.id}-v${version}.json"`,
+            })
+          : missing()
       })
       .get(Api.routes.agent.diff.path, async (c) => {
         const from = Number(c.req.param("from"))

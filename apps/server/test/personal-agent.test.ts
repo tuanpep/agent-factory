@@ -170,10 +170,10 @@ const DECISIONS = {
   /** Names an agent, session, run or wait in its path: someone else's answers like an ID that does not exist. */
   path: {
     agent: `requestAccess personalDefinition get update draft preview saveDraft publish promote releasePolicy
-      setReleasePolicy removeReleasePolicy compareReleases releaseReports releaseHistory versions version diff deprecate
+      setReleasePolicy removeReleasePolicy compareReleases releaseReports releaseHistory versions version evidence diff deprecate
       maintainers changes openChange change updateChange submitChange approveChange rejectChange rebaseChange remove
       scores scoreRuns scoreLabels evaluations export record updateRecord actsAsRecord confirmRecord tierRecord
-      pauseRecord resumeRecord suspendRecord liftRecord shutdownRecord grants grant revokeGrant`,
+      pauseRecord resumeRecord suspendRecord liftRecord shutdownRecord exposureRecord grants grant revokeGrant`,
     agentMemory: "list create update remove stats",
     agentTest: "examples removeExample generate list create get update remove run runs getRun",
     trigger: "list create update remove rotate",
@@ -185,14 +185,18 @@ const DECISIONS = {
     wait: "get reply",
     permission: "reply",
     a2a: "card rpc",
+    autonomy: "status graduate grant revoke report",
+    portfolio: "costs",
   },
   /** Returns agents, runs or their names without naming one: checked below for what it lets out. */
   filtered: {
-    agent: "list directory accessRequests specs records tierObserve releaseObserve",
+    agent: "list directory accessRequests specs records registry tierObserve releaseObserve",
     approval: "list get approve reject",
     // Run facts hold identifiers, fixed words, counts and times only, so a personal agent's are listed too.
-    audit: "toolboxCalls config runs",
+    audit: "toolboxCalls config stream runs",
     registry: "usage",
+    // Leaves personal agents out: they are never a team's.
+    teamView: "led get review",
     toolbox: "get",
     catalog: "tools",
     usage: "get",
@@ -207,6 +211,7 @@ const DECISIONS = {
     memory: "list export",
     channel: "list",
     review: "queue",
+    portfolio: "get",
     mcp: "post stream remove",
   },
   /** Takes the agent in the body: refused by the same rights, checked in the tests above and below. */
@@ -282,7 +287,7 @@ const ROUTES = Object.entries(Api.routes).flatMap(([group, routes]) =>
 )
 
 /** Lists an admin may read names in: the registry and the money reports. */
-const ADMIN_MAY_NAME = new Set(["agent.records", "usage.get", "spend.get"])
+const ADMIN_MAY_NAME = new Set(["agent.records", "agent.registry", "usage.get", "spend.get"])
 
 test("every route has a decision about personal agents", () => {
   const all = Object.values(DECISIONS).flatMap(decided)

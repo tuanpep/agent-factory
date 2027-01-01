@@ -10,9 +10,12 @@ import { PostgresAccessRequestStore } from "@xone/builder/access-request-store/p
 import { PostgresInboxStore } from "@xone/builder/inbox-store/postgres"
 import { PostgresAgentRecordStore } from "@xone/builder/agent-record-store/postgres"
 import { PostgresAgentTestStore } from "@xone/builder/agent-test-store/postgres"
+import { PostgresAutonomyStore } from "@xone/builder/autonomy-store/postgres"
+import { PostgresTestSpendStore } from "@xone/builder/test-spend-store/postgres"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
 import { PostgresAuditStore } from "@xone/builder/audit-store/postgres"
+import { PostgresAuditStreamStore } from "@xone/builder/audit-stream-store/postgres"
 import type { Builder } from "@xone/builder/builder"
 import { PostgresChangeStore } from "@xone/builder/change-store/postgres"
 import { PostgresChannelStore } from "@xone/builder/channel-store/postgres"
@@ -74,7 +77,10 @@ const adapters = [
   PostgresWorkspaceStore,
   PostgresPushStore,
   PostgresRunFactStore,
+  PostgresAutonomyStore,
+  PostgresTestSpendStore,
   PostgresDirectoryStore,
+  PostgresAuditStreamStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -109,7 +115,10 @@ const [
   workspaceAdapter,
   pushAdapter,
   runFactAdapter,
+  autonomyAdapter,
+  testSpendAdapter,
   directoryAdapter,
+  auditStreamAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -136,7 +145,10 @@ const connections = connectionAdapter.connect(sql)
 const workspaceStore = workspaceAdapter.connect(sql)
 const pushStore = pushAdapter.connect(sql)
 const runFacts = runFactAdapter.connect(sql)
+const autonomy = autonomyAdapter.connect(sql)
+const testSpend = testSpendAdapter.connect(sql)
 const directoryStore = directoryAdapter.connect(sql)
+const auditStream = auditStreamAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -163,6 +175,8 @@ const application = await Server.compose(config, {
   runs,
   agents: store,
   agentRecords,
+  autonomy,
+  testSpend,
   agentGrants,
   accessRequests,
   inbox,
@@ -186,6 +200,7 @@ const application = await Server.compose(config, {
   workspaceStore,
   runFacts,
   directoryStore,
+  auditStream,
   files,
   artifacts,
   env: process.env,
@@ -322,6 +337,15 @@ const pushSweep = async () => {
   if (!stopped) pushTimer = setTimeout(() => void pushSweep(), 1000)
 }
 void pushSweep()
+// Audit records are numbered and pushed from here. Its own loop, so a slow receiver delays nothing else.
+let auditTimer: ReturnType<typeof setTimeout> | undefined
+const auditSweep = async () => {
+  await app.auditStream
+    .tick()
+    .catch((cause: unknown) => console.error("Could not collect audit records; trying again.", cause))
+  if (!stopped) auditTimer = setTimeout(() => void auditSweep(), 1000)
+}
+void auditSweep()
 // Runs that finished before facts were kept, or whose fact could not be stored, get one now. A page at a time.
 void app.runFacts
   .backfill()
@@ -341,6 +365,7 @@ const shutdown = () => {
   clearInterval(artifactSweep)
   if (channelTimer !== undefined) clearTimeout(channelTimer)
   if (pushTimer !== undefined) clearTimeout(pushTimer)
+  if (auditTimer !== undefined) clearTimeout(auditTimer)
   // Cancelled now, not after the drain, so no new model call starts while requests finish.
   const extractionClosed = memoryExtraction.close()
   void Shutdown.stop({

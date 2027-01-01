@@ -34,6 +34,7 @@ export interface Input {
   /** Why this agent's state stops a run that is already going. */
   agentRefusal?: (agentID: string) => string | undefined
   /** Why this agent may not start a run, including a delegated child. */
+  delegates?: Host.Options["delegates"]
   startRefusal?: Host.Options["agentRefusal"]
   /** Why the version a run was accepted with may not run, checked again when a run continues. */
   releaseRefusal?: (agentID: string, target?: Run.Target) => string | undefined
@@ -124,6 +125,7 @@ export function create(deps: Input): Host.Options {
     ownedWait: (agentID) => !!deps.answersFor?.(agentID)?.ownerID,
     spendTeams: () => workspaces.allTeams(),
     ...(deps.startRefusal ? { agentRefusal: deps.startRefusal } : {}),
+    ...(deps.delegates ? { delegates: deps.delegates } : {}),
     ...(deps.floor ? { floor: deps.floor } : {}),
     approveSwitch: async (input) =>
       ProviderSwitch.refusal({
