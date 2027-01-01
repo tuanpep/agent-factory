@@ -130,3 +130,31 @@ test("the directory stays usable with many agents", async () => {
   expect(listed.length).toBeGreaterThanOrEqual(40)
   expect((await ctx.admin.client.agent.directory({ q: "seventeenth" })).map((card) => card.name)).toEqual(["helper-17"])
 })
+
+test("reads and changes cover tools reached through tool search and subagents", async () => {
+  const ctx = await setup()
+  const created = await ctx.admin.client.toolbox.create({
+    name: "files",
+    prefix: "files",
+    sources: [{ type: "native", tools: ["read_file", "write_file"] }],
+  })
+  const box = await ctx.admin.client.toolbox.publish(created.id, {})
+  const ref = { toolbox: box.id, version: box.publishedVersion ?? 1 }
+  const own = { ownerID: ctx.admin.account.id, purpose: "Handle files." }
+  await ctx.admin.client.agent.create({ ...own, name: "searcher", prompt: "Search.", tools: [{ ...ref, discover: true }] })
+  const writer = await ctx.admin.client.agent.create({
+    ...own,
+    name: "writer",
+    prompt: "Write.",
+    mode: "subagent",
+    tools: [ref],
+  })
+  await ctx.admin.client.agent.create({ ...own, name: "lead", prompt: "Lead.", subagents: [writer.id] })
+
+  const cards = await ctx.admin.client.agent.directory()
+  for (const name of ["searcher", "lead"]) {
+    const card = cards.find((item) => item.name === name)
+    expect(card?.reads.join(" ")).toContain("Read")
+    expect(card?.changes.join(" ")).toContain("Save a file")
+  }
+})
