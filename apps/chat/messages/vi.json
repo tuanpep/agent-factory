@@ -489,5 +489,13 @@
     "markReviewed": "Đánh dấu đã xem xét",
     "reviewed": "{name} đã xem xét ngày {date}",
     "notReviewed": "Chưa xem xét"
+  },
+  "Suggestions": {
+    "title": "Nên xem",
+    "expiring": "{count, plural, other {# yêu cầu sẽ hết hạn trong một ngày}}",
+    "results": "{count, plural, other {# kết quả đã xong mà bạn chưa đọc}}",
+    "memory": "{count, plural, other {# đề xuất ghi nhớ cần xem lại}}",
+    "setting": "Gợi ý",
+    "settingHint": "Chỉ ra những việc nên xem khi bạn bắt đầu trò chuyện. Không có thao tác nào được thực hiện thay bạn và không tốn chi phí. Được lưu trên trình duyệt này."
   }
 }

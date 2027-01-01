@@ -379,6 +379,12 @@ export const MATRIX: Record<string, Policy> = {
 
   "spend.get": "admin",
 
+  "externalAgent.list": "admin",
+  "externalAgent.create": "admin",
+  "externalAgent.import": "admin",
+  "externalAgent.update": "admin",
+  "externalAgent.remove": "admin",
+
   "autonomy.status": "authenticated",
   "autonomy.graduate": "admin-recent",
   "autonomy.grant": "admin-recent",

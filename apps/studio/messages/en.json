@@ -81,7 +81,8 @@
       "audit": "Audit",
       "spend": "Spend",
       "directory": "Company directory",
-      "portfolio": "Agent portfolio"
+      "portfolio": "Agent portfolio",
+      "inventory": "Agent inventory"
     },
     "groups": {
       "overview": "Overview",
@@ -1242,6 +1243,11 @@
         },
         "run": {
           "write_settled": "Uncertain write settled"
+        },
+        "external_agent": {
+          "recorded": "Outside agent recorded",
+          "updated": "Outside agent changed",
+          "removed": "Outside agent removed"
         }
       }
     }
@@ -3270,6 +3276,19 @@
       "allTools": "All tools",
       "empty": "No agents use this toolbox yet.",
       "unpublished": "Agents can use this toolbox once it is published."
+    },
+    "process": {
+      "title": "Fixed processes",
+      "hint": "A view of the definition. It cannot be edited here.",
+      "steps": "Steps of {name}",
+      "step": "{number}. {step}",
+      "checks": "{count, plural, one {# check} other {# checks}}",
+      "fromInput": "input {path}",
+      "fromConstant": "fixed value {value}",
+      "fromStep": "{path} of step {step}",
+      "fromStatus": "status of step {step}",
+      "result": "Result",
+      "lastStep": "The last step's output, unchanged."
     }
   },
   "Catalog": {
@@ -5108,5 +5127,53 @@
     "count": "{count} records shown",
     "older": "Load older records",
     "download": "Download shown records"
+  },
+  "Inventory": {
+    "title": "Agent inventory",
+    "description": "Agents built here, and agents you record as running in other tools. Recording one does not connect to it or govern it.",
+    "filter": "Runs in",
+    "all": "Everywhere",
+    "here": "Yellow Duck",
+    "add": "Record an agent",
+    "edit": "Edit",
+    "editNamed": "Edit {name}",
+    "remove": "Remove",
+    "removeNamed": "Remove {name}",
+    "removeHint": "Only this record is removed. Nothing changes in the tool it runs in.",
+    "actions": "Actions",
+    "none": "Not recorded",
+    "empty": "No agents to show.",
+    "save": "Save",
+    "cancel": "Cancel",
+    "close": "Close",
+    "status": {
+      "running": "Running",
+      "stopped": "Stopped"
+    },
+    "fields": {
+      "name": "Name",
+      "tool": "Runs in",
+      "toolHint": "The product or platform, named the same way each time.",
+      "owner": "Owner",
+      "purpose": "Purpose",
+      "url": "Address",
+      "urlHint": "A link to open by hand. It is never fetched.",
+      "status": "Status"
+    },
+    "invalid": {
+      "name": "Enter a name of up to 120 characters",
+      "tool": "Enter a tool of up to 80 characters",
+      "owner": "Use at most 200 characters",
+      "url": "Enter an http or https address without a user name or password"
+    },
+    "import": {
+      "title": "Import a list",
+      "hint": "Paste a JSON array, or CSV with a first line naming the columns: name and tool, then any of owner, purpose, url, status (running or stopped). An entry with the same tool and name is updated.",
+      "label": "List",
+      "submit": "Import",
+      "format": "Use a JSON array, or CSV whose first line has name and tool and no unknown column.",
+      "row": "Entry {row}: {problem}",
+      "done": "Added {added}, updated {updated}, skipped {skipped}."
+    }
   }
 }

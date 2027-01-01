@@ -260,6 +260,7 @@ const DECISIONS = {
     plugin: "preview apply export",
     settings: "get update ceiling setCeiling preferences updatePreferences",
     evaluationConsent: "get",
+    externalAgent: "list create import update remove",
   },
 } satisfies Record<string, Record<string, string>>
 

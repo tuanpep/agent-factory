@@ -81,7 +81,8 @@
       "audit": "Nhật ký",
       "spend": "Chi tiêu",
       "directory": "Thư mục công ty",
-      "portfolio": "Danh mục agent"
+      "portfolio": "Danh mục agent",
+      "inventory": "Danh mục trợ lý"
     },
     "groups": {
       "overview": "Tổng quan",
@@ -1242,6 +1243,11 @@
         },
         "run": {
           "write_settled": "Đã chốt thao tác ghi chưa rõ"
+        },
+        "external_agent": {
+          "recorded": "Đã ghi nhận trợ lý bên ngoài",
+          "updated": "Đã sửa trợ lý bên ngoài",
+          "removed": "Đã xóa trợ lý bên ngoài"
         }
       }
     }
@@ -3270,6 +3276,19 @@
       "allTools": "Tất cả công cụ",
       "empty": "Chưa có trợ lý nào dùng bộ công cụ này.",
       "unpublished": "Trợ lý dùng được bộ công cụ này sau khi xuất bản."
+    },
+    "process": {
+      "title": "Quy trình cố định",
+      "hint": "Chỉ hiển thị định nghĩa. Không thể chỉnh sửa tại đây.",
+      "steps": "Các bước của {name}",
+      "step": "{number}. {step}",
+      "checks": "{count, plural, other {# điều kiện kiểm tra}}",
+      "fromInput": "đầu vào {path}",
+      "fromConstant": "giá trị cố định {value}",
+      "fromStep": "{path} của bước {step}",
+      "fromStatus": "mã trạng thái của bước {step}",
+      "result": "Kết quả",
+      "lastStep": "Đầu ra của bước cuối, giữ nguyên."
     }
   },
   "Catalog": {
@@ -5108,5 +5127,53 @@
     "count": "Đang hiện {count} bản ghi",
     "older": "Tải bản ghi cũ hơn",
     "download": "Tải các bản ghi đang hiện"
+  },
+  "Inventory": {
+    "title": "Danh mục trợ lý",
+    "description": "Các trợ lý tạo tại đây và các trợ lý bạn ghi nhận là đang chạy trong công cụ khác. Việc ghi nhận không kết nối và không quản trị trợ lý đó.",
+    "filter": "Chạy trong",
+    "all": "Mọi nơi",
+    "here": "Yellow Duck",
+    "add": "Ghi nhận trợ lý",
+    "edit": "Sửa",
+    "editNamed": "Sửa {name}",
+    "remove": "Xóa",
+    "removeNamed": "Xóa {name}",
+    "removeHint": "Chỉ bản ghi này bị xóa. Không có gì thay đổi trong công cụ đang chạy trợ lý.",
+    "actions": "Thao tác",
+    "none": "Chưa ghi nhận",
+    "empty": "Không có trợ lý nào.",
+    "save": "Lưu",
+    "cancel": "Hủy",
+    "close": "Đóng",
+    "status": {
+      "running": "Đang chạy",
+      "stopped": "Đã dừng"
+    },
+    "fields": {
+      "name": "Tên",
+      "tool": "Chạy trong",
+      "toolHint": "Sản phẩm hoặc nền tảng, ghi cùng một tên mỗi lần.",
+      "owner": "Người phụ trách",
+      "purpose": "Mục đích",
+      "url": "Địa chỉ",
+      "urlHint": "Liên kết để tự mở. Hệ thống không bao giờ truy cập.",
+      "status": "Trạng thái"
+    },
+    "invalid": {
+      "name": "Nhập tên tối đa 120 ký tự",
+      "tool": "Nhập tên công cụ tối đa 80 ký tự",
+      "owner": "Tối đa 200 ký tự",
+      "url": "Nhập địa chỉ http hoặc https không kèm tên người dùng hay mật khẩu"
+    },
+    "import": {
+      "title": "Nhập danh sách",
+      "hint": "Dán một mảng JSON, hoặc CSV có dòng đầu đặt tên cột: name và tool, rồi tùy chọn owner, purpose, url, status (running hoặc stopped). Mục trùng công cụ và tên sẽ được cập nhật.",
+      "label": "Danh sách",
+      "submit": "Nhập",
+      "format": "Dùng mảng JSON, hoặc CSV có dòng đầu gồm name và tool, không có cột lạ.",
+      "row": "Mục {row}: {problem}",
+      "done": "Đã thêm {added}, cập nhật {updated}, bỏ qua {skipped}."
+    }
   }
 }
