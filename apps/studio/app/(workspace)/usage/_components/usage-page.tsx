@@ -15,7 +15,7 @@ import { client } from "@/app/_lib/client";
 import { mapError } from "@/app/_lib/errors";
 import { useResource } from "@/app/_lib/use-request";
 
-const GROUPS: Usage.GroupBy[] = ["agent", "user", "model"];
+const GROUPS: Usage.GroupBy[] = ["agent", "team", "user", "model"];
 const ORIGINS: NonNullable<Usage.Query["origin"]>[] = [
   "chat",
   "api",
@@ -55,7 +55,10 @@ export function UsagePage() {
       render: (row) => (
         <Stack gap={0}>
           <Text size="sm" fw={600}>
-            {row.label ?? row.key}
+            {row.label ??
+              (groupBy === "team" && row.key === "none"
+                ? t("noTeam")
+                : row.key)}
           </Text>
           {row.label && row.label !== row.key ? (
             <Text size="xs" c="dimmed" ff="monospace">

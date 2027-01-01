@@ -16,7 +16,7 @@ import type { Inbox } from "@xone/contracts/inbox";
 import { Connection } from "@xone/contracts/connection";
 import { RunApproval } from "@xone/ui/components/run-approval";
 import { RunQuestion } from "@xone/ui/components/run-question";
-import { useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { client } from "@/modules/auth/client";
@@ -183,10 +183,16 @@ function InboxCard({
   return (
     <Stack gap="xs">
       <Group gap="xs">
-        <Text size="sm" fw={600}>
-          {item.agent ?? t("agent")}
-        </Text>
-        {item.kind !== "access" ? (
+        {item.kind !== "spend" ? (
+          <Text size="sm" fw={600}>
+            {item.agent ?? t("agent")}
+          </Text>
+        ) : null}
+        {item.kind === "spend" ? (
+          <Badge variant="light" color="yellow">
+            {t("spendBadge")}
+          </Badge>
+        ) : item.kind !== "access" ? (
           <Badge variant="light">
             {effect === "unsafe" ? t("changes") : t("reads")}
           </Badge>
@@ -246,16 +252,41 @@ function InboxCard({
           }
         />
       ) : null}
+      {item.spend ? <SpendWarning spend={item.spend} /> : null}
       {item.kind === "access" && item.access ? (
         <AccessDecision item={item} onAnswer={onAnswer} />
       ) : null}
       {item.kind !== "approval" &&
       item.kind !== "question" &&
       item.kind !== "connection" &&
-      item.kind !== "access" ? (
+      item.kind !== "access" &&
+      item.kind !== "spend" ? (
         <Text size="sm">{wait?.tool ?? item.kind}</Text>
       ) : null}
     </Stack>
+  );
+}
+
+function SpendWarning({ spend }: { spend: NonNullable<Inbox.Info["spend"]> }) {
+  const t = useTranslations("Inbox");
+  const format = useFormatter();
+  const money = (value: number) =>
+    format.number(value, { style: "currency", currency: "USD" });
+  const name = spend.name ?? "";
+  const who = {
+    company: t("spendCompany"),
+    team: t("spendTeam", { name }),
+    user: t("spendUser", { name }),
+    agent: t("spendAgent", { name }),
+  }[spend.scope];
+  return (
+    <Text size="sm">
+      {t(spend.window === "day" ? "spendDay" : "spendMonth", {
+        who,
+        spent: money(spend.spent),
+        limit: money(spend.limit),
+      })}
+    </Text>
   );
 }
 

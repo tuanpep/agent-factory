@@ -45,6 +45,9 @@ export interface Input {
   now?: () => number
 }
 
+/** How long spending warnings read for the inbox are reused. */
+const WARNINGS_HELD_MS = 30_000
+
 const WAITING: InboxContract.Kind[] = ["approval", "question", "connection", "review", "external", "access", "spend"]
 
 export function create(deps: Input) {
@@ -138,9 +141,24 @@ export function create(deps: Input) {
     )
   }
 
+  // Reading them sums the month's runs, and Chat asks for the inbox every few seconds, so they are held for a while.
+  // Anything that finishes a step or changes settings here reads them anew.
+  let held: { at: number; warnings: Promise<SpendReport.Warning[]> } | undefined
+  function currentWarnings() {
+    if (!held || now() - held.at > WARNINGS_HELD_MS) {
+      const entry = { at: now(), warnings: deps.spendWarnings?.() ?? Promise.resolve([]) }
+      held = entry
+      entry.warnings.catch(() => {
+        if (held === entry) held = undefined
+      })
+    }
+    return held.warnings
+  }
+
   /** Tells each recipient once for a limit and its day or month. */
   async function offerSpend() {
-    const warnings = (await deps.spendWarnings?.()) ?? []
+    held = undefined
+    const warnings = await currentWarnings()
     for (const warning of warnings) {
       for (const recipientID of warning.recipients) {
         await ensure(recipientID, {
@@ -161,6 +179,7 @@ export function create(deps: Input) {
   let again = false
   function checkSpend() {
     again = true
+    held = undefined
     checking ??= (async () => {
       while (again) {
         again = false
@@ -184,21 +203,11 @@ export function create(deps: Input) {
     )
   }
 
-  /** Warnings as they stand now, read at most once for a request. */
-  function warningsOnce() {
-    let found: Promise<SpendReport.Warning[]> | undefined
-    return () => (found ??= deps.spendWarnings?.() ?? Promise.resolve([]))
-  }
-
-  async function view(
-    item: InboxStore.Item,
-    actor: Auth.Actor,
-    warnings = warningsOnce(),
-  ): Promise<InboxContract.Info | undefined> {
+  async function view(item: InboxStore.Item, actor: Auth.Actor): Promise<InboxContract.Info | undefined> {
     if (item.recipientID !== actor.id) return undefined
     if (item.sourceKind === "spend") {
       // A raised limit, or a new day or month, takes the warning away.
-      const warning = (await warnings()).find((entry) => entry.key === item.sourceID)
+      const warning = (await currentWarnings()).find((entry) => entry.key === item.sourceID)
       if (!warning?.recipients.includes(actor.id)) return undefined
       return {
         ...item,
@@ -268,8 +277,7 @@ export function create(deps: Input) {
   async function listed(actor: Auth.Actor, query: InboxContract.Query) {
     await sync()
     const rows = await deps.store.list(actor.id)
-    const warnings = warningsOnce()
-    const views = (await Promise.all(rows.map((item) => view(item, actor, warnings)))).filter(
+    const views = (await Promise.all(rows.map((item) => view(item, actor)))).filter(
       (item): item is InboxContract.Info => item !== undefined,
     )
     const filtered = query.kind
@@ -316,11 +324,10 @@ export function create(deps: Input) {
     count: async (actor: Auth.Actor) => {
       await sync()
       const rows = await deps.store.list(actor.id)
-      const warnings = warningsOnce()
       const open = (
         await Promise.all(
           rows.map(async (item) => {
-            const shown = await view(item, actor, warnings)
+            const shown = await view(item, actor)
             return shown && WAITING.includes(shown.kind) ? shown : undefined
           }),
         )

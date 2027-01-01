@@ -426,6 +426,13 @@
     "accessApprove": "Approve",
     "accessDecline": "Decline",
     "accessApproved": "You can use {agent}.",
-    "accessDeclined": "Access to {agent} was declined."
+    "accessDeclined": "Access to {agent} was declined.",
+    "spendBadge": "Spending limit",
+    "spendCompany": "The company",
+    "spendTeam": "The team {name}",
+    "spendUser": "{name}",
+    "spendAgent": "The agent {name}",
+    "spendDay": "{who} has spent {spent} of its {limit} limit for today.",
+    "spendMonth": "{who} has spent {spent} of its {limit} limit for this month."
   }
 }

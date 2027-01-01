@@ -1223,6 +1223,8 @@ export interface Info extends Host.Info {
     count(actor: Auth.Actor): Promise<InboxContract.Count>
     get(itemID: string, actor: Auth.Actor): Promise<InboxContract.Info | undefined>
     read(itemID: string, actor: Auth.Actor): Promise<InboxContract.Info | undefined>
+    /** Puts a spending warning in the inbox of whoever is to be told. Runs and settings changes already ask for it. */
+    checkSpend(): Promise<void>
   }
   grants: {
     mayUse(agentID: string, actor: Auth.Actor | undefined): boolean

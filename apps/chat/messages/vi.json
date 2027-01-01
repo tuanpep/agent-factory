@@ -426,6 +426,13 @@
     "accessApprove": "Duyệt",
     "accessDecline": "Từ chối",
     "accessApproved": "Bạn dùng được {agent}.",
-    "accessDeclined": "Yêu cầu dùng {agent} bị từ chối."
+    "accessDeclined": "Yêu cầu dùng {agent} bị từ chối.",
+    "spendBadge": "Hạn mức chi tiêu",
+    "spendCompany": "Toàn công ty",
+    "spendTeam": "Nhóm {name}",
+    "spendUser": "{name}",
+    "spendAgent": "Trợ lý {name}",
+    "spendDay": "{who} đã chi {spent} trong hạn mức {limit} của hôm nay.",
+    "spendMonth": "{who} đã chi {spent} trong hạn mức {limit} của tháng này."
   }
 }
