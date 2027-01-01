@@ -73,6 +73,7 @@ import { tokenHandlers } from "./handlers/token"
 import { marketplaceHandlers } from "./handlers/marketplace"
 import { toolboxHandlers } from "./handlers/toolbox"
 import { approvalHandlers } from "./handlers/approval"
+import { personalAgentHandlers } from "./handlers/personal-agent"
 import { triggerHandlers } from "./handlers/trigger"
 import { integrationHandlers } from "./handlers/integration"
 import { spendHandlers } from "./handlers/spend"
@@ -624,6 +625,7 @@ export function create(
       .route("/", memoryHandlers(app))
       .route("/", knowledgeHandlers(app))
       .route("/", agentHandlers(app, identity))
+      .route("/", personalAgentHandlers(app))
       .route("/", triggerHandlers(app, identity))
       .route("/", integrationHandlers(app))
       .route("/", channelHandlers(channels, app))

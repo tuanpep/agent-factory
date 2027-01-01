@@ -49,7 +49,7 @@ import { Settings } from "@xone/contracts/settings"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { Trigger } from "@xone/contracts/trigger"
-import type { Spend } from "@xone/contracts/spend"
+import { Spend } from "@xone/contracts/spend"
 import { Usage } from "@xone/contracts/usage"
 import type { Inbox as InboxContract } from "@xone/contracts/inbox"
 import { Integration } from "@xone/contracts/integration"
@@ -112,6 +112,7 @@ import type { PluginImport } from "./plugin-import"
 import { Plugins } from "./plugins"
 import { Catalog } from "./catalog"
 import { PersonalAgents } from "./personal-agents"
+import { PersonalStudio } from "./personal-studio"
 import { PolicyCeiling } from "./policy-ceiling"
 import { Reports } from "./reports"
 import { SpendReport } from "./spend"
@@ -555,7 +556,12 @@ export interface Info extends Host.Info {
      * Saves a personal agent of the actor, with no published version. Refused unless an admin has switched personal
      * agents on for one of their teams.
      */
-    createPersonal(input: AgentSpecContract.Input & AgentRecord.CreateFields, actor: Auth.Actor): Promise<Saved>
+    createPersonal(
+      input: AgentSpecContract.Input & AgentRecord.CreateFields,
+      actor: Auth.Actor,
+      /** Saved only to be tried: hidden from lists and not counted against the limit. */
+      options?: { trial?: boolean },
+    ): Promise<Saved>
     /** The definition of someone's personal agent, for an admin. Recorded in the configuration audit. */
     personalDefinition(
       id: string,
@@ -694,6 +700,10 @@ export interface Info extends Host.Info {
     /** False when there is no such provider; errors when an agent uses it. */
     remove(id: string, actor?: Auth.Actor): Promise<boolean | { errors: Provider.FieldError[] }>
   }
+  /** A person's own agents, as they make and schedule them without Studio. */
+  myAgents: PersonalStudio.Service
+  /** The trigger operations of a personal agent's owner, who needs no automation rights. */
+  personalTriggers: Pick<Info["triggers"], "list" | "create" | "update" | "remove" | "rotateSecret">
   /** Cron and webhook triggers that start runs for an agent. */
   triggers: {
     list(agentID: string, actor?: Auth.Actor): Promise<Trigger.Info[]>
@@ -1729,6 +1739,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     hidden: (toolboxID, actor) => workspaceRef.current?.hides("toolbox", toolboxID, actor) ?? false,
     agentOf: (agentID) => agentRecords.api.get(agentID),
     agentOfPrincipal: (principalID) => agentRecords.api.list().find((record) => record.principalID === principalID),
+    personal: (agentID) => agentMaps.personalOwners.has(agentID),
   })
   const { connectionRecords, refreshConnections, unwatchConnections, pickConnection, connectionState } = connections
   const mcp = McpServers.pool(
@@ -1879,10 +1890,14 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       const restored = await recovery.restoreAgent(info)
       return "errors" in restored ? restored : agents.governedAgent(restored)
     },
-    govern: (agentID) => ({
-      tier: agentRecords.api.get(agentID)?.liveTier ?? null,
-      enforce: state.settings.governance.mode === "enforce",
-    }),
+    // A personal agent only reads, whatever the platform's governance mode and however its tools change later.
+    govern: (agentID) =>
+      agentMaps.personalOwners.has(agentID)
+        ? { tier: "read-only", enforce: true }
+        : {
+            tier: agentRecords.api.get(agentID)?.liveTier ?? null,
+            enforce: state.settings.governance.mode === "enforce",
+          },
     runnable: releaseRule.runnable,
   })
   recompile = agents.refresh
@@ -2012,6 +2027,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
     hasPersonal: personal.any,
     hidden: personal.hidden,
+    owns: (agentID, userID) => personal.owner(agentID) === userID,
     releaseRule,
   })
   const { admitRun, requireRunRights, selectAgent } = admissions
@@ -2101,6 +2117,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       return record ? { ownerID: record.ownerID, backupOwnerID: record.backupOwnerID } : undefined
     },
     spendWarnings: spend.warnings,
+    expiry: async (sourceID, warnedAt) => myAgents?.expiry(sourceID, warnedAt),
     access: {
       list: () => accessRequests.list(),
       grantors: (record) => accessRequests.grantors(record),
@@ -2167,6 +2184,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     definitions: agentMaps,
     workspaces,
     personal,
+    personalErrors: (agent) =>
+      PersonalAgents.toolErrors(
+        [...agent.tools, ...(agent.deferred ?? [])],
+        (id, build) => versionsOf(id).find((version) => version.version === build)?.spec,
+      ),
     nameTaken: known.nameTaken,
     settings: () => state.settings,
     ...(options.model ? { model: options.model } : {}),
@@ -2215,7 +2237,21 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
   const { draftConflict, draftErrors } = definitions
 
-  const suggestAgent = AgentSuggestions.create({
+  /** Why this person's spending limits allow nothing more now. */
+  async function spendRefusal(userID: string) {
+    const quotas = state.settings.quotas
+    const now = new Date()
+    for (const limit of Spend.limits({ quotas, userID, agents: [], teams: workspaces.allTeams() }))
+      for (const window of Spend.WINDOWS) {
+        const max = Spend.maxOf(limit, window)
+        if (max === undefined) continue
+        const since = Spend.windowStart(window, now)
+        if ((await runs.costSince({ ...limit.query, since })) >= max) return "You have reached your spending limit"
+      }
+    return undefined
+  }
+
+  const suggestions = AgentSuggestions.create({
     definitions: agentMaps,
     workspaces,
     toolboxes: { list: toolboxes.toolboxes.list, catalog: toolboxCatalog },
@@ -2224,6 +2260,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     modelFor: (spec) => host.modelFor(spec),
     redactionValues,
     refreshConnections,
+    personal: {
+      require: (userID) => personal.require(userID, "create"),
+      usable: (id, build) => {
+        const spec = versionsOf(id).find((version) => version.version === build)?.spec
+        return !!spec && !PersonalAgents.sharedCredential(spec)
+      },
+      spendRefusal,
+      charge: (userID, cost) => runs.charge({ userID, cost, at: new Date().toISOString() }),
+    },
   })
 
   const previewAgent = AgentPreviews.create({
@@ -2531,6 +2576,28 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
 
   agents.routeSessions(host.engine, (sessionID, label) => options.agents.recordSessionLabel(sessionID, label))
 
+  const agentsApi: Info["agents"] = {
+    ...releases.agents,
+    ...changeRequests.api,
+    preview: (id, actor, expectedDraftRevision, routing) => previewAgent(id, actor, expectedDraftRevision, routing),
+    suggest: (input, actor) => suggestions.suggestAgent(input, actor),
+    ...definitions.api,
+  }
+  const myAgents = PersonalStudio.create({
+    personal,
+    definitions: agentMaps,
+    agents: () => agentsApi,
+    suggestions,
+    triggers: automation.api.personalTriggers,
+    records: agentRecords,
+    compiled: (agentID) => agents.draftCompiled(agentID)?.agent,
+    runs,
+    warn: (ownerID, agentID, sourceID, at) => inbox.warnExpiry(ownerID, agentID, sourceID, at),
+    knowledgeBase: (id) => knowledgeRecords.get(id),
+    settings: () => state.settings,
+    serialize,
+  })
+
   return {
     ...host,
     workspaces,
@@ -2557,13 +2624,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       draftFromManifest: definitions.draftFromManifest,
       redactionValues,
     }),
-    agents: {
-      ...releases.agents,
-      ...changeRequests.api,
-      preview: (id, actor, expectedDraftRevision, routing) => previewAgent(id, actor, expectedDraftRevision, routing),
-      suggest: suggestAgent,
-      ...definitions.api,
-    },
+    agents: agentsApi,
+    myAgents,
     providers: providers.api,
     processing,
     sensitiveData,

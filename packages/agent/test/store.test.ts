@@ -264,6 +264,20 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.costSince({ since, userID: "usr_alice", excludeRunID: "run_lead" })).toBeCloseTo(0.5)
     })
 
+    test("money spent outside a run counts for the person and no agent", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.charge({ userID: "usr_a", cost: 0.25, at: "2030-01-02T00:00:00.000Z" })
+      await store.charge({ userID: "usr_b", cost: 1, at: "2030-01-02T00:00:00.000Z" })
+      await store.charge({ userID: "usr_a", cost: 5, at: "2029-01-01T00:00:00.000Z" })
+      const since = "2030-01-01T00:00:00.000Z"
+      expect(await store.costSince({ since, userID: "usr_a" })).toBeCloseTo(0.25)
+      expect(await store.costSince({ since, userIDs: ["usr_a", "usr_b"] })).toBeCloseTo(1.25)
+      expect(await store.costSince({ since })).toBeCloseTo(1.25)
+      expect(await store.costSince({ since, agentID: "lead" })).toBe(0)
+      expect(Spend.total(await store.spending(since), { userID: "usr_b" })).toBeCloseTo(1)
+    })
+
     test("spending limits see delegated work, running runs and the people of a team, in one way", async () => {
       await using made = await make()
       const store = made.store

@@ -229,6 +229,20 @@ export const MATRIX: Record<string, Policy> = {
   "agent.scoreRuns": "authenticated",
   "agent.evaluations": "authenticated",
 
+  // A person's own agents. The builder checks the personal agent right and that the agent is the caller's. No recent
+  // sign-in: such an agent only reads, only as its owner, and only its owner runs it.
+  "personalAgent.list": "authenticated",
+  "personalAgent.resources": "authenticated",
+  "personalAgent.suggest": "authenticated",
+  "personalAgent.create": "authenticated",
+  "personalAgent.get": "authenticated",
+  "personalAgent.update": "authenticated",
+  "personalAgent.remove": "authenticated",
+  "personalAgent.schedules": "authenticated",
+  "personalAgent.createSchedule": "authenticated",
+  "personalAgent.updateSchedule": "authenticated",
+  "personalAgent.removeSchedule": "authenticated",
+
   "agentTest.list": "authenticated",
   "agentTest.examples": "admin",
   "agentTest.removeExample": "admin",

@@ -42,6 +42,8 @@ export interface Input {
   }
   /** Spending limits close to being reached, and who is told of each. */
   spendWarnings?: () => Promise<SpendReport.Warning[]>
+  /** The personal agent a warning is about, while it still stands. */
+  expiry?: (sourceID: string, warnedAt: string) => Promise<{ name: string; expiresAt: string } | undefined>
   now?: () => number
 }
 
@@ -220,6 +222,10 @@ export function create(deps: Input) {
         },
       }
     }
+    if (item.sourceKind === "personal_agent") {
+      const standing = await deps.expiry?.(item.sourceID, item.createdAt)
+      return standing ? { ...item, agent: standing.name, expiresAt: standing.expiresAt } : undefined
+    }
     if (item.sourceKind === "wait") {
       const wait = await deps.engine().getWait(item.sourceID, responderOf(actor))
       if (!wait || wait.status !== "pending" || Date.parse(wait.expiresAt) <= now()) {
@@ -319,6 +325,21 @@ export function create(deps: Input) {
 
   return {
     checkSpend,
+    /** Tells an owner their unused agent will be removed, once per idle spell. Answers when they were told. */
+    warnExpiry: async (recipientID: string, agentID: string, sourceID: string, at: string) => {
+      const existing = await deps.store.find(recipientID, "personal_agent", sourceID)
+      if (existing) return existing.createdAt
+      const stored = await deps.store.insert({
+        id: Id.create("inbox"),
+        recipientID,
+        kind: "result",
+        sourceKind: "personal_agent",
+        sourceID,
+        agentID,
+        createdAt: at,
+      })
+      return stored.createdAt
+    },
     stop,
     list: listed,
     count: async (actor: Auth.Actor) => {

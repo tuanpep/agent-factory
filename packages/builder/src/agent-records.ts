@@ -64,6 +64,7 @@ export function proposed(input: { agentID: string; published: boolean; ownerID: 
     lastUsedAt: null,
     statusReason: null,
     listed: false,
+    trial: false,
     revision: 1,
   }
 }
@@ -164,6 +165,12 @@ export async function create(deps: Input) {
     const saved = remember(await deps.store.save({ ...current, state, liveTier: current.riskTier }, current.revision))
     deps.refresh?.()
     return saved
+  }
+
+  /** Notes on a personal agent: saved only to be tried, and when it was last edited. Called inside a write. */
+  async function mark(agentID: string, patch: { trial?: boolean; lastUsedAt?: string }) {
+    const current = records.get(agentID)
+    if (current) remember(await deps.store.save({ ...current, ...patch }, current.revision))
   }
 
   async function removed(agentID: string) {
@@ -680,7 +687,7 @@ export async function create(deps: Input) {
     },
   }
 
-  return { api, opened, published, removed, reload, backfill, prepareCreate, applyCreate }
+  return { api, opened, published, mark, removed, reload, backfill, prepareCreate, applyCreate }
 }
 
 export type Service = Awaited<ReturnType<typeof create>>

@@ -47,6 +47,8 @@ export const Info = z.object({
    * appears. Seeing it does not let them run it.
    */
   listed: z.boolean().default(false),
+  /** A personal agent saved only to be tried, not kept yet. */
+  trial: z.boolean().default(false),
   revision: z.number().int().positive(),
 })
 export type Info = z.infer<typeof Info>

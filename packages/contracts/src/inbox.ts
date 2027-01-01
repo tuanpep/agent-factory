@@ -7,7 +7,7 @@ import { Spend } from "./spend"
 import { Wait } from "./wait"
 
 /** What an inbox row points at. The wait, approval or run stays the single source of the message. */
-export const SourceKind = z.enum(["wait", "approval", "run", "access", "spend"])
+export const SourceKind = z.enum(["wait", "approval", "run", "access", "spend", "personal_agent"])
 export type SourceKind = z.infer<typeof SourceKind>
 
 /** Inbox kinds: a wait's own kind, a governance approval, a finished run's result, or a spending limit warning. */

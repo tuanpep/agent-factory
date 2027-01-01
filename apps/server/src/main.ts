@@ -261,7 +261,19 @@ const runMemoryExtraction = async () => {
   })
   if (extracted?.processed) console.log(`Extracted memories from ${extracted.processed} run(s).`)
 }
+// Unused personal agents are warned about and removed. Looking once an hour is often enough for days of notice.
+let expiryChecked = 0
+const runExpiry = async () => {
+  if (Date.now() - expiryChecked < 3_600_000) return
+  expiryChecked = Date.now()
+  const swept = await app.myAgents.sweep().catch((cause: unknown) => {
+    console.error("Could not check unused personal agents; trying again in an hour.", cause)
+    return undefined
+  })
+  if (swept?.removed.length) console.log(`Removed ${swept.removed.length} unused personal agent(s).`)
+}
 const sweep = async () => {
+  void runExpiry()
   const recovery = app.settings.current().recovery
   const later = await app.engine.recover({ resume: recovery.resume }).catch((cause: unknown) => {
     console.error("Could not look for orphaned runs; trying again at the next sweep.", cause)

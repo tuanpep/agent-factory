@@ -375,6 +375,8 @@ export interface Store {
   costSince(query: CostQuery): Promise<number>
   /** The same spend as `costSince`, of every run, grouped by who spent it. */
   spending(since: string): Promise<Spend.Entry[]>
+  /** Adds money a person spent outside any run, such as a proposal written for them. It counts against their limits. */
+  charge(input: { userID: string; cost: number; at: string }): Promise<void>
   events(runID: string, after?: number): Promise<Event.Info[]>
   messages(runID: string): Promise<Model.Message[] | undefined>
   /** Renews the owner's lease: its runs are not orphans while `at` is recent. Times are epoch milliseconds. */
@@ -568,9 +570,11 @@ export function memory(): Store {
   >()
   const watchers = new Set<(signal: Signal) => void>()
   let messageID = 0
+  const charges: { userID: string; cost: number; at: string }[] = []
   const spentSince = (since: string, excludeRunID?: string): Spend.Entry[] => {
     const own = ownUsage([...runs.values()].map((run) => run.info))
-    return [...runs.values()].flatMap(({ info, checkpoint }) => {
+    const outside = charges.flatMap(({ userID, cost, at }) => (at < since ? [] : [{ userID, agentIDs: [], cost }]))
+    const ran = [...runs.values()].flatMap(({ info, checkpoint }) => {
       const running = info.status === "running"
       if (info.id === excludeRunID || (!running && (info.finishedAt ?? info.createdAt) < since)) return []
       const agentIDs = [info.agentID]
@@ -581,6 +585,7 @@ export function memory(): Store {
       const cost = running ? (checkpoint?.usage.cost ?? 0) : Math.max(0, own.get(info.id)?.cost ?? 0)
       return [{ ...(info.userID === undefined ? {} : { userID: info.userID }), agentIDs, cost }]
     })
+    return [...ran, ...outside]
   }
   const signal = (sent: Signal) => watchers.forEach((watcher) => queueMicrotask(() => watcher(structuredClone(sent))))
   const sessions = new Map<string, SessionRecord>()
@@ -767,6 +772,7 @@ export function memory(): Store {
       [...runs.values()].map((run) => run.info).filter((run) => run.parentRunID === parentRunID),
     costSince: async (query) => Spend.total(spentSince(query.since, query.excludeRunID), query),
     spending: async (since) => spentSince(since),
+    charge: async (input) => void charges.push(structuredClone(input)),
     events: async (runID, after = 0) => (runs.get(runID)?.events ?? []).filter((event) => event.seq > after),
     messages: async (runID) => runs.get(runID)?.messages,
     heartbeat: async (owner, at) => void leases.set(owner, at),

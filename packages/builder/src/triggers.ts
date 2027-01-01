@@ -89,6 +89,9 @@ export function create(deps: Input) {
     !(await lostRight(key.agentID))
   const triggerRunAsError = async (trigger: Trigger.Info) => {
     if (await lostRight(trigger.agentID)) return PersonalAgents.REFUSAL
+    const owner = deps.personal?.owner(trigger.agentID)
+    if (owner !== undefined && deps.principalActive && !(await deps.principalActive(owner)))
+      return "The owner's account is not active"
     if (deps.actsAsAgent?.(trigger.agentID)) {
       const principal = deps.principalOf?.(trigger.agentID)
       if (!principal || (deps.principalActive && !(await deps.principalActive(principal))))
@@ -118,6 +121,10 @@ export function create(deps: Input) {
   const requireAutomation = (agentID: string, actor: Auth.Actor) => {
     if (!workspaces.mayManageAutomation(agentID, actor)) throw new Access.ForbiddenError("Admin role required")
   }
+  /** A person's own personal agent, the only one they may schedule without automation rights. */
+  const requireOwner = (agentID: string, actor: Auth.Actor) => {
+    if (deps.personal?.owner(agentID) !== actor.id) throw new Access.ForbiddenError("Only its owner may schedule it")
+  }
   /** Checked each time automation starts a run, so automation stops once its user left or the workspace closed. */
   async function runAsWorkspaceError(agentID: string, runAs: string) {
     if (!workspaces.enforced()) return undefined
@@ -138,167 +145,178 @@ export function create(deps: Input) {
       throw new Access.ForbiddenError("runAs must be a member of this workspace")
   }
 
-  const api: Pick<Builder.Info, "triggers" | "integrations" | "agentKeys"> = {
-    triggers: {
-      list: async (agentID, actor) => {
-        if (actor) requireAutomation(agentID, actor)
-        return store.list(agentID)
-      },
-      create: (agentID, input, actor) =>
-        serialize(async () => {
-          requireAutomation(agentID, actor)
-          const parsed = Trigger.Input.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          if (!deps.hasAgent(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
-          const data = parsed.data
-          const runAsError =
-            (await authorizeRunAs(actor.id, data.runAs)) ??
-            // Switching a trigger off needs no right, so its owner can always stop it.
-            (data.enabled ? await personalRunAs(agentID, data.runAs, "schedule") : undefined)
-          if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
-          await requireRunAsMember(agentID, data.runAs)
-          const invalidSession = await sessionErrors(agentID, data)
-          if (invalidSession) return { errors: invalidSession }
-          const now = new Date().toISOString()
-          const secret = data.kind === "webhook" ? Tokens.secret("xwh_") : undefined
-          const nextRunAt =
-            data.kind === "cron" && data.enabled && data.schedule ? (Trigger.nextRun(data.schedule, now) ?? null) : null
-          const trigger = Trigger.Info.parse({
-            ...data,
-            runAsBy: actor.id,
-            id: Id.create("trigger"),
-            agentID,
-            createdAt: now,
-            updatedAt: now,
-          })
-          const entry = await store.create({
-            trigger,
-            secretHash: secret === undefined ? null : Tokens.digest(secret),
-            nextRunAt,
-            lastRunAt: null,
-          })
-          await workspaces.place("trigger", trigger.id, workspaces.workspaceOf("agent", agentID))
+  const managed = (
+    guard: (agentID: string, actor: Auth.Actor) => void,
+  ): Pick<Builder.Info["triggers"], "list" | "create" | "update" | "remove" | "rotateSecret"> => ({
+    list: async (agentID, actor) => {
+      if (actor) guard(agentID, actor)
+      return store.list(agentID)
+    },
+    create: (agentID, input, actor) =>
+      serialize(async () => {
+        guard(agentID, actor)
+        const parsed = Trigger.Input.safeParse(input)
+        if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+        if (!deps.hasAgent(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
+        const data = parsed.data
+        const runAsError =
+          (await authorizeRunAs(actor.id, data.runAs)) ??
+          // Switching a trigger off needs no right, so its owner can always stop it.
+          (data.enabled ? await personalRunAs(agentID, data.runAs, "schedule") : undefined)
+        if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
+        await requireRunAsMember(agentID, data.runAs)
+        const invalidSession = await sessionErrors(agentID, data)
+        if (invalidSession) return { errors: invalidSession }
+        const now = new Date().toISOString()
+        const secret = data.kind === "webhook" ? Tokens.secret("xwh_") : undefined
+        const nextRunAt =
+          data.kind === "cron" && data.enabled && data.schedule
+            ? (Trigger.nextRun(data.schedule, now, data.timeZone) ?? null)
+            : null
+        const trigger = Trigger.Info.parse({
+          ...data,
+          runAsBy: actor.id,
+          id: Id.create("trigger"),
+          agentID,
+          createdAt: now,
+          updatedAt: now,
+        })
+        const entry = await store.create({
+          trigger,
+          secretHash: secret === undefined ? null : Tokens.digest(secret),
+          nextRunAt,
+          lastRunAt: null,
+        })
+        await workspaces.place("trigger", trigger.id, workspaces.workspaceOf("agent", agentID))
+        await recordConfig(
+          "config.trigger.created",
+          actor.id,
+          trigger.id,
+          entry.revision,
+          Hash.sha256(entry.value.trigger),
+        )
+        return { trigger: entry.value.trigger, ...(secret === undefined ? {} : { secret }) }
+      }),
+    update: (agentID, triggerID, input, actor) =>
+      serialize(async () => {
+        guard(agentID, actor)
+        const current = await store.record(triggerID)
+        if (!current || current.value.trigger.agentID !== agentID) return undefined
+        const parsed = Trigger.Input.safeParse(input)
+        if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+        const data = parsed.data
+        const runAsError =
+          (await authorizeRunAs(actor.id, data.runAs)) ??
+          // Switching a trigger off needs no right, so its owner can always stop it.
+          (data.enabled ? await personalRunAs(agentID, data.runAs, "schedule") : undefined)
+        if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
+        await requireRunAsMember(agentID, data.runAs)
+        const invalidSession = await sessionErrors(agentID, data)
+        if (invalidSession) return { errors: invalidSession }
+        const now = new Date().toISOString()
+        const previous = current.value
+        let secret: string | undefined
+        let secretHash: string | null
+        if (data.kind === "webhook") {
+          if (previous.secretHash === null) {
+            secret = Tokens.secret("xwh_")
+            secretHash = Tokens.digest(secret)
+          } else {
+            secretHash = previous.secretHash
+          }
+        } else {
+          secretHash = null
+        }
+        const nextRunAt =
+          data.kind === "cron" && data.enabled && data.schedule
+            ? (Trigger.nextRun(data.schedule, now, data.timeZone) ?? null)
+            : null
+        const trigger = Trigger.Info.parse({
+          ...data,
+          runAsBy: actor.id,
+          id: previous.trigger.id,
+          agentID,
+          createdAt: previous.trigger.createdAt,
+          updatedAt: now,
+        })
+        try {
+          const entry = await store.update(
+            { trigger, secretHash, nextRunAt, lastRunAt: previous.lastRunAt ?? null },
+            current.revision,
+          )
           await recordConfig(
-            "config.trigger.created",
+            "config.trigger.updated",
             actor.id,
             trigger.id,
             entry.revision,
             Hash.sha256(entry.value.trigger),
           )
           return { trigger: entry.value.trigger, ...(secret === undefined ? {} : { secret }) }
-        }),
-      update: (agentID, triggerID, input, actor) =>
-        serialize(async () => {
-          requireAutomation(agentID, actor)
-          const current = await store.record(triggerID)
-          if (!current || current.value.trigger.agentID !== agentID) return undefined
-          const parsed = Trigger.Input.safeParse(input)
-          if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-          const data = parsed.data
-          const runAsError =
-            (await authorizeRunAs(actor.id, data.runAs)) ??
-            // Switching a trigger off needs no right, so its owner can always stop it.
-            (data.enabled ? await personalRunAs(agentID, data.runAs, "schedule") : undefined)
-          if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
-          await requireRunAsMember(agentID, data.runAs)
-          const invalidSession = await sessionErrors(agentID, data)
-          if (invalidSession) return { errors: invalidSession }
-          const now = new Date().toISOString()
-          const previous = current.value
-          let secret: string | undefined
-          let secretHash: string | null
-          if (data.kind === "webhook") {
-            if (previous.secretHash === null) {
-              secret = Tokens.secret("xwh_")
-              secretHash = Tokens.digest(secret)
-            } else {
-              secretHash = previous.secretHash
-            }
-          } else {
-            secretHash = null
+        } catch (cause) {
+          if (!(cause instanceof Revision.ConflictError)) throw cause
+          const latest = cause.current as Revision.Entry<TriggerStore.TriggerRecord> | undefined
+          return {
+            conflict: {
+              fields: conflictFields("The trigger changed in storage; reload and retry."),
+              current: latest?.value.trigger,
+            },
           }
-          const nextRunAt =
-            data.kind === "cron" && data.enabled && data.schedule ? (Trigger.nextRun(data.schedule, now) ?? null) : null
-          const trigger = Trigger.Info.parse({
-            ...data,
-            runAsBy: actor.id,
-            id: previous.trigger.id,
-            agentID,
-            createdAt: previous.trigger.createdAt,
-            updatedAt: now,
-          })
-          try {
-            const entry = await store.update(
-              { trigger, secretHash, nextRunAt, lastRunAt: previous.lastRunAt ?? null },
-              current.revision,
-            )
-            await recordConfig(
-              "config.trigger.updated",
-              actor.id,
-              trigger.id,
-              entry.revision,
-              Hash.sha256(entry.value.trigger),
-            )
-            return { trigger: entry.value.trigger, ...(secret === undefined ? {} : { secret }) }
-          } catch (cause) {
-            if (!(cause instanceof Revision.ConflictError)) throw cause
-            const latest = cause.current as Revision.Entry<TriggerStore.TriggerRecord> | undefined
-            return {
-              conflict: {
-                fields: conflictFields("The trigger changed in storage; reload and retry."),
-                current: latest?.value.trigger,
-              },
-            }
-          }
-        }),
-      remove: (agentID, triggerID, actor) =>
-        serialize(async () => {
-          requireAutomation(agentID, actor)
-          const current = await store.record(triggerID)
-          if (!current || current.value.trigger.agentID !== agentID) return false
-          const removed = await store.remove(triggerID)
-          if (!removed) return false
-          await recordConfig(
-            "config.trigger.removed",
-            actor.id,
-            triggerID,
+        }
+      }),
+    remove: (agentID, triggerID, actor) =>
+      serialize(async () => {
+        guard(agentID, actor)
+        const current = await store.record(triggerID)
+        if (!current || current.value.trigger.agentID !== agentID) return false
+        const removed = await store.remove(triggerID)
+        if (!removed) return false
+        await recordConfig(
+          "config.trigger.removed",
+          actor.id,
+          triggerID,
+          current.revision,
+          Hash.sha256(current.value.trigger),
+        )
+        return true
+      }),
+    rotateSecret: (agentID, triggerID, actor) =>
+      serialize(async () => {
+        guard(agentID, actor)
+        const current = await store.record(triggerID)
+        if (!current || current.value.trigger.agentID !== agentID || current.value.trigger.kind !== "webhook")
+          return undefined
+        const secret = Tokens.secret("xwh_")
+        const trigger = { ...current.value.trigger, updatedAt: new Date().toISOString() }
+        try {
+          const entry = await store.update(
+            { ...current.value, trigger, secretHash: Tokens.digest(secret) },
             current.revision,
-            Hash.sha256(current.value.trigger),
           )
-          return true
-        }),
-      rotateSecret: (agentID, triggerID, actor) =>
-        serialize(async () => {
-          requireAutomation(agentID, actor)
-          const current = await store.record(triggerID)
-          if (!current || current.value.trigger.agentID !== agentID || current.value.trigger.kind !== "webhook")
-            return undefined
-          const secret = Tokens.secret("xwh_")
-          const trigger = { ...current.value.trigger, updatedAt: new Date().toISOString() }
-          try {
-            const entry = await store.update(
-              { ...current.value, trigger, secretHash: Tokens.digest(secret) },
-              current.revision,
-            )
-            await recordConfig(
-              "config.trigger.secret_rotated",
-              actor.id,
-              trigger.id,
-              entry.revision,
-              Hash.sha256(entry.value.trigger),
-            )
-            return { trigger: entry.value.trigger, secret }
-          } catch (cause) {
-            if (!(cause instanceof Revision.ConflictError)) throw cause
-            const latest = cause.current as Revision.Entry<TriggerStore.TriggerRecord> | undefined
-            return {
-              conflict: {
-                fields: conflictFields("The trigger changed in storage; reload and retry."),
-                current: latest?.value.trigger,
-              },
-            }
+          await recordConfig(
+            "config.trigger.secret_rotated",
+            actor.id,
+            trigger.id,
+            entry.revision,
+            Hash.sha256(entry.value.trigger),
+          )
+          return { trigger: entry.value.trigger, secret }
+        } catch (cause) {
+          if (!(cause instanceof Revision.ConflictError)) throw cause
+          const latest = cause.current as Revision.Entry<TriggerStore.TriggerRecord> | undefined
+          return {
+            conflict: {
+              fields: conflictFields("The trigger changed in storage; reload and retry."),
+              current: latest?.value.trigger,
+            },
           }
-        }),
+        }
+      }),
+  })
+
+  const api: Pick<Builder.Info, "triggers" | "personalTriggers" | "integrations" | "agentKeys"> = {
+    personalTriggers: managed(requireOwner),
+    triggers: {
+      ...managed(requireAutomation),
       runDue: async (nowInput = new Date()) => {
         const now = typeof nowInput === "string" ? new Date(nowInput) : nowInput
         if (Number.isNaN(now.getTime())) return { started: [], failed: [] }
@@ -308,7 +326,7 @@ export function create(deps: Input) {
         for (const item of await store.due(nowIso)) {
           const { trigger } = item
           if (trigger.kind !== "cron" || !trigger.enabled || !trigger.schedule) continue
-          const nextRunAt = Trigger.nextRun(trigger.schedule, now)
+          const nextRunAt = Trigger.nextRun(trigger.schedule, now, trigger.timeZone)
           if (!nextRunAt) continue
           // Only the process that wins the compare-and-swap on this due cursor starts the run.
           if (!(await store.claim(trigger.id, item.dueAt, nextRunAt, nowIso))) continue

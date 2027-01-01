@@ -194,6 +194,13 @@ const STEPS = [
   `ALTER TABLE run ADD COLUMN cost DOUBLE PRECISION
      GENERATED ALWAYS AS (COALESCE((${INFO}->'usage'->>'cost')::float8, 0)) STORED;
    CREATE INDEX run_spent ON run (spent_at);`,
+  // Money spent outside any run.
+  `CREATE TABLE spend_charge (
+     user_id  TEXT COLLATE "C" NOT NULL,
+     cost     DOUBLE PRECISION NOT NULL,
+     spent_at TIMESTAMPTZ NOT NULL
+   );
+   CREATE INDEX spend_charge_spent ON spend_charge (spent_at);`,
 ]
 
 /** The `NOTIFY` channel of run signals. Payloads must stay under PostgreSQL's 8000 bytes. */
@@ -412,8 +419,19 @@ export function connect(sql: SQL): Store.Store {
              )`
           : ""
       if (tree) where.push(`r.id IN (SELECT run_id FROM chain WHERE agent_id = ${bind(query.agentID!)})`)
+      // A charge belongs to a person and to no agent.
+      const charged =
+        query.agentID === undefined
+          ? ` + (SELECT COALESCE(sum(cost), 0) FROM spend_charge WHERE ${[
+              `spent_at >= ${bind(query.since)}::text::timestamptz`,
+              query.userID !== undefined && `user_id = ${bind(query.userID)}`,
+              query.userIDs !== undefined && `user_id IN ${list(query.userIDs)}`,
+            ]
+              .filter(Boolean)
+              .join(" AND ")})`
+          : ""
       const rows: { cost: number }[] = await sql.unsafe(
-        `${tree} SELECT COALESCE(sum(${OWN_COST}), 0)::float8 AS cost FROM run r WHERE ${where.join(" AND ")}`,
+        `${tree} SELECT (COALESCE(sum(${OWN_COST}), 0)${charged})::float8 AS cost FROM run r WHERE ${where.join(" AND ")}`,
         values,
       )
       return rows[0]?.cost ?? 0
@@ -431,14 +449,20 @@ export function connect(sql: SQL): Store.Store {
          )
          SELECT user_id, agents, sum(own)::float8 AS cost FROM (
            SELECT r.user_id, chains.agents, ${OWN_COST} AS own FROM run r JOIN chains ON chains.run_id = r.id
-         ) spent GROUP BY user_id, agents`,
-        [since],
+         ) spent GROUP BY user_id, agents
+         UNION ALL
+         SELECT user_id, '[]' AS agents, sum(cost)::float8 AS cost FROM spend_charge
+           WHERE spent_at >= $2::text::timestamptz GROUP BY user_id`,
+        [since, since],
       )
       return rows.map((row) => ({
         ...(row.user_id === null ? {} : { userID: row.user_id }),
         agentIDs: [...new Set(JSON.parse(row.agents) as string[])],
         cost: row.cost,
       }))
+    },
+    async charge({ userID, cost, at }) {
+      await sql`INSERT INTO spend_charge (user_id, cost, spent_at) VALUES (${userID}, ${cost}, ${at}::text::timestamptz)`
     },
     async events(runID, after = 0) {
       const rows: EventRow[] = await sql`SELECT seq::int AS seq, time, data::text AS data FROM run_event

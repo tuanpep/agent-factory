@@ -175,22 +175,24 @@ const DECISIONS = {
       scores scoreRuns scoreLabels evaluations export record updateRecord actsAsRecord confirmRecord tierRecord
       pauseRecord resumeRecord suspendRecord liftRecord shutdownRecord grants grant revokeGrant`,
     agentMemory: "list create update remove stats",
-    agentTest: "generate list create get update remove run runs getRun",
+    agentTest: "generate list create get update remove run runs getRun examples removeExample",
     trigger: "list create update remove rotate",
     agentKey: "list create revoke",
     integration: "list create revoke",
     run: `get artifacts download events agUi agUiRun cancel audit auditExport writes review input scores labelScore
-      evaluations feedback`,
+      evaluations feedback exampleDraft shareExample`,
     session: "get update tasks saveTasks remove branch upload",
     wait: "get reply",
     permission: "reply",
     a2a: "card rpc",
   },
+  /** Only ever the caller's own: someone else's answers like an ID that does not exist. */
+  own: { personalAgent: "get update remove schedules createSchedule updateSchedule removeSchedule" },
   /** Returns agents, runs or their names without naming one: checked below for what it lets out. */
   filtered: {
     agent: "list directory accessRequests specs records tierObserve releaseObserve",
     approval: "list get approve reject",
-    audit: "toolboxCalls config",
+    audit: "toolboxCalls config runs",
     registry: "usage",
     toolbox: "get",
     catalog: "tools",
@@ -221,7 +223,13 @@ const DECISIONS = {
   },
   /** Knows nothing about agents. */
   none: {
+    // Lists and makes only the caller's own.
+    personalAgent: "list resources suggest create",
     health: "get",
+    agentTemplate: "list create remove draft",
+    directorySync: "status createCredential revokeCredential mapGroup",
+    scim: `config resourceTypes schemas users createUser user replaceUser patchUser removeUser groups createGroup group
+      replaceGroup patchGroup removeGroup`,
     apiDocument: "get",
     auth: `me login logout sessions revokeSession revokeOtherSessions password reauth mfaEnroll mfaConfirm mfaDisable
       mfaVerify passkeys passkeyRegisterOptions passkeyRegister passkeyRemove passkeySignInOptions passkeySignIn
@@ -283,7 +291,7 @@ test("every route has a decision about personal agents", () => {
     const params = Object.fromEntries([...route.path.matchAll(/:(\w+)/g)].map((match) => [match[1]!, "x"]))
     return PersonalGuard.resources(route.key, params).length > 0
   }).map((route) => route.key)
-  expect(decided(DECISIONS.path).toSorted()).toEqual(named.toSorted())
+  expect([...decided(DECISIONS.path), ...decided(DECISIONS.own)].toSorted()).toEqual(named.toSorted())
 })
 
 test("another server process follows a change of the setting on its next request", async () => {
@@ -408,7 +416,7 @@ describe.each(STORES.flatMap(([name, stores]) => [false, true].map((isolated) =>
         const text = await response.text()
         return { status: response.status, text }
       }
-      const paths = new Set(decided(DECISIONS.path))
+      const paths = new Set([...decided(DECISIONS.path), ...decided(DECISIONS.own)])
       for (const route of ROUTES.filter((route) => paths.has(route.key))) {
         for (const who of [w.bob, w.admin]) {
           if (who === w.admin && PersonalGuard.ADMIN_ROUTES.has(route.key)) continue

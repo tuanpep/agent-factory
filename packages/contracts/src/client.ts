@@ -4,6 +4,7 @@ import { PlatformClient } from "./client/platform"
 import { IdentityClient } from "./client/identity"
 import { MemoryClient } from "./client/memory"
 import { AgentClient } from "./client/agent"
+import { PersonalAgentClient } from "./client/personal-agent"
 import { AutomationClient } from "./client/automation"
 import { ToolboxClient } from "./client/toolbox"
 import { RegistryClient } from "./client/registry"
@@ -21,6 +22,7 @@ export function create(options: ClientTransport.Options = {}) {
   const identity = IdentityClient.create(transport)
   const memory = MemoryClient.create(transport)
   const agent = AgentClient.create(transport)
+  const personalAgent = PersonalAgentClient.create(transport)
   const automation = AutomationClient.create(transport)
   const toolbox = ToolboxClient.create(transport)
   const registry = RegistryClient.create(transport)
@@ -48,6 +50,7 @@ export function create(options: ClientTransport.Options = {}) {
     agent: agent.agent,
     agentTest: agent.agentTest,
     agentTemplate: agent.agentTemplate,
+    personalAgent: personalAgent.personalAgent,
     trigger: automation.trigger,
     agentKey: automation.agentKey,
     integration: automation.integration,

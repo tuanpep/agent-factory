@@ -45,7 +45,11 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
             query.data.workspaceID,
           ),
         )
-        return Http.json(listed.filter((agent) => allowed.has(agent.id) && app.grants.mayUse(agent.id, actor)))
+        return Http.json(
+          listed.filter(
+            (agent) => allowed.has(agent.id) && app.grants.mayUse(agent.id, actor) && !app.myAgents.trial(agent.id),
+          ),
+        )
       })
       .get(Api.routes.agent.personalRights.path, async (c) =>
         Http.json(await app.personalAgents.rights(Middleware.actorOf(c).id)),

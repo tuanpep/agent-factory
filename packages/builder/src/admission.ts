@@ -35,6 +35,8 @@ export interface Deps {
   agentRefusal?: (agentID: string) => string | undefined
   /** Whether any personal agent exists, which the engine's own list of agents must then not reach. */
   hasPersonal?: () => boolean
+  /** Whether this is the person's own personal agent, which runs its draft for them and for their schedules. */
+  owns?: (agentID: string, userID: string) => boolean
   /** Whether this is someone else's personal agent. */
   hidden?: (agentID: string, userID: string) => boolean
   /** Whether this person may run the agent. A missing grant is refused without naming the agent. */
@@ -57,12 +59,15 @@ export function create(deps: Deps) {
     spec: AgentSpecContract.Info,
     person: PersonCaller | undefined,
     draft: boolean | undefined,
+    runnerID?: string,
   ) {
     const maintainers = agentMaintainers.get(spec.id) ?? []
     if (person && !workspaces.mayRun(spec.id, person.actor))
       throw new Access.ForbiddenError("This agent belongs to another workspace")
     if (person && workspaces.enforced()) workspaces.assertWritable(workspaces.workspaceOf("agent", spec.id))
-    const mayRunDraft = !!person && !person.agentKey && Access.canMaintain(maintainers, person.actor)
+    const mayRunDraft =
+      (!!person && !person.agentKey && Access.canMaintain(maintainers, person.actor)) ||
+      (!person && runnerID !== undefined && !!deps.owns?.(spec.id, runnerID))
     if (draft && person) Access.requireAgentRead(maintainers, person.actor)
     // With nothing published, a run that names no draft would still execute the draft.
     if (!mayRunDraft && !agentVersionRecords.get(spec.id)?.length)
@@ -151,7 +156,7 @@ export function create(deps: Deps) {
       if (deps.maySee?.(spec.id, runner.id, runner.role)) throw new Access.ForbiddenError("You cannot use this agent")
       throw new Engine.UnknownError("No agent you can use has that ID")
     }
-    if (spec) requireRunRights(spec, person, draft)
+    if (spec) requireRunRights(spec, person, draft, runner?.id)
     if (spec) {
       const refusal = deps.agentRefusal?.(spec.id)
       if (refusal) throw new Access.ForbiddenError(refusal)

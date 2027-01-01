@@ -4,6 +4,7 @@ import { PlatformRoutes } from "./api/platform"
 import { IdentityRoutes } from "./api/identity"
 import { MemoryRoutes } from "./api/memory"
 import { AgentRoutes } from "./api/agent"
+import { PersonalAgentRoutes } from "./api/personal-agent"
 import { AutomationRoutes } from "./api/automation"
 import { ToolboxRoutes } from "./api/toolbox"
 import { RegistryRoutes } from "./api/registry"
@@ -42,6 +43,7 @@ export const routes = {
   agent: AgentRoutes.agent,
   agentTest: AgentRoutes.agentTest,
   agentTemplate: AgentRoutes.agentTemplate,
+  personalAgent: PersonalAgentRoutes.personalAgent,
   trigger: AutomationRoutes.trigger,
   agentKey: AutomationRoutes.agentKey,
   integration: AutomationRoutes.integration,

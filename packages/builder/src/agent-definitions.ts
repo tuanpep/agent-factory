@@ -22,7 +22,7 @@ import { Access } from "./access"
 import type { AgentStore } from "./agent-store"
 import type { Builder } from "./builder"
 import type { Definitions } from "./domains/definitions"
-import type { PersonalAgents } from "./personal-agents"
+import { PersonalAgents } from "./personal-agents"
 import {
   conflictFields,
   fieldErrorsFromFindings,
@@ -74,11 +74,15 @@ export interface Input {
   requireAgentRead: (agentID: string, actor: Auth.Actor) => void
   /** Who may make and change personal agents. */
   personal: Pick<PersonalAgents.Service, "require">
+  /** Why a compiled personal agent may not be saved. */
+  personalErrors: (agent: Agent.Info) => FieldError[]
   nameTaken: (agentID: string, name: string, personalOwnerID?: string) => boolean
   agentRecords: {
     opened(agentID: string, published: boolean, actor?: Auth.Actor): Promise<unknown>
     published(agentID: string): Promise<unknown>
     removed(agentID: string): Promise<void>
+    mark(agentID: string, patch: { trial?: boolean }): Promise<void>
+    api: { get(agentID: string): AgentRecord.Info | undefined }
     prepareCreate(
       fields: AgentRecord.CreateFields,
       actor?: Auth.Actor,
@@ -112,7 +116,7 @@ export interface Input {
   compile: (
     spec: AgentSpecContract.Info,
     candidate?: AgentSpecContract.Info,
-  ) => { errors: FieldError[] } | { warnings?: { path: FieldError["path"]; message: string }[] }
+  ) => { errors: FieldError[] } | { agent: Agent.Info; warnings?: { path: FieldError["path"]; message: string }[] }
   /** The compiled draft of an agent, when its last compile succeeded. */
   draftCompiled: (agentID: string) => Builder.CompiledInfo | undefined
   /** Why the draft of an agent did not compile. */
@@ -289,12 +293,16 @@ export function create(deps: Input) {
           tools: tools.map((ref) => ("toolbox" in ref ? ref.toolbox : ref.mcp)),
         })),
     create: (input, actor) => serialize(() => saveAgent(input, undefined, actor)),
-    createPersonal: (input, actor) =>
+    createPersonal: (input, actor, options_ = {}) =>
       serialize(async () => {
         await deps.personal.require(actor.id, "create")
         if (input.subagents?.length)
           return { errors: [{ path: ["subagents"], message: "A personal agent cannot delegate to other agents" }] }
-        return createDraftAgent(input, actor, actor.id)
+        const full = personalLimit(actor.id)
+        if (full) return { errors: [full] }
+        const saved = await createDraftAgent(input, actor, actor.id)
+        if (options_.trial && "spec" in saved) await deps.agentRecords.mark(saved.spec.id, { trial: true })
+        return saved
       }),
     personalDefinition: async (id, actor) => {
       Access.requireAdmin(actor)
@@ -407,6 +415,17 @@ export function create(deps: Input) {
       }),
   }
 
+  /** Why this person may not keep another personal agent. Those saved only to be tried do not count. */
+  function personalLimit(userID: string): FieldError | undefined {
+    const message = PersonalAgents.limitRefusal(
+      personalOwners,
+      userID,
+      deps.settings().personalAgents.maxPerPerson,
+      (agentID) => specs.has(agentID) && !deps.agentRecords.api.get(agentID)?.trial,
+    )
+    return message === undefined ? undefined : { path: ["name"], message }
+  }
+
   /** Saves a new agent without publishing it, refusing knowledge bases its author could not search in a run. */
   async function createDraftAgent(
     input: AgentSpecContract.Input & AgentRecord.CreateFields,
@@ -482,6 +501,8 @@ export function create(deps: Input) {
     if (unapproved.length) return { errors: unapproved }
     const checkErrors = fieldErrorsFromFindings(agentStaticChecks(spec))
     if (checkErrors.length) return { errors: checkErrors }
+    const beyond = personalOwnerID === undefined ? [] : deps.personalErrors(result.agent)
+    if (beyond.length) return { errors: beyond }
     // Saving through the legacy route also publishes and moves production; dependents that follow those labels must
     // still compile against the new version before anything is stored.
     const specChanges =
@@ -567,10 +588,12 @@ export function create(deps: Input) {
     if (foreign.length) return { errors: foreign }
     const unusable = actor ? unusableReferences(spec, actor, specs.get(spec.id)) : []
     if (unusable.length) return { errors: unusable }
-    if (nameTaken(id, spec.name))
+    if (nameTaken(id, spec.name, personalOwners.get(id)))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
     const result = compile(spec)
     if ("errors" in result) return result
+    const beyond = personalOwners.has(id) ? deps.personalErrors(result.agent) : []
+    if (beyond.length) return { errors: beyond }
     const unapproved = ProviderSwitch.errors(spec, switchApprovals())
     if (unapproved.length) return { errors: unapproved }
     let entry: Revision.Entry<AgentSpecContract.Info>

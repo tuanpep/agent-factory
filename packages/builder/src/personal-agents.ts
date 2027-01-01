@@ -1,9 +1,13 @@
 export * as PersonalAgents from "./personal-agents"
 
+import type { Tool } from "@xone/agent/tool"
+import type { AgentSpec } from "@xone/contracts/agent-spec"
 import type { PersonalAgent } from "@xone/contracts/personal-agent"
 import type { Settings } from "@xone/contracts/settings"
+import type { Toolbox } from "@xone/contracts/toolbox"
 
 import { Access } from "./access"
+import { Governance } from "./governance"
 
 /** Said wherever a personal agent right is refused. */
 export const REFUSAL =
@@ -50,3 +54,39 @@ export function create(deps: Input) {
 }
 
 export type Service = ReturnType<typeof create>
+
+/** Whether calls of this toolbox would use a credential its owner or the platform holds, not the person running it. */
+export function sharedCredential(spec: Toolbox.Spec): boolean {
+  return (
+    spec.sources.some((source) => {
+      if (source.type === "mcp") return Object.keys(source.transport.headers).length > 0
+      return source.type !== "native" && source.credentials.length > 0
+    }) || (spec.auth ?? []).some((scheme) => scheme.type === "oauth2" && scheme.flow === "clientCredentials")
+  )
+}
+
+/** Why a compiled personal agent may not be saved: it only reads, and only with its owner's own access. */
+export function toolErrors(
+  tools: readonly Tool.Info[],
+  toolbox: (id: string, build: number | undefined) => Toolbox.Spec | undefined,
+): AgentSpec.FieldError[] {
+  return tools.flatMap((tool) => {
+    if (Governance.riskOf(tool) !== "read")
+      return [{ path: ["tools"], message: `A personal agent only reads, and '${tool.name}' changes something` }]
+    const spec = tool.pin?.toolboxID ? toolbox(tool.pin.toolboxID, tool.pin.toolboxVersion) : undefined
+    return spec && sharedCredential(spec)
+      ? [{ path: ["tools"], message: `A personal agent cannot use the shared credential behind '${tool.name}'` }]
+      : []
+  })
+}
+
+/** Why this person may not keep another agent, given the ones saved and not merely being tried. */
+export function limitRefusal(
+  owners: ReadonlyMap<string, string>,
+  userID: string,
+  limit: number,
+  counts: (agentID: string) => boolean,
+): string | undefined {
+  const kept = [...owners].filter(([agentID, owner]) => owner === userID && counts(agentID))
+  return kept.length < limit ? undefined : `You have ${limit} personal agents already. Delete one to make another.`
+}

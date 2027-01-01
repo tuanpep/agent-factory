@@ -81,6 +81,8 @@ export interface Input {
   agentOf?: (agentID: string) => AgentRecord.Info | undefined
   /** The agent an account acts for. */
   agentOfPrincipal?: (principalID: string) => AgentRecord.Info | undefined
+  /** A personal agent uses its owner's own connection and never a shared or an agent one. */
+  personal?: (agentID: string) => boolean
 }
 
 type ConnectionListener = () => Promise<void>
@@ -596,9 +598,11 @@ export async function create(deps: Input) {
   ): Promise<PickedConnection> {
     const toolboxID = context.toolboxID
     if (!toolboxID) throw new Tool.Error(`Auth scheme '${scheme.id}' is not bound to a toolbox`)
-    const mode = context.authModes?.[scheme.id] ?? "shared"
-    if (mode === "agent") return pickAgentConnection(scheme, toolboxID, context)
     const run = await currentRun(context)
+    const agentID = run?.agentID ?? context.agentID
+    const own = agentID !== undefined && !!deps.personal?.(agentID)
+    const mode = own ? "per-user" : (context.authModes?.[scheme.id] ?? "shared")
+    if (mode === "agent") return pickAgentConnection(scheme, toolboxID, context)
     const acting = run ? agentOf?.(run.agentID) : undefined
     // Background work of an agent that acts as itself never borrows the creator's personal connection.
     // A delegated run of such work is still that work, whatever the target agent acts as.
@@ -677,12 +681,11 @@ export async function create(deps: Input) {
   async function resolveAuthValue(scheme: Toolbox.AuthScheme, context: Toolboxes.CompileContext): Promise<string> {
     const picked = await pickConnection(scheme, context)
     if ("error" in picked) throw new Tool.Error(picked.error)
-    const mode = context.authModes?.[scheme.id] ?? "shared"
     // A personal connection resolves for its user even when the call itself named none.
     return resolveConnectionValue(
       picked.record,
       scheme,
-      mode !== "shared" && picked.record.scope === "personal" ? { ...context, userID: picked.record.ownerID } : context,
+      picked.record.scope === "personal" ? { ...context, userID: picked.record.ownerID } : context,
     )
   }
 

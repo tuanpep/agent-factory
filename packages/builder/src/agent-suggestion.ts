@@ -10,6 +10,7 @@ import type { Knowledge } from "@xone/contracts/knowledge"
 import { Access } from "./access"
 import type { Builder } from "./builder"
 import { CaseDrafts } from "./case-drafts"
+import { Governance } from "./governance"
 import type { Definitions } from "./domains/definitions"
 import { message, redactText, zodErrors } from "./domains/shared"
 import type { Toolboxes } from "./toolboxes"
@@ -169,6 +170,15 @@ export interface Input {
   modelFor: Host.Info["modelFor"]
   redactionValues: () => readonly string[]
   refreshConnections: () => Promise<void>
+  /** What proposing a personal agent adds: its own right, narrower tools and the person's spending limit. */
+  personal: {
+    require: (userID: string) => Promise<void>
+    /** Whether a personal agent may use this toolbox build: no shared credential. */
+    usable: (toolboxID: string, version: number) => boolean
+    /** Why this person may not spend more now. */
+    spendRefusal: (userID: string) => Promise<string | undefined>
+    charge: (userID: string, cost: number) => Promise<void>
+  }
 }
 
 /** See `Builder.Info.agents.suggest`. */
@@ -177,18 +187,22 @@ export function create(deps: Input) {
   const { specs } = deps.definitions
 
   /** Published toolboxes and knowledge bases an agent of this author could use, as a suggestion may name them. */
-  function usableResources(actor?: Auth.Actor) {
+  function usableResources(actor?: Auth.Actor, personal = false) {
     const workspaceID = actor && workspaces.enforced() ? workspaces.targetWorkspace(actor) : undefined
     const inScope = (kind: WorkspaceStore.ResourceKind, id: string) =>
       workspaceID === undefined || workspaces.workspaceOf(kind, id) === workspaceID
     const tools = deps.toolboxes.list(actor).flatMap((summary): Toolbox[] => {
       if (!summary.enabled || summary.build === null || summary.yankedAt) return []
       if (!inScope("toolbox", summary.id)) return []
+      if (personal && !deps.personal.usable(summary.id, summary.build)) return []
       const found = deps.toolboxes.catalog(summary.id, summary.build)
       if ("error" in found) return []
       const operations = found.tools.flatMap((tool) => {
         const operation = found.operations[tool.name]
-        const risk = tool.risk ?? (tool.readOnly ? ("read" as const) : ("write" as const))
+        const risk = personal
+          ? Governance.riskOf(tool)
+          : (tool.risk ?? (tool.readOnly ? ("read" as const) : ("write" as const)))
+        if (personal && risk !== "read") return []
         return operation ? [{ operation, tool: tool.name, description: tool.description, risk }] : []
       })
       return operations.length
@@ -205,11 +219,17 @@ export function create(deps: Input) {
   async function suggestAgent(
     raw: AgentSuggestion.Input,
     actor?: Auth.Actor,
+    /** For an agent only this person will use. */
+    personal = false,
   ): Promise<AgentSuggestion.Info | { errors: FieldError[] }> {
     await refreshConnections()
     const parsed = AgentSuggestion.Input.safeParse(raw)
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
-    if (actor) {
+    if (actor && personal) {
+      await deps.personal.require(actor.id)
+      const refusal = await deps.personal.spendRefusal(actor.id)
+      if (refusal) return { errors: [{ path: ["description"], message: refusal }] }
+    } else if (actor) {
       if (!workspaces.enforced()) Access.requireAdmin(actor)
       else workspaces.creationWorkspace(actor)
     }
@@ -217,7 +237,7 @@ export function create(deps: Input) {
     if (provider !== undefined && !providerKeys.has(provider))
       return { errors: [{ path: ["provider"], message: "That model provider cannot be used" }] }
     const secrets = redactionValues()
-    const usable = usableResources(actor)
+    const usable = usableResources(actor, personal)
     const material = {
       description: redactText(parsed.data.description, secrets),
       toolboxes: usable.toolboxes.map((box) => ({
@@ -243,6 +263,7 @@ export function create(deps: Input) {
       })
       .catch((cause: unknown) => ({ failed: redactText(message(cause), redactionValues()) }))
     if ("failed" in response) return { errors: [{ path: ["model"], message: response.failed }] }
+    if (actor && personal && response.usage?.cost) await deps.personal.charge(actor.id, response.usage.cost)
     const suggestion = parse(redactText(response.message.content ?? "", redactionValues()), {
       ...asked,
       // Only names this person may learn of: shared agents and their own personal ones.
@@ -290,5 +311,5 @@ export function create(deps: Input) {
     }
   }
 
-  return suggestAgent
+  return { suggestAgent, usableResources }
 }

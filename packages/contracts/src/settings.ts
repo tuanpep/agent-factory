@@ -468,6 +468,12 @@ export const Info = z.object({
   personalAgents: z
     .object({
       teams: z.array(Id.Team).default([]),
+      /** Saved personal agents one person may have. */
+      maxPerPerson: z.number().int().min(1).max(500).default(10),
+      /** An agent nobody ran or edited for this long is removed, after a warning in the owner's inbox. */
+      unusedDays: z.number().int().min(1).max(3650).default(90),
+      /** How long the warning stands before removal. */
+      warningDays: z.number().int().min(1).max(365).default(14),
     })
     .prefault({}),
   /**
