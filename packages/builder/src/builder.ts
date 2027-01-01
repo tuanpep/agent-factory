@@ -1049,8 +1049,8 @@ export interface Info extends Host.Info {
     oauthStart(input: Connection.OAuthStartInput, actor: Auth.Actor): Promise<OAuthStartResult>
     /** Consumes one pending attempt atomically; never trusts a user or connection ID from the query. */
     oauthCallback(query: Connection.OAuthCallbackQuery): Promise<{ ok: boolean; connection?: Connection.Metadata }>
-    /** Stop or restore the connections of one agent principal. */
-    setPrincipalDisabled(principalID: string, disabled: boolean): Promise<void>
+    /** Disable the connections of a shut down agent's principal. A suspension needs no write. */
+    disablePrincipal(principalID: string): Promise<void>
   }
   /** Curated marketplace connectors and guided custom connection drafts. Adding copies a toolbox; it never publishes. */
   marketplace: {
@@ -1591,6 +1591,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
     hidden: (toolboxID, actor) => workspaceRef.current?.hides("toolbox", toolboxID, actor) ?? false,
     agentOf: (agentID) => agentRecords.api.get(agentID),
+    agentOfPrincipal: (principalID) => agentRecords.api.list().find((record) => record.principalID === principalID),
   })
   const { connectionRecords, refreshConnections, unwatchConnections, pickConnection, connectionState } = connections
   const mcp = McpServers.pool(
