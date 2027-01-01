@@ -15,6 +15,8 @@ import { FileStore } from "@xone/builder/file-store"
 import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
+import { Api } from "@xone/contracts/api"
+import { Client } from "@xone/contracts/client"
 import { Server } from "../src/server"
 import { adminSession, userSession } from "./lib/client"
 
@@ -222,4 +224,44 @@ test("no refusal names an agent the person has no grant for", async () => {
     expect(error).toBeDefined()
     expect(error!.message).not.toContain("payroll")
   }
+})
+
+test("a removed grant is refused on every other start route", async () => {
+  const ctx = await setup({ script: Array.from({ length: 4 }, () => ({ text: "Done." })) })
+  const created = await ctx.admin.client.agent.create({
+    name: "payroll",
+    description: "Payroll.",
+    prompt: "Help.",
+    ownerID: ctx.admin.account.id,
+    purpose: "Help.",
+  })
+  // An admin role would pass without a grant, so the schedule's person becomes a contributor afterwards.
+  const ada = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", name: "Ada", role: "admin" })
+  const key = await ada.client.agentKey.create(created.id, { name: "CI" })
+  await ada.client.trigger.create(created.id, {
+    kind: "cron",
+    schedule: "* * * * *",
+    taskTemplate: "Pay",
+    runAs: ada.account.id,
+  })
+  const session = await ada.client.session.create({ agentID: created.id })
+  await ctx.identity.updateUser({
+    ...(await ctx.identity.user(ada.account.id))!,
+    role: "contributor",
+    updatedAt: new Date().toISOString(),
+  })
+  const [everyone] = await ctx.admin.client.agent.grants(created.id)
+  await ctx.admin.client.agent.revokeGrant(created.id, everyone!.id)
+
+  await ctx.app.settings.update({ ...ctx.app.settings.get(), a2aServer: { enabled: true } })
+
+  expect((await ctx.app.triggers.runDue(new Date(Date.now() + 120_000))).started).toEqual([])
+  const keyed = Client.create({ baseUrl: ctx.url, token: key.key })
+  await expect(keyed.run.create({ task: "hi" })).rejects.toThrow(/No agent you can use|cannot use/)
+  await expect(ada.client.run.create({ task: "hi", sessionID: session.id })).rejects.toThrow(/No agent you can use/)
+  const card = await fetch(`${ctx.url}${Api.path(Api.routes.a2a.card.path, { agentID: created.id })}`, {
+    headers: { authorization: `Bearer ${ada.token}` },
+  })
+  expect(card.status).toBe(404)
+  expect(await ctx.app.engine.store.list(10)).toEqual([])
 })

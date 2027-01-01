@@ -15,6 +15,7 @@ import { FileStore } from "@xone/builder/file-store"
 import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
+import { Client } from "@xone/contracts/client"
 
 import { tmpDatabase } from "../../../packages/agent/test/lib/postgres"
 import { Server } from "../src/server"
@@ -54,7 +55,7 @@ async function setup(
     () => rm(directory, { recursive: true, force: true }),
   )
   const admin = await adminSession(server.url.origin, identity)
-  return { url: server.url.origin, identity, admin, audit, agents, runs, scripted }
+  return { url: server.url.origin, identity, admin, audit, agents, runs, scripted, app: application.builder }
 }
 
 async function retireKeepsHistory(agents: AgentStore.Store) {
@@ -169,6 +170,29 @@ test("removing an agent stops the run it is in the middle of", async () => {
   }
   expect(stored?.status).not.toBe("running")
   expect(ctx.scripted.requests.length).toBe(asked)
+})
+
+test("a removed agent takes no start from its schedule, its key or an old chat", async () => {
+  const ctx = await setup(
+    AgentStore.memory(),
+    Array.from({ length: 4 }, () => ({ text: "Done." })),
+  )
+  const created = await ctx.admin.client.agent.create({ name: "orders", prompt: "Take orders." })
+  const session = await ctx.admin.client.session.create({ agentID: created.id })
+  const key = await ctx.admin.client.agentKey.create(created.id, { name: "CI" })
+  await ctx.admin.client.trigger.create(created.id, {
+    kind: "cron",
+    schedule: "* * * * *",
+    taskTemplate: "Order",
+    runAs: ctx.admin.account.id,
+  })
+  await ctx.admin.client.agent.remove(created.id)
+
+  expect((await ctx.app.triggers.runDue(new Date(Date.now() + 120_000))).started).toEqual([])
+  const keyed = Client.create({ baseUrl: ctx.url, token: key.key })
+  await expect(keyed.run.create({ task: "hi" })).rejects.toThrow()
+  await expect(ctx.admin.client.run.create({ task: "hi", sessionID: session.id })).rejects.toThrow()
+  expect(await ctx.runs.list(10)).toEqual([])
 })
 
 test.skipIf(!process.env.XONE_TEST_DATABASE_URL)(
