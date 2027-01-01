@@ -1,5 +1,6 @@
 export * as AgentCompiler from "./agent-compiler"
 
+import { Memory } from "@xone/contracts/memory"
 import type { Agent } from "@xone/agent/agent"
 import { AgentSpec } from "@xone/agent/agent-spec"
 import type { Guard } from "@xone/agent/guard"
@@ -57,6 +58,8 @@ export interface CompileOverrides {
 
 /** Everything compiling a saved spec reads. All of it is read when an agent compiles, so changes apply to the next. */
 export interface Input {
+  /** What an agent's memory settings come to under the admin's rule. */
+  memoryFor: (agentID: string, settings: Memory.Settings) => Memory.Settings
   options: Pick<Builder.Options, "model" | "files" | "activeUser">
   definitions: Awaited<ReturnType<typeof Definitions.agents>>
   parts: ReturnType<typeof AgentParts.create>
@@ -227,7 +230,12 @@ export function create(deps: Input) {
       ? spec.tools.map((ref) => ("toolbox" in ref ? { ...ref, version: builds.get(ref.toolbox) ?? ref.version } : ref))
       : spec.tools
     const result = AgentSpec.compile(
-      { ...spec, tools, subagents: validSubagents },
+      {
+        ...spec,
+        tools,
+        subagents: validSubagents,
+        memory: deps.memoryFor(spec.id, spec.memory ?? Memory.DEFAULT_SETTINGS),
+      },
       {
         agent: (id) => targetsByID.get(id) ?? (candidate?.id === id ? candidate : specs.get(id)),
         item: catalogItem,

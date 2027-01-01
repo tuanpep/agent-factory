@@ -448,6 +448,8 @@ export interface Store {
   updateSession(sessionID: string, input: Session.UpdateInput): Promise<SessionRecord | undefined>
   /** Deletes the session, its runs and every run they delegated. Refused while one of them is running. */
   deleteSession(sessionID: string): Promise<boolean>
+  /** Deletes one run, with what it delegated. Refused while any of them is running. */
+  deleteRun(runID: string): Promise<boolean>
   /** Undefined while nothing was ever saved, which is revision 0. */
   getTaskList(sessionID: string): Promise<TaskList.Info | undefined>
   /**
@@ -664,6 +666,30 @@ export function memory(): Store {
     return run
   }
 
+  function withDelegatedIDs(roots: { info: Run.Info }[]) {
+    const ids = new Set<string>(roots.map((run) => run.info.id))
+    for (const id of ids) runs.forEach((run) => run.info.parentRunID === id && ids.add(run.info.id))
+    return ids
+  }
+
+  function refuseActive(ids: Set<string>) {
+    const active = [...ids].filter((id) => runs.get(id)!.info.status === "running")
+    if (active.length) throw new SessionActiveError(active)
+  }
+
+  function forgetRun(id: string) {
+    runs.delete(id)
+    waiting.forEach((wait, waitID) => {
+      if (wait.runID === id) waiting.delete(waitID)
+    })
+    effects.forEach(({ write }, effectID) => {
+      if (write.runID === id) effects.delete(effectID)
+    })
+    results.forEach((result, resultID) => {
+      if (result.runID === id) results.delete(resultID)
+    })
+  }
+
   return {
     create: async (input) => insert(input),
     thread: async (caller, threadID) => threads.get(requestKey(caller, threadID)),
@@ -845,27 +871,20 @@ export function memory(): Store {
     },
     async deleteSession(sessionID) {
       // The session's runs and what they delegated.
-      const doomed = new Set(
-        [...runs.values()].filter((run) => run.info.sessionID === sessionID).map((run) => run.info.id),
-      )
-      for (const id of doomed) runs.forEach((run) => run.info.parentRunID === id && doomed.add(run.info.id))
-      const active = [...doomed].filter((id) => runs.get(id)!.info.status === "running")
-      if (active.length) throw new SessionActiveError(active)
+      const doomed = withDelegatedIDs([...runs.values()].filter((run) => run.info.sessionID === sessionID))
+      refuseActive(doomed)
       if (!sessions.delete(sessionID)) return false
       threads.forEach((found, key) => found === sessionID && threads.delete(key))
       taskLists.delete(sessionID)
-      doomed.forEach((id) => {
-        runs.delete(id)
-        waiting.forEach((wait, waitID) => {
-          if (wait.runID === id) waiting.delete(waitID)
-        })
-        effects.forEach(({ write }, effectID) => {
-          if (write.runID === id) effects.delete(effectID)
-        })
-        results.forEach((result, resultID) => {
-          if (result.runID === id) results.delete(resultID)
-        })
-      })
+      doomed.forEach(forgetRun)
+      return true
+    },
+    async deleteRun(runID) {
+      const found = runs.get(runID)
+      if (!found) return false
+      const doomed = withDelegatedIDs([found])
+      refuseActive(doomed)
+      doomed.forEach(forgetRun)
       return true
     },
     getTaskList: async (sessionID) => structuredClone(taskLists.get(sessionID)),

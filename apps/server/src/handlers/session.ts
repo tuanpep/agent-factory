@@ -217,7 +217,7 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       const runs = await Store.withDelegated(app.engine.store, await engine.sessionRuns(sessionID))
       let deleted: boolean
       try {
-        deleted = await engine.deleteSession(sessionID)
+        deleted = await app.retention.actingAs(actor.id, () => engine.deleteSession(sessionID))
       } catch (cause) {
         if (!(cause instanceof Store.SessionActiveError)) throw cause
         const current = await engine.getSession(sessionID)
@@ -233,8 +233,11 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       }
       if (!deleted) return Http.error("not_found", "No session with that ID")
       await app.projects.unlink(sessionID)
-      await artifacts.deleteRuns(runs.map((run) => run.id))
-      await artifacts.deleteSessions([sessionID])
+      // A legal hold kept a copy of the chat, and its files stay with it.
+      if (!(await app.retention.retained(sessionID))) {
+        await artifacts.deleteRuns(runs.map((run) => run.id))
+        await artifacts.deleteSessions([sessionID])
+      }
       return Http.empty()
     })
 }

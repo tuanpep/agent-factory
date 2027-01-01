@@ -34,6 +34,7 @@ import { PostgresPushStore } from "@xone/builder/push-store/postgres"
 import { PostgresRateLimitStore } from "@xone/builder/rate-limit/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
 import { PostgresRunFactStore } from "@xone/builder/run-fact-store/postgres"
+import { PostgresRetentionStore } from "@xone/builder/retention-store/postgres"
 import { PostgresScoreStore } from "@xone/builder/score-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
@@ -85,6 +86,7 @@ const adapters = [
   PostgresDirectoryStore,
   PostgresAuditStreamStore,
   PostgresExternalAgentStore,
+  PostgresRetentionStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -125,6 +127,7 @@ const [
   directoryAdapter,
   auditStreamAdapter,
   externalAgentAdapter,
+  retentionAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -151,6 +154,7 @@ const connections = connectionAdapter.connect(sql)
 const workspaceStore = workspaceAdapter.connect(sql)
 const pushStore = pushAdapter.connect(sql)
 const runFacts = runFactAdapter.connect(sql)
+const retentionStore = retentionAdapter.connect(sql)
 const autonomy = autonomyAdapter.connect(sql)
 const projects = projectAdapter.connect(sql)
 const testSpend = testSpendAdapter.connect(sql)
@@ -173,7 +177,12 @@ const artifacts = Artifacts.create({
   store: PostgresArtifactStore.connect(sql),
   files,
   writes: () => activeApp?.settings.current().artifactWrites ?? initialSettings.artifactWrites,
-  retentionDays: () => activeApp?.settings.current().artifactRetentionDays ?? initialSettings.artifactRetentionDays,
+  // The older files age limit stops once a retention policy is saved, and waits while a legal hold stands.
+  retentionDays: () =>
+    activeApp?.retention.governs()
+      ? undefined
+      : (activeApp?.settings.current().artifactRetentionDays ?? initialSettings.artifactRetentionDays),
+  keep: async () => !activeApp || (await activeApp.retention.legacyPaused()),
   ...(linkSecret ? { linkSecret } : {}),
   report: (entry) => console.info("artifact", entry),
 })
@@ -210,6 +219,7 @@ const application = await Server.compose(config, {
   runFacts,
   directoryStore,
   auditStream,
+  retention: retentionStore,
   files,
   artifacts,
   env: process.env,
@@ -254,6 +264,10 @@ void artifacts.sweep()
 const artifactSweep = setInterval(() => void artifacts.sweep(), Artifacts.SWEEP_MS)
 // Runs whose process died continue from their last checkpoint; those without one are closed as interrupted.
 // A process that just died still holds its lease, so its runs are picked up by a later sweep.
+// A restored database backup gets later deletions applied again before anyone can sign in. A list that cannot be read
+// stops the start.
+const replayed = await app.retention.replay()
+if (replayed) console.log(`Deleted ${replayed} item(s) again that were deleted after the restored backup.`)
 const recovered = await app.engine.recover({ resume: app.settings.current().recovery.resume })
 metrics.recovered(recovered)
 // The lease is renewed on its own timer, not by the sweep below, using the live settings lease length.

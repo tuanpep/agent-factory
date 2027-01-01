@@ -18,6 +18,7 @@ const {
   memory,
   approval,
   project,
+  retention,
 } = Api.routes;
 
 /** Every call Chat makes. Building agents, the registry and the ceiling are Studio's, so they are not forwarded. */
@@ -125,6 +126,7 @@ const allowed = [
   memory.export,
   memory.preferences,
   memory.updatePreferences,
+  retention.memoryRule,
 ].map((route) => ({
   method: route.method,
   pattern: new RegExp(`^${route.path.replace(/:\w+/g, "[\\w-]+")}$`),
