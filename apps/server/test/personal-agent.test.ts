@@ -371,7 +371,12 @@ test.each(STORES)(
     await expect(w.make(w.ada.account.id)).rejects.toThrow("switched off")
 
     await w.allow([w.team.id])
-    expect(await w.ada.client.agent.personalRights()).toEqual({ create: true, submit: true, schedule: true })
+    expect(await w.ada.client.agent.personalRights()).toEqual({
+      create: true,
+      submit: true,
+      schedule: true,
+      teams: [{ id: w.team.id, name: w.team.name }],
+    })
     expect(await w.bob.client.agent.personalRights()).toMatchObject({ create: false })
     await expect(w.make(w.bob.account.id)).rejects.toThrow("switched off")
     await specOf(w.make(w.ada.account.id))

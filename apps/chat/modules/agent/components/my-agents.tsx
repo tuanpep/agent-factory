@@ -11,6 +11,7 @@ import {
   Title,
 } from "@mantine/core";
 import type { PersonalAgent } from "@xone/contracts/personal-agent";
+import type { Promotion } from "@xone/contracts/promotion";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
@@ -21,6 +22,9 @@ export function MyAgents() {
   const t = useTranslations("Maker");
   const [mine, setMine] = useState<PersonalAgent.Summary[]>([]);
   const [canCreate, setCanCreate] = useState(false);
+  const share = useTranslations("Share");
+  /** The newest sharing request of each agent. */
+  const [sharing, setSharing] = useState(new Map<string, Promotion.State>());
 
   useEffect(() => {
     let current = true;
@@ -30,7 +34,21 @@ export function MyAgents() {
       .catch(() => undefined);
     client.personalAgent
       .list()
-      .then((found) => current && setMine(found))
+      .then(async (found) => {
+        if (!current) return;
+        setMine(found);
+        if (!found.length) return;
+        // Newest first, so the first of each agent wins.
+        const requests = await client.promotion.list();
+        if (current)
+          setSharing(
+            new Map(
+              requests
+                .toReversed()
+                .map((entry) => [entry.agentID, entry.state]),
+            ),
+          );
+      })
       .catch(() => undefined);
     return () => {
       current = false;
@@ -53,7 +71,16 @@ export function MyAgents() {
           <Stack gap="xs">
             <Group justify="space-between">
               <Text fw={600}>{agent.name}</Text>
-              <Badge variant="light">{t("personal")}</Badge>
+              <Group gap="xs">
+                {sharing.has(agent.id) ? (
+                  <Badge variant="outline">
+                    {t("sharing", {
+                      state: share(`states.${sharing.get(agent.id)!}`),
+                    })}
+                  </Badge>
+                ) : null}
+                <Badge variant="light">{t("personal")}</Badge>
+              </Group>
             </Group>
             {agent.description ? (
               <Text size="sm">{agent.description}</Text>

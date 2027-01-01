@@ -92,6 +92,9 @@ export function PromotionSummary({ promotion }: { promotion: Promotion.Info }) {
           </Text>
           <Text size="sm">{t(`audience.${promotion.audience.kind}`)}</Text>
         </Section>
+        <Section title={t("description")}>
+          <Text size="sm">{spec.description || t("none")}</Text>
+        </Section>
         <Section title={t("instructions")}>
           <Code block style={{ whiteSpace: "pre-wrap" }}>
             {spec.prompt || t("none")}
@@ -106,6 +109,28 @@ export function PromotionSummary({ promotion }: { promotion: Promotion.Info }) {
           <Text size="sm">
             {changes.map((ability) => ability.name).join(", ") || t("none")}
           </Text>
+        </Section>
+        <Section title={t("examples")}>
+          {promotion.candidate.cases.length === 0 && (
+            <Text size="sm">{t("none")}</Text>
+          )}
+          {promotion.candidate.cases.map((testCase, index) => (
+            <Stack key={index} gap={2}>
+              <Text size="sm" fw={500}>
+                {testCase.name}
+              </Text>
+              {[
+                testCase.task,
+                ...(testCase.conversation?.type === "scripted"
+                  ? testCase.conversation.turns
+                  : []),
+              ].map((message, at) => (
+                <Text key={at} size="sm" style={{ whiteSpace: "pre-wrap" }}>
+                  {message}
+                </Text>
+              ))}
+            </Stack>
+          ))}
         </Section>
         <Section title={t("results")}>
           <PromotionResults promotion={promotion} />

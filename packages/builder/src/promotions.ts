@@ -100,6 +100,9 @@ const OPENERS = new RegExp(
   "u",
 )
 
+/** What cleaning a personal agent found. Its abilities are read from the definition when shown. */
+type Found = Omit<Promotion.Preview, "abilities">
+
 interface Cleaner {
   clean: (text: string, field: string, guess: boolean) => string
   flags: Promotion.Flag[]
@@ -252,7 +255,7 @@ export async function create(deps: Input) {
     raw: Promotion.RequestInput,
     actor: Auth.Actor,
   ): Promise<
-    Result<{ input: ReturnType<typeof Promotion.RequestInput.parse>; preview: Promotion.Preview }> | undefined
+    Result<{ input: ReturnType<typeof Promotion.RequestInput.parse>; preview: Found }> | undefined
   > {
     const spec = deps.spec(agentID)
     if (!spec || deps.personal.owner(agentID) !== actor.id) return undefined
@@ -351,9 +354,15 @@ export async function create(deps: Input) {
     }
   }
 
-  async function preview(agentID: string, raw: Promotion.RequestInput, actor: Auth.Actor) {
+  async function preview(
+    agentID: string,
+    raw: Promotion.RequestInput,
+    actor: Auth.Actor,
+  ): Promise<Result<Promotion.Confirmation> | undefined> {
     const built = await build(agentID, raw, actor)
-    return built && "preview" in built ? built.preview : built
+    if (!built || !("preview" in built)) return built
+    const { candidate } = built.preview
+    return { ...built.preview, abilities: deps.abilities(candidate.spec), digest: Hash.sha256(candidate) }
   }
 
   async function submit(
@@ -364,41 +373,70 @@ export async function create(deps: Input) {
     const built = await build(agentID, raw, actor)
     if (!built || !("preview" in built)) return built
     const { input, preview: found } = built
+    if (input.digest && input.digest !== Hash.sha256(found.candidate))
+      return {
+        conflict: {
+          fields: [{ path: ["digest"], message: "What would be shared changed since you looked. Look again." }],
+          current: undefined,
+        },
+      }
+    const open = [...records.values()].find(
+      (record) => record.agentID === agentID && AgentRequestStore.OPEN.includes(record.state),
+    )
+    if (open && (open.state !== "changes" || open.requesterID !== actor.id))
+      return { errors: [{ path: ["agentID"], message: "This agent is already waiting for a decision" }] }
     const frozen = deps.freeze(found.candidate.spec)
     if ("errors" in frozen) return frozen
-    const record: Row = {
-      id: Id.create("promotion"),
-      kind: "promotion",
-      agentID,
-      requesterID: actor.id,
-      state: "pending",
-      revision: 1,
-      reviewerID: null,
-      createdAt: new Date().toISOString(),
-      decidedAt: null,
-      data: {
-        audience: input.audience,
-        ownerID: input.ownerID,
-        backupOwnerID: input.backupOwnerID,
-        name: input.name,
-        purpose: input.purpose,
-        ...found,
-        contributions: [],
-        results: null,
-        note: null,
-        digest: frozen.digest,
-      },
+    const data: Row["data"] = {
+      audience: input.audience,
+      ownerID: input.ownerID,
+      backupOwnerID: input.backupOwnerID,
+      name: input.name,
+      purpose: input.purpose,
+      ...found,
+      // A budget a builder set stays. Who contributed stays too, so they still cannot approve it.
+      candidate: { ...found.candidate, budget: open?.data.candidate.budget ?? null },
+      contributions: open?.data.contributions ?? [],
+      results: null,
+      note: null,
+      digest: frozen.digest,
     }
+    const record: Row = open
+      ? { ...open, state: "pending", reviewerID: null, decidedAt: null, data }
+      : {
+          id: Id.create("promotion"),
+          kind: "promotion",
+          agentID,
+          requesterID: actor.id,
+          state: "pending",
+          revision: 1,
+          reviewerID: null,
+          createdAt: new Date().toISOString(),
+          decidedAt: null,
+          data,
+        }
+    // Answering asked changes keeps the request, its ID and its history.
+    const saved = open ? await save(record) : await insert(record)
+    if ("errors" in saved || "conflict" in saved) return saved
+    await deps.recordConfig(
+      "config.agent.promotion_requested",
+      actor.id,
+      agentID,
+      saved.revision,
+      Hash.sha256(data.candidate),
+    )
+    await deps.notify(saved)
+    return view(saved, actor)
+  }
+
+  async function insert(record: Row): Promise<Row | { errors: FieldError[] }> {
     try {
       await deps.store.insert(record)
     } catch (cause) {
       if (!(cause instanceof Revision.ConflictError)) throw cause
       return { errors: [{ path: ["agentID"], message: "This agent is already waiting for a decision" }] }
     }
-    remember(record)
-    await deps.recordConfig("config.agent.promotion_requested", actor.id, agentID, 1, Hash.sha256(found.candidate))
-    await deps.notify(record)
-    return view(record, actor)
+    return remember(record)
   }
 
   async function save(record: Row): Promise<Row | { conflict: { fields: FieldError[]; current: unknown } }> {

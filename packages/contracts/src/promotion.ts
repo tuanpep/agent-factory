@@ -64,6 +64,8 @@ export const RequestInput = z.strictObject({
   examples: z.array(Example).max(20).default([]),
   /** Flags the creator confirms may stay. Every other one is removed. */
   keep: z.array(z.string()).max(500).default([]),
+  /** The `digest` of the preview the creator confirmed. Sending refuses when the agent or a chat changed since. */
+  digest: z.string().optional(),
 })
 export type RequestInput = z.input<typeof RequestInput>
 
@@ -82,8 +84,14 @@ export const Preview = z.object({
   flags: z.array(Flag),
   /** What the new audience will not have access to. */
   warnings: z.array(z.string()),
+  /** What the candidate can read and change. */
+  abilities: z.array(Ability),
 })
 export type Preview = z.infer<typeof Preview>
+
+/** What the creator confirms before sending. */
+export const Confirmation = Preview.extend({ digest: z.string() })
+export type Confirmation = z.infer<typeof Confirmation>
 
 /** A builder's change to a submitted candidate. Fields left out stay as they are. */
 export const UpdateInput = z.strictObject({
@@ -149,8 +157,6 @@ export const Info = Preview.extend({
   contributions: z.array(Contribution),
   ownerName: z.string(),
   backupOwnerName: z.string().nullable(),
-  /** What the candidate can read and change. */
-  abilities: z.array(Ability),
   results: Results.nullable(),
   /** True when the results ran on the current revision and every case passed. */
   ready: z.boolean(),

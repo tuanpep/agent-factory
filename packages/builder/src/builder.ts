@@ -28,6 +28,7 @@ import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { AgentRelease } from "@xone/contracts/agent-release"
 import { AgentTest } from "@xone/contracts/agent-test"
 import { Api } from "@xone/contracts/api"
+import { Id } from "@xone/contracts/id"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import { Approval } from "@xone/contracts/approval"
@@ -1536,6 +1537,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     settings: async () => (await options.registry.state()).settings.value,
     refreshTeams: () => workspaces.refresh(),
     inTeam: (teamID, userID) => workspaces.inTeam(teamID, userID),
+    teamsOf: (userID) =>
+      workspaces.allTeams().flatMap((team) =>
+        team.memberIDs.includes(userID) ? [{ id: Id.Team.parse(team.id), name: team.name }] : [],
+      ),
   })
   const access = AgentAccess.create({
     maintainers: agentMaintainers,

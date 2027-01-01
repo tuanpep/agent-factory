@@ -575,7 +575,8 @@
     "chat": "Start a chat",
     "edit": "Edit",
     "mine": "My agents",
-    "personal": "Personal"
+    "personal": "Personal",
+    "sharing": "Sharing: {state}"
   },
   "Schedules": {
     "title": "Schedules",
@@ -642,6 +643,80 @@
       "limits": "Limits",
       "contactID": "Who to contact",
       "measures": "How success is measured"
+    },
+    "answerChanges": "Answer and send again"
+  },
+  "Share": {
+    "section": "Sharing",
+    "title": "Share more widely",
+    "action": "Share more widely",
+    "answer": "Answer and send again",
+    "withdraw": "Withdraw",
+    "chat": "Start a chat",
+    "back": "Back to the agent",
+    "loading": "Loading",
+    "notAllowed": "You cannot share agents. An admin can add your team to the personal agent setting.",
+    "reviewerSaid": "Reviewer: {note}",
+    "replaces": "Sending again replaces the version under review with your agent as it is now.",
+    "changed": "What would be shared changed since you looked. Check it again.",
+    "audience": "Who can use it",
+    "company": "Everyone in the company",
+    "team": "Team {name}",
+    "owner": "Owner",
+    "backup": "Backup owner",
+    "name": "Name",
+    "purpose": "Purpose",
+    "examples": "Test examples",
+    "examplesHint": "Pick past chats to test the shared agent with. Only your messages are used. Without any, a builder has to add tests before it can be approved.",
+    "noChats": "You have no chats with this agent.",
+    "review": "Review what will be shared",
+    "shared": "What will be shared",
+    "warnings": "Check these",
+    "people": "People",
+    "ownerIs": "Owner: {name}",
+    "backupIs": "Backup owner: {name}",
+    "description": "Description",
+    "instructions": "Instructions",
+    "reads": "Can read",
+    "writes": "Can change",
+    "knowledge": "Knowledge",
+    "tier": "Proposed risk tier",
+    "tiers": {
+      "read-only": "Read only",
+      "assisted": "Assisted",
+      "sensitive": "Sensitive"
+    },
+    "none": "None",
+    "apply": "Update example",
+    "found": "Personal text found",
+    "foundHint": "It is removed unless you keep it.",
+    "keep": "Keep \"{text}\" in {field}",
+    "fields": {
+      "prompt": "instructions",
+      "description": "description",
+      "name": "name",
+      "purpose": "purpose",
+      "example": "example {number}"
+    },
+    "private": "What stays private",
+    "dropped": {
+      "conversations": "Your conversations",
+      "memory": "What the agent remembers",
+      "connections": "Your connections",
+      "knowledge": "Private knowledge",
+      "toolbox": "Private tools",
+      "schedules": "Your schedules",
+      "tests": "Your earlier tests",
+      "versions": "Earlier versions"
+    },
+    "send": "Confirm and send",
+    "edit": "Change choices",
+    "states": {
+      "pending": "Waiting for a decision",
+      "changes": "Changes asked",
+      "approved": "Approved and shared",
+      "rejected": "Rejected",
+      "withdrawn": "Withdrawn"
     }
   }
 }

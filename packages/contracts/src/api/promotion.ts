@@ -10,7 +10,7 @@ export const promotion = {
     method: "POST",
     path: "/api/agents/:agentID/promotion/preview",
     body: Promotion.RequestInput,
-    response: Promotion.Preview,
+    response: Promotion.Confirmation,
   },
   submit: {
     method: "POST",

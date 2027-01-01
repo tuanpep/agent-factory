@@ -53,8 +53,11 @@ test("someone who never used Studio makes, tries, saves and schedules an agent",
 
   await page.goto("/directory");
   await expect(page.getByText("Returns helper")).toBeVisible();
+  // Other specs keep agents of Sam's too, so the label is read from this one's card.
   await expect(
-    page.getByText(en.Maker.personal, { exact: true }),
+    page
+      .locator(".mantine-Card-root", { hasText: "Returns helper" })
+      .getByText(en.Maker.personal, { exact: true }),
   ).toBeVisible();
 });
 

@@ -34,6 +34,7 @@ export interface Input {
   /** Read again before each check, for the same reason. */
   refreshTeams: () => Promise<void>
   inTeam: (teamID: string, userID: string) => boolean
+  teamsOf: (userID: string) => PersonalAgent.Rights["teams"]
 }
 
 /**
@@ -71,7 +72,8 @@ export function create(deps: Input) {
     allowed,
     rights: async (userID: string): Promise<PersonalAgent.Rights> => {
       const may = await allowed(userID)
-      return { create: may, submit: may, schedule: may, ...(may ? {} : { message: REFUSAL }) }
+      const teams = deps.teamsOf(userID)
+      return { create: may, submit: may, schedule: may, teams, ...(may ? {} : { message: REFUSAL }) }
     },
     require: async (userID: string, _right: Right) => {
       if (!(await allowed(userID))) throw new Access.ForbiddenError(REFUSAL)

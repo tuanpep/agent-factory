@@ -126,6 +126,14 @@ export function RequestsPage() {
                 {entry.candidate.spec.prompt}
               </Text>
             ) : null}
+            {entry.state === "changes" ? (
+              <Anchor
+                size="sm"
+                href={`/agents/${encodeURIComponent(entry.agentID)}/share`}
+              >
+                {t("answerChanges")}
+              </Anchor>
+            ) : null}
             {entry.state === "pending" || entry.state === "changes" ? (
               <Button
                 variant="default"

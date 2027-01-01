@@ -575,7 +575,8 @@
     "chat": "Bắt đầu trò chuyện",
     "edit": "Sửa",
     "mine": "Trợ lý của tôi",
-    "personal": "Cá nhân"
+    "personal": "Cá nhân",
+    "sharing": "Chia sẻ: {state}"
   },
   "Schedules": {
     "title": "Lịch chạy",
@@ -642,6 +643,80 @@
       "limits": "Giới hạn",
       "contactID": "Người liên hệ",
       "measures": "Thước đo thành công"
+    },
+    "answerChanges": "Trả lời và gửi lại"
+  },
+  "Share": {
+    "section": "Chia sẻ",
+    "title": "Chia sẻ rộng hơn",
+    "action": "Chia sẻ rộng hơn",
+    "answer": "Trả lời và gửi lại",
+    "withdraw": "Rút yêu cầu",
+    "chat": "Bắt đầu trò chuyện",
+    "back": "Quay lại tác tử",
+    "loading": "Đang tải",
+    "notAllowed": "Bạn chưa được chia sẻ tác tử. Quản trị viên có thể thêm nhóm của bạn vào cài đặt tác tử cá nhân.",
+    "reviewerSaid": "Người duyệt: {note}",
+    "replaces": "Gửi lại sẽ thay phiên bản đang duyệt bằng tác tử của bạn hiện tại.",
+    "changed": "Nội dung sẽ chia sẻ đã thay đổi kể từ lúc bạn xem. Hãy kiểm tra lại.",
+    "audience": "Ai được dùng",
+    "company": "Mọi người trong công ty",
+    "team": "Nhóm {name}",
+    "owner": "Người phụ trách",
+    "backup": "Người phụ trách dự phòng",
+    "name": "Tên",
+    "purpose": "Mục đích",
+    "examples": "Ví dụ kiểm thử",
+    "examplesHint": "Chọn các cuộc trò chuyện cũ để kiểm thử tác tử được chia sẻ. Chỉ dùng tin nhắn của bạn. Nếu không chọn, người xây dựng phải thêm bài kiểm thử thì mới được duyệt.",
+    "noChats": "Bạn chưa trò chuyện với tác tử này.",
+    "review": "Xem nội dung sẽ chia sẻ",
+    "shared": "Nội dung sẽ được chia sẻ",
+    "warnings": "Cần kiểm tra",
+    "people": "Con người",
+    "ownerIs": "Người phụ trách: {name}",
+    "backupIs": "Dự phòng: {name}",
+    "description": "Mô tả",
+    "instructions": "Chỉ dẫn",
+    "reads": "Được đọc",
+    "writes": "Được thay đổi",
+    "knowledge": "Kho tri thức",
+    "tier": "Mức rủi ro đề xuất",
+    "tiers": {
+      "read-only": "Chỉ đọc",
+      "assisted": "Có hỗ trợ",
+      "sensitive": "Nhạy cảm"
+    },
+    "none": "Không có",
+    "apply": "Cập nhật ví dụ",
+    "found": "Phát hiện nội dung cá nhân",
+    "foundHint": "Sẽ bị xóa trừ khi bạn chọn giữ lại.",
+    "keep": "Giữ \"{text}\" trong {field}",
+    "fields": {
+      "prompt": "chỉ dẫn",
+      "description": "mô tả",
+      "name": "tên",
+      "purpose": "mục đích",
+      "example": "ví dụ {number}"
+    },
+    "private": "Nội dung vẫn riêng tư",
+    "dropped": {
+      "conversations": "Các cuộc trò chuyện của bạn",
+      "memory": "Những gì tác tử ghi nhớ",
+      "connections": "Kết nối của bạn",
+      "knowledge": "Tri thức riêng tư",
+      "toolbox": "Công cụ riêng tư",
+      "schedules": "Lịch chạy của bạn",
+      "tests": "Các bài kiểm thử cũ",
+      "versions": "Các phiên bản cũ"
+    },
+    "send": "Xác nhận và gửi",
+    "edit": "Đổi lựa chọn",
+    "states": {
+      "pending": "Đang chờ quyết định",
+      "changes": "Được yêu cầu sửa",
+      "approved": "Đã duyệt và chia sẻ",
+      "rejected": "Bị từ chối",
+      "withdrawn": "Đã rút"
     }
   }
 }

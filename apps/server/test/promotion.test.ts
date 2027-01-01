@@ -302,6 +302,34 @@ describe.each(adapters)("promotion (%s)", (_name, open) => {
     expect(inbox.items.find((item) => item.request)?.request).toMatchObject({ state: "approved", kind: "promotion" })
   }, 30_000)
 
+  test("answering asked changes keeps the request, and only what was confirmed is sent", async () => {
+    const w = await world(await open())
+    const spec = await w.make()
+    const chat = await w.chat(spec.id, "Where is my order?")
+    const request = w.request([{ sessionID: chat.sessionID }])
+    const preview = await w.ada.client.promotion.preview(spec.id, request)
+    const first = await w.ada.client.promotion.submit(spec.id, { ...request, digest: preview.digest })
+    expect(first.candidate).toEqual(preview.candidate)
+    expect(first.abilities).toEqual(preview.abilities)
+    const changed = await w.builder.client.promotion.update(first.id, { expectedRevision: 1, prompt: "Be brief." })
+    await w.admin.client.promotion.decide(first.id, {
+      decision: "changes",
+      expectedRevision: changed.revision,
+      note: "Say who it is for.",
+    })
+    await expect(
+      w.ada.client.promotion.submit(spec.id, { ...request, purpose: "Other.", digest: "stale" }),
+    ).rejects.toMatchObject({ status: 409 })
+    const again = await w.ada.client.promotion.submit(spec.id, request)
+    expect(again).toMatchObject({ id: first.id, state: "pending", note: null })
+    // The builder who edited it is still a contributor.
+    expect(again.contributions.map((entry) => entry.userID)).toEqual([w.builder.account.id])
+    const tested = await w.admin.client.promotion.test(first.id, { model: "scripted" })
+    await expect(
+      w.builder.client.promotion.decide(first.id, { decision: "approve", expectedRevision: tested.revision }),
+    ).rejects.toThrow()
+  }, 30_000)
+
   test("two approvers make one decision, a taken name must change, and a rejection changes nothing", async () => {
     const w = await world(await open())
     await w.admin.client.agent.create({

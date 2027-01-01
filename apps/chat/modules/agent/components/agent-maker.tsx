@@ -16,12 +16,13 @@ import {
 } from "@mantine/core";
 import type { PersonalAgent } from "@xone/contracts/personal-agent";
 import { useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { client } from "@/modules/auth/client";
 import { errorMessage } from "../lib/format";
 import { FROM_KEY } from "../lib/personal-agent";
 import { AgentSchedules } from "./agent-schedules";
+import { ShareStatus } from "./share-status";
 
 const POLL_MS = 1000;
 const POLLS = 60;
@@ -96,6 +97,9 @@ export function AgentMaker({ agentID }: { agentID?: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [blocked, setBlocked] = useState(false);
+  /** Shared with others now, so no longer a personal agent to edit here. */
+  const [shared, setShared] = useState(false);
+  const onShared = useCallback(() => setShared(true), []);
   /** The conversation a trial ran in, removed with the trial. */
   const session = useRef<string | null>(null);
   const alive = useRef(true);
@@ -272,7 +276,7 @@ export function AgentMaker({ agentID }: { agentID?: string }) {
         <Title order={1}>{agentID ? t("editTitle") : t("title")}</Title>
         <Anchor href="/directory">{t("back")}</Anchor>
       </Group>
-      {error ? <Alert color="red">{error}</Alert> : null}
+      {error && !shared ? <Alert color="red">{error}</Alert> : null}
       {!resources && !blocked ? <Loader aria-label={t("loading")} /> : null}
       {resources && !agentID ? (
         <Stack gap="xs">
@@ -297,7 +301,7 @@ export function AgentMaker({ agentID }: { agentID?: string }) {
           </Group>
         </Stack>
       ) : null}
-      {draft && resources ? (
+      {draft && resources && !shared ? (
         <>
           <TextInput
             label={t("name")}
@@ -450,7 +454,10 @@ export function AgentMaker({ agentID }: { agentID?: string }) {
           </Group>
         </>
       ) : null}
-      {agentID && detail ? <AgentSchedules agentID={agentID} /> : null}
+      {agentID ? <ShareStatus agentID={agentID} onShared={onShared} /> : null}
+      {agentID && detail && !shared ? (
+        <AgentSchedules agentID={agentID} />
+      ) : null}
     </Stack>
   );
 }

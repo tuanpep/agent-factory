@@ -12,6 +12,8 @@ export const Rights = z.object({
   schedule: z.boolean(),
   /** Who can change this, when something is refused. */
   message: z.string().optional(),
+  /** The person's own teams, which an agent may be shared with. */
+  teams: z.array(z.object({ id: Id.Team, name: z.string() })).default([]),
 })
 export type Rights = z.infer<typeof Rights>
 
