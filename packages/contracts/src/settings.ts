@@ -111,6 +111,14 @@ const ServiceUrl = z
   }, "Use an http(s) URL without credentials")
 
 export const Info = z.object({
+  /** The company directory's SCIM sync. A dry run lists what it would change and changes nothing. */
+  scim: z
+    .object({
+      dryRun: z.boolean().default(true),
+      /** Whether the directory may give the admin role, to a person or through a group, and adopt admin accounts. */
+      allowAdmin: z.boolean().default(false),
+    })
+    .prefault({}),
   /** Step limit for agents that do not set their own. */
   maxSteps: z.number().int().positive().default(10),
   /** Hard ceiling for any agent's step limit; compile clamps larger values with a warning. */

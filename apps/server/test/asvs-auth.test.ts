@@ -191,7 +191,10 @@ test("cookie-authenticated unsafe routes require an allowed Origin (CSRF), while
   expect(login.status).toBe(200)
   expect(await login.text()).not.toContain(jar.cookie("xone_session")!)
 
-  const routes = Policy.all().filter((route) => UNSAFE.has(route.method) && Policy.MATRIX[route.key] !== "public")
+  // Directory routes never accept a cookie, so there is no cookie write to forge.
+  const routes = Policy.all().filter(
+    (route) => UNSAFE.has(route.method) && !["public", "directory"].includes(Policy.MATRIX[route.key]!),
+  )
   expect(routes.length).toBeGreaterThan(20)
   for (const route of routes) {
     const pathname = route.path.replace(/:\w+/g, "sample")

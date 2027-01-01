@@ -59,6 +59,7 @@ export const prefixes = {
   workspaceInvite: "win",
   inbox: "ibx",
   accessRequest: "acr",
+  directoryGroup: "dgr",
 } as const
 export type Kind = keyof typeof prefixes
 

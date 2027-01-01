@@ -12,6 +12,7 @@ import { Builder } from "@xone/builder/builder"
 import { HttpChannel } from "@xone/builder/channel/http"
 import { ChannelStore } from "@xone/builder/channel-store"
 import { Channels } from "@xone/builder/channels"
+import { DirectoryStore } from "@xone/builder/directory-store"
 import { IdentityStore } from "@xone/builder/identity-store"
 import type { Mailer } from "@xone/builder/mailer"
 import { Push } from "@xone/builder/push"
@@ -39,6 +40,7 @@ import { Middleware } from "./auth/middleware"
 import { OAuth } from "./auth/oauth"
 import { OAuthClient } from "./auth/oauth-client"
 import { Policy } from "./auth/policy"
+import { Session } from "./auth/session"
 import { SecretUses } from "./auth/secret-uses"
 import { Bootstrap } from "./bootstrap"
 import { agentHandlers } from "./handlers/agent"
@@ -77,6 +79,8 @@ import { usageHandlers } from "./handlers/usage"
 import { inboxHandlers } from "./handlers/inbox"
 import { waitHandlers } from "./handlers/wait"
 import { writeHandlers } from "./handlers/write"
+import { directorySyncHandlers } from "./handlers/directory-sync"
+import { ScimHandlers } from "./scim/handlers"
 import { runAsHandlers, userHandlers } from "./handlers/user"
 import { Http } from "./http"
 import { A2aPush } from "./a2a/push"
@@ -124,6 +128,7 @@ type Application = {
   builder: Builder.Info
   artifacts: Artifacts.Service
   identity: IdentityStore.Store
+  directory: DirectoryStore.Store
   resolveSecret: (name: string, pinned?: string) => Promise<string | undefined>
   /** Active admins who have a secret of that name. */
   holders: (name: string) => Promise<string[]>
@@ -170,6 +175,7 @@ export async function compose(
     artifacts,
     identity = IdentityStore.memory(),
     secretStore: configuredSecretStore,
+    directoryStore = DirectoryStore.memory(),
     secretKeyring,
     audit = AuditStore.memory(),
     rateLimit = RateLimit.memory(),
@@ -321,6 +327,7 @@ export async function compose(
     audit,
     providers,
     connections,
+    directoryStore,
     secretStore,
     secretKeyring,
     resolveSecret: (name) => resolveSecret(name),
@@ -409,6 +416,7 @@ export async function compose(
     builder,
     artifacts,
     identity: liveIdentity,
+    directory: directoryStore,
     resolveSecret,
     holders,
     sealedStores: {
@@ -444,6 +452,7 @@ export function create(
     builder: app,
     artifacts,
     identity,
+    directory,
     resolveSecret,
     holders,
     sealedStores,
@@ -502,6 +511,15 @@ export function create(
           allowedHosts,
           session: sessionSettings,
           agentKeys: app.agentKeys,
+          directory: async (token) => {
+            const credential = await directory.credential()
+            const hash = Session.hashToken(token)
+            if (credential?.tokenHash !== hash) return false
+            const now = new Date()
+            if (!credential.lastUsedAt || now.getTime() - Date.parse(credential.lastUsedAt) >= 60_000)
+              await directory.touchCredential(hash, now.toISOString())
+            return true
+          },
           mcpResource,
           mcpClients: mcpClients.accepted,
           signInResource: () => OAuth.signInResource(app.settings.current(), mcpResource),
@@ -570,13 +588,22 @@ export function create(
           ownedSecretUses: (userID) => app.secrets.ownerUses(userID),
           purgeSecrets: (userID, actor) => app.secrets.purgeOwner(userID, actor),
           joined: (userID, role) => app.workspaces.joinDefault(userID, role),
-          left: (userID) => app.workspaces.removeUser(userID),
+          left: async (userID) => {
+            await directory.removeUser(userID)
+            await app.workspaces.removeUser(userID)
+          },
+          switched: async (userID) => {
+            const link = (await directory.users()).find((item) => item.userID === userID)
+            if (link?.disabledByDirectory) await directory.putUser({ ...link, disabledByDirectory: false })
+          },
           disabled: async (userID, actor) => {
             await app.agentRecords.handOver(userID, actor)
           },
         }),
       )
       .route("/", workspaceHandlers(app, identity, { audit, mailer, publicUrl }))
+      .route("/", directorySyncHandlers({ store: directory, identity, app, audit }))
+      .route("/", ScimHandlers.create({ store: directory, identity, app, audit, secretUses }))
       .route("/", runAsHandlers(identity))
       .route("/", secretHandlers(app, { secretUses }))
       .route("/", keyringHandlers(app, { stores: sealedStores, box: secretBox, audit }))
