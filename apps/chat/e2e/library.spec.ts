@@ -70,7 +70,7 @@ test("library has recents, artifacts and chats tabs with search, filters and dow
       case "/api/agents":
         return route.fulfill({ json: [agent, researcher] });
       case "/api/runs":
-        return route.fulfill({ json: [] });
+        return route.fulfill({ json: { items: [], nextCursor: null } });
       case "/api/sessions": {
         sessionRequests.push(url);
         const q = (url.searchParams.get("q") ?? "").toLowerCase();
@@ -145,6 +145,7 @@ test("library has recents, artifacts and chats tabs with search, filters and dow
   });
   await expect(view).toContainText(entry.filename);
   await expect(view).toContainText(`${agent.name} · 10 B`);
+  await expect(view.getByText(en.Agent.aiGeneratedFile)).toBeVisible();
 
   await page.getByRole("tab", { name: en.Agent.libraryArtifacts }).click();
   await expect(download).toBeVisible();

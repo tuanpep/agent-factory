@@ -19,7 +19,7 @@ export function registryHandlers(app: Builder.Info, identity?: IdentityStore.Sto
       if ("response" in query) return query.response
       const lookup = await names()
       return Http.json(
-        registry.list(query.data).map((summary) => ({
+        registry.list(query.data, Middleware.actorOf(c)).map((summary) => ({
           ...summary,
           ...(summary.maintainers === undefined
             ? {}
@@ -32,13 +32,24 @@ export function registryHandlers(app: Builder.Info, identity?: IdentityStore.Sto
         })),
       )
     })
+    .get(Api.routes.registry.items.path, async (c) => {
+      const query = Http.query(c.req.raw, Api.routes.registry.items.query)
+      if ("response" in query) return query.response
+      const lookup = await names()
+      const actor = Middleware.actorOf(c)
+      return Http.json(
+        registry
+          .list({ workspaceID: query.data.workspaceID }, actor)
+          .map(({ id }) => namedItem(registry.get(id, actor)!, lookup)),
+      )
+    })
     .post(Api.routes.registry.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.registry.create.body)
       if ("response" in input) return input.response
       return savedItem(await registry.create(input.data, Middleware.actorOf(c)), await names(), 201)
     })
     .get(Api.routes.registry.get.path, async (c) => {
-      const item = registry.get(c.req.param("itemID"))
+      const item = registry.get(c.req.param("itemID"), Middleware.actorOf(c))
       return item ? Http.json(namedItem(item, await names())) : missing()
     })
     .put(Api.routes.registry.update.path, async (c) => {
@@ -131,7 +142,11 @@ export function registryHandlers(app: Builder.Info, identity?: IdentityStore.Sto
       const result = await registry.testGuardrail(c.req.param("itemID"), input.data)
       return result ? Http.json(result) : Http.error("not_found", "No guardrail with that ID")
     })
-    .get(Api.routes.registry.categories.path, () => Http.json(registry.categories()))
+    .get(Api.routes.registry.categories.path, (c) => {
+      const query = Http.query(c.req.raw, Api.routes.registry.categories.query)
+      if ("response" in query) return query.response
+      return Http.json(registry.categories(Middleware.actorOf(c), query.data.workspaceID))
+    })
     .post(Api.routes.registry.upload.path, async (c) => {
       // Required: a page on another site cannot send a custom header without a preflight, which this server refuses.
       const header = c.req.header(Api.FILE_NAME_HEADER)
@@ -144,11 +159,7 @@ export function registryHandlers(app: Builder.Info, identity?: IdentityStore.Sto
         return Http.error("bad_request", "Send the file itself as the body, not a form")
       const bytes = new Uint8Array(await c.req.arrayBuffer())
       if (!bytes.byteLength) return Http.error("bad_request", "The file is empty")
-      const saved = await registry.upload(
-        c.req.param("itemID"),
-        { name, contentType, bytes },
-        Middleware.actorOf(c),
-      )
+      const saved = await registry.upload(c.req.param("itemID"), { name, contentType, bytes }, Middleware.actorOf(c))
       if (!saved) return Http.error("not_found", "No skill with that ID")
       if ("conflict" in saved) return Http.conflict(saved.conflict.fields, saved.conflict.current)
       return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.file, 201)
@@ -168,11 +179,7 @@ export function registryHandlers(app: Builder.Info, identity?: IdentityStore.Sto
       return text === undefined ? Http.error("not_found", "No file with that ID") : Http.json({ text })
     })
     .delete(Api.routes.registry.removeFile.path, async (c) => {
-      const removed = await registry.removeFile(
-        c.req.param("itemID"),
-        c.req.param("fileID"),
-        Middleware.actorOf(c),
-      )
+      const removed = await registry.removeFile(c.req.param("itemID"), c.req.param("fileID"), Middleware.actorOf(c))
       if (typeof removed === "object") return Http.conflict(removed.conflict.fields, removed.conflict.current)
       return removed ? Http.empty() : Http.error("not_found", "No file with that ID")
     })
@@ -195,8 +202,10 @@ export function registryHandlers(app: Builder.Info, identity?: IdentityStore.Sto
       const { kind, manifest, itemID } = input.data
       const existing =
         itemID !== undefined
-          ? registry.get(itemID)
-          : registry.list({ kind }).find((item) => item.name.toLowerCase() === manifest.name.toLowerCase())
+          ? registry.get(itemID, Middleware.actorOf(c))
+          : registry
+              .list({ kind }, Middleware.actorOf(c))
+              .find((item) => item.name.toLowerCase() === manifest.name.toLowerCase())
       const saved = await registry.import(input.data, Middleware.actorOf(c))
       if (!saved) return missing()
       return savedItem(saved, await names(), existing ? 200 : 201)

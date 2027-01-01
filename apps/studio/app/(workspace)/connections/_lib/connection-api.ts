@@ -3,18 +3,23 @@ import { Client } from "@xone/contracts/client";
 import { Connection } from "@xone/contracts/connection";
 import { ErrorBody } from "@xone/contracts/error";
 
+import { withWorkspaceQuery } from "@/app/_lib/workspace-scope";
+
 type Route = { method: string; path: string };
 type Init = { params?: Record<string, string>; body?: unknown };
 
 async function send(route: Route, init: Init = {}) {
-  const response = await fetch(Api.path(route.path, init.params), {
-    method: route.method,
-    headers:
-      init.body === undefined
-        ? undefined
-        : { "Content-Type": "application/json" },
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
-  });
+  const response = await fetch(
+    withWorkspaceQuery(Api.path(route.path, init.params)),
+    {
+      method: route.method,
+      headers:
+        init.body === undefined
+          ? undefined
+          : { "Content-Type": "application/json" },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    },
+  );
   if (response.ok) return response;
   const parsed = ErrorBody.Info.safeParse(
     await response.json().catch(() => undefined),

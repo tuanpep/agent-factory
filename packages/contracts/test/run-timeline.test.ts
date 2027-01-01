@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from "bun:test"
 
+import { Event } from "../src/event"
 import { Run } from "../src/run"
 import { RunTimeline } from "../src/run-timeline"
 
@@ -119,6 +120,39 @@ test("shows JSON answer text only when there is no validated result", () => {
   expect(RunTimeline.visibleAnswer("Needs review.", { amount: 2 })).toBe("Needs review.")
 })
 
+test("a legacy provider tool_use step enters the trace as a plan, not the live answer", () => {
+  const info = Run.Info.parse({
+    id: "run_1",
+    task: "t",
+    agentID: "a",
+    agent: "a",
+    model: "m",
+    parentRunID: null,
+    sessionID: null,
+    status: "running",
+    createdAt: "2026-12-23T00:00:00.000Z",
+    finishedAt: null,
+    answer: null,
+    steps: 0,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+  })
+  const step = Event.Info.parse({
+    runID: "run_1",
+    seq: 1,
+    time: "2026-12-23T00:00:01.000Z",
+    type: "step.finished",
+    step: 1,
+    text: "Let me look.",
+    finishReason: "tool_use",
+    usage: null,
+  })
+  const view = RunTimeline.apply(RunTimeline.fromInfo(info), step)
+  expect(view.trace).toEqual([{ kind: "thought", step: 1, text: "Let me look.", usage: null }])
+  expect(view.typing).toBeNull()
+})
+
 test("a snapshot of a running run adds nothing, and a finished one is taken once", () => {
   const running = Run.Info.parse({
     id: "run_1",
@@ -142,4 +176,61 @@ test("a snapshot of a running run adds nothing, and a finished one is taken once
   const ended = RunTimeline.update(view, { ...running, status: "completed", answer: "Done." })
   expect(RunTimeline.answerText(ended)).toBe("Done.")
   expect(RunTimeline.update(ended, { ...running, status: "failed", answer: "Other." })).toBe(ended)
+})
+
+test("child agents are running until each reports its end, and none once the run ends", () => {
+  const view = RunTimeline.fromInfo(
+    Run.Info.parse({
+      id: "run_1",
+      task: "t",
+      agentID: "a",
+      agent: "a",
+      model: "m",
+      parentRunID: null,
+      sessionID: null,
+      status: "running",
+      createdAt: "2026-12-23T00:00:00.000Z",
+      finishedAt: null,
+      answer: null,
+      steps: 0,
+      toolCalls: 0,
+      toolErrors: 0,
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+    }),
+  )
+  const base = { runID: "run_1", time: "2026-12-23T00:00:01.000Z", step: 1 }
+  const event = (seq: number, patch: object) => Event.Info.parse({ ...base, seq, ...patch })
+  const delegate = (seq: number, callID: string) => [
+    event(seq, { type: "tool.called", callID, tool: "task", arguments: "{}" }),
+    event(seq + 1, { type: "subagent.started", callID, childRunID: `run_${callID}`, agent: callID }),
+  ]
+  const agents = (run: RunTimeline.Info) => RunTimeline.runningChildren(run).map((item) => item.subagent.agent)
+
+  const both = [...delegate(1, "reader"), ...delegate(3, "checker")].reduce(RunTimeline.apply, view)
+  expect(agents(both)).toEqual(["reader", "checker"])
+  const one = RunTimeline.apply(
+    both,
+    event(5, {
+      type: "subagent.finished",
+      callID: "reader",
+      childRunID: "run_reader",
+      status: "completed",
+      usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+    }),
+  )
+  expect(agents(one)).toEqual(["checker"])
+  // A call that has a result waits for no child, even when the child's end was never recorded.
+  const answered = RunTimeline.apply(
+    one,
+    event(6, {
+      type: "tool.finished",
+      callID: "checker",
+      tool: "task",
+      output: "Error: interrupted",
+      isError: true,
+      durationMs: 0,
+    }),
+  )
+  expect(agents(answered)).toEqual([])
+  expect(agents({ ...both, status: "aborted" })).toEqual([])
 })

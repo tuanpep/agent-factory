@@ -37,6 +37,7 @@ async function start(options: { identity: IdentityStore.Store; rateLimit: RateLi
   const files = FileStore.memory()
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),
@@ -93,6 +94,7 @@ test("Settings.Info carries the rate-limit defaults and contracts cap passwords 
   expect(Auth.AcceptResetInput.safeParse({ token: "token", password: "too-short" }).success).toBe(false)
 })
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("sign-in blocks per normalized email with 429 rate_limited and Retry-After", async () => {
   const ctx = await setup()
   await seedUser(ctx.identity, { email: "user@example.test", password: "user-password-123" })
@@ -128,8 +130,9 @@ test("sign-in blocks per normalized email with 429 rate_limited and Retry-After"
   expect(loginLimited.status).toBe(429)
   expect(loginLimited.headers.get("retry-after")).toMatch(/^\d+$/)
   expect(await loginLimited.json()).toMatchObject({ error: { code: "rate_limited" } })
-})
+}, 30_000)
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("sign-in blocks per IP using the settings threshold across different emails", async () => {
   const ctx = await setup()
   const current = ctx.app.settings.get()
@@ -152,7 +155,7 @@ test("sign-in blocks per IP using the settings threshold across different emails
   expect(limited.status).toBe(429)
   expect(limited.headers.get("retry-after")).toMatch(/^\d+$/)
   expect(await limited.json()).toMatchObject({ error: { code: "rate_limited" } })
-})
+}, 30_000)
 
 test("throttle helper namespaces login, reset and invite acceptance keys by email and IP", async () => {
   const store = RateLimit.memory()

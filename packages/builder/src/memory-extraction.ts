@@ -2,6 +2,7 @@ export * as MemoryExtraction from "./memory-extraction"
 
 import type { Agent } from "@xone/agent/agent"
 import type { Model } from "@xone/agent/model"
+import { Engine } from "@xone/agent/engine"
 import { Prompts } from "@xone/agent/prompts"
 import type { Store } from "@xone/agent/store"
 import { Id } from "@xone/contracts/id"
@@ -47,8 +48,12 @@ export interface Options {
 }
 
 export interface Extractor {
-  /** Claims and processes recent finished runs; returns how many jobs ran and failed. */
+  /**
+   * Claims and processes recent finished runs; returns how many jobs ran and failed. Passes never overlap: a call
+   * made while one is running, or after `close`, does nothing and returns zeros.
+   */
   runDue(): Promise<{ processed: number; failed: number }>
+  /** Cancels the model call in flight and waits for the pass to end. Its job stays claimed until it goes stale. */
   close(): Promise<void>
 }
 
@@ -85,9 +90,12 @@ export function create(options: Options): Extractor {
   const clock = options.now ?? (() => new Date())
   const staleMs = options.staleMs ?? (() => options.settings().recovery.leaseSeconds * 1000 * 2)
   const log = options.log ?? ((message: string) => console.error(message))
+  const closing = new AbortController()
+  let current: Promise<unknown> | undefined
 
   const processRun = async (run: Run.Info, settings: SettingsContract.Info) => {
-    if (run.parentRunID) return
+    // Nobody said anything in a run that acts alone, and the person on record is not in it.
+    if (run.parentRunID || Engine.actingAlone(run) || run.origin?.kind === "app") return
     if (ERROR_STATUSES.has(run.status as Run.Status)) return
     const agent = options.agents.get(run.agentID)
     if (!agent) return
@@ -110,7 +118,11 @@ export function create(options: Options): Extractor {
     // Earlier turns in a session's history may still carry what was deleted or corrected, so read only this turn.
     const content = runContent(run, state.revokedAt ? [{ role: "user", content: run.task }] : messages)
     if (!content.userMessages.length && !content.compactionSummary && !content.finalAnswer) return
-    const model = options.modelFor({ agent, run })
+    const resolved = options.modelFor({ agent, run })
+    const model: Model.Info = {
+      ...resolved,
+      generate: (request) => resolved.generate({ ...request, signal: closing.signal }),
+    }
     const candidates = await extractCandidates(model, extraction.topics, content)
     const source: Memory.Source = {
       by: "extractor",
@@ -158,31 +170,46 @@ export function create(options: Options): Extractor {
     await maintainNamespace(options.memories, namespace, settings, clock)
   }
 
+  const pass = async () => {
+    const settings = options.settings()
+    const runs = await options.runs.list(options.scanLimit ?? 500)
+    let processed = 0
+    let failed = 0
+    for (const run of runs) {
+      if (closing.signal.aborted) break
+      if (run.status === "running" || ERROR_STATUSES.has(run.status as Run.Status)) continue
+      const now = clock()
+      const staleBefore = new Date(now.getTime() - Math.max(1, staleMs()))
+      if (!(await jobs.claim(run.id, owner, now, staleBefore))) continue
+      try {
+        await processRun(run, settings)
+        await jobs.complete(run.id, clock())
+        processed++
+      } catch (cause) {
+        // Cut off by shutdown, not broken: a failed job is never retried, a stale claim is.
+        if (closing.signal.aborted) break
+        const message = cause instanceof Error ? cause.message : String(cause)
+        await jobs.fail(run.id, message, clock())
+        log(`Memory extraction for run '${run.id}' failed: ${message}`)
+        failed++
+      }
+    }
+    return { processed, failed }
+  }
+
   return {
     async runDue() {
-      const settings = options.settings()
-      const runs = await options.runs.list(options.scanLimit ?? 500)
-      let processed = 0
-      let failed = 0
-      for (const run of runs) {
-        if (run.status === "running" || ERROR_STATUSES.has(run.status as Run.Status)) continue
-        const now = clock()
-        const staleBefore = new Date(now.getTime() - Math.max(1, staleMs()))
-        if (!(await jobs.claim(run.id, owner, now, staleBefore))) continue
-        try {
-          await processRun(run, settings)
-          await jobs.complete(run.id, clock())
-          processed++
-        } catch (cause) {
-          const message = cause instanceof Error ? cause.message : String(cause)
-          await jobs.fail(run.id, message, clock())
-          log(`Memory extraction for run '${run.id}' failed: ${message}`)
-          failed++
-        }
-      }
-      return { processed, failed }
+      if (current || closing.signal.aborted) return { processed: 0, failed: 0 }
+      const running = pass().finally(() => {
+        current = undefined
+      })
+      current = running
+      return running
     },
     async close() {
+      closing.abort()
+      // The caller of runDue owns its errors.
+      await current?.catch(() => {})
       await jobs.close()
     },
   }
@@ -201,7 +228,7 @@ function runContent(run: Run.Info, messages: readonly Model.Message[]): RunConte
   const userMessages: string[] = []
   const summaries: string[] = []
   for (const message of messages) {
-    if (message.role !== "user") continue
+    if (message.role !== "user" || message.from) continue
     const text = messageText(message.content).trim()
     if (!text) continue
     if (SUMMARY_PREFIX.test(text)) summaries.push(text.replace(SUMMARY_PREFIX, "").trim())
@@ -231,6 +258,8 @@ async function extractCandidates(
       { role: "user", content: JSON.stringify(content) },
     ],
   })
+  // Thrown so the job is recorded as failed: part of a list would look like all of it.
+  if (response.finishReason === "length") throw new Error("The model reply was cut off at the output limit.")
   const parsed = CandidateReply.safeParse(parseJson(response.message.content ?? ""))
   if (!parsed.success) return []
   const entries = Array.isArray(parsed.data) ? parsed.data : parsed.data.candidates
@@ -405,7 +434,7 @@ async function applyCandidate(
     ],
   })
   const parsed = Decision.safeParse(parseJson(response.message.content ?? ""))
-  if (!parsed.success) {
+  if (response.finishReason === "length" || !parsed.success) {
     log(`Memory extraction ignored an unreadable consolidation decision for run '${source.runID ?? "unknown"}'.`)
     return
   }

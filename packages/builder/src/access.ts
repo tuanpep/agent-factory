@@ -30,12 +30,45 @@ export class SessionNotFoundError extends Error {
   override name = "SessionNotFoundError"
 }
 
+/** The part of an actor that decides what they may use. */
+export type Person = Pick<Auth.Actor, "id" | "role"> & { approver?: boolean }
+
 export function actor(user: Auth.User): Auth.Actor {
-  return { id: user.id, email: user.email, name: user.name, role: user.role }
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    ...(user.approver === true || (user.approver === undefined && user.role === "admin") ? { approver: true } : {}),
+  }
 }
 
-export function isAdmin(actor: Auth.Actor): boolean {
+export function isAdmin(actor: Person): boolean {
   return actor.role === "admin"
+}
+
+/** Admins decide, and so does anyone an admin has given the approver duty. */
+export function canDecide(actor: Person & { approver?: boolean }): boolean {
+  return isAdmin(actor) || actor.approver === true
+}
+
+export function requireDecide(actor: Person & { approver?: boolean }): void {
+  if (!canDecide(actor)) throw new ForbiddenError("Approver duty required")
+}
+
+/** Workspace roles, lowest to highest. Install admin is treated as workspace admin by the workspace service. */
+export const WORKSPACE_RANK = { viewer: 1, builder: 2, operator: 3, admin: 4 } as const
+
+export function workspaceAtLeast(
+  role: keyof typeof WORKSPACE_RANK | undefined,
+  minimum: keyof typeof WORKSPACE_RANK,
+): boolean {
+  return role !== undefined && WORKSPACE_RANK[role] >= WORKSPACE_RANK[minimum]
+}
+
+/** A personal agent, one with an owner here, is hidden from everyone but that owner. Admins are no exception. */
+export function hiddenFrom(personalOwner: string | undefined, userID: string | undefined): boolean {
+  return personalOwner !== undefined && personalOwner !== userID
 }
 
 export function isOwner(ownerID: string | null, actor: Auth.Actor): boolean {
@@ -48,19 +81,20 @@ export function canManage(ownerID: string | null, actor: Auth.Actor): boolean {
 }
 
 /**
- * Whether a caller may run an agent. An agent-scoped API key may run only its own agent; a signed-in caller may run
- * every agent, since agents are org-wide here and have no per-agent visibility.
+ * Whether an agent-scoped API key may name this agent. A signed-in caller is limited by access grants, which
+ * `AgentGrants.mayUse` decides. A key may run only its own agent, and only while that caller still has a grant
+ * or maintains it.
  */
 export function canRunAgent(agentID: string, agentKey: { agentID: string } | undefined): boolean {
   return agentKey === undefined || agentKey.agentID === agentID
 }
 
-export function isMaintainer(maintainers: readonly string[], actor: Auth.Actor): boolean {
+export function isMaintainer(maintainers: readonly string[], actor: Person): boolean {
   return maintainers.includes(actor.id)
 }
 
 /** Admins maintain every toolbox; other users maintain the toolboxes that list them. */
-export function canMaintain(maintainers: readonly string[], actor: Auth.Actor): boolean {
+export function canMaintain(maintainers: readonly string[], actor: Person): boolean {
   return isAdmin(actor) || isMaintainer(maintainers, actor)
 }
 
@@ -68,7 +102,7 @@ export function canMaintain(maintainers: readonly string[], actor: Auth.Actor): 
 export function canRead(
   maintainers: readonly string[],
   visibility: Toolbox.Visibility | undefined,
-  actor: Auth.Actor,
+  actor: Person,
 ): boolean {
   return canMaintain(maintainers, actor) || visibility === "org"
 }

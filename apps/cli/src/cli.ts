@@ -4,6 +4,7 @@ import path from "node:path"
 
 import { Client } from "@xone/contracts/client"
 import { Id } from "@xone/contracts/id"
+import type { AgentTest } from "@xone/contracts/agent-test"
 import type { Registry } from "@xone/contracts/registry"
 import type { Toolbox } from "@xone/contracts/toolbox"
 import type { ToolboxReview } from "@xone/contracts/toolbox-review"
@@ -13,7 +14,9 @@ import { Diff } from "./diff"
 import { Errors } from "./errors"
 import { Formats } from "./formats"
 import { Manifest } from "./manifest"
+import { Plugin } from "./plugin"
 import { TestCase } from "./test-case"
+import { TestReport } from "./test-report"
 import { Transport } from "./transport"
 import { Validate } from "./validate"
 
@@ -37,10 +40,22 @@ Manifest commands for skill, prompt, policy and agent:
   xone <kind> validate <manifest> [--json]
   xone <kind> diff <manifest> [--id <item-id>] [--version <n>] [--lock] [--json]
   xone <kind> push <manifest> [--id <item-id>] [--expected-draft-revision <n>] [--locked] [--json]
+                       agent push also takes [--owner <user-id>] [--backup <user-id>] [--purpose <text>]
   xone <kind> pull <name-or-id> [--id <item-id>] [--version <n>] [--format yaml|json|md|zip]
                        [--out <file-or-folder>] [--lock]
   xone <kind> promote <name-or-id> [--id <item-id>] [--changelog <text>] [--json]
   xone promote <kind> <name-or-id> [--id <item-id>] [--changelog <text>] [--json]
+
+Agent Plugin folders (drafts only, nothing is published):
+  xone plugin preview <folder> [--json]
+  xone plugin apply <folder> [<item-key>...] [--json]
+  xone plugin export <item>... --name <plugin-name> --out <new-or-empty-folder> [--version <v>]
+                     [--description <text>] [--json]
+      <item> is an ID, skill:<name> or mcp:<toolbox-name>, each optionally @<version>
+
+Agent tests:
+  xone agent test <name-or-id> [--id <agent-id>] [--version <n>|--draft] [--model scripted|agent]
+                  [--gate] [--label <label>] [--json]
 
 Options:
   --url <url>   Server origin (default: XONE_SERVER_URL, or http://localhost:XONE_PORT, or :3001)
@@ -81,14 +96,102 @@ export async function run(argv: string[], io: Io = defaultIo()): Promise<number>
     }
     const kind = Formats.KINDS.find((entry) => entry === first)
     if (kind) return await kindCommand(kind, args.slice(1), io, url)
+    if (first === "plugin") return await pluginCommand(args.slice(1), io, url)
     if (first === "promote") return await promoteCommand(args.slice(1), io, url)
     throw new Errors.Usage(`Unknown command '${first}'`)
   } catch (cause) {
-    io.stderr(`Error: ${Errors.message(cause)}\n`)
+    io.stderr(`Error: ${Plugin.printable(Errors.message(cause))}\n`)
     if (cause instanceof Client.Error && cause.fields?.length)
-      io.stderr(`${cause.fields.map((field) => `${field.path.join(".") || "value"}: ${field.message}`).join("\n")}\n`)
+      io.stderr(
+        `${cause.fields.map((field) => Plugin.printable(`${field.path.join(".") || "value"}: ${field.message}`)).join("\n")}\n`,
+      )
     return cause instanceof Errors.Usage ? 2 : 1
   }
+}
+
+/** `preview` saves nothing; `apply` writes drafts, only the named items when any are. */
+async function pluginCommand(args: string[], io: Io, url?: string) {
+  const command = args[0]
+  if (command === "export") return await exportPlugin(args.slice(1), io, url)
+  if (command !== "preview" && command !== "apply")
+    throw new Errors.Usage("Expected 'xone plugin preview|apply|export'")
+  const options = parseOptions(args.slice(1), { flags: ["json"], values: [] })
+  const [folder, ...keys] = options.positionals
+  if (!folder || (command === "preview" && keys.length))
+    throw new Errors.Usage(`plugin ${command} takes one plugin folder${command === "apply" ? " and item keys" : ""}`)
+  const upload = await Plugin.read(folder, io.cwd)
+  const connection = await Connection.connect({ env: io.env, url })
+  const preview = await connection.client.plugin.preview(upload)
+  const unknown = keys.filter((key) => !preview.items.some((item) => item.key === key))
+  if (unknown.length) throw new Errors.Cli(`The plugin has no item ${unknown.join(", ")}; nothing was written`)
+  const result =
+    command === "preview"
+      ? preview
+      : await connection.client.plugin
+          .apply({ ...upload, ...(keys.length ? { items: keys } : {}) })
+          .catch((cause: unknown) => {
+            // The preview just accepted this token, so a 401 here is the step-up that writing a skill needs.
+            if (!(cause instanceof Client.Error) || cause.status !== 401) throw cause
+            throw new Errors.Cli(
+              "Nothing was written: writing skills needs a sign-in within the last 10 minutes. " +
+                "Unset XONE_TOKEN and set XONE_EMAIL and XONE_PASSWORD, or use a token created just now. " +
+                "To write only MCP servers, name their item keys.",
+            )
+          })
+  const written = result.items.filter((item) => item.applied).length
+  if (options.flags.has("json")) io.stdout(`${JSON.stringify(result, null, 2)}\n`)
+  else {
+    io.stdout(Plugin.format(result))
+    if (command === "apply") io.stdout(`Wrote ${written} drafts. Nothing was published.\n`)
+  }
+  if (command === "preview") return 0
+  // A named item that was skipped was asked for and not written, the same as a conflict.
+  const failed = result.items.some((item) =>
+    keys.length
+      ? keys.includes(item.key) && (item.action === "conflict" || item.action === "skipped")
+      : item.action === "conflict",
+  )
+  return failed ? 1 : 0
+}
+
+/** Writes published skills and MCP servers as a plugin folder. Exits 1 when a listed item is not in it at all. */
+async function exportPlugin(args: string[], io: Io, url?: string) {
+  const options = parseOptions(args, { flags: ["json"], values: ["name", "out", "version", "description"] })
+  const { name, out, version, description } = options.values
+  if (!options.positionals.length || !name || !out)
+    throw new Errors.Usage("plugin export takes items, --name <plugin-name> and --out <folder>")
+  const refs = options.positionals.map((ref) => {
+    const [, reference, at] = /^([^@]+)(?:@([1-9]\d*))?$/.exec(ref) ?? []
+    if (!reference) throw new Errors.Usage(`'${ref}' is not <item> or <item>@<version>`)
+    return { reference, version: at === undefined ? undefined : Number(at) }
+  })
+  const connection = await Connection.connect({ env: io.env, url })
+  const items: { id: string; version?: number }[] = []
+  for (const ref of refs) items.push({ id: await exportItemId(connection, ref.reference), version: ref.version })
+  const exported = await connection.client.plugin.export({ name, version, description, items })
+  const absent = items.some((item) => !exported.included.some((entry) => entry.id === item.id))
+  const written = exported.included.length > 0
+  if (written) await Plugin.write(exported.files, out, io.cwd)
+  if (options.flags.has("json")) {
+    const { plugin, included, omitted } = exported
+    io.stdout(`${JSON.stringify({ plugin, out: written ? out : null, included, omitted }, null, 2)}\n`)
+  } else {
+    io.stdout(Plugin.formatExport(exported))
+    io.stdout(
+      written
+        ? `Wrote ${exported.files.length} files to ${Plugin.printable(out)}.\n`
+        : "Nothing to export; nothing was written.\n",
+    )
+  }
+  return absent ? 1 : 0
+}
+
+/** `skill:<name>` and `mcp:<toolbox-name>` are looked up; anything else is an ID for the server to judge. */
+async function exportItemId(connection: Connection.Options, reference: string) {
+  const [, kind, name] = /^(skill|mcp):(.+)$/.exec(reference) ?? []
+  if (kind === "skill") return (await resolveTarget(connection, "skill", { name })).id
+  if (kind === "mcp") return requireToolboxId(connection, { name })
+  return reference
 }
 
 interface OptionSpec {
@@ -300,12 +403,100 @@ async function kindCommand(kind: Formats.Kind, args: string[], io: Io, url?: str
   const command = args[0]
   if (!command) throw new Errors.Usage(`Expected 'xone ${kind} <command>'`)
   const rest = args.slice(1)
+  if (command === "test" && kind === "agent") return await testAgent(rest, io, url)
   if (command === "validate") return await validateKind(kind, rest, io)
   if (command === "diff") return await diffKind(kind, rest, io, url)
   if (command === "push") return await pushKind(kind, rest, io, url)
   if (command === "pull") return await pullKind(kind, rest, io, url)
   if (command === "promote") return await promoteKind(kind, rest, io, url)
   throw new Errors.Usage(`Unknown ${kind} command '${command}'`)
+}
+
+/** Runs every saved test case of one agent version. With `--gate`, the server's release comparison runs them. */
+async function testAgent(args: string[], io: Io, url?: string) {
+  const options = parseOptions(args, {
+    flags: ["draft", "gate", "json"],
+    values: ["id", "version", "model", "label"],
+  })
+  if (options.positionals.length > 1) throw new Errors.Usage("agent test takes one agent name or ID")
+  const reference = options.positionals[0]
+  if (reference && options.values.id) throw new Errors.Usage("Pass the agent once, either positionally or with --id")
+  if (!reference && !options.values.id) throw new Errors.Usage("agent test needs an agent ID or name")
+  const version = positive(options.values.version, "--version")
+  const draft = options.flags.has("draft")
+  const gated = options.flags.has("gate")
+  const model = options.values.model ?? "scripted"
+  if (model !== "scripted" && model !== "agent") throw new Errors.Usage("--model must be scripted or agent")
+  if (draft && version !== undefined) throw new Errors.Usage("Pass --version or --draft, not both")
+  if (draft && gated) throw new Errors.Usage("--gate compares published versions; it cannot be used with --draft")
+  if (options.values.label !== undefined && !gated) throw new Errors.Usage("--label is only used with --gate")
+  const connection = await Connection.connect({ env: io.env, url })
+  const { id } = await resolveTarget(connection, "agent", { id: options.values.id, name: reference })
+  const target: AgentTest.Candidate["agent"] = draft
+    ? { draft: true }
+    : { version: version ?? (await newestAgentVersion(connection, id)) }
+  const { entries, gate } =
+    gated && "version" in target
+      ? await compareAgent(connection, id, { version: target.version, label: options.values.label, model })
+      : { entries: await runAgentCases(connection, id, target, model), gate: null }
+  const passed = entries.every((entry) => entry.status === "passed") && !gate?.blockers.length
+  if (options.flags.has("json"))
+    io.stdout(
+      `${JSON.stringify(
+        { agentID: id, target, model, passed, summary: TestReport.counts(entries), gate, cases: entries },
+        null,
+        2,
+      )}\n`,
+    )
+  else io.stdout(TestReport.format(entries, gate))
+  return passed ? 0 : 1
+}
+
+async function newestAgentVersion(connection: Connection.Options, id: string) {
+  const latest = (await connection.client.agent.versions(id)).at(-1)
+  if (!latest) throw new Errors.Cli("The agent has no published version; pass --draft to test its draft.")
+  return latest.version
+}
+
+async function runAgentCases(
+  connection: Connection.Options,
+  id: string,
+  agent: AgentTest.Candidate["agent"],
+  model: AgentTest.Model,
+) {
+  const cases = await connection.client.agentTest.list(id)
+  if (!cases.length) throw new Errors.Cli("The agent has no saved test cases.")
+  const entries: TestReport.Entry[] = []
+  // One at a time: the server queues the test runs of an agent.
+  for (const testCase of cases) {
+    const run = await connection.client.agentTest.run(id, { caseID: testCase.id, candidate: { agent }, model })
+    entries.push(TestReport.entry(testCase.id, testCase.name, run))
+  }
+  return entries
+}
+
+async function compareAgent(
+  connection: Connection.Options,
+  id: string,
+  input: { version: number; label?: string; model: AgentTest.Model },
+) {
+  if (!(await connection.client.agent.releasePolicy(id)).policy)
+    throw new Errors.Cli("The agent has no release policy, so there is no gate to check.")
+  const report = await connection.client.agent.compareReleases(id, input)
+  if (!report.cases.length) throw new Errors.Cli("The agent has no saved test cases.")
+  const entries: TestReport.Entry[] = []
+  for (const compared of report.cases) {
+    const run = compared.candidate && (await connection.client.agentTest.getRun(id, compared.candidate.runID))
+    entries.push(TestReport.entry(compared.caseID, compared.name || compared.caseID, run))
+  }
+  const gate: TestReport.Gate = {
+    label: report.label,
+    reportID: report.id,
+    baseline: report.baseline,
+    summary: report.summary,
+    blockers: report.blockers,
+  }
+  return { entries, gate }
 }
 
 async function validateKind(kind: Formats.Kind, args: string[], io: Io) {
@@ -368,12 +559,14 @@ async function diffKind(kind: Formats.Kind, args: string[], io: Io, url?: string
 async function pushKind(kind: Formats.Kind, args: string[], io: Io, url?: string) {
   const options = parseOptions(args, {
     flags: ["json", "locked", "lock"],
-    values: ["id", "expected-draft-revision", "expected-draft-version"],
+    values: ["id", "expected-draft-revision", "expected-draft-version", "owner", "backup", "purpose"],
   })
   if (options.positionals.length !== 1) throw new Errors.Usage(`${kind} push takes one manifest file`)
   const json = options.flags.has("json")
   const locked = options.flags.has("locked") || options.flags.has("lock")
   if (locked && kind !== "agent") throw new Errors.Usage("--locked is only used with agent push")
+  if (kind !== "agent" && (options.values.owner || options.values.backup || options.values.purpose))
+    throw new Errors.Usage("--owner, --backup and --purpose are only used with agent push")
   const expected = positive(
     options.values["expected-draft-revision"] ?? options.values["expected-draft-version"],
     "--expected-draft-revision",
@@ -392,6 +585,9 @@ async function pushKind(kind: Formats.Kind, args: string[], io: Io, url?: string
       ...(id === undefined ? {} : { agentID: id }),
       ...(expected === undefined ? {} : { expectedDraftRevision: expected }),
       ...(locked ? { locked: true } : {}),
+      ...(options.values.owner ? { ownerID: options.values.owner } : {}),
+      ...(options.values.backup ? { backupOwnerID: options.values.backup } : {}),
+      ...(options.values.purpose ? { purpose: options.values.purpose } : {}),
     })
     if (json)
       io.stdout(

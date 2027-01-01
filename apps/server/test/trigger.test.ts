@@ -35,6 +35,7 @@ async function setup(replies = 8) {
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: false })
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
@@ -271,7 +272,7 @@ test("agent API keys only start runs of their agent and stop working when revoke
   await expect(keyed.run.create({ task: "Wrong agent", agentID: other.spec.id })).rejects.toMatchObject({
     status: 403,
   })
-  expect((await keyed.run.list()).map((entry) => entry.id)).toEqual([run.id])
+  expect((await keyed.run.list()).items.map((entry) => entry.id)).toEqual([run.id])
   expect((await keyed.run.get(run.id)).id).toBe(run.id)
   await expect(keyed.agent.list()).rejects.toMatchObject({ status: 403 })
   await expect(keyed.run.cancel(run.id)).rejects.toMatchObject({ status: 403 })

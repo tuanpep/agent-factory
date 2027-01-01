@@ -50,6 +50,18 @@ const STEPS = [
       granted    BOOLEAN NOT NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
     );`,
+  // What people say a scorer should have said, one per person and score.
+  `CREATE TABLE score_label (
+      score_id   TEXT COLLATE "C" NOT NULL REFERENCES score (id) ON DELETE CASCADE,
+      user_id    TEXT COLLATE "C" NOT NULL,
+      run_id     TEXT COLLATE "C" NOT NULL,
+      agent_id   TEXT COLLATE "C" NOT NULL,
+      scorer_id  TEXT NOT NULL,
+      verdict    TEXT NOT NULL CHECK (verdict IN ('pass', 'fail')),
+      updated_at TIMESTAMPTZ NOT NULL,
+      PRIMARY KEY (score_id, user_id)
+    );
+    CREATE INDEX score_label_agent ON score_label (agent_id, score_id, user_id);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "score", steps: STEPS }
@@ -115,6 +127,20 @@ export function connect(sql: SQL): Store {
       const rows = await sql<ScoreRow[]>`SELECT ${columns} FROM score
         WHERE agent_id = ${agentID} ORDER BY created_at, id`
       return rows.map(readScore)
+    },
+    async saveLabel(label) {
+      await sql`INSERT INTO score_label (score_id, user_id, run_id, agent_id, scorer_id, verdict, updated_at)
+        VALUES (${label.scoreID}, ${label.userID}, ${label.runID}, ${label.agentID}, ${label.scorerID},
+          ${label.verdict}, ${label.updatedAt}::timestamptz)
+        ON CONFLICT (score_id, user_id) DO UPDATE SET verdict = EXCLUDED.verdict, updated_at = EXCLUDED.updated_at`
+      return label
+    },
+    async labelsByAgent(agentID) {
+      const rows = await sql<(Omit<Score.Label, "updatedAt"> & { updatedAt: Date | string })[]>`SELECT
+          score_id AS "scoreID", user_id AS "userID", run_id AS "runID", agent_id AS "agentID",
+          scorer_id AS "scorerID", verdict, updated_at AS "updatedAt"
+        FROM score_label WHERE agent_id = ${agentID} ORDER BY score_id, user_id`
+      return rows.map((row) => Score.Label.parse({ ...row, updatedAt: iso(row.updatedAt) }))
     },
     async claimEvaluation(record) {
       const rows = await sql<unknown[]>`INSERT INTO evaluation (id, run_id, agent_id, policy_id, rubric_revision,

@@ -422,22 +422,18 @@ it("shows admin-only pages for admins", async () => {
     .getAllByRole("option")
     .map((option) => option.textContent ?? "")
     .join("\n");
-  for (const adminPage of [
-    "Providers",
-    "Reviews",
-    "People",
-    "Single sign-on",
-  ]) {
-    expect(pageText).toContain(adminPage);
-  }
+  expect(pageText).not.toContain("Reviews");
+  expect(pageText).toContain("Admin");
+  expect(pageText).not.toContain("Providers");
+  expect(pageText).not.toContain("People");
 
   const input = within(dialog).getByRole("combobox");
-  fireEvent.change(input, { target: { value: "providers" } });
+  fireEvent.change(input, { target: { value: "admin" } });
   expect(
-    await within(dialog).findByRole("option", { name: /Providers/ }),
+    await within(dialog).findByRole("option", { name: /Admin/ }),
   ).toBeInTheDocument();
   fireEvent.keyDown(input, { key: "Enter" });
-  expect(mocks.push).toHaveBeenCalledWith("/providers");
+  expect(mocks.push).toHaveBeenCalledWith("/admin");
 });
 
 it("renders palette copy in Vietnamese", async () => {

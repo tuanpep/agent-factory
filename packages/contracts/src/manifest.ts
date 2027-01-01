@@ -7,6 +7,7 @@ import { AgentSpec } from "./agent-spec"
 import { Id } from "./id"
 import { Memory } from "./memory"
 import { Permission } from "./permission"
+import { Provider } from "./provider"
 import { Registry } from "./registry"
 import { Toolbox } from "./toolbox"
 
@@ -32,34 +33,52 @@ const VersionString = z.string().regex(/^[1-9][0-9]*$/, "Use a decimal version s
 /** Lowercase hex SHA-256 of a version's canonical content, matching `builder/src/hash.ts`. */
 const Hash = z.string().regex(/^[0-9a-f]{64}$/, "Use the lowercase hex SHA-256 content hash")
 
-/** One attached file beside `SKILL.md`: the original name and base64-encoded bytes. */
+/** One attached file of a skill: its path relative to the skill folder and base64-encoded bytes. */
 export const SkillFile = z.strictObject({
   name: z.string().min(1),
   content: z.string(),
 })
 export type SkillFile = z.infer<typeof SkillFile>
 
-function checkSkillFiles(files: SkillFile[], ctx: z.RefinementCtx) {
-  const seen = new Set<string>()
-  files.forEach((file, index) => {
-    const lower = file.name.toLowerCase()
-    if (lower === "skill.md") {
-      ctx.addIssue({ code: "custom", path: [index, "name"], message: "SKILL.md itself is reserved" })
-      return
+/**
+ * Why the attached file names of one skill cannot be used, at most one reason per name. A name is a relative POSIX
+ * path inside the skill folder, so writing an accepted name under a folder never leaves that folder.
+ */
+export function skillFileIssues(names: readonly string[]) {
+  const files = new Set(["skill.md"])
+  const folders = new Set<string>()
+  return names.flatMap((name, index) => {
+    const lower = name.toLowerCase()
+    const segments = lower.split("/")
+    const parents = segments.slice(0, -1).map((_, depth) => segments.slice(0, depth + 1).join("/"))
+    const invalid = skillPathError(name)
+    const message =
+      invalid ??
+      (files.has(lower)
+        ? "Use each file name once"
+        : folders.has(lower) || parents.some((parent) => files.has(parent))
+          ? "A name cannot be both a file and a folder"
+          : undefined)
+    if (!invalid) {
+      files.add(lower)
+      parents.forEach((parent) => folders.add(parent))
     }
-    if (lower.includes("/") || lower.includes("\\") || lower === "." || lower === "..") {
-      ctx.addIssue({
-        code: "custom",
-        path: [index, "name"],
-        message: "Attached files sit flat beside SKILL.md; use a plain file name",
-      })
-      return
-    }
-    if (seen.has(lower)) {
-      ctx.addIssue({ code: "custom", path: [index, "name"], message: "Use each file name once" })
-    }
-    seen.add(lower)
+    return message ? [{ index, message }] : []
   })
+}
+
+function skillPathError(name: string) {
+  if (name.toLowerCase() === "skill.md") return "SKILL.md itself is reserved"
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(name)) return "A file name cannot hold control characters"
+  if (name.includes("\\")) return "Separate folders with /, not \\"
+  if (name.startsWith("/") || /^[a-z]:/i.test(name)) return "Use a path relative to the skill folder"
+  if (name.split("/").some((segment) => segment === "" || segment === "." || segment === ".."))
+    return "A path cannot have empty, . or .. parts"
+}
+
+function checkSkillFiles(files: SkillFile[], ctx: z.RefinementCtx) {
+  for (const issue of skillFileIssues(files.map((file) => file.name)))
+    ctx.addIssue({ code: "custom", path: [issue.index, "name"], message: issue.message })
 }
 
 const SkillFiles = z.array(SkillFile).superRefine(checkSkillFiles)
@@ -79,26 +98,41 @@ function withoutFrontmatterExtras<T extends { license?: unknown; compatibility?:
 }
 
 /**
- * A skill folder with `SKILL.md` at its root and attached files beside it. Standard Agent Skills frontmatter keys
- * outside this mapping are ignored rather than stored; any other unknown key is refused.
+ * Frontmatter `metadata` is a map of strings, as Agent Skills defines it. Keys outside the mapping are accepted and
+ * dropped, since the registry has no place to store them.
+ */
+function metadata<T extends z.ZodType<string>>(id: T) {
+  return z
+    .object({
+      version: VersionString.optional(),
+      category: Registry.Category,
+      "xone-id": id.optional(),
+    })
+    .catchall(z.string())
+    .transform(({ version, category, "xone-id": itemID }) => ({
+      ...(version === undefined ? {} : { version }),
+      category,
+      ...(itemID === undefined ? {} : { "xone-id": itemID }),
+    }))
+    .prefault({})
+}
+
+/**
+ * A skill folder with `SKILL.md` at its root and attached files beside it or in folders under it. `license` and
+ * `compatibility` are kept when they are text; other standard Agent Skills frontmatter keys outside this mapping are
+ * ignored rather than stored; any other unknown key is refused.
  */
 export const Skill = z
   .strictObject({
     name: Name,
     description: z.string().min(1, "Describe the skill"),
-    metadata: z
-      .object({
-        version: VersionString.optional(),
-        category: Registry.Category,
-        "xone-id": Id.Skill.optional(),
-      })
-      .prefault({}),
+    metadata: metadata(Id.Skill),
     /** Markdown after the closing frontmatter `---`, preserved byte-for-byte. */
     body: z.string().default(""),
     files: SkillFiles,
     ...FrontmatterExtras,
   })
-  .transform(withoutFrontmatterExtras)
+  .transform((value) => ({ ...withoutFrontmatterExtras(value), ...Registry.skillTerms(value) }))
 export type Skill = z.output<typeof Skill>
 
 /**
@@ -110,13 +144,7 @@ export const Prompt = z
   .strictObject({
     name: Name,
     description: z.string().min(1, "Describe the prompt"),
-    metadata: z
-      .object({
-        version: VersionString.optional(),
-        category: Registry.Category,
-        "xone-id": Id.Prompt.optional(),
-      })
-      .prefault({}),
+    metadata: metadata(Id.Prompt),
     body: z.string().min(1, "A prompt needs a body"),
     ...FrontmatterExtras,
   })
@@ -262,6 +290,9 @@ export const AgentInfo = z.strictObject({
   /** Studio-managed provider name; unset uses the platform default model. */
   provider: z.string().trim().min(1, "Use a model provider name").max(100).optional(),
   model: z.string().trim().min(1, "Use a model name").max(200).optional(),
+  effort: Provider.Effort.optional(),
+  thinkingBudget: z.number().int().min(1024).optional(),
+  maxOutputTokens: z.number().int().positive().optional(),
   prompt: z.string().default(""),
   prompts: z.array(PromptRef).default([]),
   skills: z.array(SkillRef).default([]),
@@ -363,6 +394,9 @@ export const AgentImportInput = z
     agentID: Id.Agent.optional(),
     expectedDraftRevision: PositiveVersion.optional(),
     locked: z.boolean().default(false),
+    ownerID: Id.User.optional(),
+    backupOwnerID: Id.User.nullable().optional(),
+    purpose: z.string().trim().max(500).optional(),
   })
   .transform((input) => ({ ...input, manifest: strippedAgent(input.manifest) }))
 export type AgentImportInput = z.output<typeof AgentImportInput>

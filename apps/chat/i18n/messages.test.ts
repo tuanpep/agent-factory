@@ -18,7 +18,22 @@ it("formats Vietnamese home strings", () => {
       typeof vi,
   });
   expect(t("Shell.nav.agent")).toBe("Trợ lý");
+  expect(t("Agent.assistantMissing")).toBe(
+    "Trợ lý công ty hiện không dùng được. Hãy chọn trợ lý khác, hoặc nhờ quản trị viên khôi phục.",
+  );
+  expect(t("Agent.activityLabel")).toBe("Việc đã làm");
   expect(t("Shell.settings")).toBe(sharedVi.Shell.settings);
   expect(t("App.name")).toBe("Yellow Duck Chat");
   expect(Object.keys(mergeMessages(sharedEn, en).App)).toContain("language");
+});
+
+it("formats Vietnamese directory strings", () => {
+  const t = createTranslator({
+    locale: "vi",
+    messages: mergeMessages(sharedVi, vi) as unknown as typeof sharedVi &
+      typeof vi,
+  });
+  expect(t("Directory.title")).toBe("Danh mục");
+  expect(t("Directory.start")).toBe("Bắt đầu trò chuyện");
+  expect(t("Agent.directory")).toBe("Danh mục");
 });

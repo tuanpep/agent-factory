@@ -217,6 +217,27 @@ it("reads SKILL.md and sibling files from a stored zip archive", async () => {
   });
 });
 
+it("keeps nested files relative to SKILL.md and leaves out files beside its folder", async () => {
+  const encoder = new TextEncoder();
+  const data = encoder.encode("Hello");
+  const archive = await readSkillZip(
+    storedZip([
+      { name: "leave-policy/SKILL.md", data: encoder.encode(SKILL_MARKDOWN) },
+      { name: "leave-policy/references/guide.md", data },
+      { name: "leave-policy/scripts/a/run.py", data },
+      { name: "leave-policy/sub/SKILL.md", data },
+      { name: "outside.txt", data },
+      { name: "leave-policy-other/notes.txt", data },
+    ]),
+  );
+  if (!archive.ok) throw new Error(archive.error);
+  expect(archive.files.map((file) => file.name)).toEqual([
+    "references/guide.md",
+    "scripts/a/run.py",
+    "sub/SKILL.md",
+  ]);
+});
+
 it("refuses invalid zips and archives without SKILL.md", async () => {
   expect(await readSkillZip(new Uint8Array([1, 2, 3]))).toEqual({
     ok: false,

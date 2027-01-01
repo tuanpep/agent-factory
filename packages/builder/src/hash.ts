@@ -1,7 +1,8 @@
 export * as Hash from "./hash"
 
 import type { AgentSpec } from "@xone/contracts/agent-spec"
-import type { Registry } from "@xone/contracts/registry"
+import { Registry } from "@xone/contracts/registry"
+import type { Toolbox } from "@xone/contracts/toolbox"
 
 /** Registry kinds that carry immutable versions and content hashes. */
 export type VersionedKind = Registry.Kind
@@ -12,6 +13,8 @@ export interface SkillSnapshot {
   description: string
   body: string
   files: Registry.SkillFile[]
+  license?: string
+  compatibility?: string
 }
 
 /** Canonical JSON: object keys sorted, so equal values always hash the same. */
@@ -28,6 +31,20 @@ export function sha256(value: unknown): string {
   return new Bun.CryptoHasher("sha256").update(typeof value === "string" ? value : canonical(value)).digest("hex")
 }
 
+/**
+ * Hash of a stored toolbox spec. An empty `composites` list is omitted so versions saved before composites keep
+ * their recorded hash after `Toolbox.Spec` fills the default.
+ */
+export function toolboxSpec(
+  spec: Toolbox.Spec | (Omit<Toolbox.Spec, "composites"> & { composites?: Toolbox.Composite[] }),
+): string {
+  if ((spec.composites ?? []).length === 0) {
+    const { composites: _omit, ...rest } = spec
+    return sha256(rest)
+  }
+  return sha256(spec)
+}
+
 /** One skill file's content hash, used in skill content hashes and file diffs. */
 export function file(entry: Registry.SkillFile): string {
   return sha256(entry)
@@ -35,11 +52,11 @@ export function file(entry: Registry.SkillFile): string {
 
 /** A skill's content hash: description, body and each file's name and content hash. */
 export function skill(input: Registry.Of<"skill"> | SkillSnapshot): string {
-  const snapshot: SkillSnapshot =
-    "spec" in input ? { description: input.description, body: input.spec.body, files: input.spec.files } : input
+  const snapshot: SkillSnapshot = "spec" in input ? { ...input.spec, description: input.description } : input
   return sha256({
     description: snapshot.description,
     body: snapshot.body,
+    ...Registry.skillTerms(snapshot),
     files: snapshot.files
       .map((entry) => ({ name: entry.name, hash: file(entry) }))
       .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),

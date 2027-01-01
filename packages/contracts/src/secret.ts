@@ -10,6 +10,8 @@ export const Metadata = z.object({
   name: Name,
   updatedAt: z.string(),
   revision: z.number().int().positive().default(1),
+  /** When a value was last read for use, to within an hour; absent when never or unknown. */
+  lastUsedAt: z.string().optional(),
 })
 export type Metadata = z.infer<typeof Metadata>
 

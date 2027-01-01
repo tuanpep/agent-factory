@@ -150,7 +150,7 @@ it("loads a YAML file, imports it and closes the dialog", async () => {
   );
   expect(onImported).toHaveBeenCalledWith(item);
   expect(onClose).toHaveBeenCalledTimes(1);
-  expect(textarea).toHaveValue("");
+  await waitFor(() => expect(textarea).toHaveValue(""));
 });
 
 it("imports a skill from SKILL.md Markdown with the selected kind", async () => {

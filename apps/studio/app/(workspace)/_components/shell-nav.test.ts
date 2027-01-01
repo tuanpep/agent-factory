@@ -8,20 +8,13 @@ function hrefs(role: "admin" | "contributor") {
   );
 }
 
-it("groups navigation in overview, build, operate and admin order", () => {
+it("groups navigation in overview, build and operate order", () => {
   for (const role of ["contributor", "admin"] as const) {
     const groups = navigationGroups(role);
     expect(groups.map((group) => group.key)).toEqual([
       "overview",
       "build",
       "operate",
-      "govern",
-    ]);
-    expect(groups.map((group) => group.labelKey)).toEqual([
-      "overview",
-      "build",
-      "operate",
-      "govern",
     ]);
   }
 });
@@ -30,30 +23,46 @@ it("shows contributors Runs and the shared destinations", () => {
   expect(hrefs("contributor")).toEqual([
     "/",
     "/agents",
+    "/promotions",
     "/toolboxes",
     "/registry",
     "/knowledge",
     "/audit/runs",
     "/usage",
-    "/ceiling",
   ]);
 });
 
-it("shows admins exactly the twelve destinations", () => {
+it("shows admins Studio destinations and no Admin pages", () => {
   expect(hrefs("admin")).toEqual([
     "/",
     "/agents",
+    "/promotions",
     "/toolboxes",
     "/registry",
     "/knowledge",
     "/audit/runs",
-    "/reviews",
     "/usage",
-    "/users",
-    "/providers",
-    "/ceiling",
-    "/settings",
   ]);
+});
+
+it("leaves workspace administration to the Admin area", () => {
+  const membership = (id: string, role: "admin" | "builder") => ({
+    id,
+    slug: id,
+    name: id,
+    role,
+  });
+  const workspaces = [membership("one", "admin"), membership("two", "builder")];
+  expect(
+    navigationGroups({
+      role: "contributor",
+      workspaces,
+      workspacesEnforced: true,
+    } as never)
+      .flatMap((group) => group.items)
+      .map((item) => item.href)
+      .filter((href) => href.startsWith("/admin")),
+  ).toEqual([]);
 });
 
 it("gives every item a distinct icon", () => {
@@ -71,13 +80,6 @@ it.each([
   ["/marketplace/custom", "tools"],
   ["/registry/prm_1", "library"],
   ["/audit/runs", "runs"],
-  ["/audit", "settings"],
-  ["/audit/auth", "settings"],
-  ["/audit/config", "settings"],
-  ["/settings", "settings"],
-  ["/providers/prv_1", "models"],
-  ["/providers/profiles", "models"],
-  ["/ceiling/guardrails", "limits"],
   ["/security", undefined],
   ["/tokens/new", undefined],
 ])("keeps the right destination active on %s", (path, label) => {

@@ -1,0 +1,647 @@
+{
+  "version": 1,
+  "documents": [
+    "en-expense-policy.txt",
+    "en-leave-and-hours.txt",
+    "en-it-operations.txt",
+    "en-warehouse-safety.txt",
+    "en-lab-equipment.txt",
+    "en-team-notes.txt",
+    "vi-cong-tac-phi.txt",
+    "vi-nghi-phep.txt",
+    "vi-an-toan-thong-tin.txt",
+    "vi-kho-hang.txt",
+    "vi-nha-kinh.txt",
+    "vi-bien-ban-hop.txt"
+  ],
+  "questions": [
+    {
+      "id": "en-01",
+      "language": "en",
+      "category": "direct",
+      "question": "What is the nightly hotel limit in capital cities?",
+      "expected": [
+        {
+          "document": "en-expense-policy.txt",
+          "quote": "190 EUR in capital cities"
+        }
+      ]
+    },
+    {
+      "id": "en-02",
+      "language": "en",
+      "category": "direct",
+      "question": "How many days of paid annual leave do full-time employees get?",
+      "expected": [
+        {
+          "document": "en-leave-and-hours.txt",
+          "quote": "twenty-four days of paid annual leave"
+        }
+      ]
+    },
+    {
+      "id": "en-03",
+      "language": "en",
+      "category": "direct",
+      "question": "How long are full database snapshots kept?",
+      "expected": [
+        {
+          "document": "en-it-operations.txt",
+          "quote": "A full snapshot is taken every Sunday at 02:00 and kept for ninety days"
+        }
+      ]
+    },
+    {
+      "id": "en-04",
+      "language": "en",
+      "category": "direct",
+      "question": "What is the forklift speed limit indoors?",
+      "expected": [
+        {
+          "document": "en-warehouse-safety.txt",
+          "quote": "The speed limit indoors is eight kilometres per hour"
+        }
+      ]
+    },
+    {
+      "id": "en-05",
+      "language": "en",
+      "category": "rare-word",
+      "question": "What should I do when the printer shows KX-4417?",
+      "expected": [
+        {
+          "document": "en-it-operations.txt",
+          "quote": "switch the printer off and leave it for fifteen minutes"
+        }
+      ]
+    },
+    {
+      "id": "en-06",
+      "language": "en",
+      "category": "rare-word",
+      "question": "KX-9032",
+      "expected": [
+        {
+          "document": "en-it-operations.txt",
+          "quote": "Error code KX-9032 means the ribbon sensor is dirty"
+        }
+      ]
+    },
+    {
+      "id": "en-07",
+      "language": "en",
+      "category": "rare-word",
+      "question": "Can acetone go in the lyophilizer?",
+      "expected": [
+        {
+          "document": "en-lab-equipment.txt",
+          "quote": "Never load solvents with high vapour pressure, such as acetone"
+        }
+      ]
+    },
+    {
+      "id": "en-08",
+      "language": "en",
+      "category": "rare-word",
+      "question": "When are quartz cuvettes needed?",
+      "expected": [
+        {
+          "document": "en-lab-equipment.txt",
+          "quote": "Quartz cuvettes are required for measurements below 320 nanometres"
+        }
+      ]
+    },
+    {
+      "id": "en-09",
+      "language": "en",
+      "category": "rare-word",
+      "question": "bereavement entitlement for a parent",
+      "expected": [
+        {
+          "document": "en-leave-and-hours.txt",
+          "quote": "Bereavement leave is five days for a partner, child or parent"
+        }
+      ]
+    },
+    {
+      "id": "en-10",
+      "language": "en",
+      "category": "distractor",
+      "question": "What is the travel rule for economy class bookings?",
+      "expected": [
+        {
+          "document": "en-expense-policy.txt",
+          "quote": "Economy class is required for any journey shorter than six hours"
+        }
+      ]
+    },
+    {
+      "id": "en-11",
+      "language": "en",
+      "category": "distractor",
+      "question": "How long do I have to file a claim?",
+      "expected": [
+        {
+          "document": "en-expense-policy.txt",
+          "quote": "Claims must be filed within sixty days of the spending date"
+        }
+      ]
+    },
+    {
+      "id": "en-12",
+      "language": "en",
+      "category": "distractor",
+      "question": "When does carried over leave expire?",
+      "expected": [
+        {
+          "document": "en-leave-and-hours.txt",
+          "quote": "expire on the thirty-first of March"
+        }
+      ]
+    },
+    {
+      "id": "en-13",
+      "language": "en",
+      "category": "distractor",
+      "question": "How often is the backup restore drill run?",
+      "expected": [
+        {
+          "document": "en-it-operations.txt",
+          "quote": "A restore drill is run on the first Tuesday of each quarter"
+        }
+      ]
+    },
+    {
+      "id": "en-14",
+      "language": "en",
+      "category": "distractor",
+      "question": "Where is the assembly point for the fire drill?",
+      "expected": [
+        {
+          "document": "en-warehouse-safety.txt",
+          "quote": "The assembly point is the car park behind the loading dock"
+        }
+      ]
+    },
+    {
+      "id": "en-15",
+      "language": "en",
+      "category": "distractor",
+      "question": "Who may drive the forklift after the training?",
+      "expected": [
+        {
+          "document": "en-warehouse-safety.txt",
+          "quote": "Only holders of a current forklift certificate may drive"
+        }
+      ]
+    },
+    {
+      "id": "en-16",
+      "language": "en",
+      "category": "paraphrase",
+      "question": "My notebook computer was taken. How quickly must I tell someone?",
+      "expected": [
+        {
+          "document": "en-it-operations.txt",
+          "quote": "A lost or stolen laptop must be reported within two hours"
+        }
+      ]
+    },
+    {
+      "id": "en-17",
+      "language": "en",
+      "category": "paraphrase",
+      "question": "Can I expense a cab late at night?",
+      "expected": [
+        {
+          "document": "en-expense-policy.txt",
+          "quote": "Taxis are reimbursed between 22:00 and 06:00"
+        }
+      ]
+    },
+    {
+      "id": "en-18",
+      "language": "en",
+      "category": "paraphrase",
+      "question": "Am I allowed to spend a couple of months working from overseas?",
+      "expected": [
+        {
+          "document": "en-leave-and-hours.txt",
+          "quote": "Working from another country is allowed for at most thirty days"
+        }
+      ]
+    },
+    {
+      "id": "en-19",
+      "language": "en",
+      "category": "paraphrase",
+      "question": "How do we know the sterilizer really killed the germs?",
+      "expected": [
+        {
+          "document": "en-lab-equipment.txt",
+          "quote": "a spore test is run each month to confirm sterilisation"
+        }
+      ]
+    },
+    {
+      "id": "en-20",
+      "language": "en",
+      "category": "multi-passage",
+      "question": "How long do I have to report a lost laptop and a lost corporate card?",
+      "expected": [
+        {
+          "document": "en-it-operations.txt",
+          "quote": "A lost or stolen laptop must be reported within two hours"
+        },
+        {
+          "document": "en-expense-policy.txt",
+          "quote": "within one hour of noticing"
+        }
+      ]
+    },
+    {
+      "id": "en-21",
+      "language": "en",
+      "category": "multi-passage",
+      "question": "What are the weekly on-call payment and the daily meal allowance?",
+      "expected": [
+        {
+          "document": "en-leave-and-hours.txt",
+          "quote": "a flat payment of 300 EUR per week of duty"
+        },
+        {
+          "document": "en-expense-policy.txt",
+          "quote": "The meal allowance is 45 EUR for a full day of travel"
+        }
+      ]
+    },
+    {
+      "id": "en-22",
+      "language": "en",
+      "category": "cross-language",
+      "question": "At what temperature range are vaccines stored?",
+      "expected": [
+        {
+          "document": "vi-kho-hang.txt",
+          "quote": "Vắc-xin và chế phẩm sinh học được giữ trong khoảng từ 2 đến 8 độ C"
+        }
+      ]
+    },
+    {
+      "id": "vi-01",
+      "language": "vi",
+      "category": "direct",
+      "question": "Mức trần tiền phòng một đêm tại Hà Nội là bao nhiêu?",
+      "expected": [
+        {
+          "document": "vi-cong-tac-phi.txt",
+          "quote": "1.500.000 đồng một đêm tại Hà Nội"
+        }
+      ]
+    },
+    {
+      "id": "vi-02",
+      "language": "vi",
+      "category": "direct",
+      "question": "Mỗi năm nhân viên có bao nhiêu ngày phép?",
+      "expected": [
+        {
+          "document": "vi-nghi-phep.txt",
+          "quote": "Mỗi người có mười hai ngày phép năm"
+        }
+      ]
+    },
+    {
+      "id": "vi-03",
+      "language": "vi",
+      "category": "direct",
+      "question": "Bản sao lưu được giữ bao lâu?",
+      "expected": [
+        {
+          "document": "vi-an-toan-thong-tin.txt",
+          "quote": "Bản sao lưu được giữ sáu mươi ngày"
+        }
+      ]
+    },
+    {
+      "id": "vi-04",
+      "language": "vi",
+      "category": "direct",
+      "question": "Làm thêm giờ ngày lễ tết được trả bao nhiêu phần trăm lương?",
+      "expected": [
+        {
+          "document": "vi-nghi-phep.txt",
+          "quote": "ngày lễ tết là 300 phần trăm"
+        }
+      ]
+    },
+    {
+      "id": "vi-05",
+      "language": "vi",
+      "category": "direct",
+      "question": "Xà lách cần độ pH bao nhiêu?",
+      "expected": [
+        {
+          "document": "vi-nha-kinh.txt",
+          "quote": "độ pH từ 5,5 đến 6,5"
+        }
+      ]
+    },
+    {
+      "id": "vi-06",
+      "language": "vi",
+      "category": "rare-word",
+      "question": "Cách phát hiện bọ trĩ",
+      "expected": [
+        {
+          "document": "vi-nha-kinh.txt",
+          "quote": "phát hiện bằng bẫy dính màu xanh dương"
+        }
+      ]
+    },
+    {
+      "id": "vi-07",
+      "language": "vi",
+      "category": "rare-word",
+      "question": "héo xanh vi khuẩn xử lý thế nào",
+      "expected": [
+        {
+          "document": "vi-nha-kinh.txt",
+          "quote": "Cây nhiễm héo xanh vi khuẩn phải nhổ bỏ cả bầu giá thể và tiêu hủy"
+        }
+      ]
+    },
+    {
+      "id": "vi-08",
+      "language": "vi",
+      "category": "rare-word",
+      "question": "Vắc-xin bảo quản ở nhiệt độ nào?",
+      "expected": [
+        {
+          "document": "vi-kho-hang.txt",
+          "quote": "Vắc-xin và chế phẩm sinh học được giữ trong khoảng từ 2 đến 8 độ C"
+        }
+      ]
+    },
+    {
+      "id": "vi-09",
+      "language": "vi",
+      "category": "rare-word",
+      "question": "thụ hưởng",
+      "expected": [
+        {
+          "document": "vi-an-toan-thong-tin.txt",
+          "quote": "đổi số tài khoản thụ hưởng, phải gọi điện xác nhận"
+        }
+      ]
+    },
+    {
+      "id": "vi-10",
+      "language": "vi",
+      "category": "distractor",
+      "question": "Đi công tác bằng ô tô cá nhân được thanh toán bao nhiêu một kilômét?",
+      "expected": [
+        {
+          "document": "vi-cong-tac-phi.txt",
+          "quote": "ô tô cá nhân được tính 6.500 đồng một kilômét"
+        }
+      ]
+    },
+    {
+      "id": "vi-11",
+      "language": "vi",
+      "category": "distractor",
+      "question": "Hạn nộp hồ sơ quyết toán công tác phí là khi nào?",
+      "expected": [
+        {
+          "document": "vi-cong-tac-phi.txt",
+          "quote": "Hồ sơ quyết toán phải nộp trong vòng mười lăm ngày làm việc"
+        }
+      ]
+    },
+    {
+      "id": "vi-12",
+      "language": "vi",
+      "category": "distractor",
+      "question": "Nghỉ ốm mấy ngày thì phải có giấy xác nhận?",
+      "expected": [
+        {
+          "document": "vi-nghi-phep.txt",
+          "quote": "Nghỉ từ hai ngày trở lên phải có giấy xác nhận của cơ sở y tế"
+        }
+      ]
+    },
+    {
+      "id": "vi-13",
+      "language": "vi",
+      "category": "distractor",
+      "question": "Tốc độ tối đa của xe nâng trong kho",
+      "expected": [
+        {
+          "document": "vi-kho-hang.txt",
+          "quote": "Tốc độ trong kho không quá năm kilômét một giờ"
+        }
+      ]
+    },
+    {
+      "id": "vi-14",
+      "language": "vi",
+      "category": "distractor",
+      "question": "Mật khẩu tài khoản phải dài bao nhiêu ký tự?",
+      "expected": [
+        {
+          "document": "vi-an-toan-thong-tin.txt",
+          "quote": "Mật khẩu dài tối thiểu mười bốn ký tự"
+        }
+      ]
+    },
+    {
+      "id": "vi-15",
+      "language": "vi",
+      "category": "paraphrase",
+      "question": "Vợ tôi mới đẻ, tôi được ở nhà mấy hôm?",
+      "expected": [
+        {
+          "document": "vi-nghi-phep.txt",
+          "quote": "Lao động nam có vợ sinh con được nghỉ từ năm đến mười bốn ngày"
+        }
+      ]
+    },
+    {
+      "id": "vi-16",
+      "language": "vi",
+      "category": "paraphrase",
+      "question": "Laptop bị trộm thì cần báo ai, trong bao lâu?",
+      "expected": [
+        {
+          "document": "vi-an-toan-thong-tin.txt",
+          "quote": "Mất máy hoặc nghi ngờ lộ mật khẩu phải báo cho bộ phận kỹ thuật"
+        }
+      ]
+    },
+    {
+      "id": "vi-17",
+      "language": "vi",
+      "category": "paraphrase",
+      "question": "Được ứng trước bao nhiêu tiền trước khi đi?",
+      "expected": [
+        {
+          "document": "vi-cong-tac-phi.txt",
+          "quote": "tạm ứng tối đa bảy mươi phần trăm dự toán chuyến đi"
+        }
+      ]
+    },
+    {
+      "id": "vi-18",
+      "language": "vi",
+      "category": "no-diacritics",
+      "question": "muc tran tien phong khach san mot dem",
+      "expected": [
+        {
+          "document": "vi-cong-tac-phi.txt",
+          "quote": "Mức trần tiền phòng là 900.000 đồng một đêm tại các tỉnh"
+        }
+      ]
+    },
+    {
+      "id": "vi-19",
+      "language": "vi",
+      "category": "no-diacritics",
+      "question": "nghi phep nam chuyen sang nam sau",
+      "expected": [
+        {
+          "document": "vi-nghi-phep.txt",
+          "quote": "Phép chưa dùng được chuyển sang năm sau tối đa năm ngày"
+        }
+      ]
+    },
+    {
+      "id": "vi-20",
+      "language": "vi",
+      "category": "no-diacritics",
+      "question": "xe nang toc do trong kho",
+      "expected": [
+        {
+          "document": "vi-kho-hang.txt",
+          "quote": "Tốc độ trong kho không quá năm kilômét một giờ"
+        }
+      ]
+    },
+    {
+      "id": "vi-21",
+      "language": "vi",
+      "category": "multi-passage",
+      "question": "Quy định về khách đến văn phòng và thời hạn lập biên bản hàng hư hỏng",
+      "expected": [
+        {
+          "document": "vi-an-toan-thong-tin.txt",
+          "quote": "Khách phải đăng ký ở lễ tân, đeo thẻ khách"
+        },
+        {
+          "document": "vi-kho-hang.txt",
+          "quote": "lập biên bản ngay với bên vận chuyển trong vòng 24 giờ"
+        }
+      ]
+    },
+    {
+      "id": "vi-22",
+      "language": "vi",
+      "category": "multi-passage",
+      "question": "Nhiệt độ làm mát rau sau thu hoạch và nhiệt độ bảo quản vắc-xin",
+      "expected": [
+        {
+          "document": "vi-nha-kinh.txt",
+          "quote": "giữ ở 4 độ C cho đến khi giao"
+        },
+        {
+          "document": "vi-kho-hang.txt",
+          "quote": "được giữ trong khoảng từ 2 đến 8 độ C"
+        }
+      ]
+    },
+    {
+      "id": "vi-23",
+      "language": "vi",
+      "category": "cross-language",
+      "question": "Đóng băng mẫu ở bao nhiêu độ trước khi cho vào máy đông khô?",
+      "expected": [
+        {
+          "document": "en-lab-equipment.txt",
+          "quote": "Freeze samples to at least minus forty degrees"
+        }
+      ]
+    },
+    {
+      "id": "en-23",
+      "language": "en",
+      "category": "rare-word",
+      "question": "Someone in the team asked what we are meant to do with the printer and the KX-4417 that it was showing",
+      "expected": [
+        {
+          "document": "en-it-operations.txt",
+          "quote": "switch the printer off and leave it for fifteen minutes"
+        }
+      ]
+    },
+    {
+      "id": "en-24",
+      "language": "en",
+      "category": "rare-word",
+      "question": "Is there a rule that the team should know about the lyophilizer and the condenser before a new request is made?",
+      "expected": [
+        {
+          "document": "en-lab-equipment.txt",
+          "quote": "The condenser must read below minus fifty before the vacuum pump is started"
+        }
+      ]
+    },
+    {
+      "id": "en-25",
+      "language": "en",
+      "category": "rare-word",
+      "question": "What did the notes and the policies say to do about a stale manifest in the build cache for the team?",
+      "expected": [
+        {
+          "document": "en-it-operations.txt",
+          "quote": "delete only the manifest file and not the whole cache directory"
+        }
+      ]
+    },
+    {
+      "id": "vi-24",
+      "language": "vi",
+      "category": "rare-word",
+      "question": "Cho tôi hỏi trong cuộc họp mọi người có nói về việc xử lý rệp sáp như thế nào không?",
+      "expected": [
+        {
+          "document": "vi-nha-kinh.txt",
+          "quote": "Rệp sáp được xử lý bằng cách thả bọ rùa hoặc phun dầu khoáng vào chiều mát"
+        }
+      ]
+    },
+    {
+      "id": "vi-25",
+      "language": "vi",
+      "category": "rare-word",
+      "question": "Mọi người cho hỏi quy định về việc nhặt được USB thì có được cắm vào máy không?",
+      "expected": [
+        {
+          "document": "vi-an-toan-thong-tin.txt",
+          "quote": "Không cắm USB nhặt được vào máy"
+        }
+      ]
+    },
+    {
+      "id": "vi-26",
+      "language": "vi",
+      "category": "rare-word",
+      "question": "Nhiều người hỏi phòng kế toán về việc gieo hạt trong viên nén xơ dừa thì làm như thế nào?",
+      "expected": [
+        {
+          "document": "vi-nha-kinh.txt",
+          "quote": "Hạt được gieo trong viên nén xơ dừa"
+        }
+      ]
+    }
+  ]
+}

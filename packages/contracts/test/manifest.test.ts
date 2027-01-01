@@ -95,7 +95,7 @@ describe("Manifest skill and prompt", () => {
     expect(Manifest.Skill.safeParse({ name: "plain", description: "Minimal skill", metadata: {} }).success).toBe(false)
   })
 
-  test("SKILL.md standard frontmatter keys outside the mapping are ignored rather than stored", () => {
+  test("keeps license and compatibility, and ignores other standard SKILL.md frontmatter keys", () => {
     const parsed = Manifest.Skill.parse({
       ...skill,
       license: "MIT",
@@ -103,8 +103,7 @@ describe("Manifest skill and prompt", () => {
       "allowed-tools": ["Read"],
       metadata: { ...skill.metadata, author: "Ada" },
     })
-    expect(parsed).not.toHaveProperty("license")
-    expect(parsed).not.toHaveProperty("compatibility")
+    expect(parsed).toMatchObject({ license: "MIT", compatibility: "works with xone" })
     expect(parsed).not.toHaveProperty("allowed-tools")
     expect(parsed.metadata).not.toHaveProperty("author")
   })
@@ -127,7 +126,61 @@ describe("Manifest skill and prompt", () => {
         ],
       }).success,
     ).toBe(false)
-    expect(Manifest.Skill.safeParse({ ...skill, files: [{ name: "dir/file.pdf", content: "x" }] }).success).toBe(false)
+  })
+
+  test("takes relative paths as attached file names", () => {
+    const files = ["references/guide.md", "scripts/a/run.py", "assets/SKILL.md", "a b/c:d.txt", ".env.example"]
+    const parsed = Manifest.Skill.parse({ ...skill, files: files.map((name) => ({ name, content: "x" })) })
+    expect(parsed.files.map((file) => file.name)).toEqual(files)
+  })
+
+  test.each([
+    "/etc/passwd",
+    "../secret",
+    "a/../../secret",
+    "a/./b",
+    "./a",
+    "a//b",
+    "a/",
+    "a\\b",
+    "..\\secret",
+    "C:/windows",
+    "c:file",
+    "a\u0000b",
+    "a/b\n.md",
+    "a\u007f",
+    "SKILL.md",
+    "Skill.MD",
+    "skill.md/notes.txt",
+  ])("refuses the attached file name %j", (name) => {
+    expect(Manifest.Skill.safeParse({ ...skill, files: [{ name, content: "x" }] }).success).toBe(false)
+  })
+
+  test.each([
+    ["references/a.md", "References/A.md"],
+    ["a", "a/b"],
+    ["a/b", "a"],
+    ["Docs", "docs/guide.md"],
+    ["x/y/z", "x/y"],
+  ])("refuses %s beside %s", (first, second) => {
+    const parsed = Manifest.Skill.safeParse({
+      ...skill,
+      files: [
+        { name: first, content: "x" },
+        { name: second, content: "y" },
+      ],
+    })
+    expect(parsed.error?.issues.map((issue) => issue.path)).toEqual([["files", 1, "name"]])
+  })
+
+  test("drops extra string metadata on skills and prompts and refuses other values", () => {
+    const metadata = { category: "hr", author: "Ada", "short-description": "Leave" }
+    expect(Manifest.Skill.parse({ ...skill, metadata }).metadata).toEqual({ category: "hr" })
+    expect(Manifest.Prompt.parse({ ...prompt, metadata }).metadata).toEqual({ category: "hr" })
+    for (const value of [3, true, null, ["a"], { a: "b" }]) {
+      expect(Manifest.Skill.safeParse({ ...skill, metadata: { author: value } }).success).toBe(false)
+      expect(Manifest.Prompt.safeParse({ ...prompt, metadata: { author: value } }).success).toBe(false)
+    }
   })
 
   test("parses a prompt Markdown manifest and requires a non-empty body", () => {
@@ -266,9 +319,9 @@ describe("Manifest agent", () => {
 
   test("refuses unknown nested keys in memory and limits", () => {
     expect(Manifest.AgentInfo.safeParse({ ...agent, limits: { maxStep: 12 } }).success).toBe(false)
-    expect(Manifest.AgentInfo.safeParse({ ...agent, limits: { budget: { maxTokens: 100, extra: true } } }).success).toBe(
-      false,
-    )
+    expect(
+      Manifest.AgentInfo.safeParse({ ...agent, limits: { budget: { maxTokens: 100, extra: true } } }).success,
+    ).toBe(false)
     expect(Manifest.AgentInfo.safeParse({ ...agent, memory: { scope: "user", owner: "me" } }).success).toBe(false)
     expect(Manifest.AgentInfo.safeParse({ ...agent, memory: { scope: "none", readOnly: true } }).success).toBe(true)
     expect(

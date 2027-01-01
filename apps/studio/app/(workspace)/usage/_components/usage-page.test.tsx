@@ -7,6 +7,11 @@ import { UsagePage } from "./usage-page";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
+  search: "",
+}));
+
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -34,6 +39,7 @@ const report = Usage.Report.parse({
 });
 
 beforeEach(() => {
+  mocks.search = "";
   mocks.get.mockReset().mockResolvedValue(report);
 });
 
@@ -59,5 +65,17 @@ describe("UsagePage", () => {
       "All origins",
     );
     expect(await screen.findByText("Assistant")).toBeInTheDocument();
+  });
+
+  it("opens on the origin a link asked for", async () => {
+    mocks.search = "origin=a2a";
+    render(<UsagePage />);
+    expect(screen.getByRole("combobox", { name: "Origin" })).toHaveValue("A2A");
+    await waitFor(() =>
+      expect(mocks.get).toHaveBeenCalledWith({
+        groupBy: "agent",
+        origin: "a2a",
+      }),
+    );
   });
 });

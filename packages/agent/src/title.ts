@@ -26,7 +26,8 @@ export async function generate(model: Model.Info, task: string, signal?: AbortSi
       }),
     )
     .catch(() => undefined)
-  return response?.message.toolCalls?.length ? undefined : clean(response?.message.content ?? "")
+  if (!response || response.finishReason === "length" || response.message.toolCalls?.length) return undefined
+  return clean(response.message.content ?? "")
 }
 
 /** The first usable line of a reply, without marks, an optional "Title:" label or closing punctuation. */

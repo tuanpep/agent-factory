@@ -108,7 +108,14 @@ export function create(options: Options) {
     if (!policies.length) return
     const run = await runs.get(runID)
     // A delegated run was not delivered to anyone, and a draft run is a test of no release.
-    if (!run || run.status === "running" || run.parentRunID || run.snapshot?.target.kind === "draft") return
+    if (
+      !run ||
+      run.status === "running" ||
+      run.parentRunID ||
+      run.origin?.kind === "app" ||
+      run.snapshot?.target.kind === "draft"
+    )
+      return
     await sweep()
     for (const policy of policies) {
       if ((await refusal(run, policy)) !== undefined) continue
@@ -198,7 +205,7 @@ export function create(options: Options) {
     if (!(await dispatch(scorer))) return {}
     const signal = AbortSignal.timeout(policy.timeoutSeconds * 1000)
     const response = await Promise.race([
-      model.generate({ messages, signal }),
+      model.generate({ messages, signal, outputSchema: Scoring.VERDICT_SCHEMA }),
       // For an adapter that ignores the signal.
       new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })),
     ]).catch((cause: unknown) => {
@@ -215,7 +222,8 @@ export function create(options: Options) {
     // Consent or scope may have gone while the model was answering: what it said is then not kept.
     const gone = await refusal(run, policy)
     if (gone !== undefined) return { ...unavailable(gone), ...spent }
-    const verdict = Scoring.parseVerdict(response.message.content ?? "")
+    const verdict =
+      response.finishReason === "length" ? undefined : Scoring.parseVerdict(response.message.content ?? "")
     return { ...(verdict ? scored(verdict) : unavailable("unreadable_verdict")), ...spent }
   }
 

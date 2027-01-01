@@ -127,6 +127,7 @@ it("shows score trends per scorer by version and labels, and copies a failing sc
           201,
         );
       }
+      if (url.endsWith(`/api/agents/${AGENT_ID}/score-labels`)) return json([]);
       throw new Error(`Unexpected fetch ${method} ${url}`);
     },
   );
@@ -195,8 +196,7 @@ it("reports sampled evaluation counts and coverage by release", async () => {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith(`/api/agents/${AGENT_ID}/scores`)) return json([]);
-    if (url.endsWith(`/api/agents/${AGENT_ID}/versions`))
-      return json(versions);
+    if (url.endsWith(`/api/agents/${AGENT_ID}/versions`)) return json(versions);
     if (url.endsWith(`/api/agents/${AGENT_ID}/evaluations`)) {
       return json([
         {
@@ -237,5 +237,49 @@ it("reports sampled evaluation counts and coverage by release", async () => {
   expect(within(sampled).getByText("Timed out: 1")).toBeInTheDocument();
   expect(
     within(sampled).getByText("No configured price for the judge model: 1"),
+  ).toBeInTheDocument();
+});
+
+it("labels a scorer's score and shows how often the scorer agrees with people", async () => {
+  const saved: unknown[] = [];
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith(`/api/agents/${AGENT_ID}/scores`))
+        return json([failing, passing]);
+      if (url.endsWith(`/api/agents/${AGENT_ID}/versions`))
+        return json(versions);
+      if (url.endsWith(`/api/agents/${AGENT_ID}/evaluations`)) return json([]);
+      if (url.endsWith(`/api/agents/${AGENT_ID}/score-labels`))
+        return json(saved);
+      if (url.endsWith(`/scores/${passing.id}/label`)) {
+        const label = {
+          ...JSON.parse(String(init?.body)),
+          scoreID: passing.id,
+          runID: RUN_ID,
+          agentID: AGENT_ID,
+          scorerID: "contains",
+          userID: "usr_1",
+          updatedAt: STAMP,
+        };
+        saved.push(label);
+        return json(label);
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    },
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(<ScoresPanel agentID={AGENT_ID} spec={spec} />);
+  const recent = await screen.findByRole("region", { name: "Recent scores" });
+  fireEvent.click(
+    within(recent).getAllByRole("button", { name: "Should fail" })[0]!,
+  );
+
+  const agreement = await screen.findByRole("region", {
+    name: "Agreement with people",
+  });
+  expect(
+    within(agreement).getByText("contains: 0% agreement · 0 of 1 labels"),
   ).toBeInTheDocument();
 });

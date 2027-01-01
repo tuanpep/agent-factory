@@ -4,6 +4,7 @@ import { z } from "zod"
 
 import { Id } from "./id"
 import { ModelChoice } from "./model-choice"
+import { ReturnPath } from "./return-path"
 
 /** Password inputs are capped so an attacker cannot send huge strings to argon2. */
 const PASSWORD_MIN_LENGTH = 12
@@ -34,9 +35,13 @@ export const User = z.object({
   email: z.string(),
   name: z.string(),
   role: Role,
+  /** Install duty beside the role. Admins receive it at first; an admin may give it to a contributor. */
+  approver: z.boolean().optional(),
   disabled: z.boolean(),
   /** A non-signing identity that triggers and agent keys may run as without a personal grant. */
   service: z.boolean().optional(),
+  /** Set on the principal of one shared agent. That account cannot sign in. */
+  agentID: Id.Agent.optional(),
   /** Set by an admin. Routing rules read it as `user.region`; the user cannot change it. */
   region: ModelChoice.Slug.optional(),
   createdAt: z.string(),
@@ -69,6 +74,7 @@ export const Actor = z.object({
   email: z.string(),
   name: z.string(),
   role: Role,
+  approver: z.boolean().optional(),
 })
 export type Actor = z.infer<typeof Actor>
 
@@ -90,6 +96,8 @@ export const UpdateUserInput = z.object({
   name: z.string().min(1).optional(),
   role: Role.optional(),
   disabled: z.boolean().optional(),
+  /** Gives or takes the approver duty. Beside the role, not a role of its own. */
+  approver: z.boolean().optional(),
   /** Null clears it. */
   region: ModelChoice.Slug.nullable().optional(),
 })
@@ -199,6 +207,8 @@ export type SsoProvider = z.infer<typeof SsoProvider>
 
 export const SsoStartInput = z.object({
   provider: z.string().min(1),
+  /** Where to send the person once signed in. The server keeps only a same-site path. */
+  next: z.string().max(ReturnPath.MAX_LENGTH).optional(),
 })
 export type SsoStartInput = z.infer<typeof SsoStartInput>
 
@@ -319,7 +329,8 @@ export type PasskeyMfaVerifyInput = z.infer<typeof PasskeyMfaVerifyInput>
 export const PasskeySignInResult = z.union([User, TokenResult])
 export type PasskeySignInResult = z.infer<typeof PasskeySignInResult>
 
-export const Scope = z.enum(["read", "write", "admin"])
+/** `audit` reads the audit stream and nothing else. Only an admin may grant it. */
+export const Scope = z.enum(["read", "write", "admin", "audit"])
 export type Scope = z.infer<typeof Scope>
 
 export const DEFAULT_TOKEN_EXPIRY_DAYS = 90

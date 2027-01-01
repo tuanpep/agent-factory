@@ -14,6 +14,7 @@ import { IconX } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useCallback, useMemo, useState } from "react";
 
+import { useReadOnlyHint } from "@/app/_components/auth/admin-only";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import {
@@ -39,6 +40,7 @@ export function MaintainersPanel({
 }) {
   const t = useTranslations("Maintainers");
   const readable = canMaintainItem(user, maintainers);
+  const readOnlyHint = useReadOnlyHint(user, t(`readOnly.${type}`));
   const admin = isAdmin(user);
   const [ids, setIDs] = useState<string[]>(() => maintainerIDs(maintainers));
   const [selected, setSelected] = useState<string | null>(null);
@@ -105,7 +107,7 @@ export function MaintainersPanel({
     <Stack gap="lg">
       {!readable && (
         <Alert color="yellow" title={t("readOnlyTitle")}>
-          <Text size="sm">{t(`readOnly.${type}`)}</Text>
+          <Text size="sm">{readOnlyHint}</Text>
         </Alert>
       )}
       <FormSection id="maintainers" title={t("title")}>

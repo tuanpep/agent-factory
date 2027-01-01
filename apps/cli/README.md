@@ -26,6 +26,7 @@ bun run xone prompt diff prompts/system-rules.md
 bun run xone policy pull spend-approval --version 1 --out spend-approval.yaml
 bun run xone agent push agents/travel-planner.yaml --locked
 bun run xone promote agent travel-planner --changelog "Release travel planner"
+bun run xone agent test travel-planner --gate --json
 ```
 
 `bun run xone` from the repo root runs `apps/cli/src/main.ts`; from `apps/cli` use `bun run start -- ...` or put the
@@ -71,9 +72,10 @@ server's `409 conflict`.
 
 `xone skill|prompt|policy|agent <command>` reads the portable formats from proposal 4.8:
 
-- **skill**: a folder named after the item with `SKILL.md` and its attached files flat beside it, or the exported
-  `.zip` (or a `SKILL.md` alone). Frontmatter has `name`, `description` and optional `metadata.{category,version,xone-id}`;
-  the body is everything after the closing `---`.
+- **skill**: a folder named after the item with `SKILL.md` and its attached files beside it or in subfolders, or the
+  exported `.zip` (or a `SKILL.md` alone). Symbolic links are refused and `.git` is skipped. Frontmatter has `name`, `description` and
+  optional `metadata.{category,version,xone-id}` (other string keys are dropped); the body is everything after the
+  closing `---`.
 - **prompt**: one Markdown file with the same frontmatter mapping and a non-empty body.
 - **policy**: YAML/JSON with `apiVersion: xone.dev/policy/v1`, head fields, `rules` and `noRemember`.
 - **agent**: YAML/JSON with `apiVersion: xone.dev/agent/v1`, head fields, refs by `name` plus `label` or `version`, and
@@ -84,7 +86,8 @@ their paths (`--json` prints `{ local: { ok, errors } }`). `diff <manifest>` res
 name, exports the latest published version (or `--version <n>`), ignores `version`/`xone-id` (and `lock` unless
 `--lock`), and exits 1 on differences. `push <manifest>` validates and imports a draft through the real `Client`; it
 never publishes. `--expected-draft-revision <n>` is the server's optimistic guard, and `agent push --locked` asks
-the server to verify every lock entry. `pull <name-or-id>` exports the draft or `--version`; a skill writes a folder
+the server to verify every lock entry. A new agent also takes `--owner`, `--backup` and `--purpose`. In enforce mode
+the owner and purpose are required; in observe mode a missing owner defaults to the signed-in person. `pull <name-or-id>` exports the draft or `--version`; a skill writes a folder
 when `--out` is a path (or the zip bytes when it ends in `.zip`), prompt writes Markdown, policy/agent write YAML, and
 `--format json|yaml|md|zip` selects another form. Agent exports accept `--lock`.
 
@@ -92,6 +95,40 @@ when `--out` is a path (or the zip bytes when it ends in `.zip`), prompt writes 
 names the kind) publishes the current server draft through the admin update route with an optional
 `--changelog <text>`. It needs the same admin rights as Studio, so a contributor token is refused with 403. Names
 resolve case-insensitively and are refused when more than one matches; `--id` targets an ID directly.
+
+## Agent Plugins
+
+`xone plugin preview <folder>` reads an [Agent Plugin](https://github.com/agentplugins/agent-plugins-spec) folder
+and prints what importing it would do: each skill, MCP server and hook as `create`, `update`, `unchanged`, `conflict`
+or `skipped` with the reason, the headers that need a secret, and drafts edited here since the last import. It saves
+nothing.
+
+`xone plugin apply <folder> [<item-key>...]` writes drafts and never publishes. Without keys (such as `skill:refunds`
+or `mcp:orders`) it writes everything to create or update except edited drafts; naming a key overwrites that one too.
+It exits 1 when an item is in conflict, or a named item is skipped. Writing a skill needs a sign-in within the last 10
+minutes: unset `XONE_TOKEN` and set `XONE_EMAIL` and `XONE_PASSWORD`, or use a token created just now.
+
+Only `plugin.json`, `mcp.json`, `hooks.json` and the folders under `skills/` are sent, without `.git`. Symbolic links
+among them are refused, and the size and file limits are checked before files are read.
+
+`xone plugin export <item>... --name <plugin-name> --out <folder>` writes published skills and HTTP MCP servers as an
+Agent Plugin folder, with optional `--version` and `--description` for `plugin.json`. An item is an ID, `skill:<name>` or
+`mcp:<toolbox-name>`, each optionally `@<version>` (the newest published one otherwise). It prints what was included and
+everything left out with why, such as credentials. The folder must be new or empty; nothing is overwritten. It exits 1
+when a listed item is not in the package at all, and writes nothing when none is.
+
+## Agent tests
+
+`xone agent test <name-or-id>` runs the agent's saved test cases against its newest published version (or
+`--version <n>`, or `--draft`) and prints one line per case, with the pass rate of repeated trials and the turns of a
+conversation, then the totals. `--model agent` uses the agent's configured model instead of the scripted one.
+
+`--gate` checks the agent's release policy for `--label` (default `production`): the server compares the version with
+what the label points to, stores the report, and any blocker fails the command. It needs a published version and a
+policy. `--json` prints `{ agentID, target, model, passed, summary, gate, cases }`.
+
+It exits 0 only when every case passed and the gate, if asked for, was met. No saved cases, or `--gate` without a
+policy, exit 1. Running tests needs an admin token.
 
 ## Notes
 

@@ -60,6 +60,13 @@ export interface Options {
   /** Where Chat is served. Replies link there, so without it no binding can be made. */
   chatURL?: string
   now?: () => number
+  /** When set, channel administration uses this instead of install admin. */
+  mayManage?: (agentID: string, actor: Auth.Actor) => boolean
+  placed?: (bindingID: string, agentID: string) => Promise<void>
+  /** Whether an admin approved the processing location at this URL. Without it no platform connection carries anything. */
+  approved?: (url: string) => boolean
+  /** Whether a mapped user may still act for this agent. */
+  mayAct?: (agentID: string, actor: Auth.Actor) => boolean
 }
 
 export type Service = ReturnType<typeof create>
@@ -72,6 +79,28 @@ export type Service = ReturnType<typeof create>
 export function create(options: Options) {
   const { store, port, box } = options
   const engine = options.builder.engine
+  const requireManage = (agentID: string, actor: Auth.Actor) => {
+    if (options.mayManage) {
+      if (!options.mayManage(agentID, actor)) throw new Access.ForbiddenError("Admin role required")
+      return
+    }
+    Access.requireAdmin(actor)
+  }
+  const managed = async (bindingID: string, actor: Auth.Actor) => {
+    if (!options.mayManage) Access.requireAdmin(actor)
+    const current = await store.binding(bindingID)
+    if (current) requireManage(current.binding.agentID, actor)
+    else Access.requireAdmin(actor)
+    return current
+  }
+  const located = (binding: Pick<Channel.Binding, "platform">) => {
+    const url = Channel.PLATFORM_URLS[binding.platform ?? "custom"]
+    return url === undefined || options.approved?.(url) === true
+  }
+  const mappedFor = async (agentID: string, bindingID: string, senderID: string, userID?: string) => {
+    const actor = await mapped(bindingID, senderID, userID)
+    return actor && (options.mayAct?.(agentID, actor) ?? true) ? actor : undefined
+  }
   const now = options.now ?? Date.now
   const time = (at = now()) => new Date(at).toISOString()
   // One dispatch or collection at a time in this process; across processes the run store's request identity decides.
@@ -147,7 +176,7 @@ export function create(options: Options) {
   async function dispatch(event: ChannelStore.EventRecord): Promise<boolean> {
     const record = await store.binding(event.bindingID)
     const actor =
-      record && record.binding.disabledAt === null
+      record && record.binding.disabledAt === null && located(record.binding)
         ? await mapped(event.bindingID, event.senderID!, event.userID)
         : undefined
     if (!record || !actor) {
@@ -188,12 +217,19 @@ export function create(options: Options) {
       const run = await engine.start({
         ...start,
         request: { caller: callerOf(event), id: event.eventID, digest: event.digest },
+        // A run started since the check above: this message waits for its own turn.
+        whenBusy: "refuse",
       })
       await dispatched(event, run.id)
       return true
     } catch (cause) {
-      // Another process got there first, or the session is busy: look again later.
-      if (cause instanceof Store.DuplicateRequestError || cause instanceof Engine.ConflictError) return false
+      // Another process got there first, or the session is busy or too many runs are going on: look again later.
+      if (
+        cause instanceof Store.DuplicateRequestError ||
+        cause instanceof Engine.ConflictError ||
+        cause instanceof Engine.RunLimitError
+      )
+        return false
       if (
         cause instanceof Access.ForbiddenError ||
         cause instanceof Access.NotPublishedError ||
@@ -339,9 +375,10 @@ export function create(options: Options) {
   async function deliver(delivery: ChannelStore.DeliveryRecord) {
     const record = await store.binding(delivery.bindingID)
     // A disabled binding sends nothing; what it owes stays for when it is enabled again.
-    if (!box || !record || record.binding.disabledAt !== null) return
+    if (!box || !record || record.binding.disabledAt !== null || !located(record.binding)) return
     const drop = () => store.saveDelivery({ ...delivery, state: "failed" })
-    if (!(await mapped(delivery.bindingID, delivery.senderID, delivery.userID))) return drop()
+    if (!(await mappedFor(record.binding.agentID, delivery.bindingID, delivery.senderID, delivery.userID)))
+      return drop()
     const closed = async () =>
       delivery.waitID !== undefined && (await engine.store.getWait(delivery.waitID))?.status !== "pending"
     const uncertain = delivery.state !== "pending"
@@ -355,7 +392,7 @@ export function create(options: Options) {
     if (!claimed) return
     const target = {
       url: new URL(record.binding.outboundURL),
-      secret: await box.open(record.binding.id, "outbound", record.outbound),
+      secret: await box.open(record.binding.id, "outbound", record.outbound, "channel"),
     }
     const delivered = (reference: string) => store.saveDelivery({ ...claimed, state: "delivered", reference })
     const retry = (state: "pending" | "unconfirmed") =>
@@ -393,7 +430,12 @@ export function create(options: Options) {
       action.senderID === input.senderID &&
       action.usedAt === null &&
       Date.parse(action.expiresAt) > now()
-    const actor = bound ? await mapped(action.bindingID, action.senderID, action.userID) : undefined
+    const record = bound && options.mayAct ? await store.binding(action.bindingID) : undefined
+    const actor = !bound
+      ? undefined
+      : options.mayAct
+        ? record && (await mappedFor(record.binding.agentID, action.bindingID, action.senderID, action.userID))
+        : await mapped(action.bindingID, action.senderID, action.userID)
     if (!bound || !actor) return false
     // Never with admin rights: a channel speaks only for the user's own requests.
     const answered = await engine.answer(
@@ -415,12 +457,17 @@ export function create(options: Options) {
       input: Channel.BindingInput,
       actor: Auth.Actor,
     ): Promise<{ binding: Channel.Binding } | { errors: FieldError[] }> {
-      Access.requireAdmin(actor)
       const { inboundSecret, outboundSecret, ...fields } = Channel.BindingInput.parse(input)
+      requireManage(fields.agentID, actor)
       const refused = (path: string, message: string) => ({ errors: [{ path: [path], message }] })
       if (!options.builder.agents.get(fields.agentID)) return refused("agentID", `Unknown agent '${fields.agentID}'`)
       if (!box) return refused("inboundSecret", "Secret storage is not configured: the server needs a secret keyring")
       if (!options.chatURL) return refused("name", "Set XONE_PUBLIC_URL first: channel replies link to Chat")
+      if (!located(fields))
+        return refused(
+          "platform",
+          `Approve '${new URL(Channel.PLATFORM_URLS[fields.platform]!).host}' as a processing location first`,
+        )
       const binding: Channel.Binding = {
         ...fields,
         id: Id.create("channel"),
@@ -430,23 +477,25 @@ export function create(options: Options) {
       }
       await store.createBinding({
         binding,
-        inbound: await box.seal(binding.id, "inbound", inboundSecret),
-        outbound: await box.seal(binding.id, "outbound", outboundSecret),
+        inbound: await box.seal(binding.id, "inbound", inboundSecret, "channel"),
+        outbound: await box.seal(binding.id, "outbound", outboundSecret, "channel"),
       })
+      await options.placed?.(binding.id, binding.agentID)
       await audit("config.channel.created", actor, binding.id, binding)
       return { binding }
     },
 
     async setDisabled(bindingID: string, disabled: boolean, actor: Auth.Actor) {
-      Access.requireAdmin(actor)
+      await managed(bindingID, actor)
       const record = await store.setDisabled(bindingID, disabled ? time() : null)
       if (record)
         await audit(disabled ? "config.channel.disabled" : "config.channel.enabled", actor, bindingID, record.binding)
       return record?.binding
     },
 
-    async senders(bindingID: string): Promise<Channel.Sender[] | undefined> {
-      if (!(await store.binding(bindingID))) return undefined
+    async senders(bindingID: string, actor: Auth.Actor): Promise<Channel.Sender[] | undefined> {
+      const current = await managed(bindingID, actor)
+      if (!current) return undefined
       return (await store.listSenders(bindingID)).map(({ bindingID: _, ...sender }) => sender)
     },
 
@@ -455,10 +504,12 @@ export function create(options: Options) {
       input: Channel.SenderInput,
       actor: Auth.Actor,
     ): Promise<{ sender: Channel.Sender } | { errors: FieldError[] } | undefined> {
-      Access.requireAdmin(actor)
-      if (!(await store.binding(bindingID))) return undefined
-      if (!(await options.actor(input.userID)))
-        return { errors: [{ path: ["userID"], message: "Name an enabled user" }] }
+      const current = await managed(bindingID, actor)
+      if (!current) return undefined
+      const user = await options.actor(input.userID)
+      if (!user) return { errors: [{ path: ["userID"], message: "Name an enabled user" }] }
+      if (options.mayAct && !options.mayAct(current.binding.agentID, user))
+        return { errors: [{ path: ["userID"], message: "Name a member of this agent's workspace" }] }
       const sender = { ...input, createdBy: actor.id, createdAt: time() }
       if (!(await store.addSender({ ...sender, bindingID })))
         return { errors: [{ path: ["senderID"], message: "This sender is already mapped; remove it first" }] }
@@ -467,7 +518,7 @@ export function create(options: Options) {
     },
 
     async removeSender(bindingID: string, senderID: string, actor: Auth.Actor) {
-      Access.requireAdmin(actor)
+      await managed(bindingID, actor)
       const removed = await store.removeSender(bindingID, senderID)
       if (removed) await audit("config.channel.sender_removed", actor, bindingID, { senderID })
       return removed
@@ -481,7 +532,7 @@ export function create(options: Options) {
       const missing = { error: "not_found" as const, message: "No channel with that ID" }
       const record = await store.binding(bindingID)
       if (!box || !record || record.binding.disabledAt !== null) return missing
-      const secret = await box.open(bindingID, "inbound", record.inbound)
+      const secret = await box.open(bindingID, "inbound", record.inbound, "channel")
       const { timestamp, signature, rawBody } = inbound
       if (!timestamp || !signature || !TriggerSignature.verify(secret, timestamp, rawBody, signature, now()))
         return missing
@@ -499,7 +550,7 @@ export function create(options: Options) {
       if (!parsed.success)
         return { error: "bad_request", message: parsed.error.issues.map((issue) => issue.message).join("; ") }
       const input = parsed.data
-      if (input.workspaceID !== record.binding.workspaceID) return { status: "ignored" }
+      if (input.workspaceID !== record.binding.workspaceID || !located(record.binding)) return { status: "ignored" }
       const actor = await mapped(bindingID, input.senderID)
       const thread = actor && (await store.thread(bindingID, input.workspaceID, input.threadID))
       // An action is bound to its own sender and thread, which `act` checks.

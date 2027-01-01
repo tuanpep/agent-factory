@@ -84,14 +84,14 @@ definition hashes.
 
 Selected backend: **AES-256-GCM encrypted database secrets**, stored in the `secret` PostgreSQL scope as
 `user_secret(owner_id, name, key_id, alg, nonce, ciphertext, created_at, updated_at)`. Environment references remain only
-for admin-owned/legacy toolboxes and the existing MCP `registry.allowEnv` behavior.
+for admin-owned/legacy toolboxes; MCP headers also need `registry.allowEnv`.
 
 - The keyring is supplied by the app, never read by `@xone/builder`: `XONE_SECRET_KEYS` is a comma-separated list of
   `id:base64key` entries (each key must decode to 32 bytes) and `XONE_SECRET_KEY_ACTIVE` names the key new writes use. If
   either variable is set, malformed configuration fails startup; if neither is set, secret writes are refused with a clear
   error and environment-backed admin/legacy toolboxes keep working. Plaintext is never stored as a fallback.
 - Each write uses a fresh 12-byte random nonce, 128-bit GCM tag, and AAD `xone:secret:v1:<ownerID>:<name>`, so a ciphertext
-  cannot be moved between owners or names. The stored row carries the key ID, algorithm, nonce and ciphertext only.
+  cannot be moved between owners or names (format 2 also binds what the value is for). The stored row carries the key ID, algorithm, nonce and ciphertext only.
 - Secret values must be 8-8192 characters, non-whitespace-only and free of control characters, so a contributor cannot
   poison redaction with a trivial string.
 - Secret API routes are self-only and write-only: `GET /api/secrets` returns metadata (`name`, `updatedAt`),
@@ -115,9 +115,8 @@ for admin-owned/legacy toolboxes and the existing MCP `registry.allowEnv` behavi
   audit export redacts each call with its pinned toolbox version's values. `redactValue` never rewrites object keys. A
   contributor's secret values therefore cannot corrupt other users' events, specs or exports, and a contributor spec
   referencing an env name does not add that env value to redaction. Auth and secret request bodies are never logged.
-- Rotation: add a new key to `XONE_SECRET_KEYS` and set it active, re-save the affected secrets (each write uses the active
-  key), then remove the old key only after no `user_secret` row references its `key_id`. There is no key-rotation UI in this
-  phase.
+- Rotation: superseded by `GET /api/keyring` and `POST /api/keyring/rewrap`; see
+  [the runbook](../security/secrets.md#rotate-the-encryption-key).
 
 Honest threat model: encryption protects database files, backups and SQL read access that does not also have the keyring
 from reading secret values. It does not protect a compromised server process (which decrypts secrets for tool execution and

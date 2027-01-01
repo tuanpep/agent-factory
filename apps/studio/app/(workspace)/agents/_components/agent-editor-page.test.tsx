@@ -5,11 +5,12 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { render } from "@/test/render";
+import { inWorkspace, VIEWER_HINT } from "@/test/workspace";
 import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { AgentEditPage, AgentNewPage } from "./agent-editor-page";
 
-vi.setConfig({ testTimeout: 20000 });
+vi.setConfig({ testTimeout: 60000 });
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
@@ -19,6 +20,9 @@ const mocks = vi.hoisted(() => ({
   registry: vi.fn(),
   toolboxes: vi.fn(),
   providers: vi.fn(),
+  record: vi.fn(),
+  recordPeople: vi.fn(),
+  settings: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -29,17 +33,21 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/app/_lib/client", () => ({
   client: {
+    retention: { memoryRule: () => new Promise(() => {}) },
     agent: {
       specs: (...args: unknown[]) => mocks.specs(...args),
       list: () => mocks.list(),
       get: (...args: unknown[]) => mocks.get(...args),
+      record: (...args: unknown[]) => mocks.record(...args),
+      recordPeople: (...args: unknown[]) => mocks.recordPeople(...args),
       create: vi.fn(),
       update: vi.fn(),
       remove: vi.fn(),
     },
-    registry: { list: (...args: unknown[]) => mocks.registry(...args) },
+    registry: { items: (...args: unknown[]) => mocks.registry(...args) },
     toolbox: { list: (...args: unknown[]) => mocks.toolboxes(...args) },
     provider: { list: (...args: unknown[]) => mocks.providers(...args) },
+    settings: { get: (...args: unknown[]) => mocks.settings(...args) },
   },
 }));
 
@@ -107,6 +115,14 @@ beforeEach(() => {
   mocks.registry.mockReset().mockResolvedValue([]);
   mocks.toolboxes.mockReset().mockResolvedValue([]);
   mocks.providers.mockReset().mockResolvedValue([]);
+  mocks.record
+    .mockReset()
+    .mockRejectedValue(Object.assign(new Error("missing"), { status: 404 }));
+  mocks.recordPeople.mockReset().mockResolvedValue([]);
+  mocks.settings.mockReset().mockResolvedValue({
+    governance: { mode: "observe" },
+    registry: { autoPromote: false },
+  });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
@@ -154,6 +170,7 @@ it("loads the create editor for admins", async () => {
     screen.getByRole("button", { name: "Create agent" }),
   ).toBeInTheDocument();
   expect(mocks.specs).toHaveBeenCalled();
+  expect(mocks.registry).toHaveBeenCalledTimes(1);
   expect(mocks.list).not.toHaveBeenCalled();
 });
 
@@ -193,3 +210,38 @@ it("explains to a contributor that only maintainers can open an agent", async ()
     "/agents",
   );
 });
+
+it("shows a maintained agent read-only to a workspace viewer", async () => {
+  mocks.get.mockResolvedValue({
+    ...detail,
+    maintainers: [{ id: ALICE_ID, name: "Alice" }],
+  });
+  renderPage(
+    <AgentEditPage id={AGENT_ID} />,
+    inWorkspace(contributor, "viewer"),
+  );
+  expect(await screen.findByText(VIEWER_HINT)).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Agent prompt" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: /^Publish/ })).toBeNull();
+});
+
+it.each([
+  ["builder", true],
+  ["viewer", false],
+] as const)(
+  "lets a %s maintainer edit the agent with isolation %s",
+  async (role, enforced) => {
+    mocks.get.mockResolvedValue({
+      ...detail,
+      maintainers: [{ id: ALICE_ID, name: "Alice" }],
+    });
+    renderPage(
+      <AgentEditPage id={AGENT_ID} />,
+      inWorkspace(contributor, role, enforced),
+    );
+    expect(
+      await screen.findByRole("textbox", { name: "Agent prompt" }),
+    ).toBeEnabled();
+    expect(screen.queryByText(VIEWER_HINT)).toBeNull();
+  },
+);

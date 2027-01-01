@@ -99,7 +99,7 @@ export function create(options: {
   }
 
   /** The run this request ID already started. The same ID with other input is refused. */
-  async function replay(bound: Bound): Promise<Started | undefined> {
+  async function replay(bound: Pick<Bound, "identity">): Promise<Started | undefined> {
     const found = await runs().request(bound.identity.caller, bound.identity.id)
     if (!found) return undefined
     if (found.digest !== bound.identity.digest)
@@ -129,7 +129,7 @@ export function create(options: {
   }
 
   /** Starts an admitted run, answering with the other delivery's run when that one bound the request ID first. */
-  function launch(bound: Bound | undefined, start: Engine.StartInput): Promise<Started> {
+  function launch(bound: Pick<Bound, "identity"> | undefined, start: Engine.StartInput): Promise<Started> {
     return options
       .engine()
       .start(start)
@@ -155,11 +155,14 @@ export function create(options: {
       caller: RunCaller,
       request: RunRequest,
       admit: (caller: RunCaller, request: RunRequest) => Promise<Admission>,
+      /** Kept out of the request, so it never changes what makes two deliveries the same. */
+      traceLink?: Run.TraceLink,
     ): Promise<Started> {
       const bound = await constrain(caller, request)
       const found = bound && (await replay(bound))
       if (found) return found
-      return launch(bound, (await admit(caller, request)).start)
+      const { start } = await admit(caller, request)
+      return launch(bound, { ...start, ...(traceLink ? { traceLink } : {}) })
     },
 
     /**

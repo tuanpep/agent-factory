@@ -1,0 +1,31 @@
+IT operations runbook
+
+Accounts and passwords
+
+New accounts are created from the hiring record the day before the start date. Passwords must be at least fourteen characters and are not rotated on a schedule; they are changed only when there is evidence of exposure. A hardware security key is mandatory for anyone with administrator access to production systems.
+
+Laptops
+
+Laptops are replaced every four years. Full disk encryption is switched on before the device leaves the IT desk. A lost or stolen laptop must be reported within two hours so that the device can be wiped remotely. Do not attempt to recover it yourself.
+
+Backups
+
+Production databases are backed up continuously with point-in-time recovery for the last seven days. A full snapshot is taken every Sunday at 02:00 and kept for ninety days. Backups are copied to a second region and encrypted with a key that is not stored in the primary region. A restore drill is run on the first Tuesday of each quarter and its duration is written into the drill log.
+
+Recovery targets
+
+The recovery point objective is five minutes and the recovery time objective is four hours. If an incident is likely to exceed four hours, the incident commander must inform the leadership team and publish a status page update every thirty minutes.
+
+Deployment
+
+Deployments are made from the main branch only. Each release goes to the canary group first and stays there for at least twenty minutes while error rates are compared. Do not deploy after 16:00 on a Friday except to fix an active incident. A rollback is always preferred over a forward fix when customers are affected.
+
+Known faults
+
+Error code KX-4417 on the label printer means the thermal head has overheated; switch the printer off and leave it for fifteen minutes before printing again. Error code KX-9032 means the ribbon sensor is dirty and can be cleaned with isopropyl alcohol and a lint-free swab.
+
+If the build cache reports a stale manifest, delete only the manifest file and not the whole cache directory, because rebuilding the full cache takes most of a working day. The symptom usually appears after an interrupted upload.
+
+Network
+
+The guest wireless network is isolated from internal systems and its passphrase changes on the first day of every month. Printers live on their own segment. The virtual private network is required when connecting to internal dashboards from outside the office, and split tunnelling is disabled.

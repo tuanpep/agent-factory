@@ -18,6 +18,7 @@ import { useCallback, useState } from "react";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { FormSection } from "@/app/_components/form-section";
 import { client } from "@/app/_lib/client";
+import { downloadBlob } from "@/app/_lib/download";
 import { errorMessage } from "@/app/_lib/errors";
 import type { Maintainer } from "@/app/_lib/maintainers";
 import { useAction, useResource } from "@/app/_lib/use-request";
@@ -77,6 +78,8 @@ export function AgentReleasePanel({
   const [error, setError] = useState<string>();
   const selected = candidate ?? String(versions.at(-1)?.version ?? "");
   const report = reports.data?.[0];
+  const [reviewed, setReviewed] = useState<string>();
+  const exported = reviewed ?? String(versions.at(-1)?.version ?? "");
   const movements = history.data ?? [];
   const last = movements.filter((entry) => entry.label === label.trim()).at(-1);
   const restorable =
@@ -89,6 +92,21 @@ export function AgentReleasePanel({
     history.reload();
     if ("failure" in done) setError(errorMessage(done.failure));
     await onMoved();
+  }
+
+  /** The server's facts for one version, saved as a file. */
+  async function exportEvidence() {
+    setError(undefined);
+    const done = await action.runDetailed(() =>
+      client.agent.evidence(agentID, Number(exported)),
+    );
+    if ("failure" in done) return setError(errorMessage(done.failure));
+    downloadBlob(
+      new Blob([JSON.stringify(done.value, null, 2)], {
+        type: "application/json",
+      }),
+      `evidence-${agentID}-v${exported}.json`,
+    );
   }
 
   const status = (side: AgentRelease.Side | undefined) =>
@@ -234,6 +252,28 @@ export function AgentReleasePanel({
               ? t("guarded", { labels: policy.data.policy.labels.join(", ") })
               : t("unguarded")}
           </Text>
+        )}
+        {versions.length > 0 && (
+          <Group gap="sm" align="flex-end">
+            <NativeSelect
+              label={t("evidenceVersion")}
+              data={[...versions].reverse().map((entry) => ({
+                value: String(entry.version),
+                label: t("versionLabel", { version: entry.version }),
+              }))}
+              value={exported}
+              onChange={(event) => setReviewed(event.currentTarget.value)}
+              disabled={action.pending}
+            />
+            <Button
+              type="button"
+              variant="default"
+              loading={action.pending}
+              onClick={() => void exportEvidence()}
+            >
+              {t("exportEvidence")}
+            </Button>
+          </Group>
         )}
         {!readOnly && (
           <>

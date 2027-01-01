@@ -7,10 +7,12 @@ import { Api } from "@xone/contracts/api"
  * `admin-recent` requires both an admin role and recent authentication. Resource-level ownership and role checks live
  * in `@xone/builder`.
  */
-export type Policy = "public" | "authenticated" | "admin" | "recent" | "admin-recent"
+/** `directory` routes take the SCIM credential and nothing else. */
+export type Policy = "public" | "authenticated" | "admin" | "recent" | "admin-recent" | "directory"
 
 export const MATRIX: Record<string, Policy> = {
   "health.get": "public",
+  "apiDocument.get": "authenticated",
 
   "auth.me": "authenticated",
   "auth.login": "public",
@@ -45,12 +47,72 @@ export const MATRIX: Record<string, Policy> = {
   "token.create": "authenticated",
   "token.revoke": "authenticated",
 
+  // An app signing a person in over MCP. The handlers answer 404 while `mcpServer.signIn.enabled` is off, and the two
+  // the consent page calls accept a browser cookie session only.
+  "oauth.request": "authenticated",
+  "oauth.decide": "recent",
+  // Own apps for anyone; the handlers let only an admin with a recent sign-in name another person's.
+  "oauth.grants": "authenticated",
+  "oauth.removeGrant": "authenticated",
+  // Public: the caller is an app without a secret. It proves itself with the single-use code and its PKCE verifier, or
+  // with its refresh token. No cookie or other ambient credential is read, so there is nothing to forge from a page.
+  "oauth.token": "public",
+  // Public for the same reason: holding the token is what allows ending it.
+  "oauth.revoke": "public",
+
+  // Public: a client reads these before it has any credential, to learn where to sign in. They hold only addresses made
+  // from `XONE_PUBLIC_ORIGIN` and what the sign-in server supports, and answer 404 while signing in is off.
+  "oauthMetadata.resource": "public",
+  "oauthMetadata.resourceRoot": "public",
+  "oauthMetadata.server": "public",
+
+  "oauthClient.list": "admin",
+  "oauthClient.create": "admin-recent",
+  "oauthClient.remove": "admin-recent",
+
   "user.list": "admin-recent",
   "user.invite": "admin-recent",
   "user.update": "admin-recent",
   "user.resetLink": "admin-recent",
   "user.remove": "admin-recent",
   "user.service": "admin-recent",
+
+  "directorySync.status": "admin",
+  "directorySync.createCredential": "admin-recent",
+  "directorySync.revokeCredential": "admin-recent",
+  "directorySync.mapGroup": "admin-recent",
+
+  "scim.config": "directory",
+  "scim.resourceTypes": "directory",
+  "scim.schemas": "directory",
+  "scim.users": "directory",
+  "scim.createUser": "directory",
+  "scim.user": "directory",
+  "scim.replaceUser": "directory",
+  "scim.patchUser": "directory",
+  "scim.removeUser": "directory",
+  "scim.groups": "directory",
+  "scim.createGroup": "directory",
+  "scim.group": "directory",
+  "scim.replaceGroup": "directory",
+  "scim.patchGroup": "directory",
+  "scim.removeGroup": "directory",
+
+  "workspace.list": "authenticated",
+  "workspace.create": "admin-recent",
+  "workspace.get": "authenticated",
+  "workspace.update": "recent",
+  "workspace.archive": "admin-recent",
+  "workspace.members": "authenticated",
+  "workspace.setMembers": "recent",
+  "workspace.invite": "recent",
+  "workspace.teams": "authenticated",
+  "workspace.createTeam": "recent",
+  "workspace.secrets": "authenticated",
+  "workspace.putSecret": "recent",
+  "workspace.removeSecret": "recent",
+  "team.get": "authenticated",
+  "team.update": "recent",
 
   "runAs.list": "authenticated",
   "runAs.grant": "authenticated",
@@ -59,6 +121,9 @@ export const MATRIX: Record<string, Policy> = {
   "secret.list": "authenticated",
   "secret.put": "recent",
   "secret.remove": "recent",
+
+  "keyring.status": "admin-recent",
+  "keyring.rewrap": "admin-recent",
 
   "memory.list": "authenticated",
   "memory.approve": "authenticated",
@@ -86,7 +151,9 @@ export const MATRIX: Record<string, Policy> = {
   "knowledge.download": "authenticated",
   "knowledge.documentText": "authenticated",
   "knowledge.removeDocument": "authenticated",
+  "knowledge.retryIndexing": "authenticated",
 
+  // Shared connections also need a recent sign-in; the handler checks, as the policy cannot see the scope.
   "connection.list": "authenticated",
   "connection.create": "authenticated",
   "connection.get": "authenticated",
@@ -102,7 +169,14 @@ export const MATRIX: Record<string, Policy> = {
   "agentMemory.stats": "authenticated",
 
   "agent.list": "authenticated",
+  "agent.directory": "authenticated",
+  "agent.requestAccess": "authenticated",
+  "agent.accessRequests": "authenticated",
+  "agent.personalRights": "authenticated",
+  "agent.personalDefinition": "admin-recent",
   "agent.create": "admin-recent",
+  "agent.suggest": "admin",
+  "agent.createDraft": "admin-recent",
   "agent.get": "authenticated",
   "agent.update": "authenticated",
   "agent.draft": "authenticated",
@@ -118,12 +192,33 @@ export const MATRIX: Record<string, Policy> = {
   "agent.releaseHistory": "authenticated",
   "agent.versions": "authenticated",
   "agent.version": "authenticated",
+  "agent.evidence": "authenticated",
   "agent.diff": "authenticated",
   "agent.deprecate": "authenticated",
   "agent.remove": "authenticated",
   "agent.specs": "admin",
   "agent.export": "authenticated",
   "agent.import": "admin-recent",
+  "agent.record": "authenticated",
+  "agent.updateRecord": "authenticated",
+  "agent.actsAsRecord": "authenticated",
+  "agent.confirmRecord": "admin",
+  "agent.tierRecord": "admin",
+  "agent.tierObserve": "admin",
+  "agent.releaseObserve": "admin",
+  "agent.records": "admin",
+  "agent.registry": "admin",
+  "agent.exposureRecord": "admin",
+  "agent.recordPeople": "authenticated",
+  "agent.pauseRecord": "authenticated",
+  "agent.resumeRecord": "authenticated",
+  "agent.suspendRecord": "admin",
+  "agent.liftRecord": "admin",
+  "agent.shutdownRecord": "admin",
+  "agent.handOverRecord": "authenticated",
+  "agent.grants": "admin",
+  "agent.grant": "admin",
+  "agent.revokeGrant": "admin",
   "agent.maintainers": "authenticated",
   "agent.changes": "authenticated",
   "agent.openChange": "authenticated",
@@ -134,10 +229,33 @@ export const MATRIX: Record<string, Policy> = {
   "agent.rejectChange": "authenticated",
   "agent.rebaseChange": "authenticated",
   "agent.scores": "authenticated",
+  "agent.scoreLabels": "authenticated",
+  "agent.scoreRuns": "authenticated",
   "agent.evaluations": "authenticated",
 
+  // A person's own agents. The builder checks the personal agent right and that the agent is the caller's. No recent
+  // sign-in: such an agent only reads, only as its owner, and only its owner runs it.
+  "personalAgent.list": "authenticated",
+  "personalAgent.resources": "authenticated",
+  "personalAgent.suggest": "authenticated",
+  "personalAgent.create": "authenticated",
+  "personalAgent.get": "authenticated",
+  "personalAgent.update": "authenticated",
+  "personalAgent.remove": "authenticated",
+  "personalAgent.schedules": "authenticated",
+  "personalAgent.createSchedule": "authenticated",
+  "personalAgent.updateSchedule": "authenticated",
+  "personalAgent.removeSchedule": "authenticated",
+
   "agentTest.list": "authenticated",
+  "agentTest.examples": "admin",
+  "agentTest.removeExample": "admin",
+  "agentTemplate.list": "admin",
+  "agentTemplate.create": "admin-recent",
+  "agentTemplate.remove": "admin-recent",
+  "agentTemplate.draft": "admin-recent",
   "agentTest.create": "admin",
+  "agentTest.generate": "admin",
   "agentTest.get": "authenticated",
   "agentTest.update": "admin",
   "agentTest.remove": "admin",
@@ -217,16 +335,47 @@ export const MATRIX: Record<string, Policy> = {
   "toolbox.approveChange": "authenticated",
   "toolbox.rejectChange": "authenticated",
   "toolbox.rebaseChange": "authenticated",
+  "toolbox.apps": "admin-recent",
+  "toolbox.appResource": "authenticated",
   "toolbox.maintainers": "authenticated",
   "toolbox.fork": "authenticated",
 
   "review.queue": "admin",
 
+  "approval.list": "authenticated",
+  "approval.get": "authenticated",
+  "approval.approve": "authenticated",
+  "approval.reject": "authenticated",
+  "promotion.preview": "authenticated",
+  "promotion.submit": "authenticated",
+  "promotion.list": "authenticated",
+  "promotion.get": "authenticated",
+  "promotion.update": "authenticated",
+  "promotion.test": "authenticated",
+  "promotion.withdraw": "authenticated",
+  "promotion.decide": "authenticated",
+  "jobRequest.create": "authenticated",
+  "jobRequest.list": "authenticated",
+  "jobRequest.get": "authenticated",
+
   "audit.toolboxCalls": "admin",
   "audit.auth": "admin",
   "audit.config": "admin",
+  "audit.runs": "admin",
+  "audit.stream": "admin",
+
+  "retention.get": "admin",
+  "retention.preview": "admin",
+  "retention.apply": "admin-recent",
+  "retention.holds": "admin",
+  "retention.placeHold": "admin-recent",
+  "retention.releaseHold": "admin-recent",
+  "retention.held": "admin-recent",
+  "retention.heldFile": "admin-recent",
+  "retention.memoryRule": "authenticated",
 
   "registry.list": "authenticated",
+  "registry.items": "authenticated",
   "registry.create": "admin-recent",
   "registry.get": "authenticated",
   "registry.update": "authenticated",
@@ -250,6 +399,10 @@ export const MATRIX: Record<string, Policy> = {
   "registry.removeFile": "authenticated",
   "registry.export": "authenticated",
   "registry.import": "admin-recent",
+  // The handler adds what writing a skill by hand needs; MCP server drafts need what creating a toolbox does.
+  "plugin.preview": "authenticated",
+  "plugin.apply": "authenticated",
+  "plugin.export": "authenticated",
   "registry.maintainers": "authenticated",
   "registry.changes": "authenticated",
   "registry.openChange": "authenticated",
@@ -261,6 +414,33 @@ export const MATRIX: Record<string, Policy> = {
   "registry.rebaseChange": "authenticated",
 
   "usage.get": "authenticated",
+
+  "spend.get": "admin",
+
+  "project.list": "authenticated",
+  "project.create": "authenticated",
+  "project.get": "authenticated",
+  "project.update": "authenticated",
+  "project.close": "authenticated",
+  "project.addMember": "authenticated",
+  "project.removeMember": "authenticated",
+  "project.conversations": "authenticated",
+  "project.startConversation": "authenticated",
+  "project.files": "authenticated",
+
+  "externalAgent.list": "admin",
+  "externalAgent.create": "admin",
+  "externalAgent.import": "admin",
+  "externalAgent.update": "admin",
+  "externalAgent.remove": "admin",
+
+  "autonomy.status": "authenticated",
+  "autonomy.graduate": "admin-recent",
+  "autonomy.grant": "admin-recent",
+  "autonomy.revoke": "authenticated",
+  "autonomy.report": "authenticated",
+  "portfolio.get": "admin",
+  "portfolio.costs": "authenticated",
 
   "settings.get": "authenticated",
   "settings.update": "admin-recent",
@@ -276,9 +456,13 @@ export const MATRIX: Record<string, Policy> = {
   "run.list": "authenticated",
   "run.create": "authenticated",
   "run.get": "authenticated",
+  "run.appView": "authenticated",
+  "run.appCall": "authenticated",
   "run.artifacts": "authenticated",
   "run.download": "authenticated",
   "run.events": "authenticated",
+  "run.agUi": "authenticated",
+  "run.agUiRun": "authenticated",
   "run.cancel": "authenticated",
   "run.audit": "authenticated",
   "run.auditExport": "authenticated",
@@ -286,14 +470,20 @@ export const MATRIX: Record<string, Policy> = {
   "run.review": "authenticated",
   "run.input": "authenticated",
   "run.scores": "authenticated",
+  "run.labelScore": "authenticated",
   "run.evaluations": "authenticated",
   "evaluationConsent.get": "authenticated",
   "evaluationConsent.put": "authenticated",
   "run.feedback": "authenticated",
+  "run.exampleDraft": "authenticated",
+  "run.shareExample": "authenticated",
 
   "mcp.post": "authenticated",
   "mcp.stream": "authenticated",
   "mcp.remove": "authenticated",
+
+  "a2a.card": "authenticated",
+  "a2a.rpc": "authenticated",
 
   "search.query": "authenticated",
 
@@ -301,16 +491,72 @@ export const MATRIX: Record<string, Policy> = {
   "session.create": "authenticated",
   "session.get": "authenticated",
   "session.update": "authenticated",
+  "session.tasks": "authenticated",
+  "session.saveTasks": "authenticated",
   "session.remove": "authenticated",
   "session.upload": "authenticated",
+  "session.branch": "authenticated",
 
   "wait.list": "authenticated",
   "wait.get": "authenticated",
   "wait.reply": "authenticated",
+  "inbox.list": "authenticated",
+  "inbox.count": "authenticated",
+  "inbox.get": "authenticated",
+  "inbox.read": "authenticated",
+  "teamView.led": "authenticated",
+  "teamView.get": "authenticated",
+  "teamView.review": "authenticated",
   "permission.list": "authenticated",
   "permission.reply": "authenticated",
   "permission.rules": "authenticated",
   "permission.forget": "authenticated",
+}
+
+/**
+ * Install-admin routes that workspace roles open while workspace isolation is on. The handlers then decide by
+ * workspace role.
+ */
+const WORKSPACE_DELEGATED = new Set([
+  "agent.create",
+  "agent.suggest",
+  "agent.createDraft",
+  "agent.import",
+  // A builder writes and runs the cases of the agents they maintain.
+  "agentTest.create",
+  "agentTest.examples",
+  "agentTest.removeExample",
+  // Builders start drafts from templates; only an install admin publishes or removes a template.
+  "agentTemplate.list",
+  "agentTemplate.draft",
+  "agentTest.generate",
+  "agentTest.update",
+  "agentTest.remove",
+  "agentTest.run",
+  "trigger.list",
+  "trigger.create",
+  "trigger.update",
+  "trigger.remove",
+  "trigger.rotate",
+  "agentKey.list",
+  "agentKey.create",
+  "agentKey.revoke",
+  "integration.list",
+  "integration.create",
+  "integration.revoke",
+  "channel.list",
+  "channel.create",
+  "channel.disable",
+  "channel.enable",
+  "channel.senders",
+  "channel.addSender",
+  "channel.removeSender",
+  "registry.create",
+  "registry.import",
+])
+
+export function delegated(key: string): boolean {
+  return WORKSPACE_DELEGATED.has(key)
 }
 
 export interface Route {

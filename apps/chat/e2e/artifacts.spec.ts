@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import type { Event } from "@xone/contracts/event";
-import { Sse } from "@xone/contracts/sse";
 
+import { agUiBody } from "./ag-ui-stream";
 import { sessionPage } from "./api";
 import { en } from "./messages";
 
@@ -110,7 +110,7 @@ test("artifact previews and downloads preserve the conversation and draft", asyn
       case "/api/agents":
         return route.fulfill({ json: [agent] });
       case "/api/runs":
-        return route.fulfill({ json: [] });
+        return route.fulfill({ json: { items: [], nextCursor: null } });
       case "/api/sessions":
         return route.fulfill({ json: sessionPage([session]) });
       case `/api/sessions/${session.id}`:
@@ -153,16 +153,17 @@ test("artifact previews and downloads preserve the conversation and draft", asyn
           },
           body: bytes,
         });
-      case `/api/runs/${run.id}/events`: {
+      case `/api/runs/${run.id}/ag-ui`: {
         await listed;
         const after = Number(url.searchParams.get("after"));
         ready = true;
         return route.fulfill({
           contentType: "text/event-stream",
-          body: events
-            .filter((event) => event.seq > after && (finished || event.seq < 3))
-            .map((event) => Sse.encode("event", event, event.seq))
-            .join(""),
+          body: agUiBody(
+            run,
+            events.filter((event) => finished || event.seq < 3),
+            after,
+          ),
         });
       }
       default:

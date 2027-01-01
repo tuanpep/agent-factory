@@ -1,6 +1,8 @@
 import type { Auth } from "@xone/contracts/auth";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
 
+import { mayBuild } from "./workspace-scope";
+
 export type RoleUser = Pick<Auth.User, "id" | "role">;
 export type ToolboxOwner = { ownerID: string | null };
 export type ToolboxReviewState = ToolboxOwner & {
@@ -17,7 +19,7 @@ export const ownsToolbox = (
 export const canManageToolbox = (
   user: RoleUser,
   ownerID: string | null | undefined,
-): boolean => isAdmin(user) || ownsToolbox(user, ownerID);
+): boolean => isAdmin(user) || (ownsToolbox(user, ownerID) && mayBuild(user));
 
 /** Mirrors the server: admins publish legacy or admin-owned toolboxes directly; contributor-owned need review. */
 export function canDirectPublish(
@@ -39,7 +41,7 @@ export function canSubmit(
 ): boolean {
   if (!toolbox || isAdmin(user)) return false;
   return (
-    ownsToolbox(user, toolbox.ownerID) && toolbox.reviewState !== "pending"
+    canManageToolbox(user, toolbox.ownerID) && toolbox.reviewState !== "pending"
   );
 }
 

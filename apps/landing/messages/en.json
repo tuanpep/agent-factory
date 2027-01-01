@@ -1,7 +1,7 @@
 {
   "Meta": {
     "title": "Yellow Duck: the factory for AI agents",
-    "description": "Design, test, release and run AI agents on one production line, on servers you own. People approve the steps that matter.",
+    "description": "Build AI agents, connect them to your systems, test them and run them on your own servers.",
     "preview": "Yellow Duck: the factory for AI agents"
   },
   "NotFound": {
@@ -16,6 +16,7 @@
     "nav": {
       "label": "Main",
       "menu": "Menu",
+      "features": "Features",
       "how": "How it works",
       "specs": "Specs",
       "selfHost": "Self-host",
@@ -24,64 +25,75 @@
     },
     "hero": {
       "title": "The factory for AI agents",
-      "body": "Design an agent, test it, release it and put it to work, all on one production line. Yellow Duck runs on your own servers, so the whole factory is yours.",
+      "body": "Write what the agent should do, connect it to your systems and test it before anyone uses it. It all runs on your own servers.",
       "start": "Set it up",
       "source": "View source on GitHub",
       "pause": "Pause animation"
     },
+    "features": {
+      "title": "What you can do with it",
+      "connect": {
+        "title": "Connect the systems you use",
+        "body": "Add any HTTP API or MCP server. An agent can then look up an order or update a ticket there."
+      },
+      "knowledge": {
+        "title": "Get answers with sources",
+        "body": "Upload PDFs and Office files. When an agent uses one, you can open the passage its answer came from."
+      },
+      "team": {
+        "title": "Let agents call other agents",
+        "body": "A support agent can pass a billing question to a billing agent, then use the answer in its reply."
+      },
+      "automate": {
+        "title": "Run agents on a schedule",
+        "body": "Have one write a report every Monday at 8, or start it when another app calls its webhook."
+      },
+      "improve": {
+        "title": "Test before you release",
+        "body": "Run your saved tasks on the current version and the new one. Compare the answers, the cost and the time."
+      },
+      "models": {
+        "title": "Use the model you want",
+        "body": "Pick Anthropic, an OpenAI-compatible provider or a model you host. Set a second one for when the first is down."
+      }
+    },
     "line": {
-      "title": "Every agent comes off the same line",
-      "body": "From first idea to daily work in five stops, with a check before anything goes live.",
+      "title": "How a refund agent gets built",
+      "body": "One example, from the first instructions to checking its work.",
       "design": {
         "title": "Design",
-        "body": "Write instructions, pick a model and connect tools. No code needed."
+        "body": "Write the refund rules the way you’d explain them to a new colleague. Pick a model and connect the order system."
       },
       "test": {
         "title": "Test",
-        "body": "Save real tasks as test cases, then run them against each new version."
+        "body": "Save past requests with the right answer for each, such as “too late for a refund”. Run them again when the agent changes."
       },
       "release": {
         "title": "Release",
-        "body": "Block versions that fail their tests. Roll back to an earlier one whenever you need to."
+        "body": "Publish version 1. You can require its tests to pass first. If version 2 turns out worse, go back."
       },
       "run": {
         "title": "Run",
-        "body": "Start agents from chat, a schedule, a webhook or your own software."
+        "body": "People ask it in Chat, or your shop software starts it through the API."
       },
       "inspect": {
         "title": "Inspect",
-        "body": "Look back at any run: the tools it used and who approved each step."
+        "body": "Open any refund to see which tools the agent used, what it cost and who approved it."
       }
     },
-    "control": {
-      "title": "You hold the stop button",
-      "body": "Give each tool a rule. When an agent reaches a step you marked “ask”, it stops and waits for a person.",
-      "allow": {
-        "title": "Allow",
-        "body": "Safe steps run on their own, like looking up an order."
+    "people": {
+      "title": "Who uses what",
+      "chat": {
+        "title": "Chat, for everyone",
+        "body": "Describe a task, attach files and read the answer."
       },
-      "ask": {
-        "title": "Ask",
-        "body": "Risky steps wait for a yes, like sending a refund."
+      "studio": {
+        "title": "Studio, for people who build agents",
+        "body": "Write instructions, connect tools and run tests."
       },
-      "deny": {
-        "title": "Deny",
-        "body": "Some steps never run, like deleting a customer."
-      }
-    },
-    "reuse": {
-      "title": "Build the first one. Reuse it for the rest.",
-      "parts": {
-        "title": "Shared parts",
-        "body": "Tools, prompts, skills and knowledge live in one library. Connect a system once and every agent can use it."
-      },
-      "teams": {
-        "title": "Agents that delegate",
-        "body": "An agent can hand part of a job to another agent, so each one stays small and good at one thing."
-      },
-      "models": {
-        "title": "Any model, any time",
-        "body": "Switch models or providers without rebuilding the agent, and set a backup for when one is down."
+      "admin": {
+        "title": "Studio, for admins",
+        "body": "Add users, set up model providers and look through past runs."
       }
     },
     "specs": {
@@ -100,15 +112,23 @@
       },
       "knowledge": {
         "title": "Knowledge",
-        "body": "Document collections agents can search, and memory that carries over between chats."
+        "body": "Collections of documents that agents search and cite, and memory that carries over between chats."
       },
       "releases": {
         "title": "Releases",
         "body": "Numbered agent versions, saved test cases, and rollback to an earlier version."
       },
+      "guardrails": {
+        "title": "Guardrails",
+        "body": "Rules that hide or block personal data and secret keys in messages, tool calls and answers."
+      },
+      "control": {
+        "title": "Approvals",
+        "body": "Allow a tool, block it, or have a person approve each use."
+      },
       "limits": {
         "title": "Limits",
-        "body": "Step, token and cost limits for each agent."
+        "body": "Steps, tokens and cost for each run, set per agent."
       },
       "access": {
         "title": "Sign-in",
@@ -121,12 +141,21 @@
     },
     "selfHost": {
       "title": "Run it on your own servers",
-      "body": "Docker Compose starts everything, including PostgreSQL and file storage. Before the last command, open .env and set the first admin account and an encryption key.",
-      "docker": "You need Docker with Compose, and an API key for a model provider or a model of your own.",
-      "admin": "Studio opens on port 3002. Sign in there, then add your model provider and first agent.",
-      "chat": "Chat opens on port 3000, where people give the agent work.",
+      "body": "Docker Compose starts everything, including the database and file storage.",
+      "need": "You need Git, OpenSSL, Docker with Compose, and either an API key from a model provider or a model you host.",
       "docs": "Read the setup guide",
-      "terminal": "Terminal"
+      "get": {
+        "title": "Get the code",
+        "body": "This also creates the key that encrypts the API keys and other secrets you save. Keep a copy of .env somewhere safe."
+      },
+      "admin": {
+        "title": "Add your admin account",
+        "body": "Put these lines in .env with your own email and a password of at least 12 characters."
+      },
+      "start": {
+        "title": "Start it",
+        "body": "Sign in to Studio at localhost:3002, then add a model provider and your first agent. Chat is at localhost:3000."
+      }
     },
     "copy": {
       "copy": "Copy",
@@ -137,7 +166,7 @@
       "title": "Questions",
       "timeout": {
         "title": "What happens if nobody answers an approval?",
-        "body": "The request counts as declined after a time limit, and the step doesn’t run. The limit is 10 minutes unless an admin changes it."
+        "body": "The request counts as declined and the step doesn’t run. Agents wait 10 minutes unless an admin changes it."
       },
       "data": {
         "title": "Where does our data go?",
@@ -149,12 +178,16 @@
       },
       "code": {
         "title": "Do I need to write code to build an agent?",
-        "body": "No. You write instructions and pick a model and tools in Studio. To connect your own system, you describe its HTTP API or point to an MCP server."
+        "body": "No. You write instructions, then pick a model and tools in Studio. To connect your own system, you describe its HTTP API or point to an MCP server."
       },
       "hosted": {
         "title": "Is there a hosted version?",
-        "body": "No. You run Yellow Duck yourself."
+        "body": "No. You install and run Yellow Duck yourself."
       }
+    },
+    "closing": {
+      "title": "Set up your first agent",
+      "body": "You need Docker and an API key for a model, or a model of your own."
     },
     "footer": {
       "label": "Links",

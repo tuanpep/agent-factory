@@ -5,7 +5,10 @@ import { Hono } from "hono"
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
 
-export function secretHandlers(app: Builder.Info) {
+export function secretHandlers(
+  app: Builder.Info,
+  options: { secretUses: (userID: string, name: string) => Promise<string[]> },
+) {
   const secrets = app.secrets
   return new Hono()
     .get(Api.routes.secret.list.path, async (c) => Http.json(await secrets.list(Middleware.actorOf(c).id)))
@@ -19,6 +22,9 @@ export function secretHandlers(app: Builder.Info) {
     })
     .delete(Api.routes.secret.remove.path, async (c) => {
       const actor = Middleware.actorOf(c)
+      const uses = await options.secretUses(actor.id, c.req.param("name"))
+      if (uses.length)
+        return Http.error("bad_request", `This secret is used by ${uses.join(", ")}. Change that before deleting it`)
       const removed = await secrets.remove(actor.id, c.req.param("name"), actor)
       return removed ? Http.empty() : Http.error("not_found", "No secret with that name")
     })

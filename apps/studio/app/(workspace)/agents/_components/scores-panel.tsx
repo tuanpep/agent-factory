@@ -1,12 +1,22 @@
 "use client";
 
-import { Alert, Button, Group, Progress, Stack, Text } from "@mantine/core";
+import {
+  Alert,
+  Anchor,
+  Button,
+  Group,
+  Progress,
+  Stack,
+  Text,
+} from "@mantine/core";
 import type { AgentSpec } from "@xone/contracts/agent-spec";
 import type { Evaluation } from "@xone/contracts/evaluation";
 import { Score } from "@xone/contracts/score";
+import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useCallback, useState } from "react";
 
+import { useOptionalAuth } from "@/app/_components/auth/auth-context";
 import { FormSection } from "@/app/_components/form-section";
 import { LoadState } from "@/app/_components/load-state";
 import { client } from "@/app/_lib/client";
@@ -15,6 +25,7 @@ import { useResource } from "@/app/_lib/use-request";
 import { fetchAgentVersions } from "../_lib/history";
 import {
   assertionForScore,
+  buildAgreement,
   buildTrends,
   formatScore,
   recentScores,
@@ -53,6 +64,14 @@ export function ScoresPanel({
     loadEvaluations,
   );
   const versions = useResource(`agent.versions:${agentID}`, loadVersions);
+  const loadLabels = useCallback(
+    () => client.agent.scoreLabels(agentID),
+    [agentID],
+  );
+  const labels = useResource(`agent:${agentID}:score-labels`, loadLabels);
+  const userID = useOptionalAuth()?.user.id;
+  const [labelling, setLabelling] = useState<string>();
+  const [labelError, setLabelError] = useState<string>();
   const [action, setAction] = useState<ActionState>();
 
   if (scores.data === undefined || versions.data === undefined) {
@@ -77,6 +96,25 @@ export function ScoresPanel({
   const recent = recentScores(scores.data);
   const scorerName = (scorerID: string) =>
     scorerID === Score.FEEDBACK_SCORER_ID ? t("userFeedback") : scorerID;
+
+  const agreement = buildAgreement(scores.data, labels.data ?? []);
+  const ownLabel = (scoreID: string) =>
+    labels.data?.find(
+      (label) => label.scoreID === scoreID && label.userID === userID,
+    )?.verdict;
+
+  async function labelScore(score: Score.Info, verdict: Score.Verdict) {
+    setLabelling(score.id);
+    setLabelError(undefined);
+    try {
+      await client.run.labelScore(score.runID, score.id, { verdict });
+      labels.reload();
+    } catch (cause) {
+      setLabelError(errorMessage(cause));
+    } finally {
+      setLabelling(undefined);
+    }
+  }
 
   async function addTestCase(
     score: Score.Info,
@@ -152,6 +190,39 @@ export function ScoresPanel({
             </Stack>
           </FormSection>
         ))
+      )}
+      {(labelError !== undefined || labels.error !== undefined) && (
+        <Alert color="red" role="alert">
+          {labelError ?? errorMessage(labels.error)}
+        </Alert>
+      )}
+      {agreement.length > 0 && (
+        <FormSection
+          id="scores-agreement"
+          title={t("agreementTitle")}
+          description={t("agreementDescription")}
+        >
+          <Stack gap="md">
+            {agreement.map((row) => (
+              <Stack key={row.scorerID} gap={2}>
+                <Text size="sm" fw={500}>
+                  {t("agreementSummary", {
+                    scorer: row.scorerID,
+                    percent: Math.round((row.agreed / row.labelled) * 100),
+                    agreed: row.agreed,
+                    labelled: row.labelled,
+                  })}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  {t("agreementMisses", {
+                    falsePass: row.falsePass,
+                    falseFail: row.falseFail,
+                  })}
+                </Text>
+              </Stack>
+            ))}
+          </Stack>
+        </FormSection>
       )}
       {evaluations.error !== undefined && (
         <Alert color="red" role="alert">
@@ -250,6 +321,33 @@ export function ScoresPanel({
                       </Button>
                     )}
                   </Group>
+                  {score.source === "scorer" && (
+                    <Group gap="xs" wrap="wrap">
+                      <Anchor
+                        component={Link}
+                        href={`/audit/runs?run=${encodeURIComponent(score.runID)}`}
+                        size="xs"
+                      >
+                        {t("viewRun")}
+                      </Anchor>
+                      {(["pass", "fail"] as const).map((verdict) => (
+                        <Button
+                          key={verdict}
+                          size="compact-xs"
+                          variant={
+                            ownLabel(score.id) === verdict
+                              ? "filled"
+                              : "default"
+                          }
+                          aria-pressed={ownLabel(score.id) === verdict}
+                          disabled={labelling === score.id}
+                          onClick={() => void labelScore(score, verdict)}
+                        >
+                          {t(`labels.${verdict}`)}
+                        </Button>
+                      ))}
+                    </Group>
+                  )}
                   {scoreState?.kind === "added" && (
                     <Text size="xs" c="green" role="status">
                       {t("addedHint")}

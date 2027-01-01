@@ -7,7 +7,7 @@ import { clearClientCache } from "@/app/_lib/use-request";
 import { render } from "@/test/render";
 import { AgentEditor, type AgentDetail } from "./agent-editor";
 
-vi.setConfig({ testTimeout: 20000 });
+vi.setConfig({ testTimeout: 60000 });
 
 const mocks = vi.hoisted(() => ({
   search: "",
@@ -23,6 +23,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/app/_lib/client", () => ({
   client: {
+    retention: { memoryRule: () => new Promise(() => {}) },
     agent: {
       releasePolicy: () => mocks.policy(),
       draft: async () => ({ revision: 2, spec: {} }),

@@ -94,6 +94,8 @@ async function finishRun(
     messages?: Model.Message[]
     userID?: string
     parentRunID?: string
+    principalID?: string
+    origin?: Run.Origin
   } = {},
 ) {
   const id = Id.create("run")
@@ -106,6 +108,8 @@ async function finishRun(
     owner: "proc_test",
     ...(input.userID === undefined ? {} : { userID: input.userID }),
     ...(input.parentRunID === undefined ? {} : { parentRunID: input.parentRunID }),
+    ...(input.principalID === undefined ? {} : { principalID: input.principalID }),
+    ...(input.origin === undefined ? {} : { origin: input.origin }),
   })
   await runs.finish(id, "proc_test", {
     status: input.status ?? "completed",
@@ -120,6 +124,46 @@ async function finishRun(
 }
 
 describe("background memory extraction", () => {
+  test("a pass never overlaps itself, and close cancels its model call and leaves the job to be retried", async () => {
+    const ctx = setup()
+    const [agent] = ctx.agents
+    const started = Promise.withResolvers<void>()
+    let calls = 0
+    const hanging: Model.Info = {
+      id: "hanging",
+      generate: ({ signal }) => {
+        calls++
+        started.resolve()
+        return new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))))
+      },
+    }
+    const extractor = MemoryExtraction.create({
+      runs: ctx.runs,
+      memories: ctx.memories,
+      agents: ctx.registry,
+      jobs: ctx.jobs,
+      settings: () => ctx.settings,
+      modelFor: () => hanging,
+      owner: "proc_test",
+      log: () => {},
+    })
+    const messages: Model.Message[] = [{ role: "user", content: "My budget is 1,000 USD." }]
+    const first = await finishRun(ctx.runs, agent!, { userID: "usr_alice", messages })
+    const second = await finishRun(ctx.runs, agent!, { userID: "usr_alice", messages })
+
+    const pass = extractor.runDue()
+    await started.promise
+    expect(await extractor.runDue()).toEqual({ processed: 0, failed: 0 })
+    expect(calls).toBe(1)
+
+    await extractor.close()
+    expect(await pass).toEqual({ processed: 0, failed: 0 })
+    const jobs = await Promise.all([first, second].map((id) => ctx.jobs.get(id)))
+    expect(jobs.flatMap((job) => (job ? [job.status] : []))).toEqual(["running"])
+    expect(await extractor.runDue()).toEqual({ processed: 0, failed: 0 })
+    expect(calls).toBe(1)
+  })
+
   test("extracts from user messages, the final answer and the compaction summary, never tool results", async () => {
     const ctx = setup({
       script: [
@@ -185,6 +229,26 @@ describe("background memory extraction", () => {
     expect(ctx.scripted.requests).toHaveLength(1)
   })
 
+  test("a cut-off extraction reply saves nothing and marks the job failed", async () => {
+    const ctx = setup({
+      script: [
+        {
+          text: JSON.stringify({ candidates: [{ topic: "budget", text: "Budget is 1,000 USD" }] }),
+          finishReason: "length",
+        },
+      ],
+    })
+    const [agent] = ctx.agents
+    const runID = await finishRun(ctx.runs, agent!, {
+      userID: "usr_alice",
+      messages: [{ role: "user", content: "My budget is 1,000 USD." }],
+    })
+
+    expect(await ctx.extractor.runDue()).toEqual({ processed: 0, failed: 1 })
+    expect((await ctx.jobs.get(runID))?.status).toBe("failed")
+    expect(await ctx.memories.list(`user:usr_alice/agent:${agent!.id}`)).toEqual([])
+  })
+
   test("skips failed runs, disabled extraction, read-only memory and subagent runs", async () => {
     const disabled = Agent.define({
       name: "disabled",
@@ -224,6 +288,20 @@ describe("background memory extraction", () => {
     expect(await ctx.extractor.runDue()).toEqual({ processed: 3, failed: 0 })
     expect(ctx.scripted.requests).toHaveLength(0)
     expect(await ctx.memories.all()).toEqual([])
+  })
+
+  test("learns nothing from a run an agent made alone for the person on record", async () => {
+    const ctx = setup()
+    await finishRun(ctx.runs, ctx.agents[0]!, {
+      userID: "usr_alice",
+      principalID: "usr_agent",
+      origin: { kind: "cron", triggerID: "trg_nightly" },
+      messages: [{ role: "user", content: "My budget is 1,000 USD." }],
+    })
+
+    expect(await ctx.extractor.runDue()).toEqual({ processed: 1, failed: 0 })
+    expect(ctx.scripted.requests).toEqual([])
+    expect(await ctx.memories.list(`user:usr_alice/agent:${ctx.agents[0]!.id}`)).toEqual([])
   })
 
   test("consolidates per candidate with add, update, invalidate and noop", async () => {

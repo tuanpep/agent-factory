@@ -64,6 +64,7 @@ export function RunOutcome({
   const t = useTranslations("RunDetail");
   const view = RunTimeline.fold(run, events);
   const answer = RunTimeline.answerText(view);
+  const children = RunTimeline.runningChildren(view);
   // Files can appear while the run works, and the end of the run settles the list.
   const revision = events.filter(
     (event) =>
@@ -87,6 +88,13 @@ export function RunOutcome({
       {reconnecting && (
         <Text size="sm" c="dimmed" role="status">
           {t("reconnecting")}
+        </Text>
+      )}
+      {children.length > 0 && (
+        <Text size="sm" c="dimmed">
+          {t("runningChildren", {
+            names: children.map((item) => item.subagent.agent).join(", "),
+          })}
         </Text>
       )}
       <PendingAsks view={view} actions={actions} />
@@ -241,6 +249,8 @@ function ChildAsks({ run, actions }: { run: Run.Info; actions: RunActions }) {
 
 function Steps({ view }: { view: RunTimeline.Info }) {
   const t = useTranslations("RunOutcome");
+  // Delegated runs whose own steps are shown under their call.
+  const [opened, setOpened] = useState<string[]>([]);
   const questions = RunTimeline.questions(view);
   const steps = RunTimeline.steps(view);
   if (steps.length === 0) return null;
@@ -268,13 +278,68 @@ function Steps({ view }: { view: RunTimeline.Info }) {
             timedOut={asked.timedOut}
           />
         ) : (
-          <RunCall
-            key={key}
-            call={item}
-            state={RunTimeline.toolState(item, ended)}
-          />
+          <Stack key={key} gap="xs">
+            <RunCall
+              call={item}
+              state={RunTimeline.toolState(item, ended)}
+              onOpenRun={(runID) =>
+                setOpened((ids) =>
+                  ids.includes(runID)
+                    ? ids.filter((id) => id !== runID)
+                    : [...ids, runID],
+                )
+              }
+            />
+            {item.subagent && opened.includes(item.subagent.childRunID) ? (
+              <DelegatedRun runID={item.subagent.childRunID} />
+            ) : null}
+          </Stack>
         );
       })}
+    </Stack>
+  );
+}
+
+/** What happened inside one delegated call: how it ended, its steps and its answer. */
+function DelegatedRun({ runID }: { runID: string }) {
+  const t = useTranslations("RunDetail");
+  const [run, setRun] = useState<Run.Info>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    void client.run.get(runID).then(setRun, () => setFailed(true));
+  }, [runID]);
+  if (failed)
+    return (
+      <Text size="xs" c="dimmed" role="status">
+        {t("delegatedFailed")}
+      </Text>
+    );
+  return run ? <DelegatedSteps run={run} /> : null;
+}
+
+function DelegatedSteps({ run }: { run: Run.Info }) {
+  const t = useTranslations("RunDetail");
+  const { events } = useRunEvents(run.id, run.status === "running");
+  const view = RunTimeline.fold(run, events);
+  const answer = RunTimeline.answerText(view);
+  return (
+    <Stack
+      gap="xs"
+      pl="md"
+      role="group"
+      aria-label={t("delegatedRun", { agent: view.agent })}
+    >
+      <RunStatus status={view.status} stopReason={view.stopReason} />
+      <RunError message={view.error} />
+      <Steps view={view} />
+      {answer && (
+        <Text
+          size="sm"
+          style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
+        >
+          {answer}
+        </Text>
+      )}
     </Stack>
   );
 }

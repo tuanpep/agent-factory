@@ -68,6 +68,7 @@ async function setup(
   }
   const scripted = ScriptedModel.create(options.script ?? [])
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: options.agents ?? AgentStore.memory(),
     registry,
     files: options.files ?? FileStore.memory(),
@@ -328,7 +329,11 @@ test("an explicit platform tool rule can still allow a non-read tool", async () 
     tools: ["read_file", "write_file"],
   })
   const initial = ctx.builder.settings.get()
-  await ctx.builder.settings.update({ ...initial, permission: { write_file: "allow" } })
+  await ctx.builder.settings.update({
+    ...initial,
+    permission: { write_file: "allow" },
+    governance: { mode: "observe" },
+  })
   const saved = await ctx.builder.agents.create(
     spec({ name: "writer", tools: [{ toolbox: files.id, version: files.version }] }),
     adminActor,
@@ -338,6 +343,9 @@ test("an explicit platform tool rule can still allow a non-read tool", async () 
     read_file: "allow",
     write_file: "allow",
   })
+  const observed = ctx.builder.settings.get()
+  await ctx.builder.settings.update({ ...observed, governance: { mode: "enforce" } })
+  expect(ctx.builder.engine.agents.get(saved.spec.id)?.permission?.write_file).toBe("ask")
 })
 
 test("a wildcard deny from a policy or agent spec beats effect defaults", async () => {
@@ -424,6 +432,7 @@ test("unsafe and idempotent native toolbox operations ask by default while reads
   const directory = await mkdtemp(path.join(tmpdir(), "xone-builder-"))
   try {
     const builder = await Builder.create(await Config.load({ directory }), {
+      newInstallMode: "observe",
       agents: AgentStore.memory(),
       registry: RegistryStore.memory(),
       files: FileStore.memory(),
@@ -2092,6 +2101,39 @@ const registryAdapters: [string, boolean, () => Promise<RegistryStore.Store & As
 
 registryAdapters.forEach(([name, skip, open]) => {
   describe.skipIf(skip)(`registry store: ${name}`, () => {
+    test("keeps one plugin link per plugin entry", async () => {
+      await using store = await open()
+      const plugin = Id.create("policy")
+      const link = { plugin, kind: "skill" as const, name: "refunds", targetID: "a", source: "a.zip", digest: "1" }
+      await store.savePluginLink({ ...link, revision: 1 })
+      await store.savePluginLink({ ...link, kind: "mcp", revision: 1, version: "1.0" })
+      await store.savePluginLink({ ...link, targetID: "b", digest: "2", revision: 2 })
+      expect((await store.pluginLinks(plugin)).toSorted((a, b) => a.kind.localeCompare(b.kind))).toEqual([
+        { ...link, kind: "mcp", revision: 1, version: "1.0" },
+        { ...link, targetID: "b", digest: "2", revision: 2 },
+      ])
+      expect(await store.pluginLinks("another")).toEqual([])
+    })
+
+    test("keeps a skill's license and compatibility on the item and in its versions", async () => {
+      await using store = await open()
+      const id = Id.create("skill")
+      const now = new Date().toISOString()
+      const terms = { license: "Apache-2.0", compatibility: "Needs a shell." }
+      const info = Registry.Item.parse({
+        id,
+        kind: "skill",
+        name: id,
+        spec: { body: "Ask.", files: [], ...terms },
+        createdAt: now,
+        updatedAt: now,
+      })
+      await store.create(info)
+      expect((await store.list()).find((found) => found.id === id)).toEqual(info)
+      const published = await store.publish(id, { author: "system" })
+      expect((await store.version(id, published.version))?.spec).toMatchObject(terms)
+    })
+
     test("keeps items across create, update and remove, and keeps the ceiling", async () => {
       await using store = await open()
       const id = Id.create("policy")
@@ -2746,6 +2788,7 @@ test.skipIf(!url)(
           Promise.all([agents.close(), registry.close(), providers.close(), secretStore.close()]).then(() => {}),
       })
       const builder = await Builder.create(config, {
+        newInstallMode: "observe",
         agents,
         registry,
         providers,

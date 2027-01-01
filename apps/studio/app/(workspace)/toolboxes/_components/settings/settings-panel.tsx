@@ -15,6 +15,7 @@ import { IconX } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import { useCallback, useMemo, useState } from "react";
 
+import { useReadOnlyHint } from "@/app/_components/auth/admin-only";
 import { FormSection } from "@/app/_components/form-section";
 import { client } from "@/app/_lib/client";
 import { mapError } from "@/app/_lib/errors";
@@ -26,6 +27,7 @@ import {
   maintainerIDsOf,
   maintainersInput,
 } from "../../_lib/settings";
+import { AppsSection } from "./apps-section";
 
 export function SettingsPanel({
   detail,
@@ -38,6 +40,7 @@ export function SettingsPanel({
 }) {
   const t = useTranslations("Toolboxes.settings");
   const readable = canMaintainToolbox(user, detail);
+  const readOnlyHint = useReadOnlyHint(user, t("readOnly"));
   const admin = isAdmin(user);
   const [maintainers, setMaintainers] = useState<string[]>(() =>
     maintainerIDsOf(detail),
@@ -124,7 +127,7 @@ export function SettingsPanel({
     <Stack gap="lg">
       {!readable && (
         <Alert color="yellow" title={t("readOnlyTitle")}>
-          <Text size="sm">{t("readOnly")}</Text>
+          <Text size="sm">{readOnlyHint}</Text>
         </Alert>
       )}
       <FormSection id="settings-maintainers" title={t("maintainers")}>
@@ -237,6 +240,13 @@ export function SettingsPanel({
           />
         </Stack>
       </FormSection>
+      {detail.spec.sources.some((source) => source.type === "mcp") && (
+        <AppsSection
+          detail={detail}
+          admin={admin}
+          onDetailChange={onDetailChange}
+        />
+      )}
       {failure && (
         <Alert color="red" title={t("failed")} role="alert">
           <Text size="sm">{failure}</Text>

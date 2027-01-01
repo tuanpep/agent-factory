@@ -2,8 +2,11 @@ export * as ToolboxChecks from "./toolbox-checks"
 
 import { Redact } from "@xone/agent/redact"
 import type { Toolbox } from "@xone/contracts/toolbox"
+import { Tool } from "@xone/agent/tool"
+import { Composite } from "@xone/tools/composite"
 import { HttpOperation } from "@xone/tools/http-operation"
 import { Native } from "@xone/tools/native"
+import { z } from "zod"
 
 import { Hash } from "./hash"
 import { ToolboxLint } from "./toolbox-lint"
@@ -49,12 +52,13 @@ export interface RunOptions {
   now?: () => number
   /** Secret values redacted from requests, outputs, errors and recorded fixtures. */
   knownSecrets?: readonly string[]
-  resolveSecret?: (name: string) => string
+  resolveSecret?: (name: string) => string | Promise<string>
   /** Resolves one auth scheme declared by the checked spec to its credential value for the acting user. */
   resolveAuth?: (scheme: Toolbox.AuthScheme) => string | Promise<string>
   /** When set, live calls must target this origin; `null` rejects every live call. Undefined leaves it unchecked. */
   approvedOrigin?: string | null
   approvedInternalHosts?: readonly string[]
+  gate?: (url: URL) => void
   /** Use recorded fixtures instead of calling the live API. */
   replay?: boolean
   fixtures?: readonly Fixture[]
@@ -156,7 +160,10 @@ export function assertionFailures(
     const label = `Assertion ${index + 1}`
     if (assertion.status !== undefined) {
       if (response.status === undefined) failures.push(`${label}: no response status was recorded.`)
-      else {
+      else if (typeof assertion.status === "number") {
+        if (response.status !== assertion.status)
+          failures.push(`${label}: expected status ${assertion.status}, received ${response.status}.`)
+      } else {
         const actual = `${Math.floor(response.status / 100)}xx`
         if (actual !== assertion.status)
           failures.push(`${label}: expected status ${assertion.status}, received ${response.status}.`)
@@ -230,7 +237,50 @@ function check(input: {
 
 function validateSpec(spec: Toolbox.Spec): Toolbox.FieldError[] {
   const source = spec.sources[0]
-  return source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(spec)
+  const errors = source?.type === "native" ? Native.validateSpec(spec) : HttpOperation.validateSpec(spec)
+  if (errors.length) return errors
+  return Composite.validate(spec, checkBases(spec), {
+    requireSchemas: source?.type === "api" || source?.type === "openapi",
+  })
+}
+
+function checkBases(spec: Toolbox.Spec): Composite.Base[] {
+  const source = spec.sources[0]
+  if (!source) return []
+  if (source.type === "api" || source.type === "openapi")
+    return source.operations.map((operation) => ({
+      localName: operation.name,
+      http: true,
+      tool: HttpOperation.create({
+        prefix: spec.prefix,
+        source: source.type === "openapi" ? { ...source, type: "api" } : source,
+        operation,
+        resolveSecret: () => {
+          throw new Error("secret")
+        },
+      }),
+    }))
+  if (source.type === "native")
+    return source.tools.map((name) => ({
+      localName: name,
+      http: false,
+      tool: stubTool(name, name),
+    }))
+  const names = source.tools ?? []
+  return names.map((name) => ({ localName: name, http: false, tool: stubTool(`${spec.prefix}_${name}`, name) }))
+}
+
+function stubTool(name: string, description: string): Tool.Info {
+  return Tool.define({
+    name,
+    description,
+    input: z.unknown(),
+    parameters: { type: "object", additionalProperties: false, properties: {}, required: [] },
+    strict: false,
+    execute: async () => "",
+    effect: "read",
+    trust: "trusted",
+  })
 }
 
 async function runTestCheck(
@@ -475,6 +525,7 @@ async function runCase(
         }
       : {}),
     approvedInternalHosts: options.approvedInternalHosts,
+    gate: options.gate,
     knownSecrets: secrets,
   }
   let response: HttpOperation.CallResult

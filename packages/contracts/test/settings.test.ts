@@ -10,7 +10,7 @@ describe("Settings contracts", () => {
     expect(settings).toMatchObject({
       maxSteps: 10,
       maxStepsCeiling: 100,
-      maxTokens: 2048,
+      maxTokens: 8192,
       maxTokensCeiling: 1_000_000,
       workspace: "workspace",
       artifactWrites: false,
@@ -19,16 +19,21 @@ describe("Settings contracts", () => {
       registry: { allowEnv: [], autoPromote: true },
       egress: { approvedInternalHosts: [] },
       mcpServer: { enabled: true },
-      knowledge: {},
+      a2aServer: { enabled: false },
+      knowledge: { context: true },
       recovery: { resume: true, maxResumes: 3, leaseSeconds: 30 },
       permissionTimeoutSeconds: 600,
-      unattended: { onAsk: "reject" },
+      unattended: { onAsk: "reject", waitSeconds: 86_400 },
+      governance: { mode: "observe" },
     })
   })
 
   test("unattended ask policy defaults to reject and accepts wait", () => {
-    expect(Settings.Info.parse({}).unattended).toEqual({ onAsk: "reject" })
-    expect(Settings.Info.parse({ unattended: { onAsk: "wait" } }).unattended).toEqual({ onAsk: "wait" })
+    expect(Settings.Info.parse({}).unattended).toEqual({ onAsk: "reject", waitSeconds: 86_400 })
+    expect(Settings.Info.parse({ unattended: { onAsk: "wait" } }).unattended).toEqual({
+      onAsk: "wait",
+      waitSeconds: 86_400,
+    })
     expect(Settings.Info.safeParse({ unattended: { onAsk: "block" } }).success).toBe(false)
   })
 
@@ -46,7 +51,7 @@ describe("Settings contracts", () => {
     const provider = Id.create("provider")
     expect(
       Settings.Info.parse({ knowledge: { embedding: { provider, model: "text-embedding-3-small" } } }).knowledge,
-    ).toEqual({ embedding: { provider, model: "text-embedding-3-small" } })
+    ).toEqual({ embedding: { provider, model: "text-embedding-3-small" }, context: true })
     expect(Settings.Info.safeParse({ knowledge: { embedding: { provider: "prv_bad", model: "m" } } }).success).toBe(
       false,
     )
@@ -98,6 +103,18 @@ describe("Settings contracts", () => {
         clientSecretRef: "GITHUB_CLIENT_SECRET",
       }).success,
     ).toBe(false)
+  })
+
+  test("compaction.model is optional and names a provider and model", () => {
+    expect(Settings.Info.parse({}).compaction.model).toBeUndefined()
+    const provider = Id.create("provider")
+    expect(Settings.Info.parse({ compaction: { model: { provider, model: "mini" } } }).compaction.model).toEqual({
+      provider,
+      model: "mini",
+    })
+    expect(Settings.Info.safeParse({ compaction: { model: { provider: "prv_bad", model: "mini" } } }).success).toBe(
+      false,
+    )
   })
 
   test("admin settings routes get and replace the whole persisted document", () => {

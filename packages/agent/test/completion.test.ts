@@ -1,4 +1,4 @@
-/** AGE-26: one correction of an answer that misses the completion rules, with no action repeated. */
+/** AGE-26 and AGE-77: bounded corrections of an answer that misses the completion rules, with no action repeated. */
 import { describe, expect, test } from "bun:test"
 import path from "node:path"
 import { z } from "zod"
@@ -272,6 +272,77 @@ describe("completion rules", () => {
     expect(app.writes).toHaveLength(1)
   })
 
+  test("further turns stop at the limit, with writes off and no draft left in the conversation", async () => {
+    const store = Store.memory()
+    const scoring = judge([verdict(0.1, "first"), verdict(0.2, "second"), verdict(0.3, "third"), verdict(1)])
+    const app = setup(store, { evidence: [], judge: scoring.info, maxCorrections: 2 })
+    const process = app.boot([
+      ticket,
+      { text: "DRAFT one" },
+      ticket,
+      { text: "DRAFT two" },
+      ticket,
+      { text: "Third answer." },
+      { text: "unused" },
+    ])
+    const info = await run(process, store)
+
+    expect(info).toMatchObject({ status: "completed", stopReason: "criteria_unmet", answer: "Third answer." })
+    expect(info.warnings).toEqual([expect.stringContaining("below the threshold")])
+    expect(app.writes).toHaveLength(1)
+    expect(scoring.requests).toHaveLength(3)
+    expect(of(process.events, "completion.evaluated").map((event) => [event.attempt, event.next])).toEqual([
+      [1, "correct"],
+      [2, "correct"],
+      [3, "publish"],
+    ])
+    expect(of(process.events, "tool.finished").map((event) => event.notRun)).toEqual([undefined, "denied", "denied"])
+    expect(String(process.requests[2]!.messages.at(-1)!.content)).toContain("You have 2 turns left")
+    expect(String(process.requests[4]!.messages.at(-1)!.content)).toContain("You have this one turn")
+    // The judge never sees a rejected answer, and the conversation carries none on.
+    expect(String(scoring.requests[2]!.messages[0]!.content)).not.toContain("DRAFT")
+    expect(shown(process)).not.toContain("DRAFT")
+    const messages = JSON.stringify(await store.messages(info.id))
+    expect(messages).not.toContain("DRAFT")
+    expect(messages).not.toContain("Completion check")
+  })
+
+  test("the judge's cost ceiling covers its calls of every turn together", async () => {
+    const store = Store.memory()
+    const scoring = judge([verdict(0.1), verdict(1)], { maxCost: 0.000105 })
+    const app = setup(store, { evidence: [], judge: scoring.info, maxCorrections: 3 })
+    const info = await run(app.boot([{ text: DRAFT }, { text: FIXED }, { text: "unused" }]), store)
+
+    expect(info).toMatchObject({ stopReason: "criteria_unverified", answer: FIXED })
+    expect(scoring.requests).toHaveLength(1)
+  })
+
+  test("the same evidence missing twice in a row ends the run early", async () => {
+    const store = Store.memory()
+    const app = setup(store, { ...cited, maxCorrections: 3 })
+    const process = app.boot([ticket, { text: DRAFT }, { text: "Still filed TICKET-1." }, { text: "unused" }])
+    const info = await run(process, store)
+
+    expect(info).toMatchObject({ stopReason: "criteria_unmet", answer: "Still filed TICKET-1." })
+    expect(info.warnings).toEqual([expect.stringContaining("The same evidence was still missing")])
+    expect(process.requests).toHaveLength(3)
+    expect(app.writes).toHaveLength(1)
+  })
+
+  test("less evidence missing than before earns another turn", async () => {
+    const store = Store.memory()
+    const rules: Completion.Rules = {
+      evidence: [{ type: "tool", tool: "search" }, { type: "citation" }],
+      maxCorrections: 2,
+    }
+    const app = setup(store, rules)
+    const process = app.boot([{ text: DRAFT }, call("search"), { text: "no name" }, { text: FIXED }])
+    const info = await run(process, store)
+
+    expect(info).toMatchObject({ stopReason: "completed", answer: FIXED })
+    expect(process.requests).toHaveLength(4)
+  })
+
   test("required tool evidence is checked from the run's record", async () => {
     const store = Store.memory()
     const app = setup(store, { evidence: [{ type: "tool", tool: "create_ticket" }] })
@@ -350,6 +421,53 @@ describe("completion rules", () => {
     })
   }
 
+  test("a cut-off verdict is unreadable even when it parses", async () => {
+    const store = Store.memory()
+    const scoring = judge([{ ...verdict(0.9), finishReason: "length" }])
+    const app = setup(store, { evidence: [], judge: scoring.info })
+    const process = app.boot([{ text: DRAFT }])
+    await run(process, store)
+
+    expect(of(process.events, "completion.evaluated")).toEqual([
+      expect.objectContaining({ outcome: "unavailable", unavailable: "unreadable_verdict" }),
+    ])
+  })
+
+  test("a run that lost its authority while answering is not judged", async () => {
+    const store = Store.memory()
+    const scoring = judge([verdict(0.9)])
+    const agents = Agent.registry([
+      Agent.define({
+        name: "a",
+        description: "a",
+        prompt: "p",
+        tools: [],
+        completion: { evidence: [], judge: scoring.info },
+      }),
+    ])
+    const scripted = ScriptedModel.create([{ text: DRAFT }])
+    let stopped: string | undefined
+    const engine = Engine.create({
+      model: {
+        id: scripted.model.id,
+        generate: async (request) => {
+          const reply = await scripted.model.generate(request)
+          stopped = "This agent is unavailable."
+          return reply
+        },
+      },
+      agents,
+      store,
+      ruleset: { "*": "allow" },
+      permissionTimeoutMs: 60_000,
+      authorize: async () => stopped,
+    })
+    const { runID } = await engine.run({ task: "go" })
+
+    expect(scoring.requests).toHaveLength(0)
+    expect(await store.get(runID)).toMatchObject({ status: "blocked", answer: "This agent is unavailable." })
+  })
+
   test("a judge's reason is screened before it is recorded", async () => {
     const store = Store.memory()
     const scoring = judge([verdict(0.9, "Mentions hunter2-secret")])
@@ -426,7 +544,7 @@ describe("completion rules", () => {
     const app = setup(store, cited)
     const info = await run(app.boot([ticket, { text: DRAFT }, { text: DRAFT }]), store)
 
-    expect((await store.lastCheckpoint(info.id))?.format).toBe(Loop.CHECKPOINT_FORMAT)
+    expect((await store.lastCheckpoint(info.id))?.format).toBe(2)
   })
 })
 
@@ -641,6 +759,27 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(second.info).toMatchObject({ stopReason: "criteria_unmet", answer: "no citation" })
       expect(second.requests).toHaveLength(2)
       expect(app.writes).toHaveLength(1)
+    })
+
+    test("a restart between corrections grants no extra turn and asks the judge no call twice", async () => {
+      await using db = await make()
+      const scoring = judge([verdict(0.1, "first"), verdict(0.2, "second"), verdict(0.3, "third"), verdict(1)])
+      const app = setup(db.store, { evidence: [], judge: scoring.info, maxCorrections: 2 })
+      const death = dieAt(db.store, (snapshot) => snapshot.completion?.earlier !== undefined)
+      const first = app.boot([ticket, { text: "DRAFT one" }, { text: "DRAFT two" }])
+      const started = await first.engine.start({ task: "file it" })
+      await death.died
+      expect(scoring.requests).toHaveLength(2)
+      expect((await db.store.lastCheckpoint(started.id))?.format).toBe(4)
+
+      death.revive()
+      const second = await resume(app, db.store, started.id, [ticket, { text: "Third answer." }, { text: "unused" }])
+
+      expect(second.info).toMatchObject({ stopReason: "criteria_unmet", answer: "Third answer." })
+      expect(second.requests).toHaveLength(2)
+      expect(scoring.requests).toHaveLength(3)
+      expect(app.writes).toHaveLength(1)
+      expect(JSON.stringify(await db.store.messages(started.id))).not.toContain("DRAFT")
     })
 
     test("a restart in the middle of the correction turn keeps it the only one", async () => {

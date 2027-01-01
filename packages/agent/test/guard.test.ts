@@ -598,7 +598,7 @@ describe("loop guard stages", () => {
           return response
         },
       },
-      takeQueued: () => queued.splice(0),
+      takeQueued: () => queued.splice(0).map((text) => ({ text, tainted: false })),
       guards: [
         {
           id: "input-guard",
@@ -639,7 +639,7 @@ describe("loop guard stages", () => {
           return response
         },
       },
-      takeQueued: () => queued.splice(0),
+      takeQueued: () => queued.splice(0).map((text) => ({ text, tainted: false })),
       guards: [
         {
           id: "input-guard",

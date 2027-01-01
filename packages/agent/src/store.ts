@@ -6,12 +6,15 @@ import type { Permission } from "@xone/contracts/permission"
 import type { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
 import type { Session } from "@xone/contracts/session"
+import type { TaskList } from "@xone/contracts/task-list"
+import { Spend } from "@xone/contracts/spend"
 import { TokenUsage } from "@xone/contracts/token-usage"
 import type { Toolbox } from "@xone/contracts/toolbox"
 import type { Wait } from "@xone/contracts/wait"
 
 import type { Loop } from "./loop"
 import type { Model } from "./model"
+import type { Tool } from "./tool"
 import { Wait as Waits } from "./wait"
 
 /** A session still has running runs; cancel or wait for them before deleting it. */
@@ -25,6 +28,18 @@ export class SessionActiveError extends Error {
 /** A stored session also keeps the resolved policy pins its first run started with. */
 export interface SessionRecord extends Session.Info {
   policyPins?: Run.PartPin[]
+  /** Tools that wrote in turns a branch replaced: its runs ask a person before writing with them. */
+  confirmTools?: string[]
+  /** Set once the session took untrusted input, and never cleared: its later runs start tainted. Not client data. */
+  tainted?: boolean
+}
+
+/** A follow-up message waiting for a run, and whether it came from an untrusted source. */
+export interface QueuedMessage {
+  text: string
+  tainted: boolean
+  /** Given by the store. A checkpoint that lists it in `taken` removes the message. */
+  id?: number
 }
 
 export type SessionPage = Omit<Session.Page, "items"> & { items: SessionRecord[] }
@@ -33,6 +48,21 @@ export type SessionPage = Omit<Session.Page, "items"> & { items: SessionRecord[]
 export interface RequestInput {
   caller: string
   id: string
+  digest: string
+}
+
+/**
+ * A run as a client that chose its own thread and run IDs (AG-UI) knows it. `caller` scopes the client's IDs, so no
+ * caller reaches another's.
+ */
+export interface ClientRun {
+  caller: string
+  threadID: string
+  clientRunID: string
+  runID: string
+  /** The last event of the run that this client run does not stream: 0 for the one that started it. */
+  after: number
+  /** Digest of what the client sent, so a repeat is told apart from a reuse of the ID. */
   digest: string
 }
 
@@ -46,6 +76,8 @@ export interface CreateInput {
   task: string
   /** Validated declared run input values, kept for callers and display. */
   inputs?: Record<string, unknown>
+  /** Session workspace files sent with the task. */
+  attachments?: string[]
   agentID: string
   /** The agent's name now, kept for display after a rename. */
   agent: string
@@ -58,12 +90,19 @@ export interface CreateInput {
   owner: string
   /** The signed-in user who started it, when there is one. */
   userID?: string
+  /** The agent principal that acted, when the agent acts as itself. */
+  principalID?: string
   /** The trigger that started it, when a trigger did; used for per-trigger concurrency limits. */
   triggerID?: string
   /** Server-set origin of the run, inherited by subagent runs. */
   origin?: Run.Origin
-  /** Bound to the run in the same write. Only for runs without a session. */
+  /** Bound to the run in the same write. A taken identity throws `DuplicateRequestError`, creating nothing. */
   request?: RequestInput
+  /**
+   * The client run that starts it, bound in the same write. A taken client run ID throws `DuplicateRequestError`,
+   * creating nothing.
+   */
+  client?: Omit<ClientRun, "runID">
   /** Tool definitions the compiled agent resolved, kept for recovery. */
   pins?: Toolbox.ToolPin[]
   /** The agent, prompt, skill and policy versions the compiled agent resolved, kept for recovery. */
@@ -94,17 +133,41 @@ export interface Outcome {
   messages: Model.Message[]
 }
 
-/** Which runs to sum cost over for quota checks. */
-export interface CostQuery {
-  /** ISO time; runs finished (or created) before it are excluded. */
+/** Which runs to sum cost over for spending limits. */
+export interface CostQuery extends Spend.Query {
+  /** ISO time; runs finished before it are excluded. A run still going counts whenever it started. */
   since: string
-  userID?: string
-  agentID?: string
   /** The run currently open, whose usage the caller adds itself. */
   excludeRunID?: string
 }
 
+/**
+ * Limits a list to records of some agents, or leaves those agents' records out. Applied before paging, totals and
+ * counts.
+ */
+export interface AgentScope {
+  agentIDs: readonly string[]
+  exclude?: boolean
+}
+
+/** These runs and everything they delegated, which is deleted with them. */
+export async function withDelegated(store: Pick<Store, "children">, runs: Run.Info[]): Promise<Run.Info[]> {
+  const found = new Map(runs.map((run) => [run.id, run]))
+  // A map's iteration also visits what is added while it runs.
+  for (const run of found.values()) for (const child of await store.children(run.id)) found.set(child.id, child)
+  return [...found.values()]
+}
+
+export function inAgentScope(scope: AgentScope | undefined): (agentID: string) => boolean {
+  if (!scope) return () => true
+  const ids = new Set(scope.agentIDs)
+  return (agentID) => ids.has(agentID) !== (scope.exclude ?? false)
+}
+
 export interface ListSessionsQuery {
+  scope?: AgentScope
+  /** Sessions left out of the items and counts. */
+  excludeIDs?: string[]
   /** Matches title or agent name, ignoring case. */
   q?: string
   agentIDs?: string[]
@@ -115,6 +178,31 @@ export interface ListSessionsQuery {
   userID?: string
   limit?: number
   offset?: number
+}
+
+/** One page of runs, newest first. Filters combine. */
+export interface RunPageQuery {
+  scope?: AgentScope
+  userID?: string
+  agentID?: string
+  /** Only runs started with this agent key. */
+  agentKeyID?: string
+  status?: Run.Info["status"]
+  /** Leaves delegated runs out. */
+  topLevel?: boolean
+  /** Only runs that belong to no session. */
+  sessionless?: boolean
+  /** A run ID: only runs created before it. */
+  cursor?: string
+  limit?: number
+}
+
+export const RUN_PAGE_LIMIT = 50
+
+/** Cuts `limit + 1` newest-first runs into a page and the cursor that continues it. */
+export function runPage(found: Run.Info[], limit: number): Run.Page {
+  const items = found.slice(0, limit)
+  return { items, nextCursor: found.length > limit ? items.at(-1)!.id : null }
 }
 
 export type WriteInput = Pick<Run.Write, "id" | "runID" | "step" | "callID" | "tool" | "arguments" | "repeatable"> & {
@@ -137,12 +225,47 @@ export function held(write: Run.Write): boolean {
 /** The states a write of this call may still be sent from. */
 export const UNSENT: readonly Run.WriteState[] = ["requested", "authorized", "not_sent"]
 
+/** The most characters stored of one tool result. */
+export const RESULT_CHARS = 1_000_000
+/** The most characters of tool results stored for one run. */
+export const RUN_RESULT_CHARS = 4_000_000
+
+/** A tool result kept for `read_result`, as the guards and projectors left it. Nothing else may be stored. */
+export interface ResultInput {
+  id: string
+  runID: string
+  tool: string
+  trust: Tool.Trust
+  content: string
+}
+
+/** `total` counts the whole result in characters; `content` holds less of it when a limit was reached. */
+export type StoredResult = ResultInput & { total: number }
+
+/** What of a result fits, given what its run has stored already. Both adapters cut alike. */
+export function keptResult(content: string, used: number): string {
+  const room = Math.max(0, Math.min(RESULT_CHARS, RUN_RESULT_CHARS - used))
+  if (content.length <= room) return content
+  // Never half of a surrogate pair.
+  const last = content.charCodeAt(room - 1)
+  return content.slice(0, last >= 0xd800 && last <= 0xdbff ? room - 1 : room)
+}
+
+/** `lost`: the run that asked to save is no longer running under that owner, so nothing was stored. */
+export type TaskListSave =
+  | { kind: "ok"; list: TaskList.Info }
+  /** Saved by someone else meanwhile. `current` is what is stored now: undefined at revision 0. */
+  | { kind: "conflict"; current: TaskList.Info | undefined }
+  | { kind: "lost" }
+
 /** A decision to move a pending wait to. */
 export interface WaitDecision {
   status: Exclude<Wait.Status, "pending">
   action?: string
   data?: unknown
   by?: string
+  via?: Wait.Via
+  key?: string
 }
 
 /**
@@ -163,7 +286,7 @@ export function decided(
       : answered && at >= Date.parse(wait.expiresAt)
         ? { status: "expired" }
         : decision
-  const { status, action, data, by } = applied
+  const { status, action, data, by, via, key } = applied
   return {
     won: applied === decision,
     wait: {
@@ -173,10 +296,28 @@ export function decided(
         ...(action === undefined ? {} : { action }),
         ...(data === undefined ? {} : { data }),
         ...(by === undefined ? {} : { by }),
+        ...(via === undefined ? {} : { via }),
+        ...(key === undefined ? {} : { key }),
         at: new Date(at).toISOString(),
       },
     },
   }
+}
+
+/**
+ * What `watch` hears from any process on the same store. A hint only: it may be lost, so whoever acts on one must
+ * also find the same facts by reading. `resync` says some may have been missed.
+ */
+export type Signal =
+  | { kind: "event"; runID: string }
+  | { kind: "cancel"; runID: string }
+  /** Live-only events of a run, passed on by the process that runs it. Never stored. */
+  | { kind: "live"; runID: string; from: string; events: Event.EphemeralInput[] }
+  | { kind: "resync" }
+
+/** An outcome recorded as cancelled: no result, warnings or presentation is claimed for it. */
+export function cancelled({ output: _, warnings: __, presentation: ___, ...outcome }: Outcome): Outcome {
+  return { ...outcome, status: "aborted", stopReason: "cancelled", answer: "The run was cancelled." }
 }
 
 /**
@@ -193,10 +334,10 @@ export interface Store {
   /**
    * Creates a run that continues a session and makes it the session's last run, in one step. Undefined, creating
    * nothing, when the session's last run is no longer `previousRunID`: someone else continued it first. A `title`
-   * replaces the session's.
+   * replaces the session's. A `tainted` input marks the session in the same step.
    */
   continueSession(
-    input: CreateInput & { sessionID: string },
+    input: CreateInput & { sessionID: string; tainted?: boolean },
     previousRunID: string | null,
     title?: string,
   ): Promise<Run.Info | undefined>
@@ -210,7 +351,7 @@ export interface Store {
   /**
    * Records the outcome and appends `run.finished`, in one step. Finishing a finished run changes nothing and answers
    * with the event it already has, so a caller may retry. Undefined when `owner` does not own the run: another
-   * process took it over.
+   * process took it over. A run that `requestCancel` accepted is recorded as `cancelled`, whatever the outcome says.
    */
   finish(runID: string, owner: string, outcome: Outcome): Promise<Event.Info | undefined>
   get(runID: string): Promise<Run.Info | undefined>
@@ -218,14 +359,26 @@ export interface Store {
   getRuns(ids: string[]): Promise<Map<string, Run.Info>>
   /** Newest first. */
   list(limit?: number): Promise<Run.Info[]>
-  /** Every run started by this user, newest first, without the list page limit. */
+  /** Newest first by ID, at most `limit` (`RUN_PAGE_LIMIT`) of the runs matching the query. */
+  listPage(query?: RunPageQuery): Promise<Run.Page>
+  /** Every run started by this user, newest first. For totals; lists use `listPage`. */
   listByUser(userID: string): Promise<Run.Info[]>
+  /** The IDs of `listByUser`, without reading the runs. */
+  runIDsByUser(userID: string): Promise<string[]>
   /** How many runs a trigger currently has in flight, for per-trigger concurrency limits. */
   runningForTrigger(triggerID: string): Promise<number>
   /** Direct child runs this run delegated, oldest first. */
   children(parentRunID: string): Promise<Run.Info[]>
-  /** Sum of recorded `usage.cost` for runs matching the scope, finished at or after `since`. */
+  /**
+   * What the runs matching the query spent: those finished at or after `since`, and those still running, which count
+   * what their last checkpoint holds, so a limit sees what other processes are spending. A run's spend is its own,
+   * without what it delegated.
+   */
   costSince(query: CostQuery): Promise<number>
+  /** The same spend as `costSince`, of every run, grouped by who spent it. */
+  spending(since: string): Promise<Spend.Entry[]>
+  /** Adds money a person spent outside any run, such as a proposal written for them. It counts against their limits. */
+  charge(input: { userID: string; cost: number; at: string }): Promise<void>
   events(runID: string, after?: number): Promise<Event.Info[]>
   messages(runID: string): Promise<Model.Message[] | undefined>
   /** Renews the owner's lease: its runs are not orphans while `at` is recent. Times are epoch milliseconds. */
@@ -240,6 +393,43 @@ export interface Store {
    * it, so when two processes find the same orphan only one wins. Returns whether this call took it.
    */
   adopt(runID: string, from: string, to: string): Promise<boolean>
+  /**
+   * Asks the process that owns a run to cancel it. True when the run is running and its owner renewed its lease at or
+   * after `liveSince`: from then on it ends as cancelled, also if another process takes it over.
+   */
+  requestCancel(runID: string, liveSince: number): Promise<boolean>
+  /** Which of these running runs `requestCancel` accepted. */
+  cancelRequested(runIDs: readonly string[]): Promise<string[]>
+  /**
+   * Keeps a follow-up message for the run's owner to take, on the same conditions as `requestCancel`. A `tainted`
+   * message marks the run's session in the same step. A `request` identity is bound to the run in the same step too:
+   * a taken one throws `DuplicateRequestError`, keeping nothing.
+   */
+  sendMessage(
+    runID: string,
+    message: string,
+    liveSince: number,
+    tainted?: boolean,
+    request?: RequestInput,
+  ): Promise<boolean>
+  /**
+   * The run's waiting messages, oldest first. Nothing unless `owner` holds the running run. They stay until a
+   * checkpoint lists them as taken, and ones a run leaves behind pass to the session's next run. With `last`, the run
+   * is about to complete: when nothing waits, `sendMessage` refuses it from then on, until a read without `last`.
+   */
+  queuedMessages(runID: string, owner: string, last?: boolean): Promise<Required<QueuedMessage>[]>
+  /** Hears the signals of every process on this store, this one's included. Returns what stops listening. */
+  watch(listener: (signal: Signal) => void): Promise<() => Promise<void>>
+  /** Passes live-only events on to watchers. Best effort. */
+  relay(signal: Extract<Signal, { kind: "live" }>): Promise<void>
+  /** The session a caller's thread continues, while that session exists. */
+  thread(caller: string, threadID: string): Promise<string | undefined>
+  /** Gives a thread its session, once: answers the session it has, which is another when it already had one. */
+  bindThread(caller: string, threadID: string, sessionID: string): Promise<string>
+  /** A thread's client runs, oldest first. They outlive their runs, so a deleted run is never run again. */
+  clientRuns(caller: string, threadID: string): Promise<ClientRun[]>
+  /** Binds another client run ID to a run. False, changing nothing, when the ID is taken. */
+  bindClientRun(input: ClientRun): Promise<boolean>
   createSession(input: {
     id: string
     agentID: string
@@ -250,10 +440,31 @@ export interface Store {
     policyPins?: Run.PartPin[]
     title: string
     userID?: string
+    branchedFrom?: Session.BranchedFrom
+    confirmTools?: string[]
+    tainted?: boolean
   }): Promise<SessionRecord>
   getSession(sessionID: string): Promise<SessionRecord | undefined>
+  /** Marks a session as having taken untrusted input. There is no way back. */
+  taintSession(sessionID: string): Promise<void>
   updateSession(sessionID: string, input: Session.UpdateInput): Promise<SessionRecord | undefined>
+  /** Deletes the session, its runs and every run they delegated. Refused while one of them is running. */
   deleteSession(sessionID: string): Promise<boolean>
+  /** Deletes one run, with what it delegated. Refused while any of them is running. */
+  deleteRun(runID: string): Promise<boolean>
+  /** Undefined while nothing was ever saved, which is revision 0. */
+  getTaskList(sessionID: string): Promise<TaskList.Info | undefined>
+  /**
+   * Compare-and-swap: replaces the session's task list only while its revision is still `expectedRevision`, and stores
+   * it at the next one. Clearing is saving an empty list. With `run`, nothing is stored unless that owner holds that
+   * running run. Deleted with its session, and throws for a session that does not exist.
+   */
+  saveTaskList(
+    sessionID: string,
+    expectedRevision: number,
+    value: TaskList.Value,
+    run?: { runID: string; owner: string },
+  ): Promise<TaskListSave>
   /**
    * Compare-and-swap: gives the session the title `to` only while its title is still `from`, so a title a person or
    * another process set meanwhile is kept. Does not touch `updatedAt`. Returns whether it renamed.
@@ -287,6 +498,15 @@ export interface Store {
   dispatchWrite(owner: string, id: string): Promise<WriteClaim | undefined>
   /** A run's writes, oldest first. */
   writes(runID: string): Promise<Run.Write[]>
+  /**
+   * Stores a tool result within `RESULT_CHARS` and `RUN_RESULT_CHARS`, and answers how many of its characters were
+   * kept (0: nothing is stored). Undefined when `owner` no longer holds the running run. Deleted with its run.
+   */
+  saveResult(owner: string, input: ResultInput): Promise<{ kept: number; total: number } | undefined>
+  /** A result stored by this run or by another run of its session. Undefined for any other. */
+  readResult(runID: string, id: string): Promise<StoredResult | undefined>
+  /** True when `readResult` could find something for this run. */
+  hasResults(runID: string): Promise<boolean>
   /**
    * Records what was learned, once, beside the original outcome. Only for an `unknown` write, or a `dispatched` one
    * whose run has ended. Not a transition of the outcome, so it needs no lease.
@@ -346,15 +566,55 @@ export function memory(): Store {
       events: Event.Info[]
       messages?: Model.Message[]
       checkpoint?: Loop.Checkpoint
+      cancelRequested?: true
+      inbox?: Required<QueuedMessage>[]
+      /** It is completing, so it takes no more messages. */
+      sealed?: boolean
     }
   >()
+  const watchers = new Set<(signal: Signal) => void>()
+  let messageID = 0
+  const charges: { userID: string; cost: number; at: string }[] = []
+  const spentSince = (since: string, excludeRunID?: string): Spend.Entry[] => {
+    const own = ownUsage([...runs.values()].map((run) => run.info))
+    const outside = charges.flatMap(({ userID, cost, at }) => (at < since ? [] : [{ userID, agentIDs: [], cost }]))
+    const ran = [...runs.values()].flatMap(({ info, checkpoint }) => {
+      const running = info.status === "running"
+      if (info.id === excludeRunID || (!running && (info.finishedAt ?? info.createdAt) < since)) return []
+      const agentIDs = [info.agentID]
+      for (let parent = info.parentRunID; parent; parent = runs.get(parent)?.info.parentRunID ?? null) {
+        const agentID = runs.get(parent)?.info.agentID
+        if (agentID && !agentIDs.includes(agentID)) agentIDs.push(agentID)
+      }
+      const cost = running ? (checkpoint?.usage.cost ?? 0) : Math.max(0, own.get(info.id)?.cost ?? 0)
+      return [{ ...(info.userID === undefined ? {} : { userID: info.userID }), agentIDs, cost }]
+    })
+    return [...ran, ...outside]
+  }
+  const signal = (sent: Signal) => watchers.forEach((watcher) => queueMicrotask(() => watcher(structuredClone(sent))))
   const sessions = new Map<string, SessionRecord>()
   const requests = new Map<string, { runID: string; digest: string; caller: string }>()
   const requestKey = (caller: string, id: string) => JSON.stringify([caller, id])
+  const threads = new Map<string, string>()
+  const clients: ClientRun[] = []
+  const threadRuns = (caller: string, threadID: string) =>
+    clients.filter((found) => found.caller === caller && found.threadID === threadID)
+  const bindClient = (input: ClientRun) => {
+    if (threadRuns(input.caller, input.threadID).some((found) => found.clientRunID === input.clientRunID)) return false
+    clients.push(structuredClone(input))
+    return true
+  }
   const leases = new Map<string, number>()
   const rules = new Map<string, Permission.SavedRule>()
   const effects = new Map<string, { write: Run.Write; scope: string }>()
   const waiting = new Map<string, Wait.Info>()
+  const results = new Map<string, StoredResult>()
+  const taskLists = new Map<string, TaskList.Info>()
+  /** Whether a result of run `owned` may be read by `runID`. */
+  const visible = (runID: string, owned: string) => {
+    const session = runs.get(runID)?.info.sessionID
+    return runID === owned || (Boolean(session) && runs.get(owned)?.info.sessionID === session)
+  }
   /** A finished run waits for nothing. */
   const closeWaits = (runID: string) =>
     waiting.forEach((wait, id) => {
@@ -377,25 +637,76 @@ export function memory(): Store {
     if (!found) throw new Error(`Unknown run ${runID}`)
     return found
   }
+  const bindRequest = (request: RequestInput, runID: string) => {
+    const key = requestKey(request.caller, request.id)
+    if (requests.has(key)) throw new DuplicateRequestError("This request ID is already bound to a run")
+    requests.set(key, { runID, digest: request.digest, caller: request.caller })
+  }
   const insert = (input: CreateInput) => {
-    if (input.request) {
-      const key = requestKey(input.request.caller, input.request.id)
-      if (requests.has(key)) throw new DuplicateRequestError("This request ID is already bound to a run")
-      requests.set(key, { runID: input.id, digest: input.request.digest, caller: input.request.caller })
-    }
+    // Checked first, so a refusal leaves no request identity bound.
+    const client = input.client
+    if (client && threadRuns(client.caller, client.threadID).some((found) => found.clientRunID === client.clientRunID))
+      throw new DuplicateRequestError("This run ID is already bound to a run")
+    if (input.request) bindRequest(input.request, input.id)
     const info = initial(input)
     runs.set(input.id, { info, owner: input.owner, events: [] })
+    if (client) bindClient({ ...client, runID: input.id })
     return info
   }
   const push = (runID: string, input: Event.Input) => {
     const events = entry(runID).events
     const event = { ...input, runID, seq: events.length + 1, time: new Date().toISOString() } as Event.Info
     events.push(event)
+    signal({ kind: "event", runID })
     return event
+  }
+  function taint(sessionID: string) {
+    const found = sessions.get(sessionID)
+    if (found) sessions.set(sessionID, { ...found, tainted: true })
+  }
+  /** The running run whose owner holds a lease renewed since then. */
+  const attended = (runID: string, liveSince: number) => {
+    const run = runs.get(runID)
+    if (!run || run.info.status !== "running" || (leases.get(run.owner) ?? -Infinity) < liveSince) return undefined
+    return run
+  }
+
+  function withDelegatedIDs(roots: { info: Run.Info }[]) {
+    const ids = new Set<string>(roots.map((run) => run.info.id))
+    for (const id of ids) runs.forEach((run) => run.info.parentRunID === id && ids.add(run.info.id))
+    return ids
+  }
+
+  function refuseActive(ids: Set<string>) {
+    const active = [...ids].filter((id) => runs.get(id)!.info.status === "running")
+    if (active.length) throw new SessionActiveError(active)
+  }
+
+  function forgetRun(id: string) {
+    runs.delete(id)
+    waiting.forEach((wait, waitID) => {
+      if (wait.runID === id) waiting.delete(waitID)
+    })
+    effects.forEach(({ write }, effectID) => {
+      if (write.runID === id) effects.delete(effectID)
+    })
+    results.forEach((result, resultID) => {
+      if (result.runID === id) results.delete(resultID)
+    })
   }
 
   return {
     create: async (input) => insert(input),
+    thread: async (caller, threadID) => threads.get(requestKey(caller, threadID)),
+    async bindThread(caller, threadID, sessionID) {
+      const key = requestKey(caller, threadID)
+      const found = threads.get(key)
+      if (found !== undefined) return found
+      threads.set(key, sessionID)
+      return sessionID
+    },
+    clientRuns: async (caller, threadID) => structuredClone(threadRuns(caller, threadID)),
+    bindClientRun: async (input) => bindClient(input),
     request: async (caller, id) => {
       const found = requests.get(requestKey(caller, id))
       return found && { runID: found.runID, digest: found.digest }
@@ -409,10 +720,16 @@ export function memory(): Store {
       if (!found || found.lastRunID !== previousRunID) return undefined
       // Stored first: a taken request identity leaves the session as it was.
       const info = insert(input)
+      // What earlier runs of the session did not read is this run's to answer.
+      const left = [...runs.values()].flatMap((run) =>
+        run.info.sessionID === found.id ? (run.inbox?.splice(0) ?? []) : [],
+      )
+      entry(input.id).inbox = left.toSorted((a, b) => a.id - b.id)
       sessions.set(found.id, {
         ...found,
         title: title ?? found.title,
         lastRunID: input.id,
+        ...(input.tainted ? { tainted: true } : {}),
         updatedAt: new Date().toISOString(),
       })
       return info
@@ -427,10 +744,11 @@ export function memory(): Store {
       const run = entry(runID)
       if (run.owner !== owner) return undefined
       if (run.info.status !== "running") return run.events.findLast((event) => event.type === "run.finished")
-      run.info = finished(run.info, outcome)
-      run.messages = outcome.messages
+      const final = run.cancelRequested ? cancelled(outcome) : outcome
+      run.info = finished(run.info, final)
+      run.messages = final.messages
       closeWaits(runID)
-      return push(runID, finishedEvent(outcome))
+      return push(runID, finishedEvent(final))
     },
     get: async (runID) => runs.get(runID)?.info,
     getRuns: async (ids) => {
@@ -446,6 +764,31 @@ export function memory(): Store {
         .map((run) => run.info)
         .reverse()
         .slice(0, limit),
+    listPage: async (query = {}) => {
+      const limit = query.limit ?? RUN_PAGE_LIMIT
+      const inScope = inAgentScope(query.scope)
+      const found = [...runs.values()]
+        .map((run) => run.info)
+        .filter(
+          (info) =>
+            inScope(info.agentID) &&
+            (query.userID === undefined || info.userID === query.userID) &&
+            (query.agentID === undefined || info.agentID === query.agentID) &&
+            (query.agentKeyID === undefined ||
+              (info.origin?.kind === "agent_key" && info.origin.keyID === query.agentKeyID)) &&
+            (query.status === undefined || info.status === query.status) &&
+            (!query.topLevel || info.parentRunID === null) &&
+            (!query.sessionless || info.sessionID === null) &&
+            (query.cursor === undefined || info.id < query.cursor),
+        )
+        .toSorted((a, b) => (a.id < b.id ? 1 : -1))
+      return runPage(found.slice(0, limit + 1), limit)
+    },
+    runIDsByUser: async (userID) =>
+      [...runs.values()]
+        .filter((run) => run.info.userID === userID)
+        .map((run) => run.info.id)
+        .reverse(),
     listByUser: async (userID) =>
       [...runs.values()]
         .filter((run) => run.info.userID === userID)
@@ -455,19 +798,9 @@ export function memory(): Store {
       [...runs.values()].filter((run) => run.info.status === "running" && run.info.triggerID === triggerID).length,
     children: async (parentRunID) =>
       [...runs.values()].map((run) => run.info).filter((run) => run.parentRunID === parentRunID),
-    costSince: async (query) => {
-      const all = [...runs.values()].map((run) => run.info)
-      const own = ownUsage(all)
-      return all
-        .filter(
-          (info) =>
-            info.id !== query.excludeRunID &&
-            (query.userID === undefined || info.userID === query.userID) &&
-            (query.agentID === undefined || info.agentID === query.agentID) &&
-            (info.finishedAt ?? info.createdAt) >= query.since,
-        )
-        .reduce((sum, info) => sum + (own.get(info.id)?.cost ?? 0), 0)
-    },
+    costSince: async (query) => Spend.total(spentSince(query.since, query.excludeRunID), query),
+    spending: async (since) => spentSince(since),
+    charge: async (input) => void charges.push(structuredClone(input)),
     events: async (runID, after = 0) => (runs.get(runID)?.events ?? []).filter((event) => event.seq > after),
     messages: async (runID) => runs.get(runID)?.messages,
     heartbeat: async (owner, at) => void leases.set(owner, at),
@@ -482,11 +815,43 @@ export function memory(): Store {
       run.adopted = true
       return true
     },
+    async requestCancel(runID, liveSince) {
+      const run = attended(runID, liveSince)
+      if (!run) return false
+      run.cancelRequested = true
+      signal({ kind: "cancel", runID })
+      return true
+    },
+    cancelRequested: async (runIDs) =>
+      runIDs.filter((runID) => {
+        const run = runs.get(runID)
+        return run?.cancelRequested === true && run.info.status === "running"
+      }),
+    async sendMessage(runID, message, liveSince, tainted, request) {
+      const run = attended(runID, liveSince)
+      if (!run || run.cancelRequested || run.sealed) return false
+      if (request) bindRequest(request, runID)
+      ;(run.inbox ??= []).push({ text: message, tainted: tainted === true, id: ++messageID })
+      if (tainted && run.info.sessionID !== null) taint(run.info.sessionID)
+      return true
+    },
+    async queuedMessages(runID, owner, last) {
+      if (!holds(runID, owner)) return []
+      const run = entry(runID)
+      run.sealed = last === true && !run.inbox?.length
+      return structuredClone(run.inbox ?? [])
+    },
+    async watch(listener) {
+      watchers.add(listener)
+      return async () => void watchers.delete(listener)
+    },
+    relay: async (sent) => signal(sent),
     async createSession(input) {
       const now = new Date().toISOString()
-      const { agentVersion, policyPins, ...fields } = input
+      const { agentVersion, policyPins, tainted, ...fields } = input
       const info: SessionRecord = {
         ...fields,
+        ...(tainted ? { tainted: true } : {}),
         ...(agentVersion === undefined ? {} : { agentVersion }),
         ...(policyPins === undefined ? {} : { policyPins: structuredClone(policyPins) }),
         pinned: false,
@@ -502,6 +867,7 @@ export function memory(): Store {
       const found = sessions.get(sessionID)
       return found && structuredClone(found)
     },
+    taintSession: async (sessionID) => taint(sessionID),
     async updateSession(sessionID, input) {
       const found = sessions.get(sessionID)
       if (!found) return undefined
@@ -510,22 +876,32 @@ export function memory(): Store {
       return structuredClone(next)
     },
     async deleteSession(sessionID) {
-      const active = [...runs.values()]
-        .filter((run) => run.info.sessionID === sessionID && run.info.status === "running")
-        .map((run) => run.info.id)
-      if (active.length) throw new SessionActiveError(active)
+      // The session's runs and what they delegated.
+      const doomed = withDelegatedIDs([...runs.values()].filter((run) => run.info.sessionID === sessionID))
+      refuseActive(doomed)
       if (!sessions.delete(sessionID)) return false
-      runs.forEach((run, id) => {
-        if (run.info.sessionID !== sessionID) return
-        runs.delete(id)
-        waiting.forEach((wait, waitID) => {
-          if (wait.runID === id) waiting.delete(waitID)
-        })
-        effects.forEach(({ write }, effectID) => {
-          if (write.runID === id) effects.delete(effectID)
-        })
-      })
+      threads.forEach((found, key) => found === sessionID && threads.delete(key))
+      taskLists.delete(sessionID)
+      doomed.forEach(forgetRun)
       return true
+    },
+    async deleteRun(runID) {
+      const found = runs.get(runID)
+      if (!found) return false
+      const doomed = withDelegatedIDs([found])
+      refuseActive(doomed)
+      doomed.forEach(forgetRun)
+      return true
+    },
+    getTaskList: async (sessionID) => structuredClone(taskLists.get(sessionID)),
+    async saveTaskList(sessionID, expectedRevision, value, run) {
+      if (run && !holds(run.runID, run.owner)) return { kind: "lost" }
+      const current = taskLists.get(sessionID)
+      if ((current?.revision ?? 0) !== expectedRevision) return { kind: "conflict", current: structuredClone(current) }
+      if (!sessions.has(sessionID)) throw new Error(`Unknown session ${sessionID}`)
+      const list = { ...structuredClone(value), revision: expectedRevision + 1 }
+      taskLists.set(sessionID, list)
+      return { kind: "ok", list: structuredClone(list) }
     },
     async renameSession(sessionID, from, to) {
       const found = sessions.get(sessionID)
@@ -534,8 +910,13 @@ export function memory(): Store {
       return true
     },
     async listSessions(query = {}) {
+      const inScope = inAgentScope(query.scope)
+      const excluded = new Set(query.excludeIDs)
       const all = [...sessions.values()].filter(
-        (session) => query.userID === undefined || session.userID === query.userID,
+        (session) =>
+          !excluded.has(session.id) &&
+          (query.userID === undefined || session.userID === query.userID) &&
+          inScope(session.agentID),
       )
       const counts = { active: 0, archived: 0 }
       all.forEach((session) => (session.archived ? counts.archived++ : counts.active++))
@@ -561,8 +942,25 @@ export function memory(): Store {
     async checkpoint(runID, snapshot, owner) {
       if (owner !== undefined && !holds(runID, owner)) throw new Waits.Superseded()
       entry(runID).checkpoint = structuredClone(snapshot)
+      const taken = new Set(snapshot.taken)
+      if (taken.size) runs.forEach((run) => (run.inbox &&= run.inbox.filter((message) => !taken.has(message.id))))
     },
     lastCheckpoint: async (runID) => runs.get(runID)?.checkpoint,
+    async saveResult(owner, input) {
+      if (!holds(input.runID, owner)) return undefined
+      const used = [...results.values()]
+        .filter((result) => result.runID === input.runID)
+        .reduce((sum, result) => sum + result.content.length, 0)
+      const content = keptResult(input.content, used)
+      const total = input.content.length
+      if (content) results.set(input.id, { ...input, content, total })
+      return { kept: content.length, total }
+    },
+    async readResult(runID, id) {
+      const found = results.get(id)
+      return found && visible(runID, found.runID) ? { ...found } : undefined
+    },
+    hasResults: async (runID) => [...results.values()].some((result) => visible(runID, result.runID)),
     async requestWrite(owner, { scope, ...input }) {
       if (!holds(input.runID, owner)) return undefined
       const others = holding(scope, input.tool)
@@ -648,10 +1046,12 @@ export function initial(input: CreateInput): Run.Info {
     parentRunID: input.parentRunID ?? null,
     sessionID: input.sessionID ?? null,
     ...(input.userID ? { userID: input.userID } : {}),
+    ...(input.principalID ? { principalID: input.principalID } : {}),
     ...(input.triggerID ? { triggerID: input.triggerID } : {}),
     ...(input.origin ? { origin: input.origin } : {}),
     ...(input.request ? { request: { caller: input.request.caller, id: input.request.id } } : {}),
     ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
+    ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     ...(input.pins?.length ? { pins: input.pins } : {}),
     ...(input.parts?.length ? { parts: input.parts } : {}),
     ...(input.snapshot ? { snapshot: input.snapshot } : {}),

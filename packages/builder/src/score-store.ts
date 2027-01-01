@@ -13,6 +13,10 @@ export interface Store {
   listByRun(runID: string): Promise<Score.Info[]>
   /** Oldest first. */
   listByAgent(agentID: string): Promise<Score.Info[]>
+  /** Stores a person's label, replacing that person's earlier one on the same score. */
+  saveLabel(label: Score.Label): Promise<Score.Label>
+  /** Ordered by score, then by who labelled. */
+  labelsByAgent(agentID: string): Promise<Score.Label[]>
   /** Stores the record unless this run already has one for its rubric revision and policy. True when stored. */
   claimEvaluation(evaluation: Evaluation.Info): Promise<boolean>
   /** Replaces a record only while it is still pending. False when it is not. */
@@ -49,6 +53,7 @@ export function memory(): Store {
   const scores = new Map<string, Score.Info>()
   const evaluations = new Map<string, Evaluation.Info>()
   const consents = new Map<string, boolean>()
+  const labels = new Map<string, Score.Label>()
   const clone = (score: Score.Info): Score.Info => structuredClone(score)
   const key = (record: Evaluation.Info) => JSON.stringify([record.runID, record.rubricRevision, record.policyID])
   const listed = (keep: (record: Evaluation.Info) => boolean) =>
@@ -71,6 +76,15 @@ export function memory(): Store {
         .filter((score) => score.agentID === agentID)
         .toSorted(order)
         .map(clone),
+    saveLabel: async (label) => {
+      labels.set(JSON.stringify([label.scoreID, label.userID]), structuredClone(label))
+      return structuredClone(label)
+    },
+    labelsByAgent: async (agentID) =>
+      [...labels.values()]
+        .filter((label) => label.agentID === agentID)
+        .toSorted((a, b) => a.scoreID.localeCompare(b.scoreID) || a.userID.localeCompare(b.userID))
+        .map((label) => structuredClone(label)),
     claimEvaluation: async (record) => {
       if (evaluations.has(key(record))) return false
       evaluations.set(key(record), structuredClone(record))

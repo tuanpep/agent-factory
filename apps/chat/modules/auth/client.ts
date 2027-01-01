@@ -1,6 +1,13 @@
 "use client";
 
 import { Client } from "@xone/contracts/client";
+import type { Workspace } from "@xone/contracts/workspace";
+
+import {
+  isWorkspaceScoped,
+  settleWorkspace,
+  withWorkspaceQuery,
+} from "@/lib/workspace-scope";
 
 import { authMethods } from "./api";
 import { loginPath, responseErrorCode, shouldRedirectToLogin } from "./lib";
@@ -22,8 +29,20 @@ function requestUrl(input: RequestInfo | URL): string {
   return input.url;
 }
 
+let settled: Promise<Workspace.MembershipSummary[]> | undefined;
+
+/** Settles the active workspace once per page load, so no list is requested without it. */
+export function sessionWorkspaces(): Promise<Workspace.MembershipSummary[]> {
+  settled ??= base.auth.me().then(settleWorkspace, () => {
+    settled = undefined;
+    return [];
+  });
+  return settled;
+}
+
 const sessionFetch: typeof fetch = async (input, init) => {
-  const response = await fetch(input, init);
+  if (isWorkspaceScoped(input)) await sessionWorkspaces();
+  const response = await fetch(withWorkspaceQuery(input), init);
   if (typeof window === "undefined") return response;
   if (
     response.status === 401 &&

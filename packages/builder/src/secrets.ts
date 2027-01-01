@@ -18,8 +18,8 @@ export interface Resolver {
  * name fall back to the environment.
  */
 export interface Scoped {
-  resolve(ownerID: string | null, name: string, envFallback: boolean): string
-  has(ownerID: string | null, name: string, envFallback: boolean): boolean
+  resolve(ownerID: string | null, name: string, envFallback: boolean, workspaceID?: string): string
+  has(ownerID: string | null, name: string, envFallback: boolean, workspaceID?: string): boolean
   /** Environment/fallback plaintexts only: names referenced or allowlisted for the environment, never user secrets. */
   values(): string[]
   /** Environment/fallback plaintexts plus that owner's decrypted secret values. */
@@ -41,17 +41,23 @@ export interface UserSecrets {
   valuesFor(ownerID: string): Iterable<string>
 }
 
+/** The server's own configuration (keyring, database, storage and mail credentials) is never a usable secret. */
+export function reservedEnv(name: string) {
+  return name.toUpperCase().startsWith("XONE_")
+}
+
 export function fromEnv(
   env: Record<string, string | undefined> = {},
   secretNames: () => Iterable<string> = () => [],
 ): Resolver {
   return {
     resolve(name) {
+      if (reservedEnv(name)) throw new Error(`Secret '${name}' is server configuration and cannot be used`)
       const value = env[name]
       if (!value) throw new Error(`Secret '${name}' is not set`)
       return value
     },
-    has: (name) => Boolean(env[name]),
+    has: (name) => !reservedEnv(name) && Boolean(env[name]),
     values: () =>
       [
         ...new Set(
@@ -63,13 +69,19 @@ export function fromEnv(
   }
 }
 
-export function scoped(fallback: Resolver, user?: UserSecrets): Scoped {
+export function scoped(
+  fallback: Resolver,
+  user?: UserSecrets,
+  workspace?: { get(workspaceID: string, name: string): string | undefined },
+): Scoped {
   const lookup = (ownerID: string | null, name: string) =>
     ownerID === null || !user ? undefined : user.get(ownerID, name)
   const sorted = (values: Iterable<string>) =>
     [...new Set([...values].filter((value) => value.length > 0))].toSorted((a, b) => b.length - a.length)
   return {
-    resolve(ownerID, name, envFallback) {
+    resolve(ownerID, name, envFallback, workspaceID) {
+      const shared = workspaceID === undefined ? undefined : workspace?.get(workspaceID, name)
+      if (shared !== undefined) return shared
       const found = lookup(ownerID, name)
       if (found) {
         if ("value" in found) return found.value
@@ -78,7 +90,8 @@ export function scoped(fallback: Resolver, user?: UserSecrets): Scoped {
       if (envFallback) return fallback.resolve(name)
       throw new Error(`Secret '${name}' is not set for this toolbox owner`)
     },
-    has(ownerID, name, envFallback) {
+    has(ownerID, name, envFallback, workspaceID) {
+      if (workspaceID !== undefined && workspace?.get(workspaceID, name) !== undefined) return true
       const found = lookup(ownerID, name)
       if (found) return "value" in found
       return envFallback ? fallback.has(name) : false

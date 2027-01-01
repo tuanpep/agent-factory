@@ -24,7 +24,7 @@ describe("RunApproval", () => {
   it("allows once with no message, rule or edit", () => {
     const onReply = vi.fn().mockResolvedValue(undefined);
     render(<RunApproval {...ask} onReply={onReply} />);
-    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(onReply).toHaveBeenCalledWith(
       "once",
       undefined,
@@ -36,7 +36,7 @@ describe("RunApproval", () => {
   it("sends edited arguments, and refuses ones that are not JSON", async () => {
     const onReply = vi.fn().mockResolvedValue(undefined);
     render(<RunApproval {...ask} onReply={onReply} />);
-    fireEvent.click(screen.getByRole("button", { name: "Edit arguments" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change this" }));
     const field = screen.getByRole("textbox", { name: "Edit arguments" });
 
     fireEvent.change(field, { target: { value: "{broken" } });
@@ -51,15 +51,62 @@ describe("RunApproval", () => {
     });
   });
 
+  it("sends an instruction as a rejection when the values stay the same", () => {
+    const onReply = vi.fn().mockResolvedValue(undefined);
+    render(<RunApproval {...ask} onReply={onReply} />);
+    fireEvent.click(screen.getByRole("button", { name: "Change this" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Instruction" }), {
+      target: { value: "Write notes.md instead" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send change" }));
+    expect(onReply).toHaveBeenCalledWith(
+      "reject",
+      "Write notes.md instead",
+      undefined,
+      undefined,
+    );
+  });
+
   it("does not offer a lasting permission for an edit, which is asked about again", () => {
     render(<RunApproval {...ask} onReply={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Edit arguments" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change this" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Edit arguments" }), {
       target: { value: '{"filename":"other.md"}' },
     });
     expect(
       screen.getByRole("button", { name: "Allow for this run", hidden: true }),
     ).toBeDisabled();
+  });
+
+  it("keeps the end-user prompt to the decision and the values it depends on", () => {
+    const onReply = vi.fn().mockResolvedValue(undefined);
+    render(
+      <RunApproval
+        tool="write_file"
+        agentName="assistant"
+        resources={["note.md"]}
+        arguments={'{"filename":"note.md","content":"# Note"}'}
+        simple
+        onReply={onReply}
+      />,
+    );
+    const prompt = screen.getByRole("group", { name: "Approval needed" });
+    expect(prompt).toHaveTextContent("run write_file on note.md");
+    expect(prompt).toHaveTextContent("# Note");
+    expect(prompt).not.toHaveTextContent("filename");
+    expect(screen.getByRole("button", { name: "Change this" })).toBeTruthy();
+    expect(screen.queryByText("Details and permission options")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Feedback" }), {
+      target: { value: "Use notes.md" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send rejection" }));
+    expect(onReply).toHaveBeenCalledWith(
+      "reject",
+      "Use notes.md",
+      undefined,
+      undefined,
+    );
   });
 
   it("says that an edited call was not sent, and takes the focus its old prompt lost", () => {

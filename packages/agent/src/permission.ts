@@ -3,6 +3,7 @@ export * as Permission from "./permission"
 import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
 import type { Permission as PermissionContract } from "@xone/contracts/permission"
+import type { Wait as WaitContract } from "@xone/contracts/wait"
 
 import { PermissionPolicy } from "./permission/policy"
 import type { Wait } from "./wait"
@@ -42,10 +43,14 @@ export interface AskInput {
   current?: PermissionContract.Ruleset
   /** Ask even where the rules, a saved approval or an `always` grant would allow. A `deny` still denies. */
   confirm?: boolean
+  /** An MCP app asked for the call; recorded on the request. */
+  origin?: "app"
   /** Judges an edit before it is recorded: whether it changes the call, and what of it may be stored. */
   review?: (edited: string) => Promise<{ changed: boolean; recorded: string }>
   /** The edit that made this request, recorded again when the edited call is approved. */
   priorEdit?: { original: string; edited: string }
+  /** Called when nobody answered in time, before the rejection is returned. */
+  expired?: () => void
   /** Called when a person allows the call. */
   approved?: (repliedBy: string | undefined) => void
   /** Stores the ask as a durable wait. Absent: it lives only in this process. */
@@ -118,6 +123,7 @@ type Replied = {
   remember: boolean
   edit?: PermissionContract.Edit
   repliedBy?: string
+  via?: WaitContract.Via
   /** Set when the run ended or was cancelled, so nobody gave this reply. */
   cancelled?: boolean
 }
@@ -199,7 +205,7 @@ export function create(options: Options): Gate {
     // Cancelled while the rules were read: `release` has run already and would not find this request.
     if (signal?.aborted) return { allowed: false, reason: "rejected" }
 
-    const { shown, current: _current, confirm: _confirm, review, priorEdit, approved, wait, ...asked } = input
+    const { shown, current: _current, confirm: _confirm, review, priorEdit, approved, expired, wait, ...asked } = input
     const fresh: PermissionContract.Request = { id: Id.create("permission"), ...asked, ...shown }
     const limit = timeoutMs ?? options.timeoutMs
     const durable = wait && options.waits
@@ -303,6 +309,7 @@ export function create(options: Options): Gate {
       input.resources.forEach((resource) => approvedResources.add(resource))
       always.set(input.runID, tools.set(input.tool, approvedResources))
     }
+    if (result.timedOut) expired?.()
     if (result.reply === "reject")
       return { allowed: false, reason: "rejected", ...(result.message ? { message: result.message } : {}) }
     if (changed) return { allowed: true, arguments: edit!.arguments }
@@ -357,6 +364,8 @@ export function create(options: Options): Gate {
       }
       pendingQuestions.set(request.id, { request, settle })
     })
+    /** Who answered a stored question, for its record only. */
+    let answeredBy: { repliedBy?: string; via?: WaitContract.Via } = {}
     const answer: Promise<QuestionResult> = stored
       ? options
           .waits!.settle(
@@ -378,6 +387,8 @@ export function create(options: Options): Gate {
           .then(({ wait, raw }) => {
             pendingQuestions.get(request.id)?.settle(null, false)
             const data = (raw ?? wait.decision?.data) as { answer?: string } | undefined
+            const { by, via } = wait.decision ?? {}
+            answeredBy = { ...(by ? { repliedBy: by } : {}), ...(via ? { via } : {}) }
             return {
               answer: wait.status === "resolved" ? (data?.answer ?? null) : null,
               timedOut: wait.status === "expired",
@@ -401,6 +412,7 @@ export function create(options: Options): Gate {
       callID: input.callID,
       answer: result.answer,
       timedOut: result.timedOut,
+      ...answeredBy,
       ...(autoRejected ? { unattended: true } : {}),
     })
     return autoRejected ? { ...result, unattended: true } : result
@@ -429,6 +441,7 @@ export function create(options: Options): Gate {
       remember: false,
       ...(message ? { message } : {}),
       ...(wait.decision?.by ? { repliedBy: wait.decision.by } : {}),
+      ...(wait.decision?.via ? { via: wait.decision.via } : {}),
     })
     if (wait.status === "expired") return rejected(undefined, true)
     const data = (wait.decision?.data ?? {}) as StoredReply
@@ -445,6 +458,7 @@ export function create(options: Options): Gate {
       remember: reply === "always" && data.remember === true && options.saved !== undefined,
       ...(edit ? { edit } : {}),
       ...(wait.decision?.by ? { repliedBy: wait.decision.by } : {}),
+      ...(wait.decision?.via ? { via: wait.decision.via } : {}),
     }
   }
 
@@ -481,12 +495,13 @@ export function create(options: Options): Gate {
     timeoutMs?: number,
     userID?: string,
     onAsk?: OnAsk,
+    onQuestion: OnAsk | undefined = onAsk,
   ): Gate {
     return {
       ...base,
       ask: (input, signal) => ask(input, ruleset, agentID, noRemember, signal, timeoutMs, userID, onAsk),
       standing: (input) => decide(input, ruleset, agentID, noRemember.includes(input.tool), userID),
-      askQuestion: (input, signal) => askQuestion(input, signal, timeoutMs, onAsk, userID),
+      askQuestion: (input, signal) => askQuestion(input, signal, timeoutMs, onQuestion, userID),
       reconfirm: (tool) =>
         scopedGate(
           base,
@@ -496,6 +511,7 @@ export function create(options: Options): Gate {
           timeoutMs,
           userID,
           onAsk,
+          onQuestion,
         ),
     }
   }
@@ -508,8 +524,8 @@ export function create(options: Options): Gate {
     askQuestion: (input, signal) => askQuestion(input, signal, options.timeoutMs),
 
     /** The same gate (shared pending requests and grants) deciding by `ruleset`, for the agent's saved approvals. */
-    scoped: (ruleset, agentID, noRemember, timeoutMs, userID, onAsk) =>
-      scopedGate(gate, ruleset, agentID ?? null, noRemember ?? [], timeoutMs, userID, onAsk),
+    scoped: (ruleset, agentID, noRemember, timeoutMs, userID, onAsk, onQuestion) =>
+      scopedGate(gate, ruleset, agentID ?? null, noRemember ?? [], timeoutMs, userID, onAsk, onQuestion),
 
     reconfirm: (tool) =>
       scopedGate(gate, PermissionPolicy.strictest(options.ruleset, { "*": "ask" }), null, [tool], undefined, undefined),
@@ -599,6 +615,8 @@ export interface Gate {
     userID?: string,
     /** Set to `reject` for an unattended run: asks are answered immediately with feedback instead of waiting. */
     onAsk?: OnAsk,
+    /** The same for questions, when a caller may answer those but approve nothing. Defaults to `onAsk`. */
+    onQuestion?: OnAsk,
   ): Gate
   /**
    * The same gate (shared pending requests and grants) for re-confirming a call that may already have run: asks

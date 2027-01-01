@@ -51,6 +51,7 @@ async function world() {
     },
   })
   const application = await Server.compose(project.config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),
@@ -134,7 +135,7 @@ async function world() {
   }
   /** Everything a preview must leave untouched. */
   const activity = async () => ({
-    runs: (await admin.client.run.list()).length,
+    runs: (await admin.client.run.list()).items.length,
     sessions: (await admin.client.session.list()).items.length,
     model: scripted.requests.length,
     api: calls.length,
@@ -179,7 +180,8 @@ async function admitted(
   return {
     run: await client.run.get(run.id),
     prompt: String(request.messages.find((message) => message.role === "system")?.content),
-    tools: request.tools!.map((definition) => definition.name),
+    // Deferred tools are listed from the start, marked; nothing has loaded one here.
+    tools: request.tools!.filter((definition) => !definition.deferred).map((definition) => definition.name),
   }
 }
 
@@ -335,12 +337,29 @@ describe("agent preview", () => {
     })
 
     const preview = await ctx.builder.client.agent.preview(agentID)
+    expect(preview).toMatchObject({ state: "blocked", problems: [{ path: ["tools"] }], tools: [], children: [] })
     expect(preview.hidden).toEqual(["knowledge", "tools"])
-    expect(names(preview)).toEqual(["open_change", "open_lookup"])
-    expect(preview.knowledge).toEqual([])
-    expect(preview.children[0]).toMatchObject({ name: "helper", tools: [] })
+    // The run gives the same answer as the preview.
+    await expect(ctx.builder.client.run.create({ task: "go", agentID, draft: true })).rejects.toThrow(
+      preview.problems[0]!.message,
+    )
+
+    // A published subagent may use what its caller cannot see, so this draft runs and only names what is open.
+    const frontID = await ctx.agent({
+      name: "front",
+      prompt: "Help.",
+      tools: [ctx.tool(open)],
+      knowledgeBases: [notes.id],
+      subagents: [helper as never],
+    })
+    const front = await ctx.builder.client.agent.preview(frontID)
+    expect(front.state).toBe("ready")
+    expect(front.hidden).toEqual(["knowledge", "tools"])
+    expect(names(front)).toEqual(["open_change", "open_lookup"])
+    expect(front.knowledge).toEqual([])
+    expect(front.children[0]).toMatchObject({ name: "helper", tools: [] })
     for (const secret of ["vaultbox", "quietarchive", vault, notes.id, "SAMPLE_KEY", SECRET_VALUE])
-      expect(JSON.stringify(preview)).not.toContain(secret)
+      expect(JSON.stringify([preview, front])).not.toContain(secret)
 
     // An admin may see the toolbox and the base, and could not search the base in a run of theirs.
     const full = await ctx.admin.client.agent.preview(agentID)

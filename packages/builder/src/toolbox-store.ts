@@ -1,7 +1,10 @@
 export * as ToolboxStore from "./toolbox-store"
 
+import type { McpApp } from "@xone/contracts/mcp-app"
 import type { Toolbox } from "@xone/contracts/toolbox"
 import type { ToolboxReview } from "@xone/contracts/toolbox-review"
+
+import type { ReleaseApproval } from "./release-approval"
 
 /** Head row of the per-scope `toolbox` table. */
 export interface HeadRecord {
@@ -14,6 +17,8 @@ export interface HeadRecord {
   envFallback: boolean
   /** Visibility of the toolbox; `private` for maintainers only, `org` for everyone who can propose changes. */
   visibility?: Toolbox.Visibility
+  /** An admin's opt-in to showing MCP apps. Written only by `saveApps`; every other write keeps what is stored. */
+  apps?: McpApp.Settings
   createdAt: string
   updatedAt: string
   deletedAt: string | null
@@ -38,6 +43,17 @@ export interface VersionRecord {
   envFallback: boolean
   createdAt: string
   publishedAt: string | null
+  /**
+   * An imported draft whose MCP server has not been contacted: it is connected by nothing but a person testing,
+   * syncing or publishing it.
+   */
+  held?: boolean
+  /** Who saved this draft. */
+  savedBy?: string | null
+  /** Who built a published version and who decided it. Absent on versions published before approvals existed. */
+  governance?: ReleaseApproval.Governance
+  /** The MCP apps of this version's tools, by adapted tool name, pinned with it. */
+  apps?: Record<string, McpApp.Resource>
 }
 
 export interface SnapshotRecord {
@@ -122,6 +138,11 @@ export interface Store {
    * `ConflictError`; otherwise the record is inserted or replaced by ID.
    */
   saveChangeRequest(record: ChangeRequestRecord, expectedRevision?: number): Promise<void>
+  /** Saves a head's MCP apps opt-in, and nothing else of it. */
+  saveApps(id: string, apps: McpApp.Settings): Promise<void>
+  /** Keeps the HTML of an app by its hash. Saving the same one again changes nothing. Deleted with the toolbox. */
+  saveAppResource(toolboxID: string, hash: string, html: string): Promise<void>
+  appResource(toolboxID: string, hash: string): Promise<string | undefined>
   addTest(test: Toolbox.TestRecord): Promise<void>
   saveReview(record: ReviewRecord): Promise<void>
   close(): Promise<void>
@@ -138,6 +159,7 @@ export function memory(): Store {
     changeRequests: [],
   }
   const clone = <T>(value: T): T => structuredClone(value)
+  const resources = new Map<string, string>()
   const storeVersion = (version: VersionRecord): VersionRecord => ({
     ...clone(version),
     semver: version.status === "draft" ? null : (version.semver ?? null),
@@ -148,6 +170,8 @@ export function memory(): Store {
     const index = state.heads.findIndex((entry) => entry.id === head.id)
     const previous = index >= 0 ? state.heads[index] : undefined
     const stored = clone(head)
+    delete stored.apps
+    if (previous?.apps) stored.apps = previous.apps
     stored.visibility = head.visibility ?? previous?.visibility ?? "private"
     if (index >= 0) state.heads[index] = stored
     else state.heads.push(stored)
@@ -205,7 +229,17 @@ export function memory(): Store {
     },
     async remove(head) {
       putHead(head)
+      for (const key of resources.keys()) if (key.startsWith(`${head.id}/`)) resources.delete(key)
     },
+    async saveApps(id, apps) {
+      const head = state.heads.find((entry) => entry.id === id)
+      if (!head) throw new ConflictError(`Toolbox ${id} changed while saving`)
+      head.apps = clone(apps)
+    },
+    async saveAppResource(toolboxID, hash, html) {
+      resources.set(`${toolboxID}/${hash}`, html)
+    },
+    appResource: async (toolboxID, hash) => resources.get(`${toolboxID}/${hash}`),
     async saveMaintainers(head, maintainers) {
       putHead(head)
       const unique = [...new Set(maintainers)]

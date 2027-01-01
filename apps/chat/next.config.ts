@@ -57,6 +57,8 @@ const nextConfig: NextConfig = {
     ];
   },
   experimental: {
+    /** Otherwise /API/... skips the /api checks in proxy.ts (its matcher is case-sensitive) and is still rewritten. */
+    caseSensitiveRoutes: true,
     optimizePackageImports: [
       "@mantine/core",
       "@mantine/hooks",

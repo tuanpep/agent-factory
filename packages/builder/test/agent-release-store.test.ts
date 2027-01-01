@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test"
 import { Migrations } from "@xone/agent/store/migrations"
 import { AgentRelease } from "@xone/contracts/agent-release"
 import { AgentSpec } from "@xone/contracts/agent-spec"
+import { AgentTemplate } from "@xone/contracts/agent-template"
 import { Id } from "@xone/contracts/id"
 import { Release } from "@xone/contracts/release"
 import { Settings } from "@xone/contracts/settings"
@@ -73,6 +74,30 @@ const releaseFor = (spec: AgentSpec.Info) => {
 
 adapters.forEach(([name, skip, open]) => {
   describe.skipIf(skip)(`agent release store: ${name}`, () => {
+    test("keeps agent templates apart from agents, with permission order intact", async () => {
+      await using store = await open()
+      const template = AgentTemplate.Record.parse({
+        id: Id.create("agentTemplate"),
+        department: "Sales",
+        name: "Helper",
+        description: "",
+        manifest: {
+          apiVersion: "xone.dev/agent/v1",
+          name: "helper",
+          category: "general",
+          permission: { "z*": "allow", "*": "deny" },
+        },
+        author: "system",
+        createdAt: new Date().toISOString(),
+      })
+      await store.createTemplate(template)
+      const [stored] = await store.templates()
+      expect(JSON.stringify(stored)).toBe(JSON.stringify(template))
+      expect(await store.removeTemplate(template.id)).toBe(true)
+      expect(await store.removeTemplate(template.id)).toBe(false)
+      expect(await store.templates()).toEqual([])
+    })
+
     test("saves the draft separately from versions and moves latest on publish", async () => {
       await using store = await open()
       const id = Id.create("agent")
@@ -153,7 +178,8 @@ adapters.forEach(([name, skip, open]) => {
       expect(await store.labels(id)).toEqual({ latest: 2, production: 1 })
       expect((await store.draft(id))?.labels).toEqual({ latest: 2, production: 1 })
       await store.remove(id)
-      expect(await store.labels(id)).toEqual({})
+      expect((await store.list()).some((agent) => agent.id === id)).toBe(false)
+      expect(await store.labels(id)).toEqual({ latest: 2, production: 1 })
     })
 
     test("records movements with their revision and lets one of two writers move a binding", async () => {
@@ -182,7 +208,7 @@ adapters.forEach(([name, skip, open]) => {
       await store.saveReleasePolicy(id, undefined)
       expect(await store.releasePolicy(id)).toBeUndefined()
       await store.remove(id)
-      expect(await store.releaseHistory(id)).toEqual([])
+      expect((await store.releaseHistory(id)).length).toBeGreaterThan(0)
     })
 
     test("stores label routing weights and session splits", async () => {
@@ -214,7 +240,7 @@ adapters.forEach(([name, skip, open]) => {
       expect(await store.sessionLabel("session_two")).toBe("production")
 
       await store.remove(id)
-      expect(await store.routing(id)).toEqual({})
+      expect(await store.routing(id)).toEqual({ production: 90 })
     })
   })
 })
@@ -234,7 +260,7 @@ test.skipIf(!url)("PostgreSQL backfills production labels to each agent's latest
         scope: PostgresAgentStore.migration.scope,
         // Labels, instruction drafts, maintainers, label routing and the MCP version rewrite ship after the
         // version table, so stop before them.
-        steps: PostgresAgentStore.migration.steps.slice(0, -7),
+        steps: PostgresAgentStore.migration.steps.slice(0, -11),
       },
     ])
     await sql`INSERT INTO agent (id, name, spec, revision)

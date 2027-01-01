@@ -1,0 +1,25 @@
+Quy trình kho hàng
+
+Nhập kho
+
+Hàng về phải được đối chiếu với đơn đặt hàng trước khi ký nhận. Thủ kho đếm số lượng, kiểm tra bao bì và chụp ảnh các kiện bị móp, rách. Kiện hư hỏng được để riêng ở khu cách ly và lập biên bản ngay với bên vận chuyển trong vòng 24 giờ.
+
+Sắp xếp
+
+Hàng nặng đặt ở tầng thấp. Hàng được xuất theo nguyên tắc hết hạn trước xuất trước. Mỗi vị trí trên kệ có mã riêng gồm dãy, khoang và tầng. Không xếp hàng chắn lối thoát hiểm hay che bình chữa cháy.
+
+Bảo quản lạnh
+
+Vắc-xin và chế phẩm sinh học được giữ trong khoảng từ 2 đến 8 độ C. Nhiệt độ được ghi hai lần mỗi ngày vào sổ theo dõi. Khi mất điện quá bốn giờ, chuyển hàng sang thùng giữ nhiệt có đá khô và báo cho dược sĩ phụ trách.
+
+Xe nâng
+
+Chỉ người có chứng chỉ vận hành mới được lái xe nâng. Tốc độ trong kho không quá năm kilômét một giờ. Kiểm tra còi, phanh và càng nâng đầu mỗi ca. Không chở người trên càng.
+
+Kiểm kê
+
+Kho kiểm kê cuốn chiếu hằng tuần và tổng kiểm kê vào ngày cuối quý. Chênh lệch trên nửa phần trăm giá trị tồn phải được giải trình bằng văn bản. Trong thời gian tổng kiểm kê, tạm ngừng xuất nhập hàng.
+
+Xuất kho
+
+Phiếu xuất phải có chữ ký của người yêu cầu và người duyệt. Đơn nhận trước 14 giờ được giao trong ngày, đơn sau giờ đó giao vào hôm sau.

@@ -6,6 +6,7 @@ import type { Knowledge } from "./knowledge"
 import type { Permission } from "./permission"
 import type { Presentation } from "./presentation"
 import type { Run } from "./run"
+import type { TaskList } from "./task-list"
 import type { ContextBudget } from "./context-budget"
 import type { TokenUsage } from "./token-usage"
 import type { Transform } from "./transform"
@@ -37,6 +38,8 @@ export interface Info {
   presentation?: Presentation.Info
   /** The model's text for the step in progress, from live deltas; replaced by `step.finished`. */
   typing: { step: number; text: string } | null
+  /** The text of earlier parts of an answer that reached the output limit and is being continued. */
+  partial?: string
   status: Run.Info["status"]
   /** The recorded reason the run ended. */
   stopReason?: Run.StopReason
@@ -45,6 +48,8 @@ export interface Info {
   toolCalls: number
   toolErrors: number
   usage: TokenUsage.Info | null
+  /** The session's task list as this run last saved it. */
+  tasks?: TaskList.Info
   /** What each step's request held and left out, when the model's context window is known. */
   context?: ContextBudget.Selection[]
 }
@@ -64,6 +69,10 @@ export type Item =
       arguments: string
       /** What running it means for the world, when the server could tell. */
       effect?: Event.Of<"tool.called">["effect"]
+      /** An MCP app asked for this call. */
+      origin?: "app"
+      /** The app the finished call may be shown with. */
+      app?: Event.Of<"tool.finished">["app"]
       /** An ask can outlive its run without receiving a reply. */
       permission:
         | { state: "pending"; request: Permission.Request }
@@ -128,6 +137,11 @@ export type Item =
         agent: string
         status?: Run.Status
         usage?: TokenUsage.Info
+        /** The delegating run did not wait: the call's own output is only the child's run ID. */
+        background?: true
+        /** Once a background child's answer reached the delegating model: what it was given. */
+        answer?: string
+        failed?: boolean
       }
     }
   | { kind: "compacted"; removedMessages: number }
@@ -400,6 +414,22 @@ export function pendingConnections(run: Info): number {
   return run.trace.filter((item) => item.kind === "tool" && item.connection?.state === "pending").length
 }
 
+/** A call that delegated to a child run. */
+export type Delegation = Call & { subagent: NonNullable<Call["subagent"]> }
+
+/** The calls whose child agent has not reported an end. A run that has ended waits for none. */
+export function runningChildren(run: Info): Delegation[] {
+  if (run.status !== "running") return []
+  return run.trace.filter(
+    (item): item is Delegation =>
+      item.kind === "tool" &&
+      item.subagent !== undefined &&
+      !item.subagent.status &&
+      // A background call has its output, the run ID, while its child runs.
+      (item.output === undefined || item.subagent.background === true),
+  )
+}
+
 /** What the agent said it would do in the step in progress. It stays in the reply until the next step speaks. */
 export function currentPlan(run: Info) {
   if (run.status !== "running" || run.typing) return undefined
@@ -518,15 +548,15 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
         ],
       }
     }
-    case "step.finished":
+    case "step.finished": {
+      const text = (run.partial ?? "") + (event.text ?? "")
       return {
         ...next,
+        partial: event.continues ? text : undefined,
         // The step's recorded text replaces its live deltas, which a reconnect may have left incomplete. An answer
         // stays on screen until run.finished carries it.
         typing:
-          run.status === "running" && event.finishReason !== "tool_calls" && event.text
-            ? { step: event.step, text: event.text }
-            : null,
+          run.status === "running" && event.finishReason !== "tool_calls" && text ? { step: event.step, text } : null,
         steps: event.step,
         // Text beside tool calls is the model's plan. Text without them is the answer, which run.finished carries.
         trace:
@@ -542,6 +572,7 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
               ]
             : next.trace,
       }
+    }
     case "tool.called":
       return {
         ...next,
@@ -555,6 +586,7 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
             tool: event.tool,
             arguments: event.arguments,
             ...(event.effect ? { effect: event.effect } : {}),
+            ...(event.origin ? { origin: event.origin } : {}),
             permission: null,
           },
         ],
@@ -695,6 +727,7 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
         durationMs: event.durationMs,
         ...(event.approval ? { approval: event.approval } : {}),
         ...(event.write ? { write: event.write } : {}),
+        ...(event.app ? { app: event.app } : {}),
       }))
       return {
         ...next,
@@ -749,6 +782,10 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
         ...next,
         trace: [...next.trace, { kind: "compacted", removedMessages: event.removedMessages }],
       }
+    case "tasks.updated": {
+      const { revision, objective, items, by, tainted } = event
+      return { ...next, tasks: { revision, objective, items, by, tainted } }
+    }
     case "context.selected":
       return {
         ...next,
@@ -866,7 +903,11 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
       return {
         ...next,
         trace: patchTool(next.trace, sameCall(event), () => ({
-          subagent: { childRunID: event.childRunID, agent: event.agent },
+          subagent: {
+            childRunID: event.childRunID,
+            agent: event.agent,
+            ...(event.background ? { background: true as const } : {}),
+          },
         })),
       }
     case "subagent.finished":
@@ -874,11 +915,19 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
         ...next,
         trace: patchTool(next.trace, sameCall(event), (item) => ({
           subagent: {
+            ...item.subagent,
             agent: item.subagent?.agent ?? "",
             childRunID: event.childRunID,
             status: event.status,
             usage: event.usage,
           },
+        })),
+      }
+    case "subagent.delivered":
+      return {
+        ...next,
+        trace: patchTool(next.trace, sameCall(event), (item) => ({
+          subagent: item.subagent && { ...item.subagent, answer: event.output, failed: event.isError },
         })),
       }
     case "budget.exceeded":
@@ -929,6 +978,7 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
           }
         }),
         typing: null,
+        partial: undefined,
         status: event.status,
         ...(event.stopReason ? { stopReason: event.stopReason } : {}),
         // The failure message is already in `error`; do not show it again as the answer.
@@ -953,7 +1003,7 @@ function applyLive<T extends Info>(run: T, event: Event.Ephemeral): T {
     ...run,
     typing: {
       step: event.step,
-      text: (run.typing?.step === event.step ? run.typing.text : "") + event.delta,
+      text: (run.typing?.step === event.step ? run.typing.text : (run.partial ?? "")) + event.delta,
     },
   }
 }

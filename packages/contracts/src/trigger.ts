@@ -116,13 +116,70 @@ function parseCron(expression: string): ParsedCron | undefined {
   }
 }
 
-/** Whether `expression` is a five-field cron expression (minute hour day month weekday), evaluated in UTC. */
+/** Whether `expression` is a five-field cron expression (minute hour day month weekday). */
 export function validCron(expression: string): boolean {
   return parseCron(expression) !== undefined
 }
 
-/** The first matching minute strictly after `after`, as an ISO string, or undefined for an invalid schedule. */
-export function nextRun(expression: string, after: Date | string): string | undefined {
+/** Whether `zone` names a time zone this runtime knows. */
+export function validTimeZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The clock reading in `zone` at an instant, written as if it were UTC. */
+function wallClock(instant: number, zone: string): number {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: zone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+    })
+      .formatToParts(instant)
+      .map((part) => [part.type, Number(part.value)]),
+  )
+  return Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour!, parts.minute!)
+}
+
+/**
+ * When the clock in `zone` reads `wall`: the first time where clocks are set back, and an hour later where clocks
+ * skip over it.
+ */
+function instantOf(wall: number, zone: string): number {
+  const offsets = [-86_400_000, 86_400_000].map((shift) => wallClock(wall + shift, zone) - (wall + shift))
+  const found = offsets.map((offset) => wall - offset).filter((instant) => wallClock(instant, zone) === wall)
+  return found.length ? Math.min(...found) : wall - offsets[0]!
+}
+
+/**
+ * The first matching minute strictly after `after`, as an ISO string, or undefined for an invalid schedule. The
+ * schedule reads the clock in `timeZone`, or UTC without one.
+ */
+export function nextRun(expression: string, after: Date | string, timeZone?: string): string | undefined {
+  if (timeZone === undefined || timeZone === "UTC") return nextUTC(expression, after)
+  const from = new Date(after).getTime()
+  if (Number.isNaN(from) || !validTimeZone(timeZone)) return undefined
+  let wall = wallClock(from, timeZone)
+  // A repeated hour reads earlier than it already was, so a few matches can lie behind `after`.
+  for (let attempt = 0; attempt < 1500; attempt++) {
+    const next = nextUTC(expression, new Date(wall))
+    if (next === undefined) return undefined
+    wall = Date.parse(next)
+    const instant = instantOf(wall, timeZone)
+    if (instant > from) return new Date(instant).toISOString()
+  }
+  return undefined
+}
+
+function nextUTC(expression: string, after: Date | string): string | undefined {
   const fields = parseCron(expression)
   if (!fields) return undefined
   const base = typeof after === "string" ? new Date(after) : after
@@ -365,6 +422,8 @@ const inputMap = z.record(z.string().trim().min(1).max(200), z.string())
 const fields = {
   kind: Kind,
   schedule: Schedule.optional(),
+  /** The time zone the schedule reads the clock in. Unset is UTC. */
+  timeZone: z.string().max(100).refine(validTimeZone, "Use a time zone such as Europe/Paris").optional(),
   taskTemplate: taskTemplate.optional(),
   /** Webhook body JSON Pointer map: each key is an input field name and each value a pointer into the body. */
   inputMap: inputMap.optional(),
@@ -389,6 +448,19 @@ const fields = {
     .default(DEFAULT_WEBHOOK_MAX_CONCURRENT_RUNS),
   /** Require a timestamped HMAC-SHA256 signature in addition to the trigger secret. */
   requireSignature: z.boolean().default(false),
+  /** Which conversation each firing talks in. Unset means a new run outside any earlier one. */
+  session: z
+    .discriminatedUnion("mode", [
+      z.object({ mode: z.literal("new") }),
+      z.object({
+        mode: z.literal("continue"),
+        /** A session of this trigger's agent that `runAs` owns, checked on every firing. */
+        sessionID: z.string().min(1, "Choose a session").max(200),
+        /** While the session's run is still going: drop this firing, or add its task to that run. */
+        whenBusy: z.enum(["skip", "queue"]).default("skip"),
+      }),
+    ])
+    .optional(),
 }
 
 /** Stored records may still carry a legacy version pin; run starts ignore it until versions reach run start. */
@@ -407,6 +479,7 @@ function refine(
     inputMap?: Record<string, string>
     inputs?: Record<string, unknown>
     requireSignature?: boolean
+    session?: { mode: "new" } | { mode: "continue"; whenBusy: "skip" | "queue" }
   },
   ctx: z.RefinementCtx,
 ) {
@@ -436,6 +509,17 @@ function refine(
       if (error) ctx.addIssue({ code: "custom", path: ["inputMap", key], message: error })
     }
   }
+  // A message that joins a running run is plain text only.
+  if (
+    value.session?.mode === "continue" &&
+    value.session.whenBusy === "queue" &&
+    (value.inputs !== undefined || value.inputMap !== undefined)
+  )
+    ctx.addIssue({
+      code: "custom",
+      path: ["session", "whenBusy"],
+      message: "A trigger with inputs can only skip a busy session",
+    })
   const hasTask = value.taskTemplate !== undefined
   const hasInputs = Object.keys(value.inputMap ?? {}).length > 0 || Object.keys(value.inputs ?? {}).length > 0
   if (!hasTask && !hasInputs)

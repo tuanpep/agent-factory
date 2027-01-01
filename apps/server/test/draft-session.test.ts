@@ -41,6 +41,7 @@ async function setup(script: ScriptedModel.Reply[]) {
   const identity = IdentityStore.memory()
   const scripted = ScriptedModel.create([...script, ...Array.from({ length: 5 }, () => ({ text: "Done." }))])
   const application = await Server.compose(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

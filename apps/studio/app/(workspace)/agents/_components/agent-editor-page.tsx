@@ -5,9 +5,9 @@ import type { Provider } from "@xone/contracts/provider";
 import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { useTranslations } from "next-intl";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 
-import { AdminOnly } from "@/app/_components/auth/admin-only";
+import { AuthorOnly } from "@/app/_components/auth/admin-only";
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { EmptyState } from "@/app/_components/empty-state";
 import { LoadState } from "@/app/_components/load-state";
@@ -19,6 +19,14 @@ import { isAdmin } from "@/app/_lib/roles";
 import { useResource } from "@/app/_lib/use-request";
 import { fetchAgentDraft } from "../_lib/history";
 import { AgentEditor } from "./agent-editor";
+import { JobDescriptionNote } from "./job-description";
+import {
+  AgentCreateRecordFields,
+  AgentRecordPanel,
+} from "./agent-record-panel";
+import { AgentAutonomyPanel } from "./agent-autonomy-panel";
+import { ReleaseCosts } from "./release-costs";
+import { SaveAsTemplate } from "./agent-templates";
 
 const loadAgentSpecs = () => client.agent.specs();
 /**
@@ -31,12 +39,12 @@ const loadRunnableAgents = async () =>
     errors: [],
     revision: 0,
   }));
-const loadRegistry = () => client.registry.list();
+const loadRegistry = () => client.registry.items();
 const loadToolboxes = () => client.toolbox.list();
 const loadProviders = () => client.provider.list();
 
 type EditorOptions = {
-  items: Registry.Summary[];
+  items: Registry.Item[];
   agents: AgentSpec.Detail[];
   toolboxes: Toolbox.Summary[];
   providers: Provider.Info[];
@@ -53,7 +61,7 @@ function useEditorOptions(): {
     admin ? "agent.specs" : "agent.choices",
     admin ? loadAgentSpecs : loadRunnableAgents,
   );
-  const registry = useResource("registry.list", loadRegistry);
+  const registry = useResource("registry.items", loadRegistry);
   const toolboxes = useResource("toolbox.list", loadToolboxes);
   const providers = useResource("provider.list", loadProviders);
   const resources = [specs, registry, toolboxes, providers];
@@ -82,16 +90,35 @@ function useEditorOptions(): {
 
 function NewAgentContent() {
   const { options, error, onRetry } = useEditorOptions();
+  const [ownerID, setOwnerID] = useState<string | null>(null);
+  const [purpose, setPurpose] = useState("");
   if (!options) return <LoadState error={error} onRetry={onRetry} />;
-  return <AgentEditor {...options} readOnly={false} />;
+  return (
+    <>
+      <AgentCreateRecordFields
+        ownerID={ownerID}
+        purpose={purpose}
+        onOwner={setOwnerID}
+        onPurpose={setPurpose}
+      />
+      <AgentEditor
+        {...options}
+        readOnly={false}
+        createFields={{
+          ...(ownerID ? { ownerID } : {}),
+          ...(purpose.trim() ? { purpose: purpose.trim() } : {}),
+        }}
+      />
+    </>
+  );
 }
 
-/** Create route: administrators only. */
+/** Create route: admins and workspace builders only. */
 export function AgentNewPage() {
   return (
-    <AdminOnly>
+    <AuthorOnly>
       <NewAgentContent />
-    </AdminOnly>
+    </AuthorOnly>
   );
 }
 
@@ -156,13 +183,24 @@ function ExistingAgent({
     );
   }
   return (
-    <AgentEditor
-      detail={detail.data}
-      draftRecord={draft.data}
-      {...options}
-      readOnly={readOnly}
-      onReload={onReload}
-    />
+    <>
+      <PageContainer variant="agent">
+        <JobDescriptionNote agentID={id} />
+      </PageContainer>
+      <AgentRecordPanel agentID={id} />
+      {isAdmin(user) && (
+        <SaveAsTemplate agentID={id} name={detail.data.spec.name} />
+      )}
+      <AgentEditor
+        detail={detail.data}
+        draftRecord={draft.data}
+        {...options}
+        readOnly={readOnly}
+        onReload={onReload}
+      />
+      <AgentAutonomyPanel agentID={id} />
+      <ReleaseCosts agentID={id} />
+    </>
   );
 }
 

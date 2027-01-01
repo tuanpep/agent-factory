@@ -26,7 +26,7 @@ const contributor = {
 };
 
 it("shows a contributor their runs without any audit log tab", async () => {
-  mocks.list.mockResolvedValue([]);
+  mocks.list.mockResolvedValue({ items: [], nextCursor: null });
   render(
     <AuthProvider value={{ user: contributor, logout: vi.fn() }}>
       <RunsPage />

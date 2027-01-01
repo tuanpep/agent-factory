@@ -27,6 +27,7 @@ async function setup() {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-manifest-import-"))
   const config = await Config.load({ directory })
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),
@@ -145,6 +146,66 @@ describe("registry manifest import", () => {
     })
     expect(failed).toMatchObject({ errors: [{ path: ["files", 0] }] })
     expect(ctx.builder.registry.list({ kind: "skill" }).some((entry) => entry.name === "broken-files")).toBe(false)
+  })
+
+  test("imports nested files, keeps assets without text and exports the same paths", async () => {
+    await using ctx = await setup()
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]).toString("base64")
+    const files = [
+      { name: "assets/logo.png", content: png },
+      { name: "references/guide.md", content: base64("# Guide") },
+      { name: "scripts/fill.py", content: base64("print(1)\n") },
+    ]
+    const saved = await ctx.builder.registry.import({
+      kind: "skill",
+      manifest: { name: "pdf-tools", description: "Works with PDFs.", metadata: { author: "Ada" }, files, body: "B." },
+    })
+    if (!saved || !("item" in saved) || saved.item.kind !== "skill") throw new Error(JSON.stringify(saved))
+    const stored = saved.item.spec.files
+    expect(stored.map((file) => [file.name, file.chars])).toEqual([
+      ["assets/logo.png", 0],
+      ["references/guide.md", 7],
+      ["scripts/fill.py", 8],
+    ])
+    expect(await ctx.builder.registry.fileText(saved.item.id, stored[0]!.id)).toBe("")
+    expect(await ctx.builder.registry.fileText(saved.item.id, stored[2]!.id)).toBe("print(1)")
+    const exported = await ctx.builder.registry.export(saved.item.id)
+    if (!exported || !("manifest" in exported)) throw new Error(JSON.stringify(exported))
+    expect((exported.manifest as Manifest.Skill).files).toEqual(files)
+
+    const upload = (name: string) =>
+      ctx.builder.registry.upload(saved.item.id, {
+        name,
+        contentType: "text/plain",
+        bytes: new TextEncoder().encode("text"),
+      })
+    expect(await upload("scripts")).toMatchObject({ errors: [{ path: ["name"] }] })
+    expect(
+      await ctx.builder.registry.upload(saved.item.id, {
+        name: "photo.png",
+        contentType: "image/png",
+        bytes: new Uint8Array(Buffer.from(png, "base64")),
+      }),
+    ).toMatchObject({ errors: [{ path: ["file"] }] })
+  })
+
+  test("refuses an imported file over the size limit, and a path out of the skill", async () => {
+    await using ctx = await setup()
+    const manifest = { name: "big", description: "d", metadata: {}, body: "B." }
+    const content = Buffer.alloc(Registry.MAX_FILE_BYTES + 1, "a").toString("base64")
+    expect(
+      await ctx.builder.registry.import({
+        kind: "skill",
+        manifest: { ...manifest, files: [{ name: "assets/big.bin", content }] },
+      }),
+    ).toMatchObject({ errors: [{ path: ["files", 0] }] })
+    expect(
+      await ctx.builder.registry.import({
+        kind: "skill",
+        manifest: { ...manifest, files: [{ name: "../out.txt", content: base64("x") }] },
+      }),
+    ).toMatchObject({ errors: [{ path: ["files", 0, "name"] }] })
+    expect(ctx.builder.registry.list({ kind: "skill" }).some((entry) => entry.name === "big")).toBe(false)
   })
 
   test("updates an existing draft by name or ID, guards revision, and never publishes", async () => {

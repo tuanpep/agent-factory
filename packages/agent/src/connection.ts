@@ -3,6 +3,7 @@ export * as Connection from "./connection"
 import type { Connection as ConnectionContract } from "@xone/contracts/connection"
 import type { Event } from "@xone/contracts/event"
 import { Id } from "@xone/contracts/id"
+import type { Wait as WaitContract } from "@xone/contracts/wait"
 
 import type { OnAsk } from "./permission"
 import type { Wait } from "./wait"
@@ -41,6 +42,8 @@ export interface Options {
 interface Answered {
   outcome: ConnectionContract.Outcome
   connectionID?: string
+  repliedBy?: string
+  via?: WaitContract.Via
 }
 
 interface Pending {
@@ -154,6 +157,8 @@ export function create(options: Options): Gate {
           callID: input.callID,
           outcome: resolved.outcome,
           ...(resolved.connectionID ? { connectionID: resolved.connectionID } : {}),
+          ...(resolved.repliedBy ? { repliedBy: resolved.repliedBy } : {}),
+          ...(resolved.via ? { via: resolved.via } : {}),
         })
         finished.resolve(decisionOf(resolved))
       } catch (cause) {
@@ -183,7 +188,12 @@ export function create(options: Options): Gate {
   function storedOutcome(wait: Wait.Closed["wait"]): Answered {
     const connectionID = (wait.decision?.data as { connectionID?: string } | undefined)?.connectionID
     if (wait.status === "resolved") return { outcome: "connected", ...(connectionID ? { connectionID } : {}) }
-    return { outcome: wait.status === "expired" ? "timed_out" : wait.status === "denied" ? "rejected" : "cancelled" }
+    const { by, via } = wait.decision ?? {}
+    return {
+      outcome: wait.status === "expired" ? "timed_out" : wait.status === "denied" ? "rejected" : "cancelled",
+      ...(by ? { repliedBy: by } : {}),
+      ...(via ? { via } : {}),
+    }
   }
 
   const gate: Gate = {

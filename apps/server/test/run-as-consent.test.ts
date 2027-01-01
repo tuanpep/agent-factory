@@ -34,6 +34,7 @@ async function setup(replies = 12) {
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: false })
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
@@ -186,7 +187,7 @@ test("agent keys get a run-as identity, optional expiry and read access only to 
   })
   const other = await ctx.admin.client.run.create({ task: "From the admin" })
 
-  expect((await keyed.run.list()).map((run) => run.id)).toEqual([own.id])
+  expect((await keyed.run.list()).items.map((run) => run.id)).toEqual([own.id])
   expect((await keyed.run.get(own.id)).id).toBe(own.id)
   await expect(keyed.run.get(other.id)).rejects.toMatchObject({ status: 404 })
   expect(await keyed.run.artifacts(own.id)).toEqual([])

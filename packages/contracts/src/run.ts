@@ -9,6 +9,10 @@ import { Presentation } from "./presentation"
 import { TokenUsage } from "./token-usage"
 import { Toolbox } from "./toolbox"
 
+/** A span of the caller that asked for a run, from its W3C `traceparent`. The run's trace links to it. */
+export const TraceLink = z.object({ traceId: z.string(), spanId: z.string() })
+export type TraceLink = z.infer<typeof TraceLink>
+
 /**
  * How a run ended. `interrupted` means its process died before it finished. `looped` means the model
  * repeated the same tool calls until the loop guard stopped it. `blocked` means a content guardrail
@@ -48,8 +52,38 @@ export const StopReason = z.enum([
   "criteria_unmet",
   /** The run finished with an answer whose completion rules could not be checked. */
   "criteria_unverified",
+  /** A reply reached the output limit and could not be continued: the answer is incomplete or missing. */
+  "output_limit",
 ])
 export type StopReason = z.infer<typeof StopReason>
+
+/**
+ * Why a model stopped one reply, normalized across providers. `stop` finished its reply, `tool_calls` asked for tools,
+ * `length` reached a token limit, `content_filter` or `refusal` declined, and `other` is a reason this version does not
+ * know.
+ */
+export const FinishReason = z.enum(["stop", "tool_calls", "length", "content_filter", "refusal", "other"])
+export type FinishReason = z.infer<typeof FinishReason>
+
+const FINISH_REASONS = new Map<string, FinishReason>([
+  ["stop", "stop"],
+  ["stop_sequence", "stop"],
+  ["end_turn", "stop"],
+  ["tool_calls", "tool_calls"],
+  ["function_call", "tool_calls"],
+  ["tool_use", "tool_calls"],
+  ["length", "length"],
+  ["max_tokens", "length"],
+  ["model_context_window_exceeded", "length"],
+  ["content_filter", "content_filter"],
+  ["refusal", "refusal"],
+])
+
+/** Turns a provider's or old event's finish word into the shared one; absent stays null. */
+export function normalizeFinishReason(reason: string | null | undefined): FinishReason | null {
+  if (!reason) return null
+  return FINISH_REASONS.get(reason) ?? "other"
+}
 
 /**
  * What an error that ended a run came from, in fixed words only: the message itself may quote the request. Other
@@ -115,10 +149,43 @@ export type OriginKind = z.infer<typeof OriginKind>
 export const Origin = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("chat") }),
   z.object({ kind: z.literal("api") }),
-  z.object({ kind: z.literal("mcp") }),
+  /**
+   * An MCP call. The grant and client are set when an app a person signed in to made it. `canAnswer` says whether the
+   * client could be asked over its connection (form elicitation); a run taken over after a restart has lost it.
+   */
+  z.object({
+    kind: z.literal("mcp"),
+    keyID: z.string().min(1).optional(),
+    grantID: z.string().min(1).optional(),
+    clientID: z.string().min(1).optional(),
+    canAnswer: z.boolean().optional(),
+  }),
+  /**
+   * An A2A task. `keyID` is set when an agent API key sent it: that key alone, besides people, may read it. `canAnswer`
+   * says whether the caller can be asked a question; a run taken over after a restart waits for one that can.
+   * `asksWait` says that a tool approval or an account connection waits for a person, who may be the caller when it is
+   * signed in as the run's user. Without it both are refused at once. An agent key never approves, whatever this says.
+   */
+  z.object({
+    kind: z.literal("a2a"),
+    keyID: z.string().min(1).optional(),
+    canAnswer: z.boolean().optional(),
+    asksWait: z.boolean().optional(),
+  }),
   z.object({ kind: z.literal("cron"), triggerID: z.string().min(1) }),
   z.object({ kind: z.literal("webhook"), triggerID: z.string().min(1) }),
   z.object({ kind: z.literal("agent_key"), keyID: z.string().min(1) }),
+  /**
+   * One tool call an MCP app asked for, on behalf of the person looking at it. Such a run never calls a model: `tool`
+   * is the only call it may make.
+   */
+  z.object({
+    kind: z.literal("app"),
+    sourceRunID: z.string().min(1),
+    sourceCallID: z.string().min(1),
+    toolboxID: z.string().min(1),
+    tool: z.string().min(1),
+  }),
 ])
 export type Origin = z.infer<typeof Origin>
 
@@ -264,6 +331,8 @@ export const Info = z.object({
   task: z.string(),
   /** The declared input values the run started with, when it passed any. */
   inputs: z.record(z.string(), z.unknown()).optional(),
+  /** Session workspace files sent with the task, when there were any. Absent on runs stored before it was recorded. */
+  attachments: z.array(z.string()).optional(),
   /** The agent that ran it. Survives renames. */
   agentID: z.string(),
   /** The agent's name when the run started, for display. */
@@ -277,6 +346,8 @@ export const Info = z.object({
    * approvals or cancel it. Absent on runs stored before this was recorded, which only admins may act on.
    */
   userID: z.string().optional(),
+  /** The agent principal that acted. Absent on runs stored before agents had their own account, and when the agent acts as the person. */
+  principalID: z.string().optional(),
   /** The trigger that started this run, used to enforce per-trigger concurrency limits. */
   triggerID: z.string().optional(),
   /**
@@ -311,3 +382,27 @@ export const Info = z.object({
   usage: TokenUsage.Info,
 })
 export type Info = z.infer<typeof Info>
+
+/** Filters and cursor for the run list, newest first. String fields are URL query values. */
+export const ListQuery = z.object({
+  /** `nextCursor` of the page before: only runs older than it are listed. */
+  cursor: z
+    .string()
+    .max(200)
+    .regex(/^[\w-]+$/, "Use the nextCursor of the page before")
+    .optional(),
+  /** 50 when left out. */
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  agentID: z.string().min(1).max(200).optional(),
+  status: z.union([z.literal("running"), Status]).optional(),
+  /** Leaves delegated (subagent) runs out. */
+  topLevel: z.enum(["true"]).optional(),
+  /** Only runs that belong to no session. */
+  sessionless: z.enum(["true"]).optional(),
+  workspaceID: z.string().optional(),
+})
+export type ListQuery = z.infer<typeof ListQuery>
+
+/** One page of runs. `nextCursor` is null on the last page. */
+export const Page = z.object({ items: z.array(Info), nextCursor: z.string().nullable() })
+export type Page = z.infer<typeof Page>

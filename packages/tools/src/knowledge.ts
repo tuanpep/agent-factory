@@ -18,6 +18,8 @@ export interface ReadDocument {
   document: KnowledgeContract.Document
   knowledgeBaseName: string
   chunks: string[]
+  /** Where each chunk sits, in chunk order. */
+  locations?: { heading?: string; page?: number }[]
 }
 
 /** The retrieval port behind the core knowledge tools. Access checks happen in the implementation. */
@@ -49,6 +51,7 @@ export function tools(options: Options = {}): Tool.Info[] {
     Tool.define({
       name: KnowledgeContract.TOOL_NAMES.search,
       readOnly: true,
+      keepResult: false,
       description: [
         "Search the knowledge bases attached to this agent by keywords and meaning (hybrid search) and return matching",
         "passages with their base, document name and document ID. Omit `knowledgeBase` to search every attached base.",
@@ -99,7 +102,7 @@ export function tools(options: Options = {}): Tool.Info[] {
           output: hits
             .map(
               (hit, index) =>
-                `[${index + 1}] ${hit.knowledgeBaseName} / ${hit.documentName} (document ${hit.documentID}, chunk ${hit.chunkIndex}):\n${hit.text}`,
+                `[${index + 1}] ${hit.knowledgeBaseName} / ${hit.documentName} (document ${hit.documentID}, chunk ${hit.chunkIndex}${location(hit)}):\n${hit.text}`,
             )
             .join("\n\n"),
           citations: hits.map(({ score: _, ...hit }) => citation(hit)),
@@ -109,6 +112,7 @@ export function tools(options: Options = {}): Tool.Info[] {
     Tool.define({
       name: KnowledgeContract.TOOL_NAMES.read,
       readOnly: true,
+      keepResult: false,
       description: [
         "Read one knowledge document attached to this agent, one page at a time.",
         "Use it after knowledge_search when a matching passage is not enough; the document ID comes from the results.",
@@ -156,12 +160,17 @@ export function tools(options: Options = {}): Tool.Info[] {
               revision: found.document.revision,
               chunkIndex,
               text: chunk,
+              ...found.locations?.[chunkIndex],
             }),
           ),
         }
       },
     }),
   ]
+}
+
+function location({ heading, page }: { heading?: string; page?: number }) {
+  return `${heading === undefined ? "" : `, section "${heading}"`}${page === undefined ? "" : `, page ${page}`}`
 }
 
 /** The evidence a run records for one passage: the document revision, a reference to the passage and its source. */
@@ -175,6 +184,8 @@ function citation(
     documentName: passage.documentName,
     chunkIndex: passage.chunkIndex,
     text: passage.text,
+    ...(passage.heading === undefined ? {} : { heading: passage.heading }),
+    ...(passage.page === undefined ? {} : { page: passage.page }),
     ...(passage.revision === undefined ? {} : { revision: passage.revision }),
     passage: `${passage.documentID}#${passage.chunkIndex}`,
     source: `knowledge/${passage.knowledgeBaseID}/${passage.documentID}`,

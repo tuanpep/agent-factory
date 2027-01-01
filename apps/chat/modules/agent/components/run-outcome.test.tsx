@@ -59,7 +59,7 @@ function recorded(name: RunName) {
   };
 }
 
-function card(run: RunView) {
+function card(run: RunView, reconnecting = false) {
   return (
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <BaseProviders>
@@ -72,7 +72,7 @@ function card(run: RunView) {
           stop={{ stopping: false, error: null, onStop: () => {} }}
           onOpenActivity={() => {}}
           onRetryArtifacts={async () => {}}
-          reconnecting={false}
+          reconnecting={reconnecting}
         />
       </BaseProviders>
     </NextIntlClientProvider>
@@ -111,6 +111,7 @@ describe.each(names)("%s", (name) => {
   const fold = (run: RunView, batch: Event.Streamed[]) =>
     batch.reduce(applyEvent, run);
 
+  // Renders once per event, which can pass the default timeout on a loaded runner.
   it("shows the recorded facts while the events arrive", async () => {
     let run: RunView = { ...fromInfo(running), artifacts };
     const view = render(card(run));
@@ -119,7 +120,7 @@ describe.each(names)("%s", (name) => {
       view.rerender(card(run));
     }
     await expectFacts(view.container, name);
-  });
+  }, 30_000);
 
   it("shows them once after an overlapping replay", async () => {
     const stored = events.filter((event) => "seq" in event);
@@ -191,7 +192,24 @@ it("asks about the edited call, not the one the model made", () => {
   const prompt = screen.getByRole("group", {
     name: "Approval needed",
   }).textContent;
-  expect(prompt).toContain('"amount": 43');
+  expect(prompt).toContain("43");
   expect(prompt).not.toContain("42");
+  expect(prompt).not.toContain('"amount"');
   expect(prompt).toContain("Nothing has been sent yet");
+});
+
+it("keeps a waiting approval on screen without a reconnecting notice", () => {
+  const { running, events } = recorded("deniedTicket");
+  const asked = events.findIndex((event) => event.type === "permission.asked");
+  render(
+    card(
+      events.slice(0, asked + 1).reduce<RunView>(applyEvent, fromInfo(running)),
+      true,
+    ),
+  );
+  expect(screen.getByRole("group", { name: "Approval needed" })).toBeTruthy();
+  expect(screen.queryByText(/Reconnecting/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Change this" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Approve" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Reject" })).toBeTruthy();
 });

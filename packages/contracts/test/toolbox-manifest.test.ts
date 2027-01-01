@@ -70,6 +70,7 @@ describe("ToolboxManifest contracts", () => {
       category: "common",
       auth: [],
       sources: [],
+      composites: [],
       tests: [],
     })
     expect(ToolboxManifest.Info.safeParse({ ...manifest, apiVersion: "xone.dev/toolbox/v2" }).success).toBe(false)

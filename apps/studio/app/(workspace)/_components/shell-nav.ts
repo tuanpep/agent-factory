@@ -2,16 +2,12 @@ import type { Auth } from "@xone/contracts/auth";
 import {
   IconBooks,
   IconChartBar,
-  IconClipboardCheck,
   IconFileSearch,
-  IconGauge,
   IconHome,
   IconLibrary,
-  IconPlugConnected,
   IconRobot,
-  IconSettings,
+  IconShare,
   IconTools,
-  IconUsers,
   type Icon,
 } from "@tabler/icons-react";
 
@@ -26,7 +22,16 @@ export type NavigationItem = {
   area?: AreaKey;
 };
 
-export type NavigationGroupKey = "overview" | "build" | "operate" | "govern";
+export type NavigationGroupKey =
+  | "overview"
+  | "build"
+  | "operate"
+  | "people"
+  | "models"
+  | "policies"
+  | "settings"
+  | "audit"
+  | "approvals";
 
 /** `labelKey` is a key under `Shell.groups` in the app's messages. */
 export type NavigationGroup = {
@@ -52,6 +57,7 @@ const NAVIGATION: {
     labelKey: "build",
     items: [
       { href: "/agents", label: "agents", icon: IconRobot },
+      { href: "/promotions", label: "promotions", icon: IconShare },
       { href: "/toolboxes", label: "tools", icon: IconTools, area: "tools" },
       { href: "/registry", label: "library", icon: IconLibrary },
       { href: "/knowledge", label: "knowledge", icon: IconBooks },
@@ -62,42 +68,18 @@ const NAVIGATION: {
     labelKey: "operate",
     items: [
       { href: "/audit/runs", label: "runs", icon: IconFileSearch },
-      {
-        href: "/reviews",
-        label: "reviews",
-        icon: IconClipboardCheck,
-        adminOnly: true,
-      },
       { href: "/usage", label: "usage", icon: IconChartBar },
-    ],
-  },
-  {
-    key: "govern",
-    labelKey: "govern",
-    items: [
-      { href: "/users", label: "users", icon: IconUsers, adminOnly: true },
-      {
-        href: "/providers",
-        label: "models",
-        icon: IconPlugConnected,
-        area: "models",
-        adminOnly: true,
-      },
-      { href: "/ceiling", label: "limits", icon: IconGauge, area: "limits" },
-      {
-        href: "/settings",
-        label: "settings",
-        icon: IconSettings,
-        area: "settings",
-        adminOnly: true,
-      },
     ],
   },
 ];
 
+type NavUser = Pick<Auth.User, "role">;
+
 /** Grouped navigation for the signed-in shell; admin-only items are omitted for contributors. */
-export function navigationGroups(role: Auth.User["role"]): NavigationGroup[] {
-  const admin = role === "admin";
+export function navigationGroups(
+  role: Auth.User["role"] | NavUser,
+): NavigationGroup[] {
+  const admin = (typeof role === "string" ? role : role.role) === "admin";
   return NAVIGATION.map((group) => ({
     key: group.key,
     labelKey: group.labelKey,
@@ -108,8 +90,8 @@ export function navigationGroups(role: Auth.User["role"]): NavigationGroup[] {
 }
 
 /**
- * The destination a path belongs to: the one with the longest matching route, so `/audit/runs` is Runs while the rest
- * of `/audit` is Settings. Account pages belong to none.
+ * The destination a path belongs to: the one with the longest matching route, so `/audit/runs` is Runs. Account pages
+ * belong to none.
  */
 export function activeItem(
   pathname: string,

@@ -1,15 +1,19 @@
 import { afterAll, describe, expect, test } from "bun:test"
 
 import { Model } from "../src/model"
+import { ModelCapabilities } from "../src/model/capabilities"
 import { OpenAIModel } from "../src/model/openai"
 import { ScriptedModel } from "../src/model/scripted"
+import { Prompts } from "../src/prompts"
 
 describe("OpenAIModel", () => {
   // A real local HTTP server instead of a mock: the SDK, the wire format and error mapping all run for real.
+  const sent: unknown[] = []
   const server = Bun.serve({
     port: 0,
     async fetch(req) {
-      const body = (await req.json()) as { model: string }
+      const body = (await req.json()) as { model: string; messages: unknown }
+      sent.push(body.messages)
       if (body.model === "bad-key") return Response.json({ error: { message: "bad key" } }, { status: 401 })
       return Response.json({
         id: "x",
@@ -28,6 +32,19 @@ describe("OpenAIModel", () => {
   test("returns the message and usage", async () => {
     const response = await model("m").generate({ messages: [{ role: "user", content: "hello" }] })
     expect(response).toMatchObject({ finishReason: "stop", usage: { input: 3, output: 1, total: 4, cached: 0 } })
+  })
+
+  test("sends a task list as a user turn, never as a system message", async () => {
+    const taskList = { revision: 1, objective: "add up", items: [] }
+    const list: Model.Message = { role: "system", content: "", taskList }
+    await model("m").generate({ messages: [{ role: "system", content: "SYS" }, { role: "user", content: "go" }, list] })
+    expect(sent.at(-1)).toEqual([
+      { role: "system", content: "SYS" },
+      { role: "user", content: "go" },
+      { role: "user", content: Prompts.taskList(taskList) },
+    ])
+    await model("m").generate({ messages: [list] })
+    expect(sent.at(-1)).toEqual([{ role: "user", content: Prompts.taskList(taskList) }])
   })
 
   test("maps provider errors to Model.Error with a reason", async () => {
@@ -238,13 +255,13 @@ describe("OpenAIModel user content parts and reasoning", () => {
     },
   })
   afterAll(() => server.stop(true))
-  const model = (id: string, vision?: boolean) =>
+  const model = (id: string, vision = true) =>
     OpenAIModel.create({
       apiKey: "k",
       baseURL: `${server.url}v1`,
       model: id,
       maxTokens: 16,
-      ...(vision === undefined ? {} : { vision }),
+      capabilities: ModelCapabilities.resolve("openai-compatible", id, { vision }),
     })
   const attachments = {
     read: async (id: string) =>

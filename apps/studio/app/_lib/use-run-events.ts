@@ -1,5 +1,6 @@
 "use client";
 
+import { AgUi } from "@xone/contracts/ag-ui";
 import { Client } from "@xone/contracts/client";
 import type { Event } from "@xone/contracts/event";
 import { useEffect, useState } from "react";
@@ -26,9 +27,9 @@ const empty = (key: string): Followed => ({
 });
 
 /**
- * A run's stored events, followed until it finishes. A dropped stream resumes after the last `seq` seen.
- * `live` says the run was still running, so a stream that ends early is opened again. Without a run ID nothing is
- * followed, and another run ID starts afresh.
+ * A run's stored events, recovered from its AG-UI stream until it finishes. A dropped stream resumes after the last
+ * expansion `seq` seen. `live` says the run was still running, so a stream that ends early is opened again. Without a
+ * run ID nothing is followed, and another run ID starts afresh.
  */
 export function useRunEvents(runID: string | undefined, live: boolean) {
   const [attempt, setAttempt] = useState(0);
@@ -73,14 +74,16 @@ export function useRunEvents(runID: string | undefined, live: boolean) {
         timer = setTimeout(follow, RETRY_MS);
       };
       void client.run
-        .events(followed, {
+        .agUi(followed, {
           after,
           signal,
-          onEvent: (event) => {
-            if (signal.aborted || !("seq" in event) || event.seq <= after)
+          onEvent: (frame) => {
+            if (signal.aborted || frame.seq === undefined || frame.seq <= after)
               return;
-            after = event.seq;
+            after = frame.seq;
             failures = 0;
+            const event = AgUi.fact(frame.event);
+            if (!event || !("seq" in event)) return;
             finished ||= event.type === "run.finished";
             change((previous) => ({
               reconnecting: false,

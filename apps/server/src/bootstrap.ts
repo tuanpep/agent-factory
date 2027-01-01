@@ -37,6 +37,7 @@ export async function admin(identity: IdentityStore.Store, env: Record<string, s
     email: parsed.data.email,
     name: parsed.data.name,
     role: parsed.data.role,
+    approver: true,
     passwordHash: await Password.hash(passwordCheck.data),
     disabled: false,
     createdAt: now,
@@ -68,7 +69,16 @@ export async function secretKeyring(env: Record<string, string | undefined>): Pr
     keys[id] = encoded
   }
   if (!Object.keys(keys).length) throw new Error("XONE_SECRET_KEYS must list at least one id:base64key pair")
-  const keyring: SecretBox.Keyring = { active, keys }
+  const distinct = new Set(Buffer.from(keys[active] ?? "", "base64")).size
+  // 32 random bytes hold fewer than 16 distinct values about never; a typed or repeated pattern does.
+  if (keys[active] !== undefined && Buffer.from(keys[active], "base64").length === 32 && distinct < 16)
+    throw new Error(
+      `XONE_SECRET_KEY_ACTIVE names key '${active}', which is not random. Generate one with 'openssl rand -base64 32', add it and make it active; keep the old key listed until stored secrets are re-wrapped`,
+    )
+  const accept = env.XONE_SECRET_ACCEPT_V1?.trim().toLowerCase()
+  if (accept !== undefined && accept !== "" && accept !== "true" && accept !== "false")
+    throw new Error("XONE_SECRET_ACCEPT_V1 must be true or false")
+  const keyring: SecretBox.Keyring = { active, keys, ...(accept === "false" ? { refuseV1: true } : {}) }
   await SecretBox.create(keyring)
   return keyring
 }

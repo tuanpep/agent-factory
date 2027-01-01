@@ -2,6 +2,7 @@ export * as Loop from "./loop"
 
 import { z } from "zod"
 
+import { McpApp } from "@xone/contracts/mcp-app"
 import type { ContextBudget } from "@xone/contracts/context-budget"
 import type { Event } from "@xone/contracts/event"
 import type { Knowledge } from "@xone/contracts/knowledge"
@@ -9,8 +10,10 @@ import type { Permission as PermissionContract } from "@xone/contracts/permissio
 import { TOOL_NAMES } from "@xone/contracts/memory"
 import { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
+import type { TaskList } from "@xone/contracts/task-list"
 import type { Transform as TransformContract } from "@xone/contracts/transform"
 import { Id } from "@xone/contracts/id"
+import { Spend } from "@xone/contracts/spend"
 import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
@@ -29,7 +32,9 @@ import { Screen } from "./screen"
 import { Store } from "./store"
 import { Tool } from "./tool"
 import { Transform } from "./transform"
+import { ResultTool } from "./tool/result"
 import { TaskTool } from "./tool/task"
+import { TasksTool } from "./tool/tasks"
 import { Wait } from "./wait"
 import type { Wait as WaitContract } from "@xone/contracts/wait"
 
@@ -41,14 +46,36 @@ export interface Writes {
   list(): Promise<Run.Write[]>
 }
 
+/** The run's stored tool results, bound to its owner. See `Store.saveResult` and the rest. */
+export interface Results {
+  save(input: Omit<Store.ResultInput, "runID">): Promise<{ kept: number; total: number } | undefined>
+  read(id: string): Promise<Store.StoredResult | undefined>
+  any(): Promise<boolean>
+}
+
+/** The session's task list, saved only while the run's owner holds it. */
+export interface Tasks {
+  get(): Promise<TaskList.Info | undefined>
+  save(expectedRevision: number, value: TaskList.Value): Promise<Store.TaskListSave>
+}
+
 export interface Options {
+  /**
+   * The one tool call this run makes for an MCP app. The model is never called. `arguments` is unset on a resumed run,
+   * which continues from its checkpoint.
+   */
+  direct?: { tool: string; arguments?: string }
   runID: string
   /** Name of the agent running, recorded on `run.started`. */
   agent: string
   /** ID of the running agent, for tools that scope by agent. */
   agentID?: string
+  /** The caller's span, recorded on `run.started`. */
+  traceLink?: Run.TraceLink
   /** Signed-in user who started the run, when there is one. */
   userID?: string
+  /** Set when no person is there: tools read and write as this account, not as `userID`. */
+  accountID?: string
   /** Effective long-term memory settings for the running agent. */
   memory?: {
     scope: "user" | "user_agent" | "none"
@@ -86,10 +113,21 @@ export interface Options {
    * (tests of the loop alone) nothing is recorded.
    */
   writes?: Writes
+  /**
+   * Keeps results too long for the model, or about to be cleared, and offers `read_result` once one is kept. Without
+   * it a long result is only cut.
+   */
+  results?: Results
+  /** Offers `update_tasks` and keeps the current list in the conversation. Unset for an agent without a task list. */
+  tasks?: Tasks
   /** Safety net: the model decides when it is done, this decides when it must stop. */
   maxSteps: number
-  /** Compact the history once the last request used more than `triggerTokens` input tokens. Off when unset. */
-  compaction?: { triggerTokens: number; keepRecent: number }
+  /**
+   * Compact the history once the last request used more than `triggerTokens` input tokens. Off when unset; without
+   * `triggerTokens`, the trigger follows the model's context window (`Compaction.triggerFor`). `model` writes the
+   * summary; when set, one is prepared from about 80% of the trigger.
+   */
+  compaction?: { triggerTokens?: number; keepRecent: number; model?: Model.Info }
   /**
    * The model's context window. When set, each request is chosen to fit it (see `ContextSelect`), the choice is
    * recorded, and the run stops before a call whose mandatory content cannot fit. Unset sends everything.
@@ -110,16 +148,10 @@ export interface Options {
    * it to the open run's own usage. Defaults to zero.
    */
   delegatedUsage?: () => TokenUsage.Info
-  /** Platform cost quotas for this run's user and agent, checked at start and between steps. */
-  quotas?: {
-    user?: { daily?: number; monthly?: number }
-    agent?: { daily?: number; monthly?: number }
-  }
-  /**
-   * Recorded cost already spent for a scope since `since` (ISO), excluding the current run. The loop adds the open
-   * run's own cost. Defaults to zero when unset.
-   */
-  quotaSpent?: (input: { scope: "user" | "agent"; since: string }) => Promise<number>
+  /** The spending limits this run is held to, checked at start and between steps. */
+  limits?: () => Promise<readonly Spend.Limit[]>
+  /** What the runs matching a limit spent since `since`, leaving this run out. */
+  quotaSpent?: (input: Spend.Query & { since: string }) => Promise<number>
   /** Clock for quota day/month windows. Defaults to the current time. */
   now?: () => Date
   /** Earlier conversation (a session's previous run), without its system prompt. Goes before the task. */
@@ -132,8 +164,11 @@ export interface Options {
   publishEphemeral?: (input: Event.EphemeralInput) => void
   /** Awaited, so nothing happens before the record of what led to it is stored. */
   publish: (input: Event.Input) => unknown
-  /** Follow-up messages queued for this run since the last step; taken and appended before the next step. */
-  takeQueued?: () => string[]
+  /**
+   * Follow-up messages waiting for this run, appended before the next step. `last` asks as the run is about to
+   * complete: when nothing waits, no more are accepted. Those with an ID are asked for until a checkpoint lists them.
+   */
+  takeQueued?: (last?: boolean) => Store.QueuedMessage[] | Promise<Store.QueuedMessage[]>
   /** Declared output contract: structured result schema and/or expected workspace files. */
   output?: Agent.Info["output"]
   /** Rules the answer must meet before it is published. Unset, it is published once it is valid. */
@@ -146,6 +181,10 @@ export interface Options {
   effectOf?: (prepared: Tool.Prepared) => Tool.Effect
   /** Continues an unanswered call from stored state on resume; undefined uses the default `INTERRUPTED` handling. */
   resumeCall?: (call: Model.ToolCall, step: number) => Promise<Tool.Outcome | undefined>
+  /** Child runs this run started and did not wait for. */
+  background?: Background
+  /** What live background children may still use of this run's budget, which it may not spend itself. */
+  reservedUsage?: () => TokenUsage.Info
   /** The outcome of a tool call that handed the run off, ending the run after this reply's calls. */
   handoff?: (callID: string) => Handoff | undefined
   /** Content guards for each stage. Evaluated in list order; see `Guard.evaluate` for the documented order. */
@@ -159,6 +198,24 @@ export interface Options {
   /** Start already tainted, for input from an untrusted source such as a webhook body. */
   tainted?: boolean
   signal?: AbortSignal
+}
+
+/** A background child whose answer the run has not taken in yet, and the `task` call that started it. */
+export interface BackgroundChild {
+  childRunID: string
+  agent: string
+  callID: string
+  step: number
+}
+
+export interface Background {
+  /** The child this call of this step started in the background. */
+  started(step: number, callID: string): BackgroundChild | undefined
+  /** What the model reads of those among `children` that have ended. With `wait`, of all of them, once they have. */
+  results(
+    children: readonly BackgroundChild[],
+    wait: boolean,
+  ): Promise<{ child: BackgroundChild; outcome: Tool.Outcome }[]>
 }
 
 /** What a `handoff` call replaces its run with: the child run's final status and answer. */
@@ -201,7 +258,16 @@ export interface StartedCall {
  * The newest checkpoint version this process continues. Raise it when an older process could not continue one
  * correctly: it then leaves the run for a newer one.
  */
-export const CHECKPOINT_FORMAT = 2
+export const CHECKPOINT_FORMAT = 6
+
+/** How many times one answer or tool request that reached the output limit is asked for again. */
+export const MAX_CONTINUATIONS = 2
+export const CUT_OFF_WARNING = "The answer was cut off by the output limit and is incomplete."
+const CUT_OFF = "The reply reached the output limit before anything could be finished."
+const CONTINUE_ANSWER =
+  "Your previous reply was cut off by the output limit. Continue exactly where it stopped. Do not repeat or introduce anything."
+const RESEND_CALL =
+  "Your previous reply was cut off by the output limit, so none of its tool calls ran. Send them again with shorter arguments, or in smaller parts."
 
 export interface Checkpoint {
   /** `CHECKPOINT_FORMAT` of the process that stored it. Absent on ones stored before it was recorded. */
@@ -218,6 +284,8 @@ export interface Checkpoint {
   started?: StartedCall[]
   /** True once the run has taken in untrusted content; memory writes after that wait for review and resumed runs stay tainted. */
   tainted?: boolean
+  /** IDs of the queued messages this conversation holds, or a guard refused; storing this removes them. */
+  taken?: number[]
   /** The validated structured result submitted with `submit_result`. */
   result?: { value: unknown }
   /** Invalid structured-result submissions so far; the run fails after the second. */
@@ -227,6 +295,8 @@ export interface Checkpoint {
   citations?: Knowledge.Citation[]
   /** The model was already told it must call `submit_result` before finishing. */
   submissionNudged?: boolean
+  /** `context.measured` of a run whose model has no recorded context window. */
+  measured?: { tokens: number; messageCount: number }
   /** What budgeted requests are chosen from, kept so a resumed run chooses the same way. */
   context?: {
     /** Index of the current task in `messages`. */
@@ -243,6 +313,21 @@ export interface Checkpoint {
   outputFiles?: NonNullable<Tool.Prepared["outputFile"]>[]
   /** What the agent's completion rules have done. A process that does not know it would skip them. */
   completion?: Rules.Progress
+  /**
+   * Replies that reached the output limit, and the parts of the answer they held. `open` means the next reply continues
+   * them; `incomplete` that the run gave up. A process that does not know it would report only the last part.
+   */
+  cut?: { replies: number; parts: string[]; open?: true; incomplete?: true }
+  /**
+   * Set once the run has asked for a background child, and holds those whose answer is not in `messages`. A process
+   * that does not know it would finish without their answers.
+   */
+  background?: BackgroundChild[]
+  /**
+   * A summary written before the trigger, applied at the next step boundary if the messages it covers are unchanged.
+   * A process that does not know it would summarize again with the agent's model.
+   */
+  preparedSummary?: Compaction.Prepared
 }
 
 type Submission = { findings: Guard.Finding[]; records?: Transform.Entry[] } & (
@@ -283,6 +368,7 @@ type Completion =
 type Visual = ({ kind: "single"; tool: string } & Tool.Visual) | { kind: "withheld" }
 
 export const REJECTED = "The user rejected this action."
+const EXPIRED = "The user rejected this action: nobody answered the approval request before it expired."
 export const INTERRUPTED =
   "Interrupted: the process restarted before this call finished. Call it again if it is still needed."
 export const CANCELLED = "Cancelled: the run was cancelled before this call ran."
@@ -410,6 +496,169 @@ async function check(
   return evaluateGuards(options, guards, stage, content, meta)
 }
 
+/** What one run keeps of its results. Unset for a run without a store, or with its own `read_result`. */
+interface Keeper {
+  /** Adds `read_result` to the run's tools. */
+  offer(): void
+  /** Takes where a finished `read_result` call reads from. */
+  take(callID: string): ResultTool.Reading | undefined
+}
+
+const keepers = new WeakMap<Options, Keeper>()
+
+function keeperFor(options: Options): Keeper | undefined {
+  const results = options.results
+  if (!results || options.tools.definitions().some((tool) => tool.name === ResultTool.NAME)) return undefined
+  const readings = new Map<string, ResultTool.Reading>()
+  let offered = false
+  return {
+    offer() {
+      if (offered) return
+      offered = true
+      options.tools.add([
+        ResultTool.create(
+          (id) => results.read(id),
+          (callID, reading) => readings.set(callID, reading),
+        ),
+      ])
+    },
+    take(callID) {
+      const found = readings.get(callID)
+      readings.delete(callID)
+      return found
+    },
+  }
+}
+
+/** What each `update_tasks` call of a run asked to save, until its result is recorded. */
+const taskCalls = new WeakMap<Options, Map<string, TasksTool.Input>>()
+
+function offerTasks(options: Options) {
+  if (!options.tasks || options.tools.definitions().some((tool) => tool.name === TasksTool.NAME)) return
+  const asked = new Map<string, TasksTool.Input>()
+  taskCalls.set(options, asked)
+  options.tools.add([TasksTool.create((callID, input) => asked.set(callID, input))])
+}
+
+/** The revision of the list the model was last shown in this conversation. 0 while it was shown none. */
+function shownRevision(state: State) {
+  return state.messages.findLast(Model.isTaskList)?.taskList.revision ?? 0
+}
+
+/** `TasksTool.screen` under the run's guards, with what they reported published. */
+async function screenTasks(options: Options, list: TasksTool.Input, stage: "input" | "output", meta: Meta = {}) {
+  const screened = await TasksTool.screen(policyOf(options), list, stage, contextOf(options, meta))
+  await announceFindings(options, screened.findings, meta.callID)
+  return screened
+}
+
+/** Saves what an `update_tasks` call asked for, against the revision the model was shown. */
+async function saveTasks(
+  options: Options,
+  state: State,
+  callID: string,
+  input: TasksTool.Input,
+): Promise<{ outcome: Tool.Outcome; list?: TaskList.Info; blocked?: string }> {
+  const screened = await screenTasks(options, input, "output", { callID, tool: TasksTool.NAME })
+  if ("refusal" in screened)
+    return { outcome: Tool.failure(screened.refusal), ...(screened.trip ? { blocked: screened.refusal } : {}) }
+  const saved = await options.tasks!.save(shownRevision(state), {
+    ...screened.value,
+    by: "agent",
+    tainted: state.tainted,
+  })
+  if (saved.kind === "lost") throw new Superseded()
+  if (saved.kind === "conflict")
+    return {
+      outcome: Tool.failure(
+        "Not saved: the task list changed since you last saw it. The current list follows. Apply your change to it.",
+      ),
+    }
+  return { outcome: { output: `Saved as revision ${saved.list.revision}.`, isError: false }, list: saved.list }
+}
+
+/**
+ * Appends the stored task list when the conversation does not hold its current revision: at the start of a run, after
+ * a save by the agent or a person, and after compaction dropped the earlier notices.
+ */
+async function showTasks(options: Options, state: State) {
+  const list = await options.tasks?.get()
+  if (!list) return
+  if (list.tainted) state.tainted = true
+  if (list.revision === shownRevision(state)) return
+  const screened = await screenTasks(options, list, list.by === "person" ? "input" : "output")
+  if ("refusal" in screened) throw new Refused(screened.refusal)
+  state.messages.push({ role: "system", content: "", taskList: { revision: list.revision, ...screened.value } })
+}
+
+/** Characters of a stored result one page holds. */
+function pageChars(options: Options) {
+  return Math.min(ResultTool.PAGE_CHARS, options.toolOutputMaxChars || ResultTool.PAGE_CHARS)
+}
+
+/** Whether a tool's result may be stored at all. */
+function keepable(options: Options, name: string | undefined) {
+  const tool = name === undefined || name === ResultTool.NAME ? undefined : options.tools.lookup(name)
+  return tool !== undefined && tool.keepResult !== false
+}
+
+/** Stores a checked text of this run and answers its ID with how much was kept. */
+async function store(options: Options, tool: string, trust: Tool.Trust, content: string) {
+  const id = Id.create("result")
+  const saved = await options.results!.save({ id, tool, trust, content: Screen.secrets(policyOf(options), content) })
+  if (!saved) throw new Superseded()
+  if (saved.kept) keepers.get(options)!.offer()
+  return { id, ...saved }
+}
+
+/**
+ * What takes the place of a result compaction clears: a marker naming the ID to read it by, after storing it. A result
+ * that cannot be read back stays as it is: one of a tool that keeps none, such as a knowledge search, one with cited
+ * passages, one past the run's limit, or one no longer than its marker.
+ */
+async function clearedResult(
+  options: Options,
+  message: Model.ToolMessage,
+  name: string | undefined,
+): Promise<Model.ToolMessage> {
+  if (!keepers.get(options)) return message
+  const marked = (id: string) => ({ ...message, content: Prompts.clearedResult(id), resultID: id })
+  const shorter = (id: string) => Prompts.clearedResult(id).length < message.content.length
+  // A conversation copied into another session names results that stayed behind.
+  if (message.resultID)
+    return shorter(message.resultID) && (await options.results!.read(message.resultID))
+      ? marked(message.resultID)
+      : message
+  if (message.unkept || !keepable(options, name) || !shorter(Id.create("result"))) return message
+  const [, inner] = Transform.ENVELOPE.exec(message.content) ?? []
+  const saved = await store(options, name!, inner === undefined ? "trusted" : "untrusted", inner ?? message.content)
+  return saved.kept === saved.total ? marked(saved.id) : message
+}
+
+/**
+ * A cleared result as the model first had it, for the summarizer: read from the store, past every `tool.output` guard
+ * again, and shortened as a result of this run is. Still its marker when it cannot be read or a guard blocks it.
+ */
+async function restoredResult(
+  options: Options,
+  message: Model.ToolMessage,
+  name: string | undefined,
+): Promise<Model.ToolMessage> {
+  const found = await options.results?.read(message.resultID!)
+  if (!found) return message
+  const meta = { callID: message.callID, ...(name === undefined ? {} : { tool: name }) }
+  const outcome = await check(options, "tool.output", found.content, meta)
+  await announce(options, outcome, message.callID)
+  if (outcome.action === "trip") throw new Refused(blockedMessage(outcome))
+  if (outcome.action === "block") return message
+  const text = Screen.secrets(policyOf(options), outcome.content)
+  const short = options.toolOutputMaxChars ? Tool.truncate(text, options.toolOutputMaxChars) : text
+  return {
+    ...message,
+    content: found.trust === "untrusted" ? Prompts.untrustedData(found.tool, message.callID, short) : short,
+  }
+}
+
 async function announceFindings(options: Options, findings: readonly Guard.Finding[], callID?: string) {
   for (const finding of findings) {
     await options.publish({
@@ -474,6 +723,14 @@ function transformed(first: Guard.Outcome, result: Transform.Result): Screened {
  * records the outcome and announces `run.finished`.
  */
 export async function execute(options: Options): Promise<Store.Outcome> {
+  // Before `read_result`, which a resumed run may offer sooner than the run it continues did: the order stays.
+  offerTasks(options)
+  const keeper = keeperFor(options)
+  if (keeper) {
+    keepers.set(options, keeper)
+    // A resumed run, or a later run of a session, can still read what was stored before.
+    if (await options.results!.any()) keeper.offer()
+  }
   const resumed = options.resume ? await resume(options, options.resume) : undefined
   const input = resumed ? undefined : await screenInput(options, options.task)
   const task = input?.content ?? options.task
@@ -494,6 +751,8 @@ export async function execute(options: Options): Promise<Store.Outcome> {
           (options.attachmentIDs?.length ?? 0) > 0 ||
           (options.history ?? []).some(Prompts.hasUntrustedData),
       }
+  // A conversation taken over from an earlier run keeps what it loaded.
+  options.tools.load?.(Model.loadedTools(state.messages))
   if (options.completion) state.completion ??= { evaluations: 0, spent: 0 }
   if (options.context && !state.context)
     state.context = {
@@ -502,7 +761,7 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     }
   const memory: Memory = {
     repeats: 0,
-    ...(state.context?.measured ? { measured: state.context.measured } : {}),
+    ...((state.context?.measured ?? state.measured) ? { measured: state.context?.measured ?? state.measured } : {}),
   }
   const end = (
     status: Run.Status,
@@ -521,11 +780,16 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       outputFiles,
       hidden: _hidden,
       context: _context,
+      measured: _measured,
+      cut: _cut,
+      taken: _taken,
+      background: _background,
+      preparedSummary: _preparedSummary,
       completion,
       ...record
     } = state
     // A rejected draft was never published, so the conversation does not carry it on.
-    record.messages = Rules.withoutRejected(record.messages, completion?.correction?.feedback)
+    record.messages = Rules.withoutRejected(record.messages, completion)
     void result
     void invalidSubmissions
     void lastSubmissionError
@@ -547,7 +811,13 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     end(status, stopReasonOf(status), answer, extra)
   const cancel = () => stop("aborted", "The run was cancelled.")
   if (!options.resume) {
-    await options.publish({ type: "run.started", task, agent: options.agent, model: options.model.id })
+    await options.publish({
+      type: "run.started",
+      task,
+      agent: options.agent,
+      model: options.model.id,
+      ...(options.traceLink ? { traceLink: options.traceLink } : {}),
+    })
     if (input) await announce(options, input)
     await announceTransforms(options, input?.records)
     if (input && stopped(input.action)) return stop("blocked", blockedMessage(input))
@@ -567,6 +837,21 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       : stop("failed", BROKEN, { failure: { kind: "result" } })
   }
   if (resumed?.handoff !== undefined) return handoff(resumed.handoff)
+  if (options.direct) {
+    const { tool, arguments: args } = options.direct
+    const called = state.messages.some((message) => message.role === "assistant" && message.toolCalls?.length)
+    if (!called) {
+      if (args === undefined) return stop("failed", "The app's call was lost.", { failure: { kind: "result" } })
+      state.steps = 1
+      const pending = await screenCall(options, { id: APP_CALL, name: tool, arguments: args })
+      state.messages.push({ role: "assistant", content: "", toolCalls: [pending.recorded] })
+      await options.checkpoint?.(snapshot(state))
+      const answered = await answerCalls(options, state, [pending])
+      if (answered.blocked !== undefined) return stop("blocked", answered.blocked)
+    }
+    if (options.signal?.aborted) return cancel()
+    return stop("completed", "The app's tool call finished.")
+  }
   /** A published answer that does not meet the rules, or could not be checked, never reads as plain success. */
   const flagged = (draft: Rules.Draft, note?: string) =>
     end("completed", Rules.stopReason(draft.verdict), draft.answer, {
@@ -578,28 +863,50 @@ export async function execute(options: Options): Promise<Store.Outcome> {
    * write a missing file, to correct the answer, or to answer a message that arrived while it was being checked.
    */
   const conclude = async (presentation: Presentation.Info | undefined): Promise<Store.Outcome | undefined> => {
-    const shown = shownAnswer(options, state, presentation)
+    // No answer is published while a background child runs: their answers get the model one more step.
+    if (state.background?.length) {
+      const arrived = await appendBackground(options, state, true)
+      if (arrived.blocked !== undefined) return stop("blocked", arrived.blocked)
+      return options.signal?.aborted ? cancel() : undefined
+    }
+    // The parts were checked one by one; what they make together is checked as one answer.
+    const joined = state.cut?.parts.length ? await joinedAnswer(options, state.cut.parts) : undefined
+    if (joined?.blocked !== undefined) return stop("blocked", joined.blocked)
+    const shown = shownAnswer(options, joined?.answer ?? lastText(state.messages), presentation)
     const finished = await checkCompletion(options, state, shown.presentation)
     if (finished.kind === "continue") {
       delete state.completion?.candidate
       return undefined
     }
+    const incomplete = state.cut?.incomplete === true
+    const { kind: _, ...checked } = finished
+    const valid = incomplete ? { ...checked, warnings: [...(checked.warnings ?? []), CUT_OFF_WARNING] } : checked
+    const complete = (answer: string) =>
+      incomplete ? end("completed", "output_limit", answer, valid) : stop("completed", answer, valid)
     const rules = options.completion
-    if (!rules) return stop("completed", shown.answer, finished)
+    if (!rules) return complete(shown.answer)
     const progress = state.completion!
     progress.candidate = {
       step: state.steps,
       ...(finished.presentation ? { presentation: finished.presentation } : {}),
     }
-    const { kind: _, ...valid } = finished
     const answer = shown.answer
+    const limit = rules.maxCorrections ?? 1
+    const used = Rules.corrections(progress)
     if (progress.verdict?.step !== state.steps) {
+      // The judge is a model call too: a run stopped while its answer was written makes none.
+      const held = await options.authority?.()
+      if (held?.refusal !== undefined) return stop("blocked", held.refusal)
       const verdict = await evaluate(options, state, rules, {
         task,
         answer: "output" in valid ? JSON.stringify(valid.output) : answer,
       })
       if (options.signal?.aborted) return cancel()
-      const correct = verdict.outcome === "unmet" && !progress.correction && (await roomToCorrect(options, state))
+      const correct =
+        verdict.outcome === "unmet" &&
+        used < limit &&
+        !Rules.stalled(progress, verdict) &&
+        (await roomToCorrect(options, state))
       progress.verdict = { ...verdict, next: correct ? "correct" : "publish" }
       progress.evaluations = verdict.attempt
       await options.checkpoint?.(snapshot(state))
@@ -611,14 +918,19 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     const followUp = await appendQueued(options, state)
     if (followUp.blocked !== undefined) return stop("blocked", followUp.blocked)
     if (followUp.appended) return undefined
-    if (verdict.outcome === "met") return stop("completed", answer, valid)
+    if (verdict.outcome === "met") return complete(answer)
     const draft = { ...valid, answer, verdict }
     if (verdict.next === "publish") {
-      const unspent = verdict.outcome === "unmet" && !progress.correction
-      return flagged(draft, unspent ? "The run had no budget left for a correction." : undefined)
+      // Turns that were left unused are explained.
+      const unused = verdict.outcome === "unmet" && used < limit
+      const why = Rules.stalled(progress, verdict)
+        ? "The same evidence was still missing, so no further correction was given."
+        : "The run had no budget left for a correction."
+      return flagged(draft, unused ? why : undefined)
     }
-    // One write of the checkpoint, so the turn is never granted twice.
-    const note = Rules.feedback(verdict, state.result !== undefined, Output.SUBMIT_RESULT)
+    // One write of the checkpoint, so a turn is never granted twice.
+    const note = Rules.feedback(verdict, state.result !== undefined, Output.SUBMIT_RESULT, limit - used)
+    if (progress.correction) progress.earlier = [...(progress.earlier ?? []), progress.correction.feedback]
     progress.correction = { feedback: note, draft }
     delete progress.candidate
     delete progress.verdict
@@ -627,23 +939,37 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     await options.checkpoint?.(snapshot(state))
     return undefined
   }
-  /** The first answer, when the turn given to correct it produced none. */
+  /** The last rejected answer, when the turn given to correct it produced none. */
   const uncorrected = (why: string) =>
     state.completion?.correction
       ? flagged(state.completion.correction.draft, `The correction did not finish: ${why}`)
       : undefined
+  /** `conclude`, then one more read: a message accepted while the answer was being completed is answered too. */
+  const completeRun = async (presentation: Presentation.Info | undefined) => {
+    const published = await conclude(presentation)
+    // With no step left, a message waits for the session's next run.
+    if (published?.status !== "completed" || state.steps >= options.maxSteps) return published
+    const late = await appendQueued(options, state, true)
+    if (late.blocked !== undefined) return stop("blocked", late.blocked)
+    return late.appended ? undefined : published
+  }
   if (resumed && (resumed.state.result !== undefined || state.completion?.candidate?.step === state.steps)) {
-    const published = await conclude(state.completion?.candidate?.presentation)
+    const published = await completeRun(state.completion?.candidate?.presentation)
     if (published) return published
   }
 
   while (state.steps < options.maxSteps) {
     if (options.signal?.aborted) return cancel()
+    const held = await options.authority?.()
+    if (held?.refusal !== undefined) return stop("blocked", held.refusal)
     // Also covers the start of the run (step 0): no model call starts once a quota is already over.
     const quota = await overQuota(options, state)
     if (quota) return uncorrected(quota.message) ?? end("budget_exceeded", quota.limit, quota.message)
-    const queued = await appendQueued(options, state)
+    // A message that arrives while a cut-off reply is being continued waits for the whole answer.
+    const queued = state.cut?.open ? { appended: false } : await appendQueued(options, state)
     if (queued.blocked !== undefined) return stop("blocked", queued.blocked)
+    const arrived = state.cut?.open ? {} : await appendBackground(options, state)
+    if (arrived.blocked !== undefined) return stop("blocked", arrived.blocked)
     state.steps++
     const outcome = await step(options, state, memory)
     // Nothing was asked of the model, so no step was taken.
@@ -655,11 +981,12 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       const followUp = await appendQueued(options, state)
       if (followUp.blocked !== undefined) return stop("blocked", followUp.blocked)
       if (followUp.appended) continue
-      const published = await conclude(outcome.presentation)
+      const published = await completeRun(outcome.presentation)
       if (published) return published
       continue
     }
     if (outcome.kind === "handoff") return handoff(outcome)
+    if (outcome.kind === "truncated") return uncorrected(CUT_OFF) ?? end("failed", "output_limit", CUT_OFF)
     if (outcome.kind === "refused") return uncorrected(outcome.answer) ?? end("failed", "refusal", outcome.answer)
     // The nudge for a missing file is best effort: a decision already accepted is not lost when that step fails.
     if (
@@ -773,7 +1100,7 @@ async function evaluate(
   if (progress.judging === state.steps) return unavailable("interrupted")
   const prepared = judge.prepare({
     ...candidate,
-    messages: Rules.withoutRejected(state.messages, progress.correction?.feedback),
+    messages: Rules.withoutRejected(state.messages, progress),
     secrets: [...policyOf(options).secrets()],
   })
   if ("unavailable" in prepared) return unavailable(prepared.unavailable)
@@ -792,7 +1119,7 @@ async function evaluate(
   const timeout = AbortSignal.timeout(judge.timeoutMs)
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout
   const response = await Promise.race([
-    model.generate({ messages: prepared.messages, signal }),
+    model.generate({ messages: prepared.messages, outputSchema: prepared.outputSchema, signal }),
     // For an adapter that ignores the signal.
     new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })),
   ]).catch(() => undefined)
@@ -804,7 +1131,8 @@ async function evaluate(
   state.usage = TokenUsage.add(state.usage, spent ?? { ...TokenUsage.empty(), cost })
   const called = { model: response?.model ?? model.id, ...(spent ? { usage: spent } : {}) }
   if (!response) return { ...unavailable(timeout.aborted ? "timeout" : "judge_error"), ...called }
-  const verdict = judge.verdict(response.message.content ?? "")
+  // A cut-off verdict may still parse, but it is not what the judge would have said.
+  const verdict = response.finishReason === "length" ? undefined : judge.verdict(response.message.content ?? "")
   if (!verdict) return { ...unavailable("unreadable_verdict"), ...called }
   return {
     ...base,
@@ -867,22 +1195,56 @@ function describeRequired(file: DeclaredFile) {
  * Appends follow-up messages queued since the last step, each through the `input` stage, and checkpoints
  * them before the next model call.
  */
-async function appendQueued(options: Options, state: State): Promise<{ appended: boolean; blocked?: string }> {
-  const queued = options.takeQueued?.() ?? []
+async function appendQueued(
+  options: Options,
+  state: State,
+  last?: boolean,
+): Promise<{ appended: boolean; blocked?: string }> {
+  const queued = ((await options.takeQueued?.(last)) ?? []).filter(
+    (message) => message.id === undefined || !state.taken?.includes(message.id),
+  )
   if (!queued.length) return { appended: false }
   let appended = false
-  for (const content of queued) {
-    const input = await screenInput(options, content)
+  for (const message of queued) {
+    const input = await screenInput(options, message.text)
     await announce(options, input)
     await announceTransforms(options, input.records)
-    if (stopped(input.action)) return { appended, blocked: blockedMessage(input) }
+    if (message.id !== undefined) (state.taken ??= []).push(message.id)
+    if (stopped(input.action)) {
+      await options.checkpoint?.(snapshot(state))
+      return { appended, blocked: blockedMessage(input) }
+    }
     state.messages.push({ role: "user", content: input.content })
+    if (message.tainted) state.tainted = true
     appended = true
   }
   // The answer the new message followed is no longer the one to check.
   if (appended) delete state.completion?.candidate
   if (appended) await options.checkpoint?.(snapshot(state))
   return { appended }
+}
+
+/** Takes in the answers of background children, each checked like the result of a call just made. */
+async function appendBackground(options: Options, state: State, wait = false): Promise<{ blocked?: string }> {
+  if (!state.background?.length || !options.background) return {}
+  for (const { child, outcome } of await options.background.results(state.background, wait)) {
+    if (options.signal?.aborted) return {}
+    // Gone in the same checkpoint that holds its answer, so a restart neither loses nor repeats it.
+    state.background = state.background.filter((entry) => entry.childRunID !== child.childRunID)
+    delete state.completion?.candidate
+    const blocked = await finish(options, state, {
+      call: { id: child.callID, name: TaskTool.NAME, arguments: "{}" },
+      started: performance.now(),
+      outcome: Promise.resolve(outcome),
+      parallel: false,
+      effect: "read",
+      guardOutput: true,
+      audit: { resources: [], approval: "allowed" },
+      delivery: child,
+    })
+    if (blocked !== undefined) return { blocked }
+  }
+  return {}
 }
 
 /** The task as plain text, or text followed by image and file parts when the run carries attachments. */
@@ -951,6 +1313,8 @@ async function resume(
     ...(calls.some((call) => priorOf(call).some((wait) => wait.status === "pending")) ? { waiting: true } : {}),
     ...(untouched.length ? { untouched } : {}),
   })
+  // Before any call is continued, one of them may be a tool loaded earlier.
+  options.tools.load?.(Model.loadedTools(checkpoint.messages))
   const { format: _, ...cloned } = structuredClone(checkpoint)
   const state: State = {
     ...cloned,
@@ -1332,9 +1696,25 @@ function clearStarted(state: State, step: number, callID: string) {
   else delete state.started
 }
 
+/** Whether a call asks for a child that runs beside this run. */
+function asksBackground(call: Model.ToolCall): boolean {
+  const input = call.name === TaskTool.NAME ? parse(call.arguments) : undefined
+  return isRecord(input) && input.mode === "background"
+}
+
 function snapshot(state: State): Checkpoint {
-  // Only a run with completion rules needs a process that knows them.
-  return { ...structuredClone(state), format: state.completion ? CHECKPOINT_FORMAT : 1 }
+  // Only what a run holds decides which processes may continue it: more than one correction, a cut-off reply, rules.
+  const format =
+    state.background || state.preparedSummary
+      ? CHECKPOINT_FORMAT
+      : state.completion?.earlier
+        ? 4
+        : state.cut
+          ? 3
+          : state.completion
+            ? 2
+            : 1
+  return { ...structuredClone(state), format }
 }
 
 type State = Checkpoint & { tainted: boolean }
@@ -1349,6 +1729,8 @@ type Memory = {
   trimmed?: Map<string, Guard.Outcome>
   signature?: string
   repeats: number
+  /** A summary being written ahead of the trigger. */
+  preparing?: Promise<Compaction.Prepared | undefined>
 }
 type StepOutcome =
   | { kind: "done"; presentation?: Presentation.Info }
@@ -1357,6 +1739,7 @@ type StepOutcome =
   | { kind: "blocked"; answer: string }
   | { kind: "continue" }
   | { kind: "looped" }
+  | { kind: "truncated" }
   | { kind: "refused"; answer: string }
   | { kind: "failed"; message: string; failure: Run.Failure }
   | { kind: "overflow"; message: string }
@@ -1385,9 +1768,11 @@ async function step(options: Options, state: State, memory: Memory): Promise<Ste
 }
 
 async function advance(options: Options, state: State, memory: Memory): Promise<StepOutcome> {
-  const { response, pending, presentation, blocked, refused } = await generate(options, state, memory)
+  if (!state.cut?.open) delete state.cut
+  const { response, pending, presentation, blocked, refused, cut } = await generate(options, state, memory)
   if (blocked !== undefined) return { kind: "blocked", answer: blocked }
   if (refused !== undefined) return { kind: "refused", answer: refused }
+  if (cut) return cutOff(options, state, cut, presentation)
   const calls = Model.toolCalls(response.message)
   // The budget only stops more work: a final answer always completes the run.
   if (calls.length === 0) {
@@ -1412,6 +1797,8 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
     }
     return candidate(state, presentation)
   }
+  // Marked before such a child exists, so no checkpoint of it can be continued by a process that would not know.
+  if (calls.some(asksBackground)) state.background ??= []
   // A crash from here on resumes with this reply instead of asking the model again.
   await options.checkpoint?.(snapshot(state))
   const exceeded = (await overBudget(options, state)) ?? (await overQuota(options, state))
@@ -1432,6 +1819,49 @@ async function advance(options: Options, state: State, memory: Memory): Promise<
   return guard(options, state, memory, calls)
 }
 
+/**
+ * A reply that reached the output limit is never taken as finished. It is asked to continue a bounded number of times,
+ * and what there is of the answer is then recorded as incomplete. Its tool calls are dropped unrun, since the last may
+ * hold only part of its arguments.
+ */
+async function cutOff(
+  options: Options,
+  state: State,
+  cut: { calls: boolean; continues: boolean },
+  presentation: Presentation.Info | undefined,
+): Promise<StepOutcome> {
+  const owed = Boolean(options.output?.schema) && state.result === undefined
+  const answered = Boolean(state.cut!.parts.join("").trim())
+  if (cut.continues) {
+    const exceeded = (await overBudget(options, state)) ?? (await overQuota(options, state))
+    if (!exceeded) {
+      state.messages.push({
+        role: "user",
+        content: owed
+          ? `Your previous reply was cut off by the output limit. Call '${Output.SUBMIT_RESULT}' with a shorter result.`
+          : cut.calls
+            ? RESEND_CALL
+            : CONTINUE_ANSWER,
+      })
+      return { kind: "continue" }
+    }
+    // Text already written is an answer to keep; without any there is nothing but the limit to report.
+    if (!answered) return exceeded
+  }
+  delete state.cut!.open
+  state.cut!.incomplete = true
+  return state.result !== undefined || (!owed && answered) ? candidate(state, presentation) : { kind: "truncated" }
+}
+
+/** The whole answer of a continued reply, through every output guard. */
+async function joinedAnswer(options: Options, parts: readonly string[]): Promise<{ answer: string; blocked?: string }> {
+  const guards = (options.guards ?? []).filter((guard) => guard.stages.includes("output"))
+  const outcome = await evaluateGuards(options, guards, "output", parts.join(""))
+  await announceFindings(options, outcome.findings)
+  if (stopped(outcome.action)) return { answer: "", blocked: blockedMessage(outcome) }
+  return { answer: Redact.text(outcome.content, policyOf(options).secrets()) }
+}
+
 /** Marks the reply as the answer to check, so a restart checks it instead of asking the model again. */
 function candidate(state: State, presentation: Presentation.Info | undefined): StepOutcome {
   if (state.completion) state.completion.candidate = { step: state.steps, ...(presentation ? { presentation } : {}) }
@@ -1442,7 +1872,10 @@ function candidate(state: State, presentation: Presentation.Info | undefined): S
 async function overBudget(options: Options, state: State): Promise<Exceeded | undefined> {
   const budget = options.budget
   if (!budget) return undefined
-  const usage = TokenUsage.add(state.usage, options.delegatedUsage?.() ?? TokenUsage.empty())
+  const usage = TokenUsage.add(
+    TokenUsage.add(state.usage, options.delegatedUsage?.() ?? TokenUsage.empty()),
+    options.reservedUsage?.() ?? TokenUsage.empty(),
+  )
   const tokens = usage.total
   if (budget.maxTokens !== undefined && tokens > budget.maxTokens) {
     await options.publish({
@@ -1476,43 +1909,47 @@ async function overBudget(options: Options, state: State): Promise<Exceeded | un
   return undefined
 }
 
-/** Ends the run when the user's or the agent's daily/monthly cost quota is passed. */
+/** Ends the run when a spending limit is passed. The one with the least left, the strictest, is the one named. */
 async function overQuota(options: Options, state: State): Promise<Exceeded | undefined> {
-  if (!options.quotas) return undefined
+  const limits = await options.limits?.()
+  if (!limits?.length) return undefined
   const now = options.now?.() ?? new Date()
-  for (const scope of ["user", "agent"] as const) {
-    if (scope === "user" && options.userID === undefined) continue
-    const limits = options.quotas[scope]
-    if (!limits) continue
-    for (const window of ["day", "month"] as const) {
-      const max = window === "day" ? limits.daily : limits.monthly
+  let strictest: { limit: Spend.Limit; window: Spend.Window; used: number; max: number } | undefined
+  for (const limit of limits) {
+    for (const window of Spend.WINDOWS) {
+      const max = Spend.maxOf(limit, window)
       if (max === undefined) continue
-      const since = windowStart(window, now)
-      const prior = options.quotaSpent ? await options.quotaSpent({ scope, since }) : 0
+      const since = Spend.windowStart(window, now)
+      const prior = options.quotaSpent ? await options.quotaSpent({ ...limit.query, since }) : 0
       const used = prior + state.usage.cost
-      if (used > max) {
-        await options.publish({
-          type: "budget.exceeded",
-          step: state.steps,
-          limit: "quota",
-          used,
-          max,
-        })
-        return {
-          kind: "budget",
-          limit: "quota",
-          message: `Stopped: the ${scope} has spent $${used.toFixed(4)} this ${window}, over its quota of $${max}.`,
-        }
-      }
+      if (used > max && (!strictest || max - used < strictest.max - strictest.used))
+        strictest = { limit, window, used, max }
     }
   }
-  return undefined
+  if (!strictest) return undefined
+  const { limit, window, used, max } = strictest
+  await options.publish({
+    type: "budget.exceeded",
+    step: state.steps,
+    limit: "quota",
+    used,
+    max,
+    scope: limit.scope,
+    window,
+  })
+  return {
+    kind: "budget",
+    limit: "quota",
+    message: `Stopped: ${spender(limit, options.agentID)} has spent $${used.toFixed(4)} this ${window}, over its quota of $${max}.`,
+  }
 }
 
-function windowStart(window: "day" | "month", now: Date): string {
-  return window === "day"
-    ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString()
-    : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
+/** Who a limit is on, as the refusal names them. */
+function spender(limit: Spend.Limit, agentID: string | undefined) {
+  if (limit.scope === "company") return "the company"
+  if (limit.scope === "team") return `the team '${limit.name}'`
+  if (limit.scope === "user") return "the user"
+  return limit.id === agentID ? "the agent" : `the delegating agent '${limit.name ?? limit.id}'`
 }
 
 /**
@@ -1529,14 +1966,30 @@ async function generate(
   presentation?: Presentation.Info
   blocked?: string
   refused?: string
+  /** Set when the reply reached the output limit: whether it asked for tools, and whether it is to be continued. */
+  cut?: { calls: boolean; continues: boolean }
 }> {
   const visual = state.visual?.kind === "single" && state.visual.fallback ? state.visual : undefined
+  // Added at the end and kept, so the request before it stays a prefix of this one.
+  // A task list notice is neither a visual note nor what decides whether one can follow.
+  const standing = state.messages.findLast(
+    (message, index) => index > 0 && message.role === "system" && !Model.isTaskList(message),
+  )
   const notice = visual
-    ? `The last usable visual result is from ${visual.tool}. If that result alone fully answers the user's request, reply with exactly ${Presentation.USE} and nothing else. If you need to ask a question, give a caveat, or include anything the card does not cover, reply in plain text without that marker.`
-    : undefined
-  const definitions = definitionsOf(options)
+    ? Prompts.visualNotice(visual.tool, Presentation.USE)
+    : standing && standing.content !== Prompts.VISUAL_NOTICE_WITHDRAWN
+      ? Prompts.VISUAL_NOTICE_WITHDRAWN
+      : undefined
+  const last = state.messages.findLast((message) => !Model.isTaskList(message))
+  if (notice && (last?.role === "tool" || last?.role === "user"))
+    state.messages.push({ role: "system", content: notice })
+  let definitions = definitionsOf(options)
+  // What the model can see of them: a deferred tool counts once it is loaded.
+  const visible = () => Model.visibleTools(definitions, state.messages)
   const budget = options.context
-  const tools = budget ? Math.ceil(JSON.stringify(definitions).length / 4) : 0
+  // Compaction leaves `read_result` out: a resumed run may offer it sooner, and must choose as this one does.
+  const counted = budget ? visible().filter((tool) => !keepers.get(options) || tool.name !== ResultTool.NAME) : []
+  const tools = budget ? Math.ceil(JSON.stringify(counted).length / 4) : 0
   // Trimmers shorten what a request is chosen from, so selection counts exactly what is sent.
   const conversation = () => trimmed(options, state, memory)
   const choose = async (messages: readonly Model.Message[]) =>
@@ -1544,8 +1997,7 @@ async function generate(
       window: budget!,
       messages,
       task: state.context!.task,
-      tools: definitions,
-      ...(notice === undefined ? {} : { notice }),
+      tools: visible(),
       ...(state.context!.preferences ? { preferences: state.context!.preferences } : {}),
       ...(options.promptSections ? { sections: options.promptSections } : {}),
       attachments: await attachmentSizes(options, state, memory),
@@ -1572,19 +2024,35 @@ async function generate(
   }
   if (options.compaction) {
     const room = budget ? budget.windowTokens - budget.responseTokens : undefined
-    const compacted = await Compaction.compact(state.messages, options.model, {
-      ...options.compaction,
+    const trigger = Compaction.triggerFor(options.compaction.triggerTokens, room)
+    const compactAt = room === undefined ? trigger : Math.min(trigger, room - (memory.measured ? 0 : tools))
+    const compactOptions = {
+      triggerTokens: compactAt,
+      keepRecent: options.compaction.keepRecent,
       // A window smaller than the trigger compacts sooner. A measured size already counts the tool definitions.
       ...(room === undefined
         ? {}
         : {
-            triggerTokens: Math.min(options.compaction.triggerTokens, room - (memory.measured ? 0 : tools)),
             keep: state.context!.task,
             maxRequestTokens: room,
           }),
       measured: memory.measured,
       signal: options.signal,
+      clear: (message: Model.ToolMessage, tool: string | undefined) => clearedResult(options, message, tool),
+      restore: (message: Model.ToolMessage, tool: string | undefined) => restoredResult(options, message, tool),
+      screen: (summary: string) => scrub(options, summary),
+    }
+    const summaryModel = options.compaction.model ? counting(options.compaction.model, state) : options.model
+    const size = Compaction.estimate(state.messages, memory.measured)
+    if (options.compaction.model)
+      await readySummary(options, state, memory, compactOptions, summaryModel, compactAt, size)
+    const compacted = await Compaction.compact(state.messages, summaryModel, {
+      ...compactOptions,
+      ...(state.preparedSummary ? { prepared: state.preparedSummary } : {}),
     })
+    if (size > compactAt) delete state.preparedSummary
+    // Clearing may have stored the first result, which brings `read_result` with it.
+    definitions = definitionsOf(options)
     if (compacted) {
       // The summary is new model text.
       state.messages = await Promise.all(
@@ -1595,12 +2063,17 @@ async function generate(
         ),
       )
       memory.measured = undefined
+      delete state.measured
       if (state.context) delete state.context.measured
       if (compacted.kept !== undefined) state.context!.task = compacted.kept
+      // Kept at once, so a run resumed from here on goes on with this choice instead of making its own. The step this
+      // call belongs to is not yet taken.
+      await options.checkpoint?.(snapshot({ ...state, steps: state.steps - 1 }))
       await options.publish({ type: "context.compacted", removedMessages: compacted.removed })
     }
   }
 
+  await showTasks(options, state)
   const view = await conversation()
   await announceTransforms(options, view.records)
   const selection = budget ? await choose(view.messages) : undefined
@@ -1611,10 +2084,9 @@ async function generate(
     view.messages.every((message, index) => message === state.messages[index]) &&
     (!selection || selection.entries.every((entry) => entry.included))
   const sent = state.messages.length
+  const messages = Compaction.withoutStaleReasoning(state.messages, selection?.messages ?? view.messages)
   const request: Model.Request = {
-    messages:
-      selection?.messages ??
-      (notice === undefined ? view.messages : [{ role: "system", content: notice }, ...view.messages]),
+    messages,
     tools: definitions,
     signal: options.signal,
     ...(options.attachments
@@ -1724,9 +2196,11 @@ async function generate(
       if (content) output(content)
     }
   }
+  let heard = false
   const response =
     options.publishEphemeral && model.stream
       ? await model.stream(request, (delta) => {
+          heard = true
           if (prefix === undefined) return emit(delta)
           prefix += delta
           if (Presentation.USE.startsWith(prefix)) return
@@ -1740,15 +2214,23 @@ async function generate(
     memory.measured = complete ? { tokens: usage.input, messageCount: sent } : undefined
     // Kept with the checkpoint, so a resumed run compacts, and so selects, as this one would have.
     if (state.context) state.context.measured = memory.measured
+    else state.measured = memory.measured
   }
   const { message } = response
-  const calls = Model.toolCalls(message)
   const refusal =
     response.refusal ??
     (response.finishReason === "refusal" || response.finishReason === "content_filter"
       ? (message.content ?? "")
       : undefined)
   const refused = refusal !== undefined
+  const truncated = !refused && response.finishReason === "length"
+  // None of a cut-off reply's calls is kept or run: any may hold only part of its arguments.
+  const calls = truncated ? [] : Model.toolCalls(message)
+  const asked = truncated && Model.toolCalls(message).length > 0
+  // Part of an answer: cut off itself, or the end of one that was.
+  const fragment = truncated || state.cut?.open === true
+  const replies = (state.cut?.replies ?? 0) + (truncated ? 1 : 0)
+  const continues = truncated && replies <= MAX_CONTINUATIONS && state.steps < options.maxSteps
   const control = !refused && message.content === Presentation.USE
   const final = refused || calls.length === 0
   const selected = control && final && response.finishReason === "stop" ? visual : undefined
@@ -1761,14 +2243,19 @@ async function generate(
       : message.content
   if (prefix && !control) emit(prefix)
   const streamed = streamActive && !control
+  // A provider may answer a streamed request without a single delta: the guards then read the reply's own text.
+  if (streamed && !heard && !refused && content) emit(content)
   if (streamed) flushStreams()
   const streamedText = parts.join("")
   const reasoning =
     !projected &&
+    // Reasoning alone is nothing to continue from.
+    !(truncated && !message.content) &&
     message.extraContent &&
     !(await Screen.sensitive(policyOf(options), message.extraContent, contextOf(options)))
       ? message.extraContent
       : undefined
+  let part = false
   /** Stores the reply as it may be seen, never as it came: calls, text and provider reasoning are all screened. */
   const record = async (text: string | null, recorded: Model.ToolCall[], step: string | null = text) => {
     state.messages.push({
@@ -1782,6 +2269,7 @@ async function generate(
       step: state.steps,
       text: step,
       finishReason: refused ? "refusal" : response.finishReason,
+      ...(part && continues && step !== null ? { continues: true as const } : {}),
       usage,
       model: response.model ?? model.id,
       ...((response.provider ?? model.provider) ? { provider: response.provider ?? model.provider } : {}),
@@ -1800,7 +2288,8 @@ async function generate(
   const answering = final && !refused
   const text = content === null ? null : streamed && !refused ? streamedText : content
   const guards = (streamed && !refused ? remainingOutputGuards : outputGuards).filter(
-    (guard) => answering || !guard.answerOnly,
+    // A guard on the answer as a whole judges the joined parts, not one of them.
+    (guard) => (answering && !fragment) || !guard.answerOnly,
   )
   let checked = text
   let action: Guard.Outcome["action"] = "allow"
@@ -1827,11 +2316,23 @@ async function generate(
   const unsubmitted = owed && final && (projected || /^\s*(\{|\[|```)/.test(checked ?? ""))
   if (unsubmitted) {
     await record(NOT_SUBMITTED, [], null)
-    return { response, pending: [] }
+    if (truncated) state.cut = { replies, parts: [], ...(continues ? { open: true as const } : {}) }
+    return { response, pending: [], ...(truncated ? { cut: { calls: asked, continues } } : {}) }
   }
   if (projected) checked = null
+  // The text of an answer, kept to be joined with what follows. A run that owes a result has no such text.
+  part = fragment && !asked && !owed && calls.length === 0
+  if (fragment) {
+    const parts = part ? [...(state.cut?.parts ?? []), checked ?? ""] : []
+    if (truncated) state.cut = { replies, parts, ...(continues ? { open: true as const } : {}) }
+    else if (calls.length) delete state.cut
+    else state.cut = { replies: state.cut!.replies, parts }
+  }
   // The answer, or in a correction anything that may restate it: only `run.finished` shows it.
-  const withheld = ruled && (correcting || final || calls.some((call) => call.name === Output.SUBMIT_RESULT))
+  const withheld =
+    (ruled && (correcting || final || calls.some((call) => call.name === Output.SUBMIT_RESULT))) ||
+    // Not shown before the guards on the whole answer have seen it.
+    (fragment && outputGuards.some((guard) => guard.answerOnly))
   if (buffering && !control && !projected && !withheld) {
     if (checked === text) for (const delta of buffered) publishDelta(delta)
     else if (checked) publishDelta(checked)
@@ -1847,7 +2348,12 @@ async function generate(
     ),
     withheld ? null : checked,
   )
-  return { response, pending, presentation: action === "allow" ? selected?.presentation : undefined }
+  return {
+    response,
+    pending,
+    presentation: action === "allow" ? selected?.presentation : undefined,
+    ...(truncated ? { cut: { calls: asked, continues } } : {}),
+  }
 }
 
 /** The conversation as the agent's context trimmers leave it, each shortened text checked again. */
@@ -1871,7 +2377,8 @@ async function trimmed(options: Options, state: State, memory: Memory) {
     await announceTransforms(options, result.records)
     throw new Refused(result.stopped.message)
   }
-  return result
+  // Shortened steps rewrite the prefix their provider reasoning was produced with.
+  return { ...result, messages: Compaction.withoutStaleReasoning(state.messages, result.messages) }
 }
 
 /** What the model may call: the run's tools, `ask_user` and, with an output schema, `submit_result`. */
@@ -1894,7 +2401,7 @@ export function fits(
       { role: "user", content: options.task },
     ],
     task: 1,
-    tools: definitionsOf(options),
+    tools: Model.visibleTools(definitionsOf(options), []),
   }).overflow
 }
 
@@ -1903,6 +2410,9 @@ function taskIndex(messages: Model.Message[], task: string) {
   const found = messages.findLastIndex((message) => message.role === "user" && message.content === task)
   return found === -1 ? Math.min(1, messages.length - 1) : found
 }
+
+/** The call ID of the only call a run for an MCP app makes. */
+export const APP_CALL = "call_app"
 
 /** Estimated tokens of each attached file's content: its text, a flat figure for an image, else its bytes. */
 async function attachmentSizes(options: Options, state: State, memory: Memory) {
@@ -2096,6 +2606,8 @@ type Running = {
   /** Set for a built-in `submit_result` call, applied to run state when the call finishes. */
   submission?: Submission
   write?: Sending
+  /** Set for the answer of a background child, which answers no open call and reaches the model as a message. */
+  delivery?: BackgroundChild
 }
 
 /**
@@ -2142,6 +2654,7 @@ async function begin(options: Options, state: State, entry: Pending): Promise<Ap
     tool: call.name,
     // A structured result still to be checked against the completion rules is not shown yet.
     arguments: submission && options.completion ? Screen.WITHHELD : recorded.arguments,
+    ...(options.direct ? { origin: "app" as const } : {}),
     ...(submission || call.name === ASK_USER ? {} : await operationOf(options, state, entry)),
   })
   await announceFindings(options, input?.findings ?? submission?.findings ?? [], call.id)
@@ -2252,6 +2765,40 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
   if ("error" in effective)
     return refused("blocked", Tool.failure(effective.error), lookedUpAudit(options, call, false), effective.blocked)
   const { prepared: parsed, arguments: permissionArguments } = effective
+  // It shows the run only what the run was already given, so no rule or person is asked.
+  if (call.name === ResultTool.NAME && keepers.has(options)) {
+    const authority = await options.authority?.()
+    if (authority?.refusal !== undefined)
+      return refused("denied", Tool.failure(authority.refusal), { resources: [], approval: "denied" })
+    return {
+      call,
+      run: () => options.tools.execute(parsed, { runID: options.runID, callID: call.id, step, signal: options.signal }),
+      parallel: true,
+      effect: "read",
+      guardOutput: true,
+      audit: { resources: [], approval: "none" },
+    }
+  }
+  // It changes only the session's own list, which opting in grants: nobody is asked, but a rule may still deny it.
+  if (call.name === TasksTool.NAME && taskCalls.has(options)) {
+    // A list is shown to people, so it could carry the unpublished answer.
+    if (writesOff) return refused("denied", Tool.failure(CORRECTING))
+    const authority = await options.authority?.()
+    if (authority?.refusal !== undefined)
+      return refused("denied", Tool.failure(authority.refusal), { resources: [], approval: "denied" })
+    if (await denies(parsed))
+      return refused("denied", Tool.failure(`The permission policy does not allow ${TasksTool.NAME}.`), {
+        resources: [],
+        approval: "denied",
+      })
+    return {
+      call,
+      run: () => options.tools.execute(parsed, { runID: options.runID, callID: call.id, step, signal: options.signal }),
+      parallel: false,
+      effect: "read",
+      audit: { resources: [], approval: "none" },
+    }
+  }
   // A transform must not turn a call the rules refuse as written into one they accept.
   if (rewritten(input!.records) && (await denies(prepared)))
     return refused(
@@ -2301,7 +2848,9 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
       pending = { id: claim.write.id, sent: false }
     }
     // While another write of this tool is unresolved, a person decides even where the rules allow it.
-    const asker = claim?.kind === "ready" && claim.related ? gate.reconfirm(tool.name) : gate
+    // An app is hostile input: whatever it asks to change is put to the person, and the answer is not remembered.
+    const appWrite = options.direct !== undefined && effect !== "read"
+    const asker = appWrite || (claim?.kind === "ready" && claim.related) ? gate.reconfirm(tool.name) : gate
     const asking: Permission.AskInput = {
       runID: options.runID,
       callID: call.id,
@@ -2314,6 +2863,8 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
       ...(tool.pin ? { pin: tool.pin } : {}),
       ...(connections.length ? { connections: connections.map(reference) } : {}),
       attempt,
+      ...(appWrite ? { confirm: true } : {}),
+      ...(options.direct ? { origin: "app" as const } : {}),
       ...(authority?.ruleset ? { current: authority.ruleset } : {}),
       wait: bindingFor(state, entry.prior),
     }
@@ -2321,6 +2872,7 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
     if (shown.arguments !== target.arguments) state.hidden = [...new Set([...(state.hidden ?? []), call.id])]
     let judged: Judged | undefined
     let person: { repliedBy?: string } | undefined
+    let expired = false
     const asked = target
     const decision = await asker.ask(
       {
@@ -2328,6 +2880,9 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
         // An edited call is asked about even where the rules would allow it.
         ...(attempt > 1 ? { confirm: true } : {}),
         ...(priorEdit ? { priorEdit } : {}),
+        expired: () => {
+          expired = true
+        },
         approved: (repliedBy) => {
           person = repliedBy === undefined ? {} : { repliedBy }
         },
@@ -2354,7 +2909,11 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
       return refused(
         "rejected",
         {
-          output: decision.message ? `The user rejected this action: ${decision.message}` : REJECTED,
+          output: decision.message
+            ? `The user rejected this action: ${decision.message}`
+            : expired
+              ? EXPIRED
+              : REJECTED,
           isError: false,
         },
         { ...audit, approval: "rejected" },
@@ -2475,10 +3034,13 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
         step,
         ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
         ...(options.userID === undefined ? {} : { userID: options.userID }),
+        // The account a run acts alone as is what its tools read with, never the person on record.
+        ...(options.accountID === undefined ? {} : { userID: options.accountID }),
         ...(options.memory === undefined ? {} : { memory: options.memory }),
         ...(state.tainted ? { tainted: true } : {}),
         ...(held ? { reply: held.reply } : {}),
         ...(options.knowledgeBases === undefined ? {} : { knowledgeBases: options.knowledgeBases }),
+        ...(options.toolOutputMaxChars ? { maxOutputChars: options.toolOutputMaxChars } : {}),
         publish: (event) => options.publish(event),
         signal: options.signal,
         ...(options.connection
@@ -2571,7 +3133,13 @@ async function connectMissing(
       return {
         notRun: "rejected" as const,
         outcome: Tool.failure(
-          `Nothing was sent: the user's ${connect!.toolbox} account is not connected. Ask them to connect it, then try again.`,
+          `Nothing was sent: the user's ${connect!.toolbox} account is not connected.${
+            decision.outcome === "rejected"
+              ? " The request to connect it was refused."
+              : decision.outcome === "timed_out"
+                ? " Nobody connected it before the request expired."
+                : ""
+          } Ask them to connect it, then try again.`,
         ),
       }
   }
@@ -2776,18 +3344,35 @@ function lookedUpAudit(options: Options, call: Model.ToolCall, includeResources:
 
 /** Records one call's result. Returns the blocked answer when a `tool.output` trip ended the run. */
 async function finish(options: Options, state: State, running: Running): Promise<string | undefined> {
-  const settled = await running.outcome
+  const ran = await running.outcome
   const meta = { callID: running.call.id, tool: running.call.name }
+  const asked = taskCalls.get(options)?.get(running.call.id)
+  taskCalls.get(options)?.delete(running.call.id)
+  const tasks = asked && !ran.isError ? await saveTasks(options, state, running.call.id, asked) : undefined
+  const settled: Tool.Outcome = tasks?.outcome ?? ran
   const shorten = (output: string) =>
     options.toolOutputMaxChars ? Tool.truncate(output, options.toolOutputMaxChars) : output
+  const keeper = keepers.get(options)
+  const taken = keeper?.take(running.call.id)
+  // Set for a page of a stored result: `settled` then holds the whole of it, and the page is cut after the redactors.
+  const reading = running.call.name === ResultTool.NAME && !settled.isError ? taken : undefined
+  let footer = ""
+  const view = (output: string) => {
+    if (!reading) return shorten(output)
+    const page = ResultTool.page(Screen.secrets(policyOf(options), output), reading, pageChars(options))
+    footer = page.footer
+    return page.text
+  }
   let outcome = settled
-  let blocked: string | undefined
+  let blocked: string | undefined = tasks?.blocked
   let redacted = false
   const { advice, ...recorded } = await settleWrite(options, running, settled, meta)
   // Only what a tool really returned is projected; an error is a message, not its result.
   const projection =
-    running.guardOutput && !settled.isError ? await projectOutput(options, settled.output, meta) : undefined
+    running.guardOutput && !settled.isError && !reading ? await projectOutput(options, settled.output, meta) : undefined
   const source = projection?.content ?? settled.output
+  // The whole text as the guards and projectors leave it, which alone may be stored. Unset when none of it may be.
+  let checked = running.guardOutput && !projection?.stopped ? source : undefined
   if (projection && source !== settled.output) {
     // A card or a cited passage may hold what was left out.
     redacted = true
@@ -2810,23 +3395,51 @@ async function finish(options: Options, state: State, running: Running): Promise
     // A stop on the whole output stands: the guards listed after it have not seen any of it.
     const output = stopped(whole.action)
       ? whole
-      : await evaluateGuards(options, guards, "tool.output", shorten(whole.content), meta)
+      : await evaluateGuards(options, guards, "tool.output", view(whole.content), meta)
     const early = whole.findings.filter(
       (finding) => finding.action === "redact" && !output.findings.some((f) => f.guardrailID === finding.guardrailID),
     )
     await announceFindings(options, [...early, ...output.findings], running.call.id)
     redacted ||= whole.action === "redact" || output.action === "redact" || stopped(output.action)
     if (stopped(output.action)) {
+      checked = undefined
       outcome = { output: blockedMessage(output), isError: true }
       if (output.action === "trip") blocked = blockedMessage(output)
-    } else if (whole.action === "redact" || output.action === "redact") {
+    } else {
+      // A redaction that only the shortened text got cannot be applied to the whole.
+      checked = output.action === "redact" && output.content !== view(whole.content) ? undefined : whole.content
       // Drop a visual result with the text: the card may carry what the guard redacted.
-      outcome = { output: output.content, isError: outcome.isError }
+      if (reading || whole.action === "redact" || output.action === "redact")
+        outcome = { output: output.content, isError: outcome.isError }
     }
-  }
+  } else if (reading) outcome = { output: view(outcome.output), isError: false }
   // A failed call's words are shown to people, and a refusal may quote the arguments it refused.
-  if (outcome.isError) outcome = { ...outcome, output: await scrub(options, outcome.output, meta) }
-  outcome = { ...outcome, output: shorten(outcome.output) }
+  if (outcome.isError) {
+    outcome = { ...outcome, output: await scrub(options, outcome.output, meta) }
+    if (checked !== undefined) checked = await scrub(options, checked, meta)
+  }
+  // A page is already cut to size.
+  if (!reading) outcome = { ...outcome, output: shorten(outcome.output) }
+  else if (!outcome.isError) outcome = { ...outcome, output: `${outcome.output}\n\n${footer}` }
+  const trust = reading?.trust ?? trustOf(options, running.call.name)
+  const { delivery } = running
+  // Passages are searched again, so a revoked source stays revoked.
+  const keeps =
+    keeper !== undefined &&
+    running.guardOutput === true &&
+    !settled.citations?.length &&
+    keepable(options, running.call.name)
+  const long = options.toolOutputMaxChars !== undefined && (checked?.length ?? 0) > options.toolOutputMaxChars
+  const saved = keeps && long ? await store(options, running.call.name, trust, checked!) : undefined
+  // Said after shortening, so it is never cut off.
+  if (saved)
+    outcome = { ...outcome, output: `${outcome.output}\n${Prompts.cutResult(saved.id, saved.kept, saved.total)}` }
+  const resultID = reading?.id ?? (saved?.kept ? saved.id : undefined)
+  const unkept =
+    keeper !== undefined &&
+    running.guardOutput === true &&
+    resultID === undefined &&
+    (!keeps || checked === undefined || saved?.kept === 0)
   // Said after shortening, so it is never cut off.
   if (advice) outcome = { ...outcome, output: `${outcome.output}\n${advice}` }
   // A passage of a redacted result may hold what was redacted.
@@ -2843,11 +3456,37 @@ async function finish(options: Options, state: State, running: Running): Promise
         ...(revision === undefined ? {} : { revision }),
       })),
     ]
-  const trust = trustOf(options, running.call.name)
   // A refused call never took in tool output, so it neither taints the run nor needs spotlighting.
   const tookIn = running.effect !== undefined && trust === "untrusted"
   if (tookIn) state.tainted = true
   const content = tookIn ? Prompts.untrustedData(running.call.name, running.call.id, outcome.output) : outcome.output
+  if (delivery) {
+    // It arrives as a user turn, which carries more weight than a tool result, so it is always marked as data.
+    state.tainted = true
+    await options.publish({
+      type: "subagent.delivered",
+      step: delivery.step,
+      callID: delivery.callID,
+      childRunID: delivery.childRunID,
+      output: outcome.output,
+      isError: outcome.isError,
+    })
+    if (!settled.isError && state.completion && !state.completion.tools?.includes(TaskTool.NAME))
+      (state.completion.tools ??= []).push(TaskTool.NAME)
+    state.messages.push({
+      role: "user",
+      from: "background",
+      content: Prompts.backgroundAnswer(
+        delivery.agent,
+        delivery.childRunID,
+        Prompts.untrustedData(running.call.name, running.call.id, outcome.output),
+      ),
+    })
+    await options.checkpoint?.(snapshot(state))
+    return blocked
+  }
+  if (tasks?.list)
+    await options.publish({ type: "tasks.updated", step: state.steps, callID: running.call.id, ...tasks.list })
   await options.publish({
     type: "tool.finished",
     step: state.steps,
@@ -2862,9 +3501,13 @@ async function finish(options: Options, state: State, running: Running): Promise
     resources: running.audit.resources,
     approval: running.audit.approval,
     ...(citations?.length ? { citations } : {}),
+    ...appOf(options, running, settled, outcome, redacted || blocked !== undefined),
   })
   state.toolCalls++
-  const succeeded = !settled.isError && !running.notRun
+  const child = options.background?.started(state.steps, running.call.id)
+  if (child) (state.background ??= []).push(child)
+  // A child only started has not done its work yet: it counts once its answer arrives.
+  const succeeded = !settled.isError && !running.notRun && !child
   if (succeeded && state.completion && !state.completion.tools?.includes(running.call.name))
     (state.completion.tools ??= []).push(running.call.name)
   if (!settled.isError && running.outputFile) (state.outputFiles ??= []).push(running.outputFile)
@@ -2877,11 +3520,43 @@ async function finish(options: Options, state: State, running: Running): Promise
     }
   }
   selectVisual(state, running.call.name, outcome.visual)
-  state.messages.push({ role: "tool", callID: running.call.id, content })
+  const loaded = options.tools.takeLoaded?.(running.call.id)
+  state.messages.push({
+    role: "tool",
+    callID: running.call.id,
+    content,
+    ...(loaded && !outcome.isError ? { loadedTools: loaded } : {}),
+    ...(resultID ? { resultID } : {}),
+    ...(unkept ? { unkept: true as const } : {}),
+  })
   clearStarted(state, state.steps, running.call.id)
   // A crash after this keeps the result: the call does not run again on resume.
   await options.checkpoint?.(snapshot(state))
   return blocked
+}
+
+/**
+ * What `tool.finished` says about the call's MCP app. The app is later given the recorded output, so structured
+ * content is kept only when that output is exactly what the tool returned and holds no known secret.
+ */
+function appOf(
+  options: Options,
+  running: Running,
+  settled: Tool.Outcome,
+  outcome: Tool.Outcome,
+  screened: boolean,
+): { app?: { toolboxID: string; resourceHash: string }; structuredContent?: unknown } {
+  const tool = options.tools.lookup(running.call.name)
+  if (!tool?.ui?.hash || !running.audit.pin?.toolboxID || outcome.isError || running.notRun) return {}
+  const app = { toolboxID: running.audit.pin.toolboxID, resourceHash: tool.ui.hash }
+  const json = settled.structured === undefined ? undefined : JSON.stringify(settled.structured)
+  const kept =
+    json !== undefined &&
+    !screened &&
+    outcome.output === settled.output &&
+    Buffer.byteLength(json) <= McpApp.MAX_STRUCTURED_BYTES &&
+    Screen.secrets(policyOf(options), json) === json
+  return { app, ...(kept ? { structuredContent: settled.structured } : {}) }
 }
 
 /**
@@ -3070,10 +3745,9 @@ function lastText(messages: Model.Message[]) {
 /** Tool presentations already replaced the reply with their fallback. Otherwise a presenter may store OpenUI Lang. */
 function shownAnswer(
   options: Options,
-  state: State,
+  raw: string,
   presentation: Presentation.Info | undefined,
 ): { answer: string; presentation?: Presentation.Info } {
-  const raw = lastText(state.messages)
   if (presentation || !options.presentAnswer) return { answer: raw, ...(presentation ? { presentation } : {}) }
   try {
     const shown = options.presentAnswer(raw)
@@ -3083,6 +3757,55 @@ function shownAnswer(
   } catch {
     return { answer: raw }
   }
+}
+
+/** Counts a compaction model's usage toward the run, so a cheaper summary still spends the budget. */
+function counting(model: Model.Info, state: State): Model.Info {
+  const take = (response: Model.Response) => {
+    if (response.usage) state.usage = TokenUsage.add(state.usage, TokenUsage.of(response.usage))
+    return response
+  }
+  return {
+    ...model,
+    generate: async (request) => take(await model.generate(request)),
+    ...(model.stream ? { stream: async (request, onDelta) => take(await model.stream!(request, onDelta)) } : {}),
+  }
+}
+
+/**
+ * At a step boundary: wait for a summary already being prepared when the trigger is reached, or start preparing once
+ * the prompt is about 80% of the way there. The agent step that follows does not wait.
+ */
+async function readySummary(
+  options: Options,
+  state: State,
+  memory: Memory,
+  compactOptions: {
+    keepRecent: number
+    keep?: number
+    maxRequestTokens?: number
+    signal?: AbortSignal
+    restore?: (message: Model.ToolMessage, tool: string | undefined) => Promise<Model.ToolMessage>
+    screen?: (summary: string) => Promise<string>
+  },
+  model: Model.Info,
+  compactAt: number,
+  size: number,
+) {
+  if (size > compactAt) {
+    if (memory.preparing) {
+      state.preparedSummary = (await memory.preparing) ?? state.preparedSummary
+      delete memory.preparing
+    }
+    return
+  }
+  if (size < Compaction.prepareAt(compactAt)) return
+  const covered = await Compaction.covered(state.messages, compactOptions)
+  if (!covered || state.preparedSummary?.covered === covered || memory.preparing) return
+  memory.preparing = Compaction.prepare(state.messages, model, compactOptions).catch(() => undefined)
+  void memory.preparing.then((prepared) => {
+    if (prepared) state.preparedSummary = prepared
+  })
 }
 
 /** Adds citations not already recorded for the same document passage, keeping first-seen order. */

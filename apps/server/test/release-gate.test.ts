@@ -2,10 +2,13 @@
  * Release gates through the API, on the memory and PostgreSQL stores: what a comparison records, what a policy lets
  * move, and what a restore leaves untouched.
  */
+import type { SQL } from "bun"
 import { describe, expect, test } from "bun:test"
 
 import type { Model } from "@xone/agent/model"
 import { Store } from "@xone/agent/store"
+import { Database } from "@xone/agent/store/database"
+import { Migrations } from "@xone/agent/store/migrations"
 import { PostgresStore } from "@xone/agent/store/postgres"
 import { AgentStore } from "@xone/builder/agent-store"
 import { PostgresAgentStore } from "@xone/builder/agent-store/postgres"
@@ -46,13 +49,31 @@ const memory = async () => {
 
 const postgres = async () => {
   const database = await tmpDatabase()
-  const open = async (): Promise<Stores> => ({
-    agents: await PostgresAgentStore.open(database.url),
-    agentTests: await PostgresAgentTestStore.open(database.url),
-    registry: await PostgresRegistryStore.open(database.url),
-    runs: await PostgresStore.open(database.url),
-  })
-  return { open, [Symbol.asyncDispose]: () => database[Symbol.asyncDispose]() }
+  const pools: SQL[] = []
+  // One pool for all the stores of a server: a pool each would take most of the connections PostgreSQL allows.
+  const open = async (): Promise<Stores> => {
+    const sql = Database.open(database.url)
+    pools.push(sql)
+    await Migrations.applyAll(sql, [
+      PostgresStore.migration,
+      PostgresAgentStore.migration,
+      PostgresAgentTestStore.migration,
+      PostgresRegistryStore.migration,
+    ])
+    return {
+      agents: PostgresAgentStore.connect(sql),
+      agentTests: PostgresAgentTestStore.connect(sql),
+      registry: PostgresRegistryStore.connect(sql),
+      runs: PostgresStore.connect(sql),
+    }
+  }
+  return {
+    open,
+    async [Symbol.asyncDispose]() {
+      await Promise.all(pools.map((sql) => sql.close()))
+      await database[Symbol.asyncDispose]()
+    },
+  }
 }
 
 /**
@@ -86,6 +107,7 @@ async function serve(stores: Stores, identity = IdentityStore.memory()) {
   const scripted = behaving()
   const files = FileStore.memory()
   const application = await Server.compose(project.config, {
+    newInstallMode: "observe",
     ...stores,
     identity,
     files,
@@ -316,7 +338,7 @@ for (const [name, skip, database] of [
       await using ctx = await serve(await data.open())
       // A run started with a token is unattended, and would otherwise be refused at once instead of waiting.
       const settings = await ctx.client.settings.get()
-      await ctx.client.settings.update({ ...settings, unattended: { onAsk: "wait" } })
+      await ctx.client.settings.update({ ...settings, unattended: { ...settings.unattended, onAsk: "wait" } })
       const clock = await publishNative(ctx.builder, { name: "clock", tools: ["get_current_time"] })
       const agent = await ctx.client.agent.create({
         name: "timekeeper",

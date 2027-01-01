@@ -12,15 +12,16 @@ import { Memory } from "./memory"
 import { ModelChoice } from "./model-choice"
 import { ProviderSwitch } from "./provider-switch"
 import { Permission } from "./permission"
+import { Provider } from "./provider"
 import { Registry } from "./registry"
 import { Release } from "./release"
 import { Scoring } from "./scoring"
 import { Toolbox } from "./toolbox"
 import { Transform } from "./transform"
 
-/** How a tool resolves one auth scheme: the org connection, or the connection of the run's user. */
+/** How a tool resolves one auth scheme: the org connection, the run user's connection, or the agent's own. */
 export const AuthMode = z.union([
-  z.enum(["shared", "per-user"]),
+  z.enum(["shared", "per-user", "agent"]),
   z.strictObject({ mode: z.literal("per-user"), allowShared: z.literal(true) }),
 ])
 export type AuthMode = z.infer<typeof AuthMode>
@@ -42,7 +43,8 @@ export const ToolboxRef = z.strictObject({
   discover: z.boolean().optional(),
   /**
    * Per auth scheme: `shared` uses the org connection; `per-user` uses the run user's connection and fails in a
-   * non-interactive run unless `{ mode: "per-user", allowShared: true }` explicitly allows the shared fallback.
+   * non-interactive run unless `{ mode: "per-user", allowShared: true }` explicitly allows the shared fallback;
+   * `agent` uses the agent's own connection. When a person is present, `per-user` is their access and `agent` is the agent's.
    */
   auth: z.record(Toolbox.AuthSchemeID, AuthMode).optional(),
 })
@@ -271,6 +273,12 @@ export const Info = z.object({
   provider: Id.Provider.optional(),
   /** A model from the selected provider; unset uses the provider's first model. */
   model: z.string().trim().min(1, "Use a model name").max(200, "Use a model name of at most 200 characters").optional(),
+  /** Reasoning effort. Sent only to a model that lists the level; unset leaves the model's default. */
+  effort: Provider.Effort.optional(),
+  /** Thinking token budget, for models that take thinking with a fixed budget. Ignored by other models. */
+  thinkingBudget: z.number().int().min(1024, "Use at least 1024 tokens").optional(),
+  /** Most tokens of one model reply, reasoning included. Unset uses the platform setting. */
+  maxOutputTokens: z.number().int().positive().optional(),
   /** Up to 3 backup models, tried in order after the selected model's retries run out. */
   fallbacks: z.array(FallbackModel).max(3, "Add at most 3 fallback models").default([]),
   /** Admission checks scored after a run finishes, on the background queue. */
@@ -288,6 +296,8 @@ export const Info = z.object({
    * Ordinary answers stay Markdown. Unset keeps Markdown-only answers.
    */
   openui: z.boolean().optional(),
+  /** Opts in to a session task list the agent keeps with `update_tasks`. Unset: its requests are unchanged. */
+  taskList: z.boolean().optional(),
 })
 export type Info = z.infer<typeof Info>
 
@@ -317,6 +327,16 @@ function validateInput(
   ctx: { addIssue(issue: { code: "custom"; path: (string | number)[]; message: string }): void },
 ) {
   refuseMcpRefs(input, ctx)
+  if (
+    input.thinkingBudget !== undefined &&
+    input.maxOutputTokens !== undefined &&
+    input.thinkingBudget >= input.maxOutputTokens
+  )
+    ctx.addIssue({
+      code: "custom",
+      path: ["thinkingBudget"],
+      message: "Keep the thinking budget under the output limit",
+    })
   if (input.providerSwitch) {
     const refuse = (message: string) => ctx.addIssue({ code: "custom", path: ["providerSwitch"], message })
     if (!input.provider) refuse("Select a model provider before enabling an approved provider switch")
@@ -374,6 +394,8 @@ const versionFields = {
   deprecatedAt: z.string().nullable().optional(),
   /** Null: published before releases existed, so this version has no manifest and follows live labels. */
   release: Release.Summary.nullable().optional(),
+  /** Set while this version cannot serve until another person approves it. */
+  awaitingApproval: z.literal(true).optional(),
 }
 
 /** One published version of an agent in a history list, without its spec snapshot. */

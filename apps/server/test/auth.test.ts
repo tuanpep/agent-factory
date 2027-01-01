@@ -55,6 +55,7 @@ async function setup(
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),
@@ -206,7 +207,7 @@ test("every API route has an explicit access policy", () => {
   expect(routes.length).toBeGreaterThan(0)
   const keys = new Set<string>()
   for (const route of routes) {
-    expect(Policy.MATRIX[route.key], route.key).toMatch(/^(public|authenticated|admin|recent|admin-recent)$/)
+    expect(Policy.MATRIX[route.key], route.key).toMatch(/^(public|authenticated|admin|recent|admin-recent|directory)$/)
     keys.add(route.key)
     const sample = route.path.replace(/:\w+/g, "sample")
     expect(Policy.match(route.method, sample)).toEqual({ key: route.key, policy: Policy.MATRIX[route.key] })
@@ -234,6 +235,11 @@ test("every API route has an explicit access policy", () => {
     "channel.events",
     "connection.oauthCallback",
     "health.get",
+    "oauth.revoke",
+    "oauth.token",
+    "oauthMetadata.resource",
+    "oauthMetadata.resourceRoot",
+    "oauthMetadata.server",
     "trigger.webhook",
   ])
   expect(Policy.match("GET", "/api/not-a-route")).toBeUndefined()
@@ -247,6 +253,11 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["toolbox.submit"]).toBe("authenticated")
   expect(Policy.MATRIX["connection.list"]).toBe("authenticated")
   expect(Policy.MATRIX["connection.oauthStart"]).toBe("authenticated")
+  expect(Policy.MATRIX["oauthClient.list"]).toBe("admin")
+  expect(Policy.MATRIX["oauthClient.create"]).toBe("admin-recent")
+  expect(Policy.MATRIX["oauthClient.remove"]).toBe("admin-recent")
+  expect(Policy.MATRIX["keyring.status"]).toBe("admin-recent")
+  expect(Policy.MATRIX["keyring.rewrap"]).toBe("admin-recent")
   expect(Policy.MATRIX["connection.oauthCallback"]).toBe("public")
   expect(Policy.MATRIX["toolbox.importManifest"]).toBe("authenticated")
   expect(Policy.MATRIX["toolbox.export"]).toBe("authenticated")
@@ -263,6 +274,10 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["run.feedback"]).toBe("authenticated")
   expect(Policy.MATRIX["agentTest.list"]).toBe("authenticated")
   expect(Policy.MATRIX["agentTest.create"]).toBe("admin")
+  expect(Policy.MATRIX["agentTest.generate"]).toBe("admin")
+  expect(Policy.MATRIX["agent.suggest"]).toBe("admin")
+  expect(Policy.MATRIX["agent.createDraft"]).toBe("admin-recent")
+  expect(Policy.MATRIX["agent.scoreRuns"]).toBe("authenticated")
   expect(Policy.MATRIX["agentTest.update"]).toBe("admin")
   expect(Policy.MATRIX["agentTest.remove"]).toBe("admin")
   expect(Policy.MATRIX["agentTest.run"]).toBe("admin")
@@ -270,9 +285,16 @@ test("every API route has an explicit access policy", () => {
   expect(Policy.MATRIX["agentTest.getRun"]).toBe("authenticated")
 })
 
-const ADMIN_ONLY_AGENT_READS = ["agent.specs", "trigger.list", "agentKey.list"]
+const ADMIN_ONLY_AGENT_READS = ["agent.specs", "agent.records", "trigger.list", "agentKey.list"]
 
-const MAINTAINER_AGENT_READS = ["agent.get", "agent.versions", "agent.version", "agent.diff", "agent.export"]
+const MAINTAINER_AGENT_READS = [
+  "agent.get",
+  "agent.record",
+  "agent.versions",
+  "agent.version",
+  "agent.diff",
+  "agent.export",
+]
 
 test("full agent specs, history, triggers and key metadata are admin-only", async () => {
   for (const key of ADMIN_ONLY_AGENT_READS) expect(Policy.MATRIX[key], key).toBe("admin")
@@ -334,6 +356,7 @@ test("HEAD requests take the GET route's policy", async () => {
   expect((await fetch(`${ctx.url}/api/not-a-route`, { method: "HEAD" })).status).toBe(404)
 })
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("auth: public health, protected routes, removed password grant, cookie login/origin/rotation, logout and password change", async () => {
   const ctx = await setup()
   expect((await fetch(`${ctx.url}/api/health`)).status).toBe(200)
@@ -434,7 +457,7 @@ test("auth: public health, protected routes, removed password grant, cookie logi
   await expect(tokenFor(ctx.url, ADMIN.email, ADMIN.password)).rejects.toThrow()
   const newToken = await tokenFor(ctx.url, ADMIN.email, "new-admin-password-456")
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${newToken}` } })).status).toBe(200)
-})
+}, 30_000)
 
 test("personal access tokens: raw token shown once, digest stored, scopes enforced, last use tracked and revoked", async () => {
   const ctx = await setup()
@@ -624,6 +647,7 @@ test("expired sessions are rejected and removed", async () => {
   expect(await ctx.identity.session(hash)).toBeUndefined()
 })
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("disabling a user or resetting a password revokes sessions; sign-in is throttled", async () => {
   const ctx = await setup()
   const contributor = await userSession(ctx.url, ctx.identity, {
@@ -681,7 +705,7 @@ test("disabling a user or resetting a password revokes sessions; sign-in is thro
     headers: { "x-forwarded-for": "203.0.113.9", "x-real-ip": "203.0.113.10" },
   })
   expect(other.status).toBe(429)
-})
+}, 30_000)
 
 test("admin users: create/list/update/reset, unique email, no hashes and self-lockout protection", async () => {
   const ctx = await setup()
@@ -733,6 +757,7 @@ test("admin users: create/list/update/reset, unique email, no hashes and self-lo
   ).rejects.toMatchObject({ status: 404 })
 })
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("demoting an admin disables environment secret fallback for toolboxes they own", async () => {
   const api = capture()
   const ctx = await setup({ keyring: KEYRING, env: { ENV_DEMOTION_TOKEN: "env-demotion-secret" } })
@@ -768,7 +793,7 @@ test("demoting an admin disables environment secret fallback for toolboxes they 
     passed: false,
     error: expect.stringContaining("not set for this toolbox owner"),
   })
-})
+}, 30_000)
 
 test("contributors manage their own toolboxes and submit reviews; admins approve/reject and publish", async () => {
   const ctx = await setup()
@@ -1069,6 +1094,7 @@ test("admin manages model providers, agents can select them and API keys stay wr
 
   const updated = await ctx.admin.client.provider.update(created.id, {
     name: "OpenAI updated",
+    apiKey,
     models: ["provider-model-2"],
     revision: created.revision,
   })

@@ -145,3 +145,11 @@ export function render(task: string | undefined, inputs: Record<string, unknown>
   const block = `${DESCRIPTION}\n${fence}json\n${json}\n${fence}`
   return typeof task === "string" && task.trim() !== "" ? `${task}\n\n${block}` : block
 }
+
+/** The free text a stored task was rendered from with these inputs; undefined when it was the inputs alone. */
+export function unrender(task: string, inputs: Record<string, unknown> | undefined): string | undefined {
+  if (inputs === undefined) return task
+  const block = render(undefined, inputs)
+  if (task === block) return undefined
+  return task.endsWith(`\n\n${block}`) ? task.slice(0, -(block.length + 2)) : task
+}

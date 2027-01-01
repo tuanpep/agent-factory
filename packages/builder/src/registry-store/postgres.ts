@@ -172,6 +172,26 @@ const STEPS = [
       updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
     );
    CREATE INDEX registry_change_request_item ON registry_change_request (item_id, created_at, id);`,
+  // Label gates were held in memory only, so a restart or another process did not see them.
+  `CREATE TABLE registry_label_gate (
+      item_id TEXT NOT NULL REFERENCES registry_item (id) ON DELETE CASCADE,
+      label   TEXT NOT NULL,
+      gate    JSON NOT NULL,
+      PRIMARY KEY (item_id, label)
+    );`,
+  // Which draft each Agent Plugin entry was imported into. A skill or toolbox, so no foreign key: a link to a deleted
+  // draft is replaced by the next import.
+  `CREATE TABLE registry_plugin_link (
+      plugin    TEXT NOT NULL,
+      kind      TEXT NOT NULL,
+      name      TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      version   TEXT,
+      source    TEXT NOT NULL,
+      digest    TEXT NOT NULL,
+      revision  INTEGER NOT NULL,
+      PRIMARY KEY (plugin, kind, name)
+    );`,
 ]
 
 export const migration: Migrations.Plan = { scope: "registry", steps: STEPS }
@@ -571,6 +591,39 @@ export function connect(sql: SQL): RegistryStore.Store {
         }
       })
     },
+    async labelGates() {
+      const rows: { item_id: string; label: string; gate: string }[] =
+        await sql`SELECT item_id, label, gate::text AS gate FROM registry_label_gate`
+      return rows.map((row) => ({
+        itemID: row.item_id,
+        label: row.label,
+        gate: Registry.LabelGate.parse(JSON.parse(row.gate)),
+      }))
+    },
+    async pluginLinks(plugin) {
+      const rows: (Omit<RegistryStore.PluginLink, "targetID" | "version"> & {
+        target_id: string
+        version: string | null
+      })[] = await sql`SELECT plugin, kind, name, target_id, version, source, digest, revision::int AS revision
+        FROM registry_plugin_link WHERE plugin = ${plugin}`
+      return rows.map(({ target_id, version, ...row }) => ({
+        ...row,
+        targetID: target_id,
+        ...(version === null ? {} : { version }),
+      }))
+    },
+    async savePluginLink(link) {
+      await sql`INSERT INTO registry_plugin_link (plugin, kind, name, target_id, version, source, digest, revision)
+        VALUES (${link.plugin}, ${link.kind}, ${link.name}, ${link.targetID}, ${link.version ?? null}, ${link.source},
+          ${link.digest}, ${link.revision})
+        ON CONFLICT (plugin, kind, name) DO UPDATE SET target_id = excluded.target_id, version = excluded.version,
+          source = excluded.source, digest = excluded.digest, revision = excluded.revision`
+    },
+    async saveLabelGate({ itemID, label, gate }) {
+      await sql`INSERT INTO registry_label_gate (item_id, label, gate)
+        VALUES (${itemID}, ${label}, ${JSON.stringify(gate)}::text::json)
+        ON CONFLICT (item_id, label) DO UPDATE SET gate = excluded.gate`
+    },
     async changeRequests() {
       const rows: ChangeRequestRow[] =
         await sql`SELECT id, item_id, base_version::int AS base_version, revision::int AS revision, state, title,
@@ -596,8 +649,7 @@ export function connect(sql: SQL): RegistryStore.Store {
             review = EXCLUDED.review, conflicts = EXCLUDED.conflicts, updated_at = EXCLUDED.updated_at`
         return
       }
-      const updated: { id: string }[] =
-        await sql`UPDATE registry_change_request SET
+      const updated: { id: string }[] = await sql`UPDATE registry_change_request SET
             base_version = ${record.baseVersion}, revision = ${record.revision}, state = ${record.state},
             title = ${record.title}, description = ${record.description},
             spec = ${JSON.stringify(record.spec)}::text::json, hash = ${record.hash},

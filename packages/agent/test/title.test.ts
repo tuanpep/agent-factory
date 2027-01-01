@@ -49,6 +49,11 @@ describe("Title.generate", () => {
     expect(requests[0]!.messages[1]!.content).toHaveLength(2000)
   })
 
+  test("is undefined when the reply was cut off", async () => {
+    const { model } = ScriptedModel.create([{ text: "Fix the login redi", finishReason: "length" }])
+    expect(await Title.generate(model, "task")).toBeUndefined()
+  })
+
   test("is undefined when the model fails or answers with a tool call", async () => {
     const failing = ScriptedModel.create([{ error: new Model.Error("provider", "down") }])
     expect(await Title.generate(failing.model, "task")).toBeUndefined()

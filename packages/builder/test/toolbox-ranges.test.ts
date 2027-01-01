@@ -20,6 +20,7 @@ async function setup(script: ScriptedModel.Reply[] = [], toolboxes?: ToolboxStor
   const directory = await mkdtemp(path.join(tmpdir(), "xone-toolbox-ranges-"))
   const config = await Config.load({ directory })
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),

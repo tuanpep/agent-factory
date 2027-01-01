@@ -18,9 +18,12 @@ function rank(provider: Auth.SsoProvider) {
 export function SsoProviders({
   navigate = (url: string) => window.location.assign(url),
   divider = true,
+  next,
 }: {
   navigate?: (url: string) => void;
   divider?: boolean;
+  /** Where the person was going, kept by the server while they are at the provider. */
+  next?: string;
 }) {
   const t = useTranslations("Auth.sso");
   const [providers, setProviders] = useState<Auth.SsoProvider[]>([]);
@@ -49,7 +52,10 @@ export function SsoProviders({
     setPending(provider);
     setFailed(false);
     try {
-      const { authorizationUrl } = await client.auth.ssoStart({ provider });
+      const { authorizationUrl } = await client.auth.ssoStart({
+        provider,
+        next,
+      });
       navigate(authorizationUrl);
     } catch {
       setFailed(true);

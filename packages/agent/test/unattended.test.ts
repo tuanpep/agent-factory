@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
 import type { Event } from "@xone/contracts/event"
+import type { Run } from "@xone/contracts/run"
 
 import { Agent } from "../src/agent"
 import { Engine } from "../src/engine"
@@ -41,7 +42,37 @@ function setup(
   return { engine, scripted, files: tools.files, events }
 }
 
+function finished(engine: Engine.Engine, runID: string) {
+  return new Promise<void>((resolve) =>
+    engine.subscribe(runID, 0, (event) => {
+      if (event.type === "run.finished") resolve()
+    }),
+  )
+}
+
 describe("unattended runs", () => {
+  test("a background ask of an owned agent waits instead of rejecting", async () => {
+    const ctx = setup([write, { text: "Written." }], {
+      ownedWait: () => true,
+      unattendedWaitMs: 60_000,
+    })
+    const started = await ctx.engine.start({
+      task: "write",
+      origin: { kind: "cron", triggerID: "trg_1" },
+      userID: "usr_a",
+    })
+    let waitID = ""
+    for (let attempt = 0; attempt < 100 && !waitID; attempt++) {
+      waitID = (await ctx.engine.pendingWaits({ id: "usr_a", admin: false }))[0]?.id ?? ""
+      if (!waitID) await Bun.sleep(5)
+    }
+    expect(waitID).not.toBe("")
+    expect(ctx.events.find((event) => event.type === "permission.replied")).toBeUndefined()
+    await ctx.engine.answer(waitID, { action: "once" }, { id: "usr_a", admin: false })
+    await finished(ctx.engine, started.id)
+    expect(ctx.files.get("r.md")).toBe("# hi")
+  })
+
   test("a cron run records its origin and rejects a permission ask immediately with feedback", async () => {
     const ctx = setup([write, { text: "Not written." }], { permissionTimeoutMs: 50 })
     const origin = { kind: "cron" as const, triggerID: "trg_1" }
@@ -133,9 +164,10 @@ describe("unattended runs", () => {
     const routed: Model.Info = {
       id: "scripted",
       generate: (request) =>
-        (String(request.messages[0]?.content ?? "").startsWith("Worker.") ? workerScripted : leadScripted).model.generate(
-          request,
-        ),
+        (String(request.messages[0]?.content ?? "").startsWith("Worker.")
+          ? workerScripted
+          : leadScripted
+        ).model.generate(request),
     }
     const tools = testTools()
     const engine = Engine.create({
@@ -168,5 +200,98 @@ describe("unattended runs", () => {
     expect(
       events.find((event) => event.type === "permission.replied" && event.runID === started.childRunID),
     ).toMatchObject({ reply: "reject", unattended: true })
+  })
+})
+
+describe("recovered runs", () => {
+  /**
+   * Starts a run on a process that stops renewing its lease and takes it over with another. The first one finishes one
+   * step, so there is a checkpoint to resume, and its next model call never returns: only the second one asks.
+   */
+  async function recovered(origin: Run.Origin, script: ScriptedModel.Reply[] = [write, { text: "Ended." }]) {
+    const store = Store.memory()
+    const tools = testTools()
+    const boot = (model: Model.Info, extra: Partial<Engine.Options> = {}) =>
+      Engine.create({
+        model,
+        agents: Agent.registry(equip([assistant], tools.list)),
+        store,
+        ruleset: { "*": "allow", write_file: "ask" },
+        permissionTimeoutMs: 60_000,
+        ...extra,
+      })
+    const asking = Promise.withResolvers<void>()
+    const step = ScriptedModel.create([{ calls: [{ name: "list_files", arguments: {} }] }]).model
+    let calls = 0
+    const first = boot(
+      {
+        id: "scripted",
+        generate: (request) => (calls++ ? (asking.resolve(), new Promise<never>(() => {})) : step.generate(request)),
+      },
+      { store: { ...store, heartbeat: (id) => store.heartbeat(id, 0) } },
+    )
+    const run = await first.start({ task: "write", origin })
+    await asking.promise
+    const second = boot(ScriptedModel.create(script).model)
+    const events: Event.Info[] = []
+    const asked = Promise.withResolvers<void>()
+    const ended = Promise.withResolvers<void>()
+    second.subscribeAll((event) => {
+      if (!("seq" in event)) return
+      events.push(event)
+      if (event.type === "permission.asked" || event.type === "input.requested") asked.resolve()
+      if (event.type === "run.finished") ended.resolve()
+    })
+    expect(await second.recover({ resume: true })).toMatchObject({ resumed: [run.id] })
+    return { engine: second, events, files: tools.files, asked: asked.promise, ended: ended.promise }
+  }
+
+  const refused: [string, Run.Origin][] = [
+    ["an A2A run", { kind: "a2a", canAnswer: false }],
+    ["an MCP run whose client could not be asked", { kind: "mcp", canAnswer: false }],
+    ["an MCP run whose client's connection is gone", { kind: "mcp", canAnswer: true }],
+  ]
+
+  test.each(refused)("%s is refused at once", async (_, origin) => {
+    const ctx = await recovered(origin)
+    await ctx.ended
+
+    expect(ctx.files.has("r.md")).toBe(false)
+    expect(ctx.events.find((event) => event.type === "permission.replied")).toMatchObject({
+      reply: "reject",
+      timedOut: false,
+      unattended: true,
+    })
+  })
+
+  test("a question ends at once when nobody can answer it", async () => {
+    const ctx = await recovered({ kind: "a2a", canAnswer: false }, [
+      { calls: [{ name: "ask_user", arguments: { question: "Proceed?" } }] },
+      { text: "Done." },
+    ])
+    await ctx.ended
+
+    expect(ctx.events.find((event) => event.type === "input.replied")).toMatchObject({
+      answer: null,
+      unattended: true,
+    })
+  })
+
+  const waiting: [string, Run.Origin][] = [
+    ["a Chat run", { kind: "chat" }],
+    ["an A2A run whose caller can answer", { kind: "a2a", canAnswer: true }],
+    ["an A2A run stored without the fact", { kind: "a2a" }],
+    ["an MCP run stored without the fact", { kind: "mcp" }],
+  ]
+
+  test.each(waiting)("%s still waits for its person", async (_, origin) => {
+    const ctx = await recovered(origin)
+    await ctx.asked
+
+    const request = ctx.events.find((event) => event.type === "permission.asked")!.request
+    expect(ctx.events.some((event) => event.type === "permission.replied")).toBe(false)
+    ctx.engine.permission.reply(request.id, "once")
+    await ctx.ended
+    expect(ctx.files.get("r.md")).toBe("# hi")
   })
 })

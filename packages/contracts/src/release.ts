@@ -16,7 +16,7 @@ import { Transform } from "./transform"
  */
 
 /** The manifest format. Raise it when the same inputs would compile to different behavior. */
-export const COMPILER = 2
+export const COMPILER = 3
 
 /** One immutable registry version the release uses, with the head fields a model can see. */
 export const Part = z.strictObject({
@@ -45,6 +45,8 @@ export const Model = z.strictObject({
   provider: Id.Provider.nullable(),
   kind: z.string().optional(),
   model: z.string().nullable(),
+  /** Where the provider was stated to process data at publish. Absent when no location was stated. */
+  location: z.string().optional(),
   fallbacks: z.array(z.strictObject({ provider: Id.Provider, model: z.string() })),
   /** The approved switch's alternatives. Absent for an agent without one, so its digest is what it always was. */
   alternatives: z.array(ProviderSwitch.Alternative).optional(),
@@ -74,7 +76,11 @@ export const Platform = z.strictObject({
   maxStepsCeiling: z.number().int().positive(),
   maxTokens: z.number().int().positive(),
   maxTokensCeiling: z.number().int().positive(),
-  compaction: z.strictObject({ triggerTokens: z.number().int().positive(), keepRecent: z.number().int().positive() }),
+  compaction: z.strictObject({
+    triggerTokens: z.number().int().positive().optional(),
+    keepRecent: z.number().int().positive(),
+    model: ModelChoice.Fallback.optional(),
+  }),
   toolOutputMaxChars: z.number().int().positive(),
   repeatLimit: z.number().int().positive(),
 })

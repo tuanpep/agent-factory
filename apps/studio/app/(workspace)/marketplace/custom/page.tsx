@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { getTranslations } from "next-intl/server";
 
+import { BuilderOnly } from "@/app/_components/auth/admin-only";
 import { CustomConnectionPage } from "../_components/custom-connection-page";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -9,5 +10,9 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default function Page() {
-  return <CustomConnectionPage />;
+  return (
+    <BuilderOnly>
+      <CustomConnectionPage />
+    </BuilderOnly>
+  );
 }

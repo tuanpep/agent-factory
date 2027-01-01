@@ -14,6 +14,16 @@ export function sign(secret: string, timestamp: string, rawBody: string) {
   return createHmac("sha256", secret).update(payload(timestamp, rawBody)).digest("hex")
 }
 
+/**
+ * The Standard Webhooks signature. A `whsec_` secret holds its key in padded base64; any other secret is the key as
+ * written.
+ */
+export function standard(secret: string, id: string, timestamp: string, rawBody: string) {
+  const encoded = /^whsec_((?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)$/.exec(secret)?.[1]
+  const key = encoded ? Buffer.from(encoded, "base64") : secret
+  return `v1,${createHmac("sha256", key).update(`${id}.${timestamp}.${rawBody}`).digest("base64")}`
+}
+
 /** True when the timestamp is within tolerance and the signature matches the signed body. */
 export function verify(
   secret: string,

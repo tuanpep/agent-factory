@@ -4,11 +4,12 @@ import { AuditStore } from "@xone/builder/audit-store"
 import type { IdentityStore } from "@xone/builder/identity-store"
 import type { Mailer } from "@xone/builder/mailer"
 import { RateLimit } from "@xone/builder/rate-limit"
-import type { SecretBox } from "@xone/builder/secret-box"
+import { SecretBox } from "@xone/builder/secret-box"
 import { Api } from "@xone/contracts/api"
 import { Auth } from "@xone/contracts/auth"
 import { Hosts } from "@xone/contracts/hosts"
 import { Id } from "@xone/contracts/id"
+import { ReturnPath } from "@xone/contracts/return-path"
 import { Settings } from "@xone/contracts/settings"
 import { Hono } from "hono"
 import type { Context } from "hono"
@@ -32,6 +33,8 @@ interface Pending {
   codeVerifier: string
   redirectUri: string
   origin: string
+  /** The same-site path the person was on their way to. */
+  next: string
   correlation: string
   expiresAt: number
 }
@@ -105,7 +108,7 @@ export interface Options {
   allowedHosts?: readonly string[]
   settings?: () => Settings.Info
   /** Resolves an admin-owned encrypted secret reference through the server keyring. */
-  resolveSecret?: (name: string) => Promise<string | undefined>
+  resolveSecret?: (name: string, pinned?: string) => Promise<string | undefined>
   /** Seals and opens MFA TOTP secrets with the server keyring. */
   secretBox?: SecretBox.Box
   /** Live session lifetimes from platform settings; defaults to the schema defaults. */
@@ -115,6 +118,8 @@ export interface Options {
   limits?: () => Throttle.Limits
   mailer?: Mailer.Port
   publicUrl?: string
+  me?: (user: Auth.User) => Promise<unknown>
+  joined?: (userID: string, created: boolean) => Promise<void>
 }
 
 export function authHandlers(identity: IdentityStore.Store, options: Options = {}) {
@@ -254,28 +259,11 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     return Http.error("unauthorized", "Passkey verification failed")
   }
 
-  function decodeSealed(value: string | undefined): SecretBox.Sealed | undefined {
-    if (!value) return undefined
-    try {
-      const parsed = JSON.parse(value) as Partial<SecretBox.Sealed>
-      if (
-        typeof parsed.keyID !== "string" ||
-        typeof parsed.alg !== "string" ||
-        typeof parsed.nonce !== "string" ||
-        typeof parsed.ciphertext !== "string"
-      )
-        return undefined
-      return parsed as SecretBox.Sealed
-    } catch {
-      return undefined
-    }
-  }
-
   async function openTotpSecret(account: IdentityStore.Account, sealedValue = account.mfa?.secret) {
     if (!secretBox) return undefined
-    const sealed = decodeSealed(sealedValue)
+    const sealed = SecretBox.parse(sealedValue)
     if (!sealed) return undefined
-    return secretBox.open(account.id, TOTP_SECRET_NAME, sealed).catch(() => undefined)
+    return secretBox.open(account.id, TOTP_SECRET_NAME, sealed, "mfa").catch(() => undefined)
   }
 
   async function recordAuthEvent(type: IdentityStore.AuthEventType, userID: string | null, detail?: string) {
@@ -384,20 +372,28 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
     if (!transaction) return Http.error("unauthorized", "SSO sign-in request is invalid or expired")
     const provider = providerByID(transaction.providerID)
     if (!provider) return Http.error("unauthorized", "SSO sign-in request is invalid or expired")
-    const clientSecret = await resolveSecret(provider.clientSecretRef).catch(() => undefined)
+    const clientSecret = await resolveSecret(provider.clientSecretRef, provider.clientSecretOwner).catch(
+      () => undefined,
+    )
     if (!clientSecret) return Http.error("internal", "SSO provider client secret is not available")
     const claims = await completeSso(provider, clientSecret, transaction.redirectUri, parameters, transaction).catch(
       () => undefined,
     )
     if (!claims) return ssoFailed()
-    const account = await linkAccount(identity, provider, claims)
-    if (!account) return ssoRefused()
+    const linked = await linkAccount(identity, provider, claims)
+    if (!linked) return ssoRefused()
+    const account = linked.account
+    await options.joined?.(account.id, linked.created)
     if (hasMfa(account)) {
       const challenge = issueMfaChallenge(account.id, "sso")
-      return redirectWithHeaders(`${transaction.origin}/login?mfaChallenge=${encodeURIComponent(challenge.challenge)}`)
+      const query = new URLSearchParams({
+        mfaChallenge: challenge.challenge,
+        ...(transaction.next === "/" ? {} : { next: transaction.next }),
+      })
+      return redirectWithHeaders(`${transaction.origin}/login?${query}`)
     }
     const cookies = await browserSession(c, account)
-    return redirectWithHeaders(`${transaction.origin}/`, cookies)
+    return redirectWithHeaders(`${transaction.origin}${transaction.next}`, cookies)
   }
 
   function createSession(userID: string, request: Request, policy: SessionSettings) {
@@ -476,7 +472,9 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
   return new Hono()
     .get(Api.routes.auth.me.path, async (c) => {
       const account = await identity.user(Middleware.actorOf(c).id)
-      return account ? Http.json(Account.publicUser(account)) : Http.error("unauthorized", "Sign in is required")
+      if (!account) return Http.error("unauthorized", "Sign in is required")
+      const me = options.me ? await options.me(Account.publicUser(account)) : Account.publicUser(account)
+      return Http.json(me)
     })
     .post(Api.routes.auth.login.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.auth.login.body)
@@ -511,6 +509,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
         codeVerifier: started.codeVerifier,
         redirectUri,
         origin: parsedOrigin,
+        next: ReturnPath.safe(input.data.next),
         correlation,
         expiresAt: started.expiresAt,
       })
@@ -703,8 +702,10 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
         if (checked.kind === "recovery") await recordAuthEvent("mfa.recovery_code_used", account.id, "reauth")
       }
       const now = Date.now()
-      Middleware.noteAuthenticated(identity, Middleware.credentialHashOf(c), now)
       const result: Auth.ReauthResult = { authenticatedAt: new Date(now).toISOString() }
+      const session = Middleware.sessionHashOf(c)
+      if (session) await identity.confirmSession(session, result.authenticatedAt)
+      else Middleware.noteAuthenticated(identity, Middleware.credentialHashOf(c), now)
       return Http.json(result)
     })
     .post(Api.routes.auth.mfaEnroll.path, async (c) => {
@@ -717,7 +718,7 @@ export function authHandlers(identity: IdentityStore.Store, options: Options = {
           "MFA enrollment needs a secret keyring; set XONE_SECRET_KEYS and XONE_SECRET_KEY_ACTIVE",
         )
       const secret = Totp.generateSecret()
-      const sealed = await secretBox.seal(account.id, TOTP_SECRET_NAME, secret)
+      const sealed = await secretBox.seal(account.id, TOTP_SECRET_NAME, secret, "mfa")
       await identity.updateUser({
         ...account,
         mfa: { pendingSecret: JSON.stringify(sealed) },
@@ -1095,11 +1096,11 @@ async function linkAccount(
   identity: IdentityStore.Store,
   provider: Settings.SsoProvider,
   claims: Oidc.Claims,
-): Promise<IdentityStore.Account | undefined> {
+): Promise<{ account: IdentityStore.Account; created: boolean } | undefined> {
   const linked = await identity.identity(provider.id, claims.subject)
   if (linked) {
     const account = await identity.user(linked.userID)
-    return account && !account.disabled ? account : undefined
+    return account && !account.disabled ? { account, created: false } : undefined
   }
   if (!claims.emailVerified || !claims.email || !emailDomainAllowed(provider, claims.email)) return undefined
   const email = Account.normalizeEmail(claims.email)
@@ -1107,7 +1108,7 @@ async function linkAccount(
   if (existing) {
     if (existing.disabled || existing.service) return undefined
     await identity.createIdentity({ provider: provider.id, subject: claims.subject, userID: existing.id })
-    return existing
+    return { account: existing, created: false }
   }
   if (!provider.autoProvision) return undefined
   const now = new Date().toISOString()
@@ -1116,6 +1117,7 @@ async function linkAccount(
     email,
     name: claims.name ?? email.split("@")[0] ?? email,
     role: provider.defaultRole,
+    approver: provider.defaultRole === "admin",
     passwordHash: "",
     disabled: false,
     createdAt: now,
@@ -1123,5 +1125,5 @@ async function linkAccount(
   }
   await identity.createUser(account)
   await identity.createIdentity({ provider: provider.id, subject: claims.subject, userID: account.id })
-  return account
+  return { account, created: true }
 }

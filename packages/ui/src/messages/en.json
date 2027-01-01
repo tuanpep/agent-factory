@@ -84,7 +84,8 @@
       "refusal": "The model refused to answer",
       "context": "Stopped: the required content does not fit the model's context",
       "criteria_unmet": "Finished: completion criteria not met",
-      "criteria_unverified": "Finished: completion criteria not checked"
+      "criteria_unverified": "Finished: completion criteria not checked",
+      "output_limit": "Cut off: output limit reached"
     },
     "waiting": {
       "approval": "Waiting for approval",
@@ -97,8 +98,14 @@
       "title": "Approval needed",
       "prompt": "The agent wants to run {tool} on {resources}. Allow it?",
       "noResources": "no specific resources",
-      "approve": "Allow once",
-      "reject": "Decline",
+      "approve": "Approve",
+      "reject": "Reject",
+      "change": "Change this",
+      "sendReject": "Send rejection",
+      "sendChange": "Send change",
+      "instruction": "Instruction",
+      "instructionPlaceholder": "Tell the agent what to do instead",
+      "changeNeeded": "Edit the values or write an instruction.",
       "approveAlways": "Allow for this run",
       "options": "Details and permission options",
       "scope": "If policy permits, allow this tool and the listed resources for the rest of the run.",
@@ -113,7 +120,9 @@
       "edited": "You changed the arguments. Nothing has been sent yet. Allow it to send exactly what is shown.",
       "hiddenValue": "*** is a hidden value. Leave it as it is.",
       "editNote": "Your edit is checked first, then you are asked to allow the edited call.",
-      "checkEdit": "Check edited call"
+      "checkEdit": "Check edited call",
+      "requestedByApp": "Requested by an app",
+      "requestedByAppFrom": "Requested by the app from {toolbox}"
     },
     "arguments": "Arguments",
     "output": "Result",
@@ -202,7 +211,8 @@
       }
     },
     "subagent": {
-      "running": "Delegated to {agent}",
+      "running": "{agent} is still running",
+      "delegated": "Delegated to {agent}",
       "finished": "{agent} finished: {status} · {tokens} tokens",
       "open": "Open run"
     },
@@ -280,5 +290,15 @@
         "cancelled": "Cancelled."
       }
     }
+  },
+  "TaskList": {
+    "items": "Tasks",
+    "status": {
+      "open": "To do",
+      "doing": "Doing",
+      "done": "Done",
+      "dropped": "Dropped"
+    },
+    "tainted": "Untrusted input reached this list."
   }
 }

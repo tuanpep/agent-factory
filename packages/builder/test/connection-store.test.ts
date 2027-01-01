@@ -114,9 +114,25 @@ adapters.forEach(([name, skip, open]) => {
         const created = await store.create(personal)
         expect(created.revision).toBe(1)
         await store.create(shared)
+        const agentOwner = Id.create("user")
+        const agent = apiKeyRecord({
+          scope: "agent",
+          ownerID: agentOwner,
+          secretOwnerID: versionOwner,
+          secret: "AGENT_TOKEN",
+        })
+        await store.create(agent)
 
         const all = await store.list()
-        expect(all.map((record) => record.id)).toEqual([personal.id, shared.id].sort())
+        expect(all.map((record) => record.id)).toEqual([personal.id, shared.id, agent.id].sort())
+        expect(
+          await store.find({
+            toolboxID: agent.toolboxID,
+            authSchemeID: agent.authSchemeID,
+            scope: "agent",
+            ownerID: agentOwner,
+          }),
+        ).toEqual(agent)
         expect(await store.get(personal.id)).toEqual(personal)
         expect(await store.get(Id.create("connection"))).toBeUndefined()
 
@@ -181,6 +197,22 @@ adapters.forEach(([name, skip, open]) => {
         expect(await store.remove(personal.id)).toBe(true)
         expect(await store.remove(personal.id)).toBe(false)
         expect(await store.get(personal.id)).toBeUndefined()
+      } finally {
+        await dispose()
+      }
+    })
+
+    test("holds one connection per toolbox, scheme, scope and owner", async () => {
+      const { store, dispose } = await open()
+      try {
+        const shared = { scope: "shared" as const, ownerID: null }
+        const personal = apiKeyRecord()
+        await store.create(apiKeyRecord(shared))
+        await store.create(personal)
+        for (const again of [shared, { ownerID: personal.ownerID }])
+          await expect(store.create(apiKeyRecord(again))).rejects.toBeInstanceOf(Revision.ConflictError)
+        await store.create(apiKeyRecord())
+        expect(await store.list()).toHaveLength(3)
       } finally {
         await dispose()
       }

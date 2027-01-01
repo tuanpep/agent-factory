@@ -4,6 +4,7 @@ import { Client } from "@xone/contracts/client";
 
 import { authMethods } from "./auth-api";
 import { isAuthEndpoint, responseErrorCode } from "./auth";
+import { withWorkspaceQuery } from "./workspace-scope";
 
 type UnauthorizedListener = () => void;
 const unauthorizedListeners = new Set<UnauthorizedListener>();
@@ -26,7 +27,7 @@ export function onReauthRequired(listener: () => void) {
 }
 
 const sessionFetch: typeof fetch = async (input, init) => {
-  const response = await fetch(input, init);
+  const response = await fetch(withWorkspaceQuery(input), init);
   if (response.status === 401) {
     const url =
       typeof input === "string"

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "extends": ["//"],
+  // The tests read these files, and @xone/server does not depend on their owners. Without them here, `--affected`
+  // skips the tests when only such a file changed.
+  "tasks": {
+    "typecheck": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/ui/src/testing/runs.json"]
+    },
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/ui/src/testing/runs.json",
+        "$TURBO_ROOT$/docs/openapi.json",
+        "$TURBO_ROOT$/docs/public-api.md"
+      ]
+    }
+  }
+}

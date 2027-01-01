@@ -11,7 +11,7 @@ import {
   Text,
 } from "@mantine/core";
 import type { AgentSpec } from "@xone/contracts/agent-spec";
-import { IconPlus, IconUpload } from "@tabler/icons-react";
+import { IconPlus } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -28,6 +28,7 @@ import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
 import { isAdmin } from "@/app/_lib/roles";
 import { invalidate, useResource } from "@/app/_lib/use-request";
+import { canAuthor, memberships } from "@/app/_lib/workspace-scope";
 import {
   activeFilterCount,
   agentCategories,
@@ -39,15 +40,22 @@ import {
   STATUSES,
   type AgentListQuery,
 } from "../_lib/list-query";
-import { AgentManifestImportModal } from "./manifest-import";
+import { AgentCreateActions } from "./agent-create-actions";
 import { RunnableAgentsList } from "./runnable-agents-list";
 
 const loadAgentSpecs = () => client.agent.specs();
 
-/** Administrators manage every definition; contributors see the agents they can run. */
+/** Administrators manage every definition; contributors see the agents they can run, and builders add to them. */
 export function AgentsListPage() {
   const { user } = useAuth();
-  return isAdmin(user) ? <AllAgentsList /> : <RunnableAgentsList />;
+  return isAdmin(user) ? (
+    <AllAgentsList />
+  ) : (
+    <RunnableAgentsList
+      canCreate={canAuthor(user)}
+      withMaintained={memberships(user).length > 0}
+    />
+  );
 }
 
 /** P1 agents catalog with URL-backed search, filters and sorting. */
@@ -62,14 +70,25 @@ function AllAgentsList() {
   );
   const query = useMemo(() => parseAgentListQuery(params), [params]);
   const resource = useResource("agent.specs", loadAgentSpecs);
+  const records = useResource("agent.records", () => client.agent.records());
   const [deleteError, setDeleteError] = useState<string>();
-  const [importOpened, setImportOpened] = useState(false);
 
   const agents = useMemo(() => resource.data ?? [], [resource.data]);
-  const visible = useMemo(
-    () => filterAndSortAgents(agents, query),
-    [agents, query],
+  const unconfirmed = useMemo(
+    () =>
+      new Set(
+        (records.data ?? [])
+          .filter((record) => !record.ownerConfirmedAt)
+          .map((record) => record.agentID),
+      ),
+    [records.data],
   );
+  const visible = useMemo(() => {
+    const listed = filterAndSortAgents(agents, query);
+    return query.owner === "unconfirmed"
+      ? listed.filter(({ spec }) => unconfirmed.has(spec.id))
+      : listed;
+  }, [agents, query, unconfirmed]);
   const categories = useMemo(() => agentCategories(agents), [agents]);
 
   const replaceQuery = useCallback(
@@ -175,7 +194,11 @@ function AllAgentsList() {
           <Anchor component={Link} href={`/agents/${spec.id}`} size="sm">
             {t("edit")}
           </Anchor>
-          <DeleteButton name={spec.name} onConfirm={() => remove(spec.id)} />
+          <DeleteButton
+            name={spec.name}
+            confirm={t("retireConfirm", { name: spec.name })}
+            onConfirm={() => remove(spec.id)}
+          />
         </Group>
       ),
     },
@@ -218,7 +241,7 @@ function AllAgentsList() {
             <Button
               key={status}
               type="button"
-              variant={query.status === status ? "filled" : "subtle"}
+              variant={query.status === status ? "default" : "subtle"}
               className="studio-touch"
               aria-pressed={query.status === status}
               onClick={() => replaceQuery({ status })}
@@ -259,6 +282,22 @@ function AllAgentsList() {
                 w={180}
               />
               <Select
+                aria-label={t("ownerFilter")}
+                data={[
+                  { value: "all", label: t("ownerFilterAll") },
+                  { value: "unconfirmed", label: t("ownerUnconfirmedFilter") },
+                ]}
+                value={query.owner ?? "all"}
+                onChange={(value) =>
+                  replaceQuery({
+                    owner: value === "unconfirmed" ? "unconfirmed" : undefined,
+                  })
+                }
+                allowDeselect={false}
+                size="sm"
+                w={200}
+              />
+              <Select
                 aria-label={t("sort")}
                 data={SORTS.map((value) => ({
                   value,
@@ -295,25 +334,7 @@ function AllAgentsList() {
       <ListPage
         title={t("title")}
         description={t("intro")}
-        actions={
-          <Group gap="sm">
-            <Button
-              type="button"
-              variant="default"
-              leftSection={<IconUpload size={16} aria-hidden />}
-              onClick={() => setImportOpened(true)}
-            >
-              {t("manifest.open")}
-            </Button>
-            <Button
-              component={Link}
-              href="/agents/new"
-              leftSection={<IconPlus size={16} aria-hidden />}
-            >
-              {t("new")}
-            </Button>
-          </Group>
-        }
+        actions={<AgentCreateActions />}
         toolbar={toolbar}
         loading={firstLoad}
         error={loadError}
@@ -330,14 +351,6 @@ function AllAgentsList() {
           minWidth={760}
         />
       </ListPage>
-      <AgentManifestImportModal
-        opened={importOpened}
-        onClose={() => setImportOpened(false)}
-        onImported={(agent) => {
-          invalidate("agent");
-          router.push(`/agents/${agent.id}`);
-        }}
-      />
     </>
   );
 }

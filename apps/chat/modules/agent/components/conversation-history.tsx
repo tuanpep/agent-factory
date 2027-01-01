@@ -21,6 +21,7 @@ import {
   IconChevronDown,
   IconHistory,
   IconLibrary,
+  IconRobot,
   IconPlus,
   IconSelector,
   IconSettings,
@@ -35,12 +36,15 @@ import {
   IconArchiveOff,
   IconPinFilled,
   IconSearch,
+  IconUsers,
+  IconInbox,
 } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
 import type { Agent } from "@xone/contracts/agent";
 import type { Session } from "@xone/contracts/session";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 
+import { client } from "@/modules/auth/client";
 import { AgentAvatar } from "./agent-avatar";
 import { SessionFilterPopover } from "./session-filter-popover";
 import {
@@ -49,6 +53,7 @@ import {
   libraryHref,
 } from "../lib/chat-location";
 import { countActiveFilters, type SessionFilter } from "../lib/session-filter";
+import { FROM_KEY } from "../lib/personal-agent";
 import classes from "./workspace.module.css";
 
 export function ConversationHistory({
@@ -119,6 +124,25 @@ export function ConversationHistory({
   const [titleDraft, setTitleDraft] = useState("");
   const [pending, setPending] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement>(null);
+  const [canMake, setCanMake] = useState(false);
+  useEffect(() => {
+    let current = true;
+    // Without an answer the action stays hidden.
+    client.agent
+      .personalRights()
+      .then((rights) => current && setCanMake(rights.create))
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, []);
+  /** The first thing asked describes the job; the maker shows it for review before anything happens. */
+  async function makeFrom(id: string) {
+    const found = await client.session.get(id).catch(() => undefined);
+    const first = found?.runs.toSorted((a, b) => a.id.localeCompare(b.id))[0];
+    if (first?.task) sessionStorage.setItem(FROM_KEY, first.task);
+    window.location.assign("/agents/new");
+  }
   const activeFilters = countActiveFilters(sessionFilter);
   const sessionAgents = agents.map((agent) => ({
     value: agent.id,
@@ -180,6 +204,31 @@ export function ConversationHistory({
   }
 
   const startingChat = !history && !library && sessionID === null;
+  const [leads, setLeads] = useState(false);
+  useEffect(() => {
+    void client.teamView
+      .led()
+      .then((found) => setLeads(found.teams.length > 0))
+      .catch(() => setLeads(false));
+  }, []);
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => {
+    let current = true;
+    const refresh = () => {
+      void client.inbox
+        .count()
+        .then((count) => {
+          if (current) setWaiting(count.waiting);
+        })
+        .catch(() => undefined);
+    };
+    refresh();
+    const timer = setInterval(refresh, 2000);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, []);
   return (
     <Stack
       className={classes.history}
@@ -217,6 +266,45 @@ export function ConversationHistory({
             label={t("library")}
             leftSection={<IconLibrary size={18} aria-hidden />}
             onClick={(event) => navigate(event, libraryHref)}
+          />
+          <NavLink
+            component="a"
+            className={classes["nav-item"]}
+            href="/directory"
+            label={t("directory")}
+            leftSection={<IconLibrary size={18} aria-hidden />}
+          />
+          {leads ? (
+            <NavLink
+              component="a"
+              className={classes["nav-item"]}
+              href="/team"
+              label={t("myTeam")}
+              leftSection={<IconUsers size={18} aria-hidden />}
+            />
+          ) : null}
+          <NavLink
+            component="a"
+            className={classes["nav-item"]}
+            href="/projects"
+            label={t("projects")}
+            leftSection={<IconLibrary size={18} aria-hidden />}
+          />
+          <NavLink
+            component="a"
+            className={classes["nav-item"]}
+            href="/requests"
+            label={t("requests")}
+            leftSection={<IconRobot size={18} aria-hidden />}
+          />
+          <NavLink
+            component="a"
+            className={classes["nav-item"]}
+            href="/inbox"
+            label={
+              waiting > 0 ? t("inboxCount", { count: waiting }) : t("inbox")
+            }
+            leftSection={<IconInbox size={18} aria-hidden />}
           />
         </Stack>
       </Box>
@@ -431,6 +519,14 @@ export function ConversationHistory({
                             </ActionIcon>
                           </Menu.Target>
                           <Menu.Dropdown>
+                            {canMake ? (
+                              <Menu.Item
+                                leftSection={<IconPlus size={15} />}
+                                onClick={() => void makeFrom(session.id)}
+                              >
+                                {t("makeAgent")}
+                              </Menu.Item>
+                            ) : null}
                             <Menu.Item
                               leftSection={<IconEdit size={15} />}
                               onClick={() => startRename(session)}

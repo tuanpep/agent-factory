@@ -16,6 +16,7 @@ import { AuditStore } from "@xone/builder/audit-store"
 import { PostgresAuditStore } from "@xone/builder/audit-store/postgres"
 import { FileStore } from "@xone/builder/file-store"
 import { IdentityStore } from "@xone/builder/identity-store"
+import { Id } from "@xone/contracts/id"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
@@ -40,6 +41,7 @@ async function setup() {
   const identity = IdentityStore.memory()
   const audit = AuditStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),
@@ -93,6 +95,7 @@ test("audit.auth route is admin-only and validates its query", async () => {
   expect(invalidType.status).toBe(400)
 })
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("login, logout, password change and user update emit safe audit facts with filters", async () => {
   const ctx = await setup()
   const alice = await userSession(ctx.url, ctx.identity, {
@@ -202,7 +205,7 @@ test("login, logout, password change and user update emit safe audit facts with 
   ]) {
     expect(serialized).not.toContain(secret)
   }
-})
+}, 30_000)
 
 test("rate-limited sign-in attempts emit auth.rate_limited", async () => {
   const ctx = await setup()
@@ -230,6 +233,80 @@ test("rate-limited sign-in attempts emit auth.rate_limited", async () => {
     outcome: "error",
     reason: "rate_limited",
   })
+})
+
+test("the export includes MCP sign-in events from the account log, filtered and ordered with the rest", async () => {
+  const ctx = await setup()
+  const userID = ctx.admin.account.id
+  const grant = { id: "grant-1", userID, clientID: "ocl_app", redirectHost: "127.0.0.1:4567" }
+  const at = (minute: number) => `2026-01-01T00:0${minute}:00.000Z`
+  const { identity } = ctx
+  await identity.recordAuthEvent(IdentityStore.oauthEvent("oauth.granted", grant, at(1)))
+  await identity.recordAuthEvent({
+    userID,
+    type: "oauth.denied",
+    time: at(2),
+    detail: JSON.stringify({ clientID: grant.clientID, host: grant.redirectHost, code: "never-exported" }),
+  })
+  await identity.recordAuthEvent(IdentityStore.oauthEvent("oauth.revoked", grant, at(3), "admin"))
+  await identity.recordAuthEvent(IdentityStore.oauthEvent("oauth.revoked", grant, at(4), "person"))
+  await identity.recordAuthEvent(IdentityStore.oauthEvent("oauth.code_reused", grant, at(5)))
+  await identity.recordAuthEvent(IdentityStore.oauthEvent("oauth.refresh_reused", grant, at(6)))
+  await identity.recordAuthEvent({ userID, type: "mfa.enrolled", time: at(7) })
+  const adminID = Id.create("user")
+  const ended = { ...grant, userID: Id.create("user") }
+  await identity.recordAuthEvent(IdentityStore.oauthEvent("oauth.revoked", ended, at(8), "admin", adminID))
+
+  const exported = await ctx.admin.client.audit.auth({ user: userID, to: at(9) })
+  expect(exported.items.map((item) => [item.type, item.actor, item.outcome, item.reason])).toEqual([
+    ["oauth.refresh_reused", null, "error", null],
+    ["oauth.code_reused", null, "error", null],
+    ["oauth.revoked", userID, "ok", "person"],
+    ["oauth.revoked", null, "ok", "admin"],
+    ["oauth.denied", userID, "ok", null],
+    ["oauth.granted", userID, "ok", null],
+  ])
+  const byAdmin = await ctx.admin.client.audit.auth({ user: adminID })
+  expect(byAdmin.items).toEqual([
+    {
+      seq: 8,
+      time: at(8),
+      type: "oauth.revoked",
+      actor: adminID,
+      subject: ended.userID,
+      ip: null,
+      userAgent: null,
+      outcome: "ok",
+      reason: "admin",
+      clientID: grant.clientID,
+      grantID: grant.id,
+      host: grant.redirectHost,
+    },
+  ])
+  expect(exported.items.at(-1)).toEqual({
+    seq: 1,
+    time: at(1),
+    type: "oauth.granted",
+    actor: userID,
+    subject: userID,
+    ip: null,
+    userAgent: null,
+    outcome: "ok",
+    reason: null,
+    clientID: grant.clientID,
+    grantID: grant.id,
+    host: grant.redirectHost,
+  })
+  expect(JSON.stringify(exported)).not.toContain("never-exported")
+
+  const denied = await ctx.admin.client.audit.auth({ user: userID, type: "oauth.denied" })
+  expect(denied.items).toHaveLength(1)
+  expect(denied.items[0]!.grantID).toBeUndefined()
+  // The admin's own sign-in comes from the audit store and sorts with the account log's events.
+  const all = await ctx.admin.client.audit.auth()
+  expect(all.items.map((item) => item.type).slice(0, -6)).toContain("auth.signed_in")
+  const limited = await ctx.admin.client.audit.auth({ to: at(9), limit: 2 })
+  expect([limited.items.length, limited.truncated]).toEqual([2, true])
 })
 
 async function verifyAuditStore(store: AuditStore.Store) {

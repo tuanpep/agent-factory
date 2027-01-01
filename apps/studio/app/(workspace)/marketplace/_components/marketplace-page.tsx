@@ -17,10 +17,12 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { AreaTabs } from "@/app/_components/area-tabs";
+import { useOptionalAuth } from "@/app/_components/auth/auth-context";
 import { ListPage } from "@/app/_components/list-page";
 import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { mayBuild } from "@/app/_lib/workspace-scope";
 
 const loadEntries = () => client.marketplace.list();
 
@@ -32,6 +34,8 @@ export function MarketplacePage() {
   const [added, setAdded] = useState<Marketplace.Added>();
   const [error, setError] = useState<string>();
   const data = resource.data;
+  const user = useOptionalAuth()?.user;
+  const builds = !user || mayBuild(user);
 
   async function add(entryID: string) {
     setError(undefined);
@@ -50,13 +54,15 @@ export function MarketplacePage() {
       description={t("intro")}
       tabs={<AreaTabs area="tools" active="/marketplace" />}
       actions={
-        <Button
-          component={Link}
-          href="/marketplace/custom"
-          leftSection={<IconPlus size={16} aria-hidden />}
-        >
-          {t("custom")}
-        </Button>
+        builds && (
+          <Button
+            component={Link}
+            href="/marketplace/custom"
+            leftSection={<IconPlus size={16} aria-hidden />}
+          >
+            {t("custom")}
+          </Button>
+        )
       }
       loading={data === undefined && resource.error === undefined}
       error={
@@ -108,13 +114,15 @@ export function MarketplacePage() {
                 <Text size="xs" c="dimmed">
                   {entry.hosts.join(", ")}
                 </Text>
-                <Button
-                  type="button"
-                  onClick={() => void add(entry.id)}
-                  loading={pending}
-                >
-                  {t("add")}
-                </Button>
+                {builds && (
+                  <Button
+                    type="button"
+                    onClick={() => void add(entry.id)}
+                    loading={pending}
+                  >
+                    {t("add")}
+                  </Button>
+                )}
               </Stack>
             </Card>
           ))}

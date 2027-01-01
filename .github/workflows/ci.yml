@@ -1,5 +1,8 @@
 name: CI
 
+# A pull request into dev runs only "Check", on the packages it affects. Pull requests into main, pushes to main, merge
+# groups, the weekly schedule and manual runs check everything, run the tests, build the sites, run the browser tests and
+# scan dependencies. Put new heavy work in jobs with the same `if`, so it never slows a pull request into dev.
 on:
   push:
     branches: [main]
@@ -12,29 +15,129 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older run. Every other run gets its own group and always finishes.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   check:
-    name: Check and test
+    name: Check
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          bun-version: 1.4.5
-      - name: Install dependencies from the frozen lockfile
-        run: bun install --frozen-lockfile
-      - name: Typecheck, lint and auth dependency pins
-        run: bun run check
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+      - name: Typecheck and lint
+        env:
+          AFFECTED: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && '--affected' || '' }}
+          # A pull request is checked out as its merge into the base branch, so the first parent is the base.
+          TURBO_SCM_BASE: HEAD^1
+        run: bunx turbo run typecheck lint $AFFECTED
+      - name: Auth dependency pins
+        run: bun run check:auth-deps
+      # Fails when the change breaks a public route without following the rule in docs/public-api.md.
+      - name: Check the public API against the base branch
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          if git cat-file -e "$BASE_SHA:docs/openapi.json" 2>/dev/null; then
+            git show "$BASE_SHA:docs/openapi.json" > "$RUNNER_TEMP/base-openapi.json"
+            bun run --cwd apps/server openapi check "$RUNNER_TEMP/base-openapi.json"
+          else
+            echo "The base branch has no docs/openapi.json yet."
+          fi
+
+  test:
+    name: Test (${{ matrix.name }})
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: packages
+            filter: --filter=!@xone/server --filter=!@xone/studio
+            services: true
+          - name: server
+            filter: --filter=@xone/server
+            services: true
+          - name: studio 1/2
+            filter: --filter=@xone/studio
+            args: -- --shard=1/2
+          - name: studio 2/2
+            filter: --filter=@xone/studio
+            args: -- --shard=2/2
+    env:
+      FILTER: ${{ matrix.filter }}
+      ARGS: ${{ matrix.args }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup
+      # The same services, credentials and bucket as local development.
+      - name: Start PostgreSQL and MinIO
+        if: matrix.services
+        run: |
+          docker compose up -d --quiet-pull --wait postgres minio
+          docker compose run --quiet-pull --rm minio-init
       - name: Test
-        run: bun run test
+        env:
+          XONE_TEST_DATABASE_URL: postgres://xone:xone@127.0.0.1:5433/xone
+          XONE_TEST_S3_ENDPOINT: http://127.0.0.1:9000
+          XONE_TEST_S3_BUCKET: xone-files
+          XONE_TEST_S3_ACCESS_KEY: xone
+          XONE_TEST_S3_SECRET_KEY: xone-secret
+        run: bun run test $FILTER $ARGS
+
+  sites:
+    name: Build and browser tests (${{ matrix.app }})
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [chat, studio, landing]
+    defaults:
+      run:
+        working-directory: apps/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup
+      - name: Build
+        if: matrix.app == 'landing'
+        run: bun run build
+      - name: Install the browser Playwright drives
+        if: matrix.app != 'landing'
+        run: bunx playwright install --with-deps chromium
+      # Playwright starts the seeded server, then builds the site and serves it.
+      - name: Build and browser tests
+        if: matrix.app != 'landing'
+        run: bun run test:e2e
+      - name: Keep failure traces and reports
+        if: ${{ !cancelled() && matrix.app != 'landing' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-test-results-${{ matrix.app }}
+          path: |
+            apps/${{ matrix.app }}/test-results
+            apps/${{ matrix.app }}/playwright-report
+          if-no-files-found: ignore
+          retention-days: 14
 
   osv-scanner:
     name: Dependency vulnerability scan
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Scan bun.lock with OSV-Scanner
-        uses: google/osv-scanner-action/osv-scanner-action@v2.8.0
+        uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
         with:
           scan-args: |-
             --lockfile=bun.lock

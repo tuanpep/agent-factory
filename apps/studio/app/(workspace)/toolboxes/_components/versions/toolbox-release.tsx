@@ -13,6 +13,10 @@ import type { Auth } from "@xone/contracts/auth";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
 import { useLocale, useTranslations } from "next-intl";
+import {
+  ApprovalBlockNote,
+  useApprovalBlock,
+} from "@/app/_components/approval-block";
 import { useCallback, useState } from "react";
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
@@ -24,6 +28,7 @@ import {
   type RowAction,
   type TimelineEntry,
 } from "@/app/_components/release/timeline";
+import { useReadOnlyHint } from "@/app/_components/auth/admin-only";
 import { StatusBadge } from "@/app/_components/status-badge";
 import { client } from "@/app/_lib/client";
 import { errorMessage, mapError } from "@/app/_lib/errors";
@@ -36,6 +41,7 @@ import {
   isAdmin,
   ownsToolbox,
 } from "@/app/_lib/roles";
+import { mayBuild } from "@/app/_lib/workspace-scope";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
 import {
   conflictFromFailure,
@@ -178,7 +184,10 @@ function SavedRelease(props: ToolboxReleaseProps & { detail: Toolbox.Detail }) {
   const lifecycleAllowed = canManageToolbox(user, detail.ownerID);
   const rollbackAllowed = canRollback(user, detail);
   const ownerContributor = !isAdmin(user) && ownsToolbox(user, detail.ownerID);
+  const submitHint = useReadOnlyHint(user, t("review.submitHint"));
+  const ownerOnlyHint = useReadOnlyHint(user, t("review.ownerOnlyHint"));
   const canDecide = detail.review !== null && canApprove(user, detail.review);
+  const approvalBlock = useApprovalBlock(canDecide ? detail.review?.id : undefined);
   const loadVersions = useCallback(() => client.toolbox.versions(id), [id]);
   const loadReviews = useCallback(() => client.toolbox.reviews(id), [id]);
   // Definitions are admin-only. They only add each agent's stored selector, which the version references carry too.
@@ -581,10 +590,12 @@ function SavedRelease(props: ToolboxReleaseProps & { detail: Toolbox.Detail }) {
                 </Text>
               )}
               {ownerContributor && (
-                <Text size="sm">{submitReason ?? t("review.submitHint")}</Text>
+                <Text size="sm">
+                  {mayBuild(user) ? (submitReason ?? submitHint) : submitHint}
+                </Text>
               )}
               {!isAdmin(user) && !ownerContributor && (
-                <Text size="sm">{t("review.ownerOnlyHint")}</Text>
+                <Text size="sm">{ownerOnlyHint}</Text>
               )}
               {canDecide && detail.review && (
                 <Card withBorder padding="sm" radius="sm">
@@ -611,7 +622,7 @@ function SavedRelease(props: ToolboxReleaseProps & { detail: Toolbox.Detail }) {
                         type="button"
                         color="green"
                         loading={approveAction.pending}
-                        disabled={blocked}
+                        disabled={blocked || approvalBlock !== undefined}
                         onClick={() => void handleDecision("approve")}
                       >
                         {t("review.approve")}
@@ -627,6 +638,7 @@ function SavedRelease(props: ToolboxReleaseProps & { detail: Toolbox.Detail }) {
                         {t("review.reject")}
                       </Button>
                     </Group>
+                    <ApprovalBlockNote reason={approvalBlock} />
                   </Stack>
                 </Card>
               )}

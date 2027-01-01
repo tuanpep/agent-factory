@@ -32,7 +32,9 @@ vi.mock("@/app/_lib/client", () => ({
     registry: { list: (...args: unknown[]) => mocks.registry(...args) },
     catalog: { tools: (...args: unknown[]) => mocks.catalog(...args) },
     review: { queue: (...args: unknown[]) => mocks.queue(...args) },
-    run: { list: () => mocks.runs() },
+    run: {
+      list: async () => ({ items: await mocks.runs(), nextCursor: null }),
+    },
   },
 }));
 
@@ -253,7 +255,7 @@ it("calls the review queue for admins and shows the New agent action", async () 
   expect(screen.queryByText("admin-own-pending")).toBeNull();
   expect(screen.getByRole("link", { name: "Review queue" })).toHaveAttribute(
     "href",
-    "/reviews",
+    "/admin/approvals",
   );
   expect(
     screen.getByRole("link", { name: "View broken agents" }),

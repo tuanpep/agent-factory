@@ -27,6 +27,7 @@ import { fieldLabel, type Issues } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
 import type { RoleUser } from "@/app/_lib/roles";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { mayBuild } from "@/app/_lib/workspace-scope";
 import {
   canDecideChange,
   canEditChange,
@@ -42,6 +43,7 @@ import {
 } from "../../_lib/change-requests";
 import { canMaintainToolbox } from "../../_lib/settings";
 import { diffSpecs } from "../../_lib/toolbox-diff";
+import { ProcessDiagrams } from "../process/process-diagrams";
 
 const BUMP_COLORS: Record<Bump, string> = {
   major: "red",
@@ -234,12 +236,14 @@ function ChangeEvidence({
   toolboxID: id,
   change: selected,
   canMaintain,
+  canRun = true,
   checksByKey,
   setChecksByKey,
 }: {
   toolboxID: string;
   change: Toolbox.ChangeRequest;
   canMaintain: boolean;
+  canRun?: boolean;
   /** Kept by the caller, so results survive looking at another change. */
   checksByKey: Record<string, Toolbox.Check[]>;
   setChecksByKey: (
@@ -335,29 +339,32 @@ function ChangeEvidence({
           />
         )}
       </Stack>
-      <Stack gap="sm">
-        <Text size="sm" fw={600}>
-          {t("checks.title")}
-        </Text>
-        {checkError && (
-          <Alert color="red" role="alert">
-            <Text size="sm">{checkError}</Text>
-          </Alert>
-        )}
-        <CheckList
-          checks={selectedChecks}
-          canConfirm={canMaintain}
-          onRun={() => void handleRunChecks()}
-          running={checksAction.pending}
-          onConfirm={() => void handleConfirmChecks()}
-          confirming={confirmAction.pending}
-        />
-        {selectedChecks.length === 0 && (
-          <Text size="sm" c="dimmed">
-            {t("checks.none")}
+      <ProcessDiagrams composites={selected.spec.composites} />
+      {canRun && (
+        <Stack gap="sm">
+          <Text size="sm" fw={600}>
+            {t("checks.title")}
           </Text>
-        )}
-      </Stack>
+          {checkError && (
+            <Alert color="red" role="alert">
+              <Text size="sm">{checkError}</Text>
+            </Alert>
+          )}
+          <CheckList
+            checks={selectedChecks}
+            canConfirm={canMaintain}
+            onRun={() => void handleRunChecks()}
+            running={checksAction.pending}
+            onConfirm={() => void handleConfirmChecks()}
+            confirming={confirmAction.pending}
+          />
+          {selectedChecks.length === 0 && (
+            <Text size="sm" c="dimmed">
+              {t("checks.none")}
+            </Text>
+          )}
+        </Stack>
+      )}
     </Stack>
   );
 }
@@ -472,9 +479,11 @@ export function ToolboxChanges({
           accepted(rebaseChangeInput(change.revision)),
         ),
       ),
+    readOnly: !mayBuild(user),
     can: {
       edit: (change) => canEditChange(user, change),
       submit: (change) =>
+        mayBuild(user) &&
         change.authorID === user.id &&
         (change.state === "open" ||
           change.state === "rejected" ||
@@ -513,6 +522,7 @@ export function ToolboxChanges({
         toolboxID={id}
         change={change}
         canMaintain={canMaintainToolbox(user, detail)}
+        canRun={mayBuild(user)}
         checksByKey={checksByKey}
         setChecksByKey={setChecksByKey}
       />

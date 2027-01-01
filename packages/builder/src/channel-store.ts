@@ -11,6 +11,15 @@ export interface BindingRecord {
   outbound: SecretBox.Sealed
 }
 
+export type SealedSecrets = Pick<BindingRecord, "inbound" | "outbound">
+
+/** Whether two sealed pairs are the same ciphertext under the same keys. */
+export function sameSecrets(a: SealedSecrets, b: SealedSecrets) {
+  const parts = ({ inbound, outbound }: SealedSecrets) =>
+    JSON.stringify([inbound, outbound].map(({ keyID, alg, nonce, ciphertext }) => [keyID, alg, nonce, ciphertext]))
+  return parts(a) === parts(b)
+}
+
 export interface SenderRecord extends Channel.Sender {
   bindingID: string
 }
@@ -95,6 +104,8 @@ export interface Store {
   listBindings(): Promise<BindingRecord[]>
   /** Sets or clears `disabledAt`; setting keeps the first time. Undefined when there is no such binding. */
   setDisabled(id: string, disabledAt: string | null): Promise<BindingRecord | undefined>
+  /** Compare-and-swap of both sealed secrets. False when the stored ones are not `expected` any more. */
+  replaceSecrets(id: string, expected: SealedSecrets, next: SealedSecrets): Promise<boolean>
 
   /** False, storing nothing, when the sender is already mapped. */
   addSender(sender: SenderRecord): Promise<boolean>
@@ -156,6 +167,12 @@ export function memory(): Store {
       if (!found) return undefined
       found.binding.disabledAt = disabledAt === null ? null : (found.binding.disabledAt ?? disabledAt)
       return clone(found)
+    },
+    replaceSecrets: async (id, expected, next) => {
+      const found = bindings.get(id)
+      if (!found || !sameSecrets(found, expected)) return false
+      bindings.set(id, clone({ ...found, inbound: next.inbound, outbound: next.outbound }))
+      return true
     },
 
     addSender: async (sender) => {

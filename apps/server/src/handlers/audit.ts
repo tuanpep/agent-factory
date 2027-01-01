@@ -38,6 +38,11 @@ export function auditHandlers(app: Builder.Info, identity: IdentityStore.Store) 
           })
         : Http.error("not_found", "No run with that ID")
     })
+    .get(Api.routes.audit.stream.path, async (c) => {
+      const query = Http.query(c.req.raw, Api.routes.audit.stream.query)
+      if ("response" in query) return query.response
+      return Http.json(await app.auditStream.read(query.data), 200, { "Cache-Control": "no-store" })
+    })
     .get(Api.routes.audit.toolboxCalls.path, async (c) => {
       const query = Http.query(c.req.raw, Api.routes.audit.toolboxCalls.query)
       if ("response" in query) return query.response
@@ -57,6 +62,11 @@ export function auditHandlers(app: Builder.Info, identity: IdentityStore.Store) 
         "Content-Disposition": `attachment; filename="auth-audit-${stamp}.json"`,
         "Cache-Control": "no-store",
       })
+    })
+    .get(Api.routes.audit.runs.path, async (c) => {
+      const query = Http.query(c.req.raw, Api.routes.audit.runs.query)
+      if ("response" in query) return query.response
+      return Http.json(await app.runFacts.list(query.data), 200, { "Cache-Control": "no-store" })
     })
     .get(Api.routes.audit.config.path, async (c) => {
       const query = Http.query(c.req.raw, Api.routes.audit.config.query)

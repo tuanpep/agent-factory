@@ -70,6 +70,34 @@ function evaluation(overrides: Partial<Evaluation.Info> = {}): Evaluation.Info {
 
 adapters.forEach(([name, skip, open]) => {
   describe.skipIf(skip)(`score store: ${name}`, () => {
+    test("keeps one label per person and score, the latest one", async () => {
+      const { store, dispose } = await open()
+      try {
+        const scored = score()
+        await store.create(scored)
+        const { agentID, runID, scorerID } = scored
+        const label: Score.Label = {
+          scoreID: scored.id,
+          runID,
+          agentID,
+          scorerID,
+          userID: "usr_a",
+          verdict: "pass",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+        }
+        await store.saveLabel(label)
+        await store.saveLabel({ ...label, userID: "usr_b" })
+        await store.saveLabel({ ...label, verdict: "fail", updatedAt: "2026-01-03T00:00:00.000Z" })
+        expect(await store.labelsByAgent(agentID)).toEqual([
+          { ...label, verdict: "fail", updatedAt: "2026-01-03T00:00:00.000Z" },
+          { ...label, userID: "usr_b" },
+        ])
+        expect(await store.labelsByAgent(Id.create("agent"))).toEqual([])
+      } finally {
+        await dispose()
+      }
+    })
+
     test("stores scores and lists them by run and agent oldest first", async () => {
       const { store, dispose } = await open()
       try {

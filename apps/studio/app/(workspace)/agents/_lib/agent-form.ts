@@ -1,5 +1,6 @@
 import { AgentSpec } from "@xone/contracts/agent-spec";
 import { Inputs } from "@xone/contracts/inputs";
+import type { Provider } from "@xone/contracts/provider";
 import { Registry } from "@xone/contracts/registry";
 import { z } from "zod";
 
@@ -16,14 +17,24 @@ import {
   type RuleRow,
 } from "@/app/_lib/rules";
 
+import {
+  completionInput,
+  completionIssues,
+  DEFAULT_COMPLETION_MESSAGES,
+  toCompletionDraft,
+  type CompletionDraft,
+  type CompletionMessages,
+  type CompletionPolicy,
+} from "./completion-form";
 import { partID } from "./part-refs";
 
-export type AuthModeDraft = "shared" | "per-user" | "per-user-shared";
+export type AuthModeDraft = "shared" | "per-user" | "per-user-shared" | "agent";
 
 export const authModeToDraft = (
   mode: AgentSpec.AuthMode | undefined,
 ): AuthModeDraft => {
   if (mode === "per-user") return "per-user";
+  if (mode === "agent") return "agent";
   if (typeof mode === "object") return "per-user-shared";
   return "shared";
 };
@@ -31,9 +42,11 @@ export const authModeToDraft = (
 export const authModeFromDraft = (value: string): AgentSpec.AuthMode =>
   value === "per-user"
     ? "per-user"
-    : value === "per-user-shared"
-      ? { mode: "per-user", allowShared: true }
-      : "shared";
+    : value === "agent"
+      ? "agent"
+      : value === "per-user-shared"
+        ? { mode: "per-user", allowShared: true }
+        : "shared";
 
 /** A legacy MCP server ref or a published toolbox version the agent takes. No tools listed means all of them. */
 export type ToolDraft = {
@@ -79,8 +92,20 @@ export type OutputFileDraft = {
 
 export type AgentDraft = Omit<
   AgentSpec.Input,
-  "tools" | "permission" | "limits" | "fallbacks" | "io"
+  | "tools"
+  | "permission"
+  | "limits"
+  | "fallbacks"
+  | "io"
+  | "thinkingBudget"
+  | "maxOutputTokens"
+  | "completion"
 > & {
+  completion?: CompletionDraft;
+  /** The stored rules. Unedited ones are sent back exactly as they were. */
+  completionBase?: CompletionPolicy;
+  thinkingBudget: number | string;
+  maxOutputTokens: number | string;
   tools: ToolDraft[];
   rules: RuleRow[];
   maxSteps: number | string;
@@ -126,7 +151,8 @@ export const DEFAULT_OUTPUT_MESSAGES: OutputMessages = {
   duplicateField: "Use each result field name once.",
   preservedField: "This name is used by a preserved result field.",
   options: "Add at least one option.",
-  schemaRoot: "The result schema must describe an object. Remove it to continue.",
+  schemaRoot:
+    "The result schema must describe an object. Remove it to continue.",
   schema: "The result schema cannot be used. Fix or remove it.",
   fileName: "Name the file.",
   duplicateFile: "Another expected file already uses this name.",
@@ -146,6 +172,9 @@ export const emptyDraft = (): AgentDraft => ({
   mode: "primary",
   provider: undefined,
   model: undefined,
+  effort: undefined,
+  thinkingBudget: "",
+  maxOutputTokens: "",
   fallbacks: [],
   scoring: { scorers: [] },
   prompts: [],
@@ -254,13 +283,47 @@ const outputFileRows = (
     source: file,
   }));
 
+/** A provider as the list returns it: with what each of its models supports. */
+export type ModelProvider = Provider.Info &
+  Partial<Pick<Provider.Detail, "resolved">>;
+
+/** What the model an agent would run on supports. Undefined without a provider or a record. */
+export function modelSupport(
+  providers: readonly ModelProvider[],
+  provider: string | undefined,
+  model: string | undefined,
+): Provider.Capabilities | undefined {
+  const found = providers.find((item) => item.id === provider);
+  return found?.resolved?.[model ?? found.models[0] ?? ""];
+}
+
+/** The model settings left after a change of model: those the new one does not take are dropped. */
+export function supportedSettings(
+  draft: Pick<AgentDraft, "effort" | "thinkingBudget">,
+  support: Provider.Capabilities | undefined,
+): Pick<AgentDraft, "effort" | "thinkingBudget"> {
+  return {
+    effort:
+      draft.effort && support?.efforts.includes(draft.effort)
+        ? draft.effort
+        : undefined,
+    thinkingBudget: support?.thinking === "budget" ? draft.thinkingBudget : "",
+  };
+}
+
 /** Converts a stored agent into the editable draft, keeping reference and rule order. */
 export function toDraft(spec: AgentSpec.Info): AgentDraft {
-  const { id: _, tools, permission, limits, io, ...rest } = spec;
+  const { id: _, tools, permission, limits, io, completion, ...rest } = spec;
   const inputSchemaBase = io?.input?.schema;
   const resultSchemaBase = io?.output?.schema;
   return {
     ...rest,
+    ...(completion
+      ? {
+          completion: toCompletionDraft(completion),
+          completionBase: completion,
+        }
+      : {}),
     fallbacks: spec.fallbacks.map((fallback) => ({ ...fallback })),
     filenameTemplate: io?.output?.filenameTemplate ?? "",
     ...(io === undefined ? {} : { ioBase: io }),
@@ -272,6 +335,8 @@ export function toDraft(spec: AgentSpec.Info): AgentDraft {
     inputFiles: inputFilesFrom(io?.input?.files),
     tools: tools.map(toToolDraft),
     rules: toRows(permission),
+    thinkingBudget: spec.thinkingBudget ?? "",
+    maxOutputTokens: spec.maxOutputTokens ?? "",
     maxSteps: limits.maxSteps ?? "",
     maxDelegations: limits.maxDelegations ?? "",
     maxTokens: limits.budget?.maxTokens ?? "",
@@ -698,6 +763,7 @@ export function toInput(
   ruleMessages: RuleMessages = DEFAULT_RULE_MESSAGES,
   changelog = "",
   outputMessages: OutputMessages = DEFAULT_OUTPUT_MESSAGES,
+  completionMessages: CompletionMessages = DEFAULT_COMPLETION_MESSAGES,
 ): { input: AgentSpec.Input } | { issues: Issues } {
   const {
     tools,
@@ -709,6 +775,9 @@ export function toInput(
     category,
     provider,
     model,
+    effort,
+    thinkingBudget,
+    maxOutputTokens,
     fallbacks,
     inputFields,
     inputFiles,
@@ -718,6 +787,8 @@ export function toInput(
     resultSchemaBase,
     outputFiles,
     ioBase,
+    completion,
+    completionBase,
     ...rest
   } = draft;
   const ruleset = toRuleset(rules);
@@ -749,6 +820,8 @@ export function toInput(
   const maxDelegationsValue = optionalNumber(maxDelegations);
   const maxTokensValue = optionalNumber(maxTokens);
   const maxCostValue = optionalNumber(maxCost);
+  const thinkingBudgetValue = optionalNumber(thinkingBudget);
+  const maxOutputTokensValue = optionalNumber(maxOutputTokens);
   const budget = {
     ...(maxTokensValue === undefined ? {} : { maxTokens: maxTokensValue }),
     ...(maxCostValue === undefined ? {} : { maxCost: maxCostValue }),
@@ -809,9 +882,19 @@ export function toInput(
           ...(output === undefined ? {} : { output }),
         };
 
+  Object.assign(local, completionIssues(completion, completionMessages));
+  const policy = completionInput(completion, completionBase);
   const parsed = AgentSpec.Input.safeParse({
     ...rest,
+    ...(policy === undefined ? {} : { completion: policy }),
     ...(provider ? { provider } : {}),
+    ...(effort ? { effort } : {}),
+    ...(thinkingBudgetValue === undefined
+      ? {}
+      : { thinkingBudget: thinkingBudgetValue }),
+    ...(maxOutputTokensValue === undefined
+      ? {}
+      : { maxOutputTokens: maxOutputTokensValue }),
     ...(model ? { model } : {}),
     fallbacks: fallbacks.map((fallback) => ({
       provider: fallback.provider,

@@ -32,6 +32,7 @@ import { Trigger } from "@xone/contracts/trigger"
 import { tmpDatabase, url as postgres } from "../../../packages/agent/test/lib/postgres"
 import { Server } from "../src/server"
 import { adminSession, userSession } from "./lib/client"
+import { enableMcp } from "./lib/mcp"
 
 if (!postgres) console.log("Skipping the PostgreSQL integration binding tests: XONE_TEST_DATABASE_URL is not set")
 
@@ -111,6 +112,7 @@ async function setup(adapter: keyof typeof adapters) {
   const identity = IdentityStore.memory()
   const stores = await adapters[adapter]()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
@@ -122,6 +124,7 @@ async function setup(adapter: keyof typeof adapters) {
     model: model(),
   })
   const app = application.builder
+  await enableMcp(app)
   await app.settings.update({ ...app.settings.get(), egress: { approvedInternalHosts: ["127.0.0.1"] } })
   const server = Server.listen(application, { port: 0 })
   cleanup.push(
@@ -188,7 +191,11 @@ async function setup(adapter: keyof typeof adapters) {
 
   /** An agent that files tickets without an approval. */
   const clerk = async () => {
-    await app.settings.update({ ...app.settings.get(), permission: { [TICKET_TOOL]: "allow" } })
+    await app.settings.update({
+      ...app.settings.get(),
+      permission: { [TICKET_TOOL]: "allow" },
+      governance: { mode: "observe" },
+    })
     return agent("clerk", { tools, description: "Files tickets." })
   }
 
@@ -271,7 +278,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       const second = await ctx.start(clerk.key, "same", { task: "hello" })
 
       expect([first.status, second.status]).toEqual([201, 201])
-      const runs = await clerk.client.run.list()
+      const runs = (await clerk.client.run.list()).items
       expect(runs).toHaveLength(2)
       expect(runs.every((run) => run.request === undefined && run.parts !== undefined)).toBe(true)
       expect((await ctx.admin.client.integration.list(clerk.id)).length).toBe(0)
@@ -295,7 +302,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       const conflict = await ctx.start(clerk.key, "order-1", { task: "take something else" })
       expect(conflict.status).toBe(409)
       expect(JSON.stringify(await conflict.json())).not.toContain(runs[0]!.id)
-      expect(await clerk.client.run.list()).toHaveLength(1)
+      expect((await clerk.client.run.list()).items).toHaveLength(1)
       expect((await ctx.start(clerk.key, "bad id!", { task: "x" })).status).toBe(400)
     })
 
@@ -321,7 +328,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       for (const client of [other, two.client]) {
         expect(await status(client.run.get(mine.id))).toBe(404)
         expect(await status(client.run.artifacts(mine.id))).toBe(404)
-        expect(await client.run.list()).toEqual([])
+        expect((await client.run.list()).items).toEqual([])
       }
       const theirs = await other.integration.start("shared", { task: "other words" })
       expect(theirs.id).not.toBe(mine.id)
@@ -374,7 +381,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       for (const [index, body] of denied.entries())
         expect((await ctx.start(clerk.key, `denied-${index}`, body)).status).toBe(403)
       expect((await ctx.request(clerk.key, "/api/runs", { task: "x" })).status).toBe(400)
-      expect(await clerk.client.run.list()).toEqual([])
+      expect((await clerk.client.run.list()).items).toEqual([])
 
       const run = await clerk.client.integration.start("pinned", { task: "x", version: 1 })
       expect(await ended(clerk.client, "pinned")).toMatchObject({ runID: run.id, version: 1, bindingID: binding.id })
@@ -413,6 +420,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       expect(await status(clerk.client.run.get(run.id))).toBe(403)
       expect(await status(clerk.client.run.list())).toBe(403)
       expect((await ctx.request(clerk.key, `/api/runs/${run.id}/events`)).status).toBe(403)
+      expect((await ctx.request(clerk.key, `/api/runs/${run.id}/ag-ui`)).status).toBe(403)
       expect(await session.tools()).toEqual([])
       expect(await session.call(binding.id, { task: "x", requestID: "one" })).toMatchObject({ isError: true })
       expect(await session.call("ask_desk", { task: "x" })).toMatchObject({ isError: true })
@@ -427,7 +435,10 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       const ctx = await setup(adapter)
       const clerk = await ctx.agent("gate", { tools: ctx.tools })
       await clerk.bind()
-      await ctx.app.settings.update({ ...ctx.app.settings.get(), unattended: { onAsk: "wait" } })
+      await ctx.app.settings.update({
+        ...ctx.app.settings.get(),
+        unattended: { ...ctx.app.settings.get().unattended, onAsk: "wait" },
+      })
 
       // An MCP client that offers to approve is not asked, and the call does not send the write.
       const session = await mcp(ctx.url, clerk.key, { elicitation: {} })
@@ -449,6 +460,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       ] as const)
         expect((await ctx.request(clerk.key, target, body)).status).toBe(403)
       expect((await ctx.request(clerk.key, `/api/runs/${run.runID}/events`)).status).toBe(403)
+      expect((await ctx.request(clerk.key, `/api/runs/${run.runID}/ag-ui`)).status).toBe(403)
       const member = await userSession(ctx.url, ctx.identity, { email: "member@example.test" })
       expect(await status(member.client.integration.list(clerk.id))).toBe(403)
       expect(
@@ -502,7 +514,7 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       // A new request ID for the same input starts nothing.
       const retried = await ctx.start(clerk.key, "t-2", { task: "ticket 7" })
       expect(retried.status).toBe(409)
-      expect(await clerk.client.run.list()).toHaveLength(1)
+      expect((await clerk.client.run.list()).items).toHaveLength(1)
       // Other input that leads to the identical write is admitted, but the write is not sent again.
       await clerk.client.integration.start("t-3", { task: "please file ticket 7" })
       const other = await ended(clerk.client, "t-3")
@@ -570,6 +582,25 @@ for (const adapter of Object.keys(adapters) as (keyof typeof adapters)[]) {
       // The key reads the same run over HTTP, and the session option created no conversation.
       expect((await clerk.client.integration.status("m-1")).runID).toBe(first.structuredContent.runID)
       expect((await clerk.client.run.get(first.structuredContent.runID)).sessionID).toBeNull()
+    })
+
+    test("a repeated request keeps the first caller span and adds no other", async () => {
+      const ctx = await setup(adapter)
+      const clerk = await ctx.agent("traced")
+      await clerk.bind()
+      const span = (spanId: string) => ({
+        [Integration.REQUEST_ID_HEADER]: "t-1",
+        traceparent: `00-4bf92f3577b34da6a3ce929d0e0e4736-${spanId}-01`,
+      })
+      const first = await ctx.request(clerk.key, "/api/runs", { task: "hello" }, span("00f067aa0ba902b7"))
+      await ended(clerk.client, "t-1")
+      const again = await ctx.request(clerk.key, "/api/runs", { task: "hello" }, span("b7ad6b7169203331"))
+
+      expect([first.status, again.status]).toEqual([201, 200])
+      const { id } = (await first.json()) as { id: string }
+      expect(((await again.json()) as { id: string }).id).toBe(id)
+      const started = (await ctx.app.engine.store.events(id)).filter((event) => event.type === "run.started")
+      expect(started.map((event) => event.traceLink?.spanId)).toEqual(["00f067aa0ba902b7"])
     })
 
     test("a bound webhook runs each request once, at the approved version", async () => {

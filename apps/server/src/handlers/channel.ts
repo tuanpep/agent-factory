@@ -7,7 +7,7 @@ import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
 
 /** Channel bindings and sender mappings (admin), and the signed route a channel posts events to. */
-export function channelHandlers(channels: Channels.Service) {
+export function channelHandlers(channels: Channels.Service, app?: import("@xone/builder/builder").Builder.Info) {
   const missing = () => Http.error("not_found", "No channel with that ID")
 
   const setDisabled = async (channelID: string, disabled: boolean, actor: ReturnType<typeof Middleware.actorOf>) => {
@@ -16,7 +16,18 @@ export function channelHandlers(channels: Channels.Service) {
   }
 
   return new Hono()
-    .get(Api.routes.channel.list.path, async () => Http.json(await channels.list()))
+    .get(Api.routes.channel.list.path, async (c) => {
+      const query = Http.query(c.req.raw, Api.routes.channel.list.query)
+      if ("response" in query) return query.response
+      const actor = Middleware.actorOf(c)
+      const listed = await channels.list()
+      if (!app) return Http.json(listed)
+      if (!app.workspaces.enforced() && actor.role !== "admin") return Http.error("forbidden", "Admin role required")
+      const managed = listed.filter((binding) => app.workspaces.mayManageAutomation(binding.agentID, actor))
+      return Http.json(
+        app.workspaces.scoped("agent", managed, (binding) => binding.agentID, actor, query.data.workspaceID),
+      )
+    })
     .post(Api.routes.channel.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.channel.create.body)
       if ("response" in input) return input.response
@@ -26,7 +37,7 @@ export function channelHandlers(channels: Channels.Service) {
     .post(Api.routes.channel.disable.path, (c) => setDisabled(c.req.param("channelID"), true, Middleware.actorOf(c)))
     .post(Api.routes.channel.enable.path, (c) => setDisabled(c.req.param("channelID"), false, Middleware.actorOf(c)))
     .get(Api.routes.channel.senders.path, async (c) => {
-      const senders = await channels.senders(c.req.param("channelID"))
+      const senders = await channels.senders(c.req.param("channelID"), Middleware.actorOf(c))
       return senders ? Http.json(senders) : missing()
     })
     .post(Api.routes.channel.addSender.path, async (c) => {

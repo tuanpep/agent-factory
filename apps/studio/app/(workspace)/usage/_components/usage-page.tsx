@@ -1,9 +1,11 @@
 "use client";
 
 import { Group, Select, SimpleGrid, Stack, Text } from "@mantine/core";
+import { Spend } from "@xone/contracts/spend";
 import type { Usage } from "@xone/contracts/usage";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useFormatter, useTranslations } from "next-intl";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
@@ -14,11 +16,12 @@ import { client } from "@/app/_lib/client";
 import { mapError } from "@/app/_lib/errors";
 import { useResource } from "@/app/_lib/use-request";
 
-const GROUPS: Usage.GroupBy[] = ["agent", "user", "model"];
+const GROUPS: Usage.GroupBy[] = ["agent", "team", "user", "model"];
 const ORIGINS: NonNullable<Usage.Query["origin"]>[] = [
   "chat",
   "api",
   "mcp",
+  "a2a",
   "cron",
   "webhook",
   "agent_key",
@@ -28,17 +31,23 @@ export function UsagePage() {
   const t = useTranslations("Usage");
   const format = useFormatter();
   const [groupBy, setGroupBy] = useState<Usage.GroupBy>("agent");
-  const [origin, setOrigin] = useState<Usage.Query["origin"]>();
+  // A link may ask for one origin, as an agent's A2A section does. An unknown one shows every origin.
+  const asked = useSearchParams().get("origin");
+  const [origin, setOrigin] = useState<Usage.Query["origin"]>(() =>
+    ORIGINS.find((item) => item === asked),
+  );
+  const [month, setMonth] = useState(false);
   const load = useCallback(
     () =>
       client.usage.get({
+        ...(month ? { since: Spend.windowStart("month", new Date()) } : {}),
         groupBy,
         ...(origin === undefined ? {} : { origin }),
       }),
-    [groupBy, origin],
+    [groupBy, origin, month],
   );
   const resource = useResource<Usage.Report>(
-    `usage:${groupBy}:${origin ?? "all"}`,
+    `usage:${groupBy}:${origin ?? "all"}:${month ? "month" : "all"}`,
     load,
   );
 
@@ -49,7 +58,10 @@ export function UsagePage() {
       render: (row) => (
         <Stack gap={0}>
           <Text size="sm" fw={600}>
-            {row.label ?? row.key}
+            {row.label ??
+              (groupBy === "team" && row.key === "none"
+                ? t("noTeam")
+                : row.key)}
           </Text>
           {row.label && row.label !== row.key ? (
             <Text size="xs" c="dimmed" ff="monospace">
@@ -174,6 +186,17 @@ export function UsagePage() {
                   value: item,
                   label: t(`origins.${item}`),
                 })),
+              ]}
+              allowDeselect={false}
+              w={220}
+            />
+            <Select
+              label={t("period")}
+              value={month ? "month" : "all"}
+              onChange={(value) => setMonth(value === "month")}
+              data={[
+                { value: "all", label: t("periods.all") },
+                { value: "month", label: t("periods.month") },
               ]}
               allowDeselect={false}
               w={220}

@@ -48,7 +48,11 @@ import {
 import { accountSettings } from "@/app/_components/account-source";
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { ReauthDialog } from "@/app/_components/auth/reauth-dialog";
+import { mayUseAdmin } from "@/app/_lib/admin-access";
+import { memberships } from "@/app/_lib/workspace-scope";
+import { adminNavigation } from "@/app/(admin)/_components/admin-nav";
 import { CommandPalette } from "./palette/palette";
+import { WorkspaceSwitcher } from "./workspace-switcher";
 import {
   activeItem,
   navigationGroups,
@@ -289,7 +293,13 @@ function Account({
   );
 }
 
-export function Shell({ children }: { children: ReactNode }) {
+export function Shell({
+  children,
+  surface = "studio",
+}: {
+  children: ReactNode;
+  surface?: "studio" | "admin";
+}) {
   const t = useTranslations("Shell");
   const tPalette = useTranslations("Palette");
   const { user, logout } = useAuth();
@@ -307,7 +317,12 @@ export function Shell({ children }: { children: ReactNode }) {
   const toggleLabel = collapsed
     ? t("expandNavigation")
     : t("collapseNavigation");
-  const groups = navigationGroups(user.role);
+  const groups =
+    surface === "admin" ? adminNavigation(user) : navigationGroups(user);
+  const switchHref = surface === "admin" ? "/" : "/admin";
+  const switchLabel = surface === "admin" ? t("openStudio") : t("openAdmin");
+  const showSwitch = surface === "admin" || mayUseAdmin(user);
+  const workspaces = memberships(user);
   const pathname = usePathname();
   const active = activeItem(
     pathname,
@@ -378,16 +393,19 @@ export function Shell({ children }: { children: ReactNode }) {
           }
           context={
             desktop !== false && (
-              <Button
-                type="button"
-                variant="default"
-                className="studio-jump"
-                leftSection={<IconSearch size={16} aria-hidden />}
-                rightSection={<kbd aria-hidden>Ctrl K</kbd>}
-                {...paletteTrigger}
-              >
-                {tPalette("open")}
-              </Button>
+              <Group gap="sm" wrap="nowrap">
+                <WorkspaceSwitcher workspaces={workspaces} />
+                <Button
+                  type="button"
+                  variant="default"
+                  className="studio-jump"
+                  leftSection={<IconSearch size={16} aria-hidden />}
+                  rightSection={<kbd aria-hidden>Ctrl K</kbd>}
+                  {...paletteTrigger}
+                >
+                  {tPalette("open")}
+                </Button>
+              </Group>
             )
           }
           trailing={
@@ -418,6 +436,16 @@ export function Shell({ children }: { children: ReactNode }) {
           </Suspense>
         </AppShell.Section>
         <AppShell.Section pt="xs">
+          {showSwitch && (
+            <NavLink
+              component={Link}
+              href={switchHref}
+              label={collapsed ? undefined : switchLabel}
+              aria-label={collapsed ? switchLabel : undefined}
+              title={collapsed ? switchLabel : undefined}
+              leftSection={<IconUserCog size={16} aria-hidden />}
+            />
+          )}
           <Account
             collapsed={collapsed}
             user={user}
@@ -459,11 +487,26 @@ export function Shell({ children }: { children: ReactNode }) {
           className: "studio-touch",
         }}
       >
+        {workspaces.length > 1 && (
+          <Box mb="md">
+            <WorkspaceSwitcher workspaces={workspaces} full />
+          </Box>
+        )}
         <nav aria-label={t("navigation")}>
           <Suspense fallback={null}>
             <Navigation groups={groups} onNavigate={close} />
           </Suspense>
         </nav>
+        {showSwitch && (
+          <NavLink
+            mt="md"
+            component={Link}
+            href={switchHref}
+            label={switchLabel}
+            leftSection={<IconUserCog size={16} aria-hidden />}
+            onClick={close}
+          />
+        )}
         <Box mt="lg">
           <Account
             withinPortal={false}
@@ -490,6 +533,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <CommandPalette
         opened={paletteOpened}
         onClose={() => setPaletteOpened(false)}
+        surface={surface}
       />
     </AppShell>
   );

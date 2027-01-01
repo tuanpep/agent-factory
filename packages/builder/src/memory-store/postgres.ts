@@ -6,6 +6,7 @@ import { Id } from "@xone/contracts/id"
 import { Memory } from "@xone/contracts/memory"
 import { SQL } from "bun"
 
+import { KnowledgeIndex } from "../knowledge-index"
 import { MemoryStore } from "../memory-store"
 import type { ListOptions, Record, Store, UpdateInput } from "../memory-store"
 import type { Jobs } from "./jobs"
@@ -81,6 +82,10 @@ const STEPS = [
     ALTER TABLE memory_revocation ADD COLUMN agent_revoked_run TEXT;
     ALTER TABLE memory ADD COLUMN shareable BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE memory_version ADD COLUMN shareable BOOLEAN NOT NULL DEFAULT FALSE;`,
+  // Vectors live only on the current row, so deleting it deletes them; versions never carry one. No vector index: a
+  // namespace is small enough to compare exactly.
+  `CREATE EXTENSION IF NOT EXISTS vector;
+    ALTER TABLE memory ADD COLUMN embedding_model TEXT, ADD COLUMN embedding vector;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "memory", steps: STEPS }
@@ -244,6 +249,9 @@ export function connect(sql: SQL): Store {
       VALUES (${userID}, ${optedOut}, clock_timestamp(), ${new Date().toISOString()}::timestamptz)
       ON CONFLICT (user_id) DO UPDATE SET opted_out = EXCLUDED.opted_out, updated_at = EXCLUDED.updated_at,
         revoked_at = GREATEST(memory_user_pref.revoked_at, EXCLUDED.revoked_at)`
+    if (optedOut)
+      await executor`UPDATE memory SET embedding = NULL, embedding_model = NULL
+        WHERE namespace = ${`user:${userID}`} OR starts_with(namespace, ${`user:${userID}/`})`
   }
   return {
     async get(id) {
@@ -311,7 +319,10 @@ export function connect(sql: SQL): Store {
           }
           if (next.topic === undefined) delete next.topic
           if (next.expiresAt === undefined) delete next.expiresAt
+          const keepsVector = next.status === "active" && next.text === current.text
           await tx`UPDATE memory SET
+          embedding = CASE WHEN ${keepsVector}::boolean THEN embedding END,
+          embedding_model = CASE WHEN ${keepsVector}::boolean THEN embedding_model END,
           text = ${next.text}, kind = ${next.kind}, status = ${next.status},
           source = ${json(next.source)}::text::json, revision = ${next.revision}, pinned = ${next.pinned},
           shareable = ${next.shareable},
@@ -334,7 +345,8 @@ export function connect(sql: SQL): Store {
     async list(namespace, options = {}) {
       const rawQuery = options.query?.trim() ?? ""
       const tsQuery = Search.tsquery(rawQuery)
-      if (rawQuery && !tsQuery) return []
+      const query = rawQuery && options.vector && Search.usable(options.vector.vector) ? options.vector : undefined
+      if (rawQuery && !tsQuery && !query) return []
       const kind = options.kind ?? null
       const { includeAll, status, excludeInvalid } = visibility(options)
       const filtered = sql`namespace = ${namespace}
@@ -342,6 +354,23 @@ export function connect(sql: SQL): Store {
         AND (${includeAll}::boolean OR (${status}::text IS NOT NULL AND status = ${status})
           OR (${excludeInvalid}::boolean AND status <> 'invalid'))`
       const limit = options.limit
+      if (query) {
+        const keyword: MemoryRow[] = tsQuery
+          ? await sql<MemoryRow[]>`SELECT ${columns} FROM memory
+              WHERE ${filtered} AND search_vector @@ to_tsquery('english', ${tsQuery})
+              ORDER BY ts_rank_cd(search_vector, to_tsquery('english', ${tsQuery})) DESC, updated_at DESC, id DESC`
+          : []
+        const vector = json(query.vector)
+        // CASE, not AND: comparing vectors of different dimensions is an error, so it must not be evaluated.
+        const nearest: MemoryRow[] = await sql<MemoryRow[]>`SELECT ${columns} FROM memory
+          WHERE ${filtered} AND CASE WHEN embedding_model = ${query.model}
+              AND vector_dims(embedding) = vector_dims(${vector}::text::vector)
+            THEN 1 - (embedding <=> ${vector}::text::vector) >= ${KnowledgeIndex.MIN_SIMILARITY}::float8
+            ELSE FALSE END
+          ORDER BY embedding <=> ${vector}::text::vector, updated_at DESC, id DESC`
+        const fused = Search.fuse(keyword.map(readMemory), nearest.map(readMemory))
+        return limit === undefined ? fused : fused.slice(0, Math.max(0, limit))
+      }
       if (tsQuery) {
         const rows: MemoryRow[] =
           limit !== undefined
@@ -436,6 +465,29 @@ export function connect(sql: SQL): Store {
       })
     },
     revocation: (namespace, subject) => revocation(sql, namespace, subject),
+    async pendingEmbeddings(model, namespace) {
+      const scope = namespace ?? null
+      const rows = await sql<MemoryRow[]>`SELECT ${columns} FROM memory
+        WHERE (${scope}::text IS NULL OR namespace = ${scope}) AND status = 'active'
+          AND embedding_model IS DISTINCT FROM ${model}
+          AND NOT EXISTS (SELECT 1 FROM memory_user_pref p
+            WHERE p.opted_out AND p.user_id = substring(memory.namespace FROM '^user:([^/]+)'))
+        ORDER BY updated_at DESC, id DESC`
+      return rows.map(readMemory)
+    },
+    async setEmbedding(id, revision, embedding) {
+      if (!Search.usable(embedding.vector)) return false
+      const found: { namespace: string }[] = await sql`SELECT namespace FROM memory WHERE id = ${id}`
+      const namespace = found[0]?.namespace
+      if (namespace === undefined) return false
+      return locked(namespace, async (tx) => {
+        if ((await scopeRevocation(tx, namespace)).optedOut) return false
+        const rows: unknown[] = await tx`UPDATE memory
+          SET embedding = ${json(embedding.vector)}::text::vector, embedding_model = ${embedding.model}
+          WHERE id = ${id} AND revision = ${revision} AND status = 'active' RETURNING id`
+        return rows.length > 0
+      })
+    },
     async all() {
       const rows = await sql<MemoryRow[]>`SELECT ${columns} FROM memory ORDER BY updated_at DESC, id DESC`
       return rows.map(readMemory)

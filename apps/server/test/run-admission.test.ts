@@ -24,6 +24,7 @@ import { Trigger } from "@xone/contracts/trigger"
 import { tmpProject } from "../../../packages/agent/test/lib/project"
 import { Server } from "../src/server"
 import { adminSession, cookieJar, userSession } from "./lib/client"
+import { enableMcp } from "./lib/mcp"
 
 const PUBLISHED = "PUBLISHED-DEFINITION"
 const DRAFT = "DRAFT-DEFINITION"
@@ -81,6 +82,7 @@ async function world(script: ScriptedModel.Reply[] = Array.from({ length: 30 }, 
     },
   }
   const application = await Server.compose(project.config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
@@ -91,6 +93,7 @@ async function world(script: ScriptedModel.Reply[] = Array.from({ length: 30 }, 
     model,
   })
   const app = application.builder
+  await enableMcp(app)
   const server = Server.listen(application, { port: 0 })
   const url = server.url.origin
   const admin = await adminSession(url, identity)
@@ -595,5 +598,120 @@ describe("a continued session", () => {
     expect((await ctx.app.engine.store.list()).length).toBe(2)
     expect(JSON.stringify(ctx.requests)).not.toContain(task)
     expect(JSON.stringify(ctx.requests)).toContain("QUEUED-TEXT")
+  })
+})
+
+describe("a trigger continuing a session", () => {
+  const trigger = (runAs: string) =>
+    ({ transport: "cron", triggerID: "trg_00000000-0000-7000-8000-000000000000", runAs }) as const
+  const notFound = { name: "SessionNotFoundError", message: "No session with that ID" }
+
+  /** Admission only reads, so a refusal or an acceptance leaves no trace. */
+  const admit = (ctx: World, runAs: string, request: Parameters<World["app"]["admitRun"]>[1]) =>
+    ctx.app.admitRun(trigger(runAs), request)
+
+  test("accepts only its runAs user's own session, with no admin override", async () => {
+    await using ctx = await world()
+    const agentID = ctx.agents.plain.id
+    const sessionID = (await ctx.other.client.session.create({ agentID })).id
+    const ownerless = (await ctx.app.engine.createSession({ agentID })).id
+    const before = await effects(ctx)
+
+    const admitted = await admit(ctx, ctx.other.account.id, { sessionID, task: TASK })
+    expect(admitted.start).toMatchObject({ sessionID, agentID, userID: ctx.other.account.id })
+    for (const runAs of [ctx.maintainer.account.id, ctx.admin.account.id])
+      await expect(admit(ctx, runAs, { sessionID, task: TASK })).rejects.toMatchObject(notFound)
+    // An ID cannot be probed: whatever else is wrong with the request, the answer is the same.
+    for (const id of [sessionID, ownerless, "ses_00000000-0000-7000-8000-000000000000"])
+      await expect(
+        admit(ctx, ctx.admin.account.id, { sessionID: id, agentID: ctx.agents.intake.id, task: TASK }),
+      ).rejects.toMatchObject(notFound)
+    expect(await effects(ctx)).toEqual(before)
+  })
+
+  test("is refused once the runAs account is disabled", async () => {
+    await using ctx = await world()
+    const sessionID = (await ctx.other.client.session.create({ agentID: ctx.agents.plain.id })).id
+    await ctx.admin.client.user.update(ctx.other.account.id, { disabled: true })
+    await expect(admit(ctx, ctx.other.account.id, { sessionID, task: TASK })).rejects.toMatchObject(notFound)
+  })
+
+  test("is refused once the runAs user left the workspace, or it was archived", async () => {
+    await using ctx = await world()
+    const settings = await ctx.admin.client.settings.get()
+    await ctx.admin.client.settings.update({ ...settings, workspaces: { enforce: true } })
+    const finance = await ctx.admin.client.workspace.create({ name: "Finance", slug: "finance" })
+    const members = (ids: (typeof ctx.other.account.id)[]) =>
+      ctx.admin.client.workspace.setMembers(finance.id, {
+        members: [
+          { userID: ctx.admin.account.id, role: "admin" },
+          ...ids.map((userID) => ({ userID, role: "builder" as const })),
+        ],
+      })
+    await members([ctx.other.account.id])
+    const agent = await ctx.admin.client.agent.create({ name: "ledger", prompt: PUBLISHED })
+    await ctx.app.workspaces.place("agent", agent.id, finance.id)
+    const sessionID = (await ctx.other.client.session.create({ agentID: agent.id })).id
+    const own = (await ctx.admin.client.session.create({ agentID: agent.id })).id
+
+    await admit(ctx, ctx.other.account.id, { sessionID, task: TASK })
+    await members([])
+    await expect(admit(ctx, ctx.other.account.id, { sessionID, task: TASK })).rejects.toMatchObject(notFound)
+
+    await members([ctx.other.account.id])
+    await admit(ctx, ctx.admin.account.id, { sessionID: own, task: TASK })
+    await ctx.admin.client.workspace.archive(finance.id)
+    await expect(admit(ctx, ctx.other.account.id, { sessionID, task: TASK })).rejects.toMatchObject(notFound)
+    await expect(admit(ctx, ctx.admin.account.id, { sessionID: own, task: TASK })).rejects.toMatchObject(notFound)
+  })
+
+  test("follows the session to the agent it was transferred to, and checks that agent's workspace", async () => {
+    await using ctx = await world([
+      { calls: [{ name: "task", arguments: { agent: "helper", description: "d", prompt: "p", mode: "handoff" } }] },
+      ...Array.from({ length: 4 }, () => ({ text: "Done." })),
+    ])
+    const helper = await ctx.admin.client.agent.create({ name: "helper", prompt: PUBLISHED, mode: "all" })
+    const router = await ctx.admin.client.agent.create({ name: "router", prompt: "ROUTER", subagents: [helper.id] })
+    const client = ctx.other.client
+    const sessionID = (await client.session.create({ agentID: router.id })).id
+    await finish(ctx, client, await client.run.create({ sessionID, task: TASK }))
+    const runAs = ctx.other.account.id
+
+    expect((await admit(ctx, runAs, { sessionID, task: TASK })).start.agentID).toBe(helper.id)
+    await expect(admit(ctx, runAs, { sessionID, task: TASK, agentID: router.id })).rejects.toMatchObject({
+      name: "ConflictError",
+      message: expect.stringContaining("uses agent"),
+    })
+
+    const settings = await ctx.admin.client.settings.get()
+    await ctx.admin.client.settings.update({ ...settings, workspaces: { enforce: true } })
+    const finance = await ctx.admin.client.workspace.create({ name: "Finance", slug: "finance" })
+    await ctx.app.workspaces.place("agent", helper.id, finance.id)
+    await expect(admit(ctx, runAs, { sessionID, task: TASK })).rejects.toMatchObject(notFound)
+  })
+
+  test("keeps the session's pinned version", async () => {
+    await using ctx = await world()
+    const agentID = ctx.agents.plain.id
+    const client = ctx.other.client
+    const sessionID = (await client.session.create({ agentID })).id
+    await finish(ctx, client, await client.run.create({ sessionID, task: TASK }))
+    await ctx.admin.client.agent.saveDraft(agentID, { ...plain.published, prompt: "VERSION-TWO" })
+    await ctx.admin.client.agent.publish(agentID)
+    const runAs = ctx.other.account.id
+
+    await expect(admit(ctx, runAs, { sessionID, task: TASK, version: 2 })).rejects.toMatchObject({
+      name: "SelectorConflictError",
+    })
+    const admitted = await admit(ctx, runAs, { sessionID, task: TASK })
+    expect(admitted.agent?.target).toMatchObject({ kind: "version", version: 1 })
+  })
+
+  test("an agent API key may still not name a session", async () => {
+    await using ctx = await world()
+    const agentID = ctx.agents.plain.id
+    const key = await ctx.key(agentID)
+    const sessionID = (await ctx.admin.client.session.create({ agentID })).id
+    await refuses(ctx, () => key.client.run.create({ sessionID, task: TASK }), forbidden("only start new runs"))
   })
 })

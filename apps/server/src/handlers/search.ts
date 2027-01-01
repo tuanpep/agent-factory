@@ -6,6 +6,7 @@ import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
+import { reachableRuns } from "./artifact"
 
 export function searchHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
   return new Hono().get(Api.routes.search.query.path, async (c) => {
@@ -16,9 +17,15 @@ export function searchHandlers(app: Builder.Info, artifacts: Artifacts.Service) 
     const needle = term.toLowerCase()
     const actor = Middleware.actorOf(c)
     const admin = Access.isAdmin(actor)
-    const runIDs = admin ? undefined : (await app.engine.store.listByUser(actor.id)).map((run) => run.id)
+    const scope = app.workspaces.agentScope(actor, parsed.data.workspaceID)
+    const runIDs = await reachableRuns(app, actor, parsed.data.workspaceID)
     const [sessions, files] = await Promise.all([
-      app.engine.listSessions({ ...(term ? { q: term } : {}), limit, offset: 0 }, admin ? undefined : actor.id),
+      app.engine.listSessions(
+        { ...(term ? { q: term } : {}), limit, offset: 0 },
+        admin ? undefined : actor.id,
+        scope,
+        app.projects.hiddenSessions(actor),
+      ),
       artifacts.search({
         q: term,
         limit,
@@ -26,21 +33,40 @@ export function searchHandlers(app: Builder.Info, artifacts: Artifacts.Service) 
         ...(runIDs === undefined ? {} : { runIDs }),
       }),
     ])
+    const allowed = new Set(
+      app.workspaces.visible(
+        "agent",
+        app.engine.summaries().map((agent) => agent.id),
+        actor,
+        parsed.data.workspaceID,
+      ),
+    )
     const agents = app.engine
       .summaries()
       .filter(
         (agent) =>
-          !needle || agent.name.toLowerCase().includes(needle) || agent.description.toLowerCase().includes(needle),
+          allowed.has(agent.id) &&
+          app.grants.mayUse(agent.id, actor) &&
+          (!needle || agent.name.toLowerCase().includes(needle) || agent.description.toLowerCase().includes(needle)),
       )
       .slice(0, limit)
     const runs = await app.engine.store.getRuns([...new Set(files.items.map((hit) => hit.runID))])
-    const visibleFiles = files.items.filter((hit) => {
+    const scopedFiles = app.workspaces.scoped("run", files.items, (hit) => hit.runID, actor, parsed.data.workspaceID)
+    await app.projects.index(runs.values())
+    const visibleFiles = scopedFiles.filter((hit) => {
       if (admin) return true
       const run = runs.get(hit.runID)
-      return run !== undefined && Access.canManage(run.userID ?? null, actor)
+      return run !== undefined && app.workspaces.mayReadRun(run, actor)
     })
     return Http.json({
-      conversations: sessions.items,
+      conversations: app.workspaces.scoped(
+        "agent",
+        // Conversations from before an agent was shared stay their creator's.
+        sessions.items.filter((session) => !app.personalAgents.sealedRun(session, actor.id)),
+        (session) => session.agentID,
+        actor,
+        parsed.data.workspaceID,
+      ),
       agents,
       files: visibleFiles.map((hit) => ({
         runID: hit.runID,

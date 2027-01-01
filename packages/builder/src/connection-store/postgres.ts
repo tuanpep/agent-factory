@@ -10,7 +10,18 @@ import type { Filter, Record, Store } from "../connection-store"
 import { Revision } from "../revision"
 import type { SecretBox } from "../secret-box"
 
-const STEPS = [ConnectionMigration.schema]
+const UNIQUE_VIOLATION = "23505"
+
+const STEPS = [
+  ConnectionMigration.schema,
+  // One connection per scheme and owner, so two servers cannot both store one and leave a revoked scheme working.
+  `CREATE UNIQUE INDEX toolbox_connection_one
+     ON toolbox_connection (toolbox_id, auth_scheme_id, scope, coalesce(owner_id, ''));`,
+  // An agent connection belongs to that agent's principal. The original check allowed only personal and shared.
+  `ALTER TABLE toolbox_connection DROP CONSTRAINT IF EXISTS toolbox_connection_scope_check;
+   ALTER TABLE toolbox_connection
+     ADD CONSTRAINT toolbox_connection_scope_check CHECK (scope IN ('personal', 'shared', 'agent'));`,
+]
 
 export const migration: Migrations.Plan = { scope: "connection", steps: STEPS }
 
@@ -180,7 +191,7 @@ export function connect(sql: SQL): Store {
       return rows[0] ? readConnection(rows[0]) : undefined
     },
     async create(record) {
-      const rows: { revision: number }[] = await sql`INSERT INTO toolbox_connection (
+      const rows: { revision: number }[] | undefined = await sql`INSERT INTO toolbox_connection (
           id, toolbox_id, auth_scheme_id, scope, status, owner_id, secret_owner_id, env_fallback, secret_name,
           client_id, client_secret_key_id, client_secret_alg, client_secret_nonce, client_secret_ciphertext,
           access_token_key_id, access_token_alg, access_token_nonce, access_token_ciphertext,
@@ -199,7 +210,11 @@ export function connect(sql: SQL): Store {
           ${JSON.stringify(record.scopes)}::text::json, ${record.tokenExpiresAt}::timestamptz,
           ${JSON.stringify(record.fingerprint)}::text::json, ${record.disabled},
           ${record.createdAt}::timestamptz, ${record.updatedAt}::timestamptz
-        ) RETURNING revision::int AS revision`
+        ) RETURNING revision::int AS revision`.catch((cause: unknown) => {
+        if ((cause as { errno?: string }).errno === UNIQUE_VIOLATION) return undefined
+        throw cause
+      })
+      if (!rows) throw new Revision.ConflictError("A connection for this scheme already exists", undefined)
       return { value: record, revision: rows[0]!.revision }
     },
     async update(record, expectedRevision) {

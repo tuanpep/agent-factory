@@ -59,7 +59,19 @@ export interface SessionFileScope {
   id: string
 }
 
+/** One stored file, wherever it hangs: a run's artifact or a conversation's upload. */
+export interface FileRef {
+  id: string
+  runID?: string
+  sessionID?: string
+  filename: string
+  sizeBytes: number
+  createdAt: string
+}
+
 export interface Store {
+  /** Every file that can be read, for the retention policy. */
+  inventory(): Promise<FileRef[]>
   reserve(input: Reservation, expiresAt: number): Promise<Row>
   ready(runID: string, id: string, expiresAt: number, signal?: AbortSignal): Promise<boolean>
   list(runID: string): Promise<Artifact.Info[]>
@@ -132,7 +144,29 @@ export function memory(now = Date.now): Store {
     return Math.max(0, ...versions) + 1
   }
 
+  const iso = (time: number) => new Date(time).toISOString()
   return {
+    inventory: async () => [
+      ...[...ids.values()]
+        .filter((row) => row.status === "ready")
+        .map((row) => ({
+          id: row.info.id,
+          runID: row.runID,
+          ...(row.sessionID ? { sessionID: row.sessionID } : {}),
+          filename: row.info.filename,
+          sizeBytes: row.info.sizeBytes,
+          createdAt: iso(row.created),
+        })),
+      ...[...sessionFiles.values()]
+        .filter((entry) => entry.cleanupOrder === undefined)
+        .map((entry) => ({
+          id: entry.info.id,
+          sessionID: entry.sessionID,
+          filename: entry.info.filename,
+          sizeBytes: entry.info.sizeBytes,
+          createdAt: iso(entry.created),
+        })),
+    ],
     async reserve(input, expiresAt) {
       const { id, runID, step, callID, filename, mediaType, sizeBytes, digest } = input
       const execution = JSON.stringify([runID, step, callID])

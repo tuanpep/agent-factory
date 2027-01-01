@@ -1,5 +1,6 @@
 "use client";
 
+import { AgUi } from "@xone/contracts/ag-ui";
 import { Client } from "@xone/contracts/client";
 import type { Agent } from "@xone/contracts/agent";
 import { client } from "@/modules/auth/client";
@@ -24,6 +25,8 @@ import { SEARCH_DEBOUNCE_MS } from "./use-debounced-value";
 import { fromInfo, type RunView } from "./run-state";
 
 const RETRY_MS = 1000;
+/** What run history lists. */
+const standalone = { topLevel: "true", sessionless: "true" } as const;
 /** Delay after a run ends to pick up the title its concurrent model call may still be writing. */
 const TITLE_REFRESH_MS = 1500;
 
@@ -52,11 +55,13 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     pinnedAgentIDs: [],
     revision: 0,
   });
+  const [defaultAgent, setDefaultAgent] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
   const [sessionsLoading, setSessionsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [historyCursor, setHistoryCursor] = useState<string | null>(null);
   const [conversation, setConversation] = useState<{
     id: string;
     loading: boolean;
@@ -392,23 +397,27 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
       while (!finished && !controller.signal.aborted) {
         let received = false;
         await client.run
-          .events(runID, {
+          .agUi(runID, {
             after: seq.current.get(runID) ?? 0,
             signal: controller.signal,
-            onEvent(event) {
+            onEvent(item) {
               if (controller.signal.aborted) return;
               if (!received) {
                 received = true;
                 markReconnecting(runID, false);
               }
+              if (item.seq !== undefined) {
+                if (item.seq <= (seq.current.get(runID) ?? 0)) return;
+                seq.current.set(runID, item.seq);
+              }
+              const event = AgUi.fact(item.event);
+              if (!event) return;
               if (!RunTimeline.isStored(event)) {
                 pending.push(event);
                 frame ??= requestAnimationFrame(() => flush());
                 return;
               }
-              if (event.seq <= (seq.current.get(runID) ?? 0)) return;
-              seq.current.set(runID, event.seq);
-              if (event.type === "run.finished") {
+              if (event.type === "run.finished" || AgUi.terminal(item.event)) {
                 finished = true;
                 finishedRuns.current.add(runID);
                 // The title the model wrote arrives after the run started.
@@ -520,16 +529,9 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
           if (current()) setLoading(false);
         }),
       client.run
-        .list()
-        .then((infos) => {
-          if (current())
-            show(
-              infos
-                .filter(
-                  (info) => !info.parentRunID && info.status === "running",
-                )
-                .reverse(),
-            );
+        .list({ status: "running", topLevel: "true", limit: 100 })
+        .then((page) => {
+          if (current()) show(page.items.toReversed());
         })
         .catch(report),
       refreshSessions().catch(report),
@@ -539,21 +541,42 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
           if (current()) setPreferences(found);
         })
         .catch(() => undefined),
+      client.settings
+        .get()
+        .then((found) => {
+          if (current()) setDefaultAgent(found.defaultAgent);
+        })
+        .catch(() => undefined),
     ]);
   }, [show, refreshSessions]);
 
   const loadHistory = useCallback(async () => {
     try {
-      const infos = await client.run.list();
+      const page = await client.run.list(standalone);
       if (!mounted.current) return;
-      show(
-        infos.filter((info) => !info.parentRunID && !info.sessionID).reverse(),
-      );
+      show(page.items.toReversed());
+      setHistoryCursor(page.nextCursor);
       setHistoryLoaded(true);
     } catch (cause) {
       if (mounted.current) setHistoryError(errorMessage(cause));
     }
   }, [show]);
+
+  const loadMoreHistory = useCallback(async () => {
+    if (!historyCursor) return;
+    setHistoryError(null);
+    try {
+      const page = await client.run.list({
+        ...standalone,
+        cursor: historyCursor,
+      });
+      if (!mounted.current) return;
+      show(page.items.toReversed());
+      setHistoryCursor(page.nextCursor);
+    } catch (cause) {
+      if (mounted.current) setHistoryError(errorMessage(cause));
+    }
+  }, [historyCursor, show]);
 
   const loadConversation = useCallback(async () => {
     const version = ++conversationVersion.current;
@@ -676,6 +699,24 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     [sessionID, show, refreshSessions],
   );
 
+  /** Regenerates a turn, or sends it again edited, in a new branch. Answers with the branch's session ID. */
+  const branch = useCallback(
+    async (runID: string, task?: string) => {
+      if (!sessionID) throw new Error("Only a chat can be branched");
+      const made = await client.session.branch(sessionID, {
+        runID,
+        ...(task === undefined ? {} : { task }),
+      });
+      if (mounted.current) {
+        setCurrentSession(made.session);
+        setSessions((current) => [made.session, ...current]);
+      }
+      show([made.run]);
+      void refreshSessions().catch(() => undefined);
+      return made.session.id;
+    },
+    [sessionID, show, refreshSessions],
+  );
   const open = useCallback(
     async (runID: string) => {
       const info = await client.run.get(runID);
@@ -700,7 +741,10 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
   );
   const answer = useCallback(
     (runID: string, requestID: string, text: string) =>
-      settledOr(requestID, client.run.input(runID, { requestID, answer: text })),
+      settledOr(
+        requestID,
+        client.run.input(runID, { requestID, answer: text }),
+      ),
     [],
   );
   const loadRules = useCallback(async () => {
@@ -741,6 +785,8 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     sessionsLoading,
     error,
     historyError,
+    hasMoreHistory: historyCursor !== null,
+    loadMoreHistory,
     historyLoading: history && !historyLoaded && !historyError,
     reloadHistory: () => {
       setHistoryError(null);
@@ -768,9 +814,11 @@ export function useAgentRuns(sessionID: string | null, history: boolean) {
     updateSession,
     deleteSession,
     pinnedAgentIDs: preferences.pinnedAgentIDs,
+    defaultAgent,
     updatePreferences,
     refreshArtifacts,
     start,
+    branch,
     cancel,
     reply,
     answer,

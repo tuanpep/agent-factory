@@ -1,6 +1,6 @@
 export * as Formats from "./formats"
 
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { inflateRawSync } from "node:zlib"
 
@@ -84,27 +84,40 @@ export function isZip(content: Uint8Array) {
 export function unpackSkill(content: Uint8Array): SkillFolder {
   const entries = readZip(content)
   const keys = [...entries.keys()].filter((key) => !key.endsWith("/")).toSorted()
-  const skillKey = keys.find((key) => key === "SKILL.md" || /^[^/]+\/SKILL\.md$/.test(key))
+  const skillKey = keys.includes("SKILL.md") ? "SKILL.md" : keys.find((key) => /^[^/]+\/SKILL\.md$/.test(key))
   if (!skillKey) throw new Errors.Cli("The skill zip has no SKILL.md at its root or inside its folder")
   const prefix = skillKey.includes("/") ? skillKey.slice(0, skillKey.indexOf("/") + 1) : ""
-  const files: SkillFolder["files"] = []
-  for (const key of keys) {
-    if (key === skillKey) continue
-    if (!key.startsWith(prefix)) throw new Errors.Cli(`'${key}' is not beside SKILL.md in the skill folder`)
-    const name = key.slice(prefix.length)
-    if (!name || name.includes("/")) throw new Errors.Cli(`Attached file '${key}' must sit flat beside SKILL.md`)
-    files.push({ name, content: entries.get(key)! })
-  }
+  const files = keys
+    .filter((key) => key !== skillKey)
+    .map((key) => {
+      if (!key.startsWith(prefix)) throw new Errors.Cli(`'${key}' is not inside the skill folder of SKILL.md`)
+      return { name: key.slice(prefix.length), content: entries.get(key)! }
+    })
+  const [issue] = Manifest.skillFileIssues(files.map((file) => file.name))
+  if (issue) throw new Errors.Cli(`Attached file '${files[issue.index]!.name}': ${issue.message}`)
   return { markdown: new TextDecoder().decode(entries.get(skillKey)!), files }
 }
 
-/** Write an exported skill zip as a folder with SKILL.md and its attached files beside it. */
+/** Write an exported skill zip as a folder with SKILL.md and its attached files under it. */
 export async function writeSkillFolder(content: Uint8Array, target: string, cwd = process.cwd()) {
+  // Unpacking checks every name, so nothing is written for a zip with a path that would leave the folder.
   const folder = unpackSkill(content)
   const directory = path.resolve(cwd, target)
-  await mkdir(directory, { recursive: true })
-  await writeFile(path.join(directory, "SKILL.md"), folder.markdown)
-  await Promise.all(folder.files.map((file) => writeFile(path.join(directory, file.name), file.content)))
+  const files = [{ name: "SKILL.md", content: folder.markdown }, ...folder.files]
+  // A link already inside the target would carry a write outside it.
+  for (const file of files) {
+    const segments = file.name.split("/")
+    for (const depth of segments.keys()) {
+      const inside = segments.slice(0, depth + 1).join("/")
+      const found = await lstat(path.join(directory, inside)).catch(() => undefined)
+      if (found?.isSymbolicLink()) throw new Errors.Cli(`Cannot write the skill: '${inside}' is a symbolic link`)
+    }
+  }
+  for (const file of files) {
+    const destination = path.join(directory, file.name)
+    await mkdir(path.dirname(destination), { recursive: true })
+    await writeFile(destination, file.content)
+  }
 }
 
 async function parseSkillPath(resolved: string, label: string): Promise<Result> {
@@ -112,23 +125,16 @@ async function parseSkillPath(resolved: string, label: string): Promise<Result> 
     throw new Errors.Cli(`Cannot read skill '${label}': ${message(cause)}`)
   })
   if (info.isDirectory()) {
-    const entries = await readdir(resolved, { withFileTypes: true })
-    const skill = entries.find((entry) => entry.name === "SKILL.md")
-    if (!skill)
+    const names = await listFolder(resolved)
+    if (!names.includes("SKILL.md"))
       return { ok: false, errors: [{ path: ["SKILL.md"], message: "The skill folder needs a SKILL.md file" }] }
     const markdown = await readText(path.join(resolved, "SKILL.md"), path.join(label, "SKILL.md"))
     const files: Manifest.SkillFile[] = []
-    for (const entry of entries.toSorted((a, b) => a.name.localeCompare(b.name))) {
-      if (entry.name === "SKILL.md") continue
-      if (!entry.isFile())
-        return {
-          ok: false,
-          errors: [{ path: ["files", entry.name], message: "Attached files sit flat beside SKILL.md" }],
-        }
-      const bytes = await readFile(path.join(resolved, entry.name)).catch((cause: unknown) => {
-        throw new Errors.Cli(`Cannot read skill file '${entry.name}': ${message(cause)}`)
+    for (const name of names.filter((entry) => entry !== "SKILL.md")) {
+      const bytes = await readFile(path.join(resolved, name)).catch((cause: unknown) => {
+        throw new Errors.Cli(`Cannot read skill file '${name}': ${message(cause)}`)
       })
-      files.push({ name: entry.name, content: Buffer.from(bytes).toString("base64") })
+      files.push({ name, content: Buffer.from(bytes).toString("base64") })
     }
     return parseFrontmatter("skill", markdown, path.join(label, "SKILL.md"), files)
   }
@@ -146,6 +152,25 @@ async function parseSkillPath(resolved: string, label: string): Promise<Result> 
   if (path.extname(resolved).toLowerCase() === ".json")
     return parseJson("skill", new TextDecoder().decode(content), label)
   return parseFrontmatter("skill", new TextDecoder().decode(content), label, [])
+}
+
+/**
+ * Every file under a skill folder as a relative POSIX path. Links are refused, never followed. `.git` is left out: it is
+ * not part of the skill, and its config can hold credentials.
+ */
+async function listFolder(root: string, prefix = ""): Promise<string[]> {
+  const listed = await readdir(path.join(root, prefix), { withFileTypes: true })
+  const entries = listed.filter((entry) => entry.name !== ".git")
+  const found = await Promise.all(
+    entries.map(async (entry) => {
+      const name = prefix + entry.name
+      if (entry.isSymbolicLink()) throw new Errors.Cli(`Skill file '${name}' is a symbolic link; copy the file instead`)
+      if (entry.isDirectory()) return listFolder(root, `${name}/`)
+      if (!entry.isFile()) throw new Errors.Cli(`Skill file '${name}' is not a regular file`)
+      return [name]
+    }),
+  )
+  return found.flat().toSorted((a, b) => a.localeCompare(b))
 }
 
 async function readText(resolved: string, label: string) {
@@ -184,15 +209,6 @@ function parseStructured(kind: "policy" | "agent", text: string, file: string): 
 
 function parseFrontmatter(kind: "skill" | "prompt", text: string, file: string, files: Manifest.SkillFile[]): Result {
   const { front, body } = splitFrontmatter(text, file)
-  if (front.metadata !== null && typeof front.metadata === "object" && !Array.isArray(front.metadata)) {
-    const allowed = new Set(["version", "category", "xone-id"])
-    const unknown = Object.keys(front.metadata as Record<string, unknown>).filter((key) => !allowed.has(key))
-    if (unknown.length)
-      return {
-        ok: false,
-        errors: unknown.map((key) => ({ path: ["metadata", key], message: `Unrecognized key: "${key}"` })),
-      }
-  }
   return kind === "skill" ? checkSchema("skill", { ...front, body, files }) : checkSchema("prompt", { ...front, body })
 }
 

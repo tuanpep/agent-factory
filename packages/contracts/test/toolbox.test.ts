@@ -818,6 +818,8 @@ describe("Toolbox contracts", () => {
         },
       ],
     })
+    expect(Toolbox.Assertion.parse({ status: 200 })).toEqual({ status: 200 })
+    expect(Toolbox.Assertion.safeParse({ status: 99 }).success).toBe(false)
     expect(spec.tests).toEqual([
       {
         operation: "get_order",
@@ -993,5 +995,46 @@ describe("Toolbox contracts", () => {
       method: "POST",
       path: "/api/toolboxes/:toolboxID/fork",
     })
+  })
+
+  test("parses composite tools, mapping values and default spec lists", () => {
+    const spec = Toolbox.Spec.parse({
+      name: "travel",
+      prefix: "travel",
+    })
+    expect(spec.composites).toEqual([])
+    const composite = Toolbox.Composite.parse({
+      name: "rebook_flight",
+      description: "Change an existing flight booking to the cheapest matching alternative.",
+      parameters: {
+        type: "object",
+        additionalProperties: false,
+        required: ["bookingID"],
+        properties: { bookingID: { type: "string", description: "Existing booking identifier." } },
+      },
+      steps: [
+        {
+          id: "booking",
+          operation: "get_booking",
+          input: { booking_id: { input: "$.bookingID" } },
+          successCriteria: [{ status: 200 }, { path: "$.status", equals: "CONFIRMED" }],
+        },
+        {
+          id: "change",
+          operation: "change_booking",
+          input: {
+            booking_id: { input: "$.bookingID" },
+            fare_id: { step: "booking", output: "$.fareId" },
+            dry_run: { const: false },
+          },
+        },
+      ],
+      output: { pnr: { step: "change", output: "$.pnr" } },
+    })
+    expect(composite.timeoutMs).toBe(30_000)
+    expect(composite.steps[0]?.input).toEqual({ booking_id: { input: "$.bookingID" } })
+    expect(Toolbox.Value.safeParse({ step: "booking", status: true }).success).toBe(true)
+    expect(Toolbox.Composite.safeParse({ ...composite, steps: [] }).success).toBe(false)
+    expect(Toolbox.Composite.safeParse({ ...composite, risk: "read" }).success).toBe(false)
   })
 })

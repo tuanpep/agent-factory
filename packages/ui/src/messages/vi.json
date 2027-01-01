@@ -84,7 +84,8 @@
       "refusal": "Mô hình từ chối trả lời",
       "context": "Đã dừng: nội dung bắt buộc không vừa ngữ cảnh của mô hình",
       "criteria_unmet": "Đã xong: chưa đạt tiêu chí hoàn thành",
-      "criteria_unverified": "Đã xong: chưa kiểm tra được tiêu chí hoàn thành"
+      "criteria_unverified": "Đã xong: chưa kiểm tra được tiêu chí hoàn thành",
+      "output_limit": "Bị cắt: đã đạt giới hạn đầu ra"
     },
     "waiting": {
       "approval": "Đang chờ phê duyệt",
@@ -97,8 +98,14 @@
       "title": "Cần cho phép",
       "prompt": "Trợ lý muốn chạy {tool} trên {resources}. Cho phép?",
       "noResources": "không có tài nguyên cụ thể",
-      "approve": "Cho phép một lần",
+      "approve": "Phê duyệt",
       "reject": "Từ chối",
+      "change": "Đổi yêu cầu này",
+      "sendReject": "Gửi từ chối",
+      "sendChange": "Gửi thay đổi",
+      "instruction": "Chỉ dẫn",
+      "instructionPlaceholder": "Nói với trợ lý việc cần làm thay thế",
+      "changeNeeded": "Hãy sửa giá trị hoặc viết một chỉ dẫn.",
       "approveAlways": "Cho phép trong lượt này",
       "options": "Chi tiết và tùy chọn cấp quyền",
       "scope": "Nếu chính sách cho phép, cấp quyền cho công cụ và các tài nguyên được liệt kê đến hết lượt chạy.",
@@ -113,7 +120,9 @@
       "edited": "Bạn đã sửa tham số. Chưa có gì được gửi. Cho phép để gửi đúng nội dung đang hiển thị.",
       "hiddenValue": "*** là giá trị được ẩn. Hãy giữ nguyên.",
       "editNote": "Nội dung sửa sẽ được kiểm tra trước, sau đó bạn sẽ được hỏi lại để cho phép.",
-      "checkEdit": "Kiểm tra nội dung sửa"
+      "checkEdit": "Kiểm tra nội dung sửa",
+      "requestedByApp": "Do một ứng dụng yêu cầu",
+      "requestedByAppFrom": "Do ứng dụng của {toolbox} yêu cầu"
     },
     "arguments": "Tham số",
     "output": "Kết quả",
@@ -202,7 +211,8 @@
       }
     },
     "subagent": {
-      "running": "Đã giao cho {agent}",
+      "running": "{agent} vẫn đang chạy",
+      "delegated": "Đã giao cho {agent}",
       "finished": "{agent} xong: {status} · {tokens} token",
       "open": "Mở lượt chạy"
     },
@@ -280,5 +290,15 @@
         "cancelled": "Đã huỷ."
       }
     }
+  },
+  "TaskList": {
+    "items": "Công việc",
+    "status": {
+      "open": "Cần làm",
+      "doing": "Đang làm",
+      "done": "Xong",
+      "dropped": "Đã bỏ"
+    },
+    "tainted": "Đầu vào không đáng tin cậy đã ảnh hưởng đến danh sách này."
   }
 }

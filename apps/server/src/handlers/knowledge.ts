@@ -10,7 +10,21 @@ export function knowledgeHandlers(app: Builder.Info) {
   const knowledge = app.knowledge
   return (
     new Hono()
-      .get(Api.routes.knowledge.list.path, async (c) => Http.json(await knowledge.list(Middleware.actorOf(c))))
+      .get(Api.routes.knowledge.list.path, async (c) => {
+        const query = Http.query(c.req.raw, Api.routes.knowledge.list.query)
+        if ("response" in query) return query.response
+        const actor = Middleware.actorOf(c)
+        const listed = await knowledge.list(actor)
+        const allowed = new Set(
+          app.workspaces.visible(
+            "knowledge",
+            listed.map((item) => item.id),
+            actor,
+            query.data.workspaceID,
+          ),
+        )
+        return Http.json(listed.filter((item) => allowed.has(item.id)))
+      })
       .post(Api.routes.knowledge.create.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.knowledge.create.body)
         if ("response" in input) return input.response
@@ -110,6 +124,15 @@ export function knowledgeHandlers(app: Builder.Info) {
           Middleware.actorOf(c),
         )
         return text === undefined ? Http.error("not_found", "No document with that ID") : Http.json({ text })
+      })
+      .post(Api.routes.knowledge.retryIndexing.path, async (c) => {
+        const retried = await knowledge.retryIndexing(
+          c.req.param("knowledgeBaseID"),
+          c.req.param("documentID"),
+          Middleware.actorOf(c),
+        )
+        if (!retried) return Http.error("not_found", "No document with that ID")
+        return "errors" in retried ? Http.error("bad_request", errorsText(retried.errors)) : Http.json(retried.document)
       })
       .delete(Api.routes.knowledge.removeDocument.path, async (c) => {
         const removed = await knowledge.removeDocument(

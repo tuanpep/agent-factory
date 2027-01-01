@@ -125,34 +125,43 @@ const textbox = (dialog: HTMLElement) =>
     name: t.memoryText,
   }) as HTMLTextAreaElement;
 
+// No race: several full Mantine renders and role queries, about 0.7 s idle and over 5 s on a loaded machine.
+const SLOW_RENDER = 20_000;
+
 describe("memory panel", () => {
-  it("shows the latest entry after a stale edit instead of overwriting it", async () => {
-    const api = server(entry());
-    await open();
-    const dialog = await edit();
-    api.elsewhere({ text: "Prefers aisle seats" });
-    fireEvent.change(textbox(dialog), { target: { value: "My stale draft" } });
-    click(t.memorySave, dialog);
+  it(
+    "shows the latest entry after a stale edit instead of overwriting it",
+    async () => {
+      const api = server(entry());
+      await open();
+      const dialog = await edit();
+      api.elsewhere({ text: "Prefers aisle seats" });
+      fireEvent.change(textbox(dialog), {
+        target: { value: "My stale draft" },
+      });
+      click(t.memorySave, dialog);
 
-    await within(dialog).findByText(t.memoryConflict);
-    expect(textbox(dialog).value).toBe("Prefers aisle seats");
-    expect(api.writes()).toEqual([
-      {
-        method: "PATCH",
-        url: `/api/memory/${entry().id}`,
-        body: { text: "My stale draft", expectedRevision: 1 },
-      },
-    ]);
+      await within(dialog).findByText(t.memoryConflict);
+      expect(textbox(dialog).value).toBe("Prefers aisle seats");
+      expect(api.writes()).toEqual([
+        {
+          method: "PATCH",
+          url: `/api/memory/${entry().id}`,
+          body: { text: "My stale draft", expectedRevision: 1 },
+        },
+      ]);
 
-    // Saving again is made against the revision now on screen.
-    fireEvent.change(textbox(dialog), { target: { value: "Prefers aisle" } });
-    click(t.memorySave, dialog);
-    await waitFor(() => expect(api.writes()).toHaveLength(2));
-    expect(api.writes()[1]!.body).toEqual({
-      text: "Prefers aisle",
-      expectedRevision: 2,
-    });
-  });
+      // Saving again is made against the revision now on screen.
+      fireEvent.change(textbox(dialog), { target: { value: "Prefers aisle" } });
+      click(t.memorySave, dialog);
+      await waitFor(() => expect(api.writes()).toHaveLength(2));
+      expect(api.writes()[1]!.body).toEqual({
+        text: "Prefers aisle",
+        expectedRevision: 2,
+      });
+    },
+    SLOW_RENDER,
+  );
 
   it("reloads instead of approving text the user has not seen", async () => {
     const api = server(entry({ status: "pending" }));

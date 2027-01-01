@@ -11,7 +11,7 @@ type Init = { body?: unknown };
 
 /**
  * Calls the MFA, passkey and step-up auth routes through the app's session fetch wrapper.
- * Keep in step with `packages/contracts/src/api.ts`; these methods live here because the
+ * Keep in step with `packages/contracts/src/api/identity.ts`; these methods live here because the
  * claimed app paths do not include the shared contracts client.
  */
 export function authMethods(doFetch: typeof fetch) {

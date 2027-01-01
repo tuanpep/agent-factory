@@ -136,6 +136,36 @@ it.each([
       fields: "x",
       digest: "x",
       scorer: "x",
+      task: "x",
+      // Scorer agreement.
+      percent: 1,
+      agreed: 1,
+      labelled: 1,
+      falsePass: 1,
+      falseFail: 1,
+      // MCP sign-in.
+      email: "x",
+      host: "x",
+      hosts: "x",
+      tier: "x",
+      // Shared examples, earned autonomy and the portfolio.
+      answer: "x",
+      note: "x",
+      runs: 1,
+      needed: 1,
+      reversals: 1,
+      approved: 1,
+      up: 1,
+      down: 1,
+      // Fixed process diagrams and the agent inventory.
+      path: "x",
+      row: 1,
+      problem: "x",
+      added: 1,
+      updated: 1,
+      skipped: 1,
+      // MCP app review.
+      size: 1,
     }),
   );
   expect(failed).toEqual([]);

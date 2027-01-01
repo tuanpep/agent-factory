@@ -3,6 +3,7 @@ export * as Search from "./search"
 import { z } from "zod"
 
 import { Agent } from "./agent"
+import { Id } from "./id"
 import { Artifact } from "./artifact"
 import { Session } from "./session"
 
@@ -11,6 +12,7 @@ export const Query = z.object({
   q: z.string().trim().min(1).max(200).optional(),
   /** Maximum results per group. */
   limit: z.coerce.number().int().min(1).max(50).optional(),
+  workspaceID: Id.Workspace.optional(),
 })
 export type Query = z.infer<typeof Query>
 

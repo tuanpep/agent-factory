@@ -24,6 +24,16 @@ const STEPS = [
     SET info = (info - 'model') || jsonb_build_object('models', jsonb_build_array(info->'model'))
     WHERE info ? 'model' AND NOT (info ? 'models');`,
   `ALTER TABLE model_provider ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;`,
+  // Image and file input used to be guessed from the model name, on by default. Records what was guessed for the
+  // OpenAI-compatible models stored then, once, so they keep it; an unrecorded model no longer gets it.
+  `UPDATE model_provider
+    SET info = info || jsonb_build_object('capabilities', (
+      SELECT coalesce(jsonb_object_agg(model, '{"vision": true}'::jsonb), '{}'::jsonb)
+      FROM jsonb_array_elements_text(info->'models') AS model
+      WHERE model !~* '(^|[-_/])(embedding|whisper|tts|moderation|text-|davinci|babbage|curie|ada)([-_/]|$)'
+        AND model !~* 'gpt-3\\.5|gpt-4($|-(0|3|5|1|2|preview))|o1-(mini|preview)'
+    ))
+    WHERE coalesce(info->>'kind', 'openai-compatible') = 'openai-compatible' AND NOT (info ? 'capabilities');`,
 ]
 
 export const migration: Migrations.Plan = { scope: "provider", steps: STEPS }

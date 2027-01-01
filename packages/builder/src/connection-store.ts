@@ -71,7 +71,7 @@ export function seal(
   field: SealedField,
   plaintext: string,
 ): Promise<SecretBox.Sealed> {
-  return box.seal(record.id, location(record, field), plaintext)
+  return box.seal(record.id, location(record, field), plaintext, "connection")
 }
 
 /** Open one sealed connection value; ciphertext moved to another connection, owner or field is refused. */
@@ -81,7 +81,7 @@ export function open(
   field: SealedField,
   sealed: SecretBox.Sealed,
 ): Promise<string> {
-  return box.open(record.id, location(record, field), sealed)
+  return box.open(record.id, location(record, field), sealed, "connection")
 }
 
 function location(record: Pick<Record, "ownerID">, field: SealedField) {
@@ -116,6 +116,14 @@ export function memory(): Store {
       return found ? clone(found.value) : undefined
     },
     async create(record) {
+      const taken = sorted().find(
+        ({ value }) =>
+          value.toolboxID === record.toolboxID &&
+          value.authSchemeID === record.authSchemeID &&
+          value.scope === record.scope &&
+          value.ownerID === record.ownerID,
+      )
+      if (taken) throw new Revision.ConflictError("A connection for this scheme already exists", cloneEntry(taken))
       const entry = { value: clone(record), revision: 1 }
       records.set(record.id, entry)
       return cloneEntry(entry)

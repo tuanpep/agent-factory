@@ -133,7 +133,7 @@ async function setup() {
     id,
     version: 1,
     spec: input,
-    hash: Hash.sha256(input),
+    hash: Hash.toolboxSpec(input),
     status: "published",
     note: null,
     revertedFrom: null,
@@ -145,6 +145,7 @@ async function setup() {
   await toolboxes.create(head, version)
   await toolboxes.saveMaintainers(head, [admin.id])
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry,
     files: FileStore.memory(),
@@ -205,7 +206,7 @@ describe("builder change request lifecycle", () => {
       title: "Updated title",
       spec: { description: "Better lookup." },
     })
-    expect(updated.change.hash).toBe(Hash.sha256(updated.change.spec))
+    expect(updated.change.hash).toBe(Hash.toolboxSpec(updated.change.spec))
 
     const stale = await ctx.builder.toolboxes.updateChange(
       toolboxID,
@@ -403,7 +404,7 @@ describe("builder change request lifecycle", () => {
         sources: [{ operations: [{ description: "Contributor lookup." }] }],
       },
     })
-    expect(rebased.change.hash).toBe(Hash.sha256(rebased.change.spec))
+    expect(rebased.change.hash).toBe(Hash.toolboxSpec(rebased.change.spec))
 
     const noop = await ctx.builder.toolboxes.rebaseChange(
       toolboxID,

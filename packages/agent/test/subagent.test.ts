@@ -36,7 +36,8 @@ function setup(
   // One model for the engine: the child's requests (its system prompt) go to the child's script.
   const routed: Model.Info = {
     id: "scripted",
-    generate: (request) => (String(request.messages[0]?.content ?? "").startsWith("Research.") ? child : parent).model.generate(request),
+    generate: (request) =>
+      (String(request.messages[0]?.content ?? "").startsWith("Research.") ? child : parent).model.generate(request),
   }
   const lead: Template = parentTemplate ?? {
     name: "lead",
@@ -650,7 +651,8 @@ describe("subagents", () => {
     const child = ScriptedModel.create([{ text: "Child resumed.", usage: { input: 50, output: 5, total: 55 } }])
     const routed: Model.Info = {
       id: "scripted",
-      generate: (request) => (String(request.messages[0]?.content ?? "").startsWith("Research.") ? child : parent).model.generate(request),
+      generate: (request) =>
+        (String(request.messages[0]?.content ?? "").startsWith("Research.") ? child : parent).model.generate(request),
     }
     const engine = Engine.create({
       model: routed,
@@ -722,6 +724,38 @@ describe("subagents", () => {
     const started = ctx.events.find((event) => event.type === "subagent.started")!
     const child = await ctx.engine.store.get(started.childRunID)
     expect(child).toMatchObject({ status: "failed", answer: result.answer })
+  })
+
+  test("an untrusted message queued before a handoff moves to the child and taints it", async () => {
+    const ctx = setup(
+      [
+        {
+          calls: [
+            {
+              name: "task",
+              arguments: { agent: "researcher", description: "handoff", prompt: "Solve it.", mode: "handoff" },
+            },
+          ],
+        },
+      ],
+      [{ text: "Child." }, { text: "Child again." }, { text: "Follow-up." }],
+      { ruleset: { "*": "allow", task: "ask" } },
+    )
+    const session = await ctx.engine.createSession()
+    ctx.engine.subscribeAll((event) => {
+      if (event.type !== "permission.asked") return
+      void ctx.engine
+        .start({ task: "webhook body", sessionID: session.id, tainted: true })
+        .then(() => ctx.engine.permission.reply(event.request.id, "once"))
+    })
+    const result = await ctx.engine.run({ task: "Take over", sessionID: session.id })
+
+    expect(result.status).toBe("completed")
+    const childID = ctx.events.find((event) => event.type === "subagent.started")!.childRunID
+    expect((await ctx.engine.store.messages(childID))?.map((message) => message.content)).toContain("webhook body")
+    expect((await ctx.engine.store.lastCheckpoint(childID))?.tainted).toBe(true)
+    const next = await ctx.engine.run({ task: "carry on", sessionID: session.id })
+    expect((await ctx.engine.store.lastCheckpoint(next.runID))?.tainted).toBe(true)
   })
 
   test("handoff runs the child in the parent's session with its conversation", async () => {
@@ -845,7 +879,8 @@ describe("subagents", () => {
     const child = ScriptedModel.create([{ text: "Child resumed." }])
     const routed: Model.Info = {
       id: "scripted",
-      generate: (request) => (String(request.messages[0]?.content ?? "").startsWith("Research.") ? child : parent).model.generate(request),
+      generate: (request) =>
+        (String(request.messages[0]?.content ?? "").startsWith("Research.") ? child : parent).model.generate(request),
     }
     const engine = Engine.create({
       model: routed,
@@ -966,7 +1001,8 @@ describe("subagents", () => {
     const child = ScriptedModel.create([])
     const routed: Model.Info = {
       id: "scripted",
-      generate: (request) => (String(request.messages[0]?.content ?? "").startsWith("Research.") ? child : parent).model.generate(request),
+      generate: (request) =>
+        (String(request.messages[0]?.content ?? "").startsWith("Research.") ? child : parent).model.generate(request),
     }
     const engine = Engine.create({
       model: routed,
@@ -1059,4 +1095,17 @@ describe("PermissionPolicy.strictest", () => {
     // Over-strict on purpose: both sides allow this, but the merged map cannot express the overlap.
     expect(check("docs/a.md")).toBe("ask")
   })
+})
+
+test("a caller's span is recorded on the run it asked for, and not on a delegated run", async () => {
+  const ctx = setup([delegateCall("researcher"), { text: "Lead done." }], [{ text: "Found it." }])
+  const traceLink = { traceId: "4bf92f3577b34da6a3ce929d0e0e4736", spanId: "00f067aa0ba902b7" }
+  const result = await ctx.engine.run({ task: "go", traceLink })
+
+  const started = ctx.events.filter((event) => event.type === "run.started")
+  expect(started.map((event) => [event.runID === result.runID, event.traceLink])).toEqual([
+    [true, traceLink],
+    [false, undefined],
+  ])
+  expect(JSON.stringify([ctx.parent.requests, ctx.child.requests])).not.toContain(traceLink.traceId)
 })

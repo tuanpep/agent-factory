@@ -42,6 +42,7 @@ async function setup(
   const runs = options.runs ?? Store.memory()
   const scripted = ScriptedModel.create(options.script ?? [])
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents,
     registry: RegistryStore.memory(),
     files: FileStore.memory(),
@@ -491,10 +492,12 @@ test.skipIf(!url)("PostgreSQL trigger store: due claim compare-and-swap and agen
     rateLimitPerMinute: 60,
     maxConcurrentRuns: 5,
     requireSignature: false,
+    session: { mode: "continue" as const, sessionID: Id.create("session"), whenBusy: "queue" as const },
     createdAt: now,
     updatedAt: now,
   }
   await store.create({ trigger, secretHash: null, nextRunAt: "2026-01-01T09:00:00.000Z" })
+  expect((await store.get(trigger.id))?.session).toEqual(trigger.session)
   const due = await store.due(now)
   expect(due).toHaveLength(1)
   expect(await store.claim(trigger.id, due[0]!.dueAt, "2026-01-01T09:01:00.000Z", now)).toBe(true)

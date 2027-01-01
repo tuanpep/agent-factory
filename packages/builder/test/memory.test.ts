@@ -199,6 +199,7 @@ async function setup(script: ScriptedModel.Reply[]) {
   const scripted = ScriptedModel.create(script)
   const memoryStore = MemoryStore.memory()
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),
@@ -378,6 +379,7 @@ describe("agent memory", () => {
     const toolboxes = ToolboxStore.memory()
     const boot = async () =>
       Builder.create(await Config.load({ directory }), {
+        newInstallMode: "observe",
         agents,
         registry: RegistryStore.memory(),
         files: FileStore.memory(),

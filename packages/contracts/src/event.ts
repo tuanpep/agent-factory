@@ -2,6 +2,8 @@ export * as Event from "./event"
 
 import { z } from "zod"
 
+import { Id } from "./id"
+
 import { Completion } from "./completion"
 import { Connection } from "./connection"
 import { ContextBudget } from "./context-budget"
@@ -10,6 +12,8 @@ import { Memory } from "./memory"
 import { Permission } from "./permission"
 import { Presentation } from "./presentation"
 import { Run } from "./run"
+import { Spend } from "./spend"
+import { TaskList } from "./task-list"
 import { TokenUsage } from "./token-usage"
 import { Transform } from "./transform"
 import { Toolbox } from "./toolbox"
@@ -31,7 +35,15 @@ export type NotRun = z.infer<typeof NotRun>
  * Events record facts only; views are built by folding them.
  */
 export const Info = z.discriminatedUnion("type", [
-  z.object({ ...base, type: z.literal("run.started"), task: z.string(), agent: z.string(), model: z.string() }),
+  z.object({
+    ...base,
+    type: z.literal("run.started"),
+    task: z.string(),
+    agent: z.string(),
+    model: z.string(),
+    /** The caller's span, when the request that started the run named one. */
+    traceLink: Run.TraceLink.optional(),
+  }),
   z.object({
     ...base,
     type: z.literal("run.resumed"),
@@ -50,7 +62,14 @@ export const Info = z.discriminatedUnion("type", [
     step: z.number().int(),
     /** The model's own text: its plan before tool calls, or the final answer. */
     text: z.string().nullable(),
-    finishReason: z.string().nullable(),
+    /** Provider stop reasons are normalized when parsed; older events may hold a provider's raw word. */
+    finishReason: z
+      .string()
+      .nullable()
+      .transform((reason) => Run.normalizeFinishReason(reason))
+      .pipe(Run.FinishReason.nullable()),
+    /** The reply reached the output limit and the next step carries its text on: both are parts of one answer. */
+    continues: z.literal(true).optional(),
     usage: TokenUsage.Info.nullable(),
     /** The model that answered this step: a fallback when the selected one could not. Older events lack it. */
     model: z.string().optional(),
@@ -69,6 +88,8 @@ export const Info = z.discriminatedUnion("type", [
     resources: z.array(z.string()).optional(),
     pin: Toolbox.ToolPin.optional(),
     connections: z.array(Permission.ConnectionRef).optional(),
+    /** Set when an MCP app asked for the call, not the model. */
+    origin: z.literal("app").optional(),
   }),
   z.object({ ...base, type: z.literal("permission.asked"), request: Permission.Request }),
   z.object({ ...base, type: z.literal("connection.required"), request: Connection.Request }),
@@ -80,6 +101,9 @@ export const Info = z.discriminatedUnion("type", [
     outcome: Connection.Outcome,
     /** The connection that satisfied the ask, when the outcome is `connected`. */
     connectionID: z.string().optional(),
+    /** The user who declined, when a person did and is known. */
+    repliedBy: z.string().optional(),
+    via: Wait.Via.optional(),
   }),
   z.object({
     ...base,
@@ -97,6 +121,7 @@ export const Info = z.discriminatedUnion("type", [
     remembered: z.boolean().optional(),
     /** The user who answered, when a person did and is known. */
     repliedBy: z.string().optional(),
+    via: Wait.Via.optional(),
     /** True when the edit changed the call, so this reply authorized nothing and the call is asked about again. */
     invalidated: z.boolean().optional(),
     /**
@@ -127,7 +152,13 @@ export const Info = z.discriminatedUnion("type", [
     /** The user who decided, when a person did. */
     repliedBy: z.string().optional(),
   }),
-  z.object({ ...base, type: z.literal("input.replied"), ...Permission.Answer.shape }),
+  z.object({
+    ...base,
+    type: z.literal("input.replied"),
+    ...Permission.Answer.shape,
+    repliedBy: z.string().optional(),
+    via: Wait.Via.optional(),
+  }),
   z.object({
     ...base,
     type: z.literal("tool.finished"),
@@ -159,6 +190,10 @@ export const Info = z.discriminatedUnion("type", [
       .optional(),
     /** Source passages a knowledge tool returned for this call. */
     citations: z.array(Knowledge.Citation).optional(),
+    /** The tool's stored MCP app, when it has one that may be shown. Older clients ignore it and show the text. */
+    app: z.object({ toolboxID: Id.Toolbox, resourceHash: z.string() }).optional(),
+    /** The server's structured result, kept only when nothing screened or shortened the output. */
+    structuredContent: z.unknown().optional(),
   }),
   z.object({
     ...base,
@@ -183,6 +218,14 @@ export const Info = z.discriminatedUnion("type", [
   }),
   z.object({ ...base, type: z.literal("memory.forgotten"), id: z.string(), namespace: z.string() }),
   z.object({ ...base, type: z.literal("context.compacted"), removedMessages: z.number().int() }),
+  /** A run saved its session's task list. The whole list as stored, after screening. */
+  z.object({
+    ...base,
+    type: z.literal("tasks.updated"),
+    step: z.number().int(),
+    callID: z.string(),
+    ...TaskList.Info.shape,
+  }),
   /** What a step's request holds and what was left out, recorded when the model's context window is known. */
   z.object({
     ...base,
@@ -239,6 +282,8 @@ export const Info = z.discriminatedUnion("type", [
     callID: z.string(),
     childRunID: z.string(),
     agent: z.string(),
+    /** Set when the delegating run did not wait for the child. */
+    background: z.literal(true).optional(),
   }),
   z.object({
     ...base,
@@ -251,11 +296,25 @@ export const Info = z.discriminatedUnion("type", [
   }),
   z.object({
     ...base,
+    type: z.literal("subagent.delivered"),
+    /** The step and call of the `task` call that started the child in the background. */
+    step: z.number().int(),
+    callID: z.string(),
+    childRunID: z.string(),
+    /** What the delegating model was given of the child's answer, after its checks. */
+    output: z.string(),
+    isError: z.boolean(),
+  }),
+  z.object({
+    ...base,
     type: z.literal("budget.exceeded"),
     step: z.number().int(),
     limit: z.enum(["tokens", "cost", "quota"]),
     used: z.number(),
     max: z.number(),
+    /** Which spending limit stopped the run, for a `quota`. */
+    scope: Spend.Scope.optional(),
+    window: Spend.Window.optional(),
   }),
   z.object({
     ...base,

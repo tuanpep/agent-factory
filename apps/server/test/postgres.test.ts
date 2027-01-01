@@ -37,7 +37,7 @@ import { SQL } from "bun"
 import { tmpDatabase, url } from "../../../packages/agent/test/lib/postgres"
 import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
 import { Server } from "../src/server"
-import { ADMIN, seedUser, tokenFor } from "./lib/client"
+import { ADMIN, seedUser, tokenFor, withCreateDefaults } from "./lib/client"
 
 function makeStores(databaseUrl: string) {
   const sql = Database.open(databaseUrl)
@@ -78,7 +78,7 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
   await setupSql.close()
   const one = makeStores(database.url)
   const two = makeStores(database.url)
-  await seedUser(one.identity, { ...ADMIN, role: "admin" })
+  const admin = await seedUser(one.identity, { ...ADMIN, role: "admin" })
   if (seed) await seed(one)
   const directories: string[] = []
   const started: { server: ReturnType<typeof Server.listen>; close: () => Promise<unknown> }[] = []
@@ -89,6 +89,7 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
     const files = FileStore.memory()
     const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: false })
     const application = await Server.compose(config, {
+      newInstallMode: "observe",
       runs: stores.runs,
       agents: stores.agents,
       registry: stores.registry,
@@ -111,8 +112,8 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
   const first = await listen(one)
   const second = await listen(two)
   const token = await tokenFor(first.url.origin, ADMIN.email, ADMIN.password)
-  const client = Client.create({ baseUrl: first.url.origin, token })
-  const secondClient = Client.create({ baseUrl: second.url.origin, token })
+  const client = withCreateDefaults(Client.create({ baseUrl: first.url.origin, token }), admin.account.id)
+  const secondClient = withCreateDefaults(Client.create({ baseUrl: second.url.origin, token }), admin.account.id)
   return {
     databaseUrl: database.url,
     first,
@@ -367,13 +368,14 @@ test.skipIf(!url)(
           VALUES (${serverID}, ${toolName}, 'echo', ${remoteName}, ${JSON.stringify(entry)}::text::json,
             ${JSON.stringify(entry)}::text::json, ${Tool.hash(entry)}, ${Tool.hash(entry)}, 'approved')`
       }
-      await PostgresAgentStore.connect(legacy).create(
-        AgentSpec.Info.parse({
-          id: agentID,
-          name: "assistant",
-          tools: [{ mcp: serverID, tools: ["ping", "add"] }],
-        }),
-      )
+      // Written as the legacy schema stored it: today's store names columns that schema does not have yet.
+      const agent = AgentSpec.Info.parse({
+        id: agentID,
+        name: "assistant",
+        tools: [{ mcp: serverID, tools: ["ping", "add"] }],
+      })
+      await legacy`INSERT INTO agent (id, name, spec)
+        VALUES (${agent.id}, ${agent.name}, ${JSON.stringify(agent)}::text::json)`
     } finally {
       await legacy.close()
     }
@@ -402,6 +404,7 @@ test.skipIf(!url)(
       const files = FileStore.memory()
       const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: false })
       const application = await Server.compose(config, {
+        newInstallMode: "observe",
         runs: stores.runs,
         agents: stores.agents,
         registry: stores.registry,
@@ -415,6 +418,8 @@ test.skipIf(!url)(
         model: ScriptedModel.create([]).model,
       })
       builder = application.builder
+      // The fixture's MCP server is on loopback, which egress refuses until an operator approves the host.
+      await builder.settings.update({ ...builder.settings.get(), egress: { approvedInternalHosts: ["127.0.0.1"] } })
       server = Server.listen(application, { port: 0 })
       const token = await tokenFor(server.url.origin, ADMIN.email, ADMIN.password)
       const client = Client.create({ baseUrl: server.url.origin, token })
@@ -518,7 +523,7 @@ test.skipIf(!url)(
       const secretValue = "legacy-orders-token"
       const keyring = { active: "k1", keys: { k1: Buffer.alloc(32, 7).toString("base64") } }
       const box = await SecretBox.create(keyring)
-      const sealed = await box.seal(ownerID, "ORDERS_TOKEN", secretValue)
+      const sealed = await box.seal(ownerID, "ORDERS_TOKEN", secretValue, "user-secret")
       const spec = Toolbox.Spec.parse({
         name: "orders",
         prefix: "orders",
@@ -590,8 +595,10 @@ test.skipIf(!url)(
 
       const secret = await secrets.get(connection.secretOwnerID!, connection.secret!)
       if (!secret) throw new Error("Expected the legacy secret row to stay in place")
-      expect(await box.open(connection.secretOwnerID!, connection.secret!, secret.sealed)).toBe(secretValue)
-      expect(await box.open(secret.ownerID, secret.name, secret.sealed)).toBe(secretValue)
+      expect(await box.open(connection.secretOwnerID!, connection.secret!, secret.sealed, "user-secret")).toBe(
+        secretValue,
+      )
+      expect(await box.open(secret.ownerID, secret.name, secret.sealed, "user-secret")).toBe(secretValue)
     } finally {
       await sql.close()
     }

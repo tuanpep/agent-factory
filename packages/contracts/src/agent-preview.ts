@@ -22,7 +22,7 @@ export const Requirement = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("connection"),
     authSchemeID: z.string(),
-    mode: z.enum(["shared", "per-user"]),
+    mode: z.enum(["shared", "per-user", "agent"]),
     /** `outdated` was authorized for an earlier definition of the auth scheme. */
     state: z.enum(["connected", "missing", "disabled", "unauthorized", "outdated"]),
   }),

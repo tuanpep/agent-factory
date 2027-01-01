@@ -316,6 +316,17 @@ describe("model-based guardrails", () => {
     expect(defaultReason.findings[0]?.reason).toBe("Classifier blocked the content.")
   })
 
+  test("a cut-off classifier reply is a failure, not a verdict", async () => {
+    const { model } = ScriptedModel.create([{ text: '{"allow":true}', finishReason: "length" }])
+    const guard = Guardrail.compile(
+      { type: "classifier", provider: PROVIDER, rubric: "Reject x.", stages: ["output"], onError: "block" },
+      { id: "grd_1", model },
+    )
+    const outcome = await Guard.evaluate([guard], { stage: "output", content: "content", runID: "run_1" })
+    expect(outcome.action).toBe("block")
+    expect(outcome.findings[0]?.reason).toContain("cut off")
+  })
+
   test("classifier and http failures follow the chosen onError failure mode", async () => {
     const classifier = {
       type: "classifier" as const,

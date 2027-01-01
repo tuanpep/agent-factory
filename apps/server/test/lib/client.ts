@@ -62,7 +62,19 @@ export async function tokenFor(
 export async function userSession(baseUrl: string, identity: IdentityStore.Store, input: SeedInput) {
   const seeded = await seedUser(identity, input)
   const token = await tokenFor(baseUrl, seeded.account.email, seeded.password)
-  return { ...seeded, token, client: Client.create({ baseUrl, token }) }
+  const client = withCreateDefaults(Client.create({ baseUrl, token }), seeded.account.id)
+  return { ...seeded, token, client }
+}
+
+/** Fresh installs enforce owner and purpose. Existing tests create agents with only a name. */
+export function withCreateDefaults<T extends ReturnType<typeof Client.create>>(client: T, ownerID: string): T {
+  const create = client.agent.create.bind(client.agent)
+  const createDraft = client.agent.createDraft.bind(client.agent)
+  const importAgent = client.agent.import.bind(client.agent)
+  client.agent.create = (input) => create({ ownerID, purpose: "Test agent.", ...input })
+  client.agent.createDraft = (input) => createDraft({ ownerID, purpose: "Test agent.", ...input })
+  client.agent.import = (input) => importAgent({ ownerID, purpose: "Test agent.", ...input })
+  return client
 }
 
 /** Seeds the standard admin account and returns an authenticated admin client. */

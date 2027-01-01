@@ -47,13 +47,13 @@ export const themeTokens = createTheme({
     fontFamily: adminFontStack,
     fontWeight: "600",
     sizes: {
-      /** Page title, 22/30. */
-      h1: { fontSize: "1.375rem", lineHeight: "1.36" },
-      /** Section title, 18/26. */
-      h2: { fontSize: "1.125rem", lineHeight: "1.44" },
-      h3: { fontSize: "1rem", lineHeight: "1.5" },
-      h4: { fontSize: "0.875rem", lineHeight: "1.57" },
-      h5: { fontSize: "0.875rem", lineHeight: "1.57" },
+      /** Page title, 20/28. */
+      h1: { fontSize: "1.25rem", lineHeight: "1.4" },
+      /** Section title, 16/24. */
+      h2: { fontSize: "1rem", lineHeight: "1.5" },
+      h3: { fontSize: "0.875rem", lineHeight: "1.57" },
+      h4: { fontSize: "0.8125rem", lineHeight: "1.54" },
+      h5: { fontSize: "0.8125rem", lineHeight: "1.54" },
       h6: { fontSize: "0.75rem", lineHeight: "1.5" },
     },
   },

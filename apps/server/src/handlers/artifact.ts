@@ -3,6 +3,7 @@ import { Artifacts } from "@xone/builder/artifacts"
 import type { Builder } from "@xone/builder/builder"
 import { Api } from "@xone/contracts/api"
 import type { Artifact } from "@xone/contracts/artifact"
+import type { Auth } from "@xone/contracts/auth"
 import { Hono } from "hono"
 
 import { Middleware } from "../auth/middleware"
@@ -20,7 +21,7 @@ export function artifactHandlers(
       const since = timeSince(query.data.time)
       const actor = Middleware.actorOf(c)
       const admin = Access.isAdmin(actor)
-      const runIDs = admin ? undefined : (await app.engine.store.listByUser(actor.id)).map((run) => run.id)
+      const runIDs = await reachableRuns(app, actor, query.data.workspaceID)
       const result = await artifacts
         .search({
           ...(query.data.q ? { q: query.data.q } : {}),
@@ -36,10 +37,11 @@ export function artifactHandlers(
       if (result instanceof Response) return result
       const hitRunIDs = [...new Set(result.items.map((hit) => hit.runID))]
       const runs = await app.engine.store.getRuns(hitRunIDs)
+      await app.projects.index(runs.values())
       const visibleItems = result.items.filter((hit) => {
         if (admin) return true
         const run = runs.get(hit.runID)
-        return run !== undefined && Access.canManage(run.userID ?? null, actor)
+        return run !== undefined && app.workspaces.mayReadRun(run, actor)
       })
       return Http.json(
         {
@@ -70,7 +72,8 @@ export function artifactHandlers(
       if (found instanceof Response) return found
       if (!found) return Http.error("not_found", "No ready artifact with that ID")
       const run = await app.engine.store.get(found.runID)
-      if (!run || !Access.canManage(run.userID ?? null, actor))
+      if (run) await app.projects.index([run])
+      if (!run || !app.workspaces.mayReadRun(run, actor))
         return Http.error("not_found", "No ready artifact with that ID")
       const { token, expiresAt } = artifacts.link(
         artifactID,
@@ -94,6 +97,29 @@ export function artifactHandlers(
         return downloadResponse(file.info, file.blob)
       })
     })
+}
+
+/** The runs whose artifacts this caller may search, or undefined for all of them. */
+export async function reachableRuns(
+  app: Builder.Info,
+  actor: Auth.Actor,
+  workspaceID?: string,
+): Promise<string[] | undefined> {
+  const store = app.engine.store
+  const reachable = app.workspaces.reach("run", actor, workspaceID)
+  if (!Access.isAdmin(actor)) {
+    const own = [...(await store.getRuns(await store.runIDsByUser(actor.id))).values()]
+    const shared = await Promise.all(app.projects.memberSessions(actor.id).map((id) => app.engine.sessionRuns(id)))
+    const mine = await app.projects.readable(own, actor)
+    return [...new Set([...mine, ...shared.flat()].map((run) => run.id))].filter(reachable)
+  }
+  const narrowed = (workspaceID ?? app.workspaces.requested()) !== undefined && app.workspaces.enforced()
+  const hidden = new Set(app.personalAgents.hiddenIDs(actor.id))
+  if (!narrowed && !hidden.size && !app.personalAgents.any()) return undefined
+  return (await store.list(10_000))
+    .filter((run) => !hidden.has(run.agentID) && !app.personalAgents.sealedRun(run, actor.id))
+    .map((run) => run.id)
+    .filter(reachable)
 }
 
 export function downloadResponse(info: Artifact.Info, blob: Blob) {

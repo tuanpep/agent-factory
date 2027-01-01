@@ -69,6 +69,8 @@ export type RunCallValue = {
     agent: string;
     status?: RunStatusValue;
     usage?: { total: number };
+    /** Its call is answered at once, so the child may still run after the call is done. */
+    background?: boolean;
   };
 };
 
@@ -336,7 +338,12 @@ export function RunCall({
                   status: t(`status.${child.status}`),
                   tokens: child.usage?.total ?? 0,
                 })
-              : t("subagent.running", { agent: child.agent })}
+              : t(
+                  state === "running" || child.background
+                    ? "subagent.running"
+                    : "subagent.delegated",
+                  { agent: child.agent },
+                )}
           </Text>
           {onOpenRun && (
             <Tooltip label={t("subagent.open")}>

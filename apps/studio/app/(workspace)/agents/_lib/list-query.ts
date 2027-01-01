@@ -13,6 +13,7 @@ export type AgentListQuery = {
   status: StatusFilter;
   category?: string;
   sort: AgentSort;
+  owner?: "unconfirmed";
 };
 
 export const defaultAgentListQuery: AgentListQuery = {
@@ -32,11 +33,13 @@ export function parseAgentListQuery(params: URLSearchParams): AgentListQuery {
   const status = readParam(params, "status");
   const category = readParam(params, "category");
   const sort = readParam(params, "sort");
+  const owner = readParam(params, "owner");
   return {
     ...(q ? { q } : {}),
     status: status && isStatus(status) ? status : "all",
     ...(category ? { category } : {}),
     sort: sort && isSort(sort) ? sort : "name",
+    ...(owner === "unconfirmed" ? { owner } : {}),
   };
 }
 
@@ -47,6 +50,7 @@ export function serializeAgentListQuery(query: AgentListQuery): string {
   if (query.status !== "all") params.set("status", query.status);
   if (query.category) params.set("category", query.category);
   if (query.sort !== "name") params.set("sort", query.sort);
+  if (query.owner === "unconfirmed") params.set("owner", "unconfirmed");
   return params.toString();
 }
 
@@ -56,6 +60,7 @@ export function activeFilterCount(query: AgentListQuery): number {
     query.status !== "all",
     Boolean(query.category),
     query.sort !== "name",
+    query.owner === "unconfirmed",
   ].filter(Boolean).length;
 }
 

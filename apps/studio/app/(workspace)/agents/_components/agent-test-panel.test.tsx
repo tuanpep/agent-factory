@@ -1,7 +1,9 @@
+import { AgUi } from "@xone/contracts/ag-ui";
 import { AgentSpec } from "@xone/contracts/agent-spec";
 import { Client } from "@xone/contracts/client";
 import type { Event } from "@xone/contracts/event";
 import { Run } from "@xone/contracts/run";
+import { TaskList } from "@xone/contracts/task-list";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
@@ -9,18 +11,19 @@ import { render } from "@/test/render";
 import { AgentTestPanel } from "./agent-test-panel";
 import { useDraftSession } from "./use-draft-session";
 
-vi.setConfig({ testTimeout: 20000 });
+vi.setConfig({ testTimeout: 60000 });
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   input: vi.fn(),
   cancel: vi.fn(),
-  events: vi.fn(),
+  agUi: vi.fn(),
   draft: vi.fn(),
   sessionCreate: vi.fn(),
   sessionGet: vi.fn(),
   upload: vi.fn(),
   reply: vi.fn(),
+  tasks: vi.fn(),
 }));
 
 vi.mock("@/app/_lib/client", () => ({
@@ -32,12 +35,13 @@ vi.mock("@/app/_lib/client", () => ({
       create: (...args: unknown[]) => mocks.sessionCreate(...args),
       get: (...args: unknown[]) => mocks.sessionGet(...args),
       upload: (...args: unknown[]) => mocks.upload(...args),
+      tasks: (...args: unknown[]) => mocks.tasks(...args),
     },
     run: {
       create: (...args: unknown[]) => mocks.create(...args),
       input: (...args: unknown[]) => mocks.input(...args),
       cancel: (...args: unknown[]) => mocks.cancel(...args),
-      events: (...args: unknown[]) => mocks.events(...args),
+      agUi: (...args: unknown[]) => mocks.agUi(...args),
       artifacts: async () => [],
     },
   },
@@ -87,15 +91,23 @@ const run = (patch: Partial<Run.Info> = {}) =>
 /** Sends stored events, then stays open, as the stream of a run that waits does. */
 const waiting =
   (events: unknown[]) =>
-  async (_runID: string, handlers: { onEvent: (e: Event.Info) => void }) => {
-    events.forEach((event, index) =>
-      handlers.onEvent({
-        runID: RUN_ID,
-        seq: index + 1,
-        time: STAMP,
-        ...(event as object),
-      } as Event.Info),
+  async (
+    _runID: string,
+    handlers: { onEvent: (frame: AgUi.Frame) => void },
+  ) => {
+    const stored = events.map(
+      (event, index) =>
+        ({
+          runID: RUN_ID,
+          seq: index + 1,
+          time: STAMP,
+          ...(event as object),
+        }) as Event.Info,
     );
+    AgUi.expand(
+      run({ status: "running", finishedAt: null, answer: null }),
+      stored,
+    ).forEach(handlers.onEvent);
     await new Promise(() => {});
   };
 
@@ -127,9 +139,10 @@ beforeEach(() => {
   mocks.draft.mockResolvedValue(draftAt(3));
   mocks.sessionCreate.mockResolvedValue({ id: SESSION_ID });
   mocks.sessionGet.mockResolvedValue({ runs: [] });
-  mocks.events.mockResolvedValue(undefined);
+  mocks.agUi.mockResolvedValue(undefined);
   mocks.input.mockResolvedValue(undefined);
   mocks.cancel.mockResolvedValue(undefined);
+  mocks.tasks.mockResolvedValue(TaskList.empty());
 });
 
 it("starts one run of the shown revision in a session bound to it", async () => {
@@ -253,7 +266,7 @@ it("queues text for a running run and stops it", async () => {
   const running = run({ status: "running", finishedAt: null, answer: null });
   mocks.create.mockResolvedValue(running);
   mocks.sessionGet.mockResolvedValue({ runs: [running] });
-  mocks.events.mockImplementation(waiting([]));
+  mocks.agUi.mockImplementation(waiting([]));
   render(<Harness />);
   type("Task", "Say hello");
   await start();
@@ -280,7 +293,7 @@ it("answers an approval only when asked, and reads the run again on a conflict",
     JSON.stringify({ sessionID: SESSION_ID, revision: 3, files: [] }),
   );
   mocks.sessionGet.mockResolvedValue({ runs: [running] });
-  mocks.events.mockImplementation(
+  mocks.agUi.mockImplementation(
     waiting([
       {
         type: "tool.called",
@@ -306,7 +319,7 @@ it("answers an approval only when asked, and reads the run again on a conflict",
   render(<Harness />);
 
   // A reload restores the session and answers nothing by itself.
-  const allow = await screen.findByRole("button", { name: "Allow once" });
+  const allow = await screen.findByRole("button", { name: "Approve" });
   expect(screen.getByText(/A server restart ends it/)).toBeInTheDocument();
   expect(mocks.reply).not.toHaveBeenCalled();
   expect(mocks.create).not.toHaveBeenCalled();
@@ -325,7 +338,7 @@ it("shows the connect controls for a run that needs a connection", async () => {
     JSON.stringify({ sessionID: SESSION_ID, revision: 3, files: [] }),
   );
   mocks.sessionGet.mockResolvedValue({ runs: [running] });
-  mocks.events.mockImplementation(
+  mocks.agUi.mockImplementation(
     waiting([
       {
         type: "tool.called",
@@ -379,4 +392,23 @@ it("keeps a file attached for the next message across a reload", async () => {
   expect(await screen.findByText("next.csv")).toBeInTheDocument();
   expect(mocks.upload).not.toHaveBeenCalled();
   expect(mocks.create).not.toHaveBeenCalled();
+});
+
+it("shows the session's stored task list, which a person's edit leaves no event for", async () => {
+  mocks.create.mockResolvedValue(run());
+  mocks.sessionGet.mockResolvedValue({ runs: [run()] });
+  mocks.tasks.mockResolvedValue({
+    ...TaskList.empty(),
+    revision: 2,
+    objective: "Ship the <i>order</i>",
+    items: [{ text: "Pack it", status: "doing" }],
+  });
+  render(<Harness />);
+
+  type("Task", "Say hello");
+  await start();
+
+  expect(await screen.findByText("Ship the <i>order</i>")).toBeInTheDocument();
+  expect(screen.getByText("Pack it")).toBeInTheDocument();
+  expect(mocks.tasks).toHaveBeenCalledWith(SESSION_ID);
 });

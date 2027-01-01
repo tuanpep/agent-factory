@@ -45,6 +45,8 @@ async function setup(
   script: ScriptedModel.Reply[],
   model?: Model.Info,
   backing?: { runs: Store.Store; files: FileStore.Store; artifacts: ArtifactStore.Store },
+  /** Enforces governance once a second person has approved the assistant. */
+  enforce = false,
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-server-"))
   const config = await Config.load({ directory })
@@ -53,6 +55,7 @@ async function setup(
   const artifacts = Artifacts.create({ store, files, writes: true })
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
@@ -100,6 +103,14 @@ async function setup(
     adminActor,
   )
   if (!("spec" in assistant)) throw new Error("The test agent did not compile")
+  if (enforce) {
+    await app.approvals.approve(
+      `${assistant.spec.id}.1`,
+      {},
+      { ...adminActor, id: Id.create("user"), name: "Second" },
+    )
+    await app.settings.update({ ...app.settings.get(), governance: { mode: "enforce" } })
+  }
   return {
     app,
     application,
@@ -189,6 +200,7 @@ test.skipIf(!url || !s3)(
     const rollback = Artifacts.create({ store: PostgresArtifactStore.connect(reopened), files, writes: false })
     const server = Server.listen(
       await Server.compose(before.config, {
+        newInstallMode: "observe",
         agents: AgentStore.memory(),
         registry: RegistryStore.memory(),
         files,
@@ -255,43 +267,39 @@ test("runs record a server-set origin that a client cannot spoof", async () => {
   await follow(ctx.client, keyRun.id, 0, (event) => event.type === "run.finished")
 })
 
-test("an unattended run rejects an ask by default and waits when configured", async () => {
-  const ctx = await setup(writeScript())
-  const created = await ctx.client.agentKey.create(ctx.assistantID, { name: "CI" })
-  const keyed = Client.create({ baseUrl: ctx.url, token: created.key })
-  const rejected = await keyed.run.create({ task: "write a report" })
-  const rejectedEvents = await follow(ctx.client, rejected.id, 0, (event) => event.type === "run.finished")
+test("an unattended run rejects an ask when the agent has no owner, and waits when it does", async () => {
+  const rejected = await setup(writeScript())
+  const rejectedKey = await rejected.client.agentKey.create(rejected.assistantID, { name: "CI" })
+  const rejectedRun = await Client.create({ baseUrl: rejected.url, token: rejectedKey.key }).run.create({
+    task: "write a report",
+  })
+  const rejectedEvents = await follow(rejected.client, rejectedRun.id, 0, (event) => event.type === "run.finished")
   expect(rejectedEvents.find((event) => event.type === "permission.replied")).toMatchObject({
     reply: "reject",
     timedOut: false,
     unattended: true,
   })
-  expect(rejectedEvents.find((event) => event.type === "tool.finished")).toMatchObject({
-    approval: "rejected",
-    output: expect.stringContaining("unattended"),
-  })
   expect(rejectedEvents.at(-1)).toMatchObject({ type: "run.finished", status: "completed" })
-  expect(await ctx.client.run.artifacts(rejected.id)).toEqual([])
+  expect(await rejected.client.run.artifacts(rejectedRun.id)).toEqual([])
 
-  const waiting = await setup(writeScript())
-  await waiting.client.settings.update({
-    ...(await waiting.client.settings.get()),
-    unattended: { onAsk: "wait" },
-  })
-  const waitingKey = await waiting.client.agentKey.create(waiting.assistantID, { name: "CI" })
-  const keyedWaiting = Client.create({ baseUrl: waiting.url, token: waitingKey.key })
-  const waited = await keyedWaiting.run.create({ task: "write a report" })
+  const ctx = await setup(writeScript())
+  const adminID = (await ctx.identity.listUsers()).find((account) => account.role === "admin")!.id
+  const record = await ctx.client.agent.record(ctx.assistantID)
+  await ctx.client.agent.updateRecord(ctx.assistantID, { ownerID: adminID, expectedRevision: record.revision })
+  const created = await ctx.client.agentKey.create(ctx.assistantID, { name: "CI" })
+  const keyed = Client.create({ baseUrl: ctx.url, token: created.key })
+  const waited = await keyed.run.create({ task: "write a report" })
   const waitedEvents: Event.Streamed[] = []
-  await waiting.client.run.events(waited.id, {
+  await ctx.client.run.events(waited.id, {
     onEvent(event) {
       waitedEvents.push(event)
-      if (event.type === "permission.asked") void waiting.client.permission.reply(event.request.id, "once")
+      if (event.type === "permission.asked") void ctx.client.permission.reply(event.request.id, "once")
     },
   })
   const waitedReply = waitedEvents.find((event) => event.type === "permission.replied")
   expect(waitedReply).toMatchObject({ reply: "once", timedOut: false })
   expect(waitedReply).not.toHaveProperty("unattended")
-  const [artifact] = await waiting.client.run.artifacts(waited.id)
+  const [artifact] = await ctx.client.run.artifacts(waited.id)
   expect(artifact).toMatchObject({ filename: "r.md" })
 })
 
@@ -323,7 +331,7 @@ test("a run starts at once, streams, and a permission reply lets the write happe
   })
   await expect(ctx.client.run.download("run_other", artifact!.id)).rejects.toMatchObject({ status: 404 })
   expect(await ctx.client.run.get(run.id)).toMatchObject({ status: "completed", steps: 2 })
-  expect((await ctx.client.run.list()).map((item) => item.id)).toEqual([run.id])
+  expect((await ctx.client.run.list()).items.map((item) => item.id)).toEqual([run.id])
 })
 
 test("ask_user waits for an answer posted to the run input route", async () => {
@@ -580,24 +588,22 @@ test("a missing required output file is nudged once and then recorded as a warni
   })
 })
 
-test("always with remember saves a rule that can be listed and forgotten", async () => {
-  const ctx = await setup([...writeScript(), ...writeScript()])
+test("always with remember does not cover a write", async () => {
+  const ctx = await setup([...writeScript(), ...writeScript()], undefined, undefined, true)
   const run = await ctx.client.run.create({ task: "write" })
   await follow(ctx.client, run.id, 0, (event) => {
     if (event.type === "permission.asked") void ctx.client.permission.reply(event.request.id, "always", undefined, true)
     return event.type === "run.finished"
   })
-  const rules = await ctx.client.permission.rules()
-  expect(rules).toMatchObject([{ tool: "write_file", pattern: "r.md", action: "allow" }])
-
-  // A later run is not asked again.
-  const again = await ctx.client.run.create({ task: "write" })
-  const events = await follow(ctx.client, again.id, 0, (event) => event.type === "run.finished")
-  expect(events.some((event) => event.type === "permission.asked")).toBe(false)
-
-  await ctx.client.permission.forget(rules[0]!.id)
   expect(await ctx.client.permission.rules()).toEqual([])
-  await expect(ctx.client.permission.forget(rules[0]!.id)).rejects.toMatchObject({ status: 404 })
+
+  // A later write still asks.
+  const again = await ctx.client.run.create({ task: "write" })
+  const events = await follow(ctx.client, again.id, 0, (event) => {
+    if (event.type === "permission.asked") void ctx.client.permission.reply(event.request.id, "once")
+    return event.type === "run.finished"
+  })
+  expect(events.some((event) => event.type === "permission.asked")).toBe(true)
 })
 
 test("memory API lists, approves, discards and deletes only the signed-in user's memories", async () => {
@@ -804,7 +810,7 @@ test("agent shared memory API is maintainer-only, seeds, edits, promotes and pur
 })
 
 test("only the run's user or an admin may see, answer or cancel its approvals and saved rules", async () => {
-  const ctx = await setup([...writeScript(), ...writeScript()])
+  const ctx = await setup([...writeScript(), ...writeScript()], undefined, undefined, true)
   const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test" })
   const bob = await userSession(ctx.url, ctx.identity, { email: "bob@example.test" })
 
@@ -821,13 +827,11 @@ test("only the run's user or an admin may see, answer or cancel its approvals an
 
   await alice.client.permission.reply(asked.request.id, "always", undefined, true)
   await follow(alice.client, run.id, asked.seq, (event) => event.type === "run.finished")
-  const [rule] = await alice.client.permission.rules()
-  expect(rule).toMatchObject({ userID: alice.account.id, tool: "write_file", pattern: "r.md" })
+  expect(await alice.client.permission.rules()).toEqual([])
   expect(await bob.client.permission.rules()).toEqual([])
-  expect(await ctx.client.permission.rules()).toHaveLength(1)
-  await expect(bob.client.permission.forget(rule!.id)).rejects.toMatchObject({ status: 404 })
+  expect(await ctx.client.permission.rules()).toEqual([])
 
-  // Alice's remembered approval does not cover Bob's run of the same agent; an admin may answer it.
+  // A write is asked again. An admin may answer Bob's run.
   const other = await bob.client.run.create({ task: "write" })
   const bobAsked = (await follow(bob.client, other.id, 0, (event) => event.type === "permission.asked")).at(
     -1,
@@ -836,9 +840,6 @@ test("only the run's user or an admin may see, answer or cancel its approvals an
   await ctx.client.permission.reply(bobAsked.request.id, "once")
   const finished = await follow(bob.client, other.id, bobAsked.seq, (event) => event.type === "run.finished")
   expect(finished.at(-1)).toMatchObject({ type: "run.finished", status: "completed" })
-
-  await alice.client.permission.forget(rule!.id)
-  expect(await ctx.client.permission.rules()).toEqual([])
 })
 
 test("only the run's user or an admin may read its run, session, events, artifacts and search hits", async () => {
@@ -862,7 +863,7 @@ test("only the run's user or an admin may read its run, session, events, artifac
   expect(a.session.userID).toBe(alice.account.id)
   expect(a.run.userID).toBe(alice.account.id)
 
-  expect((await alice.client.run.list()).map((run) => run.id)).toEqual([a.run.id])
+  expect((await alice.client.run.list()).items.map((run) => run.id)).toEqual([a.run.id])
   expect((await alice.client.session.list()).items.map((session) => session.id)).toEqual([a.session.id])
   expect((await alice.client.artifact.list()).items.map((item) => item.id)).toEqual([a.artifact.id])
   expect((await alice.client.search.query({ q: "r.md" })).files.map((item) => item.id)).toEqual([a.artifact.id])
@@ -876,7 +877,7 @@ test("only the run's user or an admin may read its run, session, events, artifac
   expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "completed" })
   expect(await (await alice.client.run.download(a.run.id, a.artifact.id)).text()).toBe("# hi")
 
-  expect((await bob.client.run.list()).map((run) => run.id)).toEqual([b.run.id])
+  expect((await bob.client.run.list()).items.map((run) => run.id)).toEqual([b.run.id])
   await expect(bob.client.run.get(a.run.id)).rejects.toMatchObject({ status: 404 })
   await expect(bob.client.run.events(a.run.id, { onEvent: () => {} })).rejects.toMatchObject({ status: 404 })
   await expect(bob.client.run.artifacts(a.run.id)).rejects.toMatchObject({ status: 404 })
@@ -892,7 +893,15 @@ test("only the run's user or an admin may read its run, session, events, artifac
   expect((await bob.client.search.query({ q: "r.md" })).files.map((item) => item.id)).toEqual([b.artifact.id])
   expect((await bob.client.search.query({ q: "Alice report" })).conversations).toEqual([])
 
-  expect((await ctx.client.run.list()).map((run) => run.id).sort()).toEqual([a.run.id, b.run.id].sort())
+  expect((await ctx.client.run.list()).items.map((run) => run.id).sort()).toEqual([a.run.id, b.run.id].sort())
+  const newest = await ctx.client.run.list({ limit: 1 })
+  expect(newest.items.map((run) => run.id)).toEqual([b.run.id])
+  const older = await ctx.client.run.list({ limit: 1, cursor: newest.nextCursor! })
+  expect(older.items.map((run) => run.id)).toEqual([a.run.id])
+  expect(older.nextCursor).toBeNull()
+  // A cursor never widens what a caller may see.
+  expect((await bob.client.run.list({ cursor: newest.nextCursor! })).items).toEqual([])
+  await expect(bob.client.run.list({ cursor: "not a cursor" })).rejects.toMatchObject({ status: 400 })
   expect((await ctx.client.session.list()).items.map((session) => session.id).sort()).toEqual(
     [a.session.id, b.session.id].sort(),
   )
@@ -1054,7 +1063,7 @@ test("legacy runs and sessions without an owner are admin-only", async () => {
     messages: [],
   })
 
-  expect(await alice.client.run.list()).toEqual([])
+  expect((await alice.client.run.list()).items).toEqual([])
   await expect(alice.client.run.get("run_legacy")).rejects.toMatchObject({ status: 404 })
   await expect(alice.client.run.events("run_legacy", { onEvent: () => {} })).rejects.toMatchObject({ status: 404 })
   await expect(alice.client.run.artifacts("run_legacy")).rejects.toMatchObject({ status: 404 })
@@ -1075,7 +1084,7 @@ test("legacy runs and sessions without an owner are admin-only", async () => {
   expect((await alice.client.search.query({ q: "legacy" })).conversations).toEqual([])
   expect((await alice.client.artifact.list()).total).toBe(0)
 
-  expect((await ctx.client.run.list()).map((run) => run.id)).toEqual(["run_legacy"])
+  expect((await ctx.client.run.list()).items.map((run) => run.id)).toEqual(["run_legacy"])
   expect((await ctx.client.run.get("run_legacy")).id).toBe("run_legacy")
   expect((await ctx.client.session.list()).items.map((session) => session.id)).toEqual(["session_legacy"])
   expect((await ctx.client.session.get("session_legacy")).session.id).toBe("session_legacy")
@@ -1947,7 +1956,11 @@ test("agent manifest routes export YAML with a lock, import drafts and enforce a
   expect(lockedManifest.lock.every((entry) => /^[0-9a-f]{64}$/.test(entry.hash))).toBe(true)
 
   const importPath = Api.routes.agent.import.path
-  const copy = await post(importPath, ctx.token, { manifest: { ...manifest, name: "copywriter" } })
+  const copy = await post(importPath, ctx.token, {
+    manifest: { ...manifest, name: "copywriter" },
+    ownerID: (await ctx.client.auth.me()).id,
+    purpose: "Test agent.",
+  })
   expect(copy.status).toBe(201)
   const copyAgent = (await copy.json()) as {
     id: string
@@ -2590,6 +2603,22 @@ test("scores for an agent and its runs are served through the API", async () => 
     source: "scorer",
   })
   expect(await ctx.client.agent.scores(created.id)).toEqual(scores)
+
+  const scoreID = scores[0]!.id
+  await ctx.client.run.labelScore(run.id, scoreID, { verdict: "pass" })
+  const label = await ctx.client.run.labelScore(run.id, scoreID, { verdict: "fail" })
+  expect(label).toMatchObject({ scoreID, runID: run.id, agentID: created.id, scorerID: "contains", verdict: "fail" })
+  expect(await ctx.client.agent.scoreLabels(created.id)).toEqual([label])
+  const other = await userSession(ctx.url, ctx.identity, { email: "labeller@example.test" })
+  expect(await other.client.agent.scoreLabels(created.id)).toEqual([])
+  await expect(other.client.run.labelScore(run.id, scoreID, { verdict: "pass" })).rejects.toMatchObject({
+    status: 404,
+  })
+  const feedback = await ctx.client.run.feedback(run.id, { rating: "up" })
+  await expect(ctx.client.run.labelScore(run.id, feedback.id, { verdict: "pass" })).rejects.toMatchObject({
+    status: 404,
+  })
+
   await expect(ctx.client.agent.scores(Id.create("agent"))).rejects.toMatchObject({ status: 404 })
   await expect(ctx.client.run.scores("run_missing")).rejects.toMatchObject({ status: 404 })
 })
@@ -3253,4 +3282,23 @@ test("a stale memory edit is a conflict, and deleting everything keeps the opt-o
   expect((await alice.client.memory.export()).memories).toEqual([])
   expect(await alice.client.memory.preferences()).toEqual({ optedOut: true })
   expect((await bob.client.memory.list()).map((entry) => entry.text)).toEqual(["Bob fact"])
+})
+
+test("branching a session copies its files, keeps the source, and is limited to its owner", async () => {
+  const ctx = await setup([{ text: "read" }, { text: "read again" }])
+  const session = await ctx.client.session.create({})
+  const file = await ctx.client.session.upload(session.id, new Blob(["a,b\n"], { type: "text/csv" }), "data.csv")
+  const first = await ctx.client.run.create({ task: "Check", sessionID: session.id, attachments: [file.id] })
+  await ctx.client.run.events(first.id, { onEvent: () => {} })
+
+  const branch = await ctx.client.session.branch(session.id, { runID: first.id, task: "Check again" })
+  await ctx.client.run.events(branch.run.id, { onEvent: () => {} })
+  expect(branch.session.branchedFrom).toMatchObject({ sessionID: session.id, runID: first.id })
+  expect(branch.run).toMatchObject({ sessionID: branch.session.id, task: "Check again" })
+  expect(branch.run.attachments).toHaveLength(1)
+  expect(branch.run.attachments![0]).not.toBe(file.id)
+  expect((await ctx.client.session.get(session.id)).runs.map((run) => run.id)).toEqual([first.id])
+  await expect(ctx.client.session.branch(session.id, { runID: branch.run.id })).rejects.toMatchObject({
+    status: 404,
+  })
 })

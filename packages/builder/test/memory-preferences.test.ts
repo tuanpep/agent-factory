@@ -92,6 +92,7 @@ async function setup(open: Opener, script: ScriptedModel.Reply[] = [], shared: M
       : {}),
   }
   const builder = await Builder.create(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),

@@ -10,6 +10,8 @@ export interface Policy {
   allowHosts?: readonly string[]
   /** Operator-managed approval records for internal destinations. Authors cannot set this. */
   approvedInternalHosts?: readonly string[]
+  /** The operator's last word on a destination, asked before it is resolved. It throws to refuse. */
+  gate?: (url: URL) => void
 }
 
 export interface Pinned {
@@ -27,6 +29,7 @@ export async function inspect(url: URL, policy: Policy = {}): Promise<Pinned> {
   if (url.protocol !== "http:" && url.protocol !== "https:")
     throw new Tool.Error(`Only http and https URLs work, not '${url.protocol}'.`)
   const host = bare(url.hostname)
+  policy.gate?.(url)
   if (!host) throw new Tool.Error("The URL has no host.")
   if (policy.allowHosts?.length && !policy.allowHosts.some((pattern) => matches(pattern, host)))
     throw new Tool.Error(`Host '${host}' is not allowed. Allowed hosts: ${policy.allowHosts.join(", ")}.`)
@@ -58,10 +61,25 @@ export function blocked(address: string): boolean {
   // Not an IP at all: refuse rather than guess.
   if (!groups) return true
   const first = groups[0]!
-  const mapped = groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff
-  if (mapped) return blockedV4([groups[6]! >> 8, groups[6]! & 255, groups[7]! >> 8, groups[7]! & 255])
-  if (groups.every((group) => group === 0)) return true
-  if (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1) return true
+  // The last 32 bits are the IPv4 target in IPv4-mapped (::ffff:0:0/96), SIIT (::ffff:0:0:0/96) and the
+  // deprecated IPv4-compatible (::/96) form, which also covers `::` and `::1` as 0.0.0.0/8.
+  const zeros = groups.slice(0, 4).every((group) => group === 0)
+  const translated =
+    zeros && ((groups[4] === 0 && (groups[5] === 0 || groups[5] === 0xffff)) || (groups[4] === 0xffff && !groups[5]))
+  if (translated) return blockedV4(embeddedV4(groups, 6))
+  // Teredo (2001::/32, RFC 4380) names a server and, with every bit inverted, a client: either one can be internal.
+  if (first === 0x2001 && groups[1] === 0) {
+    const client = embeddedV4(groups, 6).map((byte) => byte ^ 255)
+    return blockedV4(embeddedV4(groups, 2)) || blockedV4(client)
+  }
+  if (first === 0x64 && groups[1] === 0xff9b) {
+    // RFC 8215 local-use NAT64 (64:ff9b:1::/48): internal, and where it embeds IPv4 depends on the site.
+    if (groups[2] === 1) return true
+    // RFC 6052 well-known NAT64 (64:ff9b::/96): as internal as the IPv4 target in the last 32 bits.
+    if (groups.slice(2, 6).every((group) => group === 0)) return blockedV4(embeddedV4(groups, 6))
+  }
+  // 6to4 (2002::/16) carries its IPv4 endpoint right after the prefix.
+  if (first === 0x2002) return blockedV4(embeddedV4(groups, 1))
   return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 || (first & 0xff00) === 0xff00
 }
 
@@ -85,6 +103,11 @@ function blockedV4([a, b, c]: number[]) {
     (a === 198 && (b === 18 || b === 19)) ||
     a! >= 224
   )
+}
+
+/** The IPv4 address held in the two 16-bit groups starting at `at`. */
+function embeddedV4(groups: number[], at: number) {
+  return [groups[at]! >> 8, groups[at]! & 255, groups[at + 1]! >> 8, groups[at + 1]! & 255]
 }
 
 /** `all: true` returns every IPv4 and IPv6 answer the system resolver knows for the name. */

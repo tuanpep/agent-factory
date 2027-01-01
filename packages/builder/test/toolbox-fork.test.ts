@@ -107,6 +107,7 @@ async function setup(
   )
   const toolboxes = options.toolboxes ?? ToolboxStore.memory()
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry,
     files: FileStore.memory(),
@@ -161,7 +162,7 @@ async function seed(
     id,
     version: 1,
     spec: versions[0]!.spec,
-    hash: Hash.sha256(versions[0]!.spec),
+    hash: Hash.toolboxSpec(versions[0]!.spec),
     status: versions[0]!.status,
     note: null,
     revertedFrom: null,
@@ -179,7 +180,7 @@ async function seed(
         ...first,
         version,
         spec: entry.spec,
-        hash: Hash.sha256(entry.spec),
+        hash: Hash.toolboxSpec(entry.spec),
         status: entry.status,
         publishedAt: entry.status === "published" ? now : null,
       },

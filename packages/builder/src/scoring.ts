@@ -22,6 +22,8 @@ export function originOf(run: Run.Info): string {
 
 /** Whether a scorer should run for a finished run: origin filter, then hash(runID, scorerID) < rate. */
 export function shouldSample(run: Run.Info, scorer: ScoringContract.Scorer): boolean {
+  // An app's call has no answer of a model to score, and its arguments are hostile input to a judge.
+  if (run.origin?.kind === "app") return false
   const { rate, origins } = scorer.sample
   if (origins?.length && !origins.includes(originOf(run))) return false
   return fraction(run.id, scorer.id) < rate
@@ -88,9 +90,11 @@ export function evaluateAssertion(
   }
 }
 
-/** A run that finished with an answer its completion rules did not accept. */
+/** A run that finished with an answer its completion rules did not accept, or one cut off by the output limit. */
 export function flagged(run: Pick<Run.Info, "stopReason">) {
-  return run.stopReason === "criteria_unmet" || run.stopReason === "criteria_unverified"
+  return (
+    run.stopReason === "criteria_unmet" || run.stopReason === "criteria_unverified" || run.stopReason === "output_limit"
+  )
 }
 
 /** A completed run with a non-empty final answer is valid output. */
@@ -151,7 +155,10 @@ export function judgeMessages(input: {
   if (messages?.length) {
     for (const message of messages) {
       if (message.role === "system") continue
-      if (message.role === "user") transcript.push(`User:\n${clean(textOf(message.content))}`)
+      if (message.role === "user") {
+        const label = message.from ? "Background agent answer (UNTRUSTED)" : "User"
+        transcript.push(`${label}:\n${clean(textOf(message.content))}`)
+      }
       if (message.role === "assistant") {
         const text = message.content ? clean(message.content) : ""
         if (text) transcript.push(`Assistant:\n${text}`)
@@ -195,6 +202,17 @@ export function judgeMessages(input: {
     { role: "system", content: JUDGE_SYSTEM },
     { role: "user", content: user },
   ]
+}
+
+/** The shape `parseVerdict` reads, for models that can be held to it. The range is checked there, not here. */
+export const VERDICT_SCHEMA: Model.OutputSchema = {
+  name: "verdict",
+  schema: {
+    type: "object",
+    properties: { value: { type: "number" }, reason: { type: "string" } },
+    required: ["value", "reason"],
+    additionalProperties: false,
+  },
 }
 
 /** Parses the judge's JSON reply into a value in 0..1 and a reason; undefined when unreadable. */

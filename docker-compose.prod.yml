@@ -24,7 +24,8 @@ x-site: &site
 
 services:
   postgres:
-    image: postgres:17-alpine
+    # postgres:17-alpine with pgvector (deploy/postgres/Dockerfile), published by the Deploy workflow.
+    image: ghcr.io/tuanpep/agent-factory-postgres:17-pgvector0.8.7
     restart: unless-stopped
     command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=50"]
     environment:
@@ -72,6 +73,19 @@ services:
       MINIO_ROOT_PASSWORD: ${XONE_S3_SECRET_KEY}
       XONE_S3_BUCKET: ${XONE_S3_BUCKET:-xone-files}
     mem_limit: 128m
+    logging: *logging
+
+  # Optional OCR and table extraction for knowledge PDFs, off unless COMPOSE_PROFILES=ocr. It needs far more memory than
+  # the rest of the stack. Then set `knowledge.ocr.url` to http://docling:5001/v1/convert/source and add `docling` to
+  # `egress.approvedInternalHosts` in platform settings.
+  docling:
+    image: quay.io/docling-project/docling-serve-cpu:v1.43.0
+    profiles: [ocr]
+    restart: unless-stopped
+    environment:
+      DOCLING_SERVE_MAX_SYNC_WAIT: "600"
+    expose: ["5001"]
+    mem_limit: 4g
     logging: *logging
 
   server:

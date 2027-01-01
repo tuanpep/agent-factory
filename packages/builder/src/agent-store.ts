@@ -1,12 +1,14 @@
 export * as AgentStore from "./agent-store"
 
 import type { AgentRelease } from "@xone/contracts/agent-release"
+import type { AgentTemplate } from "@xone/contracts/agent-template"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Change } from "@xone/contracts/change"
 import type { Memory } from "@xone/contracts/memory"
 import type { Release } from "@xone/contracts/release"
 
 import { Hash } from "./hash"
+import { ReleaseApproval } from "./release-approval"
 import { Revision } from "./revision"
 
 /** One immutable published version of an agent. */
@@ -20,6 +22,14 @@ export interface VersionRecord {
   createdAt: string
   /** Absent on versions published before releases existed. */
   release?: Release.Info
+  /** Who built the version and who decided it. Absent on versions published before approvals existed. */
+  governance?: ReleaseApproval.Governance
+}
+
+/** One draft save by a person, so a later version knows who changed it. */
+export interface Editor {
+  userID: string
+  revision: number
 }
 
 /** Who publishes a version and when it must still match the head revision the caller read. */
@@ -29,6 +39,8 @@ export interface PublishOptions {
   expectedRevision?: number
   /** Stored with the version, in one write. Its root hash must be the draft's. */
   release?: Pick<Release.Info, "digest" | "manifest">
+  /** Stored with the version, in one write. */
+  governance?: ReleaseApproval.Governance
 }
 
 /** A proposed instruction change opened by memory extraction; never mutates the agent head or published versions. */
@@ -72,13 +84,31 @@ export interface Store {
   list(): Promise<AgentSpec.Info[]>
   /** The same definitions with the optimistic revision each was read at. */
   entries(): Promise<Revision.Entry<AgentSpec.Info>[]>
-  create(spec: AgentSpec.Info): Promise<Revision.Entry<AgentSpec.Info>>
+  /** `personalOwnerID` makes it a personal agent, whose name is unique only among that person's. */
+  create(spec: AgentSpec.Info, personalOwnerID?: string): Promise<Revision.Entry<AgentSpec.Info>>
+  /**
+   * Makes a personal agent shared on the same ID, with `spec` as its draft. Its labels, release history, reports,
+   * change requests and instruction drafts go, because they hold what its owner worked on. Versions stay.
+   */
+  share(spec: AgentSpec.Info, expectedRevision: number): Promise<Revision.Entry<AgentSpec.Info>>
+  /** Each personal agent and its owner, retired ones included: their runs stay private. */
+  personalOwners(): Promise<[agentID: string, ownerID: string][]>
   /** Compare-and-swap on `expectedRevision`; throws `Revision.ConflictError` with the latest entry when stale. */
   update(spec: AgentSpec.Info, expectedRevision: number): Promise<Revision.Entry<AgentSpec.Info>>
   /** Saves the draft spec without publishing a version. Compare-and-swap when `expectedRevision` is given. */
   saveDraft(agentID: string, spec: AgentSpec.Info, expectedRevision?: number): Promise<Revision.Entry<AgentSpec.Info>>
+  /** Records that a person saved the draft revision. */
+  recordEditor(agentID: string, editor: Editor): Promise<void>
+  /** Every recorded draft save, oldest revision first. */
+  editors(agentID: string): Promise<Editor[]>
+  /**
+   * Replaces a version's governance record, and nothing else of the version. Refused, returning false, when it already
+   * holds a decision by someone else that counts.
+   */
+  decideVersion(agentID: string, version: number, governance: ReleaseApproval.Governance): Promise<boolean>
   /** The draft row with its labels, or undefined when the agent does not exist. */
   draft(agentID: string): Promise<DraftRecord | undefined>
+  /** Retires the agent. Versions, labels and approvals stay stored. */
   remove(id: string): Promise<void>
   /** Oldest first. */
   versions(agentID: string): Promise<VersionRecord[]>
@@ -115,6 +145,11 @@ export interface Store {
   /** Newest first. */
   releaseReports(agentID: string): Promise<AgentRelease.Report[]>
   releaseReport(agentID: string, id: string): Promise<AgentRelease.Report | undefined>
+  /** Agent templates, oldest first. They belong to no agent and outlive the one they were copied from. */
+  templates(): Promise<AgentTemplate.Record[]>
+  createTemplate(template: AgentTemplate.Record): Promise<void>
+  /** False when there is no such template. */
+  removeTemplate(id: string): Promise<boolean>
   /** Stored maintainers for one agent, oldest first by list order. */
   maintainers(agentID: string): Promise<string[]>
   /** Replaces an agent's maintainers. */
@@ -221,7 +256,12 @@ export function memory(): Store {
   const changeRecords = new Map<string, ChangeRequestRecord>()
   const movements = new Map<string, AgentRelease.Movement[]>()
   const releasePolicies = new Map<string, AgentRelease.Policy>()
+  const templateRecords = new Map<string, AgentTemplate.Record>()
   const reports = new Map<string, AgentRelease.Report[]>()
+  const retired = new Set<string>()
+  const owners = new Map<string, string>()
+  const editorLog = new Map<string, Editor[]>()
+  const live = (id: string) => records.has(id) && !retired.has(id)
   const clone = (entry: { value: AgentSpec.Info; revision: number }): Revision.Entry<AgentSpec.Info> => ({
     value: structuredClone(entry.value),
     revision: entry.revision,
@@ -245,16 +285,35 @@ export function memory(): Store {
     else routing.delete(agentID)
   }
   return {
-    list: async () => [...records.values()].map((entry) => structuredClone(entry.value)),
-    entries: async () => [...records.values()].map(clone),
-    async create(spec) {
+    list: async () =>
+      [...records.entries()].filter(([id]) => !retired.has(id)).map(([, entry]) => structuredClone(entry.value)),
+    entries: async () => [...records.entries()].filter(([id]) => !retired.has(id)).map(([, entry]) => clone(entry)),
+    personalOwners: async () => [...owners],
+    async share(spec, expectedRevision) {
+      const current = live(spec.id) ? records.get(spec.id) : undefined
+      if (!current || current.revision !== expectedRevision || !owners.has(spec.id))
+        throw new Revision.ConflictError(`Agent ${spec.id} changed while saving`, current ? clone(current) : undefined)
+      const next = {
+        value: structuredClone(spec),
+        revision: current.revision + 1,
+        createdAt: current.createdAt,
+        updatedAt: new Date().toISOString(),
+      }
+      records.set(spec.id, next)
+      owners.delete(spec.id)
+      for (const map of [labels, routing, movements, reports, drafts, releasePolicies]) map.delete(spec.id)
+      for (const [id, change] of changeRecords) if (change.agentID === spec.id) changeRecords.delete(id)
+      return clone(next)
+    },
+    async create(spec, personalOwnerID) {
+      if (personalOwnerID) owners.set(spec.id, personalOwnerID)
       const now = new Date().toISOString()
       const entry = { value: structuredClone(spec), revision: 1, createdAt: now, updatedAt: now }
       records.set(spec.id, entry)
       return clone(entry)
     },
     async update(spec, expectedRevision) {
-      const current = records.get(spec.id)
+      const current = live(spec.id) ? records.get(spec.id) : undefined
       if (!current || current.revision !== expectedRevision) {
         throw new Revision.ConflictError(`Agent ${spec.id} changed while saving`, current ? clone(current) : undefined)
       }
@@ -268,7 +327,7 @@ export function memory(): Store {
       return clone(next)
     },
     async saveDraft(agentID, spec, expectedRevision) {
-      const current = records.get(agentID)
+      const current = live(agentID) ? records.get(agentID) : undefined
       if (!current) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
       if (expectedRevision !== undefined && current.revision !== expectedRevision) {
         throw new Revision.ConflictError(`Agent ${agentID} changed while saving`, clone(current))
@@ -282,8 +341,19 @@ export function memory(): Store {
       records.set(agentID, next)
       return clone(next)
     },
+    async recordEditor(agentID, editor) {
+      editorLog.set(agentID, [...(editorLog.get(agentID) ?? []), { ...editor }])
+    },
+    editors: async (agentID) =>
+      structuredClone(editorLog.get(agentID) ?? []).toSorted((a, b) => a.revision - b.revision),
+    async decideVersion(agentID, version, governance) {
+      const record = history.get(agentID)?.find((entry) => entry.version === version)
+      if (!record || ReleaseApproval.approved(record.governance)) return false
+      record.governance = structuredClone(governance)
+      return true
+    },
     async draft(agentID) {
-      const current = records.get(agentID)
+      const current = live(agentID) ? records.get(agentID) : undefined
       if (!current) return undefined
       return {
         agentID,
@@ -296,16 +366,7 @@ export function memory(): Store {
       }
     },
     async remove(id) {
-      records.delete(id)
-      history.delete(id)
-      drafts.delete(id)
-      labels.delete(id)
-      maintainerRecords.delete(id)
-      for (const [changeID, change] of changeRecords) if (change.agentID === id) changeRecords.delete(changeID)
-      routing.delete(id)
-      movements.delete(id)
-      releasePolicies.delete(id)
-      reports.delete(id)
+      if (records.has(id)) retired.add(id)
     },
     versions: async (agentID) =>
       (history.get(agentID) ?? []).map(cloneVersion).toSorted((a, b) => a.version - b.version),
@@ -314,7 +375,7 @@ export function memory(): Store {
       return found && cloneVersion(found)
     },
     async publish(agentID, options) {
-      const current = records.get(agentID)
+      const current = live(agentID) ? records.get(agentID) : undefined
       if (!current) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
       if (options.expectedRevision !== undefined && current.revision !== options.expectedRevision) {
         throw new Revision.ConflictError(`Agent ${agentID} changed while saving`, clone(current))
@@ -330,6 +391,7 @@ export function memory(): Store {
         author: options.author,
         createdAt: new Date().toISOString(),
         ...releaseOf(current.revision, spec, options),
+        ...(options.governance ? { governance: structuredClone(options.governance) } : {}),
       }
       list.push(record)
       history.set(agentID, list)
@@ -419,6 +481,12 @@ export function memory(): Store {
       return AgentSpec.LabelTarget.parse({ label, version })
     },
     releaseHistory: async (agentID) => structuredClone(movements.get(agentID) ?? []),
+    templates: async () =>
+      [...templateRecords.values()]
+        .toSorted((a, b) => a.id.localeCompare(b.id))
+        .map((record) => structuredClone(record)),
+    createTemplate: async (record) => void templateRecords.set(record.id, structuredClone(record)),
+    removeTemplate: async (id) => templateRecords.delete(id),
     releasePolicy: async (agentID) => structuredClone(releasePolicies.get(agentID)),
     async saveReleasePolicy(agentID, policy) {
       if (policy) releasePolicies.set(agentID, structuredClone(policy))

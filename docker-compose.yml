@@ -4,7 +4,10 @@ name: xone
 
 services:
   postgres:
-    image: postgres:17
+    # Official PostgreSQL with pgvector, on the same Debian release as `postgres:17`, so existing volumes carry over.
+    image: pgvector/pgvector:pg17-trixie
+    # The default of 100 is not enough for the test suites, which run in parallel here with a pool per store.
+    command: postgres -c max_connections=200
     environment:
       POSTGRES_USER: xone
       POSTGRES_PASSWORD: ${XONE_DB_PASSWORD:-xone}
@@ -54,6 +57,19 @@ services:
       MINIO_ROOT_PASSWORD: ${XONE_S3_SECRET_KEY:-xone-secret}
       XONE_S3_BUCKET: ${XONE_S3_BUCKET:-xone-files}
 
+  # Optional OCR and table extraction for knowledge PDFs, a large image: `docker compose --profile ocr up`. Then set
+  # `knowledge.ocr.url` to http://docling:5001/v1/convert/source (from `bun run dev`: http://127.0.0.1:5001/...) and add
+  # that host to `egress.approvedInternalHosts` in platform settings.
+  docling:
+    image: quay.io/docling-project/docling-serve-cpu:v1.43.0
+    profiles: [ocr]
+    environment:
+      DOCLING_SERVE_MAX_SYNC_WAIT: "600"
+    ports:
+      # For `bun run dev`. Never on every interface.
+      - "127.0.0.1:${XONE_OCR_PORT:-5001}:5001"
+    restart: unless-stopped
+
   server:
     build:
       context: .
@@ -69,6 +85,8 @@ services:
       XONE_ALLOWED_HOSTS: server,${XONE_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}
       XONE_DATABASE_URL: postgres://xone:${XONE_DB_PASSWORD:-xone}@postgres:5432/xone
       XONE_S3_ENDPOINT: http://minio:9000
+      # The MCP app sandbox listens only when XONE_APPS_ORIGIN is set (docs/security/mcp-apps.md).
+      XONE_APPS_PORT: "3004"
     depends_on:
       postgres:
         condition: service_healthy
@@ -76,6 +94,7 @@ services:
         condition: service_completed_successfully
     ports:
       - "127.0.0.1:${XONE_SERVER_PORT:-3001}:3001" # never on every interface
+      - "127.0.0.1:${XONE_APPS_HOST_PORT:-3004}:3004"
     volumes:
       # Local inputs and notes; generated files go to object storage.
       - ./workspace:/app/workspace
@@ -95,6 +114,8 @@ services:
       XONE_SERVER_URL: http://server:3001
       # Host names a browser may use to reach this site; others get 403 on /api/*.
       XONE_ALLOWED_HOSTS: ${XONE_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}
+      # Empty means Chat frames no app. Same value as on the server.
+      XONE_APPS_ORIGIN: ${XONE_APPS_ORIGIN:-}
     ports:
       - "127.0.0.1:${XONE_CHAT_PORT:-3000}:3000"
     depends_on:

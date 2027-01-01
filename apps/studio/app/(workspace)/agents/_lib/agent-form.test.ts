@@ -78,6 +78,18 @@ it("round-trips the OpenUI answers switch", () => {
   expect(toInput(toDraft(spec))).toEqual({ input });
 });
 
+it("round-trips the task list switch and omits it when off", () => {
+  const spec = AgentSpec.Info.parse({
+    id: AGENT_ID,
+    name: "planner",
+    taskList: true,
+  });
+  const { id: _, ...input } = spec;
+  expect(toInput(toDraft(spec))).toEqual({ input });
+  const off = toInput({ ...toDraft(spec), taskList: undefined });
+  expect("input" in off && off.input.taskList).toBeUndefined();
+});
+
 it("round-trips per-scheme auth modes including the shared fallback form", () => {
   const spec = AgentSpec.Info.parse({
     id: AGENT_ID,

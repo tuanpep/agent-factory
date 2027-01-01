@@ -28,6 +28,8 @@ export interface ConfigEntry {
   target: string
   version: number | null
   hash: string | null
+  contributors?: string[]
+  change?: { before: unknown; after: unknown }
 }
 
 /** A stored append-only configuration audit fact. Records are never updated or deleted through this port. */
@@ -43,6 +45,8 @@ export interface Store {
   list(): Promise<Record[]>
   /** Oldest first, by `seq`. */
   listConfig(): Promise<ConfigRecord[]>
+  /** Both kinds numbered above `seq`, oldest first, at most `limit`. */
+  since(seq: number, limit: number): Promise<(Record | ConfigRecord)[]>
   close(): Promise<void>
 }
 
@@ -64,6 +68,11 @@ export function memory(): Store {
     },
     list: async () => records.filter((record) => !isConfig(record)).map(clone),
     listConfig: async () => records.filter(isConfig).map(clone),
+    since: async (seq, limit) =>
+      records
+        .filter((record) => record.seq > seq)
+        .slice(0, limit)
+        .map(clone),
     close: async () => {},
   }
 }

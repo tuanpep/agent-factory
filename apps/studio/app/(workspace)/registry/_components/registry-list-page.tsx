@@ -12,7 +12,12 @@ import {
 } from "@mantine/core";
 import type { Registry } from "@xone/contracts/registry";
 import { PageHeader } from "@xone/ui/components/page-header";
-import { IconPlus, IconUpload } from "@tabler/icons-react";
+import {
+  IconPackageExport,
+  IconPackageImport,
+  IconPlus,
+  IconUpload,
+} from "@tabler/icons-react";
 import { useLocale, useTranslations } from "next-intl";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -26,8 +31,8 @@ import { PageContainer } from "@/app/_components/page-container";
 import { client } from "@/app/_lib/client";
 import { errorMessage } from "@/app/_lib/errors";
 import { withQuery } from "@/app/_lib/list-search";
-import { isAdmin } from "@/app/_lib/roles";
 import { invalidate, useResource } from "@/app/_lib/use-request";
+import { canAuthor } from "@/app/_lib/workspace-scope";
 import { RegistryManifestImportModal } from "./manifest-import";
 import {
   activeRegistryFilterCount,
@@ -61,7 +66,7 @@ export function RegistryListPage() {
   const t = useTranslations("Registry");
   const locale = useLocale();
   const { user } = useAuth();
-  const admin = isAdmin(user);
+  const author = canAuthor(user);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -189,7 +194,7 @@ export function RegistryListPage() {
       description={filtersActive ? t("filteredEmptyDescription") : undefined}
       onClearFilters={filtersActive ? clearFilters : undefined}
       action={
-        !filtersActive && admin
+        !filtersActive && author
           ? {
               label: t("new"),
               href: newHref,
@@ -214,25 +219,44 @@ export function RegistryListPage() {
         <PageHeader
           title={t("title")}
           actions={
-            admin ? (
-              <Group gap="sm">
-                <Button
-                  type="button"
-                  variant="default"
-                  leftSection={<IconUpload size={16} aria-hidden />}
-                  onClick={() => setImportOpened(true)}
-                >
-                  {t("manifest.open")}
-                </Button>
-                <Button
-                  component={Link}
-                  href={newHref}
-                  leftSection={<IconPlus size={16} aria-hidden />}
-                >
-                  {t("new")}
-                </Button>
-              </Group>
-            ) : undefined
+            <Group gap="sm">
+              {/* Exporting only reads, so it is offered to everyone. */}
+              <Button
+                component={Link}
+                href="/registry/export-plugin"
+                variant="default"
+                leftSection={<IconPackageExport size={16} aria-hidden />}
+              >
+                {t("pluginExport.open")}
+              </Button>
+              {author && (
+                <>
+                  <Button
+                    component={Link}
+                    href="/registry/import-plugin"
+                    variant="default"
+                    leftSection={<IconPackageImport size={16} aria-hidden />}
+                  >
+                    {t("plugin.open")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="default"
+                    leftSection={<IconUpload size={16} aria-hidden />}
+                    onClick={() => setImportOpened(true)}
+                  >
+                    {t("manifest.open")}
+                  </Button>
+                  <Button
+                    component={Link}
+                    href={newHref}
+                    leftSection={<IconPlus size={16} aria-hidden />}
+                  >
+                    {t("new")}
+                  </Button>
+                </>
+              )}
+            </Group>
           }
         />
         <Tabs value={activeKind} onChange={handleTabChange}>

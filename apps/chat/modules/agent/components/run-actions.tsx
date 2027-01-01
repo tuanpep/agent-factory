@@ -4,6 +4,7 @@ import { Alert, Group, Text } from "@mantine/core";
 import {
   IconActivity,
   IconPlayerStopFilled,
+  IconRefresh,
   IconThumbDown,
   IconThumbUp,
 } from "@tabler/icons-react";
@@ -17,6 +18,7 @@ import { errorMessage } from "../lib/format";
 import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
 import { CopyAction, IconAction } from "./icon-action";
+import { ShareExample } from "./share-example";
 
 export type RunStop = {
   stopping: boolean;
@@ -30,11 +32,15 @@ export function RunActions({
   pinned,
   onOpenActivity,
   stop,
+  onRegenerate,
+  regenerating,
 }: {
   run: RunView;
   pinned: boolean;
   onOpenActivity: () => void;
   stop: RunStop;
+  onRegenerate?: () => void;
+  regenerating?: boolean;
 }) {
   const t = useTranslations("Agent");
   const { stopping, error, onStop } = stop;
@@ -67,6 +73,15 @@ export function RunActions({
               }
               label={t("copyAnswer")}
             />
+          )}
+          {onRegenerate && (
+            <IconAction
+              label={t("regenerate")}
+              loading={regenerating}
+              onClick={onRegenerate}
+            >
+              <IconRefresh size={16} aria-hidden />
+            </IconAction>
           )}
           <IconAction label={t("activityLabel")} onClick={onOpenActivity}>
             <IconActivity size={16} aria-hidden />
@@ -136,6 +151,8 @@ function FeedbackActions({ runID }: { runID: string }) {
       >
         <IconThumbDown size={16} aria-hidden />
       </IconAction>
+      {/* A changed rating offers sharing again, since the example carries the rating. */}
+      {rating && <ShareExample key={rating} runID={runID} />}
       {error && (
         <Text size="xs" c="red" role="alert">
           {t("feedbackFailed")}

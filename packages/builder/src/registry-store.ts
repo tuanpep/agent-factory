@@ -64,7 +64,12 @@ export interface DeprecateOptions {
 /** The snapshotted spec for a version: a skill keeps its description next to its body and files. */
 export function versionSnapshot(item: Registry.Item): Record<string, unknown> {
   if (item.kind === "skill")
-    return structuredClone({ description: item.description, body: item.spec.body, files: item.spec.files })
+    return structuredClone({
+      description: item.description,
+      body: item.spec.body,
+      files: item.spec.files,
+      ...Registry.skillTerms(item.spec),
+    })
   return structuredClone(item.spec)
 }
 
@@ -93,6 +98,27 @@ export interface ChangeRequestRecord {
   updatedAt: string
 }
 
+/** The gate a label movement must pass, set per item and label. */
+export interface LabelGateRecord {
+  itemID: string
+  label: string
+  gate: Registry.LabelGate
+}
+
+/** The draft an Agent Plugin entry was imported into, so that importing it again updates the same one. */
+export interface PluginLink {
+  plugin: string
+  kind: "skill" | "mcp"
+  /** The entry's name in the package. */
+  name: string
+  targetID: string
+  version?: string
+  source: string
+  /** Hash of what the import wrote, and the draft revision it left. */
+  digest: string
+  revision: number
+}
+
 /** Thrown by the store when a change request write loses a revision race. */
 export class ConflictError extends Error {
   override name = "RegistryChangeConflict"
@@ -104,6 +130,7 @@ export function versionHash(item: Registry.Item): string {
     return Hash.sha256({
       description: item.description,
       body: item.spec.body,
+      ...Registry.skillTerms(item.spec),
       files: item.spec.files
         .map((entry) => ({ name: entry.name, hash: Hash.sha256(entry) }))
         .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
@@ -143,6 +170,12 @@ export interface Store {
   changeRequests(): Promise<ChangeRequestRecord[]>
   /** Saves a change request; with `expectedRevision`, the stored revision must still match. */
   saveChangeRequest(record: ChangeRequestRecord, expectedRevision?: number): Promise<void>
+  /** Every label gate, regardless of item. */
+  labelGates(): Promise<LabelGateRecord[]>
+  saveLabelGate(record: LabelGateRecord): Promise<void>
+  pluginLinks(plugin: string): Promise<PluginLink[]>
+  /** Inserts, or replaces the link with the same plugin, kind and name. */
+  savePluginLink(link: PluginLink): Promise<void>
   /** The policy item that caps every agent, or null for the platform settings `permission`. */
   ceiling(): Promise<string | null>
   setCeiling(policyID: string | null, expectedRevision: number): Promise<Revision.Entry<string | null>>
@@ -164,6 +197,8 @@ export function memory(): Store {
   const audit: Audit.RegistryRelease[] = []
   const maintainerRecords = new Map<string, string[]>()
   const changeRecords = new Map<string, ChangeRequestRecord>()
+  const gates = new Map<string, LabelGateRecord>()
+  const pluginLinks = new Map<string, PluginLink>()
   const config = {
     ceiling: { value: null as string | null, revision: 0 },
     preferences: { value: { pinnedAgentIDs: [] } as Preferences.Info, revision: 0 },
@@ -204,6 +239,10 @@ export function memory(): Store {
     settings: { value: clone(config.settings.value), revision: config.settings.revision },
   })
   return {
+    pluginLinks: async (plugin) => clone([...pluginLinks.values()].filter((link) => link.plugin === plugin)),
+    async savePluginLink(link) {
+      pluginLinks.set(JSON.stringify([link.plugin, link.kind, link.name]), clone(link))
+    },
     list: async () => [...records.values()].map((entry) => withLabels(entry.value)),
     entries: async () => [...records.values()].map(cloneItem),
     async create(item) {
@@ -228,6 +267,7 @@ export function memory(): Store {
       history.delete(id)
       pointers.delete(id)
       maintainerRecords.delete(id)
+      for (const [key, record] of gates) if (record.itemID === id) gates.delete(key)
       for (const [changeID, change] of changeRecords) if (change.itemID === id) changeRecords.delete(changeID)
     },
     versions: async (itemID) => (history.get(itemID) ?? []).map(clone).toSorted((a, b) => a.version - b.version),
@@ -349,6 +389,10 @@ export function memory(): Store {
           throw new ConflictError(`Change request ${record.id} changed while saving`)
       }
       changeRecords.set(record.id, clone(record))
+    },
+    labelGates: async () => [...gates.values()].map(clone),
+    async saveLabelGate(record) {
+      gates.set(`${record.itemID}\0${record.label}`, clone(record))
     },
     ceiling: async () => config.ceiling.value,
     setCeiling: async (policyID, expectedRevision) =>

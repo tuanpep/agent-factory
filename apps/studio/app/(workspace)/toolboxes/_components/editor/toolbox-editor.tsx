@@ -24,6 +24,7 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import { useReadOnlyHint } from "@/app/_components/auth/admin-only";
 import { useAuth } from "@/app/_components/auth/auth-context";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import {
@@ -48,9 +49,11 @@ import {
 } from "@/app/_lib/issues";
 import { withQuery, writeParam } from "@/app/_lib/list-search";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { mayBuild } from "@/app/_lib/workspace-scope";
 import { ToolboxAgentsPanel } from "../agents/agents-panel";
 import { AuthSchemesPanel } from "./auth-schemes-panel";
 import { ToolboxChanges } from "../changes/toolbox-changes";
+import { ProcessDiagrams } from "../process/process-diagrams";
 import { ForkModal } from "../fork-modal";
 import { SettingsPanel } from "../settings/settings-panel";
 import { GeneralPanel } from "./general-panel";
@@ -189,6 +192,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
   const canManage =
     loaded === undefined ? true : canMaintainToolbox(user, loaded);
   const isNew = loaded === undefined;
+  const readOnlyHint = useReadOnlyHint(user, tEditor("ownerHint"));
   const guard = useDirtyGuard(draft, baseline, { disabled: !canManage });
   const labels = useMemo<PathLabelOptions>(() => {
     const items: Record<string, string> = {};
@@ -590,11 +594,13 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
               );
           },
         },
-        copy: {
-          label: tFork("action"),
-          disabled: busy,
-          onClick: () => setForkOpen(true),
-        },
+        copy: mayBuild(user)
+          ? {
+              label: tFork("action"),
+              disabled: busy,
+              onClick: () => setForkOpen(true),
+            }
+          : undefined,
         delete: canManage
           ? {
               label: tActions("delete"),
@@ -647,26 +653,29 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
       />
     ),
     operations: (
-      <OperationsPanel
-        sources={draft.sources}
-        issues={issues}
-        validation={validation}
-        labels={labels}
-        readOnly={!canManage}
-        selected={searchParams.get("op") ?? undefined}
-        toolboxID={loaded?.id}
-        expectedDraftVersion={expected.draftVersion}
-        revision={`${
-          loaded
-            ? `${loaded.id}:${loaded.draftVersion}:${loaded.draftHash}`
-            : "new"
-        }:${editorRevision}`}
-        dirty={guard.dirty}
-        onSelect={changeOperationSelection}
-        onChange={changeSources}
-        onImported={applyImportedDetail}
-        onConflict={showConflict}
-      />
+      <Stack gap="md">
+        <ProcessDiagrams composites={loaded?.spec.composites ?? []} />
+        <OperationsPanel
+          sources={draft.sources}
+          issues={issues}
+          validation={validation}
+          labels={labels}
+          readOnly={!canManage}
+          selected={searchParams.get("op") ?? undefined}
+          toolboxID={loaded?.id}
+          expectedDraftVersion={expected.draftVersion}
+          revision={`${
+            loaded
+              ? `${loaded.id}:${loaded.draftVersion}:${loaded.draftHash}`
+              : "new"
+          }:${editorRevision}`}
+          dirty={guard.dirty}
+          onSelect={changeOperationSelection}
+          onChange={changeSources}
+          onImported={applyImportedDetail}
+          onConflict={showConflict}
+        />
+      </Stack>
     ),
     test: (
       <TestPanel
@@ -829,7 +838,7 @@ export function ToolboxEditor({ detail }: { detail?: Toolbox.Detail }) {
                 )}
                 {loaded && !canManage && (
                   <Alert color="yellow" title={tEditor("readOnlyTitle")}>
-                    <Text size="sm">{tEditor("ownerHint")}</Text>
+                    <Text size="sm">{readOnlyHint}</Text>
                   </Alert>
                 )}
                 {exportError && (

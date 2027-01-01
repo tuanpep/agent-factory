@@ -6,11 +6,12 @@ import { useTranslations } from "next-intl";
 
 import { AreaTabs } from "@/app/_components/area-tabs";
 import { useAuth } from "@/app/_components/auth/auth-context";
+import { ConnectedApps } from "@/app/_components/connected-apps";
 import { PageContainer } from "@/app/_components/page-container";
 import { MfaSettings } from "./mfa-settings";
 import { PasskeySettings } from "./passkey-settings";
 
-/** Account security: authenticator enrollment, one-time recovery codes and passkeys. */
+/** Account security: passkeys, authenticator enrollment with recovery codes, and connected apps. */
 export function SecurityPage() {
   const shell = useTranslations("Shell");
   const { user } = useAuth();
@@ -26,6 +27,7 @@ export function SecurityPage() {
         </Stack>
         <PasskeySettings />
         <MfaSettings />
+        <ConnectedApps />
       </Stack>
     </PageContainer>
   );

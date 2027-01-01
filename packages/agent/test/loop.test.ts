@@ -208,7 +208,7 @@ describe("Human input", () => {
           return response
         },
       },
-      takeQueued: () => queued.splice(0),
+      takeQueued: () => queued.splice(0).map((text) => ({ text, tainted: false })),
       publish: () => {},
     })
     expect(result.status).toBe("completed")
@@ -295,7 +295,8 @@ describe("Loop", () => {
       resume: checkpoint,
       compaction,
       model: ScriptedModel.create([
-        { text: "The previous render tool returned its original data and completed correctly." },
+        // The summary compaction asks for.
+        { text: Prompts.SUMMARY_SECTIONS.map((name) => `## ${name}\n- the render tool completed`).join("\n") },
         { text: Presentation.USE },
       ]).model,
       publish: (event) => trace.push(event),
@@ -314,6 +315,47 @@ describe("Loop", () => {
     expect(interrupted.status).toBe("completed")
     expect(interrupted.presentation).toBeUndefined()
     expect(trace.some((event) => event.type === "tool.finished" && event.output === Loop.INTERRUPTED)).toBe(true)
+  })
+
+  test("a task list notice neither hides a visual note nor withdraws one", async () => {
+    const taskList: Model.Message = {
+      role: "system",
+      content: "",
+      taskList: { revision: 1, objective: "o", items: [] },
+    }
+    const renderer = tool("render", async () => "", {
+      execute: async () => ({
+        output: "Data",
+        presentation: { format: "openui", library: "test", version: 1, document: "d" },
+        fallback: "Done.",
+      }),
+    })
+    const after = async (tools: Tool.Info[], name: string) => {
+      const store = Store.memory()
+      const run = await setup([{ calls: [call(name)] }], tools, { store, maxSteps: 1 }).engine.run({ task: "t" })
+      const checkpoint = (await store.lastCheckpoint(run.runID))!
+      const model = ScriptedModel.create([{ text: "ok" }])
+      await Loop.execute({
+        runID: run.runID,
+        agent: "test",
+        task: "t",
+        tools: Tool.registry(tools),
+        permission: Permission.create({ ruleset: { "*": "allow" }, timeoutMs: 500, publish: () => {} }),
+        maxSteps: 4,
+        model: model.model,
+        resume: { ...checkpoint, messages: [...checkpoint.messages, taskList] },
+        publish: () => {},
+      })
+      return model.requests[0]!.messages
+    }
+
+    const visual = await after([renderer], "render")
+    expect(visual.slice(-2)).toEqual([
+      taskList,
+      { role: "system", content: Prompts.visualNotice("render", Presentation.USE) },
+    ])
+    const plain = await after([tool("read", async () => "data")], "read")
+    expect(plain.at(-1)).toEqual(taskList)
   })
 
   test("cancelling during the final checkpoint never publishes a completed presentation", async () => {

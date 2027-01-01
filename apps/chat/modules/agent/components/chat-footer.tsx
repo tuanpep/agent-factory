@@ -1,14 +1,16 @@
 "use client";
 
-import { Alert, Box, Button, Text } from "@mantine/core";
+import { Alert, Box, Button, Stack, Text } from "@mantine/core";
 import { useTranslations } from "next-intl";
-import type { MutableRefObject } from "react";
+import type { MutableRefObject, ReactNode } from "react";
 import { useEffect } from "react";
 import type { Agent } from "@xone/contracts/agent";
 
 import { useChatDraft } from "../lib/use-chat-draft";
 import type { useAgentRuns } from "../lib/use-agent-runs";
+import { AiDisclosure } from "./ai-disclosure";
 import type { RunStop } from "./run-actions";
+import { AccessRequestForm } from "./access-request-form";
 import { TaskComposer } from "./task-composer";
 import classes from "./workspace.module.css";
 
@@ -17,6 +19,8 @@ export function ChatFooter({
   draftKey,
   sessionID,
   agent,
+  requestAgentID,
+  requestOpenID,
   busy,
   state,
   navigate,
@@ -26,11 +30,14 @@ export function ChatFooter({
   conversationError,
   onSendingKeyChange,
   noteNavigationRef,
+  tasks,
 }: {
   visible: boolean;
   draftKey: string;
   sessionID: string | null;
   agent: ReturnType<typeof useAgentRuns>["agents"][number] | undefined;
+  requestAgentID?: string | null;
+  requestOpenID?: string | null;
   busy: boolean;
   state: ReturnType<typeof useAgentRuns>;
   navigate: (href: string) => void;
@@ -46,6 +53,7 @@ export function ChatFooter({
   conversationError: string | null;
   onSendingKeyChange: (sendingKey: string | null) => void;
   noteNavigationRef: MutableRefObject<() => void>;
+  tasks?: ReactNode;
 }) {
   const t = useTranslations("Agent");
   const {
@@ -85,60 +93,84 @@ export function ChatFooter({
 
   return (
     <Box className={classes.footer}>
-      {currentIssue?.kind === "uncertain" && (
-        <Alert color="orange" title={t("sendUncertain")} mb="xs">
-          <Text size="sm">
-            {checkError ??
-              (currentIssue.checked
-                ? t("checkSendUnconfirmed")
-                : t(sessionID ? "checkConversationHint" : "checkHistoryHint"))}
-          </Text>
-          <Button
-            variant="subtle"
-            size="compact-sm"
-            loading={checking}
-            onClick={() => void checkSend()}
-          >
-            {t("checkSend")}
-          </Button>
-          {currentIssue.checked && (
+      <Stack gap="xs">
+        {tasks}
+        {currentIssue?.kind === "uncertain" && (
+          <Alert color="orange" title={t("sendUncertain")}>
+            <Text size="sm">
+              {checkError ??
+                (currentIssue.checked
+                  ? t("checkSendUnconfirmed")
+                  : t(
+                      sessionID ? "checkConversationHint" : "checkHistoryHint",
+                    ))}
+            </Text>
             <Button
               variant="subtle"
-              color="orange"
               size="compact-sm"
-              onClick={enableSend}
+              loading={checking}
+              onClick={() => void checkSend()}
             >
-              {t("enableSend")}
+              {t("checkSend")}
             </Button>
-          )}
-        </Alert>
-      )}
-      <TaskComposer
-        agentChoice={
-          agentChoice
-            ? { ...agentChoice, locked: sendingKey !== null }
-            : undefined
-        }
-        draft={draft}
-        attachments={attachments}
-        runInput={agent?.input}
-        inputValues={inputs}
-        onDraftChange={setDraft}
-        onAttachmentsChange={setAttachments}
-        onInputValuesChange={setInputs}
-        onSubmit={send}
-        stop={stop}
-        isSending={sendingKey === draftKey}
-        disabled={
-          (sendingKey !== null && sendingKey !== draftKey) ||
-          restoring ||
-          conversationLoading ||
-          !!conversationError ||
-          currentIssue?.kind === "uncertain" ||
-          (!sessionID && !agent)
-        }
-        error={currentIssue?.kind === "rejected" ? currentIssue.message : null}
-      />
+            {currentIssue.checked && (
+              <Button
+                variant="subtle"
+                color="orange"
+                size="compact-sm"
+                onClick={enableSend}
+              >
+                {t("enableSend")}
+              </Button>
+            )}
+          </Alert>
+        )}
+        <TaskComposer
+          agentChoice={
+            agentChoice
+              ? { ...agentChoice, locked: sendingKey !== null }
+              : undefined
+          }
+          draft={draft}
+          attachments={attachments}
+          runInput={agent?.input}
+          inputValues={inputs}
+          onDraftChange={setDraft}
+          onAttachmentsChange={setAttachments}
+          onInputValuesChange={setInputs}
+          onSubmit={send}
+          stop={stop}
+          isSending={sendingKey === draftKey}
+          disabled={
+            (sendingKey !== null && sendingKey !== draftKey) ||
+            restoring ||
+            conversationLoading ||
+            !!conversationError ||
+            currentIssue?.kind === "uncertain" ||
+            (!sessionID && !agent)
+          }
+          error={
+            currentIssue?.kind === "rejected"
+              ? currentIssue.message === "This agent is unavailable."
+                ? t("assistantPaused")
+                : currentIssue.message
+              : null
+          }
+        />
+        {requestAgentID ? (
+          <AccessRequestForm
+            agentID={requestAgentID}
+            openRequestID={requestOpenID}
+          />
+        ) : null}
+        {!requestAgentID &&
+        currentIssue?.kind === "rejected" &&
+        currentIssue.message === "You cannot use this agent" &&
+        agent ? (
+          <AccessRequestForm agentID={agent.id} />
+        ) : null}
+        <AiDisclosure />
+      </Stack>
     </Box>
   );
 }

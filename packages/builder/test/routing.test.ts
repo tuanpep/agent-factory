@@ -113,6 +113,7 @@ async function setup() {
   const builders: Builder.Info[] = []
   const open = async (dies = false) => {
     const builder = await Builder.create(config, {
+      newInstallMode: "observe",
       ...stores,
       runs: dies ? { ...runs, heartbeat: (owner: string) => runs.heartbeat(owner, 0) } : runs,
       env: {},
@@ -260,6 +261,11 @@ describe("routing", () => {
     await using ctx = await setup()
     const builder = await ctx.open()
     const { agent, eu, input } = await expense(ctx, builder)
+    // A draft runs only for a maintainer or an admin who may read its tools, and this one has to route as an EU
+    // contributor.
+    await builder.agents.maintainers(agent.id, { maintainers: [adminActor.id, EU] }, adminActor)
+    const clock = builder.toolboxes.list().find((toolbox) => toolbox.name === "clock")!
+    await builder.toolboxes.maintainers(clock.id, { maintainers: [adminActor.id], visibility: "org" }, adminActor)
     await move(builder, eu.id, "eu-policy", "EU-POLICY-SECOND")
 
     expect((await ask(ctx, builder, agent.id, EU)).request.system).toContain("EU-EXPENSE-POLICY")

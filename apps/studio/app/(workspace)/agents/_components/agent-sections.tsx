@@ -18,7 +18,6 @@ import {
 } from "@mantine/core";
 import { Agent } from "@xone/contracts/agent";
 import type { AgentSpec } from "@xone/contracts/agent-spec";
-import type { Provider } from "@xone/contracts/provider";
 import type { Registry } from "@xone/contracts/registry";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import { IconTrash } from "@tabler/icons-react";
@@ -39,6 +38,9 @@ import {
   subagentVersion,
   type AgentDraft,
   type SubagentMode,
+  modelSupport,
+  supportedSettings,
+  type ModelProvider,
 } from "../_lib/agent-form";
 import {
   defaultPolicyPin,
@@ -46,6 +48,7 @@ import {
   replaceRefAt,
   versionRef,
 } from "../_lib/part-refs";
+import { AssistantReach } from "./assistant-reach";
 import { PartRefRow } from "./part-ref-fields";
 import { ToolFields } from "./tool-fields";
 
@@ -125,20 +128,18 @@ export function PromptSection({
   onChange,
   issues,
   prompts,
-  partItems = [],
   disabled,
 }: {
   draft: AgentDraft;
   onChange: Patch;
   issues: Issues;
-  prompts: Registry.Summary[];
-  partItems?: Registry.Item[];
+  prompts: Registry.Item[];
   disabled?: boolean;
 }) {
   const t = useTranslations("Agents");
   const names = new Map(prompts.map((item) => [item.id, item.name]));
   const nameOf = (id: string) => names.get(id) ?? id;
-  const itemFor = (id: string) => partItems.find((item) => item.id === id);
+  const itemFor = (id: string) => prompts.find((item) => item.id === id);
   const options = prompts
     .filter((item) => !draft.prompts.some((ref) => partID(ref) === item.id))
     .map((item) => ({ value: item.id, label: item.name }));
@@ -257,6 +258,17 @@ export function ToolsSection({
         issues={issues}
         disabled={disabled}
       />
+      <Switch
+        id={fieldAnchorId("taskList")}
+        label={t("taskList")}
+        description={t("taskListHint")}
+        checked={draft.taskList === true}
+        onChange={(event) =>
+          onChange({ taskList: event.currentTarget.checked || undefined })
+        }
+        error={issueAt(issues, "taskList")}
+        disabled={disabled}
+      />
     </FormSection>
   );
 }
@@ -266,7 +278,6 @@ export function ReferencesSection({
   onChange,
   issues,
   items,
-  partItems = [],
   agents,
   selfID,
   disabled,
@@ -274,8 +285,7 @@ export function ReferencesSection({
   draft: AgentDraft;
   onChange: Patch;
   issues: Issues;
-  items: Registry.Summary[];
-  partItems?: Registry.Item[];
+  items: Registry.Item[];
   agents: AgentSpec.Detail[];
   selfID?: string;
   disabled?: boolean;
@@ -289,7 +299,7 @@ export function ReferencesSection({
   const policyName = (id: string) => policyNames.get(id) ?? id;
   const skillNames = new Map(skills.map((item) => [item.id, item.name]));
   const skillName = (id: string) => skillNames.get(id) ?? id;
-  const itemFor = (id: string) => partItems.find((item) => item.id === id);
+  const itemFor = (id: string) => items.find((item) => item.id === id);
   const skillOptions = skills
     .filter((item) => !draft.skills.some((ref) => partID(ref) === item.id))
     .map((item) => ({ value: item.id, label: item.name }));
@@ -401,6 +411,7 @@ export function ReferencesSection({
               {t("subagentsHint")}
             </Text>
           </Stack>
+          <AssistantReach name={draft.name} />
           <Select
             aria-label={t("addSubagent")}
             placeholder={t("selectSubagent")}
@@ -707,7 +718,7 @@ export function ModelSection({
   draft: AgentDraft;
   onChange: Patch;
   issues: Issues;
-  providers: Provider.Info[];
+  providers: ModelProvider[];
   disabled?: boolean;
   /** Only the provider and model, for a new agent. */
   basic?: boolean;
@@ -721,6 +732,8 @@ export function ModelSection({
   const modelOptions = provider
     ? [...new Set([...provider.models, ...(draft.model ? [draft.model] : [])])]
     : [];
+  const support = modelSupport(providers, draft.provider, draft.model);
+  const efforts = support?.efforts ?? [];
   const setFallback = (
     index: number,
     patch: Partial<AgentDraft["fallbacks"][number]>,
@@ -744,7 +757,14 @@ export function ModelSection({
           onChange={(value) => {
             const next = value ?? undefined;
             if (next !== draft.provider) {
-              onChange({ provider: next, model: undefined });
+              onChange({
+                provider: next,
+                model: undefined,
+                ...supportedSettings(
+                  draft,
+                  modelSupport(providers, next, undefined),
+                ),
+              });
             }
           }}
           clearable
@@ -762,7 +782,16 @@ export function ModelSection({
             })}
             data={modelOptions}
             value={draft.model ?? null}
-            onChange={(value) => onChange({ model: value ?? undefined })}
+            onChange={(value) => {
+              const model = value ?? undefined;
+              onChange({
+                model,
+                ...supportedSettings(
+                  draft,
+                  modelSupport(providers, draft.provider, model),
+                ),
+              });
+            }}
             clearable
             searchable
             error={issueAt(issues, "model")}
@@ -770,6 +799,60 @@ export function ModelSection({
           />
         )}
       </SimpleGrid>
+      {!basic && (
+        <SimpleGrid cols={{ base: 1, sm: 2 }}>
+          {(efforts.length > 0 || draft.effort) && (
+            <Select
+              id={fieldAnchorId("effort")}
+              label={t("effort")}
+              description={t("effortHint")}
+              placeholder={t("modelDefault")}
+              data={[
+                ...new Set([
+                  ...efforts,
+                  ...(draft.effort ? [draft.effort] : []),
+                ]),
+              ].map((value) => ({ value, label: t(`efforts.${value}`) }))}
+              value={draft.effort ?? null}
+              onChange={(value) =>
+                onChange({
+                  effort: (value ?? undefined) as AgentDraft["effort"],
+                })
+              }
+              clearable
+              error={issueAt(issues, "effort")}
+              disabled={disabled}
+            />
+          )}
+          {(support?.thinking === "budget" || draft.thinkingBudget !== "") && (
+            <NumberInput
+              id={fieldAnchorId("thinkingBudget")}
+              label={t("thinkingBudget")}
+              description={t("thinkingBudgetHint")}
+              placeholder={t("thinkingOff")}
+              value={draft.thinkingBudget}
+              onChange={(value) => onChange({ thinkingBudget: value })}
+              error={issueAt(issues, "thinkingBudget")}
+              allowDecimal={false}
+              min={1024}
+              disabled={disabled}
+            />
+          )}
+          <NumberInput
+            id={fieldAnchorId("maxOutputTokens")}
+            label={t("maxOutputTokens")}
+            description={t("maxOutputTokensHint")}
+            placeholder={t("serverDefault")}
+            value={draft.maxOutputTokens}
+            onChange={(value) => onChange({ maxOutputTokens: value })}
+            error={issueAt(issues, "maxOutputTokens")}
+            allowDecimal={false}
+            min={1}
+            max={support?.maxOutputTokens}
+            disabled={disabled}
+          />
+        </SimpleGrid>
+      )}
       {!basic && (
         <Stack gap="sm">
           <Group justify="space-between">

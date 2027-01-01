@@ -1,0 +1,29 @@
+Working hours and leave
+
+Core hours
+
+Everyone is expected to be reachable between 10:00 and 15:00 in their own time zone, Monday to Friday. Outside core hours you may arrange your day as you like, provided your total reaches forty hours a week and your team knows when you are available. Meetings that need people from more than one time zone should be recorded.
+
+Annual leave
+
+Full-time employees receive twenty-four days of paid annual leave each calendar year, earned at two days per month. Up to five unused days carry over into the next year and expire on the thirty-first of March. Request leave at least two weeks ahead for absences longer than three days. A manager who does not answer within five working days is considered to have approved the request.
+
+Sick leave
+
+Tell your manager before your core hours begin on the first day you are ill. A doctor's note is required from the fourth consecutive day. Sick days do not reduce annual leave. If you fall ill during a holiday and have a note, those days are returned to your leave balance.
+
+Parental leave
+
+A birth parent receives twenty weeks of fully paid leave and a non-birth parent receives eight weeks. Adoptive parents receive the same amounts. The leave may be split into two blocks within the first year after the child arrives.
+
+Other absences
+
+Bereavement leave is five days for a partner, child or parent and two days for other relatives. Jury service is paid in full. Volunteering leave is two days per year and must be taken with a registered charity.
+
+Remote work abroad
+
+Working from another country is allowed for at most thirty days in a rolling twelve months. You must ask the people team first, because tax and social security rules differ between countries and a longer stay can create a permanent establishment.
+
+On-call rotation
+
+Engineers on the on-call rotation receive a flat payment of 300 EUR per week of duty. A call answered between midnight and 06:00 earns a compensating rest of half a day, to be taken within the following two weeks. Nobody is scheduled for more than one week in four.

@@ -35,6 +35,11 @@ function canonical(value: unknown): string {
   )
 }
 
+/** Whether `own` limits everything `parent` limits, so a child can take less than all that is left. */
+export function bounded(parent: Agent.Budget | undefined, own: Agent.Budget | undefined): boolean {
+  return DIMENSIONS.every(([limit]) => parent?.[limit] === undefined || own?.[limit] !== undefined)
+}
+
 const DIMENSIONS = [
   ["maxTokens", "total"],
   ["maxCost", "cost"],
@@ -91,8 +96,18 @@ export function pool(maxParallel: number) {
     return claim.limit ? { ...claim.own, ...granted } : undefined
   }
 
+  /** What these live children were granted: theirs to spend, so not the delegating run's. */
+  function reserved(parent: string, keys: Iterable<string>) {
+    const grants = [...keys].map((key) => held.get(parent)?.get(key))
+    return {
+      total: grants.reduce((sum, grant) => sum + (grant?.maxTokens ?? 0), 0),
+      cost: grants.reduce((sum, grant) => sum + (grant?.maxCost ?? 0), 0),
+    }
+  }
+
   return {
     take,
+    reserved,
     /** Waits for a place and for budget. `exhausted` when nothing is left and no sibling will give any back. */
     async claim(claim: Claim, signal?: AbortSignal): Promise<{ budget?: Agent.Budget } | "exhausted" | "cancelled"> {
       while (!signal?.aborted) {

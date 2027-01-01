@@ -10,7 +10,7 @@ export const NAME = "skill"
 export const PAGE_CHARS = 12_000
 
 export interface File {
-  /** The uploaded file name, such as `travel-policy.pdf`. */
+  /** The file name or path in the skill folder, such as `travel-policy.pdf` or `references/guide.md`. */
   name: string
   /** Length of its text. */
   chars: number
@@ -57,6 +57,7 @@ export function create(skills: Skill[]): Tool.Info {
         const listed = skill.files.map((candidate) => candidate.name).join(", ") || "none"
         throw new Tool.Error(`Skill '${skill.name}' has no file '${input.file}'. Its files: ${listed}.`)
       }
+      if (!file.chars) return `Skill file '${file.name}' has no readable text.`
       return page(await file.read(), input.offset ?? 0)
     },
   })
@@ -75,7 +76,9 @@ export function prompt(skills: Skill[]) {
 
 function overview(skill: Skill) {
   if (!skill.files.length) return skill.body || "This skill has no instructions."
-  const files = skill.files.map((file) => `- ${file.name} (${file.chars} characters)`).join("\n")
+  const files = skill.files
+    .map((file) => `- ${file.name} (${file.chars ? `${file.chars} characters` : "no readable text"})`)
+    .join("\n")
   return `${skill.body}\n\nFiles, read with \`file\`:\n${files}`.trim()
 }
 

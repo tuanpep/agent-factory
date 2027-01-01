@@ -2,11 +2,12 @@ import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 import { en } from "./messages";
+import { admin } from "./seed";
 
-test.skip(
-  process.env.CHAT_REAL_E2E !== "1",
-  "Requires the real Chat server fixture",
-);
+/** Signs in through the form, so it starts without the setup project's session. */
+test.use({ storageState: { cookies: [], origins: [] } });
+/** The seeded server's scripted model answers one conversation, so a retry would only hide the first failure. */
+test.describe.configure({ retries: 0 });
 
 test("a real conversation downloads parent and child artifacts through the Chat proxy after reload", async ({
   page,
@@ -17,8 +18,9 @@ test("a real conversation downloads parent and child artifacts through the Chat 
   await page.goto("/login");
   await page
     .getByRole("textbox", { name: en.Auth.email })
-    .fill("admin@example.com");
-  await page.getByLabel(en.Auth.password).fill("chat-fixture-password");
+    .fill(admin.email);
+  await page.getByRole("button", { name: en.Auth.continue }).click();
+  await page.getByLabel(en.Auth.password).first().fill(admin.password);
   await page.getByRole("button", { name: en.Auth.submit }).click();
   await page.waitForURL((url) => url.pathname === "/");
   await expect(
@@ -40,7 +42,14 @@ test("a real conversation downloads parent and child artifacts through the Chat 
     page.getByRole("button", {
       name: en.Agent.downloadArtifactNamed.replace("{filename}", filename),
     });
-  for (const filename of ["résumé.md", "first-child.md", "second-child.md"]) {
+  // Each delegation asks first, then the child asks for its own write.
+  for (const filename of [
+    "résumé.md",
+    "First child",
+    "first-child.md",
+    "Second child",
+    "second-child.md",
+  ]) {
     const approval = page
       .getByRole("group", { name: en.Agent.approvalTitle })
       .filter({ hasText: filename });

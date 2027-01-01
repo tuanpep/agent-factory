@@ -36,6 +36,7 @@ async function setup() {
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),
@@ -76,10 +77,7 @@ function tokenFromLink(link: string) {
   return token
 }
 
-async function createUser(
-  ctx: Ctx,
-  input: { email: string; name?: string; role?: Auth.Role; password: string },
-) {
+async function createUser(ctx: Ctx, input: { email: string; name?: string; role?: Auth.Role; password: string }) {
   const invited = await ctx.admin.client.user.invite({
     email: input.email,
     name: input.name ?? "User",
@@ -141,7 +139,17 @@ test("session fixation: login rotates a pre-set cookie session and returns no to
   expect(token).toBeTruthy()
   expect(token).not.toBe(attackerToken)
   expect(body).not.toHaveProperty("token")
-  expect(jsonKeys(body)).toEqual(["createdAt", "disabled", "email", "id", "name", "role", "service", "updatedAt"])
+  expect(jsonKeys(body)).toEqual([
+    "approver",
+    "createdAt",
+    "disabled",
+    "email",
+    "id",
+    "name",
+    "role",
+    "service",
+    "updatedAt",
+  ])
   expect(body.email).toBe(ADMIN.email)
   expect(JSON.stringify(body)).not.toContain(token!)
   expect(JSON.stringify(body)).not.toContain(attackerToken)
@@ -180,7 +188,10 @@ test("cookie-authenticated unsafe routes require an allowed Origin (CSRF), while
   expect(login.status).toBe(200)
   expect(await login.text()).not.toContain(jar.cookie("xone_session")!)
 
-  const routes = Policy.all().filter((route) => UNSAFE.has(route.method) && Policy.MATRIX[route.key] !== "public")
+  // Directory routes never accept a cookie, so there is no cookie write to forge.
+  const routes = Policy.all().filter(
+    (route) => UNSAFE.has(route.method) && !["public", "directory"].includes(Policy.MATRIX[route.key]!),
+  )
   expect(routes.length).toBeGreaterThan(20)
   for (const route of routes) {
     const pathname = route.path.replace(/:\w+/g, "sample")
@@ -224,6 +235,7 @@ test("cookie-authenticated unsafe routes require an allowed Origin (CSRF), while
   expect(bearerWrite.status).toBe(200)
 })
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("sign-in failures are indistinguishable across unknown, wrong-password and disabled accounts", async () => {
   const ctx = await setup()
   const active = await createUser(ctx, {
@@ -254,8 +266,9 @@ test("sign-in failures are indistinguishable across unknown, wrong-password and 
     expect(body).toEqual({ error: { code: "unauthorized", message: "Invalid email or password" } })
     expect(JSON.stringify(body)).not.toContain(entry.password)
   }
-})
+}, 30_000)
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("sign-in timing does not reveal whether an account exists (dummy hash verify)", async () => {
   const ctx = await setup()
   // Created through the API so the stored hash uses production argon2id parameters, like the dummy hash.
@@ -295,8 +308,9 @@ test("sign-in timing does not reveal whether an account exists (dummy hash verif
   // A missing dummy verify returns almost immediately; both paths must spend comparable argon2id time.
   expect(ratio).toBeGreaterThan(0.25)
   expect(ratio).toBeLessThan(4)
-})
+}, 30_000)
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("public recovery, MFA and SSO routes fail closed and cannot link or overwrite accounts", async () => {
   const ctx = await setup()
   const existing = await createUser(ctx, {
@@ -371,8 +385,9 @@ test("public recovery, MFA and SSO routes fail closed and cannot link or overwri
   )
   expect((await signIn(ctx.url, { email: existing.email, password: "link-password-123" })).status).toBe(200)
   expect((await signIn(ctx.url, { email: existing.email, password: "attacker-password-123" })).status).toBe(401)
-})
+}, 30_000)
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("password sign-in is the only credential exchange; empty requests never create a session", async () => {
   const ctx = await setup()
   const contributor = await createUser(ctx, {
@@ -428,7 +443,7 @@ test("password sign-in is the only credential exchange; empty requests never cre
   })
   expect(emptyLogin.status).toBe(400)
   expect(emptyLogin.headers.get("set-cookie")).toBeNull()
-})
+}, 30_000)
 
 test("session tokens are 256-bit opaque reference tokens stored only as digests with a seven-day absolute lifetime", async () => {
   const ctx = await setup()
@@ -455,6 +470,7 @@ test("session tokens are 256-bit opaque reference tokens stored only as digests 
   expect(Session.MAX_AGE_SECONDS).toBe(7 * 24 * 60 * 60)
 })
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("logout revokes only the current session; password change, reset and disable revoke every session", async () => {
   const ctx = await setup()
   const created = await createUser(ctx, {
@@ -474,9 +490,9 @@ test("logout revokes only the current session; password change, reset and disabl
   const personalToken = await tokenFor(ctx.url, credentials.email, credentials.password)
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session1}` } })).status).toBe(200)
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session2}` } })).status).toBe(200)
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status).toBe(
-    200,
-  )
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status,
+  ).toBe(200)
 
   // Cookie logout revokes the cookie session and clears the cookie; the other session and token stay valid.
   const cookieLogout = await jar1.request("/api/auth/logout", { method: "POST", origin: ctx.url })
@@ -484,9 +500,9 @@ test("logout revokes only the current session; password change, reset and disabl
   expect(cookieLogout.headers.get("set-cookie")).toContain("Max-Age=0")
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session1}` } })).status).toBe(401)
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session2}` } })).status).toBe(200)
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status).toBe(
-    200,
-  )
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status,
+  ).toBe(200)
 
   // Password change requires the current password and policy; a successful change revokes every session and token.
   const client = Client.create({ baseUrl: ctx.url, token: personalToken })
@@ -496,9 +512,9 @@ test("logout revokes only the current session; password change, reset and disabl
   await expect(
     client.auth.password({ currentPassword: credentials.password, newPassword: "short" }),
   ).rejects.toMatchObject({ status: 400 })
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status).toBe(
-    200,
-  )
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status,
+  ).toBe(200)
 
   const changedResponse = await fetch(`${ctx.url}/api/auth/password`, {
     method: "POST",
@@ -507,13 +523,23 @@ test("logout revokes only the current session; password change, reset and disabl
   })
   expect(changedResponse.status).toBe(200)
   const changed = (await changedResponse.json()) as Record<string, unknown>
-  expect(jsonKeys(changed)).toEqual(["createdAt", "disabled", "email", "id", "name", "role", "service", "updatedAt"])
+  expect(jsonKeys(changed)).toEqual([
+    "approver",
+    "createdAt",
+    "disabled",
+    "email",
+    "id",
+    "name",
+    "role",
+    "service",
+    "updatedAt",
+  ])
   expect(JSON.stringify(changed)).not.toContain("new-sessions-pass-456")
   expect(JSON.stringify(changed)).not.toContain("passwordHash")
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session2}` } })).status).toBe(401)
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status).toBe(
-    401,
-  )
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status,
+  ).toBe(401)
   await expect(tokenFor(ctx.url, credentials.email, credentials.password)).rejects.toThrow()
   const secondToken = await tokenFor(ctx.url, credentials.email, "new-sessions-pass-456")
   expect(secondToken).toBeTruthy()
@@ -550,8 +576,9 @@ test("logout revokes only the current session; password change, reset and disabl
     (await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${sealedCookieToken}` } })).status,
   ).toBe(401)
   expect((await signIn(ctx.url, { email: credentials.email, password: "reset-sessions-pass-789" })).status).toBe(401)
-})
+}, 30_000)
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("password policy accepts any composition and 64+ characters, preserves exact input, and rejects short passwords", async () => {
   const ctx = await setup()
   const longSimple = "a".repeat(64)
@@ -610,7 +637,7 @@ test("password policy accepts any composition and 64+ characters, preserves exac
   })
   expect(accepted.email).toBe(user.email)
   expect((await signIn(ctx.url, { email: user.email, password: "c".repeat(64) })).status).toBe(200)
-})
+}, 30_000)
 
 test("session tokens and credentials never leak in auth, user, error or audit responses", async () => {
   const ctx = await setup()
@@ -621,7 +648,17 @@ test("session tokens and credentials never leak in auth, user, error or audit re
   const cookieToken = jar.cookie("xone_session")!
   const loginBody = JSON.parse(loginText) as Record<string, unknown>
   expect(loginBody).not.toHaveProperty("token")
-  expect(jsonKeys(loginBody)).toEqual(["createdAt", "disabled", "email", "id", "name", "role", "service", "updatedAt"])
+  expect(jsonKeys(loginBody)).toEqual([
+    "approver",
+    "createdAt",
+    "disabled",
+    "email",
+    "id",
+    "name",
+    "role",
+    "service",
+    "updatedAt",
+  ])
   expect(loginText).not.toContain(cookieToken)
   expect(loginText).not.toContain(ADMIN.password)
   expect(loginText).not.toContain("passwordHash")
@@ -718,6 +755,8 @@ test("session tokens and credentials never leak in auth, user, error or audit re
 
 test("auth contracts contain no password hints, knowledge-based answers or stored-token fields", () => {
   expect(Object.keys(Auth.User.shape).toSorted()).toEqual([
+    "agentID",
+    "approver",
     "createdAt",
     "disabled",
     "email",

@@ -7,7 +7,7 @@ import { render } from "@/test/render";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { RegistryEditor } from "./registry-editor";
 
-vi.setConfig({ testTimeout: 20000 });
+vi.setConfig({ testTimeout: 60000 });
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),

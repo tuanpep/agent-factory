@@ -14,7 +14,7 @@ export interface Providers {
   /** Undefined for a provider that does not exist or has no usable key. */
   provider(id: string): { models: readonly string[]; pricing?: Readonly<Record<string, Price>> } | undefined
   /** The one model, with no fallbacks: only the priced one is called. */
-  model(provider: string, name: string): Model.Info
+  model(provider: string, name: string, purpose?: "judge"): Model.Info
   /** The most a reply may hold. */
   maxTokens(): number
 }
@@ -60,9 +60,13 @@ export function compile(
 ): Rules.Rules | undefined {
   if (!policy?.enabled) return undefined
   const judge = policy.judge
-  if (!judge) return { evidence: policy.evidence }
-  return {
+  const rules = {
     evidence: policy.evidence,
+    ...(policy.maxCorrections === undefined ? {} : { maxCorrections: policy.maxCorrections }),
+  }
+  if (!judge) return rules
+  return {
+    ...rules,
     judge: {
       rubricVersion: judge.rubric.version,
       threshold: judge.threshold,
@@ -87,8 +91,9 @@ export function compile(
         const sent = Math.ceil(JSON.stringify(messages).length / 3)
         const output = providers.maxTokens()
         return {
-          model: providers.model(chosen.provider, chosen.model),
+          model: providers.model(chosen.provider, chosen.model, "judge"),
           messages,
+          outputSchema: Scoring.VERDICT_SCHEMA,
           estimate: { tokens: sent + output, cost: Host.costOf({ input: sent, output }, price) },
           price: (usage) => Host.costOf(usage, price),
         }

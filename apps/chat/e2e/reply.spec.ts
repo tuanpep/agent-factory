@@ -2,9 +2,11 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import { expect, test } from "@playwright/test";
+import { AgUi } from "@xone/contracts/ag-ui";
 import type { Event } from "@xone/contracts/event";
 import { Sse } from "@xone/contracts/sse";
 
+import { agUiBody } from "./ag-ui-stream";
 import { sessionPage } from "./api";
 import { en } from "./messages";
 
@@ -145,6 +147,18 @@ const finished: Event.Info[] = [
 
 async function replyStream() {
   let stream: ServerResponse | undefined;
+  const translator = AgUi.translator(run);
+  let expansion = 0;
+  const emit = (event: Event.Streamed) => {
+    for (const item of translator.push(event)) {
+      if (!("seq" in event)) {
+        stream?.write(Sse.encode("event", item));
+        continue;
+      }
+      expansion += 1;
+      stream?.write(Sse.encode("event", item, expansion));
+    }
+  };
   const server = createServer((_, response) => {
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.flushHeaders();
@@ -155,18 +169,10 @@ async function replyStream() {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     ready: () => expect.poll(() => stream !== undefined).toBe(true),
     write(...events: Event.Info[]) {
-      for (const event of events)
-        stream?.write(Sse.encode("event", event, event.seq));
+      for (const event of events) emit(event);
     },
     delta(delta: string) {
-      stream?.write(
-        Sse.encode("event", {
-          runID: run.id,
-          type: "text.delta",
-          step: 2,
-          delta,
-        }),
-      );
+      emit({ runID: run.id, type: "text.delta", step: 2, delta });
     },
     [Symbol.dispose]() {
       server.closeAllConnections();
@@ -249,19 +255,25 @@ test("a reply streams in place, folds its steps and offers icon actions", async 
       case `/api/sessions/${session.id}`:
         return route.fulfill({ json: { session, runs: [earlier, run] } });
       case "/api/runs":
+        return route.fulfill({ json: { items: [], nextCursor: null } });
       case `/api/runs/${run.id}/artifacts`:
       case `/api/runs/${earlier.id}/artifacts`:
         return route.fulfill({ json: [] });
-      case `/api/runs/${earlier.id}/events`:
+      case `/api/runs/${earlier.id}/ag-ui`:
         return route.fulfill({
           contentType: "text/event-stream",
-          body: Sse.encode(
-            "event",
-            { ...finished[1], runID: earlier.id, answer: earlier.answer },
-            9,
+          body: agUiBody(
+            earlier,
+            [...working, ...finished].map((event) => ({
+              ...event,
+              runID: earlier.id,
+              ...(event.type === "run.finished"
+                ? { answer: earlier.answer }
+                : {}),
+            })),
           ),
         });
-      case `/api/runs/${run.id}/events`:
+      case `/api/runs/${run.id}/ag-ui`:
         return route.continue({ url: source.url + url.pathname });
       default:
         return route.fulfill({ status: 404 });
@@ -286,6 +298,8 @@ test("a reply streams in place, folds its steps and offers icon actions", async 
     ).not.toBeNull();
   }).toPass({ timeout: 10_000, intervals: [50] });
   await expect(previous.getByText(earlier.answer)).toBeVisible();
+  await expect(previous.getByText(en.Agent.aiGenerated)).toBeVisible();
+  await expect(page.getByRole("note")).toHaveText(en.Agent.aiDisclosure);
   await expect(previous.locator("[data-stream-word]")).toHaveCount(0);
   await expect(
     card.getByRole("button", { name: en.Agent.copyAnswer }),
@@ -438,9 +452,10 @@ test("fresh large text fades but buffered text does not replay when reopened", a
       case `/api/sessions/${session.id}`:
         return route.fulfill({ json: { session, runs: [run] } });
       case "/api/runs":
+        return route.fulfill({ json: { items: [], nextCursor: null } });
       case `/api/runs/${run.id}/artifacts`:
         return route.fulfill({ json: [] });
-      case `/api/runs/${run.id}/events`:
+      case `/api/runs/${run.id}/ag-ui`:
         return route.continue({ url: source.url + path });
       default:
         return route.fulfill({ status: 404 });

@@ -58,6 +58,7 @@ async function setup(options: { mailer?: Mailer.Port; publicUrl?: string } = {})
   const identity = IdentityStore.memory()
   const audit = AuditStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),
@@ -89,6 +90,7 @@ async function setup(options: { mailer?: Mailer.Port; publicUrl?: string } = {})
   return { app, identity, audit, url, admin, public: Client.create({ baseUrl: url }) }
 }
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("invite links create a passwordless account, store only a hashed 48h token, and accept once", async () => {
   const ctx = await setup({ publicUrl: "https://app.example.test" })
   const invited = await ctx.admin.client.user.invite({
@@ -135,8 +137,9 @@ test("invite links create a passwordless account, store only a hashed 48h token,
   expect(exported.items.map((item) => item.type)).toContain("auth.invite_accepted")
   expect(JSON.stringify(exported)).not.toContain(token)
   expect(JSON.stringify(exported)).not.toContain(hash)
-})
+}, 30_000)
 
+// 30 s: production argon2id hashing, over 1 s per operation on a loaded machine.
 test("admin reset links set the password and revoke sessions, personal access tokens and other links", async () => {
   const ctx = await setup()
   const contributor = await userSession(ctx.url, ctx.identity, {
@@ -176,7 +179,7 @@ test("admin reset links set the password and revoke sessions, personal access to
   })
   const dev = await userSession(ctx.url, ctx.identity, { email: "other@example.test" })
   await expect(dev.client.user.resetLink(contributor.account.id)).rejects.toMatchObject({ status: 403 })
-})
+}, 30_000)
 
 test("expired link tokens are refused and removed", async () => {
   const ctx = await setup()

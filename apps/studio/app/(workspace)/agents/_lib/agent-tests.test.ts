@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   assertionSummary,
@@ -9,6 +9,7 @@ import {
   runAgentTestCase,
   toCandidate,
   toCaseInput,
+  simpleCaseDraft,
 } from "./agent-tests";
 
 const AGENT_ID = "agt_01900000-0000-7000-8000-000000000004";
@@ -20,9 +21,12 @@ const messages = {
   nameRequired: "Enter a name.",
   taskRequired: "Enter a task.",
   assertionsInvalid: "Enter a JSON array of valid assertions.",
+  conversationInvalid: "Bad conversation.",
   scriptInvalid: "Bad script.",
   datasetInvalid: "Bad dataset.",
   approvalsInvalid: "Bad approvals.",
+  trialsInvalid: "Bad trials.",
+  passRateInvalid: "Bad pass rate.",
 };
 
 function json(data: unknown, status = 200): Response {
@@ -186,5 +190,51 @@ it("lists, creates and runs agent test cases through the API routes", async () =
   ).resolves.toMatchObject({
     status: "passed",
     results: [{ index: 0, passed: true }],
+  });
+});
+
+it("sends trials and a pass rate only when a case repeats", () => {
+  const draft = { ...emptyCaseDraft(), name: "repeat", task: "Say yes" };
+  expect(
+    toCaseInput({ ...draft, trials: 5, passPercent: 80 }, messages),
+  ).toMatchObject({ input: { trials: 5, passRate: 0.8 } });
+  const once = toCaseInput({ ...draft, trials: 1, passPercent: 80 }, messages);
+  expect(once).not.toHaveProperty("input.trials");
+  expect(once).not.toHaveProperty("input.passRate");
+  expect(toCaseInput({ ...draft, trials: 21 }, messages)).toEqual({
+    issues: { trials: messages.trialsInvalid },
+  });
+  expect(
+    toCaseInput({ ...draft, trials: 3, passPercent: 0 }, messages),
+  ).toEqual({ issues: { passRate: messages.passRateInvalid } });
+});
+
+it("reads a conversation as JSON and leaves it out when empty", () => {
+  const draft = { ...emptyCaseDraft(), name: "talk", task: "Hello" };
+  expect(toCaseInput(draft, messages)).not.toHaveProperty("input.conversation");
+  const conversationText = '{"type":"scripted","turns":["And then?"]}';
+  expect(toCaseInput({ ...draft, conversationText }, messages)).toMatchObject({
+    input: { conversation: { type: "scripted", turns: ["And then?"] } },
+  });
+  expect(toCaseInput({ ...draft, conversationText: "{}" }, messages)).toEqual({
+    issues: { conversation: messages.conversationInvalid },
+  });
+});
+
+describe("simpleCaseDraft", () => {
+  it("makes a case from a question and what the answer should say", () => {
+    const draft = simpleCaseDraft({
+      question: "How long do refunds take?",
+      contains: " 30 days ",
+      excludes: "",
+      refuses: false,
+    });
+    expect(draft.name).toBe("How long do refunds take?");
+    expect(JSON.parse(draft.assertionsText)).toEqual([
+      { type: "finished_ok" },
+      { type: "answer_contains", text: "30 days" },
+    ]);
+    const found = toCaseInput(draft, messages);
+    expect("input" in found).toBe(true);
   });
 });

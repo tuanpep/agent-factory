@@ -2,6 +2,7 @@
 
 import {
   ActionIcon,
+  Alert,
   Button,
   Group,
   NumberInput,
@@ -18,9 +19,12 @@ import {
 import { Memory } from "@xone/contracts/memory";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
+import type { Retention } from "@xone/contracts/retention";
+import { useEffect, useState } from "react";
 
 import { fieldAnchorId } from "@/app/_components/field-issue-summary";
 import { FormSection } from "@/app/_components/form-section";
+import { client } from "@/app/_lib/client";
 import { issueAt, type Issues } from "@/app/_lib/issues";
 import {
   blankTopic,
@@ -32,6 +36,38 @@ import {
 import type { AgentDraft } from "../_lib/agent-form";
 
 type Patch = (patch: Partial<AgentDraft>) => void;
+
+/** The administrator's rule that applies over this agent's memory settings. */
+function MemoryRuleNotice() {
+  const t = useTranslations("Agents.memory");
+  const [rule, setRule] = useState<Retention.MemoryRule>();
+  useEffect(() => {
+    // The settings can be edited without it; the server applies the rule either way.
+    void client.retention
+      .memoryRule()
+      .then(setRule)
+      .catch(() => undefined);
+  }, []);
+  if (!rule) return null;
+  const { rules, period } = rule;
+  return (
+    <Alert color={period ? "blue" : "yellow"}>
+      <Stack gap={2}>
+        {!rules.allowed && <Text size="sm">{t("ruleOff")}</Text>}
+        {period?.kind === "days" && (
+          <Text size="sm">{t("rulePeriod", { number: period.days })}</Text>
+        )}
+        {!period && <Text size="sm">{t("ruleNoPeriod")}</Text>}
+        {rules.blockedAgentIDs.length > 0 && (
+          <Text size="sm">
+            {t("ruleBlocked", { count: rules.blockedAgentIDs.length })}
+          </Text>
+        )}
+        <Text size="sm">{t("ruleLimits")}</Text>
+      </Stack>
+    </Alert>
+  );
+}
 
 /** Per-agent memory scope, shared access, recall budget and background extraction topics. */
 export function MemorySettingsSection({
@@ -54,6 +90,7 @@ export function MemorySettingsSection({
 
   return (
     <FormSection id="memory" title={t("title")} description={t("description")}>
+      <MemoryRuleNotice />
       <SimpleGrid cols={{ base: 1, sm: 2 }}>
         <Select
           id={fieldAnchorId("memory.scope")}

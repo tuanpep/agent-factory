@@ -17,6 +17,10 @@ import {
 import { useLocale, useTranslations } from "next-intl";
 import { useState, type FormEvent, type ReactNode } from "react";
 
+import {
+  ApprovalBlockNote,
+  useApprovalBlock,
+} from "@/app/_components/approval-block";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
 import { FormSection } from "@/app/_components/form-section";
@@ -35,6 +39,7 @@ export type ChangeView = {
   authorID: string;
   authorName: string;
   review?: {
+    id?: string;
     state: "pending" | "approved" | "rejected" | "superseded";
     revision?: number;
     note: string | null;
@@ -73,6 +78,8 @@ export type ChangeAdapter<T extends ChangeView> = {
     rebase: (change: T) => boolean;
     decide: (change: T) => boolean;
   };
+  /** True when the reader may look but change nothing. */
+  readOnly?: boolean;
   /** The published versions a change may start from. Without options the number is typed. */
   base: { initial: number; options?: number[]; unavailable?: string };
   /** False when the description is part of the definition rather than a field of its own. */
@@ -125,6 +132,9 @@ export function ChangeRequests<T extends ChangeView>({
   const action = useAction();
   const list = changes.data ?? [];
   const selected = list.find((entry) => entry.id === (picked ?? selectedID));
+  const blocked = useApprovalBlock(
+    selected?.state === "submitted" ? selected.review?.id : undefined,
+  );
   const stale =
     selected?.review?.revision !== undefined &&
     selected.review.revision !== selected.revision;
@@ -204,21 +214,23 @@ export function ChangeRequests<T extends ChangeView>({
         title={t("listTitle")}
         description={t("description")}
       >
-        <Group gap="sm">
-          <Button
-            type="button"
-            variant="default"
-            disabled={adapter.base.unavailable !== undefined}
-            onClick={() => setOpening(true)}
-          >
-            {t("open")}
-          </Button>
-          {adapter.base.unavailable !== undefined && (
-            <Text size="sm" c="dimmed">
-              {adapter.base.unavailable}
-            </Text>
-          )}
-        </Group>
+        {!adapter.readOnly && (
+          <Group gap="sm">
+            <Button
+              type="button"
+              variant="default"
+              disabled={adapter.base.unavailable !== undefined}
+              onClick={() => setOpening(true)}
+            >
+              {t("open")}
+            </Button>
+            {adapter.base.unavailable !== undefined && (
+              <Text size="sm" c="dimmed">
+                {adapter.base.unavailable}
+              </Text>
+            )}
+          </Group>
+        )}
         <DataTable
           caption={t("caption")}
           columns={columns}
@@ -389,6 +401,7 @@ export function ChangeRequests<T extends ChangeView>({
                     <Button
                       type="button"
                       color="green"
+                      disabled={blocked !== undefined}
                       loading={action.pending}
                       onClick={() =>
                         void run(() =>
@@ -412,6 +425,7 @@ export function ChangeRequests<T extends ChangeView>({
                       {t("reject")}
                     </Button>
                   </Group>
+                  <ApprovalBlockNote reason={blocked} />
                 </Stack>
               </Card>
             )}

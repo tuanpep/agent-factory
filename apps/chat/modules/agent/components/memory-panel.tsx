@@ -17,6 +17,7 @@ import {
   VisuallyHidden,
 } from "@mantine/core";
 import type { Agent } from "@xone/contracts/agent";
+import type { Retention } from "@xone/contracts/retention";
 import { Client } from "@xone/contracts/client";
 import { Memory } from "@xone/contracts/memory";
 import {
@@ -32,6 +33,7 @@ import { useEffect, useState } from "react";
 
 import { client } from "@/modules/auth/client";
 import { errorMessage } from "../lib/format";
+import { MemoryRuleNotice } from "./memory-rule-notice";
 
 const ROWS = [0, 1, 2];
 
@@ -47,6 +49,7 @@ export function MemoryPanel({ agents = [] }: { agents?: Agent.Summary[] }) {
   const locale = useLocale();
   const [memories, setMemories] = useState<Memory.Info[]>([]);
   const [optedOut, setOptedOut] = useState(false);
+  const [rule, setRule] = useState<Retention.MemoryRule>();
   const [runSessions, setRunSessions] = useState<Record<string, string | null>>(
     {},
   );
@@ -70,6 +73,11 @@ export function MemoryPanel({ agents = [] }: { agents?: Agent.Summary[] }) {
   const [historyError, setHistoryError] = useState<string | null>(null);
 
   useEffect(() => {
+    // Without the rule the memories are still listed.
+    void client.retention
+      .memoryRule()
+      .then(setRule)
+      .catch(() => undefined);
     void Promise.all([client.memory.list(), client.memory.preferences()])
       .then(([loaded, preferences]) => {
         setMemories(loaded);
@@ -368,6 +376,7 @@ export function MemoryPanel({ agents = [] }: { agents?: Agent.Summary[] }) {
 
   return (
     <Stack gap="sm">
+      {rule && <MemoryRuleNotice rule={rule} agents={agents} />}
       <Group justify="space-between" align="flex-start" gap="sm" wrap="nowrap">
         <Switch
           size="sm"

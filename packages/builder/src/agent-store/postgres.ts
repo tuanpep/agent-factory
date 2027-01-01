@@ -1,5 +1,6 @@
 export * as PostgresAgentStore from "./postgres"
 
+import { AgentTemplate } from "@xone/contracts/agent-template"
 import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { AgentRelease } from "@xone/contracts/agent-release"
@@ -10,6 +11,7 @@ import { SQL } from "bun"
 
 import { AgentStore } from "../agent-store"
 import { Hash } from "../hash"
+import { ReleaseApproval } from "../release-approval"
 import { Revision } from "../revision"
 
 /** The first step predates versions, so it may find its tables in place. */
@@ -334,6 +336,28 @@ const STEPS = [
       info      JSON NOT NULL
     );
   CREATE INDEX agent_release_report_agent ON agent_release_report (agent_id, id);`,
+  // Retirement keeps the row, its versions and approvals. A retired name may be used again.
+  `ALTER TABLE agent ADD COLUMN retired_at TIMESTAMPTZ;
+  DROP INDEX agent_name;
+  CREATE UNIQUE INDEX agent_name ON agent (lower(name)) WHERE retired_at IS NULL;`,
+  // Separation of duties: who saved each draft revision, and who built and decided each version. Earlier versions
+  // keep NULL, which is what marks them as published before approvals existed.
+  `ALTER TABLE agent_version ADD COLUMN governance JSONB;
+  CREATE TABLE agent_editor (
+      agent_id  TEXT NOT NULL REFERENCES agent (id) ON DELETE CASCADE,
+      revision  INTEGER NOT NULL,
+      user_id   TEXT NOT NULL,
+      PRIMARY KEY (agent_id, revision, user_id)
+    );`,
+  // Templates are copies that belong to no agent. JSON, not JSONB: permission pattern order decides which rule wins.
+  `CREATE TABLE agent_template (
+      id    TEXT COLLATE "C" PRIMARY KEY,
+      info  JSON NOT NULL
+    );`,
+  // Personal agents: a name is unique per owner. Shared agents have no personal owner and stay unique among themselves.
+  `ALTER TABLE agent ADD COLUMN personal_owner_id TEXT COLLATE "C";
+  DROP INDEX agent_name;
+  CREATE UNIQUE INDEX agent_name ON agent (coalesce(personal_owner_id, ''), lower(name)) WHERE retired_at IS NULL;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }
@@ -356,6 +380,7 @@ interface VersionRow {
   changelog: string | null
   author: string
   release: string | null
+  governance?: ReleaseApproval.Governance | string | null
   created_at: Date | string
 }
 
@@ -411,6 +436,9 @@ const readVersion = (row: VersionRow): AgentStore.VersionRecord => ({
   author: row.author,
   createdAt: iso(row.created_at),
   ...(row.release ? { release: Release.Info.parse(JSON.parse(row.release)) } : {}),
+  ...(row.governance
+    ? { governance: typeof row.governance === "string" ? JSON.parse(row.governance) : row.governance }
+    : {}),
 })
 
 const readDraft = (row: InstructionDraftRow): AgentStore.InstructionDraftRecord => ({
@@ -448,30 +476,55 @@ const readLabels = (rows: LabelRow[]): Record<string, number> =>
 export function connect(sql: SQL): AgentStore.Store {
   const entries = async (): Promise<Revision.Entry<AgentSpec.Info>[]> => {
     const rows: { spec: string; revision: number }[] =
-      await sql`SELECT spec::text AS spec, revision::int AS revision FROM agent ORDER BY created_at, id`
+      await sql`SELECT spec::text AS spec, revision::int AS revision FROM agent WHERE retired_at IS NULL ORDER BY created_at, id`
     return rows.map((row) => ({ value: AgentSpec.Info.parse(JSON.parse(row.spec)), revision: row.revision }))
   }
   const current = async (id: string): Promise<Revision.Entry<AgentSpec.Info> | undefined> => {
     const rows: { spec: string; revision: number }[] =
-      await sql`SELECT spec::text AS spec, revision::int AS revision FROM agent WHERE id = ${id}`
+      await sql`SELECT spec::text AS spec, revision::int AS revision FROM agent WHERE id = ${id} AND retired_at IS NULL`
     const row = rows[0]
     return row && { value: AgentSpec.Info.parse(JSON.parse(row.spec)), revision: row.revision }
   }
   return {
     async list() {
-      const rows: { spec: string }[] = await sql`SELECT spec::text AS spec FROM agent ORDER BY created_at, id`
+      const rows: { spec: string }[] =
+        await sql`SELECT spec::text AS spec FROM agent WHERE retired_at IS NULL ORDER BY created_at, id`
       return rows.map((row) => AgentSpec.Info.parse(JSON.parse(row.spec)))
     },
     entries,
-    async create(spec) {
-      const rows: { revision: number }[] = await sql`INSERT INTO agent (id, name, spec)
-        VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::json) RETURNING revision::int AS revision`
+    async personalOwners() {
+      const rows: { id: string; owner: string }[] =
+        await sql`SELECT id, personal_owner_id AS owner FROM agent WHERE personal_owner_id IS NOT NULL`
+      return rows.map((row): [string, string] => [row.id, row.owner])
+    },
+    share: (spec, expectedRevision) =>
+      sql.begin(async (tx) => {
+        const rows: { revision: number }[] = await tx`UPDATE agent SET
+            name = ${spec.name}, spec = ${JSON.stringify(spec)}::text::json, personal_owner_id = NULL,
+            revision = revision + 1, updated_at = clock_timestamp()
+          WHERE id = ${spec.id} AND revision = ${expectedRevision} AND personal_owner_id IS NOT NULL
+            AND retired_at IS NULL
+          RETURNING revision::int AS revision`
+        if (!rows[0]) throw new Revision.ConflictError(`Agent ${spec.id} changed while saving`)
+        // Routing goes with its labels by the foreign key.
+        await tx`DELETE FROM agent_label WHERE agent_id = ${spec.id}`
+        await tx`DELETE FROM agent_release_movement WHERE agent_id = ${spec.id}`
+        await tx`DELETE FROM agent_release_report WHERE agent_id = ${spec.id}`
+        await tx`DELETE FROM agent_release_policy WHERE agent_id = ${spec.id}`
+        await tx`DELETE FROM agent_instruction_draft WHERE agent_id = ${spec.id}`
+        await tx`DELETE FROM agent_change_request WHERE agent_id = ${spec.id}`
+        return { value: structuredClone(spec), revision: rows[0].revision }
+      }) as Promise<Revision.Entry<AgentSpec.Info>>,
+    async create(spec, personalOwnerID) {
+      const rows: { revision: number }[] = await sql`INSERT INTO agent (id, name, spec, personal_owner_id)
+        VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::json, ${personalOwnerID ?? null})
+        RETURNING revision::int AS revision`
       return { value: spec, revision: rows[0]!.revision }
     },
     async update(spec, expectedRevision) {
       const rows: { revision: number }[] = await sql`UPDATE agent
         SET name = ${spec.name}, spec = ${JSON.stringify(spec)}::text::json, updated_at = now(), revision = revision + 1
-        WHERE id = ${spec.id} AND revision = ${expectedRevision} RETURNING revision::int AS revision`
+        WHERE id = ${spec.id} AND revision = ${expectedRevision} AND retired_at IS NULL RETURNING revision::int AS revision`
       if (rows[0]) return { value: spec, revision: rows[0].revision }
       throw new Revision.ConflictError(`Agent ${spec.id} changed while saving`, await current(spec.id))
     },
@@ -482,19 +535,41 @@ export function connect(sql: SQL): AgentStore.Store {
           ? await sql`UPDATE agent
               SET name = ${stored.name}, spec = ${JSON.stringify(stored)}::text::json, updated_at = now(),
                 revision = revision + 1
-              WHERE id = ${agentID} RETURNING revision::int AS revision`
+              WHERE id = ${agentID} AND retired_at IS NULL RETURNING revision::int AS revision`
           : await sql`UPDATE agent
               SET name = ${stored.name}, spec = ${JSON.stringify(stored)}::text::json, updated_at = now(),
                 revision = revision + 1
-              WHERE id = ${agentID} AND revision = ${expectedRevision} RETURNING revision::int AS revision`
+              WHERE id = ${agentID} AND revision = ${expectedRevision} AND retired_at IS NULL RETURNING revision::int AS revision`
       if (rows[0]) return { value: stored, revision: rows[0].revision }
       const latest = await current(agentID)
       if (!latest) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
       throw new Revision.ConflictError(`Agent ${agentID} changed while saving`, latest)
     },
+    async recordEditor(agentID, editor) {
+      await sql`INSERT INTO agent_editor (agent_id, revision, user_id)
+        VALUES (${agentID}, ${editor.revision}, ${editor.userID}) ON CONFLICT DO NOTHING`
+    },
+    async editors(agentID) {
+      const rows: { user_id: string; revision: number }[] =
+        await sql`SELECT user_id, revision::int AS revision FROM agent_editor
+          WHERE agent_id = ${agentID} ORDER BY revision, user_id`
+      return rows.map((row) => ({ userID: row.user_id, revision: row.revision }))
+    },
+    decideVersion: (agentID, version, governance) =>
+      sql.begin(async (tx) => {
+        const rows: VersionRow[] = await tx`SELECT governance FROM agent_version
+          WHERE agent_id = ${agentID} AND version = ${version} FOR UPDATE`
+        const row = rows[0]
+        if (!row) return false
+        const stored = typeof row.governance === "string" ? JSON.parse(row.governance) : row.governance
+        if (ReleaseApproval.approved(stored ?? undefined)) return false
+        await tx`UPDATE agent_version SET governance = ${JSON.stringify(governance)}::text::jsonb
+          WHERE agent_id = ${agentID} AND version = ${version}`
+        return true
+      }) as Promise<boolean>,
     async draft(agentID) {
       const rows: DraftRow[] = await sql`SELECT id, spec::text AS spec, revision::int AS revision, created_at,
-        updated_at FROM agent WHERE id = ${agentID}`
+        updated_at FROM agent WHERE id = ${agentID} AND retired_at IS NULL`
       const row = rows[0]
       if (!row) return undefined
       const spec = AgentSpec.Info.parse(JSON.parse(row.spec))
@@ -511,24 +586,26 @@ export function connect(sql: SQL): AgentStore.Store {
       }
     },
     async remove(id) {
-      await sql`DELETE FROM agent WHERE id = ${id}`
+      await sql`UPDATE agent SET retired_at = clock_timestamp(), updated_at = clock_timestamp()
+        WHERE id = ${id} AND retired_at IS NULL`
     },
     async versions(agentID) {
       const rows: VersionRow[] =
         await sql`SELECT agent_id, version, spec::text AS spec, hash, changelog, author, created_at,
-          release::text AS release FROM agent_version WHERE agent_id = ${agentID} ORDER BY version`
+          release::text AS release, governance FROM agent_version WHERE agent_id = ${agentID} ORDER BY version`
       return rows.map(readVersion)
     },
     async version(agentID, version) {
       const rows: VersionRow[] =
         await sql`SELECT agent_id, version, spec::text AS spec, hash, changelog, author, created_at,
-          release::text AS release FROM agent_version WHERE agent_id = ${agentID} AND version = ${version}`
+          release::text AS release, governance FROM agent_version WHERE agent_id = ${agentID} AND version = ${version}`
       return rows[0] ? readVersion(rows[0]) : undefined
     },
     publish: (agentID, options) =>
       sql.begin(async (tx) => {
         const rows: { spec: string; revision: number }[] =
-          await tx`SELECT spec::text AS spec, revision::int AS revision FROM agent WHERE id = ${agentID} FOR UPDATE`
+          await tx`SELECT spec::text AS spec, revision::int AS revision FROM agent
+            WHERE id = ${agentID} AND retired_at IS NULL FOR UPDATE`
         const row = rows[0]
         if (!row) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
         const spec = AgentSpec.Info.parse(JSON.parse(row.spec))
@@ -549,11 +626,14 @@ export function connect(sql: SQL): AgentStore.Store {
           author: options.author,
           createdAt: new Date().toISOString(),
           ...AgentStore.releaseOf(row.revision, spec, options),
+          ...(options.governance ? { governance: structuredClone(options.governance) } : {}),
         }
-        await tx`INSERT INTO agent_version (agent_id, version, spec, hash, changelog, author, created_at, release)
+        await tx`INSERT INTO agent_version
+          (agent_id, version, spec, hash, changelog, author, created_at, release, governance)
           VALUES (${record.agentID}, ${record.version}, ${JSON.stringify(record.spec)}::text::json, ${record.hash},
             ${record.changelog}, ${record.author}, ${record.createdAt}::timestamptz,
-            ${record.release ? JSON.stringify(record.release) : null}::text::json)`
+            ${record.release ? JSON.stringify(record.release) : null}::text::json,
+            ${record.governance ? JSON.stringify(record.governance) : null}::text::jsonb)`
         await tx`INSERT INTO agent_label (agent_id, label, version) VALUES (${agentID}, 'latest', ${record.version})
           ON CONFLICT (agent_id, label) DO UPDATE SET version = EXCLUDED.version, updated_at = now()`
         return record
@@ -732,8 +812,7 @@ export function connect(sql: SQL): AgentStore.Store {
             review = EXCLUDED.review, conflicts = EXCLUDED.conflicts, updated_at = EXCLUDED.updated_at`
         return
       }
-      const updated: { id: string }[] =
-        await sql`UPDATE agent_change_request SET
+      const updated: { id: string }[] = await sql`UPDATE agent_change_request SET
             base_version = ${record.baseVersion}, revision = ${record.revision}, state = ${record.state},
             title = ${record.title}, description = ${record.description},
             spec = ${JSON.stringify(record.spec)}::text::json, hash = ${record.hash},
@@ -741,6 +820,17 @@ export function connect(sql: SQL): AgentStore.Store {
             updated_at = ${record.updatedAt}::timestamptz
           WHERE id = ${record.id} AND revision = ${expectedRevision} RETURNING id`
       if (!updated[0]) throw new AgentStore.ConflictError(`Change request ${record.id} changed while saving`)
+    },
+    async templates() {
+      const rows: { info: string }[] = await sql`SELECT info::text AS info FROM agent_template ORDER BY id`
+      return rows.map((row) => AgentTemplate.Record.parse(JSON.parse(row.info)))
+    },
+    async createTemplate(record) {
+      await sql`INSERT INTO agent_template (id, info) VALUES (${record.id}, ${JSON.stringify(record)}::text::json)`
+    },
+    async removeTemplate(id) {
+      const rows: unknown[] = await sql`DELETE FROM agent_template WHERE id = ${id} RETURNING id`
+      return rows.length > 0
     },
     async recordSessionLabel(sessionID, label) {
       await sql`INSERT INTO agent_session_label (session_id, label) VALUES (${sessionID}, ${label})

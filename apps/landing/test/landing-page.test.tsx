@@ -4,7 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { expect, it, vi as vitest } from "vitest";
 
 import { LandingPage } from "@/app/_components/landing-page";
-import { COMMANDS } from "@/lib/links";
+import { SETUP } from "@/lib/links";
 import { locales } from "@/lib/locale";
 import en from "@/messages/en.json";
 import vi from "@/messages/vi.json";
@@ -69,7 +69,10 @@ it("links to the configured sites", () => {
 
 it("copies the setup commands, and says so when it can't", async () => {
   open("en");
-  const button = screen.getByRole("button", { name: "Copy" });
+  const button = screen.getByRole("button", {
+    name: "Copy",
+    description: en.Landing.selfHost.get.title,
+  });
 
   // jsdom has no clipboard, like a page served over plain HTTP.
   await act(async () => void fireEvent.click(button));
@@ -78,7 +81,7 @@ it("copies the setup commands, and says so when it can't", async () => {
   const writeText = vitest.fn().mockResolvedValue(undefined);
   vitest.stubGlobal("navigator", { clipboard: { writeText } });
   await act(async () => void fireEvent.click(button));
-  expect(writeText).toHaveBeenCalledWith(COMMANDS);
+  expect(writeText).toHaveBeenCalledWith(SETUP.get);
   expect(button).toHaveTextContent("Copied");
   vitest.unstubAllGlobals();
 });

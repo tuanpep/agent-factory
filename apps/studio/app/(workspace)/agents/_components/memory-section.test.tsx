@@ -45,6 +45,8 @@ const draft: AgentDraft = {
   maxDelegations: "",
   maxTokens: "",
   maxCost: "",
+  thinkingBudget: "",
+  maxOutputTokens: "",
   inputFields: [],
   inputFiles: { accept: "", min: "", max: "", description: "" },
   filenameTemplate: "",

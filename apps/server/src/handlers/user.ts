@@ -1,3 +1,4 @@
+import { Accounts } from "@xone/builder/accounts"
 import type { Mailer } from "@xone/builder/mailer"
 import { AuditStore } from "@xone/builder/audit-store"
 import { IdentityStore } from "@xone/builder/identity-store"
@@ -68,6 +69,18 @@ export function userHandlers(
     mailer?: Mailer.Port
     publicUrl?: string
     purgeMemory?: (userID: string) => Promise<number>
+    /** What depends on this admin's stored secrets. */
+    secretUses?: (userID: string) => Promise<string[]>
+    /** Shared connections and published toolboxes that read this user's stored secrets. */
+    ownedSecretUses?: (userID: string) => Promise<string[]>
+    /** Deletes the user's stored secrets and personal connections. */
+    purgeSecrets?: (userID: string, actor: Auth.Actor) => Promise<void>
+    joined?: (userID: string, role: "admin" | "builder" | "viewer") => Promise<void>
+    left?: (userID: string) => Promise<void>
+    /** An admin enabled or disabled the account by hand, so the directory no longer decides that. */
+    switched?: (userID: string) => Promise<void>
+    /** Moves or pauses shared agents the disabled person owns. Called again on a later disable so a partial pass can finish. */
+    disabled?: (userID: string, actor: Auth.Actor) => Promise<void>
   } = {},
 ) {
   const audit = options.audit ?? AuditStore.memory()
@@ -84,12 +97,14 @@ export function userHandlers(
         email,
         name: input.data.name,
         role: input.data.role,
+        approver: input.data.role === "admin",
         passwordHash: null,
         disabled: false,
         createdAt: now,
         updatedAt: now,
       }
       await identity.createUser(account)
+      await options.joined?.(account.id, account.role === "admin" ? "admin" : "viewer")
       const issued = await issueLink(identity, {
         userID: account.id,
         kind: "invite",
@@ -123,6 +138,8 @@ export function userHandlers(
         ...account,
         name: input.data.name ?? account.name,
         role: input.data.role ?? account.role,
+        approver:
+          input.data.approver ?? (input.data.role === "admin" ? true : (account.approver ?? account.role === "admin")),
         disabled: input.data.disabled ?? account.disabled,
         region: input.data.region === undefined ? account.region : (input.data.region ?? undefined),
         updatedAt: new Date().toISOString(),
@@ -132,46 +149,14 @@ export function userHandlers(
       const disabling = !account.disabled && next.disabled
       if (actor.id === account.id && (demoting || disabling))
         return Http.error("bad_request", "You cannot disable or change the role of your own account")
-      if ((demoting || disabling) && !account.disabled && account.role === "admin") {
-        const otherAdmins = (await identity.listUsers()).filter(
-          (user) => user.id !== account.id && user.role === "admin" && !user.disabled,
-        )
-        if (!otherAdmins.length)
-          return Http.error("bad_request", "The last admin account cannot be disabled or demoted")
-      }
-      if (disabling) await identity.updateUserAndRevokeSessions(next)
-      else await identity.updateUser(next)
-      const meta = AuditStore.requestMeta(c.req.raw, c.env)
-      if (next.role !== account.role)
-        await audit.append({
-          type: "user.role_changed",
-          actor: actor.id,
-          subject: account.id,
-          ip: meta.ip,
-          userAgent: meta.userAgent,
-          outcome: "ok",
-          reason: `${account.role}->${next.role}`,
-        })
-      if (next.region !== account.region)
-        await audit.append({
-          type: "user.region_changed",
-          actor: actor.id,
-          subject: account.id,
-          ip: meta.ip,
-          userAgent: meta.userAgent,
-          outcome: "ok",
-          reason: `${account.region ?? "none"}->${next.region ?? "none"}`,
-        })
-      if (next.disabled !== account.disabled)
-        await audit.append({
-          type: "user.disabled",
-          actor: actor.id,
-          subject: account.id,
-          ip: meta.ip,
-          userAgent: meta.userAgent,
-          outcome: "ok",
-          reason: next.disabled ? "disabled" : "enabled",
-        })
+      const refused = await Accounts.change(
+        { identity, audit, secretUses: options.secretUses, disabled: options.disabled },
+        account,
+        next,
+        { actor, ...AuditStore.requestMeta(c.req.raw, c.env) },
+      )
+      if (refused) return Http.error("bad_request", refused)
+      if (next.disabled !== account.disabled) await options.switched?.(account.id)
       return Http.json(Account.publicUser(next))
     })
     .delete(Api.routes.user.remove.path, async (c) => {
@@ -185,8 +170,31 @@ export function userHandlers(
         )
         if (!otherAdmins.length) return Http.error("bad_request", "The last admin account cannot be deleted")
       }
+      // Deleting purges the secrets, which disabling does not, so a disabled admin is checked too.
+      if (account.role === "admin") {
+        const uses = [
+          ...((await options.secretUses?.(account.id)) ?? []),
+          ...((await options.ownedSecretUses?.(account.id)) ?? []),
+        ]
+        if (uses.length) return Http.error("bad_request", Accounts.secretInUse(uses))
+      }
+      // Signed out first, so nothing the user still has open can store a secret after the purge.
+      await identity.updateUserAndRevokeSessions({ ...account, disabled: true, updatedAt: new Date().toISOString() })
+      await options.disabled?.(account.id, actor)
+      await options.purgeSecrets?.(account.id, actor)
       await options.purgeMemory?.(account.id)
+      await options.left?.(account.id)
       await identity.deleteUser(account.id)
+      const meta = AuditStore.requestMeta(c.req.raw, c.env)
+      await audit.append({
+        type: "user.deleted",
+        actor: actor.id,
+        subject: account.id,
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+        outcome: "ok",
+        reason: account.role,
+      })
       return Http.empty()
     })
     .post(Api.routes.user.resetLink.path, async (c) => {
@@ -233,6 +241,7 @@ export function userHandlers(
         updatedAt: now,
       }
       await identity.createUser(account)
+      await options.joined?.(account.id, "viewer")
       return Http.json(Account.publicUser(account), 201)
     })
 }

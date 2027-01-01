@@ -1,5 +1,6 @@
 export * as Agent from "./agent"
 
+import type { Provider } from "@xone/contracts/provider"
 import type { ProviderSwitch } from "@xone/contracts/provider-switch"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentSpec } from "@xone/contracts/agent-spec"
@@ -32,7 +33,12 @@ export interface Info {
   description: string
   prompt: string
   /** Parts of `prompt` that the context inspector accounts apart from the other instructions. */
-  promptSections?: { category: "skills" | "knowledge"; text: string }[]
+  promptSections?: {
+    category: "skills" | "knowledge"
+    text: string
+    /** The knowledge bases `text` names, so a run can name only those its account may read. */
+    bases?: { id: string; name: string; description: string }[]
+  }[]
   /** The tools this agent may call. */
   tools: Tool.Info[]
   /** Hidden tools activated through `tool_search` on demand. */
@@ -43,6 +49,8 @@ export interface Info {
   noRemember?: string[]
   /** Long-term memory scope and read-only switch for the agent. */
   memory?: Memory.Settings
+  /** Gives runs of a session its task list and the `update_tasks` tool. */
+  taskList?: boolean
   /** Knowledge base IDs the agent's knowledge tools may search. */
   knowledgeBases?: string[]
   maxSteps: number
@@ -51,6 +59,12 @@ export interface Info {
   provider?: string
   /** The model this agent uses from its provider; unset uses the provider's first model. */
   model?: string
+  /** Reasoning effort, for a model that lists the level. */
+  effort?: Provider.Effort
+  /** Thinking token budget, for a model that takes one. */
+  thinkingBudget?: number
+  /** Most tokens of one model reply; unset uses the platform setting. */
+  maxOutputTokens?: number
   /** Backup provider models, tried in order when the selected one cannot answer. */
   fallbacks?: { provider: string; model: string }[]
   /** The alternatives of an approved provider switch, in the order tried. Never together with `fallbacks`. */

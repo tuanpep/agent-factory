@@ -4,6 +4,7 @@ import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { SQL } from "bun"
 
+import { ChannelStore } from "../channel-store"
 import type { ActionRecord, BindingRecord, DeliveryRecord, EventRecord, SenderRecord, Store } from "../channel-store"
 import type { ThreadRecord } from "../channel-store"
 
@@ -116,6 +117,15 @@ export function connect(sql: SQL): Store {
         WHERE id = ${id} RETURNING data::text AS data, disabled_at`
       return rows[0] && readBinding(rows[0])
     },
+    replaceSecrets: (id, expected, next) =>
+      Database.transaction(sql, async (tx) => {
+        const rows: Row[] = await tx`SELECT data::text AS data FROM channel_binding WHERE id = ${id} FOR UPDATE`
+        const stored = rows[0] && read<BindingRecord>(rows[0])
+        if (!stored || !ChannelStore.sameSecrets(stored, expected)) return false
+        await tx`UPDATE channel_binding
+          SET data = ${json({ ...stored, inbound: next.inbound, outbound: next.outbound })}::text::json WHERE id = ${id}`
+        return true
+      }),
 
     async addSender(sender) {
       const rows: unknown[] = await sql`INSERT INTO channel_sender (binding_id, sender_id, data)

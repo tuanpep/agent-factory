@@ -8,6 +8,8 @@ returning `Tool.Info[]`; the caller composes them with its own tools.
 - Imports `@xone/agent` (for `Tool`) only. Never import a product or anything from `apps/`;
   tools for a product or service are Studio toolboxes (HTTP API operations or registry MCP servers).
 - Tool names, descriptions and parameters are part of the model's prompt. Change them deliberately.
+  They also make up the definition hash recovery compares: when a changed core tool still takes old calls, add the
+  old hash to `SUPERSEDED` in `native.ts`.
 - Every model-supplied path goes through `Workspace.resolve`. A new file tool must call it before touching the disk.
 - Tools declare `resources` (file names, hosts) so the permission policy can match them.
 - Errors the model can act on are `Tool.Error`. Outside text (files, web pages) is data: say so in the description.
@@ -33,8 +35,9 @@ returning `Tool.Info[]`; the caller composes them with its own tools.
 | `http.ts`           | `Http.tools({ allowHosts?, approvedInternalHosts?(), maxBytes? })`: `http_fetch`, GET only, host allowlist, shared pinned transport and response cap.                                                                                                                                                   |
 | `http-operation.ts` | `HttpOperation.tools/create`: strict toolbox operation schemas (supported-keyword whitelist), request mapping, path/origin validation, response projection, secret redaction and shared transport execution.                                                                                            |
 | `native.ts`         | `Native.tools/validateSpec`: the core native toolbox source. Selects the modules above by canonical tool name, attaches category and toolbox pins, and validates a native `Toolbox.Spec`. `workspaceDir` and `approvedInternalHosts` may be live providers so settings updates apply without a restart. |
+| `composite.ts`      | `Composite.tools/create/validate`: declarative sequences of operations from one toolbox version, compiled into one ordinary `Tool.Info`. Sequencing, mapping and success criteria live here; the builder supplies the step invoker.                                                                     |
 
 ## Tests
 
-`test/`: `files` (sandbox, files, notes, time), `native` (core native toolbox source), `egress`, `http`, `http-request`, `http-operation` (real local `Bun.serve` servers).
+`test/`: `files` (sandbox, files, notes, time), `native` (core native toolbox source), `egress`, `http`, `http-request`, `http-operation`, `composite` (real local `Bun.serve` servers).
 `test/lib/project.ts` has `tmpWorkspace()` (use with `await using`) and `call(tools, name, args)`.

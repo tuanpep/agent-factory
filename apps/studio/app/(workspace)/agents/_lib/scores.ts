@@ -1,7 +1,7 @@
 import type { AgentTest } from "@xone/contracts/agent-test";
 import type { AgentSpec } from "@xone/contracts/agent-spec";
 import type { Run } from "@xone/contracts/run";
-import type { Score } from "@xone/contracts/score";
+import { Score } from "@xone/contracts/score";
 import type { Scoring } from "@xone/contracts/scoring";
 
 export type TrendPoint = {
@@ -56,6 +56,51 @@ export function buildTrends(
         }),
     }))
     .toSorted((a, b) => a.scorerID.localeCompare(b.scorerID));
+}
+
+export type Agreement = {
+  scorerID: string;
+  /** Labels on this scorer's scores; two people labelling one run count twice. */
+  labelled: number;
+  agreed: number;
+  /** The scorer passed what a person failed. */
+  falsePass: number;
+  /** The scorer failed what a person passed. */
+  falseFail: number;
+};
+
+/** How often each scorer's pass or fail matches what people say, for scorers with at least one label. */
+export function buildAgreement(
+  scores: readonly Score.Info[],
+  labels: readonly Score.Label[],
+): Agreement[] {
+  const byID = new Map<string, Score.Info>(
+    scores.map((score) => [score.id, score]),
+  );
+  const rows = new Map<string, Agreement>();
+  for (const label of labels) {
+    const score = byID.get(label.scoreID);
+    if (!score) continue;
+    const passed = score.value >= Score.PASS_VALUE;
+    const expected = label.verdict === "pass";
+    const row = rows.get(score.scorerID) ?? {
+      scorerID: score.scorerID,
+      labelled: 0,
+      agreed: 0,
+      falsePass: 0,
+      falseFail: 0,
+    };
+    rows.set(score.scorerID, {
+      ...row,
+      labelled: row.labelled + 1,
+      agreed: row.agreed + (passed === expected ? 1 : 0),
+      falsePass: row.falsePass + (passed && !expected ? 1 : 0),
+      falseFail: row.falseFail + (!passed && expected ? 1 : 0),
+    });
+  }
+  return [...rows.values()].toSorted((a, b) =>
+    a.scorerID.localeCompare(b.scorerID),
+  );
 }
 
 /** Newest scores first, capped for the detail list. */

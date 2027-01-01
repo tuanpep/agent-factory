@@ -48,6 +48,7 @@ beforeAll(async () => {
   files = FileStore.memory()
   openApiDocumentRef = await FileStore.putOpenApiDocument(files, openApiDocument)
   builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files,

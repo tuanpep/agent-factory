@@ -1,7 +1,17 @@
 {
   "$schema": "https://turborepo.com/schema.json",
   "ui": "tui",
-  "globalDependencies": ["bunfig.toml", "package.json", "tsconfig.json"],
+  // `--affected` picks tasks by their inputs, so the files outside a package that its task reads count too.
+  "futureFlags": { "affectedUsingTaskInputs": true },
+  // The last three are what CI runs on: a change to them runs everything.
+  "globalDependencies": [
+    "bunfig.toml",
+    "package.json",
+    "tsconfig.json",
+    "docker-compose.yml",
+    ".github/workflows/ci.yml",
+    ".github/actions/setup/action.yml"
+  ],
   "globalPassThroughEnv": [
     "XONE_PORT",
     "XONE_HOST",
@@ -23,6 +33,14 @@
     },
     "test": {
       "dependsOn": ["transit"],
+      "env": [
+        "CI",
+        "XONE_TEST_DATABASE_URL",
+        "XONE_TEST_S3_ENDPOINT",
+        "XONE_TEST_S3_BUCKET",
+        "XONE_TEST_S3_ACCESS_KEY",
+        "XONE_TEST_S3_SECRET_KEY"
+      ],
       "outputs": []
     },
     "lint": {},

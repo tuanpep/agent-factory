@@ -24,16 +24,19 @@ import { DuckMark } from "@xone/ui/components/duck-mark";
 import { SettingsDialog } from "@xone/ui/components/settings-dialog";
 import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { accountSettings } from "@/app/_components/account-source";
+import { client } from "@/modules/auth/client";
 import { ReauthDialog } from "@/modules/auth/reauth-dialog";
 import { SecurityDialog } from "@/modules/auth/security-dialog";
+import { Suggestions } from "@/modules/suggestions/suggestions";
 
 import { errorMessage, sessionAgentLabel } from "../lib/format";
 import { RunTimeline } from "@xone/contracts/run-timeline";
 import { useAgentRuns } from "../lib/use-agent-runs";
 import { ChatFooter } from "./chat-footer";
+import { ChatWorkspaceSwitcher } from "./workspace-switcher";
 import { ConversationHistory } from "./conversation-history";
 import { LibraryPage } from "./library";
 import { MasterSearch } from "./master-search";
@@ -43,6 +46,7 @@ import { IconAction } from "./icon-action";
 import type { RunStop } from "./run-actions";
 import { RunDetails } from "./run-details";
 import { SavedApprovals } from "./saved-approvals";
+import { TaskPanel } from "./task-panel";
 import classes from "./workspace.module.css";
 
 type Overlay =
@@ -65,6 +69,10 @@ export function AgentConsole() {
   const sessionID = history || library ? null : search.get("chat");
   const state = useAgentRuns(sessionID, history);
   const [chosen, setChosen] = useState<string | null>(null);
+  const [listedOnly, setListedOnly] = useState<{
+    id: string;
+    openRequestID: string | null;
+  } | null>(null);
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [sendingKey, setSendingKey] = useState<string | null>(null);
   const [stopAttempts, setStopAttempts] = useState(
@@ -87,23 +95,63 @@ export function AgentConsole() {
   const pinnedAgents = state.pinnedAgentIDs;
   const key = history ? "runs" : library ? "library" : (sessionID ?? "new");
   const session = state.session;
-  const agent =
-    state.agents.find((item) => item.id === chosen) ?? state.agents[0];
+  const wanted = search.get("agent");
+  useEffect(() => {
+    if (!wanted || state.agents.some((item) => item.id === wanted)) {
+      setListedOnly(null);
+      return;
+    }
+    let current = true;
+    void client.agent
+      .directory()
+      .then((cards) => {
+        if (!current) return;
+        const card = cards.find((item) => item.id === wanted && !item.usable);
+        setListedOnly(
+          card ? { id: card.id, openRequestID: card.openRequestID } : null,
+        );
+      })
+      .catch(() => {
+        if (current) setListedOnly(null);
+      });
+    return () => {
+      current = false;
+    };
+  }, [wanted, state.agents]);
   const startingChat = !history && !library && sessionID === null;
-  const composerAgent = startingChat
-    ? agent
-    : (state.agents.find((item) => item.id === session?.agentID) ?? agent);
+  const assistant = state.defaultAgent
+    ? state.agents.find((item) => item.name === state.defaultAgent)
+    : state.agents[0];
+  const agent =
+    state.agents.find((item) => item.id === chosen) ??
+    state.agents.find((item) => item.id === wanted) ??
+    assistant ??
+    state.agents[0];
+  const assistantMissing =
+    startingChat && !!state.defaultAgent && !assistant && !state.loading;
+  const [assistantSeen, setAssistantSeen] = useLocalStorage({
+    key: "chat-assistant-seen",
+    defaultValue: false,
+  });
+  const composerAgent = listedOnly
+    ? undefined
+    : startingChat
+      ? agent
+      : (state.agents.find((item) => item.id === session?.agentID) ?? agent);
   const title = library
     ? t("library")
     : history
       ? t("runHistory")
       : (session?.title ?? t("newChat"));
   const byID = new Map(state.runs.map((run) => [run.runID, run]));
+  // A branch also shows the turns it was made from.
+  const inherited = new Set(session?.branchedFrom?.inheritedRunIDs);
   const turns = state.runs
     .filter((run) =>
       history
         ? !run.parentRunID && !run.sessionID
-        : sessionID !== null && run.sessionID === sessionID,
+        : sessionID !== null &&
+          (run.sessionID === sessionID || inherited.has(run.runID)),
     )
     .sort((a, b) => a.runID.localeCompare(b.runID));
   const approvalSessions = new Set<string>();
@@ -123,6 +171,12 @@ export function AgentConsole() {
   }
   const activeRun = turns.findLast((run) => run.status === "running");
   const busy = !!activeRun;
+  // A branch's inherited turns report the list of the session they were made in.
+  const sessionTurns = turns.filter((run) => run.sessionID === sessionID);
+  const liveTasks = sessionTurns
+    .flatMap((run) => run.tasks ?? [])
+    .sort((a, b) => a.revision - b.revision)
+    .at(-1);
   const recentAgentIDs = state.recentAgentIDs;
   // A chat with no messages yet puts the composer mid-page.
   const home =
@@ -285,7 +339,7 @@ export function AgentConsole() {
             wrap="nowrap"
           >
             <Group gap="xs" wrap="nowrap" miw={0}>
-              <DuckMark size={24} />
+              <DuckMark />
               <Text fw={600} size="sm" truncate>
                 {app("name")}
               </Text>
@@ -315,6 +369,7 @@ export function AgentConsole() {
           }`}
         >
           <Group className={classes["chat-header"]} gap="xs" wrap="nowrap">
+            <ChatWorkspaceSwitcher />
             <ActionIcon
               variant="subtle"
               color="gray"
@@ -353,10 +408,44 @@ export function AgentConsole() {
                     )}
                   </Text>
                 )}
+                {session?.branchedFrom && (
+                  <Anchor
+                    component="button"
+                    type="button"
+                    size="xs"
+                    flex="none"
+                    onClick={() =>
+                      navigate(`/?chat=${session.branchedFrom!.sessionID}`)
+                    }
+                  >
+                    {t("originalChat")}
+                  </Anchor>
+                )}
               </Group>
             )}
           </Group>
 
+          {startingChat &&
+            assistant &&
+            agent?.id === assistant.id &&
+            !assistantSeen && (
+              <Alert
+                color="blue"
+                mb="sm"
+                withCloseButton
+                onClose={() => setAssistantSeen(true)}
+              >
+                {t("assistantIntro", { name: assistant.name })}
+              </Alert>
+            )}
+          {startingChat && (
+            <Suggestions onOpenMemory={() => setOverlay("memory")} />
+          )}
+          {assistantMissing && (
+            <Alert color="yellow" mb="sm">
+              {t("assistantMissing")}
+            </Alert>
+          )}
           {library ? (
             <LibraryPage agents={state.agents} onNavigate={navigate} />
           ) : (
@@ -370,6 +459,10 @@ export function AgentConsole() {
               stopFor={(runID) =>
                 stopControls(runID, history || runID !== activeRun?.runID)
               }
+              onBranch={async (runID, task) => {
+                const id = await state.branch(runID, task);
+                navigate(`/?chat=${id}`);
+              }}
               onOpenActivity={(id) => {
                 setActivity({ key, ids: [id] });
               }}
@@ -380,6 +473,8 @@ export function AgentConsole() {
             draftKey={key}
             sessionID={sessionID}
             agent={composerAgent}
+            requestAgentID={listedOnly?.id}
+            requestOpenID={listedOnly?.openRequestID}
             busy={busy}
             state={state}
             navigate={navigate}
@@ -399,6 +494,19 @@ export function AgentConsole() {
             conversationError={state.conversationError}
             onSendingKeyChange={setSendingKey}
             noteNavigationRef={noteNavigationRef}
+            tasks={
+              sessionID && (
+                <TaskPanel
+                  key={sessionID}
+                  sessionID={sessionID}
+                  live={liveTasks}
+                  refresh={
+                    sessionTurns.filter((run) => run.status !== "running")
+                      .length
+                  }
+                />
+              )
+            }
           />
         </Box>
 

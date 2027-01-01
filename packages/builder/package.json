@@ -9,7 +9,8 @@
     "./*": "./src/*.ts"
   },
   "scripts": {
-    "test": "bun test",
+    "eval:retrieval": "bun src/retrieval-eval-cli.ts",
+    "test": "bun test --parallel=4",
     "typecheck": "bun check",
     "typecheck:tsc": "tsc --noEmit"
   },

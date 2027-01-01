@@ -26,6 +26,7 @@ import {
   type ResolvedVersion,
   type UsageEntry,
 } from "../../_lib/version-usage";
+import { ProcessDiagrams } from "../process/process-diagrams";
 
 export type NavigateHandler = (event: { preventDefault: () => void }) => void;
 
@@ -279,6 +280,7 @@ export function VersionDetailCard({
             </Text>
           )}
         </Stack>
+        <ProcessDiagrams composites={version.spec.composites} />
         <Stack gap={4}>
           <Text size="sm" fw={600}>
             {t("detail.specTitle")}

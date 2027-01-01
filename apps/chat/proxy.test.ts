@@ -1,7 +1,9 @@
+import { buildCustomRoute } from "next/dist/server/lib/router-utils/filesystem";
 import { NextRequest } from "next/server";
 import { afterEach, expect, it, vi } from "vitest";
 
 import nextConfig from "./next.config";
+import { isAllowed } from "./lib/api-access";
 import { proxy } from "./proxy";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -81,4 +83,37 @@ it("sends HSTS from next.config headers", async () => {
     (header) => header.key.toLowerCase() === "strict-transport-security",
   );
   expect(hsts?.value).toMatch(/max-age=\d+/);
+});
+
+/** proxy.ts matches /api with case, so a rewrite that ignored it would forward /API/... unchecked. */
+it("does not rewrite a differently cased /api path to the server", async () => {
+  const rewrites = await nextConfig.rewrites?.();
+  if (!Array.isArray(rewrites)) throw new Error("expected a list of rewrites");
+  /** Compiled the way the Next server compiles it. */
+  const { match } = buildCustomRoute(
+    "rewrite",
+    rewrites[0],
+    undefined,
+    nextConfig.experimental?.caseSensitiveRoutes,
+  );
+  expect(match("/api/runs")).toBeTruthy();
+  expect(match("/API/runs")).toBe(false);
+  expect(match("/Api/runs")).toBe(false);
+});
+
+it("forwards reading and editing a conversation's task list", () => {
+  expect(isAllowed("GET", "/api/sessions/ses_1/tasks")).toBe(true);
+  expect(isAllowed("PUT", "/api/sessions/ses_1/tasks")).toBe(true);
+  expect(isAllowed("DELETE", "/api/sessions/ses_1/tasks")).toBe(false);
+});
+
+it("lets a page frame only itself and the configured apps origin", () => {
+  const policy = () =>
+    proxy(new NextRequest("http://localhost:3000/")).headers.get(
+      "content-security-policy",
+    )!;
+  expect(policy()).not.toContain("frame-src");
+  vi.stubEnv("XONE_APPS_ORIGIN", "https://apps.example.net/any; script-src *");
+  expect(policy()).toContain("frame-src 'self' https://apps.example.net");
+  expect(policy()).not.toContain("script-src *");
 });

@@ -34,6 +34,7 @@ async function open() {
   const files = FileStore.memory()
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
@@ -138,5 +139,18 @@ test("other config updates use the client's revision instead of the builder's in
       .put("SHARED_TOKEN", { value: "stale-secret-value", revision: secret.revision })
       .catch((cause: unknown) => cause)
     expect(staleSecret).toMatchObject({ status: 409 })
+  })
+})
+
+test("registry items lists every item in full to signed-in callers only", async () => {
+  await withServer(async ({ admin, server }) => {
+    const prompt = await admin.client.registry.create({ kind: "prompt", name: "tone", spec: { body: "Calm." } })
+    const skill = await admin.client.registry.create({ kind: "skill", name: "search", spec: { body: "Search." } })
+
+    expect(await admin.client.registry.items()).toEqual([
+      await admin.client.registry.get(prompt.id),
+      await admin.client.registry.get(skill.id),
+    ])
+    expect((await fetch(`${server.url.origin}/api/registry-items`)).status).toBe(401)
   })
 })

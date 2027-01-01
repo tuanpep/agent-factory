@@ -5,6 +5,7 @@ import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { Knowledge } from "@xone/contracts/knowledge"
 import { Memory } from "@xone/contracts/memory"
 import type { Permission } from "@xone/contracts/permission"
+import type { Provider } from "@xone/contracts/provider"
 import type { Registry } from "@xone/contracts/registry"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { Transform } from "@xone/contracts/transform"
@@ -13,10 +14,12 @@ import { Agent } from "./agent"
 import { Input } from "./input"
 import { Output } from "./output"
 import { PermissionPolicy } from "./permission/policy"
+import { Prompts } from "./prompts"
 import { Tool } from "./tool"
 import { ToolSearch } from "./tool/search"
 import { SkillTool } from "./tool/skill"
 import { TaskTool } from "./tool/task"
+import { TasksTool } from "./tool/tasks"
 
 /** One published toolbox version, for resolving an agent's version selector. */
 export interface ToolboxVersion {
@@ -56,11 +59,14 @@ export interface Catalog {
   toolboxVersions?(id: string): ToolboxVersions | { error: string }
   /** The extracted text of a file attached to a skill. Called when the model reads it, not when compiling. */
   readFile(skillID: string, fileID: string): Promise<string>
-  /** A Studio-managed model provider, for `provider`: its display name, models and per-model prices. */
-  provider?(
-    id: string,
-  ):
-    | { name: string; models: string[]; pricing?: Record<string, { contextTokens?: number }> }
+  /** A Studio-managed model provider, for `provider`: its display name, models, per-model prices and capabilities. */
+  provider?(id: string):
+    | {
+        name: string
+        models: string[]
+        pricing?: Record<string, { contextTokens?: number }>
+        capabilities?: Record<string, Partial<Provider.Capabilities>>
+      }
     | { error: string }
     | undefined
 }
@@ -83,7 +89,11 @@ export type Compiled =
   | { errors: AgentSpecContract.FieldError[] }
 
 type Path = AgentSpecContract.FieldError["path"]
-type PromptPart = { text: string; label: Sources["promptComponents"][number] }
+type PromptPart = {
+  text: string
+  label: Sources["promptComponents"][number]
+  bases?: NonNullable<Agent.Info["promptSections"]>[number]["bases"]
+}
 
 /** Maps legacy notes tool names in a ruleset's keys to the scoped memory tools that replaced them. */
 export function normalizeRules(rules: Permission.Ruleset): Permission.Ruleset {
@@ -312,6 +322,8 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
     errors.push({ path: ["subagents", index], message })
     return []
   })
+  if (spec.taskList && all.some((tool) => tool.name === TasksTool.NAME))
+    errors.push({ path: ["tools"], message: `'${TasksTool.NAME}' is the built-in tool of the agent's task list` })
   if (subagents.length && names.includes(TaskTool.NAME))
     errors.push({ path: ["tools"], message: "An agent with subagents cannot also have a tool named 'task'" })
   if (spec.io?.input?.schema !== undefined) {
@@ -338,11 +350,33 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
         message: `Model '${spec.model}' is not available in provider '${providerInfo.name}'`,
       })
   }
+  if (providerInfo && !("error" in providerInfo)) {
+    const model = spec.model ?? providerInfo.models[0]
+    const record = model === undefined ? undefined : providerInfo.capabilities?.[model]
+    const ignored = (path: Path, message: string) => warnings.push({ path, message: `${message}; it is ignored` })
+    if (spec.effort && record?.efforts && !record.efforts.includes(spec.effort))
+      ignored(["effort"], `Model '${model}' does not take effort '${spec.effort}'`)
+    if (spec.thinkingBudget !== undefined && record?.thinking === "none")
+      ignored(["thinkingBudget"], `Model '${model}' does not take a thinking budget`)
+    if (spec.thinkingBudget !== undefined && record?.thinking === "adaptive")
+      warnings.push({
+        path: ["thinkingBudget"],
+        message: `Model '${model}' decides how much to think; the budget only turns thinking on`,
+      })
+    const limit = record?.maxOutputTokens
+    if (limit !== undefined && spec.maxOutputTokens !== undefined && spec.maxOutputTokens > limit)
+      warnings.push({
+        path: ["maxOutputTokens"],
+        message: `Model '${model}' replies with at most ${limit} tokens; using ${limit}`,
+      })
+  }
   const providerOf = catalog.provider
   if (spec.fallbacks.length && providerOf) {
     const primary = providerInfo && !("error" in providerInfo) ? providerInfo : undefined
     const primaryModel = primary ? (spec.model ?? primary.models[0]) : undefined
-    const primaryContext = primary && primaryModel ? primary.pricing?.[primaryModel]?.contextTokens : undefined
+    const contextOf = (info: NonNullable<typeof primary>, model: string) =>
+      info.capabilities?.[model]?.contextTokens ?? info.pricing?.[model]?.contextTokens
+    const primaryContext = primary && primaryModel ? contextOf(primary, primaryModel) : undefined
     spec.fallbacks.forEach((fallback, index) => {
       const found = providerOf(fallback.provider)
       if (!found) {
@@ -369,7 +403,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
           path: ["fallbacks", index, "model"],
           message: `Fallback model '${fallback.model}' has no price configured; its cost counts as 0`,
         })
-      const context = price?.contextTokens
+      const context = contextOf(found, fallback.model)
       if (context !== undefined && primaryContext !== undefined && context < primaryContext / 2)
         warnings.push({
           path: ["fallbacks", index, "model"],
@@ -426,14 +460,8 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   ]
   if (loadable.length) parts.push({ text: SkillTool.prompt(loadable), label: { kind: "skills" } })
   if (knowledgeBases.length && all.some((tool) => tool.name === Knowledge.TOOL_NAMES.search)) {
-    const list = knowledgeBases.map((base) => `- ${base.name}: ${base.description || "(no description)"}`).join("\n")
-    parts.push({
-      text:
-        `Knowledge bases you can search with the \`${Knowledge.TOOL_NAMES.search}\` tool:\n${list}\n` +
-        "When your answer uses a passage from a knowledge base, cite its document name and quote the supporting text " +
-        "so the reader can check the source.",
-      label: { kind: "knowledge" },
-    })
+    const bases = knowledgeBases.map(({ id, name, description }) => ({ id, name, description }))
+    parts.push({ text: Prompts.knowledgeSection(bases), label: { kind: "knowledge" }, bases })
   }
   if (deferred.length)
     parts.push({
@@ -481,6 +509,7 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       permission: PermissionPolicy.strictest(base, own),
       ...(noRemember.length ? { noRemember } : {}),
       memory,
+      ...(spec.taskList ? { taskList: true } : {}),
       ...(knowledgeBases.length ? { knowledgeBases: knowledgeBases.map((base) => base.id) } : {}),
       maxSteps,
       budget,
@@ -490,6 +519,18 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
       ...(spec.transforms?.length ? { transforms: spec.transforms } : {}),
       ...(spec.provider === undefined ? {} : { provider: spec.provider }),
       ...(spec.model === undefined ? {} : { model: spec.model }),
+      ...(spec.effort === undefined ? {} : { effort: spec.effort }),
+      ...(spec.thinkingBudget === undefined ? {} : { thinkingBudget: spec.thinkingBudget }),
+      ...(spec.maxOutputTokens === undefined
+        ? {}
+        : {
+            maxOutputTokens: clamp(
+              spec.maxOutputTokens,
+              defaults.maxTokensCeiling,
+              ["maxOutputTokens"],
+              "Output limit",
+            ),
+          }),
       ...(spec.fallbacks.length ? { fallbacks: spec.fallbacks.map((fallback) => ({ ...fallback })) } : {}),
       subagents,
       ...(spec.limits.maxDelegations === undefined ? {} : { maxDelegations: spec.limits.maxDelegations }),
@@ -499,8 +540,10 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
 
 /** The skill and knowledge listings, which the context inspector accounts under their own categories. */
 function sectionsOf(parts: readonly PromptPart[]): Pick<Agent.Info, "promptSections"> {
-  const sections = parts.flatMap(({ text, label }) =>
-    label.kind === "skills" || label.kind === "knowledge" ? [{ category: label.kind, text }] : [],
+  const sections = parts.flatMap(({ text, label, bases }) =>
+    label.kind === "skills" || label.kind === "knowledge"
+      ? [{ category: label.kind, text, ...(bases ? { bases } : {}) }]
+      : [],
   )
   return sections.length ? { promptSections: sections } : {}
 }

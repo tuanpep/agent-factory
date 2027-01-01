@@ -80,8 +80,26 @@ export type SkillFile = z.infer<typeof SkillFile>
 export const SkillInputSpec = z.strictObject({ body: z.string().default("") })
 export type SkillInputSpec = z.infer<typeof SkillInputSpec>
 
-export const SkillSpec = z.object({ body: z.string().default(""), files: z.array(SkillFile).default([]) })
+export const SkillSpec = z.object({
+  body: z.string().default(""),
+  files: z.array(SkillFile).default([]),
+  /** Agent Skills frontmatter, kept from an import for the next export. Saving a draft leaves both as they are. */
+  license: z.string().optional(),
+  compatibility: z.string().optional(),
+})
 export type SkillSpec = z.infer<typeof SkillSpec>
+
+/** The frontmatter terms of a skill that are set, to spread into a spec, snapshot or manifest. */
+export function skillTerms(source: { license?: unknown; compatibility?: unknown }): {
+  license?: string
+  compatibility?: string
+} {
+  const { license, compatibility } = source
+  return {
+    ...(typeof license === "string" && license ? { license } : {}),
+    ...(typeof compatibility === "string" && compatibility ? { compatibility } : {}),
+  }
+}
 
 /** Markdown put before an agent's own prompt, in the order the agent lists its prompts. */
 export const PromptSpec = z.object({ body: z.string().min(1) })
@@ -220,7 +238,11 @@ export const Diff = z.object({
 export type Diff = z.infer<typeof Diff>
 
 /** Filters for the list. Both optional. */
-export const ListQuery = z.object({ kind: Kind.optional(), category: z.string().optional() })
+export const ListQuery = z.object({
+  kind: Kind.optional(),
+  category: z.string().optional(),
+  workspaceID: Id.Workspace.optional(),
+})
 export type ListQuery = z.infer<typeof ListQuery>
 
 /** How an agent refers to a registry part: follow a label (a bare ID means `production`) or pin a version. */

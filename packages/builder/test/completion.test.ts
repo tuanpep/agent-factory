@@ -51,6 +51,7 @@ async function setup() {
   }
   const runs = Store.memory()
   const builder = await Builder.create(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),
@@ -173,6 +174,24 @@ describe("completion policy", () => {
     expect(
       AgentSpec.Input.safeParse({ name: "blank", completion: rubric({ rubric: { version: 1, text: " " } }) }).success,
     ).toBe(false)
+  })
+
+  test("further corrections are opt-in, and an agent without the field keeps its hash", async () => {
+    await using ctx = await setup()
+    const one = await ctx.saved("one", rubric())
+    const three = await ctx.saved("three", { ...rubric(), maxCorrections: 3 })
+    ctx.score(0.1)
+
+    expect(Object.keys(one.completion!)).not.toContain("maxCorrections")
+    await ctx.run(one.id)
+    expect(ctx.judged).toHaveLength(2)
+    await ctx.run(three.id)
+    expect(ctx.judged).toHaveLength(6)
+    for (const maxCorrections of [0, 4, 1.5])
+      expect(AgentSpec.Input.safeParse({ name: "a", completion: { ...rubric(), maxCorrections } }).success).toBe(false)
+
+    await ctx.builder.agents.publish(three.id, {}, actor)
+    expect(ctx.builder.agents.release(three.id, 1)!.manifest.agent.completion).toMatchObject({ maxCorrections: 3 })
   })
 
   test("a release pins the rules and the judge's model; one without them is what it was", async () => {

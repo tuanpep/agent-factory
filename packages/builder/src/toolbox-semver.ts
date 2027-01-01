@@ -56,6 +56,7 @@ export function diff(before: Version, after: Version): Toolbox.Diff {
     if (all.length) tools.push(toolDiff(toolName, "changed", all))
   }
 
+  applyCompositeFindings(before, after, tools, beforeTools, afterTools)
   const findings: Finding[] = [...tools.map((tool) => ({ bump: tool.bump, reason: "" })), ...sourceFindings]
   const bump = findings.length ? highest(findings) : "patch"
   return { bump, tools }
@@ -63,6 +64,77 @@ export function diff(before: Version, after: Version): Toolbox.Diff {
 
 function toolDiff(toolName: string, change: Toolbox.DiffChange, findings: readonly Finding[]): Toolbox.ToolDiff {
   return { toolName, change, reasons: findings.map((finding) => finding.reason), bump: highest(findings) }
+}
+
+function applyCompositeFindings(
+  before: Version,
+  after: Version,
+  tools: Toolbox.ToolDiff[],
+  beforeTools: Map<string, Toolbox.Snapshot>,
+  afterTools: Map<string, Toolbox.Snapshot>,
+) {
+  const beforeComposites = new Map(
+    (before.spec.composites ?? []).map((entry) => [`${before.spec.prefix}_${entry.name}`, entry]),
+  )
+  const afterComposites = new Map(
+    (after.spec.composites ?? []).map((entry) => [`${after.spec.prefix}_${entry.name}`, entry]),
+  )
+  const names = [...new Set([...beforeComposites.keys(), ...afterComposites.keys()])]
+  for (const toolName of names) {
+    const left = beforeComposites.get(toolName)
+    const right = afterComposites.get(toolName)
+    const extra: Finding[] = []
+    if (left && right) compareComposite(left, right, extra)
+    const referenced = right ?? left
+    if (referenced) {
+      for (const step of referenced.steps) {
+        const baseName = baseToolName(after.spec.sources[0] ? after : before, step.operation)
+        const baseDiff = tools.find((entry) => entry.toolName === baseName)
+        if (baseDiff && (beforeTools.has(baseName) || afterTools.has(baseName)))
+          extra.push({
+            bump: baseDiff.bump,
+            reason: `Referenced operation '${step.operation}' changed`,
+          })
+      }
+    }
+    if (!extra.length) continue
+    const existing = tools.find((entry) => entry.toolName === toolName)
+    if (existing) {
+      existing.reasons.push(...extra.map((finding) => finding.reason))
+      existing.bump = highest([{ bump: existing.bump, reason: "" }, ...extra])
+    } else if (left && right) tools.push(toolDiff(toolName, "changed", extra))
+  }
+}
+
+function baseToolName(version: Version, operation: string): string {
+  const source = version.spec.sources[0]
+  if (source?.type === "native") return operation
+  if (source?.type === "mcp") {
+    const snapshot = version.tools.find(
+      (tool) =>
+        tool.definition.remoteName === operation ||
+        tool.toolName === operation ||
+        tool.toolName.endsWith(`_${operation}`),
+    )
+    return snapshot?.toolName ?? `${version.spec.prefix}_${operation}`
+  }
+  return `${version.spec.prefix}_${operation}`
+}
+
+function compareComposite(before: Toolbox.Composite, after: Toolbox.Composite, out: Finding[]) {
+  if (before.description !== after.description) out.push({ bump: "patch", reason: "Description changed" })
+  if ((before.title ?? null) !== (after.title ?? null)) out.push({ bump: "patch", reason: "Title changed" })
+  if (canonical(before.examples ?? null) !== canonical(after.examples ?? null))
+    out.push({ bump: "patch", reason: "Examples changed" })
+  if ((before.category ?? null) !== (after.category ?? null)) out.push({ bump: "patch", reason: "Category changed" })
+  if ((before.deprecated ?? false) !== (after.deprecated ?? false))
+    out.push({ bump: "patch", reason: "Deprecated flag changed" })
+  if (after.timeoutMs < before.timeoutMs) out.push({ bump: "major", reason: "Timeout lowered" })
+  else if (after.timeoutMs > before.timeoutMs) out.push({ bump: "patch", reason: "Timeout raised" })
+  if (canonical(before.steps) !== canonical(after.steps))
+    out.push({ bump: "major", reason: "Steps, operations, mappings or criteria changed" })
+  if (canonical(before.output ?? null) !== canonical(after.output ?? null))
+    out.push({ bump: "major", reason: "Output mapping changed" })
 }
 
 function highest(findings: readonly Finding[]): Toolbox.Bump {
@@ -112,9 +184,24 @@ function credentialsKey(credentials: readonly Toolbox.Credential[]): string {
 function risksOf(version: Version): Map<string, Toolbox.Risk> {
   const risks = new Map<string, Toolbox.Risk>()
   const source = version.spec.sources[0]
-  if (!isHttpSource(source)) return risks
-  for (const operation of source.operations) risks.set(`${version.spec.prefix}_${operation.name}`, operation.risk)
+  if (isHttpSource(source))
+    for (const operation of source.operations) risks.set(`${version.spec.prefix}_${operation.name}`, operation.risk)
+  for (const composite of version.spec.composites ?? []) {
+    const ranks = composite.steps.map((step) => stepRisk(version, step.operation))
+    const risk = ranks.reduce<Toolbox.Risk>(
+      (highest, next) => (RISK_RANK[next] > RISK_RANK[highest] ? next : highest),
+      "read",
+    )
+    risks.set(`${version.spec.prefix}_${composite.name}`, risk)
+  }
   return risks
+}
+
+function stepRisk(version: Version, operation: string): Toolbox.Risk {
+  const source = version.spec.sources[0]
+  if (isHttpSource(source)) return source.operations.find((entry) => entry.name === operation)?.risk ?? "write"
+  const snapshot = version.tools.find((tool) => tool.toolName === operation || tool.definition.remoteName === operation)
+  return riskOfAnnotations(snapshot?.definition.annotations) ?? "write"
 }
 
 function operationsOf(version: Version): Map<string, Toolbox.HttpOperation> {

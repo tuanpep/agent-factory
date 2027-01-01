@@ -68,6 +68,7 @@ async function setup(
       (await registry.state()).settings.revision,
     )
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: options.agents ?? AgentStore.memory(),
     registry,
     files: FileStore.memory(),
@@ -169,6 +170,15 @@ function getOrderOperation(overrides: object = {}) {
     risk: "read",
     ...overrides,
   }
+}
+
+/** Specs stored before composites omit the empty list, matching the hash those versions recorded. */
+function storedSpecJSON(spec: Toolbox.Spec) {
+  if (spec.composites.length === 0) {
+    const { composites: _omit, ...rest } = spec
+    return JSON.stringify(rest)
+  }
+  return JSON.stringify(spec)
 }
 
 function toolboxInput(baseUrl: string, operations: object[] = [getOrderOperation()], overrides: object = {}) {
@@ -1938,8 +1948,16 @@ adapters.forEach(([name, skip, open]) => {
         }
         await store.create(head, draft)
         const draftHead = { ...head, draftVersion: 2, updatedAt: now }
-        const updatedDraft = { ...draft, version: 2, hash: "d".repeat(64), spec: { ...input, description: "Updated." } }
+        const updatedDraft = {
+          ...draft,
+          version: 2,
+          hash: "d".repeat(64),
+          spec: { ...input, description: "Updated." },
+          held: true,
+        }
         await store.save(draftHead, updatedDraft)
+        // A held draft stays held after a reload, or a restart would contact an imported server.
+        expect((await store.load()).versions.find((found) => found.version === 2)?.held).toBe(true)
         const publishedHead = { ...draftHead, publishedVersion: 3, updatedAt: now }
         const published = {
           ...updatedDraft,
@@ -1947,6 +1965,7 @@ adapters.forEach(([name, skip, open]) => {
           hash: "b".repeat(64),
           status: "published" as const,
           publishedAt: now,
+          held: undefined,
         }
         const snapshots = [
           {
@@ -2505,7 +2524,9 @@ test("toolbox migrations keep the shipped semver step at version 4 and append ma
   const steps = PostgresToolboxStore.migration.steps
   expect(steps[3]).toContain("ADD COLUMN semver")
   expect(steps[4]).toContain("CREATE TABLE toolbox_maintainer")
-  expect(steps.at(-1)).toContain("DROP TABLE IF EXISTS mcp_tool_review")
+  expect(steps[8]).toContain("DROP TABLE IF EXISTS mcp_tool_review")
+  expect(steps[9]).toContain("ADD COLUMN held")
+  expect(steps[10]).toContain("xone_toolbox_canonical")
 })
 
 test.skipIf(!databaseURL)(
@@ -2595,7 +2616,7 @@ test.skipIf(!databaseURL)(
       ] as const) {
         await sql`INSERT INTO toolbox_version
           (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
-          VALUES (${id}, ${version}, ${JSON.stringify(input)}::text::json, ${"a".repeat(64)}, ${status}, ${null},
+          VALUES (${id}, ${version}, ${storedSpecJSON(input)}::text::json, ${"a".repeat(64)}, ${status}, ${null},
             ${null}, ${null}, true, ${now}::timestamptz, ${status === "published" ? now : null}::timestamptz)`
       }
       await Migrations.applyAll(sql, [plan])
@@ -2696,12 +2717,12 @@ test.skipIf(!databaseURL)(
       for (const id of [ownedID, legacyID]) {
         await sql`INSERT INTO toolbox_version
           (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
-          VALUES (${id}, 1, ${JSON.stringify(legacySpec)}::text::json, ${"a".repeat(64)}, 'published', null, null,
+          VALUES (${id}, 1, ${storedSpecJSON(legacySpec)}::text::json, ${"a".repeat(64)}, 'published', null, null,
             ${id === ownedID ? ownerID : null}, ${id === legacyID}, ${now}::timestamptz, ${now}::timestamptz)`
       }
       await sql`INSERT INTO toolbox_version
         (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
-        VALUES (${ipv6ID}, 1, ${JSON.stringify(ipv6Spec)}::text::json, ${"a".repeat(64)}, 'published', null, null,
+        VALUES (${ipv6ID}, 1, ${storedSpecJSON(ipv6Spec)}::text::json, ${"a".repeat(64)}, 'published', null, null,
           null, true, ${now}::timestamptz, ${now}::timestamptz)`
 
       await Migrations.applyAll(sql, [PostgresToolboxStore.migration])
@@ -2714,7 +2735,7 @@ test.skipIf(!databaseURL)(
       ] as const) {
         const version = loaded.versions.find((entry) => entry.id === id && entry.version === 1)
         if (!version) throw new Error(`Expected migrated toolbox version ${id}`)
-        expect(version.hash).toBe(Hash.sha256(version.spec))
+        expect(version.hash).toBe(Hash.toolboxSpec(version.spec))
         expect(version.hash).not.toBe("a".repeat(64))
         const schemes = version.spec.auth ?? []
         expect(schemes).toHaveLength(2)
@@ -2774,7 +2795,7 @@ test.skipIf(!databaseURL)(
 
       const ipv6Version = loaded.versions.find((entry) => entry.id === ipv6ID && entry.version === 1)
       if (!ipv6Version) throw new Error("Expected migrated IPv6 toolbox version")
-      expect(ipv6Version.hash).toBe(Hash.sha256(ipv6Version.spec))
+      expect(ipv6Version.hash).toBe(Hash.toolboxSpec(ipv6Version.spec))
       expect(ipv6Version.spec.auth).toMatchObject([
         { type: "apiKey", in: "header", name: "X-Api-Key", hosts: ["[::1]"], scheme: "https" },
       ])
@@ -2830,8 +2851,8 @@ test.skipIf(!databaseURL)(
       }
       const draftSpec = legacySpecFor("draftreview")
       const pendingSpec = legacySpecFor("pendingreview")
-      const draftLegacyHash = Hash.sha256(draftSpec)
-      const pendingLegacyHash = Hash.sha256(pendingSpec)
+      const draftLegacyHash = Hash.toolboxSpec(draftSpec)
+      const pendingLegacyHash = Hash.toolboxSpec(pendingSpec)
       await sql`INSERT INTO toolbox
         (id, name, enabled, draft_version, published_version, owner_id, env_fallback, created_at, updated_at)
         VALUES
@@ -2839,11 +2860,11 @@ test.skipIf(!databaseURL)(
         (${pendingID}, 'pendingreview', true, 1, null, ${ownerID}, false, ${now}::timestamptz, ${now}::timestamptz)`
       await sql`INSERT INTO toolbox_version
         (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
-        VALUES (${draftID}, 1, ${JSON.stringify(draftSpec)}::text::json, ${draftLegacyHash}, 'draft', null, null,
+        VALUES (${draftID}, 1, ${storedSpecJSON(draftSpec)}::text::json, ${draftLegacyHash}, 'draft', null, null,
           ${ownerID}, false, ${now}::timestamptz, null)`
       await sql`INSERT INTO toolbox_version
         (id, version, spec, hash, status, note, reverted_from, owner_id, env_fallback, created_at, published_at)
-        VALUES (${pendingID}, 1, ${JSON.stringify(pendingSpec)}::text::json, ${pendingLegacyHash}, 'draft', null, null,
+        VALUES (${pendingID}, 1, ${storedSpecJSON(pendingSpec)}::text::json, ${pendingLegacyHash}, 'draft', null, null,
           ${ownerID}, false, ${now}::timestamptz, null)`
       await sql`INSERT INTO toolbox_review
         (id, toolbox_id, version, hash, submitter_id, submitter_name, state, created_at)
@@ -2861,7 +2882,7 @@ test.skipIf(!databaseURL)(
         if (!version) throw new Error(`Expected migrated draft ${id}`)
         expect(version.spec.sources).toMatchObject([{ credentials: [] }])
         expect(version.spec.auth).toMatchObject([{ type: "bearer", hosts: ["api.example.com"] }])
-        expect(version.hash).toBe(Hash.sha256(version.spec))
+        expect(version.hash).toBe(Hash.toolboxSpec(version.spec))
         expect(version.hash).not.toBe(legacyHash)
       }
       expect(stored.reviews.find((entry) => entry.id === pendingReviewID)?.hash).toBe(

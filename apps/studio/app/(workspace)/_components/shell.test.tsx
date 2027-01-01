@@ -102,9 +102,11 @@ beforeEach(() => {
 it("renders grouped role-aware navigation for contributors", () => {
   render(shellTree(contributor));
 
-  for (const group of ["Overview", "Build", "Operate", "Admin"]) {
+  for (const group of ["Overview", "Build", "Operate"]) {
     expect(screen.getByRole("group", { name: group })).toBeInTheDocument();
   }
+  expect(screen.queryByRole("group", { name: "Admin" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Admin" })).toBeNull();
   expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute(
     "href",
     "/",
@@ -125,14 +127,11 @@ it("renders grouped role-aware navigation for contributors", () => {
     "href",
     "/audit/runs",
   );
-  expect(screen.getByRole("link", { name: "Limits" })).toHaveAttribute(
-    "href",
-    "/ceiling",
-  );
   for (const hidden of [
     "Models",
     "Reviews",
     "People",
+    "Limits",
     "Settings",
     "Security",
     "Secrets",
@@ -141,25 +140,16 @@ it("renders grouped role-aware navigation for contributors", () => {
   }
 });
 
-it("shows admin-only govern links to admins", () => {
+it("shows admins the Admin switch and keeps company pages out of Studio", () => {
   render(shellTree(admin));
 
-  const govern = screen.getByRole("group", { name: "Admin" });
-  const operate = screen.getByRole("group", { name: "Operate" });
-  for (const [name, href] of [
-    ["Limits", "/ceiling"],
-    ["Models", "/providers"],
-    ["People", "/users"],
-    ["Settings", "/settings"],
-  ] as const) {
-    expect(within(govern).getByRole("link", { name })).toHaveAttribute(
-      "href",
-      href,
-    );
+  expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute(
+    "href",
+    "/admin",
+  );
+  for (const hidden of ["Limits", "Models", "People", "Settings", "Reviews"]) {
+    expect(screen.queryByRole("link", { name: hidden })).toBeNull();
   }
-  expect(
-    within(operate).getByRole("link", { name: "Reviews" }),
-  ).toHaveAttribute("href", "/reviews");
 });
 
 it("marks the active route with aria-current", () => {

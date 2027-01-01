@@ -1,5 +1,6 @@
 export * as Tool from "./tool"
 
+import type { McpApp } from "@xone/contracts/mcp-app"
 import type { z } from "zod"
 
 import type { Event } from "@xone/contracts/event"
@@ -30,6 +31,8 @@ export interface Context {
   idempotencyKey?: string
   /** Model reply number; a provider can reuse a call ID in a later reply. */
   step: number
+  /** The run cuts longer output than this; a tool that pages keeps each page within it. */
+  maxOutputChars?: number
   /** Signed-in user who started the run, when there is one. */
   userID?: string
   /** ID of the agent running the call. */
@@ -112,6 +115,11 @@ export interface Info<Input = unknown> {
   risk?: Toolbox.Risk
   /** Tool metadata for discovery and catalog filtering; not part of the model-facing definition or hash. */
   category?: string
+  /**
+   * `false` when its results are never stored for `read_result`, because access to what it returns is checked on
+   * every call: a revoked source stays revoked.
+   */
+  keepResult?: false
   /** MCP output schema, part of the discovered definition hash when present. */
   outputSchema?: Record<string, unknown>
   /** MCP tool annotations, normalized and part of the discovered definition hash when present. */
@@ -120,6 +128,18 @@ export interface Info<Input = unknown> {
   remoteName?: string
   /** MCP tools only: a copy that calls the given remote tool name while keeping this tool's adapted name. */
   rebindRemote?: (remoteName: string) => Info
+  /**
+   * MCP Apps facts of the tool. A tool whose visibility lacks `model` is never offered to a model. `hash` names the
+   * reviewed interface a finished call may be shown with. Not part of the definition or its hash.
+   */
+  ui?: Ui
+}
+
+export type Ui = {
+  visibility: McpApp.Visibility[]
+  resourceUri?: string
+  csp?: McpApp.Declared
+  hash?: string
 }
 
 /** What a service identifies a created thing by. */
@@ -179,12 +199,19 @@ export type Prepared = {
 /** Only local tools can attach a visual answer, always with nonempty, copyable fallback text. */
 export type Visual = { presentation: Presentation.Info; fallback: string }
 export type Result =
-  string | ({ output: string; citations?: Knowledge.Citation[] } & (Visual | { presentation?: undefined }))
+  | string
+  | ({
+      output: string
+      citations?: Knowledge.Citation[]
+      /** An MCP result's structured content, for an app to show. The same facts are in `output`. */
+      structured?: unknown
+    } & (Visual | { presentation?: undefined }))
 export type Outcome = {
   output: string
   isError: boolean
   visual?: Visual
   citations?: Knowledge.Citation[]
+  structured?: unknown
   /** Set on a failure that leaves open whether the call took effect. */
   unknown?: true
 }
@@ -195,6 +222,10 @@ export interface Registry {
   definitions(): Model.ToolDefinition[]
   /** Adds tools whose names are not already present, for the next model step. */
   add(tools: Info[]): void
+  /** Makes deferred tools callable again, for a conversation that loaded them earlier. */
+  load?(names: string[]): void
+  /** The deferred tools a call loaded, once. */
+  takeLoaded?(callID: string): string[] | undefined
   /** The tool definition by name, without parsing arguments, for audit metadata on parse failure or cancellation. */
   lookup(name: string): Info | undefined
   /** Finds the tool and parses the arguments, so permission is checked before anything runs. */
@@ -276,6 +307,7 @@ export function registry(tools: Info[]): Registry {
             isError: false,
             ...(visual && { visual }),
             ...(result.citations?.length ? { citations: result.citations } : {}),
+            ...(result.structured === undefined ? {} : { structured: result.structured }),
           }
         },
         (cause: unknown): Outcome => {

@@ -174,6 +174,7 @@ export async function start(
   const { identity, runs } = stores
   const compose = (held: typeof stores, model: Model.Info) =>
     Server.compose(config, {
+      newInstallMode: "observe",
       ...held,
       // Only the messaging channel uses these two: it seals its signing secrets and links back to Chat.
       secretKeyring: { active: "k1", keys: { k1: Buffer.alloc(32, 7).toString("base64") } },
@@ -189,6 +190,7 @@ export async function start(
   await app.settings.update({
     ...app.settings.get(),
     permission: { write_file: "allow" },
+    governance: { mode: "observe" },
     egress: { approvedInternalHosts: ["127.0.0.1"] },
   })
   const server = Server.listen(application, { port: 0 })

@@ -1,39 +1,130 @@
-/* Every animation jumps between whole pixels of the 160 by 34 grid; nothing is eased. */
-.pond {
+/*
+ * Every length is a whole number of scene pixels, and every animation jumps between them.
+ * Only `transform` and `opacity` of HTML boxes and whole SVGs are animated: the browser can move those without
+ * restyling or repainting the page. Animating shapes inside one large SVG redraws the scene on every step.
+ *
+ * One cycle lasts 4 seconds. The belt moves one robot along in the first half and stands still in the second, when
+ * the duck jumps on the machine and its light turns green. The parts share the cycle, so change them together.
+ */
+.factory {
+  --px: 6px;
+  --cycle: 4s;
+  --gap: calc(var(--px) * 24);
+
   position: relative;
 }
 
+/* Skipped while scrolled out of view, which also stops its animations. */
 .scene {
+  position: relative;
+  height: calc(var(--px) * 50);
+  overflow: hidden;
+  background:
+    conic-gradient(#5fb9cc 25%, transparent 0 50%, #5fb9cc 0 75%, transparent 0)
+      0 calc(var(--px) * 34) / calc(var(--px) * 2) calc(var(--px) * 2) repeat-x,
+    linear-gradient(#5fb9cc, #5fb9cc) 0 calc(var(--px) * 36) / 100%
+      calc(var(--px) * 14) no-repeat;
+  content-visibility: auto;
+  contain-intrinsic-height: calc(var(--px) * 50);
+}
+
+.scene svg {
   display: block;
-  width: 100%;
-  height: clamp(260px, 46svh, 440px);
+}
+
+.belt {
+  position: absolute;
+  inset-block-start: calc(var(--px) * 39);
+  inset-inline: calc(var(--gap) * -1) 0;
+  height: calc(var(--px) * 4);
+  background:
+    linear-gradient(#1f1a0e, #1f1a0e) 0 0 / 100% var(--px) no-repeat,
+    linear-gradient(#1f1a0e, #1f1a0e) 0 100% / 100% var(--px) no-repeat,
+    repeating-linear-gradient(
+      90deg,
+      #8c8370 0 calc(var(--px) * 2),
+      #1f1a0e 0 calc(var(--px) * 4)
+    );
+  animation: advance var(--cycle) infinite;
+}
+
+.plans,
+.finished {
+  position: absolute;
+  inset-block-start: calc(var(--px) * 25);
+  width: 50%;
+  height: calc(var(--px) * 14);
+  overflow: hidden;
+}
+
+.plans {
+  inset-inline-start: 0;
+}
+
+.finished {
+  inset-inline-start: 50%;
+}
+
+/* A robot stands exactly behind the machine whenever the belt is still. */
+.robots {
+  position: absolute;
+  width: calc(var(--gap) * 14);
+  animation: advance var(--cycle) infinite;
+}
+
+.plans .robots {
+  inset-inline-end: calc(var(--gap) * 0.5);
+}
+
+.finished .robots {
+  inset-inline-start: calc(var(--gap) * -1.5);
+}
+
+.machine {
+  position: absolute;
+  inset-block-start: calc(var(--px) * 23);
+  inset-inline-start: calc(50% - var(--px) * 14);
+  width: calc(var(--px) * 28);
+}
+
+.lamp {
+  position: absolute;
+  inset-block-start: calc(var(--px) * 6);
+  inset-inline-start: calc(var(--px) * 11);
+  width: calc(var(--px) * 6);
+  opacity: 0;
+  animation: light var(--cycle) steps(1) infinite;
 }
 
 .duck {
-  animation: bob 1.6s steps(1) infinite;
+  position: absolute;
+  inset-block-start: calc(var(--px) * 4);
+  inset-inline-start: calc(50% - var(--px) * 11);
+  width: calc(var(--px) * 26);
+  animation: jump var(--cycle) steps(1) infinite;
 }
 
 .wing {
-  animation: flap 3.2s steps(1) infinite;
+  position: absolute;
+  inset-block-start: calc(var(--px) * 12);
+  inset-inline-start: calc(var(--px) * 4);
+  width: calc(var(--px) * 10);
+  animation: flap var(--cycle) steps(1) infinite;
 }
 
 .blink {
-  visibility: hidden;
-  animation: blink 4s steps(1) infinite;
-}
-
-.wake {
-  animation: wake 0.8s steps(1) infinite;
-}
-
-.waves {
-  animation: drift 4s steps(16) infinite;
+  position: absolute;
+  inset-block-start: calc(var(--px) * 3);
+  inset-inline-start: calc(var(--px) * 14);
+  width: calc(var(--px) * 4);
+  opacity: 0;
+  animation: blink var(--cycle) steps(1) infinite;
 }
 
 /* Motion that does not stop by itself needs a way to stop it (WCAG 2.2.2). */
 .pause {
   position: absolute;
-  inset-block-end: 12px;
+  inset-block-end: 5px;
   inset-inline-end: 16px;
   display: flex;
   align-items: center;
@@ -58,52 +149,85 @@
   outline: 3px solid #fff;
 }
 
-.pond:has(:checked) :is(.duck, .wing, .blink, .wake, .waves) {
+.factory:has(:checked) :is(.belt, .robots, .lamp, .duck, .wing, .blink) {
   animation-play-state: paused;
 }
 
-@keyframes bob {
-  50% {
-    transform: translateY(1px);
+@keyframes advance {
+  0% {
+    transform: none;
+    animation-timing-function: steps(24);
+  }
+
+  50%,
+  100% {
+    transform: translateX(var(--gap));
   }
 }
 
-@keyframes flap {
-  60%,
-  80% {
-    transform: translateY(-2px);
+@keyframes jump {
+  56% {
+    transform: translateY(calc(var(--px) * -2));
   }
 
-  70%,
-  90% {
+  60% {
+    transform: translateY(calc(var(--px) * -4));
+  }
+
+  66% {
+    transform: translateY(calc(var(--px) * -2));
+  }
+
+  70% {
     transform: none;
   }
 }
 
+@keyframes flap {
+  56%,
+  64% {
+    transform: translateY(calc(var(--px) * -2));
+  }
+
+  60%,
+  68% {
+    transform: none;
+  }
+}
+
+@keyframes light {
+  70% {
+    opacity: 1;
+  }
+
+  96% {
+    opacity: 0;
+  }
+}
+
 @keyframes blink {
-  92% {
-    visibility: visible;
+  24% {
+    opacity: 1;
+  }
+
+  28% {
+    opacity: 0;
   }
 }
 
-@keyframes wake {
-  50% {
-    transform: translateY(1px);
-  }
-}
-
-@keyframes drift {
-  to {
-    transform: translateX(-16px);
+@media (width >= 48em) and (height >= 50em) {
+  .factory {
+    --px: 8px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .belt,
+  .robots,
+  .lamp,
   .duck,
   .wing,
-  .blink,
-  .wake,
-  .waves {
+  .blink {
     animation: none;
   }
 

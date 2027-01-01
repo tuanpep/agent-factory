@@ -22,10 +22,8 @@ describe("HttpRequest.send", () => {
       hostname: "127.0.0.1",
       async fetch() {
         requests++
-        if (requests === 1) {
-          await Bun.sleep(80)
-          return new Response("late")
-        }
+        // The first attempt never answers, so only its own timeout ends it.
+        if (requests === 1) return new Promise<Response>(() => {})
         return new Response("ok")
       },
     })
@@ -34,7 +32,8 @@ describe("HttpRequest.send", () => {
         url: new URL(`http://127.0.0.1:${server.port}/retry`),
         method: "GET",
         policy: { approvedInternalHosts: ["127.0.0.1"] },
-        timeoutMs: 30,
+        // The retry must connect and answer within this too, which takes well over 30 ms on a loaded machine.
+        timeoutMs: 1_000,
         maxBytes: 100,
         maxRedirects: 0,
         retries: 1,

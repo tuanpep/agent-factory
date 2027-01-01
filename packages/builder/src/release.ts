@@ -41,6 +41,7 @@ export function references(manifest: Contract.Manifest): Set<string> {
       ...(node.model.provider ? [node.model.provider] : []),
       ...node.model.fallbacks.map((fallback) => fallback.provider),
       ...(node.model.alternatives ?? []).map((entry) => entry.provider),
+      ...(node.platform.compaction.model ? [node.platform.compaction.model.provider] : []),
     ]),
   )
 }

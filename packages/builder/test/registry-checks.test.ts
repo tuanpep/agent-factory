@@ -21,6 +21,7 @@ async function setup() {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-registry-checks-"))
   const config = await Config.load({ directory })
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),

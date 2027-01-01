@@ -49,3 +49,26 @@ describe("a stop reason added later", () => {
     expect(Event.Info.parse({ ...finished, stopReason: "refusal" })).toHaveProperty("stopReason", "refusal")
   })
 })
+
+// A step stored before provider finish reasons were normalized keeps reading as what the provider meant.
+describe("a provider finish reason", () => {
+  const usage = { input: 0, output: 0, total: 0, cached: 0, cost: 0 }
+  const step = (finishReason: string | null) => ({
+    type: "step.finished",
+    runID: "run_1",
+    seq: 1,
+    time: "2026-01-01T00:00:00.000Z",
+    step: 1,
+    text: "Let me look.",
+    finishReason,
+    usage,
+  })
+
+  test("normalizes stored provider words and unknown ones", () => {
+    expect(Event.Info.parse(step("end_turn"))).toHaveProperty("finishReason", "stop")
+    expect(Event.Info.parse(step("tool_use"))).toHaveProperty("finishReason", "tool_calls")
+    expect(Event.Info.parse(step("max_tokens"))).toHaveProperty("finishReason", "length")
+    expect(Event.Info.parse(step("later_reason"))).toHaveProperty("finishReason", "other")
+    expect(Event.Info.parse(step(null))).toHaveProperty("finishReason", null)
+  })
+})

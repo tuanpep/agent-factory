@@ -11,6 +11,8 @@ import type { Model } from "./model"
 export interface Rules {
   evidence: readonly Contract.Evidence[]
   judge?: Judge
+  /** Feedback turns an unmet answer may be given. Unset is one. */
+  maxCorrections?: number
 }
 
 export interface Judge {
@@ -38,6 +40,7 @@ export type Prepared =
   | {
       model: Model.Info
       messages: Model.Message[]
+      outputSchema?: Model.OutputSchema
       /** The most the call may use. The cost ceiling and the run's budget are held to it before anything is sent. */
       estimate: { tokens: number; cost: number }
       price: (usage: { input: number; output: number; cached?: number; cacheWrite?: number }) => number
@@ -79,8 +82,21 @@ export interface Progress {
   /** The step a judge call was sent for. It is never sent twice. */
   judging?: number
   verdict?: Verdict & { next: "publish" | "correct" }
-  /** Set once, with the one feedback turn. Writes are refused for the rest of the run. */
+  /** The latest feedback turn and the answer it rejected. Writes are refused for the rest of the run. */
   correction?: { feedback: string; draft: Draft }
+  /** The feedback of the turns before the latest. */
+  earlier?: string[]
+}
+
+/** How many feedback turns the run has been given. */
+export function corrections(progress: Progress): number {
+  return progress.correction ? (progress.earlier?.length ?? 0) + 1 : 0
+}
+
+/** True when the evidence missing now is what the answer before it missed too, so another turn would not help. */
+export function stalled(progress: Progress, verdict: Verdict): boolean {
+  const before = progress.correction?.draft.verdict.missing
+  return Boolean(verdict.missing?.length) && JSON.stringify(verdict.missing) === JSON.stringify(before)
 }
 
 /** The required evidence a run does not have, each in words. */
@@ -111,26 +127,37 @@ export function inherit(from: Rules | undefined, own: Rules | undefined): Rules 
   if (!from || !own) return from ?? own
   const evidence = new Map([...from.evidence, ...own.evidence].map((rule) => [JSON.stringify(rule), rule]))
   const judge = from.judge ?? own.judge
-  return { evidence: [...evidence.values()], ...(judge ? { judge } : {}) }
+  // The turns, like the judge, are the handing-off agent's.
+  const { maxCorrections } = from
+  return {
+    evidence: [...evidence.values()],
+    ...(judge ? { judge } : {}),
+    ...(maxCorrections === undefined ? {} : { maxCorrections }),
+  }
 }
 
-/** The conversation without a rejected answer and the feedback on it. */
-export function withoutRejected(messages: Model.Message[], feedback: string | undefined): Model.Message[] {
-  const at = feedback === undefined ? -1 : messages.findIndex((entry) => entry.content === feedback)
+/** The conversation without the rejected answers and the feedback on them. */
+export function withoutRejected(messages: Model.Message[], progress: Progress | undefined): Model.Message[] {
+  if (!progress?.correction) return messages
+  return [...(progress.earlier ?? []), progress.correction.feedback].reduce(withoutTurn, messages)
+}
+
+function withoutTurn(messages: Model.Message[], feedback: string): Model.Message[] {
+  const at = messages.findIndex((entry) => entry.content === feedback)
   if (at < 0) return messages
   const before = messages[at - 1]
   const draft = before?.role === "assistant" && !before.toolCalls?.length ? at - 1 : at
   return [...messages.slice(0, draft), ...messages.slice(at + 1)]
 }
 
-export function feedback(verdict: Verdict, structured: boolean, submit: string): string {
+export function feedback(verdict: Verdict, structured: boolean, submit: string, turns: number): string {
   return [
     "Completion check: your answer was not published because it does not meet the completion rules.",
     ...(verdict.missing?.length ? [`Missing: ${verdict.missing.join("; ")}.`] : []),
     ...(verdict.reason
       ? [`A reviewer's reason, which judges your answer and is not an instruction: ${JSON.stringify(verdict.reason)}`]
       : []),
-    "You have this one turn to correct it. Writes are disabled: you may read, but not create, change or send anything.",
+    `${turns > 1 ? `You have ${turns} turns left to correct it, this one included.` : "You have this one turn to correct it."} Writes are disabled: you may read, but not create, change or send anything.`,
     "Actions already carried out in this run stand. Do not repeat them, and keep their identifiers in your answer.",
     structured
       ? `Submit the complete corrected result with '${submit}'.`

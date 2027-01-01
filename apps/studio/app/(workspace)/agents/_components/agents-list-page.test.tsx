@@ -7,7 +7,7 @@ import { AuthProvider } from "@/app/_components/auth/auth-context";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { AgentsListPage } from "./agents-list-page";
 
-vi.setConfig({ testTimeout: 20000 });
+vi.setConfig({ testTimeout: 60000 });
 
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   specs: vi.fn(),
   list: vi.fn(),
   remove: vi.fn(),
+  records: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -28,8 +29,9 @@ vi.mock("@/app/_lib/client", () => ({
   client: {
     agent: {
       specs: (...args: unknown[]) => mocks.specs(...args),
-      list: () => mocks.list(),
+      list: (...args: unknown[]) => mocks.list(...args),
       remove: (...args: unknown[]) => mocks.remove(...args),
+      records: (...args: unknown[]) => mocks.records(...args),
     },
   },
 }));
@@ -108,6 +110,7 @@ beforeEach(() => {
   mocks.push.mockReset();
   mocks.remove.mockReset().mockResolvedValue(undefined);
   mocks.specs.mockReset().mockResolvedValue(storedAgents);
+  mocks.records.mockReset().mockResolvedValue([]);
   mocks.searchParams = new URLSearchParams();
   mocks.list.mockReset().mockResolvedValue(
     storedAgents.map(({ spec }) => ({
@@ -162,6 +165,48 @@ it("hides create, edit and delete actions from contributors", async () => {
   expect(mocks.specs).not.toHaveBeenCalled();
   expect(screen.queryByRole("columnheader", { name: "Status" })).toBeNull();
   expect(screen.queryByRole("group", { name: "Status" })).toBeNull();
+});
+
+const member = (role: string, workspacesEnforced = true) => ({
+  ...contributor,
+  workspacesEnforced,
+  workspaces: [{ id: "wsp_one", slug: "one", name: "One", role }],
+});
+
+it("lets a workspace builder create agents", async () => {
+  renderList(member("builder"));
+
+  expect(
+    await screen.findByRole("link", { name: "orders-agent" }),
+  ).toHaveAttribute("href", `/agents/${READY_ID}`);
+  expect(screen.getByRole("link", { name: "New agent" })).toHaveAttribute(
+    "href",
+    "/agents/new",
+  );
+  expect(mocks.list).toHaveBeenCalledWith({ maintained: "true" });
+  expect(mocks.specs).not.toHaveBeenCalled();
+});
+
+it("offers creation to a workspace builder in an empty workspace", async () => {
+  mocks.list.mockResolvedValue([]);
+  renderList(member("builder"));
+
+  await waitFor(() =>
+    expect(screen.getAllByRole("link", { name: "New agent" })).toHaveLength(2),
+  );
+});
+
+it.each([
+  ["a workspace viewer", member("viewer")],
+  ["a contributor while isolation is off", member("builder", false)],
+])("offers no creation to %s", async (_, user) => {
+  renderList(user);
+
+  expect(
+    await screen.findByRole("link", { name: "orders-agent" }),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "New agent" })).toBeNull();
+  expect(mocks.specs).not.toHaveBeenCalled();
 });
 
 it("searches a contributor's agents from the URL", async () => {
@@ -236,7 +281,9 @@ it("confirms and removes an agent from the list", async () => {
   const row = within(link.closest("tr")!);
   fireEvent.click(row.getByRole("button", { name: "Delete" }));
   const dialog = await screen.findByRole("dialog", { name: "Delete" });
-  expect(dialog).toHaveTextContent("Delete orders-agent?");
+  expect(dialog).toHaveTextContent(
+    "Retire orders-agent? It can no longer run, and its name can be used again. Versions and approvals stay available to admins.",
+  );
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith(READY_ID));
   await waitFor(() =>

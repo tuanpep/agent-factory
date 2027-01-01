@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { AuthProvider } from "@/app/_components/auth/auth-context";
+import { inWorkspace, MEMBER } from "@/test/workspace";
 import { clearClientCache } from "@/app/_lib/use-request";
 import { render } from "@/test/render";
 import { MarketplacePage } from "./marketplace-page";
@@ -102,4 +103,17 @@ it("lists curated connectors and adds one as a toolbox draft", async () => {
     "href",
     "/toolboxes/tbx_01900000-0000-7000-8000-000000000009",
   );
+});
+
+it("lets a workspace viewer browse connectors without adding them", async () => {
+  render(
+    <AuthProvider
+      value={{ user: inWorkspace(MEMBER, "viewer"), logout: vi.fn() }}
+    >
+      <MarketplacePage />
+    </AuthProvider>,
+  );
+  expect(await screen.findByText("GitHub")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Custom connection" })).toBeNull();
 });

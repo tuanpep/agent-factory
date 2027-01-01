@@ -48,7 +48,7 @@ export const Effective = z.object({
     z.object({ source: z.literal("agent"), value: limit }),
     z.object({ source: z.literal("unset") }),
   ]),
-  completionTokenLimit: z.object({ value: limit, source: z.literal("server") }).optional(),
+  completionTokenLimit: z.object({ value: limit, source: z.enum(["agent", "server"]) }).optional(),
   tools: z.array(z.string()),
   promptComponents: z.array(
     z.discriminatedUnion("kind", [

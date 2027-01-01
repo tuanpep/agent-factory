@@ -1,7 +1,7 @@
 {
   "Meta": {
     "title": "Yellow Duck: nhà máy sản xuất trợ lý AI",
-    "description": "Thiết kế, kiểm thử, phát hành và vận hành trợ lý AI trên một dây chuyền, ngay trên máy chủ của bạn. Con người duyệt những bước quan trọng.",
+    "description": "Tạo trợ lý AI, kết nối với hệ thống của bạn, kiểm thử và chạy trên máy chủ của bạn.",
     "preview": "Yellow Duck: nhà máy sản xuất trợ lý AI"
   },
   "NotFound": {
@@ -16,6 +16,7 @@
     "nav": {
       "label": "Chính",
       "menu": "Menu",
+      "features": "Tính năng",
       "how": "Cách hoạt động",
       "specs": "Thông số",
       "selfHost": "Tự cài đặt",
@@ -24,64 +25,75 @@
     },
     "hero": {
       "title": "Nhà máy sản xuất trợ lý AI",
-      "body": "Thiết kế, kiểm thử, phát hành rồi đưa trợ lý vào làm việc, tất cả trên một dây chuyền. Yellow Duck chạy trên máy chủ của bạn, nên cả nhà máy là của bạn.",
+      "body": "Viết điều trợ lý cần làm, kết nối với hệ thống của bạn và kiểm thử trước khi có người dùng. Tất cả chạy trên máy chủ của bạn.",
       "start": "Cài đặt",
       "source": "Xem mã nguồn trên GitHub",
       "pause": "Tạm dừng hoạt ảnh"
     },
+    "features": {
+      "title": "Bạn làm được gì với Yellow Duck",
+      "connect": {
+        "title": "Kết nối hệ thống bạn đang dùng",
+        "body": "Thêm API HTTP hoặc máy chủ MCP. Trợ lý có thể tra cứu đơn hàng hoặc cập nhật phiếu hỗ trợ ngay tại đó."
+      },
+      "knowledge": {
+        "title": "Nhận câu trả lời có nguồn",
+        "body": "Tải lên tệp PDF và Office. Khi trợ lý dùng một tệp, bạn mở được đoạn văn mà câu trả lời dựa vào."
+      },
+      "team": {
+        "title": "Cho trợ lý gọi trợ lý khác",
+        "body": "Trợ lý hỗ trợ khách hàng có thể chuyển câu hỏi về hóa đơn cho trợ lý kế toán, rồi dùng kết quả để trả lời."
+      },
+      "automate": {
+        "title": "Chạy trợ lý theo lịch",
+        "body": "Cho trợ lý viết báo cáo lúc 8 giờ sáng thứ Hai hằng tuần, hoặc chạy khi ứng dụng khác gọi webhook."
+      },
+      "improve": {
+        "title": "Kiểm thử trước khi phát hành",
+        "body": "Chạy các công việc đã lưu trên bản hiện tại và bản mới. So sánh câu trả lời, chi phí và thời gian."
+      },
+      "models": {
+        "title": "Dùng mô hình bạn muốn",
+        "body": "Chọn Anthropic, nhà cung cấp tương thích OpenAI hoặc mô hình bạn tự chạy. Đặt thêm một mô hình để dùng khi mô hình đầu gặp sự cố."
+      }
+    },
     "line": {
-      "title": "Mọi trợ lý đi qua cùng một dây chuyền",
-      "body": "Từ ý tưởng đầu tiên đến công việc hằng ngày qua năm trạm, có bước kiểm tra trước khi phát hành.",
+      "title": "Một trợ lý hoàn tiền được tạo ra thế nào",
+      "body": "Một ví dụ, từ những hướng dẫn đầu tiên đến lúc kiểm tra kết quả.",
       "design": {
         "title": "Thiết kế",
-        "body": "Viết hướng dẫn, chọn mô hình và kết nối công cụ. Không cần viết mã."
+        "body": "Viết quy định hoàn tiền như khi giải thích cho đồng nghiệp mới. Chọn mô hình và kết nối hệ thống đơn hàng."
       },
       "test": {
         "title": "Kiểm thử",
-        "body": "Lưu công việc thực tế thành ca kiểm thử, rồi chạy lại với từng phiên bản mới."
+        "body": "Lưu các yêu cầu cũ kèm câu trả lời đúng, như “đã quá hạn hoàn tiền”. Chạy lại mỗi khi trợ lý thay đổi."
       },
       "release": {
         "title": "Phát hành",
-        "body": "Chặn phiên bản không đạt kiểm thử. Quay lại phiên bản cũ bất cứ khi nào cần."
+        "body": "Phát hành phiên bản 1. Bạn có thể yêu cầu đạt kiểm thử trước. Nếu phiên bản 2 kém hơn, hãy quay lại."
       },
       "run": {
         "title": "Vận hành",
-        "body": "Khởi chạy trợ lý từ Chat, theo lịch, qua webhook hoặc từ phần mềm của bạn."
+        "body": "Mọi người hỏi trong Chat, hoặc phần mềm bán hàng của bạn gọi trợ lý qua API."
       },
       "inspect": {
         "title": "Kiểm tra",
-        "body": "Xem lại mọi lượt chạy: công cụ đã dùng và ai đã duyệt từng bước."
+        "body": "Mở bất kỳ lần hoàn tiền nào để xem trợ lý đã dùng công cụ gì, tốn bao nhiêu và ai đã duyệt."
       }
     },
-    "control": {
-      "title": "Bạn giữ nút dừng",
-      "body": "Đặt quy tắc cho từng công cụ. Khi đến bước bạn đánh dấu “hỏi”, trợ lý dừng lại và chờ con người.",
-      "allow": {
-        "title": "Cho phép",
-        "body": "Bước an toàn tự chạy, như tra cứu đơn hàng."
+    "people": {
+      "title": "Ai dùng phần nào",
+      "chat": {
+        "title": "Chat, cho mọi người",
+        "body": "Mô tả công việc, đính kèm tệp và đọc câu trả lời."
       },
-      "ask": {
-        "title": "Hỏi",
-        "body": "Bước rủi ro chờ người đồng ý, như hoàn tiền."
+      "studio": {
+        "title": "Studio, cho người tạo trợ lý",
+        "body": "Viết hướng dẫn, kết nối công cụ và chạy kiểm thử."
       },
-      "deny": {
-        "title": "Từ chối",
-        "body": "Có bước không bao giờ chạy, như xóa khách hàng."
-      }
-    },
-    "reuse": {
-      "title": "Làm một lần. Dùng lại cho mọi trợ lý.",
-      "parts": {
-        "title": "Linh kiện dùng chung",
-        "body": "Công cụ, prompt, kỹ năng và tri thức nằm trong một thư viện. Kết nối hệ thống một lần, mọi trợ lý đều dùng được."
-      },
-      "teams": {
-        "title": "Trợ lý biết giao việc",
-        "body": "Một trợ lý có thể giao một phần công việc cho trợ lý khác, nên mỗi trợ lý luôn gọn và giỏi một việc."
-      },
-      "models": {
-        "title": "Đổi mô hình bất cứ lúc nào",
-        "body": "Đổi mô hình hoặc nhà cung cấp mà không phải làm lại trợ lý, và đặt phương án dự phòng khi một bên gặp sự cố."
+      "admin": {
+        "title": "Studio, cho quản trị viên",
+        "body": "Thêm người dùng, thiết lập nhà cung cấp mô hình và xem lại các lượt chạy."
       }
     },
     "specs": {
@@ -100,15 +112,23 @@
       },
       "knowledge": {
         "title": "Tri thức",
-        "body": "Kho tài liệu để trợ lý tìm kiếm và bộ nhớ được giữ giữa các cuộc trò chuyện."
+        "body": "Kho tài liệu để trợ lý tìm kiếm và trích dẫn, cùng bộ nhớ được giữ giữa các cuộc trò chuyện."
       },
       "releases": {
         "title": "Phát hành",
         "body": "Phiên bản trợ lý có đánh số, ca kiểm thử được lưu và khả năng quay lại phiên bản cũ."
       },
+      "guardrails": {
+        "title": "Kiểm soát nội dung",
+        "body": "Quy tắc ẩn hoặc chặn dữ liệu cá nhân và khóa bí mật trong tin nhắn, lệnh gọi công cụ và câu trả lời."
+      },
+      "control": {
+        "title": "Phê duyệt",
+        "body": "Cho phép một công cụ, chặn nó, hoặc yêu cầu có người duyệt mỗi lần dùng."
+      },
       "limits": {
         "title": "Giới hạn",
-        "body": "Giới hạn số bước, token và chi phí cho từng trợ lý."
+        "body": "Số bước, token và chi phí cho mỗi lượt chạy, đặt riêng cho từng trợ lý."
       },
       "access": {
         "title": "Đăng nhập",
@@ -121,12 +141,21 @@
     },
     "selfHost": {
       "title": "Chạy trên máy chủ của bạn",
-      "body": "Docker Compose khởi chạy mọi thứ, gồm cả PostgreSQL và kho lưu tệp. Trước lệnh cuối cùng, hãy mở .env để đặt tài khoản quản trị đầu tiên và khóa mã hóa.",
-      "docker": "Bạn cần Docker có Compose, cùng khóa API của một nhà cung cấp mô hình hoặc mô hình của riêng bạn.",
-      "admin": "Studio mở ở cổng 3002. Đăng nhập tại đó, rồi thêm nhà cung cấp mô hình và trợ lý đầu tiên.",
-      "chat": "Chat mở ở cổng 3000, nơi mọi người giao việc cho trợ lý.",
+      "body": "Docker Compose khởi chạy mọi thứ, gồm cả cơ sở dữ liệu và kho lưu tệp.",
+      "need": "Bạn cần Git, OpenSSL, Docker có Compose, cùng khóa API của một nhà cung cấp mô hình hoặc mô hình bạn tự chạy.",
       "docs": "Đọc hướng dẫn cài đặt",
-      "terminal": "Dòng lệnh"
+      "get": {
+        "title": "Tải mã nguồn",
+        "body": "Bước này cũng tạo khóa để mã hóa khóa API và các thông tin bí mật khác bạn lưu. Hãy giữ một bản sao của .env ở nơi an toàn."
+      },
+      "admin": {
+        "title": "Thêm tài khoản quản trị",
+        "body": "Đặt các dòng này vào .env với email của bạn và mật khẩu có ít nhất 12 ký tự."
+      },
+      "start": {
+        "title": "Khởi chạy",
+        "body": "Đăng nhập Studio tại localhost:3002, rồi thêm nhà cung cấp mô hình và trợ lý đầu tiên. Chat ở localhost:3000."
+      }
     },
     "copy": {
       "copy": "Sao chép",
@@ -137,7 +166,7 @@
       "title": "Câu hỏi",
       "timeout": {
         "title": "Nếu không ai trả lời yêu cầu duyệt thì sao?",
-        "body": "Khi hết thời gian chờ, yêu cầu được coi là bị từ chối và bước đó không chạy. Thời gian chờ là 10 phút, trừ khi quản trị viên thay đổi."
+        "body": "Yêu cầu được coi là bị từ chối và bước đó không chạy. Trợ lý chờ 10 phút, trừ khi quản trị viên thay đổi."
       },
       "data": {
         "title": "Dữ liệu của chúng tôi đi đâu?",
@@ -153,8 +182,12 @@
       },
       "hosted": {
         "title": "Có phiên bản được vận hành sẵn không?",
-        "body": "Không. Bạn tự chạy Yellow Duck."
+        "body": "Không. Bạn tự cài đặt và chạy Yellow Duck."
       }
+    },
+    "closing": {
+      "title": "Tạo trợ lý đầu tiên của bạn",
+      "body": "Bạn cần Docker và khóa API của một mô hình, hoặc mô hình của riêng bạn."
     },
     "footer": {
       "label": "Liên kết",
