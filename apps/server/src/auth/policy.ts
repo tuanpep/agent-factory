@@ -351,6 +351,14 @@ export const MATRIX: Record<string, Policy> = {
 
   "spend.get": "admin",
 
+  "autonomy.status": "authenticated",
+  "autonomy.graduate": "admin-recent",
+  "autonomy.grant": "admin-recent",
+  "autonomy.revoke": "authenticated",
+  "autonomy.report": "authenticated",
+  "portfolio.get": "admin",
+  "portfolio.costs": "authenticated",
+
   "settings.get": "authenticated",
   "settings.update": "admin-recent",
   "settings.ceiling": "authenticated",

@@ -23,6 +23,8 @@ import {
   AgentCreateRecordFields,
   AgentRecordPanel,
 } from "./agent-record-panel";
+import { AgentAutonomyPanel } from "./agent-autonomy-panel";
+import { ReleaseCosts } from "./release-costs";
 import { SaveAsTemplate } from "./agent-templates";
 
 const loadAgentSpecs = () => client.agent.specs();
@@ -192,6 +194,8 @@ function ExistingAgent({
         readOnly={readOnly}
         onReload={onReload}
       />
+      <AgentAutonomyPanel agentID={id} />
+      <ReleaseCosts agentID={id} />
     </>
   );
 }

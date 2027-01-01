@@ -79,7 +79,8 @@
       "teams": "Nhóm",
       "workspaceSecrets": "Bí mật không gian",
       "audit": "Nhật ký",
-      "spend": "Chi tiêu"
+      "spend": "Chi tiêu",
+      "portfolio": "Danh mục agent"
     },
     "groups": {
       "overview": "Tổng quan",
@@ -1169,7 +1170,12 @@
           "listed_changed": "Đổi hiển thị trong danh mục",
           "access_requested": "Xin quyền dùng",
           "access_approved": "Duyệt yêu cầu quyền dùng",
-          "access_declined": "Từ chối yêu cầu quyền dùng"
+          "access_declined": "Từ chối yêu cầu quyền dùng",
+          "probation_passed": "Đã qua thử việc",
+          "autonomy_granted": "Cho hành động chạy không cần hỏi",
+          "autonomy_revoked": "Người thu hồi quyền tự hành động",
+          "autonomy_revoked_reversals": "Thu hồi quyền tự hành động: quá nhiều lần hoàn tác",
+          "action_reversed": "Đã báo hành động bị hoàn tác"
         },
         "trigger": {
           "created": "Tạo bộ kích hoạt",
@@ -4781,5 +4787,78 @@
     "warnHint": "Quản trị viên và chủ sở hữu nhận thông báo trong Hộp thư khi đạt tỷ lệ này của hạn mức.",
     "unowned": "{value} trong tháng này do lịch chạy và webhook sử dụng. Không người hay nhóm nào chi trả.",
     "empty": "Chưa có chi tiêu."
+  },
+  "Autonomy": {
+    "title": "Hành động không cần người duyệt",
+    "description": "Mọi thao tác ghi đều hỏi cho đến khi người phê duyệt cho phép một hành động đã chứng minh và hoàn tác được tự chạy.",
+    "off": "Quyền tự chủ đang tắt nên mọi thao tác ghi đều hỏi.",
+    "probation": "Đang thử việc",
+    "probationEvidence": "{runs}/{needed} lần chạy hoàn tất, {reversals} lần hoàn tác.",
+    "graduate": "Kết thúc thử việc",
+    "noWrites": "Agent này không ghi dữ liệu.",
+    "columns": {
+      "action": "Hành động",
+      "evidence": "Bằng chứng",
+      "status": "Trạng thái",
+      "decide": "Quyết định"
+    },
+    "evidence": "{approved}/{needed} lần được duyệt, {reversals} lần hoàn tác",
+    "unasked": "Chạy không cần hỏi",
+    "eligible": "Đủ điều kiện",
+    "allow": "Cho tự chạy",
+    "allowNamed": "Cho {tool} chạy không cần hỏi",
+    "revoke": "Thu hồi",
+    "revokeNamed": "Bắt {tool} hỏi lại",
+    "report": {
+      "action": "Hành động bị hoàn tác",
+      "run": "Mã lần chạy",
+      "reason": "Điều gì phải hoàn tác",
+      "send": "Báo hoàn tác"
+    },
+    "blockers": {
+      "disabled": "Đang tắt",
+      "not_enforced": "Quản trị chỉ quan sát",
+      "personal": "Agent cá nhân",
+      "probation": "Đang thử việc",
+      "inactive": "Không hoạt động",
+      "tier": "Cần mức rủi ro 2",
+      "destructive": "Phá hủy: không bao giờ",
+      "policy": "Chính sách vẫn hỏi",
+      "history": "Chưa đủ lịch sử",
+      "reversals": "Quá nhiều lần hoàn tác"
+    }
+  },
+  "ReleaseCosts": {
+    "title": "Chi phí theo bản phát hành",
+    "description": "Dự báo từ các lần chạy thử, đặt cạnh chi phí thật. Là ước tính theo đơn giá cấu hình, không phải hóa đơn.",
+    "empty": "Chưa có bản phát hành.",
+    "noTests": "Chưa có bài thử có giá",
+    "noRuns": "Chưa chạy",
+    "columns": {
+      "version": "Phiên bản",
+      "forecast": "Dự báo mỗi lần chạy",
+      "actual": "Thực tế mỗi lần chạy",
+      "runs": "Số lần chạy",
+      "total": "Tổng thực tế"
+    }
+  },
+  "Portfolio": {
+    "title": "Danh mục agent",
+    "description": "Mức sử dụng, chất lượng và giá trị của các agent dùng chung trong 30 ngày qua. Chi phí là ước tính. Chưa ghi nhận KPI kết quả.",
+    "testCost": "Đã chi cho chạy thử: {value}",
+    "truncated": "Quá nhiều lần chạy để đếm hết; số liệu gồm các lần mới nhất.",
+    "empty": "Chưa có agent dùng chung.",
+    "feedback": "{up} khen, {down} chê",
+    "columns": {
+      "agent": "Agent",
+      "people": "Người dùng",
+      "runs": "Số lần chạy",
+      "completed": "Hoàn tất",
+      "feedback": "Phản hồi",
+      "reversals": "Hoàn tác",
+      "actions": "Thao tác ghi",
+      "cost": "Chi phí",
+      "perCompleted": "Chi phí mỗi lần hoàn tất"
+    }
   }
 }

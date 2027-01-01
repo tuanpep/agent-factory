@@ -11,6 +11,7 @@ import { Store } from "@xone/agent/store"
 import type { Tool } from "@xone/agent/tool"
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { AgentTest } from "@xone/contracts/agent-test"
+import { Spend } from "@xone/contracts/spend"
 import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
 import type { Registry } from "@xone/contracts/registry"
@@ -34,6 +35,7 @@ import type { ProviderStore } from "./provider-store"
 import type { RegistryStore } from "./registry-store"
 import { Release } from "./release"
 import { ReleaseGate } from "./release-gate"
+import type { TestSpendStore } from "./test-spend-store"
 import type { Toolboxes } from "./toolboxes"
 
 type FieldError = AgentSpecContract.FieldError
@@ -44,6 +46,8 @@ export interface Input {
   /** The app's fixed model, used by a case run that has no script. */
   model?: Model.Info
   store: AgentTestStore.Store
+  /** What trials cost. The test budget and the release forecast read it. */
+  testSpend: TestSpendStore.Store
   agents: Pick<AgentStore.Store, "version">
   registryStore: Pick<RegistryStore.Store, "version">
   knowledge: Pick<Awaited<ReturnType<typeof KnowledgeBases.create>>, "excerpts">
@@ -88,6 +92,8 @@ export interface Input {
   /** Why a Studio test that is already going must stop before its next step. */
   authorize?: (run: Run.Info) => Promise<string | undefined>
 }
+
+const BUDGET_USED_UP = "The test budget is used up"
 
 export function create(deps: Input) {
   const { store } = deps
@@ -271,7 +277,21 @@ export function create(deps: Input) {
       status: "running",
     })
 
-    const attempt = () => runAgentTestTrial(testCase, input.model, agentSpec, compiled.agent)
+    const digest = identity.digest ?? null
+    const attempt = async () => {
+      const budget = await testBudget()
+      if (budget !== undefined && budget <= 0) throw new Error(BUDGET_USED_UP)
+      const found = await runAgentTestTrial(testCase, input.model, agentSpec, compiled.agent, budget)
+      if (found.spent.cost > 0)
+        await deps.testSpend.add({
+          agentID,
+          testRunID: runID,
+          digest,
+          cost: found.spent.cost,
+          at: new Date().toISOString(),
+        })
+      return found
+    }
     try {
       const summary = await AgentTestTrials.run(testCase, attempt, (spent) => redactText(spent, deps.redactionValues()))
       const finished = AgentTest.Run.parse(
@@ -290,12 +310,30 @@ export function create(deps: Input) {
     }
   }
 
+  /** Dollars tests may still spend, by the tighter of the day and the month. Undefined when tests have no budget. */
+  async function testBudget(): Promise<number | undefined> {
+    const limit = deps.settings().quotas.tests
+    const left = await Promise.all(
+      Spend.WINDOWS.flatMap((window) => {
+        const max = limit && Spend.maxOf(limit, window)
+        if (max === undefined) return []
+        return [
+          deps.testSpend
+            .list({ since: Spend.windowStart(window, new Date()) })
+            .then((entries) => max - entries.reduce((sum, entry) => sum + entry.cost, 0)),
+        ]
+      }),
+    )
+    return left.length ? Math.min(...left) : undefined
+  }
+
   /** One run of a case behind fresh walls: its own fixtures, files, memory, approvals and store. */
   async function runAgentTestTrial(
     testCase: AgentTest.Case,
     model: AgentTest.Model,
     agentSpec: AgentSpecContract.Info,
     compiled: Agent.Info,
+    budget: number | undefined,
   ): Promise<AgentTestTrials.Attempt> {
     const isolation = AgentTestIsolation.create({
       testCase,
@@ -342,6 +380,8 @@ export function create(deps: Input) {
           ...(agent as ReleasedAgent | undefined)?.release,
           // Test cases run one at a time on their own engine, outside the platform's run limits.
           runLimits: {},
+          // A test budget replaces every other spending limit: a test never counts against the agent or a person.
+          ...(budget === undefined ? {} : { quotas: { user: {}, agent: {}, company: { daily: budget } } }),
           ...(isolation.permissionTimeoutSeconds === undefined
             ? {}
             : { permissionTimeoutSeconds: isolation.permissionTimeoutSeconds }),
@@ -451,7 +491,11 @@ export function create(deps: Input) {
       latencyMs,
       unmatched,
       incomplete: isolation.strict && unmatched.length > 0,
-      ...(cut === undefined ? {} : { cut }),
+      ...(outcome.stopReason === "quota" && budget !== undefined
+        ? { cut: BUDGET_USED_UP }
+        : cut === undefined
+          ? {}
+          : { cut }),
       ...(transcript ? { transcript } : {}),
     }
   }

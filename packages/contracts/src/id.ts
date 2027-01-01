@@ -61,6 +61,8 @@ export const prefixes = {
   workspaceInvite: "win",
   inbox: "ibx",
   accessRequest: "acr",
+  autonomyGrant: "aug",
+  reversal: "rvs",
 } as const
 export type Kind = keyof typeof prefixes
 
@@ -112,6 +114,8 @@ export const AgentGrant = schema(prefixes.agentGrant)
 export const WorkspaceInvite = schema(prefixes.workspaceInvite)
 export const Inbox = schema(prefixes.inbox)
 export const AccessRequest = schema(prefixes.accessRequest)
+export const AutonomyGrant = schema(prefixes.autonomyGrant)
+export const Reversal = schema(prefixes.reversal)
 
 export function create(kind: Kind) {
   return Identifier.ascending(prefixes[kind])

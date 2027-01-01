@@ -10,6 +10,7 @@ import { RegistryRoutes } from "./api/registry"
 import { RunRoutes } from "./api/run"
 import { WorkspaceRoutes } from "./api/workspace"
 import { ApprovalRoutes } from "./api/approval"
+import { AutonomyRoutes } from "./api/autonomy"
 
 export { SyncChange, SyncInput, SyncResult } from "./api/toolbox"
 
@@ -65,6 +66,8 @@ export const routes = {
   wait: RunRoutes.wait,
   inbox: RunRoutes.inbox,
   permission: RunRoutes.permission,
+  autonomy: AutonomyRoutes.autonomy,
+  portfolio: AutonomyRoutes.portfolio,
 } as const
 
 /** Carries an uploaded file's name, URI-encoded. */
