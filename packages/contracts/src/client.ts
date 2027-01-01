@@ -9,6 +9,7 @@ import { ToolboxClient } from "./client/toolbox"
 import { RegistryClient } from "./client/registry"
 import { RunClient } from "./client/run"
 import { TeamViewClient } from "./client/team-view"
+import { ExternalAgentClient } from "./client/external-agent"
 import { WorkspaceClient } from "./client/workspace"
 import { ApprovalClient } from "./client/approval"
 import { AutonomyClient } from "./client/autonomy"
@@ -76,6 +77,7 @@ export function create(options: ClientTransport.Options = {}) {
     wait: run.wait,
     inbox: run.inbox,
     teamView: team.teamView,
+    externalAgent: ExternalAgentClient.create(transport).externalAgent,
     permission: run.permission,
     autonomy: autonomy.autonomy,
     portfolio: autonomy.portfolio,

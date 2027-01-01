@@ -157,6 +157,13 @@ it.each([
       approved: 1,
       up: 1,
       down: 1,
+      // Fixed process diagrams and the agent inventory.
+      path: "x",
+      row: 1,
+      problem: "x",
+      added: 1,
+      updated: 1,
+      skipped: 1,
     }),
   );
   expect(failed).toEqual([]);

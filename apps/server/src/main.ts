@@ -9,6 +9,7 @@ import { PostgresAgentGrantStore } from "@xone/builder/agent-grant-store/postgre
 import { PostgresAccessRequestStore } from "@xone/builder/access-request-store/postgres"
 import { PostgresInboxStore } from "@xone/builder/inbox-store/postgres"
 import { PostgresAgentRecordStore } from "@xone/builder/agent-record-store/postgres"
+import { PostgresExternalAgentStore } from "@xone/builder/external-agent-store/postgres"
 import { PostgresAgentTestStore } from "@xone/builder/agent-test-store/postgres"
 import { PostgresAutonomyStore } from "@xone/builder/autonomy-store/postgres"
 import { PostgresTestSpendStore } from "@xone/builder/test-spend-store/postgres"
@@ -81,6 +82,7 @@ const adapters = [
   PostgresTestSpendStore,
   PostgresDirectoryStore,
   PostgresAuditStreamStore,
+  PostgresExternalAgentStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -119,6 +121,7 @@ const [
   testSpendAdapter,
   directoryAdapter,
   auditStreamAdapter,
+  externalAgentAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -175,6 +178,7 @@ const application = await Server.compose(config, {
   runs,
   agents: store,
   agentRecords,
+  externalAgents: externalAgentAdapter.connect(sql),
   autonomy,
   testSpend,
   agentGrants,

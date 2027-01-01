@@ -18,6 +18,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
 import { client } from "../auth/client";
+import { SuggestionsSetting } from "../suggestions/suggestions";
 
 export function AccountPage() {
   const t = useTranslations("Account");
@@ -112,6 +113,7 @@ export function AccountPage() {
           {t("back")}
         </Anchor>
       </Group>
+      <SuggestionsSetting />
       <Group justify="space-between" align="center">
         <Title order={2} size="h4">
           {t("sessions")}

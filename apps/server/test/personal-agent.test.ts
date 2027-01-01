@@ -271,6 +271,8 @@ const DECISIONS = {
     directorySync: "status createCredential revokeCredential mapGroup",
     scim: `config resourceTypes schemas users createUser user replaceUser patchUser removeUser groups createGroup group
       replaceGroup patchGroup removeGroup`,
+    // Agents kept in other tools, typed in by an admin: none is one of ours.
+    externalAgent: "list create import update remove",
   },
 } satisfies Record<string, Record<string, string>>
 

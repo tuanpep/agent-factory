@@ -13,6 +13,7 @@ import { ApprovalRoutes } from "./api/approval"
 import { AutonomyRoutes } from "./api/autonomy"
 import { DirectorySyncRoutes } from "./api/directory-sync"
 import { TeamViewRoutes } from "./api/team-view"
+import { ExternalAgentRoutes } from "./api/external-agent"
 
 export { SyncChange, SyncInput, SyncResult } from "./api/toolbox"
 
@@ -70,6 +71,7 @@ export const routes = {
   wait: RunRoutes.wait,
   inbox: RunRoutes.inbox,
   teamView: TeamViewRoutes.teamView,
+  externalAgent: ExternalAgentRoutes.externalAgent,
   permission: RunRoutes.permission,
   autonomy: AutonomyRoutes.autonomy,
   portfolio: AutonomyRoutes.portfolio,

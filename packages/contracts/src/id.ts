@@ -64,6 +64,7 @@ export const prefixes = {
   autonomyGrant: "aug",
   reversal: "rvs",
   directoryGroup: "dgr",
+  externalAgent: "xag",
 } as const
 export type Kind = keyof typeof prefixes
 
@@ -117,6 +118,7 @@ export const Inbox = schema(prefixes.inbox)
 export const AccessRequest = schema(prefixes.accessRequest)
 export const AutonomyGrant = schema(prefixes.autonomyGrant)
 export const Reversal = schema(prefixes.reversal)
+export const ExternalAgent = schema(prefixes.externalAgent)
 
 export function create(kind: Kind) {
   return Identifier.ascending(prefixes[kind])
