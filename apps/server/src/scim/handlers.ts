@@ -201,7 +201,7 @@ export function create({ store, identity, app, audit, secretUses }: Options) {
       if (refused) throw new Failure(409, refused, "mutability")
       // A link sent to the old address must not open the account any more.
       if (next.email !== account.email) await identity.deleteAuthTokensForUser(account.id)
-    } else if (next.disabled) {
+    } else if (next.disabled && !app.settings.current().scim.dryRun) {
       // A repeated disable finishes a hand-over that failed halfway.
       await accounts.disabled(account.id, ACTOR)
     }
