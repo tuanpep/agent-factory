@@ -397,6 +397,7 @@ export async function compose(
       return account && !account.disabled && !account.service ? Access.actor(account) : undefined
     },
     chatURL: publicUrl?.trim(),
+    approved: (url) => builder.processing.approved(url),
     mayManage: (agentID, actor) => builder.workspaces.mayManageAutomation(agentID, actor),
     mayAct: (agentID, actor) => builder.workspaces.mayRun(agentID, actor),
     placed: (bindingID, agentID) =>

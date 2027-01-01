@@ -65,6 +65,8 @@ export function create(deps: Input) {
   return {
     allows,
     check,
+    /** Whether an admin approved the service at this URL, whatever the mode. */
+    approved: (url: string | URL) => service(new URL(url).host)?.approved === true,
     /** For an egress policy, which asks about each hop. */
     gate: (kind: Kind) => (url: URL) => check(kind, url),
     /** The stated location of the service at this URL, approved or not. */
