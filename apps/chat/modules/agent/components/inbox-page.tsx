@@ -140,7 +140,18 @@ export function InboxPage() {
         <Title order={2}>{t("results")}</Title>
         {results.length === 0 ? <Text c="dimmed">{t("noResults")}</Text> : null}
         {results.map((item) =>
-          item.access ? (
+          item.request ? (
+            <Stack key={item.id} gap={4}>
+              <Anchor href="/requests" size="sm">
+                {t(`requestStates.${item.request.state}`, { name: item.request.name })}
+              </Anchor>
+              {item.request.note ? (
+                <Text size="sm" c="dimmed">
+                  {item.request.note}
+                </Text>
+              ) : null}
+            </Stack>
+          ) : item.access ? (
             <Stack key={item.id} gap={4}>
               <Text size="sm">
                 {item.access.state === "approved"

@@ -115,6 +115,7 @@ const allowed = [
   jobRequest.create,
   jobRequest.list,
   jobRequest.get,
+  agent.recordPeople,
   permission.rules,
   permission.forget,
   connection.list,

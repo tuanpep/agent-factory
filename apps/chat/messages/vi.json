@@ -384,7 +384,8 @@
       "note": "Lẽ ra nên làm gì? (không bắt buộc)",
       "agree": "Tôi đồng ý, chia sẻ",
       "shared": "Đã chia sẻ cho người xây dựng"
-    }
+    },
+    "requests": "Yêu cầu"
   },
   "Projects": {
     "title": "Dự án",
@@ -473,7 +474,14 @@
     "spendUser": "{name}",
     "spendAgent": "Trợ lý {name}",
     "spendDay": "{who} đã chi {spent} trong hạn mức {limit} của hôm nay.",
-    "spendMonth": "{who} đã chi {spent} trong hạn mức {limit} của tháng này."
+    "spendMonth": "{who} đã chi {spent} trong hạn mức {limit} của tháng này.",
+    "requestStates": {
+      "pending": "Đang chờ quyết định: {name}",
+      "changes": "Cần chỉnh sửa: {name}",
+      "approved": "Đã duyệt: {name}",
+      "rejected": "Bị từ chối: {name}",
+      "withdrawn": "Đã rút lại: {name}"
+    }
   },
   "Team": {
     "title": "Nhóm của tôi",
@@ -525,5 +533,47 @@
     "memory": "{count, plural, other {# đề xuất ghi nhớ cần xem lại}}",
     "setting": "Gợi ý",
     "settingHint": "Chỉ ra những việc nên xem khi bạn bắt đầu trò chuyện. Không có thao tác nào được thực hiện thay bạn và không tốn chi phí. Được lưu trên trình duyệt này."
+  },
+  "Requests": {
+    "title": "Yêu cầu",
+    "back": "Quay lại trò chuyện",
+    "failed": "Không tải được yêu cầu của bạn.",
+    "new": "Yêu cầu trợ lý mới",
+    "mine": "Yêu cầu của tôi",
+    "none": "Chưa có yêu cầu nào.",
+    "onePerLine": "Mỗi dòng một mục",
+    "measureCount": "Ba đến năm mục, mỗi dòng một mục",
+    "send": "Gửi yêu cầu",
+    "sent": "Đã gửi yêu cầu.",
+    "sendFailed": "Không gửi được yêu cầu.",
+    "reason": "Lý do: {reason}",
+    "shareOf": "Chia sẻ {name}",
+    "withdraw": "Rút lại",
+    "changed": "{name} đã sửa {fields}",
+    "fields": {
+      "prompt": "chỉ dẫn",
+      "description": "mô tả",
+      "tools": "công cụ",
+      "cases": "ca kiểm thử",
+      "riskTier": "mức rủi ro",
+      "budget": "ngân sách"
+    },
+    "states": {
+      "pending": "Đang chờ quyết định",
+      "changes": "Cần chỉnh sửa",
+      "approved": "Đã duyệt",
+      "rejected": "Bị từ chối",
+      "withdrawn": "Đã rút lại"
+    },
+    "form": {
+      "name": "Tên trợ lý",
+      "purpose": "Mục đích",
+      "inScope": "Việc cần làm",
+      "outOfScope": "Việc không được làm",
+      "systems": "Hệ thống sử dụng",
+      "limits": "Giới hạn",
+      "contactID": "Người liên hệ",
+      "measures": "Thước đo thành công"
+    }
   }
 }

@@ -384,7 +384,8 @@
       "note": "What should it have done? (optional)",
       "agree": "I agree, share",
       "shared": "Shared with the builder"
-    }
+    },
+    "requests": "Requests"
   },
   "Projects": {
     "title": "Projects",
@@ -473,7 +474,14 @@
     "spendUser": "{name}",
     "spendAgent": "The agent {name}",
     "spendDay": "{who} has spent {spent} of its {limit} limit for today.",
-    "spendMonth": "{who} has spent {spent} of its {limit} limit for this month."
+    "spendMonth": "{who} has spent {spent} of its {limit} limit for this month.",
+    "requestStates": {
+      "pending": "Waiting for a decision: {name}",
+      "changes": "Changes asked: {name}",
+      "approved": "Approved: {name}",
+      "rejected": "Rejected: {name}",
+      "withdrawn": "Withdrawn: {name}"
+    }
   },
   "Team": {
     "title": "My team",
@@ -525,5 +533,47 @@
     "memory": "{count, plural, one {# memory suggestion to review} other {# memory suggestions to review}}",
     "setting": "Suggestions",
     "settingHint": "Point out things worth a look when you start a chat. Nothing is done for you, and it costs nothing. Kept on this browser."
+  },
+  "Requests": {
+    "title": "Requests",
+    "back": "Back to chat",
+    "failed": "Your requests could not be loaded.",
+    "new": "Request an agent",
+    "mine": "My requests",
+    "none": "No requests yet.",
+    "onePerLine": "One per line",
+    "measureCount": "Three to five, one per line",
+    "send": "Send request",
+    "sent": "Request sent.",
+    "sendFailed": "The request could not be sent.",
+    "reason": "Reason: {reason}",
+    "shareOf": "Sharing {name}",
+    "withdraw": "Withdraw",
+    "changed": "{name} changed {fields}",
+    "fields": {
+      "prompt": "instructions",
+      "description": "description",
+      "tools": "tools",
+      "cases": "test cases",
+      "riskTier": "risk tier",
+      "budget": "budget"
+    },
+    "states": {
+      "pending": "Waiting for a decision",
+      "changes": "Changes asked",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "withdrawn": "Withdrawn"
+    },
+    "form": {
+      "name": "Agent name",
+      "purpose": "Purpose",
+      "inScope": "Tasks it should do",
+      "outOfScope": "Tasks it should not do",
+      "systems": "Systems it works with",
+      "limits": "Limits",
+      "contactID": "Who to contact",
+      "measures": "How success is measured"
+    }
   }
 }
