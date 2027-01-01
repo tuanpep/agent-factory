@@ -63,6 +63,7 @@ export interface Input {
   /** Agents that name a toolbox, or a release that pins it. */
   agents: () => Iterable<AgentSpecContract.Info>
   releaseUsersOf: (id: string) => { name: string }[]
+  isPersonal?: (agentID: string) => boolean
   ceiling: () => { policy: Permission.Ruleset }
   refresh: () => void
   serialize: <T>(task: () => Promise<T>) => Promise<T>
@@ -686,6 +687,7 @@ export async function create(deps: Input) {
   function toolboxReferences(id: string): Toolbox.Reference[] {
     const catalog = toolboxVersionCatalog(id)
     return [...deps.agents()]
+      .filter((spec) => !deps.isPersonal?.(spec.id))
       .flatMap((spec) =>
         spec.tools.flatMap((ref) =>
           "toolbox" in ref && ref.toolbox === id
@@ -3588,18 +3590,23 @@ export async function create(deps: Input) {
     await refreshConnections()
     const runUsers = new Map<string, string | null>()
     for (const run of await options.runs.list(10_000)) runUsers.set(run.id, run.userID ?? null)
-    return AuditReport.toolboxCalls(options.runs, query, (call) => {
-      if (!call.toolboxID || call.toolboxVersion === undefined) return redactionValues()
-      const version = versionsOf(call.toolboxID).find(
-        (entry) => entry.version === call.toolboxVersion && entry.status === "published",
-      )
-      return version
-        ? knownSecrets(version.spec, version.ownerID, version.envFallback, {
-            toolboxID: call.toolboxID,
-            users: [runUsers.get(call.runID)],
-          })
-        : redactionValues()
-    })
+    return AuditReport.toolboxCalls(
+      options.runs,
+      query,
+      (call) => {
+        if (!call.toolboxID || call.toolboxVersion === undefined) return redactionValues()
+        const version = versionsOf(call.toolboxID).find(
+          (entry) => entry.version === call.toolboxVersion && entry.status === "published",
+        )
+        return version
+          ? knownSecrets(version.spec, version.ownerID, version.envFallback, {
+              toolboxID: call.toolboxID,
+              users: [runUsers.get(call.runID)],
+            })
+          : redactionValues()
+      },
+      deps.isPersonal,
+    )
   }
   const auditToolboxLifecycle: Builder.Info["auditToolboxLifecycle"] = () => structuredClone(lifecycleAudit)
 

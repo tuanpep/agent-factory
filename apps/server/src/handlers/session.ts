@@ -69,7 +69,8 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       } catch (cause) {
         if (cause instanceof Engine.UnknownError) {
           // The engine's own refusal lists every agent of the install.
-          if (!Access.isAdmin(actor)) return Http.error("bad_request", `Unknown agent '${agentID ?? ""}'`)
+          if (!Access.isAdmin(actor) || app.personalAgents.any())
+            return Http.error("bad_request", `Unknown agent '${agentID ?? ""}'`)
           return Http.error("bad_request", cause.message)
         }
         throw cause

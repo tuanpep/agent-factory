@@ -36,6 +36,7 @@ import { logger } from "hono/logger"
 import { requestId } from "hono/request-id"
 import { secureHeaders } from "hono/secure-headers"
 
+import { PersonalGuard } from "./personal-guard"
 import { Middleware } from "./auth/middleware"
 import { OAuth } from "./auth/oauth"
 import { OAuthClient } from "./auth/oauth-client"
@@ -480,8 +481,9 @@ export function create(
   const cookieSecure = options.cookieSecure ?? Bootstrap.defaultCookieSecure(allowedHosts)
   const sessionSettings = () => app.settings.current().session
   const secretUses = (userID: string, name?: string) => SecretUses.of(app, holders, userID, name)
+  const server: Hono = new Hono()
   return (
-    new Hono()
+    server
       .use(async (c, next) =>
         Hosts.allowed(c.req.header("host"), allowedHosts)
           ? next()
@@ -526,6 +528,12 @@ export function create(
           delegated: () => app.workspaces.enforced(),
         }),
       )
+      // Someone else's personal agent, and its conversations, answer like ones that do not exist.
+      .use(async (c, next) => {
+        const other = await PersonalGuard.substitute(app, c.req.raw, () => Middleware.actorOf(c))
+        if (!other) return next()
+        return other.restore(await server.fetch(other.request, c.env))
+      })
       .use(async (c, next) => {
         await app.workspaces.refresh()
         const route = app.workspaces.enforced() ? Policy.match(c.req.method, c.req.path) : undefined
@@ -536,6 +544,8 @@ export function create(
           const target = collection === "session" ? (await app.engine.getSession(id))?.agentID : id
           if (
             target !== undefined &&
+            // The guard above already decided what an admin may do with someone else's personal agent.
+            !(route && PersonalGuard.ADMIN_ROUTES.has(route.key) && app.personalAgents.hidden(target, actor.id)) &&
             app.workspaces.hides(collection === "session" ? "agent" : collection, target, actor)
           )
             return Http.error("not_found", "Not found")

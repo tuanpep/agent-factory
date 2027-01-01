@@ -184,6 +184,8 @@ export const ConfigType = z.enum([
   "config.agent.access_granted",
   "config.agent.access_revoked",
   "config.agent.listed_changed",
+  "config.agent.personal_opened",
+  "config.personal_agents.changed",
   "config.agent.access_requested",
   "config.agent.access_approved",
   "config.agent.access_declined",
@@ -231,6 +233,8 @@ export const ConfigRecord = z.object({
   hash: z.string().nullable(),
   /** Who built or changed the version an approval decision was about. */
   contributors: z.array(z.string()).optional(),
+  /** The values before and after, for settings whose audit must show them. Never content or secrets. */
+  change: z.object({ before: z.unknown(), after: z.unknown() }).optional(),
 })
 export type ConfigRecord = z.infer<typeof ConfigRecord>
 

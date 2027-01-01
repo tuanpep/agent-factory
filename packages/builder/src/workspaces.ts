@@ -35,6 +35,8 @@ export interface Deps {
   secretBox?: SecretBox.Box
   /** Team memberships that follow the company directory. They exist beside the hand-made ones, never in them. */
   directory?: () => Promise<{ teamID: string; userID: string; role: Workspace.Role }[]>
+  /** Each personal agent and its owner. It applies with isolation on or off. */
+  personalOwners?: ReadonlyMap<string, string>
   now?: () => string
 }
 
@@ -296,7 +298,12 @@ export async function create(deps: Deps): Promise<Service> {
     return placements.get(placeKey(kind, id)) ?? defaultID
   }
 
+  /** A personal agent that is someone else's does not exist, whatever the caller's role. */
+  const personal = (agentID: string | undefined, userID: string) =>
+    agentID !== undefined && Access.hiddenFrom(deps.personalOwners?.get(agentID), userID)
+
   function hides(kind: WorkspaceStore.ResourceKind, id: string, actor: Auth.Actor) {
+    if (kind === "agent" && personal(id, actor.id)) return true
     if (!deps.settings().workspaces.enforce) return false
     return !inWorkspace(workspaceOf(kind, id), actor)
   }
@@ -318,20 +325,32 @@ export async function create(deps: Deps): Promise<Service> {
   }
 
   function visible(kind: WorkspaceStore.ResourceKind, ids: readonly string[], actor: Auth.Actor, requested?: string) {
-    if (!deps.settings().workspaces.enforce) return [...ids]
+    const own = kind === "agent" ? ids.filter((id) => !personal(id, actor.id)) : [...ids]
+    if (!deps.settings().workspaces.enforce) return own
     const covers = listed(actor, requested, true)
-    return ids.filter((id) => covers(workspaceOf(kind, id)))
+    return own.filter((id) => covers(workspaceOf(kind, id)))
   }
 
   function reach(kind: WorkspaceStore.ResourceKind, actor: Auth.Actor, requested?: string) {
-    if (!deps.settings().workspaces.enforce) return () => true
-    if (Access.isAdmin(actor) && (requested ?? requestWorkspace.getStore()) === undefined) return () => true
+    const own = (id: string) => kind !== "agent" || !personal(id, actor.id)
+    if (!deps.settings().workspaces.enforce) return own
+    if (Access.isAdmin(actor) && (requested ?? requestWorkspace.getStore()) === undefined) return own
     const covers = listed(actor, requested, false)
-    return (id: string) => covers(workspaceOf(kind, id))
+    return (id: string) => own(id) && covers(workspaceOf(kind, id))
   }
 
   /** Placements outlive deleted agents, and an agent without one belongs to the default workspace. */
   function agentScope(actor: Auth.Actor, requested?: string) {
+    const hidden = [...(deps.personalOwners ?? [])].flatMap(([agentID, owner]) => (owner === actor.id ? [] : [agentID]))
+    const scope = workspaceScope(actor, requested)
+    if (!hidden.length) return scope
+    if (!scope) return { agentIDs: hidden, exclude: true }
+    return scope.exclude
+      ? { agentIDs: [...new Set([...scope.agentIDs, ...hidden])], exclude: true }
+      : { agentIDs: scope.agentIDs.filter((id) => !hidden.includes(id)), exclude: false }
+  }
+
+  function workspaceScope(actor: Auth.Actor, requested?: string) {
     if (!deps.settings().workspaces.enforce) return undefined
     const covers = listed(actor, requested, true)
     const exclude = covers(defaultID)
@@ -349,7 +368,7 @@ export async function create(deps: Deps): Promise<Service> {
     actor: Auth.Actor | undefined,
     workspaceID?: string,
   ): T[] {
-    if (!actor || !deps.settings().workspaces.enforce) return [...entries]
+    if (!actor) return [...entries]
     const allowed = new Set(visible(kind, entries.map(idOf), actor, workspaceID))
     return entries.filter((entry) => allowed.has(idOf(entry)))
   }
@@ -742,10 +761,12 @@ export async function create(deps: Deps): Promise<Service> {
     },
     assertWritable,
     mayRun(agentID, actor) {
+      if (actor && personal(agentID, actor.id)) return false
       if (!deps.settings().workspaces.enforce || !actor) return true
       return inWorkspace(workspaceOf("agent", agentID), actor)
     },
     mayReadRun(run, actor) {
+      if (personal(run.agentID, actor.id)) return false
       if (Access.canManage(run.userID ?? null, actor)) {
         if (!deps.settings().workspaces.enforce || Access.isAdmin(actor)) return true
         return inWorkspace(workspaceOf("run", run.id), actor)
@@ -753,6 +774,7 @@ export async function create(deps: Deps): Promise<Service> {
       return false
     },
     mayAuditRun(run, actor) {
+      if (personal(run.agentID, actor.id)) return false
       if (Access.canManage(run.userID ?? null, actor)) return service.mayReadRun(run, actor) || Access.isAdmin(actor)
       if (!deps.settings().workspaces.enforce) return false
       const workspaceID = workspaceOf("run", run.id)
@@ -769,6 +791,8 @@ export async function create(deps: Deps): Promise<Service> {
     requested: () => requestWorkspace.getStore(),
     within: (workspaceID, run) => requestWorkspace.run(workspaceID, run),
     mayManageAutomation(agentID, actor) {
+      const owner = deps.personalOwners?.get(agentID)
+      if (owner !== undefined) return owner === actor.id
       if (!deps.settings().workspaces.enforce) return Access.isAdmin(actor)
       return Access.workspaceAtLeast(roleOf(workspaceOf("agent", agentID), actor), "admin")
     },

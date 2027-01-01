@@ -111,6 +111,7 @@ import type { PluginExport } from "./plugin-export"
 import type { PluginImport } from "./plugin-import"
 import { Plugins } from "./plugins"
 import { Catalog } from "./catalog"
+import { PersonalAgents } from "./personal-agents"
 import { PolicyCeiling } from "./policy-ceiling"
 import { Reports } from "./reports"
 import { SpendReport } from "./spend"
@@ -548,6 +549,16 @@ export interface Info extends Host.Info {
     ): Promise<AgentSuggestionContract.Info | { errors: FieldError[] }>
     /** Saves an agent with no published version. Refuses toolboxes and knowledge bases the actor cannot use. */
     createDraft(input: AgentSpecContract.Input & AgentRecord.CreateFields, actor?: Auth.Actor): Promise<Saved>
+    /**
+     * Saves a personal agent of the actor, with no published version. Refused unless an admin has switched personal
+     * agents on for one of their teams.
+     */
+    createPersonal(input: AgentSpecContract.Input & AgentRecord.CreateFields, actor: Auth.Actor): Promise<Saved>
+    /** The definition of someone's personal agent, for an admin. Recorded in the configuration audit. */
+    personalDefinition(
+      id: string,
+      actor: Auth.Actor,
+    ): Promise<{ spec: AgentSpecContract.Info; ownerID: Auth.User["id"] } | undefined>
     /** Undefined when there is no such agent. */
     update(
       id: string,
@@ -1299,6 +1310,8 @@ export interface Info extends Host.Info {
     ): Promise<AgentGrant.Info | { errors: { path: (string | number)[]; message: string }[] } | undefined>
     revoke(agentID: string, grantID: string, actor: Auth.Actor): Promise<true | undefined>
   }
+  /** Who owns which personal agent, and who may make them. */
+  personalAgents: PersonalAgents.Service
   agentRecords: {
     get(agentID: string, actor?: Auth.Actor): AgentRecord.Info | undefined
     list(actor?: Auth.Actor): AgentRecord.Info[]
@@ -1366,7 +1379,17 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     version: number | null,
     hash: string | null,
     contributors?: string[],
-  ) => auditStore.appendConfig({ type, actor, target, version, hash, ...(contributors ? { contributors } : {}) })
+    change?: { before: unknown; after: unknown },
+  ) =>
+    auditStore.appendConfig({
+      type,
+      actor,
+      target,
+      version,
+      hash,
+      ...(contributors ? { contributors } : {}),
+      ...(change ? { change } : {}),
+    })
   const changes = input.changes ?? ChangeStore.memory()
   /** The newest stored stamp that memory is known to cover. Read before loading, so a later write shows again. */
   let seen = await changes.stamp()
@@ -1384,8 +1407,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const { specs, specRevisions, agentMaintainers } = agentMaps
   const known = Definitions.queries(agentMaps)
   const { versionRecordOfAgent, latestVersionOfAgent, usersOf, releaseUsersOf } = known
+  const personal = PersonalAgents.create({
+    owners: agentMaps.personalOwners,
+    settings: async () => (await options.registry.state()).settings.value,
+    refreshTeams: () => workspaces.refresh(),
+    inTeam: (teamID, userID) => workspaces.inTeam(teamID, userID),
+  })
   const access = AgentAccess.create({
     maintainers: agentMaintainers,
+    personalOwners: agentMaps.personalOwners,
     workspaces: () => workspaces,
     toolbox: (id) => toolboxes.toolboxHeads.get(id),
     canReadToolbox: (head, actor) => toolboxes.canReadHead(head, actor),
@@ -1418,6 +1448,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     providerKeyError: (id) => providerKeyErrors.get(id),
     usersOf,
     releaseUsersOf,
+    isPersonal: (agentID) => agentMaps.personalOwners.has(agentID),
     compileGuardrail: guardrails.compile,
     redactionValues: () => redactionValues(),
     listCases: (agentID) => agentTestStore.listCases(agentID),
@@ -1466,6 +1497,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     agents: options.agents,
     ...(input.listAccounts ? { listAccounts: input.listAccounts } : {}),
     requireAgentRead,
+    personalOwner: personal.owner,
+    names: () => [...specs.values()].map((spec): [string, string] => [spec.id, spec.name]),
     serialize,
     mode: () => state.settings.governance.mode,
     recordConfig,
@@ -1550,7 +1583,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     removalBlocked: (id) => {
       const users = [
         ...new Set([
-          ...[...specs.values()].filter((spec) => (spec.knowledgeBases ?? []).includes(id)),
+          ...[...specs.values()].filter((spec) => (spec.knowledgeBases ?? []).includes(id)).map(known.masked),
           ...releaseUsersOf(id),
         ]),
       ]
@@ -1588,7 +1621,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     retry: () => state.settings.retry,
     profiles: () => state.settings.modelProfiles,
     compactionModel: () => state.settings.compaction.model,
-    specs: () => [...specs.values()],
+    specs: () => [...specs.values()].map(known.masked),
     releaseUsersOf,
     guardrails: () => [...items.values()].filter((item): item is Registry.Of<"guardrail"> => item.kind === "guardrail"),
     listCases: (agentID) => agentTestStore.listCases(agentID),
@@ -1689,7 +1722,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     releaseRule,
     recordConfig,
     settings: () => state.settings,
-    agents: () => specs.values(),
+    agents: () => [...specs.values()].map(known.masked),
+    isPersonal: (agentID) => agentMaps.personalOwners.has(agentID),
     releaseUsersOf,
     ceiling,
     refresh: () => agents.refresh(),
@@ -1731,6 +1765,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
   await reconnectToolboxMcp()
   const workspaces = await Workspaces.create({
+    personalOwners: agentMaps.personalOwners,
     store: options.workspaceStore ?? WorkspaceStore.memory(),
     audit: auditStore,
     settings: () => state.settings,
@@ -1869,6 +1904,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
     item: (id) => items.get(id),
     provider: (id) => providerRecords.get(id)?.info,
+    teamExists: (teamID) => workspaces.hasTeam(teamID),
     serialize,
     changed: async (before, after) => {
       if (mcpSettingsChanged(before, after)) await reconnectToolboxMcp()
@@ -1884,6 +1920,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const agentGrants = await AgentGrants.create({
     store: options.agentGrants!,
     agentIDs: () => [...specs.keys()],
+    personalOwner: personal.owner,
     maintains: (agentID, actor) => Access.canMaintain(agentMaintainers.get(agentID) ?? [], actor),
     teamExists: (teamID) => workspaces.hasTeam(teamID),
     inTeam: (teamID, userID) => workspaces.inTeam(teamID, userID),
@@ -1949,6 +1986,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       const record = agentRecords.api.get(agentID)
       return record?.actsAs === "agent" ? (record.principalID ?? undefined) : undefined
     },
+    hasPersonal: personal.any,
+    hidden: personal.hidden,
     releaseRule,
   })
   const { admitRun, requireRunRights, selectAgent } = admissions
@@ -1957,6 +1996,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     rateLimit: options.rateLimit ?? RateLimit.memory(),
     authorizeRunAs: options.authorizeRunAs,
     listAccounts: options.listAccounts,
+    personal,
     actsAsAgent: (agentID) => agentRecords.api.get(agentID)?.actsAs === "agent",
     principalOf: (agentID) => agentRecords.api.get(agentID)?.principalID ?? undefined,
     principalActive: async (principalID) => (await options.activeUser?.(principalID)) !== undefined,
@@ -2100,6 +2140,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     registryStore: options.registry,
     definitions: agentMaps,
     workspaces,
+    personal,
+    nameTaken: known.nameTaken,
     settings: () => state.settings,
     ...(options.model ? { model: options.model } : {}),
     ...(options.userName ? { userName: options.userName } : {}),
@@ -2218,6 +2260,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     store: options.agents,
     definitions: agentMaps,
     workspaces,
+    nameTaken: known.nameTaken,
     requireAgentMaintainer,
     requireAgentRead,
     versionRecordOfAgent,
@@ -2238,7 +2281,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
 
   const approvals = Approvals.create({
-    agentChanges: () => changeRequests.records(),
+    // A personal agent's changes are nobody else's to review, and its name must not reach a queue.
+    agentChanges: () => changeRequests.records().filter((change) => !agentMaps.personalOwners.has(change.agentID)),
     agentName: (agentID) => specs.get(agentID)?.name,
     registryChanges: () => registryItems.changeRecords(),
     registryName: (itemID) => items.get(itemID)?.name,
@@ -2507,6 +2551,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     approvals,
     plugins: plugins.api,
     ...catalog.api,
+    personalAgents: personal,
     agentRecords: agentRecords.api,
     grants: agentGrants,
     inbox,
@@ -2550,6 +2595,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         Access.requireAdmin(actor)
         const saved = await options.runs.savedRules()
         return agentRecords.api.list(actor).flatMap((record) => {
+          // The report names tools, which is a personal agent's content.
+          if (personal.owner(record.agentID) !== undefined) return []
           const compiled = agents.ungovernedFor(record.agentID) ?? agents.compiledFor(record.agentID)
           if (!compiled) return []
           const tools = [...compiled.agent.tools, ...(compiled.agent.deferred ?? [])]

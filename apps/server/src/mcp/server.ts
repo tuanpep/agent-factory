@@ -762,6 +762,8 @@ async function finished(engine: Engine.Engine, runID: string, signal: AbortSigna
 export function runnable(app: Builder.Info, caller: Caller): AgentSpec.Info[] {
   return app.agents.list().flatMap((entry) => {
     if (!Access.canRunAgent(entry.spec.id, caller.agentKey)) return []
+    // A personal agent is offered only where its owner put it: to a key they made for it.
+    if (!caller.agentKey && app.personalAgents.owner(entry.spec.id) !== undefined) return []
     if (!caller.agentKey && !app.workspaces.mayRun(entry.spec.id, caller.actor)) return []
     if (!app.grants.mayUse(entry.spec.id, caller.actor)) return []
     const spec = app.agents.runnable(entry.spec.id, caller.agentKey ? undefined : caller.actor)
@@ -771,7 +773,10 @@ export function runnable(app: Builder.Info, caller: Caller): AgentSpec.Info[] {
 
 /** Why a tool that is not listed cannot be called, when that is because its agent has nothing published. */
 async function unpublished(app: Builder.Info, caller: Caller, name: string): Promise<string | undefined> {
-  const entry = app.agents.list().find((candidate) => McpEndpoint.toolName(candidate.spec.name) === name)
+  const entry = app.agents
+    .list()
+    .filter((candidate) => caller.agentKey || app.personalAgents.owner(candidate.spec.id) === undefined)
+    .find((candidate) => McpEndpoint.toolName(candidate.spec.name) === name)
   if (!entry || !Access.canRunAgent(entry.spec.id, caller.agentKey)) return undefined
   return app.admitRun({ transport: "mcp", ...caller }, { task: name, agentID: entry.spec.id }).then(
     () => undefined,

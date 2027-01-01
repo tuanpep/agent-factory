@@ -73,7 +73,10 @@ export function create(deps: Input) {
         return found ? [agentWithCurrentName(id, found.agent)] : []
       }),
     default() {
-      const primary = registry.list().filter((agent) => agent.mode !== "subagent")
+      // Nobody's default is another person's personal agent.
+      const primary = registry
+        .list()
+        .filter((agent) => agent.mode !== "subagent" && !deps.definitions.personalOwners.has(agent.id))
       return primary.find((agent) => agent.name === deps.settings().defaultAgent) ?? primary[0]
     },
     recover(info) {

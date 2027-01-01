@@ -35,7 +35,8 @@ export type Service = ReturnType<typeof create>
 export function create(deps: Input) {
   const { agentVersionRecords, agentMaintainers } = deps.definitions
   const enforced = () => deps.mode() === "enforce"
-  const shared = (agentID: string) => deps.record(agentID)?.scope !== "personal"
+  const shared = (agentID: string) =>
+    !deps.definitions.personalOwners.has(agentID) && deps.record(agentID)?.scope !== "personal"
   /** True when this agent runs only approved versions. */
   const held = (agentID: string) => enforced() && shared(agentID)
   const versionOf = (agentID: string, version: number) =>
