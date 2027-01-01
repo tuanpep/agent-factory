@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { SQL } from "bun"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -6,6 +7,7 @@ import path from "node:path"
 import { tmpDatabase } from "../../agent/test/lib/postgres"
 import { PostgresAgentRecordStore } from "../src/agent-record-store/postgres"
 import { PostgresAgentStore } from "../src/agent-store/postgres"
+import { PostgresRegistryStore } from "../src/registry-store/postgres"
 
 import { Config } from "@xone/agent/config"
 import { ScriptedModel } from "@xone/agent/model/scripted"
@@ -343,3 +345,87 @@ describe("agent records", () => {
     },
   )
 })
+
+const adapters = [
+  {
+    name: "memory",
+    skip: false,
+    open: async () => ({
+      agents: AgentStore.memory(),
+      registry: RegistryStore.memory(),
+      records: AgentRecordStore.memory(),
+      [Symbol.asyncDispose]: async () => {},
+    }),
+  },
+  {
+    name: "PostgreSQL",
+    skip: !process.env.XONE_TEST_DATABASE_URL,
+    open: async () => {
+      const database = await tmpDatabase()
+      const agents = await PostgresAgentStore.open(database.url)
+      const registry = await PostgresRegistryStore.open(database.url)
+      const records = await PostgresAgentRecordStore.open(database.url)
+      return {
+        agents,
+        registry,
+        records,
+        [Symbol.asyncDispose]: async () => {
+          await Promise.all([agents.close(), registry.close?.(), records.close()])
+          await database[Symbol.asyncDispose]()
+        },
+      }
+    },
+  },
+]
+
+for (const adapter of adapters) {
+  describe.skipIf(adapter.skip)(`MCP serving default, ${adapter.name} stores`, () => {
+    const agent = () => AgentSpec.Info.parse({ id: Id.create("agent"), name: "existing", prompt: "Help." })
+
+    test("a new install starts with MCP off, and an admin's choice survives restarts", async () => {
+      await using stores = await adapter.open()
+      await using first = await setup(stores)
+      expect(first.builder.settings.get().mcpServer.enabled).toBe(false)
+      await first.builder.agents.create(AgentSpec.Input.parse({ name: "helper", prompt: "Help." }), admin)
+
+      await using second = await setup(stores)
+      expect(second.builder.settings.get().mcpServer.enabled).toBe(false)
+      const current = second.builder.settings.get()
+      await second.builder.settings.update({ ...current, mcpServer: { ...current.mcpServer, enabled: true } }, admin)
+
+      await using third = await setup(stores)
+      expect(third.builder.settings.get().mcpServer.enabled).toBe(true)
+    })
+
+    test("an existing install that never saved any setting keeps serving MCP", async () => {
+      await using stores = await adapter.open()
+      await stores.agents.create(agent())
+      await using ctx = await setup(stores)
+      expect(ctx.builder.settings.get().mcpServer.enabled).toBe(true)
+    })
+
+    test("an existing install that turned MCP off stays off", async () => {
+      await using stores = await adapter.open()
+      await stores.agents.create(agent())
+      const settings = Settings.Info.parse({ mcpServer: { enabled: false } })
+      await stores.registry.setSettings(settings, 0)
+      await using ctx = await setup(stores)
+      expect(ctx.builder.settings.get().mcpServer.enabled).toBe(false)
+    })
+  })
+}
+
+test.skipIf(!process.env.XONE_TEST_DATABASE_URL)(
+  "PostgreSQL settings saved without an MCP section keep MCP served",
+  async () => {
+    await using database = await tmpDatabase()
+    const registry = await PostgresRegistryStore.open(database.url)
+    await registry.setSettings(Settings.Info.parse({}), 0)
+    const sql = new SQL(database.url)
+    await sql`UPDATE setting SET value = (value::jsonb - 'mcpServer')::json WHERE key = 'settings'`
+    await sql.close()
+    await using ctx = await setup({ registry })
+    expect(ctx.builder.settings.get().mcpServer.enabled).toBe(true)
+    await registry.close?.()
+  },
+)

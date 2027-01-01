@@ -244,7 +244,7 @@ Beads epic `agent_playground-5vh` "Mastra gaps: MCP serving, native providers, l
 - **Voice.** No use case asks for it. If one does, it is a new provider kind and adapter pair (`Speech` port), not an
   engine change.
 - **Exposing every agent over MCP by default.** Agents appear only when the caller may run them and they have a
-  description. Admins can turn the endpoint off in settings (`mcpServer.enabled`, default on).
+  description. Admins can turn the endpoint off in settings (`mcpServer.enabled`; off on new installs).
 
 ## Open questions
 

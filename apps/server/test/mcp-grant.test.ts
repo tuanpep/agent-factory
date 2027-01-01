@@ -21,6 +21,7 @@ import { OAuth } from "../src/auth/oauth"
 import { Policy } from "../src/auth/policy"
 import { Server } from "../src/server"
 import { adminSession, seedUser } from "./lib/client"
+import { enableMcp } from "./lib/mcp"
 
 const cleanup: (() => unknown)[] = []
 afterEach(async () => {
@@ -52,6 +53,7 @@ async function setup(script: ScriptedModel.Reply[] = [], options: { approvals?: 
     env: { XONE_PUBLIC_ORIGIN: options.origin ?? ORIGIN },
   })
   const app = application.builder
+  await enableMcp(app)
   // Written to the store only, the way another server process changes settings: this one is never told.
   const configure = async (change: Partial<Settings.Info["mcpServer"]["signIn"]>, enabled = true) => {
     const { value, revision } = (await registry.state()).settings

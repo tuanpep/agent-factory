@@ -32,6 +32,7 @@ import { Trigger } from "@xone/contracts/trigger"
 import { tmpDatabase, url as postgres } from "../../../packages/agent/test/lib/postgres"
 import { Server } from "../src/server"
 import { adminSession, userSession } from "./lib/client"
+import { enableMcp } from "./lib/mcp"
 
 if (!postgres) console.log("Skipping the PostgreSQL integration binding tests: XONE_TEST_DATABASE_URL is not set")
 
@@ -122,6 +123,7 @@ async function setup(adapter: keyof typeof adapters) {
     model: model(),
   })
   const app = application.builder
+  await enableMcp(app)
   await app.settings.update({ ...app.settings.get(), egress: { approvedInternalHosts: ["127.0.0.1"] } })
   const server = Server.listen(application, { port: 0 })
   cleanup.push(
