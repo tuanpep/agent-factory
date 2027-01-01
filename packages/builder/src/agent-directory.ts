@@ -56,6 +56,7 @@ function describe(
   record: AgentRecord.Info,
   people: Map<string, string>,
   input: {
+    spec(agentID: string): AgentSpec.Info | undefined
     mayUseToolbox(toolboxID: string, actor: Access.Person): boolean
     actor: Auth.Actor
   },
@@ -63,7 +64,8 @@ function describe(
   const reads: string[] = []
   const changes: string[] = []
   let category = "General"
-  for (const tool of agent.tools) {
+  const reached = reach(agent)
+  for (const tool of reached.flatMap((item) => [...item.tools, ...(item.deferred ?? [])])) {
     const open = !tool.pin?.toolboxID || input.mayUseToolbox(tool.pin.toolboxID, input.actor)
     if (open && tool.category && category === "General") category = tool.category
     const risk = Governance.riskOf(tool)
@@ -71,7 +73,8 @@ function describe(
     if (risk === "read") reads.push(phrase)
     else changes.push(phrase)
   }
-  const connections = spec.tools.flatMap((ref) => {
+  const refs = reached.flatMap((item) => (item === agent ? spec : input.spec(item.id))?.tools ?? [])
+  const connections = refs.flatMap((ref) => {
     if (!("toolbox" in ref) || !ref.auth) return []
     const open = input.mayUseToolbox(ref.toolbox, input.actor)
     return Object.keys(ref.auth).map((authID) => (open ? `Connection ${authID}` : "A connection you cannot open"))
@@ -100,6 +103,13 @@ function describe(
         ? "This agent uses its own access. It may see more than you can see on your own."
         : null,
   }
+}
+
+/** The agent and every subagent it may delegate to, each once: together they hold what it can read or change. */
+function reach(agent: Agent.Info, seen = new Set<Agent.Info>()): Agent.Info[] {
+  if (seen.has(agent)) return []
+  seen.add(agent)
+  return [agent, ...(agent.children ?? []).flatMap((child) => reach(child, seen))]
 }
 
 function visiblePhrase(tool: Tool.Info, read: boolean) {

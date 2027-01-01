@@ -1047,7 +1047,8 @@
         "user": {
           "role_changed": "Đổi vai trò",
           "disabled": "Vô hiệu hóa người dùng",
-          "deleted": "Xóa người dùng"
+          "deleted": "Xóa người dùng",
+          "region_changed": "Đổi khu vực"
         },
         "token": {
           "created": "Tạo token",
@@ -1127,7 +1128,26 @@
         "agent": {
           "created": "Tạo trợ lý",
           "updated": "Cập nhật trợ lý",
-          "removed": "Xóa trợ lý"
+          "removed": "Xóa trợ lý",
+          "published": "Xuất bản trợ lý",
+          "promoted": "Đưa phiên bản vào sử dụng",
+          "approved": "Duyệt thay đổi trợ lý",
+          "rejected": "Từ chối thay đổi trợ lý",
+          "draft_saved": "Lưu bản nháp",
+          "owner_changed": "Đổi người phụ trách",
+          "acts_as_changed": "Đổi danh tính truy cập",
+          "paused": "Tạm dừng trợ lý",
+          "resumed": "Chạy lại trợ lý",
+          "suspended": "Đình chỉ trợ lý",
+          "lifted": "Gỡ đình chỉ",
+          "shutdown": "Ngừng hẳn trợ lý",
+          "tier_changed": "Đổi mức rủi ro",
+          "access_granted": "Cấp quyền dùng",
+          "access_revoked": "Thu hồi quyền dùng",
+          "listed_changed": "Đổi hiển thị trong danh mục",
+          "access_requested": "Xin quyền dùng",
+          "access_approved": "Duyệt yêu cầu quyền dùng",
+          "access_declined": "Từ chối yêu cầu quyền dùng"
         },
         "trigger": {
           "created": "Tạo bộ kích hoạt",
@@ -1166,6 +1186,13 @@
         },
         "keyring": {
           "rewrapped": "Áp dụng khóa mã hóa cho bí mật đã lưu"
+        },
+        "channel": {
+          "created": "Tạo kênh",
+          "disabled": "Tắt kênh",
+          "enabled": "Bật kênh",
+          "sender_added": "Thêm người gửi vào kênh",
+          "sender_removed": "Gỡ người gửi khỏi kênh"
         }
       }
     }
@@ -1453,8 +1480,6 @@
     "toolsHint": "Máy chủ MCP và bộ công cụ đã xuất bản mà trợ lý này có thể dùng.",
     "addTool": "Thêm công cụ",
     "toolsEmpty": "Chưa có công cụ — thêm máy chủ MCP hoặc bộ công cụ đã xuất bản.",
-    "fromMarketplace": "Thêm từ chợ kết nối",
-    "customConnection": "Kết nối tùy chỉnh",
     "fromMarketplace": "Thêm từ chợ kết nối",
     "customConnection": "Kết nối tùy chỉnh",
     "mcpServers": "Máy chủ MCP",
