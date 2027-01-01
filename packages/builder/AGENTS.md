@@ -67,7 +67,7 @@ live registry, and wires the engine to it. Any save or settings update recompile
   stops an agent from compiling), the pinned alternatives and the checks made again before each call of one. Current
   settings can only take away what a release pinned.
 - `release-rule.ts` decides what may serve without a second person: every shared version under `governance.mode:
-  enforce`, and in any mode whatever a builder publishes while workspace isolation is on (`governance.secondPerson`).
+enforce`, and in any mode whatever a builder publishes while workspace isolation is on (`governance.secondPerson`).
   A builder never approves or releases a version they contributed to.
 - `release-gate.ts` judges release comparisons; `agent-releases.ts`'s `promoteAgent` is the only place a release policy is
   enforced, and any new path that moves an agent label goes through it or skips guarded labels (as publish does). Label

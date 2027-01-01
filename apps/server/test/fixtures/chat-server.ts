@@ -172,7 +172,10 @@ if (origin) {
     { maintainers: [adminID as never], visibility: "org" },
     actor,
   )
-  const provider = await app.builder.providers.create({ name: "fixture", models: ["fixture-model"], apiKey: "not-a-real-key" }, actor)
+  const provider = await app.builder.providers.create(
+    { name: "fixture", models: ["fixture-model"], apiKey: "not-a-real-key" },
+    actor,
+  )
   if (!("provider" in provider)) throw new Error(`The fixture provider was not created: ${JSON.stringify(provider)}`)
   const current = app.builder.settings.get()
   const saved = await app.builder.settings.update({ ...current, workspaces: { enforce: true } }, actor)

@@ -319,7 +319,9 @@ export function AgentEditor({
           width="form"
           title={t("new")}
           breadcrumbs={breadcrumbs}
-          status={t("workbench.newStatus")}
+          status={
+            builder ? t("workbench.newStatusBuilder") : t("workbench.newStatus")
+          }
           saveStatus={saveStatus}
           primary={{
             label: t("workbench.create"),

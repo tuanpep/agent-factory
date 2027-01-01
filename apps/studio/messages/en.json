@@ -2342,7 +2342,8 @@
         "makeLive": "New runs use this version. Runs already accepted and pinned sessions keep their own, and platform restrictions added since still apply.",
         "submit": "Submitting freezes the draft and its parts as a new version. It goes live only after another person approves it."
       },
-      "submit": "Submit v{version} for approval"
+      "submit": "Submit v{version} for approval",
+      "newStatusBuilder": "Creating saves the agent and submits version 1. It goes live after another person approves it."
     },
     "runs": {
       "title": "Recent runs",

@@ -121,9 +121,9 @@ test("with isolation on, a member of one workspace cannot read the other workspa
   expect(
     (await outsider.client.agent.list({ workspaceID: finance.id, maintained: "true" })).map((item) => item.name),
   ).toEqual(["invoices"])
-  expect((await admin.client.agent.list({ workspaceID: finance.id, maintained: "true" })).map((item) => item.name)).toEqual([
-    "invoices",
-  ])
+  expect(
+    (await admin.client.agent.list({ workspaceID: finance.id, maintained: "true" })).map((item) => item.name),
+  ).toEqual(["invoices"])
   expect((await admin.client.agent.specs({ workspaceID: finance.id })).map((item) => item.spec.name)).toEqual([
     "invoices",
   ])

@@ -2342,7 +2342,8 @@
         "makeLive": "Lượt chạy mới dùng phiên bản này. Lượt chạy đã nhận và phiên đã ghim giữ phiên bản của mình, và các hạn chế nền tảng được thêm sau đó vẫn áp dụng.",
         "submit": "Khi gửi, bản nháp và các thành phần được cố định thành phiên bản mới. Phiên bản chỉ hoạt động sau khi một người khác phê duyệt."
       },
-      "submit": "Gửi v{version} để phê duyệt"
+      "submit": "Gửi v{version} để phê duyệt",
+      "newStatusBuilder": "Tạo sẽ lưu agent và gửi phiên bản 1. Phiên bản chỉ hoạt động sau khi một người khác phê duyệt."
     },
     "runs": {
       "title": "Lượt chạy gần đây",

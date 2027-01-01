@@ -156,10 +156,7 @@ test("no draft a builder saves may name a toolbox or knowledge base they cannot 
   const client = ctx.builder.client
   const ref = (entry: { id: string; version: number }) => ({ toolbox: entry.id, version: entry.version })
   const allowed = { name: "Mine", prompt: "Help.", tools: [ref(made.shared)] }
-  const forbidden = [
-    { tools: [ref(made.secret)] },
-    { knowledgeBases: [made.closed.id] },
-  ]
+  const forbidden = [{ tools: [ref(made.secret)] }, { knowledgeBases: [made.closed.id] }]
 
   for (const extra of forbidden) {
     await expect(client.agent.createDraft({ ...allowed, ...extra })).rejects.toThrow()
@@ -171,8 +168,9 @@ test("no draft a builder saves may name a toolbox or knowledge base they cannot 
     await expect(
       client.agent.saveDraft(agent.id, { ...draft.spec, ...extra, expectedRevision: draft.revision } as never),
     ).rejects.toThrow()
-    await expect(client.agent.update(agent.id, { ...draft.spec, ...extra, revision: draft.revision } as never)).rejects
-      .toThrow()
+    await expect(
+      client.agent.update(agent.id, { ...draft.spec, ...extra, revision: draft.revision } as never),
+    ).rejects.toThrow()
   }
   expect((await client.agent.draft(agent.id)).revision).toBe(1)
 })
@@ -199,9 +197,7 @@ test("a builder creates, tests and submits, and only another person makes it liv
   expect((await client.agent.draft(agent.id)).labels?.production).toBeUndefined()
   await expect(client.agent.promote(agent.id, "production", { version: 1 })).rejects.toThrow()
   await expect(ctx.colleague.client.run.create({ agentID: agent.id, task: "Hi" })).rejects.toThrow()
-  await expect(
-    ctx.colleague.client.run.create({ agentID: agent.id, task: "Hi", label: "latest" }),
-  ).rejects.toThrow()
+  await expect(ctx.colleague.client.run.create({ agentID: agent.id, task: "Hi", label: "latest" })).rejects.toThrow()
   await expect(client.approval.approve(`${agent.id}.1`, {})).rejects.toMatchObject({ status: 403 })
 
   // Even with the approver duty, their own work is not theirs to decide.
@@ -283,9 +279,6 @@ test("the run audit says which toolbox gave the agent a tool", async () => {
   await client.run.events(run.id, { onEvent: () => {} })
   const audit = await client.run.audit(run.id)
   expect(audit.run.actions.map((action) => [action.tool, action.grant])).toEqual([
-    [
-      "get_current_time",
-      { source: "toolbox", toolboxID: shared.id, toolbox: "clock", version: shared.version },
-    ],
+    ["get_current_time", { source: "toolbox", toolboxID: shared.id, toolbox: "clock", version: shared.version }],
   ])
 })

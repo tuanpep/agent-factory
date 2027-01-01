@@ -320,7 +320,11 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved)
       })
       .delete(Api.routes.agentTest.remove.path, async (c) => {
-        const removed = await app.agentTests.remove(c.req.param("agentID"), c.req.param("testID"), Middleware.actorOf(c))
+        const removed = await app.agentTests.remove(
+          c.req.param("agentID"),
+          c.req.param("testID"),
+          Middleware.actorOf(c),
+        )
         return removed ? Http.empty() : missingTest()
       })
       .get(Api.routes.agentTest.getRun.path, async (c) => {
