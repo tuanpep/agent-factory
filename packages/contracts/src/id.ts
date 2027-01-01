@@ -62,6 +62,8 @@ export const prefixes = {
   workspaceInvite: "win",
   inbox: "ibx",
   accessRequest: "acr",
+  promotion: "prm",
+  jobRequest: "job",
   autonomyGrant: "aug",
   reversal: "rvs",
   directoryGroup: "dgr",

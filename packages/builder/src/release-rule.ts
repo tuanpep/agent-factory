@@ -18,6 +18,8 @@ export interface Input {
   store: Pick<AgentStore.Store, "editors" | "recordEditor">
   definitions: Awaited<ReturnType<typeof Definitions.agents>>
   record: (agentID: string) => AgentRecord.Info | undefined
+  /** Whether this version is from before the agent was shared, which nobody runs. */
+  sealed?: (agentID: string, version: number) => boolean
   accounts: () => Promise<{ id: string; role: Auth.Role; approver?: boolean; disabled: boolean; service?: boolean }[]>
   recordConfig: (
     type: Audit.ConfigType,
@@ -50,6 +52,7 @@ export function create(deps: Input) {
     held(agentID) || (shared(agentID) && governance?.secondPerson === true)
 
   function runnable(agentID: string, version: number) {
+    if (deps.sealed?.(agentID, version)) return false
     const record = versionOf(agentID, version)
     if (!needsApproval(agentID, record?.governance)) return true
     return !!record?.release && ReleaseApproval.approved(record.governance)

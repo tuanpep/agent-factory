@@ -60,7 +60,10 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       const { workspaceID, ...filters } = query.data
       const scope = app.workspaces.agentScope(actor, workspaceID)
       const owner = Access.isAdmin(actor) ? undefined : actor.id
-      return Http.json(await engine.listSessions(filters, owner, scope, app.projects.hiddenSessions(actor)))
+      const page = await engine.listSessions(filters, owner, scope, app.projects.hiddenSessions(actor))
+      // Conversations from before an agent was shared stay their creator's.
+      const items = page.items.filter((session) => !app.personalAgents.sealedRun(session, actor.id))
+      return Http.json({ ...page, items })
     })
     .post(Api.routes.session.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.session.create.body)

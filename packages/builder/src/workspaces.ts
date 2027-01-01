@@ -31,6 +31,7 @@ export interface ReadableRun {
   agentID?: string
   sessionID?: string | null
   parentRunID?: string | null
+  createdAt?: string
 }
 
 export interface Deps {
@@ -48,6 +49,8 @@ export interface Deps {
   /** For a run of a project conversation, whether this person is a member. Undefined for every other run. */
   projectMember?: (run: ReadableRun, userID: string) => boolean | undefined
   now?: () => string
+  /** A run from before its agent was shared, which is its creator's alone. */
+  sealedRun?: (run: ReadableRun, userID: string) => boolean
 }
 
 export interface Service {
@@ -776,7 +779,7 @@ export async function create(deps: Deps): Promise<Service> {
       return inWorkspace(workspaceOf("agent", agentID), actor)
     },
     mayReadRun(run, actor) {
-      if (personal(run.agentID, actor.id)) return false
+      if (personal(run.agentID, actor.id) || deps.sealedRun?.(run, actor.id)) return false
       // A project conversation belongs to its members, not to whoever started it.
       const member = deps.projectMember?.(run, actor.id)
       if (member === undefined ? Access.canManage(run.userID ?? null, actor) : member || Access.isAdmin(actor)) {
@@ -786,7 +789,7 @@ export async function create(deps: Deps): Promise<Service> {
       return false
     },
     mayAuditRun(run, actor) {
-      if (personal(run.agentID, actor.id)) return false
+      if (personal(run.agentID, actor.id) || deps.sealedRun?.(run, actor.id)) return false
       if (Access.canManage(run.userID ?? null, actor)) return service.mayReadRun(run, actor) || Access.isAdmin(actor)
       if (!deps.settings().workspaces.enforce) return false
       const workspaceID = workspaceOf("run", run.id)

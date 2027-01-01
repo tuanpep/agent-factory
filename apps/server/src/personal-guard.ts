@@ -53,12 +53,13 @@ export function paramsOf(key: string, pathname: string): Record<string, string> 
   )
 }
 
-async function agentOf(app: Builder.Info, resource: Resource, id: string, actor: Auth.Actor) {
-  if (resource === "agentID") return id
-  if (resource === "sessionID") return (await app.engine.getSession(id))?.agentID
+/** The agent a resource belongs to, and for a run or conversation whose it is and when it began. */
+async function ownerOf(app: Builder.Info, resource: Resource, id: string, actor: Auth.Actor) {
+  if (resource === "agentID") return { agentID: id }
+  if (resource === "sessionID") return app.engine.getSession(id)
   const runID =
     resource === "runID" ? id : (await app.engine.getWait(id, { id: actor.id, admin: Access.isAdmin(actor) }))?.runID
-  return runID === undefined ? undefined : (await app.engine.store.get(runID))?.agentID
+  return runID === undefined ? undefined : app.engine.store.get(runID)
 }
 
 /**
@@ -74,9 +75,12 @@ export async function substitute(app: Builder.Info, request: Request, actor: () 
   const named = resources(route.key, paramsOf(route.key, url.pathname))
   for (const [resource, id] of named) {
     const caller = actor()
-    const agentID = await agentOf(app, resource, id, caller)
-    if (agentID === undefined || !app.personalAgents.hidden(agentID, caller.id)) continue
-    if (ADMIN_ROUTES.has(route.key) && Access.isAdmin(caller)) continue
+    const found = await ownerOf(app, resource, id, caller)
+    const agentID = found?.agentID
+    if (found === undefined || !agentID) continue
+    const sealed = resource !== "agentID" && app.personalAgents.sealedRun(found, caller.id)
+    if (!sealed && !app.personalAgents.hidden(agentID, caller.id)) continue
+    if (!sealed && ADMIN_ROUTES.has(route.key) && Access.isAdmin(caller)) continue
     return swap(request, url, id, FRESH[resource]())
   }
   return undefined

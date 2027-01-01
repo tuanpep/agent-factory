@@ -115,9 +115,9 @@ export async function reachableRuns(
   }
   const narrowed = (workspaceID ?? app.workspaces.requested()) !== undefined && app.workspaces.enforced()
   const hidden = new Set(app.personalAgents.hiddenIDs(actor.id))
-  if (!narrowed && !hidden.size) return undefined
+  if (!narrowed && !hidden.size && !app.personalAgents.any()) return undefined
   return (await store.list(10_000))
-    .filter((run) => !hidden.has(run.agentID))
+    .filter((run) => !hidden.has(run.agentID) && !app.personalAgents.sealedRun(run, actor.id))
     .map((run) => run.id)
     .filter(reachable)
 }

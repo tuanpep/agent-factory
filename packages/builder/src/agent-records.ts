@@ -637,6 +637,48 @@ export async function create(deps: Input) {
     }
   }
 
+  /** Turns a personal record into a shared one, with the agent's own account. The caller holds the write queue. */
+  async function share(
+    agentID: string,
+    next: Pick<
+      AgentRecord.Info,
+      "scope" | "teamID" | "ownerID" | "backupOwnerID" | "purpose" | "riskTier" | "reviewDue"
+    >,
+  ) {
+    const current = records.get(agentID)
+    if (!current) throw new Error(`Agent ${agentID} has no record`)
+    const principalID =
+      current.principalID ??
+      (await accounts()).find((account) => account.agentID === agentID && !account.disabled)?.id ??
+      (await deps.createPrincipal?.(agentID, deps.names?.().find(([id]) => id === agentID)?.[1] ?? agentID)) ??
+      null
+    const now = new Date().toISOString()
+    return remember(
+      await deps.store.save(
+        {
+          ...current,
+          ...next,
+          liveTier: next.riskTier,
+          actsAs: principalID ? "agent" : "user",
+          principalID: principalID as AgentRecord.Info["principalID"],
+          state: "configuring",
+          statusReason: null,
+          listed: true,
+          ownerConfirmedAt: now,
+          lastReviewedAt: now,
+        },
+        current.revision,
+      ),
+    )
+  }
+
+  /** The owner, purpose and tier an approved request gave a new agent. The caller holds the write queue. */
+  async function hire(agentID: string, next: Pick<AgentRecord.Info, "ownerID" | "purpose" | "riskTier">) {
+    const current = records.get(agentID)
+    if (!current) throw new Error(`Agent ${agentID} has no record`)
+    return remember(await deps.store.save({ ...current, ...next, liveTier: next.riskTier }, current.revision))
+  }
+
   const api = {
     get: (agentID: string, actor?: Auth.Actor) => {
       const record = visible(agentID, actor)
@@ -753,7 +795,7 @@ export async function create(deps: Input) {
     },
   }
 
-  return { api, graduate, opened, published, removed, reload, backfill, prepareCreate, applyCreate }
+  return { api, share, hire, graduate, opened, published, removed, reload, backfill, prepareCreate, applyCreate }
 }
 
 export type Service = Awaited<ReturnType<typeof create>>

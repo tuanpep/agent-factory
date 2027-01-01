@@ -132,7 +132,7 @@ export async function toolboxCalls(
   query: Audit.Query = {},
   secrets: readonly string[] | ((call: Audit.Call) => readonly string[]) = [],
   /** Runs left out of the trail: a personal agent's calls name what its owner worked on. */
-  hidden: (agentID: string) => boolean = () => false,
+  hidden: (agentID: string, run: { userID?: string; createdAt?: string }) => boolean = () => false,
 ): Promise<Audit.Export> {
   const parsed = Audit.Query.parse(query)
   const from = parsed.from === undefined ? undefined : Date.parse(parsed.from)
@@ -141,7 +141,7 @@ export async function toolboxCalls(
     parsed.runID
       ? [await runs.get(parsed.runID)].filter((run): run is NonNullable<typeof run> => run !== undefined)
       : await runs.list(MAX_RUNS)
-  ).filter((run) => !hidden(run.agentID) && (parsed.origin === undefined || run.origin?.kind === parsed.origin))
+  ).filter((run) => !hidden(run.agentID, run) && (parsed.origin === undefined || run.origin?.kind === parsed.origin))
   const calls: Audit.Call[] = []
   for (const run of candidates) {
     const events = await runs.events(run.id)

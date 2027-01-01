@@ -186,6 +186,25 @@ export async function create(deps: Input) {
     },
     revoke: (agentID: string, grantID: string, actor: Auth.Actor) =>
       deps.serialize(() => revoke(agentID, grantID, actor)),
+    /** Gives a newly shared agent to its audience. The caller holds the builder lock. */
+    share: async (
+      agentID: string,
+      audience: { kind: "company" } | { kind: "team"; teamID: string },
+      actor: Auth.Actor,
+    ) => {
+      const saved = remember(
+        await deps.store.insert({
+          id: Id.create("agentGrant"),
+          agentID,
+          audience:
+            audience.kind === "team" ? { kind: "team", teamID: audience.teamID as never } : { kind: "everyone" },
+          grantedBy: actor.id,
+          expiresAt: null,
+          createdAt: new Date(now()).toISOString(),
+        }),
+      )
+      await deps.recordConfig("config.agent.access_granted", actor.id, agentID, null, Hash.sha256(saved))
+    },
     // Called from agent saves, which already hold the builder lock.
     opened: (agentID: string) => ensureEveryone(agentID),
     removed: async (agentID: string) => {

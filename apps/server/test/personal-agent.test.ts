@@ -175,6 +175,7 @@ const DECISIONS = {
       scores scoreRuns scoreLabels evaluations export record updateRecord actsAsRecord confirmRecord tierRecord
       pauseRecord resumeRecord suspendRecord liftRecord shutdownRecord exposureRecord grants grant revokeGrant`,
     agentMemory: "list create update remove stats",
+    promotion: "preview submit",
     agentTest: "generate list create get update remove run runs getRun",
     trigger: "list create update remove rotate",
     agentKey: "list create revoke",
@@ -192,6 +193,7 @@ const DECISIONS = {
   filtered: {
     agent: "list directory accessRequests specs records registry tierObserve releaseObserve",
     approval: "list get approve reject",
+    promotion: "list get update test withdraw decide",
     audit: "toolboxCalls config stream",
     registry: "usage",
     toolbox: "get",
@@ -227,6 +229,7 @@ const DECISIONS = {
   /** Knows nothing about agents. */
   none: {
     health: "get",
+    jobRequest: "create list get",
     apiDocument: "get",
     auth: `me login logout sessions revokeSession revokeOtherSessions password reauth mfaEnroll mfaConfirm mfaDisable
       mfaVerify passkeys passkeyRegisterOptions passkeyRegister passkeyRemove passkeySignInOptions passkeySignIn

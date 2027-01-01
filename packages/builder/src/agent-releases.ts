@@ -51,6 +51,8 @@ export interface Input {
   workspaces: Pick<Workspaces.Service, "workspaceOf">
   requireAgentMaintainer: (agentID: string, actor: Auth.Actor) => void
   requireAgentRead: (agentID: string, actor: Auth.Actor) => void
+  /** Whether this version is from before the agent was shared, and not this person's to see. */
+  sealed?: (agentID: string, version: number, actor: Auth.Actor) => boolean
   agentRecords: { published(agentID: string): Promise<unknown> }
   versionRecordOfAgent: (agentID: string, version: number) => AgentStore.VersionRecord | undefined
   latestVersionOfAgent: (agentID: string) => AgentStore.VersionRecord | undefined
@@ -131,11 +133,14 @@ export function create(deps: Input) {
         return stored.length ? stored.map(agentVersionSummary) : undefined
       }
       if (actor) requireRead(id, actor)
-      return (agentVersionRecords.get(id) ?? (await deps.store.versions(id))).map(agentVersionSummary)
+      return (agentVersionRecords.get(id) ?? (await deps.store.versions(id)))
+        .filter((record) => !actor || !deps.sealed?.(id, record.version, actor))
+        .map(agentVersionSummary)
     },
     version: async (id, version, actor) => {
       if (!specs.has(id) && actor && !Access.isAdmin(actor)) return undefined
       if (specs.has(id) && actor) requireRead(id, actor)
+      if (actor && deps.sealed?.(id, version, actor)) return undefined
       const record =
         agentVersionRecords.get(id)?.find((entry) => entry.version === version) ??
         (await deps.store.version(id, version))
@@ -144,6 +149,7 @@ export function create(deps: Input) {
     diff: async (id, from, to, actor) => {
       if (!specs.has(id)) return undefined
       if (actor) requireRead(id, actor)
+      if (actor && [from, to].some((version) => deps.sealed?.(id, version, actor))) return undefined
       const [before, after] = await Promise.all([deps.store.version(id, from), deps.store.version(id, to)])
       if (!before || !after) return undefined
       return Revision.diffAgent(before.spec, after.spec)

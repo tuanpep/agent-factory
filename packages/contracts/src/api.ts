@@ -15,6 +15,7 @@ import { ProjectRoutes } from "./api/project"
 import { DirectorySyncRoutes } from "./api/directory-sync"
 import { TeamViewRoutes } from "./api/team-view"
 import { ExternalAgentRoutes } from "./api/external-agent"
+import { PromotionRoutes } from "./api/promotion"
 
 export { SyncChange, SyncInput, SyncResult } from "./api/toolbox"
 
@@ -56,6 +57,8 @@ export const routes = {
   toolbox: ToolboxRoutes.toolbox,
   review: ToolboxRoutes.review,
   approval: ApprovalRoutes.approval,
+  promotion: PromotionRoutes.promotion,
+  jobRequest: PromotionRoutes.jobRequest,
   audit: PlatformRoutes.audit,
   registry: RegistryRoutes.registry,
   plugin: RegistryRoutes.plugin,

@@ -9,7 +9,7 @@ test("approval routes and reserved kinds", () => {
   expect(Api.routes.approval.approve).toMatchObject({ method: "POST", path: "/api/approvals/:approvalID/approve" })
   expect(Api.routes.approval.reject).toMatchObject({ method: "POST", path: "/api/approvals/:approvalID/reject" })
   expect(Approval.Kind.options).toEqual(["agent", "toolbox", "library", "access", "promotion", "hiring", "provider"])
-  expect(Approval.LIVE_KINDS).toEqual(["agent", "toolbox", "library", "access"])
+  expect(Approval.LIVE_KINDS).toEqual(["agent", "toolbox", "library", "access", "promotion", "hiring"])
   expect(Approval.ListQuery.parse({})).toEqual({})
   expect(Approval.DecideInput.parse({})).toEqual({})
 })

@@ -76,6 +76,8 @@ import { RunFacts } from "./run-facts"
 import { RunFactStore } from "./run-fact-store"
 import { AgentChanges } from "./agent-changes"
 import { Approvals } from "./approvals"
+import { AgentRequestStore } from "./agent-request-store"
+import { Sharing } from "./sharing"
 import { AgentReleases } from "./agent-releases"
 import { Autonomy } from "./autonomy"
 import { Projects } from "./projects"
@@ -185,6 +187,8 @@ export interface Options {
   inbox?: InboxStore.Store
   /** Access requests and the extra readers an approval grants. Defaults to memory. */
   accessRequests?: AccessRequestStore.Store
+  /** Promotions and requests for new agents. Defaults to memory. */
+  agentRequests?: AgentRequestStore.Store
   registry: RegistryStore.Store
   /** Files attached to skills and their extracted text. */
   files: FileStore.Store
@@ -305,6 +309,7 @@ function trackWrites(options: Options, changed: () => Promise<void>) {
       options.agents,
       [
         "create",
+        "share",
         "update",
         "saveDraft",
         "remove",
@@ -330,6 +335,11 @@ function trackWrites(options: Options, changed: () => Promise<void>) {
     agentGrants: ChangeStore.tracked(
       options.agentGrants ?? AgentGrantStore.memory(),
       ["insert", "remove", "removeByAgent", "markBackfilled"],
+      changed,
+    ),
+    agentRequests: ChangeStore.tracked(
+      options.agentRequests ?? AgentRequestStore.memory(),
+      ["insert", "save"],
       changed,
     ),
     accessRequests: ChangeStore.tracked(
@@ -1366,6 +1376,10 @@ export interface Info extends Host.Info {
   portfolio: ReturnType<typeof Portfolio.create>
   /** Who owns which personal agent, and who may make them. */
   personalAgents: PersonalAgents.Service
+  /** Sharing a personal agent on the same record. */
+  promotions: Sharing.Service["promotions"]
+  /** Asking for a new agent with a job description. */
+  jobRequests: Sharing.Service["hiring"]
   agentRecords: {
     get(agentID: string, actor?: Auth.Actor): AgentRecord.Info | undefined
     list(actor?: Auth.Actor): AgentRecord.Info[]
@@ -1462,7 +1476,12 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const { specs, specRevisions, agentMaintainers } = agentMaps
   const known = Definitions.queries(agentMaps)
   const { versionRecordOfAgent, latestVersionOfAgent, usersOf, releaseUsersOf } = known
+  const seals = new Map<string, PersonalAgents.Seal>()
+  /** Agents made from an approved request, whose tier holds whatever the governance mode. */
+  const hired = new Set<string>()
+  let sharing: Sharing.Service | undefined
   const personal = PersonalAgents.create({
+    seals,
     owners: agentMaps.personalOwners,
     settings: async () => (await options.registry.state()).settings.value,
     refreshTeams: () => workspaces.refresh(),
@@ -1593,6 +1612,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     ...(input.createAgentPrincipal ? { createPrincipal: input.createAgentPrincipal } : {}),
   })
   const releaseRule = ReleaseRule.create({
+    sealed: personal.sealedVersion,
     mode: () => state.settings.governance.mode,
     isolated: () => state.settings.workspaces.enforce,
     store: options.agents,
@@ -1816,6 +1836,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     recordConfig,
     settings: () => state.settings,
     agents: () => [...specs.values()].map(known.masked),
+    isSealed: (run) => personal.sealedRun(run, undefined),
     isPersonal: (agentID) => agentMaps.personalOwners.has(agentID),
     releaseUsersOf,
     ceiling,
@@ -1866,6 +1887,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   await projects.refresh()
   const workspaces = await Workspaces.create({
     personalOwners: agentMaps.personalOwners,
+    sealedRun: (run, userID) => personal.sealedRun(run, userID),
     projectMember: (run, userID) => projects.runStanding(run, userID)?.member,
     store: options.workspaceStore ?? WorkspaceStore.memory(),
     audit: auditStore,
@@ -1959,7 +1981,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
     govern: (agentID) => ({
       tier: agentRecords.api.get(agentID)?.liveTier ?? null,
-      enforce: state.settings.governance.mode === "enforce",
+      enforce: state.settings.governance.mode === "enforce" || hired.has(agentID),
       earned: autonomy.earned(agentID),
     }),
     runnable: releaseRule.runnable,
@@ -2199,6 +2221,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
   const inboxStore = options.inbox ?? InboxStore.memory()
   const inbox = Inbox.create({
+    requests: () => sharing?.states() ?? [],
     readable: async (run, actor) => {
       await projects.refresh()
       return (await projects.readable([run], actor)).length > 0
@@ -2386,6 +2409,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
 
   const releases = AgentReleases.create({
+    sealed: personal.sealedVersion,
     releaseRule,
     store: options.agents,
     definitions: agentMaps,
@@ -2436,7 +2460,46 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     recordConfig,
   })
 
+  sharing = await Sharing.create({
+    store: options.agentRequests!,
+    agents: options.agents,
+    definitions: agentMaps,
+    seals,
+    hired,
+    personal,
+    accounts: rememberAccounts,
+    workspaces,
+    engine: () => host.engine,
+    toolbox: (id) => toolboxHeads.get(id),
+    canReadToolbox: toolboxes.canReadHead,
+    knowledgeBase: (id) => knowledgeRecords.get(id),
+    secrets: (userID) => [...redactionValues(), ...secrets.valuesFor(userID)],
+    compile,
+    freeze,
+    tests: agentTestStore,
+    runCandidate: agentTests.runCandidate,
+    records: agentRecords,
+    grants: agentGrants,
+    memory: memoryStore,
+    removeTriggers: (agentID) => automation.removeForAgent(agentID),
+    publishVersion: publishVersionFor,
+    reloadReleases: releases.reloadAgentReleases,
+    hire: definitions.hire,
+    registry: options.registry,
+    settings: () => ({ value: state.settings, revision: state.settingsRevision }),
+    adoptSettings: (entry) => {
+      state.settings = entry.value
+      state.settingsRevision = entry.revision
+    },
+    refresh: agents.refresh,
+    notify: (record) => inbox.offerRequest(record),
+    serialize,
+    recordConfig,
+  })
+
   const approvals = Approvals.create({
+    requestItems: () => sharing!.items((userID) => accountNames.get(userID) ?? userID),
+    decideRequest: (...args) => sharing!.decide(...args),
     // A personal agent's changes are nobody else's to review, and its name must not reach a queue.
     agentChanges: () => changeRequests.records().filter((change) => !agentMaps.personalOwners.has(change.agentID)),
     agentName: (agentID) => specs.get(agentID)?.name,
@@ -2586,6 +2649,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           const labels = Object.entries(agentMaps.agentLabels.get(spec.id) ?? {})
           return (agentMaps.agentVersionRecords.get(spec.id) ?? [])
             .filter((record) => !record.release || !ReleaseApproval.approved(record.governance))
+            .filter((record) => !personal.sealedVersion(spec.id, record.version))
             .map((record) =>
               stopped({
                 kind: "agent",
@@ -2736,6 +2800,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       accounts: async () => (await options.listAccounts?.()) ?? [],
       providerName: (id) => providerRecords.get(id)?.info.name,
       toolboxName: (id) => toolboxHeads.get(id)?.name,
+      sealed: personal.sealedVersion,
       knowledgeBaseName: (id) => knowledgeRecords.get(id)?.name,
       requireRead: (agentID, actor) => {
         const hidden = personal.hidden(agentID, actor.id) || workspaces.hides("agent", agentID, actor)
@@ -2760,6 +2825,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     teamView,
     externalAgents,
     spend: spend.report,
+    promotions: sharing.promotions,
+    jobRequests: sharing.hiring,
     accessRequests: {
       request: async (agentID, input, actor) => {
         const saved = await accessRequests.request(agentID, input, actor)
@@ -2881,6 +2948,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     await agentRecords.reload()
     await agentGrants.reload()
     await accessRequests.reload()
+    await sharing!.reload()
     await rememberAccounts()
     applyRegistryItems()
     state.ceiling = nextConfig.ceiling.value

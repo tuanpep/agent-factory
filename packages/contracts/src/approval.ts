@@ -2,16 +2,23 @@ export * as Approval from "./approval"
 
 import { z } from "zod"
 
+import { AgentRecord } from "./agent-record"
 import { Id } from "./id"
 
 /**
- * Review kinds the queue can hold. `agent`, `toolbox` and `library` are live. `access`, `promotion`, `hiring` and
- * `provider` are reserved for later governance decisions and never appear until those flows exist.
+ * Review kinds the queue can hold. Every kind but `provider` is live; `provider` is reserved for later governance decisions and never appear until those flows exist.
  */
 export const Kind = z.enum(["agent", "toolbox", "library", "access", "promotion", "hiring", "provider"])
 export type Kind = z.infer<typeof Kind>
 
-export const LIVE_KINDS = ["agent", "toolbox", "library", "access"] as const satisfies readonly Kind[]
+export const LIVE_KINDS = [
+  "agent",
+  "toolbox",
+  "library",
+  "access",
+  "promotion",
+  "hiring",
+] as const satisfies readonly Kind[]
 
 export const State = z.enum(["pending", "approved", "rejected", "superseded"])
 export type State = z.infer<typeof State>
@@ -54,5 +61,10 @@ export type ListQuery = z.infer<typeof ListQuery>
 
 export const DecideInput = z.object({
   note: z.string().trim().max(500).optional(),
+  /** The version the decider looked at. Required to approve a promotion. */
+  expectedVersion: z.number().int().positive().optional(),
+  /** Hiring only: the tier the new agent gets, and who sets it up. */
+  riskTier: AgentRecord.RiskTier.optional(),
+  builderID: Id.User.optional(),
 })
 export type DecideInput = z.infer<typeof DecideInput>

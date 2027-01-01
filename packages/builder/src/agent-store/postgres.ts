@@ -497,6 +497,24 @@ export function connect(sql: SQL): AgentStore.Store {
         await sql`SELECT id, personal_owner_id AS owner FROM agent WHERE personal_owner_id IS NOT NULL`
       return rows.map((row): [string, string] => [row.id, row.owner])
     },
+    share: (spec, expectedRevision) =>
+      sql.begin(async (tx) => {
+        const rows: { revision: number }[] = await tx`UPDATE agent SET
+            name = ${spec.name}, spec = ${JSON.stringify(spec)}::text::json, personal_owner_id = NULL,
+            revision = revision + 1, updated_at = clock_timestamp()
+          WHERE id = ${spec.id} AND revision = ${expectedRevision} AND personal_owner_id IS NOT NULL
+            AND retired_at IS NULL
+          RETURNING revision::int AS revision`
+        if (!rows[0]) throw new Revision.ConflictError(`Agent ${spec.id} changed while saving`)
+        // Routing goes with its labels by the foreign key.
+        await tx`DELETE FROM agent_label WHERE agent_id = ${spec.id}`
+        await tx`DELETE FROM agent_release_movement WHERE agent_id = ${spec.id}`
+        await tx`DELETE FROM agent_release_report WHERE agent_id = ${spec.id}`
+        await tx`DELETE FROM agent_release_policy WHERE agent_id = ${spec.id}`
+        await tx`DELETE FROM agent_instruction_draft WHERE agent_id = ${spec.id}`
+        await tx`DELETE FROM agent_change_request WHERE agent_id = ${spec.id}`
+        return { value: structuredClone(spec), revision: rows[0].revision }
+      }) as Promise<Revision.Entry<AgentSpec.Info>>,
     async create(spec, personalOwnerID) {
       const rows: { revision: number }[] = await sql`INSERT INTO agent (id, name, spec, personal_owner_id)
         VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::json, ${personalOwnerID ?? null})

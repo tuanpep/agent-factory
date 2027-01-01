@@ -18,6 +18,8 @@ const {
   memory,
   approval,
   project,
+  promotion,
+  jobRequest,
 } = Api.routes;
 
 /** Every call Chat makes. Building agents, the registry and the ceiling are Studio's, so they are not forwarded. */
@@ -105,6 +107,14 @@ const allowed = [
   teamView.review,
   approval.approve,
   approval.reject,
+  promotion.preview,
+  promotion.submit,
+  promotion.list,
+  promotion.get,
+  promotion.withdraw,
+  jobRequest.create,
+  jobRequest.list,
+  jobRequest.get,
   permission.rules,
   permission.forget,
   connection.list,
