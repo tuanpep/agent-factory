@@ -48,6 +48,8 @@ async function setup(script: ScriptedModel.Reply[]) {
   const identity = IdentityStore.memory()
   const runs = Store.memory()
   const stores = {
+    // The agent is released by a second person below, then the tier tests run enforced.
+    newInstallMode: "observe" as const,
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     agentRecords: AgentRecordStore.memory(),
@@ -139,11 +141,15 @@ async function setup(script: ScriptedModel.Reply[]) {
     ownerID: admin.account.id,
     purpose: "Add orders.",
   })
+  const second = { id: Id.create("user"), name: "Second", role: "admin" as const }
+  const release = (version: number) => app.approvals.approve(`${agent.id}.${version}`, {}, second)
+  await release(1)
+  await app.settings.update({ ...app.settings.get(), governance: { mode: "enforce" } })
   const tier = async (riskTier: "read-only" | "assisted") => {
     const record = await admin.client.agent.record(agent.id)
     return admin.client.agent.tierRecord(agent.id, { riskTier, expectedRevision: record.revision })
   }
-  return { app, admin, agent, written, tier, boot, runs: stores.runs }
+  return { app, admin, agent, written, tier, release, boot, runs: stores.runs }
 }
 
 async function until<T>(read: () => Promise<T | undefined>): Promise<T> {

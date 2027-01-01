@@ -39,6 +39,7 @@ async function setup() {
   const files = FileStore.memory()
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     agentRecords: AgentRecordStore.memory(),
     registry: RegistryStore.memory(),
