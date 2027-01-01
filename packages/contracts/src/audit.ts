@@ -152,6 +152,12 @@ export const ConfigType = z.enum([
   "config.agent.promoted",
   "config.agent.approved",
   "config.agent.rejected",
+  "config.agent.approval_refused",
+  "config.toolbox.approved",
+  "config.toolbox.rejected",
+  "config.toolbox.approval_refused",
+  "config.library.approved",
+  "config.library.approval_refused",
   "config.agent.draft_saved",
   "config.agent.owner_changed",
   "config.agent.acts_as_changed",
@@ -208,6 +214,8 @@ export const ConfigRecord = z.object({
   target: z.string(),
   version: z.number().int().nonnegative().nullable(),
   hash: z.string().nullable(),
+  /** Who built or changed the version an approval decision was about. */
+  contributors: z.array(z.string()).optional(),
 })
 export type ConfigRecord = z.infer<typeof ConfigRecord>
 

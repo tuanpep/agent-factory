@@ -113,6 +113,7 @@ async function pair(adapter: Adapter) {
   const start = async () => {
     const { artifactStore, ...stores } = database.open()
     const application = await Server.compose(config, {
+      newInstallMode: "observe",
       ...stores,
       identity,
       files,

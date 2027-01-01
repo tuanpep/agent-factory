@@ -45,6 +45,8 @@ async function setup(
   script: ScriptedModel.Reply[],
   model?: Model.Info,
   backing?: { runs: Store.Store; files: FileStore.Store; artifacts: ArtifactStore.Store },
+  /** Enforces governance once a second person has approved the assistant. */
+  enforce = false,
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-server-"))
   const config = await Config.load({ directory })
@@ -53,6 +55,7 @@ async function setup(
   const artifacts = Artifacts.create({ store, files, writes: true })
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
@@ -100,6 +103,14 @@ async function setup(
     adminActor,
   )
   if (!("spec" in assistant)) throw new Error("The test agent did not compile")
+  if (enforce) {
+    await app.approvals.approve(
+      `${assistant.spec.id}.1`,
+      {},
+      { ...adminActor, id: Id.create("user"), name: "Second" },
+    )
+    await app.settings.update({ ...app.settings.get(), governance: { mode: "enforce" } })
+  }
   return {
     app,
     application,
@@ -189,6 +200,7 @@ test.skipIf(!url || !s3)(
     const rollback = Artifacts.create({ store: PostgresArtifactStore.connect(reopened), files, writes: false })
     const server = Server.listen(
       await Server.compose(before.config, {
+        newInstallMode: "observe",
         agents: AgentStore.memory(),
         registry: RegistryStore.memory(),
         files,
@@ -577,7 +589,7 @@ test("a missing required output file is nudged once and then recorded as a warni
 })
 
 test("always with remember does not cover a write", async () => {
-  const ctx = await setup([...writeScript(), ...writeScript()])
+  const ctx = await setup([...writeScript(), ...writeScript()], undefined, undefined, true)
   const run = await ctx.client.run.create({ task: "write" })
   await follow(ctx.client, run.id, 0, (event) => {
     if (event.type === "permission.asked") void ctx.client.permission.reply(event.request.id, "always", undefined, true)
@@ -798,7 +810,7 @@ test("agent shared memory API is maintainer-only, seeds, edits, promotes and pur
 })
 
 test("only the run's user or an admin may see, answer or cancel its approvals and saved rules", async () => {
-  const ctx = await setup([...writeScript(), ...writeScript()])
+  const ctx = await setup([...writeScript(), ...writeScript()], undefined, undefined, true)
   const alice = await userSession(ctx.url, ctx.identity, { email: "alice@example.test" })
   const bob = await userSession(ctx.url, ctx.identity, { email: "bob@example.test" })
 

@@ -53,6 +53,7 @@ async function world(runs: Store.Store = Store.memory()) {
   const identity = IdentityStore.memory()
   const scripted = ScriptedModel.create(script())
   const application = await Server.compose(project.config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

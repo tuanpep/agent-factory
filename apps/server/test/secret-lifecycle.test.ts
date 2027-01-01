@@ -33,6 +33,7 @@ async function setup(
   const identity = IdentityStore.memory()
   const secretStore = options.secretStore ?? SecretStore.memory()
   const application = await Server.compose(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore,

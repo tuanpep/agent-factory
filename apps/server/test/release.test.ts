@@ -72,6 +72,7 @@ async function serve(stores: Stores) {
   const scripted = ScriptedModel.create(Array.from({ length: 10 }, () => ({ text: "Done." })))
   const files = FileStore.memory()
   const application = await Server.compose(project.config, {
+    newInstallMode: "observe",
     ...stores,
     identity,
     files,

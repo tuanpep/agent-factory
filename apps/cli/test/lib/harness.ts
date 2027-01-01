@@ -23,6 +23,7 @@ export async function startFactory(replies: Parameters<typeof ScriptedModel.crea
   const files = FileStore.memory()
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const application = await Server.compose(project.config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

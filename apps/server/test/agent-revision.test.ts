@@ -24,6 +24,7 @@ test("agent updates use the client's revision so two editors in one process do n
   const files = FileStore.memory()
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

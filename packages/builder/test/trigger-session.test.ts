@@ -51,6 +51,7 @@ async function setup() {
   const gate = gated()
   const disabled = new Set<string>()
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),

@@ -30,6 +30,7 @@ async function setup(options: { script?: ScriptedModel.Reply[]; rolls?: number[]
   const scripted = ScriptedModel.create(options.script ?? [])
   const rolls = [...(options.rolls ?? [])]
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry,
     files: FileStore.memory(),

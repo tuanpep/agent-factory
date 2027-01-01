@@ -38,6 +38,7 @@ function endpoint(respond?: () => Response | Promise<Response>) {
 
 async function searching(reranker?: Record<string, unknown>, approved = ["127.0.0.1"]) {
   const builder = await Builder.create(await Config.load({ directory: import.meta.dir }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     native: { workspaceDir: import.meta.dir },

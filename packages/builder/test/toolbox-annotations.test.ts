@@ -30,6 +30,7 @@ beforeAll(async () => {
   directory = await mkdtemp(path.join(tmpdir(), "xone-annotations-"))
   const config = await Config.load({ directory })
   builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),

@@ -49,6 +49,7 @@ async function setup(options: { secretName: string; secret: string; targets: (ur
     },
   })
   const builder = await Builder.create(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),

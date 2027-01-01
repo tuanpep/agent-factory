@@ -57,6 +57,7 @@ async function setup() {
     },
   }
   const application = await Server.compose(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     identity,

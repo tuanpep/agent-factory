@@ -63,6 +63,7 @@ function scan() {
 async function setup() {
   const knowledgeStore = KnowledgeStore.memory()
   const builder = await Builder.create(await Config.load({ directory: import.meta.dir }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     native: { workspaceDir: import.meta.dir },

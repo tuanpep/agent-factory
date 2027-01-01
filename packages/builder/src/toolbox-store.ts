@@ -3,6 +3,8 @@ export * as ToolboxStore from "./toolbox-store"
 import type { Toolbox } from "@xone/contracts/toolbox"
 import type { ToolboxReview } from "@xone/contracts/toolbox-review"
 
+import type { ReleaseApproval } from "./release-approval"
+
 /** Head row of the per-scope `toolbox` table. */
 export interface HeadRecord {
   id: string
@@ -43,6 +45,10 @@ export interface VersionRecord {
    * syncing or publishing it.
    */
   held?: boolean
+  /** Who saved this draft. */
+  savedBy?: string | null
+  /** Who built a published version and who decided it. Absent on versions published before approvals existed. */
+  governance?: ReleaseApproval.Governance
 }
 
 export interface SnapshotRecord {

@@ -71,6 +71,7 @@ async function setup(script: ScriptedModel.Reply[], options: { lapsed?: boolean 
     model: scripted.model,
   }
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     ...shared,
     // A lapsed lease lets a second server take the runs over, as after a process ended.
     runs: options.lapsed ? { ...runs, heartbeat: (owner) => runs.heartbeat(owner, 0) } : runs,
@@ -195,7 +196,7 @@ async function setup(script: ScriptedModel.Reply[], options: { lapsed?: boolean 
   }
   /** A second server on the same stored data, which holds none of the first one's runs. */
   const replica = async () => {
-    const other = await Server.compose(config, { ...shared, runs })
+    const other = await Server.compose(config, { newInstallMode: "observe", ...shared, runs })
     const second = Server.listen(other, { port: 0 })
     cleanup.push(async () => {
       second.stop(true)

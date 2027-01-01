@@ -403,7 +403,7 @@ async function restartable(script: ScriptedModel.Reply[]) {
   }
   const started: (() => Promise<void>)[] = []
   async function listen(store: ReturnType<typeof Store.memory>) {
-    const application = await Server.compose(config, { ...shared, runs: store })
+    const application = await Server.compose(config, { newInstallMode: "observe", ...shared, runs: store })
     const server = Server.listen(application, { port: 0 })
     started.push(async () => {
       server.stop(true)

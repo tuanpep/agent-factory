@@ -10,6 +10,7 @@ import { SQL } from "bun"
 
 import { AgentStore } from "../agent-store"
 import { Hash } from "../hash"
+import { ReleaseApproval } from "../release-approval"
 import { Revision } from "../revision"
 
 /** The first step predates versions, so it may find its tables in place. */
@@ -338,6 +339,15 @@ const STEPS = [
   `ALTER TABLE agent ADD COLUMN retired_at TIMESTAMPTZ;
   DROP INDEX agent_name;
   CREATE UNIQUE INDEX agent_name ON agent (lower(name)) WHERE retired_at IS NULL;`,
+  // Separation of duties: who saved each draft revision, and who built and decided each version. Earlier versions
+  // keep NULL, which is what marks them as published before approvals existed.
+  `ALTER TABLE agent_version ADD COLUMN governance JSONB;
+  CREATE TABLE agent_editor (
+      agent_id  TEXT NOT NULL REFERENCES agent (id) ON DELETE CASCADE,
+      revision  INTEGER NOT NULL,
+      user_id   TEXT NOT NULL,
+      PRIMARY KEY (agent_id, revision, user_id)
+    );`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }
@@ -360,6 +370,7 @@ interface VersionRow {
   changelog: string | null
   author: string
   release: string | null
+  governance?: ReleaseApproval.Governance | string | null
   created_at: Date | string
 }
 
@@ -415,6 +426,9 @@ const readVersion = (row: VersionRow): AgentStore.VersionRecord => ({
   author: row.author,
   createdAt: iso(row.created_at),
   ...(row.release ? { release: Release.Info.parse(JSON.parse(row.release)) } : {}),
+  ...(row.governance
+    ? { governance: typeof row.governance === "string" ? JSON.parse(row.governance) : row.governance }
+    : {}),
 })
 
 const readDraft = (row: InstructionDraftRow): AgentStore.InstructionDraftRecord => ({
@@ -497,6 +511,28 @@ export function connect(sql: SQL): AgentStore.Store {
       if (!latest) throw new Revision.ConflictError(`Agent ${agentID} does not exist`)
       throw new Revision.ConflictError(`Agent ${agentID} changed while saving`, latest)
     },
+    async recordEditor(agentID, editor) {
+      await sql`INSERT INTO agent_editor (agent_id, revision, user_id)
+        VALUES (${agentID}, ${editor.revision}, ${editor.userID}) ON CONFLICT DO NOTHING`
+    },
+    async editors(agentID) {
+      const rows: { user_id: string; revision: number }[] =
+        await sql`SELECT user_id, revision::int AS revision FROM agent_editor
+          WHERE agent_id = ${agentID} ORDER BY revision, user_id`
+      return rows.map((row) => ({ userID: row.user_id, revision: row.revision }))
+    },
+    decideVersion: (agentID, version, governance) =>
+      sql.begin(async (tx) => {
+        const rows: VersionRow[] = await tx`SELECT governance FROM agent_version
+          WHERE agent_id = ${agentID} AND version = ${version} FOR UPDATE`
+        const row = rows[0]
+        if (!row) return false
+        const stored = typeof row.governance === "string" ? JSON.parse(row.governance) : row.governance
+        if (ReleaseApproval.approved(stored ?? undefined)) return false
+        await tx`UPDATE agent_version SET governance = ${JSON.stringify(governance)}::text::jsonb
+          WHERE agent_id = ${agentID} AND version = ${version}`
+        return true
+      }) as Promise<boolean>,
     async draft(agentID) {
       const rows: DraftRow[] = await sql`SELECT id, spec::text AS spec, revision::int AS revision, created_at,
         updated_at FROM agent WHERE id = ${agentID} AND retired_at IS NULL`
@@ -522,13 +558,13 @@ export function connect(sql: SQL): AgentStore.Store {
     async versions(agentID) {
       const rows: VersionRow[] =
         await sql`SELECT agent_id, version, spec::text AS spec, hash, changelog, author, created_at,
-          release::text AS release FROM agent_version WHERE agent_id = ${agentID} ORDER BY version`
+          release::text AS release, governance FROM agent_version WHERE agent_id = ${agentID} ORDER BY version`
       return rows.map(readVersion)
     },
     async version(agentID, version) {
       const rows: VersionRow[] =
         await sql`SELECT agent_id, version, spec::text AS spec, hash, changelog, author, created_at,
-          release::text AS release FROM agent_version WHERE agent_id = ${agentID} AND version = ${version}`
+          release::text AS release, governance FROM agent_version WHERE agent_id = ${agentID} AND version = ${version}`
       return rows[0] ? readVersion(rows[0]) : undefined
     },
     publish: (agentID, options) =>
@@ -556,11 +592,14 @@ export function connect(sql: SQL): AgentStore.Store {
           author: options.author,
           createdAt: new Date().toISOString(),
           ...AgentStore.releaseOf(row.revision, spec, options),
+          ...(options.governance ? { governance: structuredClone(options.governance) } : {}),
         }
-        await tx`INSERT INTO agent_version (agent_id, version, spec, hash, changelog, author, created_at, release)
+        await tx`INSERT INTO agent_version
+          (agent_id, version, spec, hash, changelog, author, created_at, release, governance)
           VALUES (${record.agentID}, ${record.version}, ${JSON.stringify(record.spec)}::text::json, ${record.hash},
             ${record.changelog}, ${record.author}, ${record.createdAt}::timestamptz,
-            ${record.release ? JSON.stringify(record.release) : null}::text::json)`
+            ${record.release ? JSON.stringify(record.release) : null}::text::json,
+            ${record.governance ? JSON.stringify(record.governance) : null}::text::jsonb)`
         await tx`INSERT INTO agent_label (agent_id, label, version) VALUES (${agentID}, 'latest', ${record.version})
           ON CONFLICT (agent_id, label) DO UPDATE SET version = EXCLUDED.version, updated_at = now()`
         return record

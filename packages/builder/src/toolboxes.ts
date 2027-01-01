@@ -9,6 +9,7 @@ import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Tool } from "@xone/agent/tool"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { Api } from "@xone/contracts/api"
+import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import type { Catalog } from "@xone/contracts/catalog"
 import { Id } from "@xone/contracts/id"
@@ -26,6 +27,8 @@ import { Access } from "./access"
 import { AuditReport } from "./audit"
 import { FileStore } from "./file-store"
 import { Governance } from "./governance"
+import { ReleaseApproval } from "./release-approval"
+import type { ReleaseRule } from "./release-rule"
 import { Hash } from "./hash"
 import { KnowledgeBases } from "./knowledge-bases"
 import { McpServers } from "./mcp-servers"
@@ -47,6 +50,16 @@ export interface Input {
     "toolboxes" | "confirmationTtlMs" | "files" | "lifecycleAudit" | "native" | "runs" | "userName"
   >
   settings: () => Settings.Info
+  /** Separation of duties on toolbox reviews and publishing. */
+  releaseRule: Pick<ReleaseRule.Service, "enforced" | "requireSecondPerson">
+  recordConfig: (
+    type: Audit.ConfigType,
+    actor: string | null,
+    target: string,
+    version: number | null,
+    hash: string | null,
+    contributors?: string[],
+  ) => Promise<unknown>
   /** Agents that name a toolbox, or a release that pins it. */
   agents: () => Iterable<AgentSpecContract.Info>
   releaseUsersOf: (id: string) => { name: string }[]
@@ -1418,6 +1431,7 @@ export async function create(deps: Input) {
       envFallback,
       createdAt: now,
       publishedAt: null,
+      savedBy: actor.id,
       // Editing a held draft keeps it held while the server it names stays the same.
       ...(imported || (previous && isHeld(draftOf(previous)) && sameServer(previousSpec, spec)) ? { held: true } : {}),
     }
@@ -1815,14 +1829,138 @@ export async function create(deps: Input) {
     return fields.length ? { conflict: { fields, current: detailOf(head) } } : undefined
   }
 
+  /** Who saved the drafts a publish of `draft` would release, and who asks for it. */
+  function governanceOfDraft(
+    head: ToolboxStore.HeadRecord,
+    draft: ToolboxStore.VersionRecord,
+    publisher: string,
+  ): ReleaseApproval.Governance {
+    const covered = Math.max(
+      0,
+      ...versionsOf(head.id).map((entry) =>
+        ReleaseApproval.approved(entry.governance) ? (entry.governance!.covers ?? 0) : 0,
+      ),
+    )
+    const drafts = versionsOf(head.id).filter(
+      (entry) => entry.status === "draft" && entry.version > covered && entry.version <= draft.version,
+    )
+    const incomplete = drafts.some((entry) => !entry.savedBy)
+    return {
+      contributors: ReleaseApproval.unique([
+        ...drafts.map((entry) => entry.savedBy),
+        publisher,
+        ...(incomplete ? [head.ownerID] : []),
+      ]),
+      ...(incomplete ? { incomplete: true } : {}),
+      covers: draft.version,
+    }
+  }
+
+  /** Who built a published version, as far as it is known. */
+  function contributorsOfVersion(record: ToolboxStore.VersionRecord): string[] {
+    return record.governance?.contributors ?? ReleaseApproval.unique([record.ownerID])
+  }
+
+  /** The author of a change request, and whoever built its base while nobody has approved that. */
+  function contributorsOfChange(toolboxID: string, change: { authorID: string; baseVersion: number }): string[] {
+    const base = versionsOf(toolboxID).find((entry) => entry.version === change.baseVersion)
+    return ReleaseApproval.unique([
+      change.authorID,
+      ...(base && !ReleaseApproval.approved(base.governance) ? contributorsOfVersion(base) : []),
+    ])
+  }
+
+  function recordApproved(toolboxID: string, actor: Auth.Actor, contributors: string[]) {
+    const head = toolboxHeads.get(toolboxID)!
+    const published = publishedOf(head)
+    return deps.recordConfig(
+      "config.toolbox.approved",
+      actor.id,
+      toolboxID,
+      published?.version ?? null,
+      published?.hash ?? null,
+      contributors,
+    )
+  }
+
+  /** Approves or rejects a published version from the approval queue, as `governanceOfDraft` recorded it. */
+  async function decideVersion(
+    id: string,
+    versionNumber: number,
+    action: "approve" | "reject",
+    note: string | null,
+    actor: Auth.Actor,
+  ): Promise<{ errors: Toolbox.FieldError[] } | undefined | Record<string, never>> {
+    Access.requireDecide(actor)
+    const head = activeHead(id)
+    const record = versionsOf(id).find((entry) => entry.version === versionNumber && entry.status === "published")
+    if (!head || !record) return undefined
+    if (ReleaseApproval.approved(record.governance))
+      return { errors: [{ path: ["version"], message: `Version ${versionNumber} is already approved` }] }
+    const contributors = contributorsOfVersion(record)
+    if (action === "approve") {
+      if (!record.governance) Access.requireAdmin(actor)
+      if (contributors.includes(actor.id)) {
+        await deps.recordConfig(
+          "config.toolbox.approval_refused",
+          actor.id,
+          id,
+          versionNumber,
+          record.hash,
+          contributors,
+        )
+        throw new Access.ForbiddenError(ReleaseApproval.CONTRIBUTOR_REFUSAL)
+      }
+    }
+    const {
+      approval: _approval,
+      rejection: _rejection,
+      ...held
+    } = record.governance ?? {
+      contributors,
+      incomplete: true,
+    }
+    const decision = { by: actor.id, byName: actor.name, at: new Date().toISOString(), note, source: "queue" as const }
+    const updated: ToolboxStore.VersionRecord = {
+      ...record,
+      governance: { ...held, ...(action === "approve" ? { approval: decision } : { rejection: decision }) },
+    }
+    await toolboxStore.updateVersion(updated)
+    toolboxVersions.set(
+      id,
+      versionsOf(id).map((entry) => (entry.version === versionNumber ? updated : entry)),
+    )
+    await deps.recordConfig(
+      action === "approve" ? "config.toolbox.approved" : "config.toolbox.rejected",
+      actor.id,
+      id,
+      versionNumber,
+      record.hash,
+      contributors,
+    )
+    return {}
+  }
+
   async function publishVersion(
     head: ToolboxStore.HeadRecord,
     target: ToolboxStore.VersionRecord,
     note: string | null,
     revertedFrom: number | null,
     finalize?: { review: ToolboxReview.Record; actor: Auth.Actor; decisionNote: string | null },
-    release: { requestedBump?: Toolbox.Bump; rollback?: boolean } = {},
+    release: { requestedBump?: Toolbox.Bump; rollback?: boolean; governance?: ReleaseApproval.Governance } = {},
   ): Promise<Builder.SavedToolbox> {
+    // Without a review decision, only putting back an approved version makes anything live.
+    if (!finalize && deps.releaseRule.enforced() && !(release.rollback && ReleaseApproval.approved(release.governance)))
+      return {
+        errors: [
+          {
+            path: ["review"],
+            message: release.rollback
+              ? "This version was never approved by a second person, so it cannot be rolled back to"
+              : "A second person must approve this toolbox: submit it for review",
+          },
+        ],
+      }
     await refreshConnections()
     const errors = validateSpec(target.spec, head.ownerID, head.envFallback, head.id)
     if (errors.length) return { errors }
@@ -1853,6 +1991,22 @@ export async function create(deps: Input) {
       envFallback: head.envFallback,
       createdAt: now,
       publishedAt: now,
+      ...(release.governance
+        ? {
+            governance: finalize
+              ? {
+                  ...release.governance,
+                  approval: {
+                    by: finalize.actor.id,
+                    byName: finalize.actor.name,
+                    at: now,
+                    note: finalize.decisionNote,
+                    source: "review" as const,
+                  },
+                }
+              : release.governance,
+          }
+        : {}),
     }
     const finalized: ToolboxReview.Record | undefined = finalize
       ? {
@@ -1911,7 +2065,10 @@ export async function create(deps: Input) {
         errors: [{ path: ["review"], message: "Changing a tool's risk label needs review before publishing" }],
       }
     const note = input.note === undefined ? null : Redact.text(input.note, values)
-    return publishVersion(head, draft, note, null, undefined, { requestedBump: input.bump })
+    return publishVersion(head, draft, note, null, undefined, {
+      requestedBump: input.bump,
+      governance: governanceOfDraft(head, draft, actor.id),
+    })
   }
 
   async function changeLifecycle(
@@ -2052,6 +2209,7 @@ export async function create(deps: Input) {
         envFallback: head.envFallback,
         createdAt: now,
         publishedAt: null,
+        savedBy: actor.id,
       }
       const updated = withActiveSpec(head, draft.spec, { draftVersion: versionNumber, updatedAt: now })
       const failed = await toolboxStore.save(updated, version, expectedOf(head)).then(
@@ -2102,7 +2260,10 @@ export async function create(deps: Input) {
     const target = versionsOf(head.id).find((entry) => entry.version === input.version && entry.status === "published")
     if (!target)
       return { errors: [{ path: ["version"], message: `Version ${input.version} is not a published version` }] }
-    return publishVersion(head, target, null, target.version, undefined, { rollback: true })
+    return publishVersion(head, target, null, target.version, undefined, {
+      rollback: true,
+      ...(target.governance ? { governance: target.governance } : {}),
+    })
   }
 
   async function importToolbox(
@@ -2337,6 +2498,16 @@ export async function create(deps: Input) {
     if (review.state !== "pending")
       return { errors: [{ path: ["state"], message: `Review is already ${review.state}` }] }
     const draft = draftOf(head)
+    const governance = draft && governanceOfDraft(head, draft, review.submitterID)
+    if (draft && governance)
+      await deps.releaseRule.requireSecondPerson(
+        "config.toolbox.approval_refused",
+        actor,
+        head.id,
+        draft.version,
+        draft.hash,
+        governance.contributors,
+      )
     const version = versionsOf(head.id).find((entry) => entry.version === review.version)
     if (
       !draft ||
@@ -2363,7 +2534,9 @@ export async function create(deps: Input) {
       users: [actor.id],
     })
     const decisionNote = parsed.data.note === undefined ? null : Redact.text(parsed.data.note, values)
-    return publishVersion(head, draft, decisionNote, null, { review, actor, decisionNote })
+    const saved = await publishVersion(head, draft, decisionNote, null, { review, actor, decisionNote }, { governance })
+    if ("detail" in saved) await recordApproved(head.id, actor, governance!.contributors)
+    return saved
   }
 
   /** Every place a spec sends a stored secret or an environment value, with what decides where it goes. */
@@ -2577,6 +2750,15 @@ export async function create(deps: Input) {
     if (!Access.canDecide(actor)) requireMaintain(head, actor)
     const change = changeByID(head.id, changeID)
     if (!change) return undefined
+    const contributors = contributorsOfChange(head.id, change)
+    await deps.releaseRule.requireSecondPerson(
+      "config.toolbox.approval_refused",
+      actor,
+      head.id,
+      change.baseVersion,
+      change.hash,
+      contributors,
+    )
     if (change.authorID === actor.id && !Access.isAdmin(actor))
       throw new Access.ForbiddenError("A maintainer other than the author must approve a change request")
     const parsed = ToolboxReview.ChangeDecideInput.safeParse(rawInput)
@@ -2645,7 +2827,14 @@ export async function create(deps: Input) {
       createdAt: change.createdAt,
       publishedAt: null,
     }
-    const result = await publishVersion(head, target, decisionNote, null, { review, actor, decisionNote })
+    const result = await publishVersion(
+      head,
+      target,
+      decisionNote,
+      null,
+      { review, actor, decisionNote },
+      { governance: { contributors } },
+    )
     if ("errors" in result) return { errors: result.errors }
     if ("conflict" in result) {
       const latest = changeByID(head.id, change.id)
@@ -2657,6 +2846,7 @@ export async function create(deps: Input) {
     const next: ToolboxStore.ChangeRequestRecord = { ...change, state: "approved", updatedAt: now }
     const saved = await persistChange(next, change.revision)
     if (!saved) return changeConflictAfterReload(head.id, changeID, change.revision, actor)
+    await recordApproved(head.id, actor, contributors)
     return { change: toChangeRequest(saved, actor) }
   }
 
@@ -3430,6 +3620,38 @@ export async function create(deps: Input) {
     reconnectToolboxMcp,
     reviewRecords: () => [...toolboxReviews.values()].flat(),
     changeRecords: () => [...toolboxChangeRequests.values()],
+    decideVersion: (
+      id: string,
+      version: number,
+      action: "approve" | "reject",
+      note: string | null,
+      actor: Auth.Actor,
+    ) => serialize(() => decideVersion(id, version, action, note, actor)),
+    /** Who built what a review would publish, for the approval queue. */
+    reviewContributors: (review: ToolboxReview.Record): string[] => {
+      const head = toolboxHeads.get(review.toolboxID)
+      if (!head) return []
+      if (review.changeID) {
+        const change = toolboxChangeRequests.get(review.changeID)
+        return change ? contributorsOfChange(head.id, change) : []
+      }
+      const draft = versionsOf(head.id).find((entry) => entry.version === review.version)
+      return draft ? governanceOfDraft(head, draft, review.submitterID).contributors : []
+    },
+    /** Every published version of the toolboxes that are not deleted, with who built it. */
+    publishedVersions: () =>
+      [...toolboxHeads.values()]
+        .filter((head) => !head.deletedAt)
+        .flatMap((head) =>
+          versionsOf(head.id)
+            .filter((entry) => entry.status === "published")
+            .map((record) => ({
+              record,
+              name: head.name,
+              live: record.version === head.publishedVersion,
+              contributors: contributorsOfVersion(record),
+            })),
+        ),
     prepareReload,
     secretValuesForPins,
     runSecretValues,

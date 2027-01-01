@@ -47,7 +47,7 @@ async function setup(script: ScriptedModel.Reply[], options: { lapsed?: boolean 
     model: scripted.model,
   }
   const boot = async (store: Store.Store) => {
-    const application = await Server.compose(project.config, { ...shared, runs: store })
+    const application = await Server.compose(project.config, { newInstallMode: "observe", ...shared, runs: store })
     const server = Server.listen(application, { port: 0 })
     const stop = async () => {
       await server.stop(true)

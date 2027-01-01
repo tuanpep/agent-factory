@@ -81,6 +81,8 @@ for (const [name, open, enabled] of [
       const files = FileStore.memory()
       const scripted = ScriptedModel.create([...script(), ...script()])
       const application = await Server.compose(await Config.load({ directory }), {
+        // This is about whose data a run reads, not about approving releases.
+        newInstallMode: "observe",
         ...stores,
         agents: AgentStore.memory(),
         registry: RegistryStore.memory(),

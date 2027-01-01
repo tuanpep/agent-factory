@@ -43,6 +43,7 @@ async function setup(
     (await registry.state()).settings.revision,
   )
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry,
     files: FileStore.memory(),

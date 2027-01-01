@@ -7,6 +7,7 @@ import type { Memory } from "@xone/contracts/memory"
 import type { Release } from "@xone/contracts/release"
 
 import { Hash } from "./hash"
+import { ReleaseApproval } from "./release-approval"
 import { Revision } from "./revision"
 
 /** One immutable published version of an agent. */
@@ -20,6 +21,14 @@ export interface VersionRecord {
   createdAt: string
   /** Absent on versions published before releases existed. */
   release?: Release.Info
+  /** Who built the version and who decided it. Absent on versions published before approvals existed. */
+  governance?: ReleaseApproval.Governance
+}
+
+/** One draft save by a person, so a later version knows who changed it. */
+export interface Editor {
+  userID: string
+  revision: number
 }
 
 /** Who publishes a version and when it must still match the head revision the caller read. */
@@ -29,6 +38,8 @@ export interface PublishOptions {
   expectedRevision?: number
   /** Stored with the version, in one write. Its root hash must be the draft's. */
   release?: Pick<Release.Info, "digest" | "manifest">
+  /** Stored with the version, in one write. */
+  governance?: ReleaseApproval.Governance
 }
 
 /** A proposed instruction change opened by memory extraction; never mutates the agent head or published versions. */
@@ -77,6 +88,15 @@ export interface Store {
   update(spec: AgentSpec.Info, expectedRevision: number): Promise<Revision.Entry<AgentSpec.Info>>
   /** Saves the draft spec without publishing a version. Compare-and-swap when `expectedRevision` is given. */
   saveDraft(agentID: string, spec: AgentSpec.Info, expectedRevision?: number): Promise<Revision.Entry<AgentSpec.Info>>
+  /** Records that a person saved the draft revision. */
+  recordEditor(agentID: string, editor: Editor): Promise<void>
+  /** Every recorded draft save, oldest revision first. */
+  editors(agentID: string): Promise<Editor[]>
+  /**
+   * Replaces a version's governance record, and nothing else of the version. Refused, returning false, when it already
+   * holds a decision by someone else that counts.
+   */
+  decideVersion(agentID: string, version: number, governance: ReleaseApproval.Governance): Promise<boolean>
   /** The draft row with its labels, or undefined when the agent does not exist. */
   draft(agentID: string): Promise<DraftRecord | undefined>
   /** Retires the agent. Versions, labels and approvals stay stored. */
@@ -224,6 +244,7 @@ export function memory(): Store {
   const releasePolicies = new Map<string, AgentRelease.Policy>()
   const reports = new Map<string, AgentRelease.Report[]>()
   const retired = new Set<string>()
+  const editorLog = new Map<string, Editor[]>()
   const live = (id: string) => records.has(id) && !retired.has(id)
   const clone = (entry: { value: AgentSpec.Info; revision: number }): Revision.Entry<AgentSpec.Info> => ({
     value: structuredClone(entry.value),
@@ -286,6 +307,17 @@ export function memory(): Store {
       records.set(agentID, next)
       return clone(next)
     },
+    async recordEditor(agentID, editor) {
+      editorLog.set(agentID, [...(editorLog.get(agentID) ?? []), { ...editor }])
+    },
+    editors: async (agentID) =>
+      structuredClone(editorLog.get(agentID) ?? []).toSorted((a, b) => a.revision - b.revision),
+    async decideVersion(agentID, version, governance) {
+      const record = history.get(agentID)?.find((entry) => entry.version === version)
+      if (!record || ReleaseApproval.approved(record.governance)) return false
+      record.governance = structuredClone(governance)
+      return true
+    },
     async draft(agentID) {
       const current = live(agentID) ? records.get(agentID) : undefined
       if (!current) return undefined
@@ -325,6 +357,7 @@ export function memory(): Store {
         author: options.author,
         createdAt: new Date().toISOString(),
         ...releaseOf(current.revision, spec, options),
+        ...(options.governance ? { governance: structuredClone(options.governance) } : {}),
       }
       list.push(record)
       history.set(agentID, list)

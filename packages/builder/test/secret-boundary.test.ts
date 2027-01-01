@@ -120,6 +120,7 @@ async function setup(
   )
   const audit = AuditStore.memory()
   const builder = await Builder.create(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry,
     files: FileStore.memory(),

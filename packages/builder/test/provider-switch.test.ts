@@ -66,6 +66,7 @@ async function setup() {
   const main = provider("from main")
   const spare = provider("from spare")
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),

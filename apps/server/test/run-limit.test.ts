@@ -28,6 +28,7 @@ test("admins set run limits; an extra run is refused with 429 until a place is f
   const identity = IdentityStore.memory()
   const files = FileStore.memory()
   const application = await Server.compose(project.config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

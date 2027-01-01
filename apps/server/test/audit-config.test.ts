@@ -43,6 +43,7 @@ async function setup() {
   const identity = IdentityStore.memory()
   const audit = AuditStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

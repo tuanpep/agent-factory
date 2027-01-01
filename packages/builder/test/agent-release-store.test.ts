@@ -235,7 +235,7 @@ test.skipIf(!url)("PostgreSQL backfills production labels to each agent's latest
         scope: PostgresAgentStore.migration.scope,
         // Labels, instruction drafts, maintainers, label routing and the MCP version rewrite ship after the
         // version table, so stop before them.
-        steps: PostgresAgentStore.migration.steps.slice(0, -8),
+        steps: PostgresAgentStore.migration.steps.slice(0, -9),
       },
     ])
     await sql`INSERT INTO agent (id, name, spec, revision)

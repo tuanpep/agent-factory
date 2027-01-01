@@ -116,6 +116,7 @@ async function setup(options: { model?: Model.Info; runs?: (store: Store.Store) 
     artifacts: Artifacts.create({ store: ArtifactStore.memory(), files, writes: false }),
   }
   const application = await Server.compose(project.config, {
+    newInstallMode: "observe",
     ...shared,
     runs: options.runs?.(runs) ?? runs,
     model,
@@ -191,7 +192,7 @@ async function setup(options: { model?: Model.Info; runs?: (store: Store.Store) 
 
   /** A second server process on the same stored data, with its own telemetry. */
   async function replica() {
-    const other = await Server.compose(project.config, { ...shared, runs, model: answering })
+    const other = await Server.compose(project.config, { newInstallMode: "observe", ...shared, runs, model: answering })
     const exporter = Telemetry.start(other.builder.engine, { endpoint: `${collector.url.origin}/v1/traces` })
     cleanup.push(
       () => other.builder.close(),

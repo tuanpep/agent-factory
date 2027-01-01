@@ -82,6 +82,7 @@ async function world(script: ScriptedModel.Reply[] = Array.from({ length: 30 }, 
     },
   }
   const application = await Server.compose(project.config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

@@ -31,6 +31,7 @@ async function setup(script: ScriptedModel.Reply[], model?: Model.Info) {
   const identity = IdentityStore.memory()
   const files = FileStore.memory()
   const application = await Server.compose(project.config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

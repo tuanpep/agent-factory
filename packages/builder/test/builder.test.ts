@@ -68,6 +68,7 @@ async function setup(
   }
   const scripted = ScriptedModel.create(options.script ?? [])
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: options.agents ?? AgentStore.memory(),
     registry,
     files: options.files ?? FileStore.memory(),
@@ -431,6 +432,7 @@ test("unsafe and idempotent native toolbox operations ask by default while reads
   const directory = await mkdtemp(path.join(tmpdir(), "xone-builder-"))
   try {
     const builder = await Builder.create(await Config.load({ directory }), {
+      newInstallMode: "observe",
       agents: AgentStore.memory(),
       registry: RegistryStore.memory(),
       files: FileStore.memory(),
@@ -2786,6 +2788,7 @@ test.skipIf(!url)(
           Promise.all([agents.close(), registry.close(), providers.close(), secretStore.close()]).then(() => {}),
       })
       const builder = await Builder.create(config, {
+        newInstallMode: "observe",
         agents,
         registry,
         providers,
