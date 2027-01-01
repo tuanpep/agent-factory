@@ -33,6 +33,10 @@ export interface Deps {
   resolveAgent: (agentID: string, selector?: AgentSelector) => Promise<Agent.Info | undefined>
   /** Why this agent may not start a run. */
   agentRefusal?: (agentID: string) => string | undefined
+  /** Whether any personal agent exists, which the engine's own list of agents must then not reach. */
+  hasPersonal?: () => boolean
+  /** Whether this is someone else's personal agent. */
+  hidden?: (agentID: string, userID: string) => boolean
   /** Whether this person may run the agent. A missing grant is refused without naming the agent. */
   mayUse?: (agentID: string, userID: string, role: Access.Person["role"]) => boolean
   /** Listed agents a person may see and not run. A hidden agent stays unnamed. */
@@ -137,9 +141,12 @@ export function create(deps: Deps) {
       throw new Engine.ConflictError(`Session '${session.id}' uses agent '${name}', not '${request.agentID}'`)
     }
 
-    const spec = agentID === undefined ? undefined : specs.get(agentID)
     const account = trigger ? await deps.options.activeUser?.(trigger.runAs) : undefined
     const runner = person?.actor ?? (trigger ? { id: trigger.runAs, role: account?.role ?? "contributor" } : undefined)
+    // Someone else's personal agent is not there at all, and is answered like an ID that never existed.
+    const unseen = agentID !== undefined && !!runner && !!deps.hidden?.(agentID, runner.id)
+    if (unseen && !person) throw new Engine.UnknownError("No agent you can use has that ID")
+    const spec = agentID === undefined || unseen ? undefined : specs.get(agentID)
     if (spec && runner && deps.mayUse && !deps.mayUse(spec.id, runner.id, runner.role)) {
       if (deps.maySee?.(spec.id, runner.id, runner.role)) throw new Access.ForbiddenError("You cannot use this agent")
       throw new Engine.UnknownError("No agent you can use has that ID")
@@ -187,7 +194,7 @@ export function create(deps: Deps) {
           : label !== undefined
             ? { label }
             : undefined
-    const agent = await selectAgent(agentID, selector, expectedDraftRevision)
+    const agent = unseen ? undefined : await selectAgent(agentID, selector, expectedDraftRevision)
     if (spec && deps.releaseRule?.held(spec.id)) {
       const maintains =
         !!person && !person.agentKey && Access.canMaintain(agentMaintainers.get(spec.id) ?? [], person.actor)
@@ -201,7 +208,12 @@ export function create(deps: Deps) {
     if (unapproved) throw new Access.ForbiddenError(unapproved)
 
     // The engine's own refusal lists every agent of the install.
-    if (!agent && person && (workspaces.enforced() || deps.mayUse) && !Access.isAdmin(person.actor))
+    if (
+      !agent &&
+      person &&
+      (workspaces.enforced() || deps.mayUse) &&
+      (!Access.isAdmin(person.actor) || deps.hasPersonal?.())
+    )
       throw new Engine.UnknownError(
         spec && deps.mayUse && !deps.mayUse(spec.id, person.actor.id, person.actor.role)
           ? deps.maySee?.(spec.id, person.actor.id, person.actor.role)

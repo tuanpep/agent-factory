@@ -47,6 +47,13 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         )
         return Http.json(listed.filter((agent) => allowed.has(agent.id) && app.grants.mayUse(agent.id, actor)))
       })
+      .get(Api.routes.agent.personalRights.path, async (c) =>
+        Http.json(await app.personalAgents.rights(Middleware.actorOf(c).id)),
+      )
+      .get(Api.routes.agent.personalDefinition.path, async (c) => {
+        const found = await app.agents.personalDefinition(c.req.param("agentID"), Middleware.actorOf(c))
+        return found ? Http.json(found) : missing()
+      })
       .post(Api.routes.agent.create.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.create.body)
         if ("response" in input) return input.response
@@ -144,7 +151,8 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         if ("response" in input) return input.response
         const actor = Middleware.actorOf(c)
         const saved = await app.agentRecords.shutdown(c.req.param("agentID"), input.data, actor)
-        if (saved && "agentID" in saved) {
+        // An admin holds no rights over a personal agent's keys; being shut down already refuses them every run.
+        if (saved && "agentID" in saved && !app.personalAgents.hidden(saved.agentID, actor.id)) {
           const keys = await app.agentKeys.list(saved.agentID, actor)
           await Promise.all(
             keys
@@ -353,7 +361,10 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         const existing =
           input.data.agentID !== undefined
             ? app.agents.get(input.data.agentID)
-            : app.agents.list().find((entry) => entry.spec.name.toLowerCase() === manifest.name.toLowerCase())
+            : app.agents
+                .list()
+                .filter((entry) => !app.personalAgents.hidden(entry.spec.id, actor.id))
+                .find((entry) => entry.spec.name.toLowerCase() === manifest.name.toLowerCase())
         const actor = Middleware.actorOf(c)
         const prepared =
           input.data.agentID !== undefined || existing

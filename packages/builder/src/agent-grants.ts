@@ -12,6 +12,8 @@ import { Hash } from "./hash"
 export interface Input {
   store: AgentGrantStore.Store
   agentIDs: () => string[]
+  /** Whose personal agent this is. Only they may use it, and no grant changes that. */
+  personalOwner?: (agentID: string) => string | undefined
   maintains: (agentID: string, actor: Access.Person) => boolean
   teamExists: (teamID: string) => boolean
   inTeam: (teamID: string, userID: string) => boolean
@@ -57,11 +59,14 @@ export async function create(deps: Input) {
   /** Admins and maintainers may run an agent they can already see. Everyone else needs a live grant. */
   function mayUse(agentID: string, actor: Access.Person | undefined) {
     if (!actor) return false
+    const owner = deps.personalOwner?.(agentID)
+    if (owner !== undefined) return owner === actor.id
     if (Access.isAdmin(actor) || deps.maintains(agentID, actor)) return true
     return [...grants.values()].some((grant) => grant.agentID === agentID && covers(grant, actor.id))
   }
 
   async function ensureEveryone(agentID: string) {
+    if (deps.personalOwner?.(agentID) !== undefined) return
     if ([...grants.values()].some((grant) => grant.agentID === agentID && grant.audience.kind === "everyone")) return
     remember(
       await deps.store.insert({
@@ -98,7 +103,7 @@ export async function create(deps: Input) {
 
   async function grant(agentID: string, input: AgentGrant.Input, actor: Auth.Actor) {
     Access.requireAdmin(actor)
-    if (!deps.agentIDs().includes(agentID)) return undefined
+    if (!deps.agentIDs().includes(agentID) || deps.personalOwner?.(agentID) !== undefined) return undefined
     const errors: FieldError[] = []
     if (input.audience.kind === "team" && !deps.teamExists(input.audience.teamID))
       errors.push({ path: ["audience", "teamID"], message: "No team has that ID" })
@@ -150,7 +155,7 @@ export async function create(deps: Input) {
     mayUse,
     list: (agentID: string, actor: Auth.Actor) => {
       Access.requireAdmin(actor)
-      if (!deps.agentIDs().includes(agentID)) return undefined
+      if (!deps.agentIDs().includes(agentID) || deps.personalOwner?.(agentID) !== undefined) return undefined
       return [...grants.values()]
         .filter((item) => item.agentID === agentID)
         .map((item) => structuredClone(item))
@@ -160,7 +165,7 @@ export async function create(deps: Input) {
       deps.serialize(() => grant(agentID, input, actor)),
     /** Person grant used when an access request is approved. The caller already holds the builder lock. */
     grantPerson: async (agentID: string, userID: string, actor: Auth.Actor) => {
-      if (!deps.agentIDs().includes(agentID)) return
+      if (!deps.agentIDs().includes(agentID) || deps.personalOwner?.(agentID) !== undefined) return
       if ([...grants.values()].some((item) => item.agentID === agentID && covers(item, userID))) return
       const saved = remember(
         await deps.store.insert({

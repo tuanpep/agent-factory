@@ -17,6 +17,7 @@ import type { Builder } from "./builder"
 import { conflictFields, message, zodErrors } from "./domains/shared"
 import { Hash } from "./hash"
 import { Integrations } from "./integrations"
+import { PersonalAgents } from "./personal-agents"
 import { RateLimit } from "./rate-limit"
 import { Revision } from "./revision"
 import { TriggerSignature } from "./trigger-signature"
@@ -32,6 +33,8 @@ export interface Input {
   /** True when background work of this agent uses the agent's own account. */
   actsAsAgent?: (agentID: string) => boolean
   principalOf?: (agentID: string) => string | undefined
+  /** Personal agents and what their owner may still do with them. */
+  personal?: Pick<PersonalAgents.Service, "owner" | "allowed" | "require">
   principalActive?: (principalID: string) => Promise<boolean>
   listAccounts?: Builder.Options["listAccounts"]
   workspaces: Pick<
@@ -66,12 +69,26 @@ export function create(deps: Input) {
     deps.authorizeRunAs ??
     (async (actorID: string, runAs: string) =>
       actorID === runAs ? undefined : "runAs must be yourself, a user who granted you run-as, or a service account")
+  /** A personal agent's automation stops when its owner loses the right. */
+  const lostRight = async (agentID: string) => {
+    const owner = deps.personal?.owner(agentID)
+    return owner !== undefined && !(await deps.personal!.allowed(owner))
+  }
+  /** Before new automation of a personal agent: the owner has the right and it runs as nobody else. */
+  const personalRunAs = async (agentID: string, runAs: string, right: PersonalAgents.Right) => {
+    const owner = deps.personal?.owner(agentID)
+    if (owner === undefined) return undefined
+    await deps.personal!.require(owner, right)
+    return runAs === owner ? undefined : "A personal agent runs only as its owner"
+  }
   /** Not revoked, not expired, and its creator may still run as its user. */
   const liveKey = async (key: Trigger.Key) =>
     key.revokedAt === null &&
     (key.expiresAt === null || Date.parse(key.expiresAt) > Date.now()) &&
-    !(await authorizeRunAs(key.createdBy, key.runAs))
+    !(await authorizeRunAs(key.createdBy, key.runAs)) &&
+    !(await lostRight(key.agentID))
   const triggerRunAsError = async (trigger: Trigger.Info) => {
+    if (await lostRight(trigger.agentID)) return PersonalAgents.REFUSAL
     if (deps.actsAsAgent?.(trigger.agentID)) {
       const principal = deps.principalOf?.(trigger.agentID)
       if (!principal || (deps.principalActive && !(await deps.principalActive(principal))))
@@ -134,7 +151,10 @@ export function create(deps: Input) {
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           if (!deps.hasAgent(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
           const data = parsed.data
-          const runAsError = await authorizeRunAs(actor.id, data.runAs)
+          const runAsError =
+            (await authorizeRunAs(actor.id, data.runAs)) ??
+            // Switching a trigger off needs no right, so its owner can always stop it.
+            (data.enabled ? await personalRunAs(agentID, data.runAs, "schedule") : undefined)
           if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
           await requireRunAsMember(agentID, data.runAs)
           const invalidSession = await sessionErrors(agentID, data)
@@ -175,7 +195,10 @@ export function create(deps: Input) {
           const parsed = Trigger.Input.safeParse(input)
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           const data = parsed.data
-          const runAsError = await authorizeRunAs(actor.id, data.runAs)
+          const runAsError =
+            (await authorizeRunAs(actor.id, data.runAs)) ??
+            // Switching a trigger off needs no right, so its owner can always stop it.
+            (data.enabled ? await personalRunAs(agentID, data.runAs, "schedule") : undefined)
           if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
           await requireRunAsMember(agentID, data.runAs)
           const invalidSession = await sessionErrors(agentID, data)
@@ -463,6 +486,8 @@ export function create(deps: Input) {
             caller.kind === "agent_key" ? await store.getKey(caller.keyID) : await store.get(caller.triggerID)
           if (target?.agentID !== agentID || ("revokedAt" in target && target.revokedAt !== null))
             return { errors: [{ path: ["caller"], message: "Name a live key or a trigger of this agent" }] }
+          const owner = deps.personal?.owner(agentID)
+          if (owner !== undefined) await deps.personal!.require(owner, "create")
           if (!deps.versionRecord(agentID, version)?.release)
             return { errors: [{ path: ["version"], message: `Version ${version} of this agent is not published` }] }
           const binding = Integration.Binding.parse({
@@ -505,7 +530,7 @@ export function create(deps: Input) {
           if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
           if (!deps.hasAgent(agentID)) return { errors: [{ path: ["agentID"], message: `Unknown agent '${agentID}'` }] }
           const runAs = parsed.data.runAs ?? actor.id
-          const runAsError = await authorizeRunAs(actor.id, runAs)
+          const runAsError = (await authorizeRunAs(actor.id, runAs)) ?? (await personalRunAs(agentID, runAs, "create"))
           if (runAsError) return { errors: [{ path: ["runAs"], message: runAsError }] }
           await requireRunAsMember(agentID, runAs)
           const key = Tokens.secret("xak_")

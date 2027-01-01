@@ -66,6 +66,11 @@ export function workspaceAtLeast(
   return role !== undefined && WORKSPACE_RANK[role] >= WORKSPACE_RANK[minimum]
 }
 
+/** A personal agent, one with an owner here, is hidden from everyone but that owner. Admins are no exception. */
+export function hiddenFrom(personalOwner: string | undefined, userID: string | undefined): boolean {
+  return personalOwner !== undefined && personalOwner !== userID
+}
+
 export function isOwner(ownerID: string | null, actor: Auth.Actor): boolean {
   return ownerID !== null && ownerID === actor.id
 }

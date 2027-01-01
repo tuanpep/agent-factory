@@ -106,8 +106,13 @@ export async function reachableRuns(
   const store = app.engine.store
   const reachable = app.workspaces.reach("run", actor, workspaceID)
   if (!Access.isAdmin(actor)) return (await store.runIDsByUser(actor.id)).filter(reachable)
-  if ((workspaceID ?? app.workspaces.requested()) === undefined || !app.workspaces.enforced()) return undefined
-  return (await store.list(10_000)).map((run) => run.id).filter(reachable)
+  const narrowed = (workspaceID ?? app.workspaces.requested()) !== undefined && app.workspaces.enforced()
+  const hidden = new Set(app.personalAgents.hiddenIDs(actor.id))
+  if (!narrowed && !hidden.size) return undefined
+  return (await store.list(10_000))
+    .filter((run) => !hidden.has(run.agentID))
+    .map((run) => run.id)
+    .filter(reachable)
 }
 
 export function downloadResponse(info: Artifact.Info, blob: Blob) {

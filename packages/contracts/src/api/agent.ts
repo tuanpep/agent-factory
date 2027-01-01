@@ -15,6 +15,7 @@ import { AgentSuggestion } from "../agent-suggestion"
 import { AgentTest } from "../agent-test"
 import { Evaluation } from "../evaluation"
 import { Manifest } from "../manifest"
+import { PersonalAgent } from "../personal-agent"
 import { Registry } from "../registry"
 import { ReleaseApproval } from "../release-approval"
 import { Score } from "../score"
@@ -50,6 +51,18 @@ export const agent = {
     method: "GET",
     path: "/api/access-requests",
     response: z.array(AccessRequest.Public),
+  },
+  /** What the caller may do with personal agents, so an app can show or hide the actions. */
+  personalRights: {
+    method: "GET",
+    path: "/api/personal-agents/rights",
+    response: PersonalAgent.Rights,
+  },
+  /** The definition of someone's personal agent, for an admin. Every call is recorded in the configuration audit. */
+  personalDefinition: {
+    method: "GET",
+    path: "/api/agents/:agentID/personal-definition",
+    response: z.object({ spec: AgentSpec.Info, ownerID: Id.User }),
   },
   create: {
     method: "POST",
