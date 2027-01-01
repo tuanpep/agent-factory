@@ -13,6 +13,7 @@ Other starting points: [Project profile](profile/README.md) (historical snapshot
 | Document | Status and scope | Original date / revision |
 | --- | --- | --- |
 | [Agent expansion](proposals/agent-expansion.md) | Proposed agent capabilities, implementation order and acceptance criteria | `8b0e9ec` |
+| [Core engine: next phase](proposals/core-next-phase.md) | Proposal: reliable context, long-running work and splitting `builder.ts` | 2026-12-30 · `5dbf94b` |
 | [Studio consolidation](proposals/studio-consolidation.md) | Proposal: navigation, API and service boundaries, storage design | 2026-12-21 · `560ec13` |
 | [Consolidation rollout](proposals/studio-consolidation-rollout.md) | Planning only: compatibility, rehearsal, approval, cutover and retirement | 2026-12-21 · `560ec13` |
 | [Studio design language](proposals/studio-design-language.md) | Approved design reference: visual language and templates | 2026-12-19 |
