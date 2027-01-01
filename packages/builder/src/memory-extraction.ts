@@ -2,6 +2,7 @@ export * as MemoryExtraction from "./memory-extraction"
 
 import type { Agent } from "@xone/agent/agent"
 import type { Model } from "@xone/agent/model"
+import { Engine } from "@xone/agent/engine"
 import { Prompts } from "@xone/agent/prompts"
 import type { Store } from "@xone/agent/store"
 import { Id } from "@xone/contracts/id"
@@ -93,7 +94,8 @@ export function create(options: Options): Extractor {
   let current: Promise<unknown> | undefined
 
   const processRun = async (run: Run.Info, settings: SettingsContract.Info) => {
-    if (run.parentRunID) return
+    // Nobody said anything in a run that acts alone, and the person on record is not in it.
+    if (run.parentRunID || Engine.actingAlone(run)) return
     if (ERROR_STATUSES.has(run.status as Run.Status)) return
     const agent = options.agents.get(run.agentID)
     if (!agent) return

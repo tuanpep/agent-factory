@@ -129,18 +129,12 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
       .post(Api.routes.agent.suspendRecord.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.suspendRecord.body)
         if ("response" in input) return input.response
-        const saved = await app.agentRecords.suspend(c.req.param("agentID"), input.data, Middleware.actorOf(c))
-        if (saved && "principalID" in saved && saved.principalID)
-          await app.connections.setPrincipalDisabled(saved.principalID, true)
-        return recordResult(saved)
+        return recordResult(await app.agentRecords.suspend(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
       })
       .post(Api.routes.agent.liftRecord.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.liftRecord.body)
         if ("response" in input) return input.response
-        const saved = await app.agentRecords.lift(c.req.param("agentID"), input.data, Middleware.actorOf(c))
-        if (saved && "principalID" in saved && saved.principalID)
-          await app.connections.setPrincipalDisabled(saved.principalID, false)
-        return recordResult(saved)
+        return recordResult(await app.agentRecords.lift(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
       })
       .post(Api.routes.agent.shutdownRecord.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.shutdownRecord.body)
@@ -154,7 +148,7 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
               .filter((key) => key.revokedAt === null)
               .map((key) => app.agentKeys.revoke(saved.agentID, key.id, actor)),
           )
-          if (saved.principalID) await app.connections.setPrincipalDisabled(saved.principalID, true)
+          if (saved.principalID) await app.connections.disablePrincipal(saved.principalID)
         }
         return recordResult(saved)
       })

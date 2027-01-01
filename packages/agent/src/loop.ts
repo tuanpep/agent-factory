@@ -68,6 +68,8 @@ export interface Options {
   traceLink?: Run.TraceLink
   /** Signed-in user who started the run, when there is one. */
   userID?: string
+  /** Set when no person is there: tools read and write as this account, not as `userID`. */
+  accountID?: string
   /** Effective long-term memory settings for the running agent. */
   memory?: {
     scope: "user" | "user_agent" | "none"
@@ -2999,6 +3001,8 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
         step,
         ...(options.agentID === undefined ? {} : { agentID: options.agentID }),
         ...(options.userID === undefined ? {} : { userID: options.userID }),
+        // The account a run acts alone as is what its tools read with, never the person on record.
+        ...(options.accountID === undefined ? {} : { userID: options.accountID }),
         ...(options.memory === undefined ? {} : { memory: options.memory }),
         ...(state.tainted ? { tainted: true } : {}),
         ...(held ? { reply: held.reply } : {}),

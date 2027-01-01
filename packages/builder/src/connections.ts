@@ -1,6 +1,7 @@
 export * as Connections from "./connections"
 
 import { AsyncLocalStorage } from "node:async_hooks"
+import { Engine } from "@xone/agent/engine"
 import { Input } from "@xone/agent/input"
 import { Tool } from "@xone/agent/tool"
 import { Api } from "@xone/contracts/api"
@@ -8,7 +9,6 @@ import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import type { AgentRecord } from "@xone/contracts/agent-record"
 import type { Connection } from "@xone/contracts/connection"
-import type { Run } from "@xone/contracts/run"
 import { Id } from "@xone/contracts/id"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { Access } from "./access"
@@ -79,6 +79,8 @@ export interface Input {
   hidden?: (toolboxID: string, actor: Auth.Actor) => boolean
   /** The agent record, read when a call chooses an agent connection. */
   agentOf?: (agentID: string) => AgentRecord.Info | undefined
+  /** The agent an account acts for. */
+  agentOfPrincipal?: (principalID: string) => AgentRecord.Info | undefined
 }
 
 type ConnectionListener = () => Promise<void>
@@ -110,7 +112,7 @@ function watchConnectionWrites(store: ConnectionStore.Store, listener: Connectio
 export async function create(deps: Input) {
   const { options, secretBox, effectiveEnvFallback, secrets, sessionScoped, runSecrets, approvedInternalHosts } = deps
   const { activeHead, publishedOf, draftOf, versionsOf, serialize, changed, syncSecret, recordConfig } = deps
-  const { workspaceOf, mayManageShared, placed, hidden, agentOf } = deps
+  const { workspaceOf, mayManageShared, placed, hidden, agentOf, agentOfPrincipal } = deps
   /** Only shared connections resolve workspace secrets; a personal one uses its owner's own. */
   const vaultOf = (record: Pick<ConnectionStore.Record, "scope" | "toolboxID">) =>
     record.scope === "shared" ? workspaceOf?.(record.toolboxID) : undefined
@@ -567,13 +569,6 @@ export async function create(deps: Input) {
     return run?.principalID ?? null
   }
 
-  /** Nobody is there to lend their own access. A run an agent key started through MCP or A2A counts. */
-  function backgroundRun(run: { origin?: Run.Origin } | undefined) {
-    const origin = run?.origin
-    if (origin?.kind === "mcp" || origin?.kind === "a2a") return origin.keyID !== undefined
-    return origin?.kind === "cron" || origin?.kind === "webhook" || origin?.kind === "agent_key"
-  }
-
   async function pickAgentConnection(
     scheme: Toolbox.AuthScheme,
     toolboxID: string,
@@ -584,7 +579,7 @@ export async function create(deps: Input) {
     const record = agentID ? agentOf?.(agentID) : undefined
     if (!record || record.actsAs !== "agent" || !record.principalID)
       return { state: "missing", error: `Auth scheme '${scheme.id}' needs this agent's own connection` }
-    if (record.state === "suspended" || record.state === "offboarding" || record.state === "offboarded")
+    if (stopsConnections(record))
       return { state: "disabled", error: `Connection for auth scheme '${scheme.id}' is stopped with its agent` }
     const owned = await connectionStore.find({
       toolboxID,
@@ -607,7 +602,7 @@ export async function create(deps: Input) {
     const acting = run ? agentOf?.(run.agentID) : undefined
     // Background work of an agent that acts as itself never borrows the creator's personal connection.
     // A delegated run of such work is still that work, whatever the target agent acts as.
-    if ((acting?.actsAs === "agent" || run?.principalID) && backgroundRun(run) && mode !== "shared")
+    if ((acting?.actsAs === "agent" || run?.principalID) && Engine.startedUnattended(run?.origin) && mode !== "shared")
       return pickAgentConnection(scheme, toolboxID, context)
     const perUser = mode !== "shared"
     const allowShared = typeof mode === "object" && mode.allowShared
@@ -732,6 +727,10 @@ export async function create(deps: Input) {
     return registration?.clientID && !registration.disabled ? { connect: { toolbox } } : {}
   }
 
+  function stopsConnections(agent: AgentRecord.Info | undefined) {
+    return agent?.state === "suspended" || agent?.state === "offboarding" || agent?.state === "offboarded"
+  }
+
   function connectionMetadata(record: ConnectionStore.Record): Connection.Metadata {
     return {
       id: record.id,
@@ -747,7 +746,10 @@ export async function create(deps: Input) {
       scopes: record.scopes,
       tokenExpiresAt: record.tokenExpiresAt,
       fingerprint: record.fingerprint,
-      disabled: record.disabled,
+      // A stopped agent's connections are off without being written so, and lifting it undoes nothing an admin did.
+      disabled:
+        record.disabled ||
+        (record.scope === "agent" && !!record.ownerID && stopsConnections(agentOfPrincipal?.(record.ownerID))),
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     }
@@ -1450,7 +1452,7 @@ export async function create(deps: Input) {
     remove: (id, actor) => serialize(() => removeConnection(id, actor)),
     oauthStart: (input, actor) => serialize(() => startOAuth(input, actor)),
     oauthCallback: (query) => serialize(() => finishOAuth(query)),
-    setPrincipalDisabled: (principalID, disabled) => setPrincipalConnections(principalID, disabled),
+    disablePrincipal: (principalID) => disablePrincipalConnections(principalID),
   }
 
   async function removeToolboxConnections(toolboxID: string, actorID: string) {
@@ -1458,13 +1460,13 @@ export async function create(deps: Input) {
     await refreshConnections()
   }
 
-  /** Disable or restore every connection owned by one agent principal. */
-  async function setPrincipalConnections(principalID: string, disabled: boolean) {
+  /** Disable every connection owned by one agent principal, for good: only an admin can enable one again. */
+  async function disablePrincipalConnections(principalID: string) {
     await refreshConnections()
     for (const entry of await connectionStore.entries()) {
       const record = entry.value
-      if (record.scope !== "agent" || record.ownerID !== principalID || record.disabled === disabled) continue
-      await connectionStore.update({ ...record, disabled, updatedAt: new Date().toISOString() }, entry.revision)
+      if (record.scope !== "agent" || record.ownerID !== principalID || record.disabled) continue
+      await connectionStore.update({ ...record, disabled: true, updatedAt: new Date().toISOString() }, entry.revision)
     }
     await refreshConnections()
   }
@@ -1487,6 +1489,6 @@ export async function create(deps: Input) {
     pickConnection,
     connectable,
     connectionState,
-    setPrincipalConnections,
+    disablePrincipalConnections,
   }
 }
