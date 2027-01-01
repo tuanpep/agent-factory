@@ -33,7 +33,12 @@ export interface Info {
   description: string
   prompt: string
   /** Parts of `prompt` that the context inspector accounts apart from the other instructions. */
-  promptSections?: { category: "skills" | "knowledge"; text: string }[]
+  promptSections?: {
+    category: "skills" | "knowledge"
+    text: string
+    /** The knowledge bases `text` names, so a run can name only those its account may read. */
+    bases?: { id: string; name: string; description: string }[]
+  }[]
   /** The tools this agent may call. */
   tools: Tool.Info[]
   /** Hidden tools activated through `tool_search` on demand. */

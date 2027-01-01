@@ -93,6 +93,8 @@ export interface Options {
   currentProvider?: (providerID: string) => Promise<Pick<ModelSettings, "kind" | "apiKey" | "baseURL">>
   /** In place of the configured model, for tests. */
   model?: Model.Info
+  /** See `Engine.Options.readableKnowledge`. */
+  readableKnowledge?: Engine.Options["readableKnowledge"]
   /** Long-term memory entries to inject into a run's system prompt. */
   memory?: Engine.MemorySource
   /** Why a run may no longer make tool calls. See `Engine.Options.authorize`. */
@@ -277,6 +279,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     ...(options.authorize ? { authorize: options.authorize } : {}),
     ...(options.mayAnswer ? { mayAnswer: options.mayAnswer } : {}),
     ...(options.ownedWait ? { ownedWait: options.ownedWait } : {}),
+    ...(options.readableKnowledge ? { readableKnowledge: options.readableKnowledge } : {}),
     ...(options.spendTeams ? { spendTeams: options.spendTeams } : {}),
     ...(options.agentRefusal ? { agentRefusal: options.agentRefusal } : {}),
     ...(options.floor ? { floor: options.floor } : {}),
