@@ -57,7 +57,6 @@ async function setup(script: ScriptedModel.Reply[]) {
   await admin.client.settings.update({
     ...(await admin.client.settings.get()),
     defaultAgent: "assistant",
-    titles: false,
   })
   return { admin, member: await person("member"), requests: scripted.requests }
 }
