@@ -118,6 +118,12 @@ export function create(deps: Input): Info {
 
   return {
     async export(query, actor) {
+      // These go into plugin.json as typed. The value is not repeated in the error.
+      const typed = (["name", "version", "description"] as const).filter((field) =>
+        Redact.contains(query[field] ?? "", deps.secretValues(actor)),
+      )
+      if (typed.length)
+        return { errors: typed.map((field) => ({ path: [field], message: "It contains a secret value" })) }
       const refs = new Map(
         query.items.split(",").map((ref) => {
           const [id, version] = ref.split("@") as [string, string?]
