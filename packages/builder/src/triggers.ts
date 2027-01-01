@@ -556,7 +556,9 @@ export function create(deps: Input) {
 
   /** Why the key or trigger that started a run may no longer make tool calls for it. */
   async function runRefusal(run: Run.Info): Promise<string | undefined> {
-    const keyID = run.origin?.kind === "agent_key" || run.origin?.kind === "a2a" ? run.origin.keyID : undefined
+    const origin = run.origin
+    const keyID =
+      origin?.kind === "agent_key" || origin?.kind === "a2a" || origin?.kind === "mcp" ? origin.keyID : undefined
     if (keyID !== undefined) {
       const key = await store.getKey(keyID)
       const expired = !!key?.expiresAt && Date.parse(key.expiresAt) <= Date.now()

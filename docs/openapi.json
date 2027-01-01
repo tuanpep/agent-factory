@@ -3755,6 +3755,10 @@
                     "type": "string",
                     "const": "mcp"
                   },
+                  "keyID": {
+                    "type": "string",
+                    "minLength": 1
+                  },
                   "grantID": {
                     "type": "string",
                     "minLength": 1

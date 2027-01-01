@@ -8,6 +8,7 @@ import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import type { AgentRecord } from "@xone/contracts/agent-record"
 import type { Connection } from "@xone/contracts/connection"
+import type { Run } from "@xone/contracts/run"
 import { Id } from "@xone/contracts/id"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { Access } from "./access"
@@ -566,9 +567,11 @@ export async function create(deps: Input) {
     return run?.principalID ?? null
   }
 
-  function backgroundRun(run: { origin?: { kind: string } } | undefined) {
-    const kind = run?.origin?.kind
-    return kind === "cron" || kind === "webhook" || kind === "agent_key" || kind === "channel"
+  /** Nobody is there to lend their own access. A run an agent key started through MCP or A2A counts. */
+  function backgroundRun(run: { origin?: Run.Origin } | undefined) {
+    const origin = run?.origin
+    if (origin?.kind === "mcp" || origin?.kind === "a2a") return origin.keyID !== undefined
+    return origin?.kind === "cron" || origin?.kind === "webhook" || origin?.kind === "agent_key"
   }
 
   async function pickAgentConnection(
@@ -603,7 +606,8 @@ export async function create(deps: Input) {
     const run = await currentRun(context)
     const acting = run ? agentOf?.(run.agentID) : undefined
     // Background work of an agent that acts as itself never borrows the creator's personal connection.
-    if (acting?.actsAs === "agent" && backgroundRun(run) && mode !== "shared")
+    // A delegated run of such work is still that work, whatever the target agent acts as.
+    if ((acting?.actsAs === "agent" || run?.principalID) && backgroundRun(run) && mode !== "shared")
       return pickAgentConnection(scheme, toolboxID, context)
     const perUser = mode !== "shared"
     const allowShared = typeof mode === "object" && mode.allowShared
