@@ -876,6 +876,9 @@ export async function execute(options: Options): Promise<Store.Outcome> {
     const limit = rules.maxCorrections ?? 1
     const used = Rules.corrections(progress)
     if (progress.verdict?.step !== state.steps) {
+      // The judge is a model call too: a run stopped while its answer was written makes none.
+      const held = await options.authority?.()
+      if (held?.refusal !== undefined) return stop("blocked", held.refusal)
       const verdict = await evaluate(options, state, rules, {
         task,
         answer: "output" in valid ? JSON.stringify(valid.output) : answer,
