@@ -3847,6 +3847,38 @@
                   "kind",
                   "keyID"
                 ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "app"
+                  },
+                  "sourceRunID": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sourceCallID": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "toolboxID": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "kind",
+                  "sourceRunID",
+                  "sourceCallID",
+                  "toolboxID",
+                  "tool"
+                ]
               }
             ]
           },
@@ -4614,6 +4646,10 @@
                         "authSchemeID"
                       ]
                     }
+                  },
+                  "origin": {
+                    "type": "string",
+                    "const": "app"
                   }
                 },
                 "required": [
@@ -4744,6 +4780,10 @@
                         "type": "integer",
                         "minimum": -9007199254740991,
                         "maximum": 9007199254740991
+                      },
+                      "origin": {
+                        "type": "string",
+                        "const": "app"
                       }
                     },
                     "required": [
@@ -5439,7 +5479,24 @@
                         "text"
                       ]
                     }
-                  }
+                  },
+                  "app": {
+                    "type": "object",
+                    "properties": {
+                      "toolboxID": {
+                        "type": "string",
+                        "pattern": "^tbx_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                      },
+                      "resourceHash": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "toolboxID",
+                      "resourceHash"
+                    ]
+                  },
+                  "structuredContent": {}
                 },
                 "required": [
                   "runID",

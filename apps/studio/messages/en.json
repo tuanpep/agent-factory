@@ -2632,7 +2632,8 @@
       "mcpSyncRemoved": "removed",
       "mcpSyncChanged": "changed",
       "mcpSaveFirst": "Save the draft before testing or syncing the MCP source.",
-      "mcpDirtyHint": "Save your draft changes before testing or syncing the MCP source."
+      "mcpDirtyHint": "Save your draft changes before testing or syncing the MCP source.",
+      "mcpAppsFailed": "Some apps could not be read; those tools still work as text"
     },
     "nativeTools": {
       "list_files": "List workspace files",
@@ -3223,7 +3224,24 @@
       },
       "save": "Save settings",
       "saved": "Settings saved.",
-      "failed": "Could not save settings"
+      "failed": "Could not save settings",
+      "apps": {
+        "title": "Interactive apps",
+        "warningTitle": "Needs a security review first",
+        "warning": "An app is code from the server, shown in people's conversations. Turn it on only after your security team has reviewed this feature. Then sync the source and publish.",
+        "enabled": "Show this toolbox's apps in Chat",
+        "hosts": "Hosts the apps may reach",
+        "hostsHint": "One per line, such as https://api.example.com. Only hosts an app also declares are used.",
+        "invalidHosts": "Not an exact https or wss host: {hosts}",
+        "size": "{size} KiB",
+        "declares": "asks to reach {hosts}",
+        "declaresNone": "asks for no host",
+        "review": "Review HTML",
+        "reviewChanges": "Review HTML changes",
+        "save": "Save apps",
+        "saved": "Saved",
+        "failed": "Could not complete"
+      }
     },
     "authSchemes": {
       "title": "Auth schemes",

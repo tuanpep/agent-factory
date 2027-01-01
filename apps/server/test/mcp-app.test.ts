@@ -251,3 +251,24 @@ test("a call an app asks for never reaches a model, and a write waits for the pe
   })
   await expect(ctx.ada.client.run.appCall(run.id, CALL, { name: "refresh" })).rejects.toMatchObject({ status: 404 })
 })
+
+test("the apps origin is off unless set, and refused when it shares a site with Chat or Studio", () => {
+  expect(AppsFrames.configure({}, ["localhost"])).toBeUndefined()
+  const env = { XONE_PUBLIC_URL: "https://chat.example.com", XONE_PUBLIC_ORIGIN: "https://studio.example.org" }
+  for (const origin of [
+    "https://chat.example.com",
+    "https://apps.example.com",
+    "https://example.com:8443",
+    "https://sandbox.example.org",
+  ])
+    expect(() => AppsFrames.configure({ ...env, XONE_APPS_ORIGIN: origin }, [])).toThrow("another site")
+  expect(() => AppsFrames.configure({ XONE_APPS_ORIGIN: "https://apps.example.net" }, [])).toThrow("XONE_PUBLIC_URL")
+  expect(AppsFrames.configure({ ...env, XONE_APPS_ORIGIN: "https://apps.example.net" }, ["api"])).toMatchObject({
+    port: 3004,
+    chatOrigin: "https://chat.example.com",
+    forbiddenHosts: ["api", "apps.example.net", "chat.example.com", "studio.example.org"],
+  })
+  expect(
+    AppsFrames.configure({ XONE_APPS_ORIGIN: "http://127.0.0.1:3004", XONE_PUBLIC_URL: "http://localhost:3000" }, []),
+  ).toBeDefined()
+})

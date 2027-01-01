@@ -1,6 +1,9 @@
 # Interactive MCP Apps in Chat: design
 
-Status: proposed, for security review. Nothing here is built. It covers Linear AGE-59.
+Implemented, off by default, without the security review this design asks for first. Do not turn it on before that
+review: see [../security/mcp-apps.md](../security/mcp-apps.md).
+
+Covers Linear AGE-59. Where the build differs is listed in that guide.
 
 ## Goal
 

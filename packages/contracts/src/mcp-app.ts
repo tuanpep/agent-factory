@@ -6,7 +6,7 @@ import { Id } from "./id"
 
 /**
  * Interactive MCP Apps: an interface a connected MCP server offers for a tool result. Everything an app is or says is
- * hostile input. See docs/mcp-apps.md: the feature is off by default and needs a security review before it is turned on.
+ * hostile input. See docs/security/mcp-apps.md: the feature is off by default and needs a security review before it is turned on.
  */
 
 export const EXTENSION = "io.modelcontextprotocol/ui"

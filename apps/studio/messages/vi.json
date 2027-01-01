@@ -2632,7 +2632,8 @@
       "mcpSyncRemoved": "đã xóa",
       "mcpSyncChanged": "đã thay đổi",
       "mcpSaveFirst": "Lưu bản nháp trước khi kiểm tra hoặc đồng bộ nguồn MCP.",
-      "mcpDirtyHint": "Lưu thay đổi bản nháp trước khi kiểm tra hoặc đồng bộ nguồn MCP."
+      "mcpDirtyHint": "Lưu thay đổi bản nháp trước khi kiểm tra hoặc đồng bộ nguồn MCP.",
+      "mcpAppsFailed": "Không đọc được một số ứng dụng; các công cụ đó vẫn trả về văn bản"
     },
     "nativeTools": {
       "list_files": "Liệt kê tệp trong không gian làm việc",
@@ -3223,7 +3224,24 @@
       },
       "save": "Lưu cài đặt",
       "saved": "Đã lưu cài đặt.",
-      "failed": "Không thể lưu cài đặt"
+      "failed": "Không thể lưu cài đặt",
+      "apps": {
+        "title": "Ứng dụng tương tác",
+        "warningTitle": "Cần đánh giá bảo mật trước",
+        "warning": "Ứng dụng là mã từ máy chủ, hiển thị trong cuộc trò chuyện của mọi người. Chỉ bật sau khi nhóm bảo mật đã đánh giá tính năng này. Sau đó đồng bộ nguồn và xuất bản.",
+        "enabled": "Hiển thị ứng dụng của bộ công cụ này trong Chat",
+        "hosts": "Máy chủ ứng dụng được phép kết nối",
+        "hostsHint": "Mỗi dòng một máy chủ, ví dụ https://api.example.com. Chỉ dùng máy chủ mà ứng dụng cũng khai báo.",
+        "invalidHosts": "Không phải máy chủ https hoặc wss đầy đủ: {hosts}",
+        "size": "{size} KiB",
+        "declares": "yêu cầu kết nối {hosts}",
+        "declaresNone": "không yêu cầu máy chủ nào",
+        "review": "Xem mã HTML",
+        "reviewChanges": "Xem thay đổi HTML",
+        "save": "Lưu ứng dụng",
+        "saved": "Đã lưu",
+        "failed": "Không thực hiện được"
+      }
     },
     "authSchemes": {
       "title": "Lược đồ xác thực",

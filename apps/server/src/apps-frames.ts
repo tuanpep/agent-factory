@@ -6,7 +6,7 @@ import { McpApp } from "@xone/contracts/mcp-app"
 /**
  * The second origin MCP apps are framed on. It serves one thing: the sandbox page that holds an app's frame, with the
  * Content-Security-Policy that frame inherits. It has no session, reads no cookie and reaches no API. Off unless
- * `XONE_APPS_ORIGIN` is set. A security review is required before it is: see docs/mcp-apps.md.
+ * `XONE_APPS_ORIGIN` is set. A security review is required before it is: see docs/security/mcp-apps.md.
  */
 export interface Config {
   /** Public origin of this listener. */

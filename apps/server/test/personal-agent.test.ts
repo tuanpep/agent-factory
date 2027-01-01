@@ -180,7 +180,7 @@ const DECISIONS = {
     agentKey: "list create revoke",
     integration: "list create revoke",
     run: `get artifacts download events agUi agUiRun cancel audit auditExport writes review input scores labelScore
-      evaluations feedback`,
+      evaluations feedback appView appCall`,
     session: "get update tasks saveTasks remove branch upload",
     wait: "get reply",
     permission: "reply",
@@ -250,7 +250,8 @@ const DECISIONS = {
     provider: "list create get update remove",
     catalog: "categories",
     marketplace: "list get add custom",
-    toolbox: `list create update remove validate test testSource syncMcp publish versions version diff deprecate yank
+    toolbox: `apps appResource list create update remove validate test testSource syncMcp publish versions version
+      diff deprecate yank
       undeprecate rollback import sync importManifest export submit reviews approve reject changes openChange change
       updateChange runChecks submitChange approveChange rejectChange rebaseChange maintainers fork`,
     audit: "auth",
