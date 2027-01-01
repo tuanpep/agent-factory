@@ -1,7 +1,7 @@
 export * as RunHost from "./run-host"
 
 import type { Agent } from "@xone/agent/agent"
-import type { Engine } from "@xone/agent/engine"
+import { Engine } from "@xone/agent/engine"
 import type { Host } from "@xone/agent/host"
 import { ModelCapabilities } from "@xone/agent/model/capabilities"
 import { Redact } from "@xone/agent/redact"
@@ -27,6 +27,8 @@ export interface Input {
   maintainers: ReadonlyMap<string, string[]>
   workspaces: Workspaces.Service
   draftRefusal: (pins: readonly Toolbox.ToolPin[], actor: Access.Person) => string | undefined
+  /** Which of these knowledge bases an account may search. */
+  readableKnowledge: NonNullable<Host.Options["readableKnowledge"]>
   /** Why the automation that started a run may no longer make calls with it. */
   runRefusal: (run: Run.Info) => Promise<string | undefined>
   /** Why this agent's state stops a run that is already going. */
@@ -71,11 +73,11 @@ export function create(deps: Input): Host.Options {
 
   /** Why a run may no longer make tool calls: whoever gave it its authority no longer has it. */
   async function authorizeCall(run: Run.Info, approvedBy?: string): Promise<string | undefined> {
-    const background = run.origin?.kind === "cron" || run.origin?.kind === "webhook" || run.origin?.kind === "agent_key"
-    if (run.principalID && background) {
-      const principal = await options.activeUser?.(run.principalID)
+    const account = Engine.actingAlone(run)
+    if (account) {
+      const principal = await options.activeUser?.(account)
       if (options.activeUser && !principal) return "The agent's account is no longer active."
-      if (!workspaces.memberOfAgent(run.agentID, run.principalID))
+      if (!workspaces.memberOfAgent(run.agentID, account))
         return "The agent's account no longer belongs to its workspace."
     } else {
       const user = run.userID === undefined ? undefined : await options.activeUser?.(run.userID)
@@ -108,6 +110,7 @@ export function create(deps: Input): Host.Options {
     currentProvider,
     store: runs,
     authorize: authorizeCall,
+    readableKnowledge: deps.readableKnowledge,
     mayAnswer: (run, responder) =>
       mayAnswer(run, responder, run.principalID ? deps.answersFor?.(run.agentID) : undefined),
     ownedWait: (agentID) => !!deps.answersFor?.(agentID)?.ownerID,

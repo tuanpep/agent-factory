@@ -1891,6 +1891,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       workspaces,
       draftRefusal,
       runRefusal: (run) => automation.runRefusal(run),
+      readableKnowledge: async (baseIDs, userID) =>
+        (await knowledge.toolStore.list({ baseIDs, userID })).map((base) => base.id),
       agentRefusal: (agentID) => agentRecords.api.refusal(agentID, "continue"),
       startRefusal: async (agentID, child) => {
         const refusal = agentRecords.api.refusal(agentID, "start")

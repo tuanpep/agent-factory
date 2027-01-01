@@ -14,6 +14,7 @@ import { Agent } from "./agent"
 import { Input } from "./input"
 import { Output } from "./output"
 import { PermissionPolicy } from "./permission/policy"
+import { Prompts } from "./prompts"
 import { Tool } from "./tool"
 import { ToolSearch } from "./tool/search"
 import { SkillTool } from "./tool/skill"
@@ -88,7 +89,11 @@ export type Compiled =
   | { errors: AgentSpecContract.FieldError[] }
 
 type Path = AgentSpecContract.FieldError["path"]
-type PromptPart = { text: string; label: Sources["promptComponents"][number] }
+type PromptPart = {
+  text: string
+  label: Sources["promptComponents"][number]
+  bases?: NonNullable<Agent.Info["promptSections"]>[number]["bases"]
+}
 
 /** Maps legacy notes tool names in a ruleset's keys to the scoped memory tools that replaced them. */
 export function normalizeRules(rules: Permission.Ruleset): Permission.Ruleset {
@@ -455,14 +460,8 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
   ]
   if (loadable.length) parts.push({ text: SkillTool.prompt(loadable), label: { kind: "skills" } })
   if (knowledgeBases.length && all.some((tool) => tool.name === Knowledge.TOOL_NAMES.search)) {
-    const list = knowledgeBases.map((base) => `- ${base.name}: ${base.description || "(no description)"}`).join("\n")
-    parts.push({
-      text:
-        `Knowledge bases you can search with the \`${Knowledge.TOOL_NAMES.search}\` tool:\n${list}\n` +
-        "When your answer uses a passage from a knowledge base, cite its document name and quote the supporting text " +
-        "so the reader can check the source.",
-      label: { kind: "knowledge" },
-    })
+    const bases = knowledgeBases.map(({ id, name, description }) => ({ id, name, description }))
+    parts.push({ text: Prompts.knowledgeSection(bases), label: { kind: "knowledge" }, bases })
   }
   if (deferred.length)
     parts.push({
@@ -541,8 +540,10 @@ export function compile(spec: AgentSpecContract.Info, catalog: Catalog, defaults
 
 /** The skill and knowledge listings, which the context inspector accounts under their own categories. */
 function sectionsOf(parts: readonly PromptPart[]): Pick<Agent.Info, "promptSections"> {
-  const sections = parts.flatMap(({ text, label }) =>
-    label.kind === "skills" || label.kind === "knowledge" ? [{ category: label.kind, text }] : [],
+  const sections = parts.flatMap(({ text, label, bases }) =>
+    label.kind === "skills" || label.kind === "knowledge"
+      ? [{ category: label.kind, text, ...(bases ? { bases } : {}) }]
+      : [],
   )
   return sections.length ? { promptSections: sections } : {}
 }

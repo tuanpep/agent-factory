@@ -127,6 +127,11 @@ export interface Options {
    * The builder passes the same rule `authorizeCall` uses.
    */
   mayAnswer?: (run: Run.Info, responder: Responder) => boolean | Promise<boolean>
+  /**
+   * Which of these knowledge bases an account may search, for the prompt of a run that acts alone as it (see
+   * `actingAlone`). Unset: such a run's prompt names none.
+   */
+  readableKnowledge?: (baseIDs: readonly string[], userID: string) => Promise<readonly string[]>
   /** True when background asks of this agent wait for a person instead of following `unattendedOnAsk`. */
   ownedWait?: (agentID: string) => boolean
   /** Why this agent may not start a run. `child` is set for a delegated run and names the person it is for. */
@@ -772,6 +777,31 @@ export function create(options: Options) {
     const names = [...agent.tools, ...agent.deferred, { name: ToolSearch.NAME }].map((tool) => tool.name)
     if (new Set(names).size !== names.length) throw new globalThis.Error("Duplicate tool names")
     Tool.registry([...agent.tools, ToolSearch.create(agent.deferred, () => undefined)])
+  }
+
+  /** The agent's prompt, naming only the knowledge bases `account` may search. */
+  async function namingReadable(agent: Agent.Info, account: string) {
+    const section = agent.promptSections?.find((candidate) => candidate.bases)
+    if (!section?.bases) return agent
+    const ids = await options
+      .readableKnowledge?.(
+        section.bases.map((base) => base.id),
+        account,
+      )
+      .catch((cause: unknown): string[] => {
+        console.error(`Could not check the knowledge bases of agent '${agent.id}':`, cause)
+        return []
+      })
+    const bases = section.bases.filter((base) => ids?.includes(base.id))
+    const text = bases.length ? Prompts.knowledgeSection(bases) : ""
+    return {
+      prompt: text
+        ? agent.prompt.replace(section.text, () => text)
+        : agent.prompt.replace(`\n\n${section.text}`, "").replace(section.text, ""),
+      promptSections: agent.promptSections!.flatMap((candidate) =>
+        candidate !== section ? [candidate] : text ? [{ ...section, text, bases }] : [],
+      ),
+    }
   }
 
   /** The agent's tools, plus `tool_search` for deferred tools and `task` when it may delegate. */
@@ -1855,9 +1885,11 @@ export function create(options: Options) {
     // Such a run has no personal memory. What the agent shares stays.
     const memory = account ? { ...(agent.memory ?? Memory.DEFAULT_SETTINGS), scope: "none" as const } : agent.memory
     const systemPrompt = async () => {
-      const prompt = agent.prompt.trim() ? agent.prompt : Prompts.DEFAULT_SYSTEM
+      const instructions = account ? await namingReadable(agent, account) : agent
+      const prompt = instructions.prompt.trim() ? instructions.prompt : Prompts.DEFAULT_SYSTEM
+      const sections = instructions.promptSections
       const sharedAccess = memory?.shared?.access ?? "none"
-      if (!options.memory || (memory?.scope === "none" && sharedAccess === "none")) return { prompt }
+      if (!options.memory || (memory?.scope === "none" && sharedAccess === "none")) return { prompt, sections }
       const recall = memory?.recall
       const budgetChars = recall?.budgetChars ?? Memory.DEFAULT_BUDGET_CHARS
       const mode = recall?.mode ?? Memory.DEFAULT_RECALL.mode
@@ -1883,8 +1915,9 @@ export function create(options: Options) {
         })),
         budgetChars,
       )
-      if (!lines.length) return { prompt }
+      if (!lines.length) return { prompt, sections }
       return {
+        sections,
         prompt: `${prompt}\n\n${Prompts.memorySection(lines.map((entry) => entry.line))}`,
         preferences: lines.map(({ line, entry }) => {
           const { id, pinned } = entry as { id?: string; pinned?: boolean }
@@ -1911,11 +1944,11 @@ export function create(options: Options) {
         if (pending.some((wait) => Date.parse(wait.expiresAt) > now())) pauseSlot(slotRun(info.id))
         return loaded
       })
-      .then(({ prompt, preferences }) =>
+      .then(({ prompt, sections, preferences }) =>
         Loop.execute({
           ...(settings.context ? { context: settings.context } : {}),
           ...(preferences ? { preferences } : {}),
-          ...(agent.promptSections ? { promptSections: agent.promptSections } : {}),
+          ...(sections ? { promptSections: sections } : {}),
           runID: info.id,
           task: info.task,
           agent: agent.name,
