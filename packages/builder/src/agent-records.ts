@@ -24,6 +24,9 @@ export interface Input {
   agents: Pick<AgentStore.Store, "list" | "versions" | "maintainers">
   listAccounts?: () => Promise<Account[]>
   requireAgentRead: (agentID: string, actor: Auth.Actor) => void
+  personalOwner?: (agentID: string) => string | undefined
+  /** Agent names, for the personal agents in the registry. */
+  names?: () => [agentID: string, name: string][]
   serialize: <T>(task: () => Promise<T>) => Promise<T>
   mode: () => "observe" | "enforce"
   recordConfig: (
@@ -94,12 +97,22 @@ export async function create(deps: Input) {
     for (const record of await deps.store.list()) records.set(record.agentID, record)
   }
 
+  /** The record a personal agent starts with: live at once, its owner's, and in the admin registry. */
+  function personalRecord(agentID: string, ownerID: string): AgentRecord.Info {
+    return { ...proposed({ agentID, published: false, ownerID }), scope: "personal", state: "active" }
+  }
+
   async function backfill() {
     const listed = await accounts()
     const agents = await deps.agents.list()
     const live = new Set(agents.map((agent) => agent.id))
     for (const agent of agents) {
       if (records.has(agent.id)) continue
+      const owner = deps.personalOwner?.(agent.id)
+      if (owner !== undefined) {
+        remember(await deps.store.insertIfAbsent(personalRecord(agent.id, owner)))
+        continue
+      }
       const [versions, maintainers] = await Promise.all([
         deps.agents.versions(agent.id),
         deps.agents.maintainers(agent.id),
@@ -126,6 +139,8 @@ export async function create(deps: Input) {
 
   async function opened(agentID: string, published: boolean, actor?: Auth.Actor) {
     if (records.has(agentID)) return records.get(agentID)!
+    const owner = deps.personalOwner?.(agentID)
+    if (owner !== undefined) return remember(await deps.store.insertIfAbsent(personalRecord(agentID, owner)))
     const listed = await accounts()
     const maintainers = actor ? [actor.id] : await deps.agents.maintainers(agentID)
     const ownerFromActor =
@@ -165,6 +180,9 @@ export async function create(deps: Input) {
     const record = records.get(agentID)
     if (!record) return undefined
     if (!actor) return record
+    // Admins see that a personal agent exists. Nobody else but its owner does.
+    if (deps.personalOwner?.(agentID) !== undefined && actor.id !== record.ownerID && !Access.isAdmin(actor))
+      return undefined
     const insider = actor.id === record.ownerID || actor.id === record.backupOwnerID || Access.isAdmin(actor)
     if (!insider) deps.requireAgentRead(agentID, actor)
     // The reason stays with the people who may pause or suspend. Everyone else only sees that the agent stopped.
@@ -233,6 +251,13 @@ export async function create(deps: Input) {
     if (!current) return undefined
     if (!Access.isAdmin(actor) && actor.id !== current.ownerID)
       throw new Access.ForbiddenError("Only the owner or an admin may change this")
+    if (current.scope === "personal") {
+      if (actor.id !== current.ownerID) throw new Access.ForbiddenError("Only its owner may change a personal agent")
+      if (input.ownerID !== undefined || input.backupOwnerID !== undefined || input.listed !== undefined)
+        return {
+          errors: [{ path: ["ownerID"], message: "A personal agent stays with its owner and is never listed" }],
+        }
+    }
     if (input.ownerID !== undefined && !input.ownerID)
       return { errors: [{ path: ["ownerID"], message: "Name the new owner" }] }
     const errors: FieldError[] = []
@@ -352,6 +377,8 @@ export async function create(deps: Input) {
     const current = records.get(agentID)
     if (!current) return undefined
     if (!mayPause(current, actor)) throw new Access.ForbiddenError("You may not change whose access this agent uses")
+    if (current.scope === "personal")
+      return { errors: [{ path: ["actsAs"], message: "A personal agent always uses its owner's own access" }] }
     if (current.state === "offboarded")
       return { errors: [{ path: ["actsAs"], message: "A shut down agent cannot change whose access it uses" }] }
     const principalID =
@@ -410,9 +437,10 @@ export async function create(deps: Input) {
     }
     const moved: AgentRecord.Info[] = []
     const move = async (current: AgentRecord.Info, retry: boolean): Promise<void> => {
-      if (current.ownerID !== userID || current.scope === "personal" || current.state === "offboarded") return
+      if (current.ownerID !== userID || current.state === "offboarded") return
       try {
-        if (active(current.backupOwnerID) && current.backupOwnerID) {
+        // A personal agent never moves to someone else. It is paused below.
+        if (current.scope !== "personal" && active(current.backupOwnerID) && current.backupOwnerID) {
           const saved = remember(
             await deps.store.save(
               {
@@ -503,6 +531,8 @@ export async function create(deps: Input) {
     Access.requireAdmin(actor)
     const current = records.get(agentID)
     if (!current) return undefined
+    if (current.scope === "personal")
+      return { errors: [{ path: ["ownerID"], message: "A personal agent needs no confirmation" }] }
     const ownerID = input.ownerID ?? current.ownerID
     if (!ownerID) return { errors: [{ path: ["ownerID"], message: "Name an owner before confirming" }] }
     const refused = await personError(ownerID, "ownerID")
@@ -543,8 +573,12 @@ export async function create(deps: Input) {
     },
     list: (actor?: Auth.Actor) => {
       if (actor) Access.requireAdmin(actor)
+      const names = new Map(deps.names?.() ?? [])
       return [...records.values()]
         .map((record) => structuredClone(record))
+        .map((record) =>
+          record.scope === "personal" ? { ...record, name: names.get(record.agentID) ?? record.agentID } : record,
+        )
         .toSorted((a, b) => a.agentID.localeCompare(b.agentID))
     },
     people: async (actor?: Auth.Actor) => {

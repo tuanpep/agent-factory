@@ -172,6 +172,8 @@ export const MATRIX: Record<string, Policy> = {
   "agent.directory": "authenticated",
   "agent.requestAccess": "authenticated",
   "agent.accessRequests": "authenticated",
+  "agent.personalRights": "authenticated",
+  "agent.personalDefinition": "admin-recent",
   "agent.create": "admin-recent",
   "agent.suggest": "admin",
   "agent.createDraft": "admin-recent",

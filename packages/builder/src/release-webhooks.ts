@@ -16,6 +16,8 @@ export interface Input {
   /** The environment-backed secret resolver, asked when the server resolver has no value. */
   resolveEnv: (name: string) => string | undefined
   approvedInternalHosts: () => string[]
+  /** Passed to the egress policy of every delivery. */
+  gate: (url: URL) => void
 }
 
 export function create(deps: Input) {
@@ -91,6 +93,7 @@ export function create(deps: Input) {
             policy: {
               allowHosts: [url.hostname],
               approvedInternalHosts: [...approvedInternalHosts(), url.hostname],
+              gate: deps.gate,
             },
             timeoutMs: options.webhookTimeoutMs ?? 5000,
             maxBytes: 8 * 1024,

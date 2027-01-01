@@ -12,6 +12,7 @@ import { TriggerSignature } from "../trigger-signature"
  */
 export function create(options: {
   approvedInternalHosts: () => readonly string[]
+  gate?: (url: URL) => void
   timeoutMs?: number
 }): ChannelPort.Port {
   /** One signed request. `signed` is what the signature covers: the body, or the key a lookup asks about. */
@@ -26,7 +27,11 @@ export function create(options: {
         [Channel.SIGNATURE_HEADER]: TriggerSignature.sign(target.secret, timestamp, signed),
       },
       ...(send ? { body: signed } : {}),
-      policy: { allowHosts: [target.url.hostname], approvedInternalHosts: options.approvedInternalHosts() },
+      policy: {
+        allowHosts: [target.url.hostname],
+        approvedInternalHosts: options.approvedInternalHosts(),
+        gate: options.gate,
+      },
       timeoutMs: options.timeoutMs ?? 5000,
       maxBytes: 8 * 1024,
       maxRedirects: 0,

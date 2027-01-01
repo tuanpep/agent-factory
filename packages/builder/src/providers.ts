@@ -30,6 +30,8 @@ export interface Input {
   retry: () => Settings.Info["retry"]
   profiles: () => Settings.Info["modelProfiles"]
   compactionModel: () => Settings.Info["compaction"]["model"]
+  /** Refuses a call to a service that is not approved for processing, once enforced. */
+  processing: (kind: "model" | "judge", url: string) => void
   specs: () => AgentSpecContract.Info[]
   releaseUsersOf: (id: string) => { name: string }[]
   guardrails: () => Registry.Of<"guardrail">[]
@@ -126,7 +128,7 @@ export async function create(deps: Input) {
   }
 
   /** Resolves a Studio provider and model choice through the Model port. */
-  function model(providerID: string, requestedModel?: string): Model.Info {
+  function model(providerID: string, requestedModel?: string, purpose: "model" | "judge" = "model"): Model.Info {
     const record = providerRecords.get(providerID)
     if (!record) throw new Error(`Unknown model provider '${providerID}'.`)
     const apiKey = providerKeys.get(providerID)
@@ -140,6 +142,7 @@ export async function create(deps: Input) {
       throw new Error(`Model '${modelName}' is not available in provider '${record.info.name}'.`)
     const key = JSON.stringify([
       providerID,
+      purpose,
       apiKey,
       modelName,
       record.info.baseUrl,
@@ -165,8 +168,15 @@ export async function create(deps: Input) {
       id: base.id,
       async generate(request) {
         const current = await currentProvider(providerID)
-        if (current.apiKey === apiKey && current.baseURL === record.info.baseUrl) return base.generate(request)
-        return model(providerID, requestedModel).generate(request)
+        if (current.apiKey !== apiKey || current.baseURL !== record.info.baseUrl)
+          return model(providerID, requestedModel, purpose).generate(request)
+        try {
+          deps.processing(purpose, Provider.endpoint(record.info))
+        } catch (cause) {
+          // A refusal is a decision, not an outage: nothing retries it or switches providers over it.
+          throw new Model.Error("bad_request", message(cause))
+        }
+        return base.generate(request)
       },
     }
     const built = RetryModel.wrap(checked, deps.retry())

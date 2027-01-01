@@ -24,6 +24,7 @@ export interface Input {
   adopt: (entry: Revision.Entry<Settings.Info>) => void
   item: (id: string) => Registry.Item | undefined
   provider: (id: string) => Provider.Info | undefined
+  teamExists: (teamID: string) => boolean
   /** The Builder's write queue. */
   serialize: <T>(task: () => Promise<T>) => Promise<T>
   /** Applies what a saved change needs before agents compile again, such as reconnecting MCP servers. */
@@ -38,6 +39,8 @@ export interface Input {
     target: string,
     version: number | null,
     hash: string | null,
+    contributors?: string[],
+    change?: { before: unknown; after: unknown },
   ) => Promise<unknown>
 }
 
@@ -56,6 +59,13 @@ export function create(deps: Input) {
         if (switchErrors.length) return { errors: switchErrors }
         const compactionErrors = settingCompactionErrors(next.compaction.model)
         if (compactionErrors.length) return { errors: compactionErrors }
+        // Only a newly named team is checked, so a removed team never blocks saving other settings.
+        const unknownTeams = next.personalAgents.teams.flatMap((id, index) =>
+          previous.personalAgents.teams.includes(id) || deps.teamExists(id)
+            ? []
+            : [{ path: ["personalAgents", "teams", index], message: "No team has that ID" }],
+        )
+        if (unknownTeams.length) return { errors: unknownTeams }
         const expectedRevision = input.revision ?? deps.revision()
         let entry: Revision.Entry<Settings.Info>
         try {
@@ -83,6 +93,17 @@ export function create(deps: Input) {
           entry.revision,
           Hash.sha256(entry.value),
         )
+        const teams = { before: previous.personalAgents.teams, after: entry.value.personalAgents.teams }
+        if (Hash.sha256(teams.before) !== Hash.sha256(teams.after))
+          await deps.recordConfig(
+            "config.personal_agents.changed",
+            actor?.id ?? null,
+            "personalAgents",
+            entry.revision,
+            Hash.sha256(entry.value.personalAgents),
+            undefined,
+            { before: { teams: teams.before }, after: { teams: teams.after } },
+          )
         return { ...structuredClone(entry.value), revision: entry.revision }
       }),
     current: () => structuredClone(deps.settings()),

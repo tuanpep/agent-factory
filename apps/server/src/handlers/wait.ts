@@ -20,7 +20,7 @@ export function responderOf(actor: Auth.Actor): Engine.Responder {
  */
 /** Pending requests in workspaces the caller still belongs to. */
 export async function reachableWaits(app: Builder.Info, actor: Auth.Actor, runID?: string, workspaceID?: string) {
-  const waits = await app.engine.pendingWaits(responderOf(actor), runID)
+  const waits = await shared(app, actor, await app.engine.pendingWaits(responderOf(actor), runID))
   if (!app.workspaces.enforced()) return waits
   const reachable = app.workspaces.reach("run", actor, runID === undefined ? workspaceID : undefined)
   return runID === undefined
@@ -31,7 +31,16 @@ export async function reachableWaits(app: Builder.Info, actor: Auth.Actor, runID
 /** One wait, unless its run belongs to a workspace the caller is not in. */
 export async function reachableWait(app: Builder.Info, waitID: string, actor: Auth.Actor) {
   const wait = await app.engine.getWait(waitID, responderOf(actor))
-  return wait && !app.workspaces.hides("run", wait.runID, actor) ? wait : undefined
+  return wait && !app.workspaces.hides("run", wait.runID, actor) && (await shared(app, actor, [wait])).length
+    ? wait
+    : undefined
+}
+
+/** Leaves out the requests of someone else's personal agent, which even an admin may not answer or read. */
+async function shared<T extends { runID: string }>(app: Builder.Info, actor: Auth.Actor, waits: T[]) {
+  if (!app.personalAgents.any() || !waits.length) return waits
+  const runs = await app.engine.store.getRuns([...new Set(waits.map((wait) => wait.runID))])
+  return waits.filter((wait) => !app.personalAgents.hidden(runs.get(wait.runID)?.agentID ?? "", actor.id))
 }
 
 export function waitHandlers(app: Builder.Info) {

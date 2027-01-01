@@ -158,7 +158,7 @@ function json(text: string): unknown {
 
 /** Everything a suggestion needs from the Builder. */
 export interface Input {
-  definitions: Pick<Awaited<ReturnType<typeof Definitions.agents>>, "specs">
+  definitions: Pick<Awaited<ReturnType<typeof Definitions.agents>>, "specs" | "personalOwners">
   workspaces: Workspaces.Service
   toolboxes: {
     list: Builder.Info["toolboxes"]["list"]
@@ -245,7 +245,10 @@ export function create(deps: Input) {
     if ("failed" in response) return { errors: [{ path: ["model"], message: response.failed }] }
     const suggestion = parse(redactText(response.message.content ?? "", redactionValues()), {
       ...asked,
-      taken: [...specs.values()].map((spec) => spec.name),
+      // Only names this person may learn of: shared agents and their own personal ones.
+      taken: [...specs.values()]
+        .filter((spec) => !Access.hiddenFrom(deps.definitions.personalOwners.get(spec.id), actor?.id))
+        .map((spec) => spec.name),
       ...(provider === undefined ? {} : { judge: provider }),
     })
     if (!suggestion) return { errors: [{ path: ["model"], message: "The model returned no usable draft. Try again." }] }

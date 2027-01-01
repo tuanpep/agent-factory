@@ -91,6 +91,12 @@ export interface Input {
 export function create(deps: Input) {
   const { workspaces, compile, serialize, refresh, emitWebhook, recordConfig, releaseRule } = deps
   const { requireAgentMaintainer, requireAgentRead, versionRecordOfAgent, latestVersionOfAgent } = deps
+  /** Maintainers and admins read an agent, except a personal one, which only its owner reads here. */
+  const requireRead = (agentID: string, actor: Auth.Actor) => {
+    if (Access.hiddenFrom(deps.definitions.personalOwners.get(agentID), actor.id))
+      throw new Access.ForbiddenError("No agent with that ID")
+    Access.requireAgentRead(agentMaintainers.get(agentID) ?? [], actor)
+  }
   const { refreshConnections, foreignReferences, freeze, dependentFailure, draftConflict } = deps
   const { specs, specRevisions, agentMaintainers, agentVersionRecords, agentLabels, agentRouting } = deps.definitions
 
@@ -124,12 +130,12 @@ export function create(deps: Input) {
         const stored = await deps.store.versions(id)
         return stored.length ? stored.map(agentVersionSummary) : undefined
       }
-      if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+      if (actor) requireRead(id, actor)
       return (agentVersionRecords.get(id) ?? (await deps.store.versions(id))).map(agentVersionSummary)
     },
     version: async (id, version, actor) => {
       if (!specs.has(id) && actor && !Access.isAdmin(actor)) return undefined
-      if (specs.has(id) && actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+      if (specs.has(id) && actor) requireRead(id, actor)
       const record =
         agentVersionRecords.get(id)?.find((entry) => entry.version === version) ??
         (await deps.store.version(id, version))
@@ -137,7 +143,7 @@ export function create(deps: Input) {
     },
     diff: async (id, from, to, actor) => {
       if (!specs.has(id)) return undefined
-      if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+      if (actor) requireRead(id, actor)
       const [before, after] = await Promise.all([deps.store.version(id, from), deps.store.version(id, to)])
       if (!before || !after) return undefined
       return Revision.diffAgent(before.spec, after.spec)

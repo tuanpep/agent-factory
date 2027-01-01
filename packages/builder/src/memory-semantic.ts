@@ -3,9 +3,11 @@ export * as MemorySemantic from "./memory-semantic"
 import type { Model } from "@xone/agent/model"
 import { OpenAIModel } from "@xone/agent/model/openai"
 import { Memory } from "@xone/contracts/memory"
+import { Provider } from "@xone/contracts/provider"
 import type { Settings } from "@xone/contracts/settings"
 
 import { MemoryStore } from "./memory-store"
+import type { Processing } from "./processing"
 
 export interface Input {
   store: MemoryStore.Store
@@ -14,6 +16,7 @@ export interface Input {
   embedding: () => Settings.Info["memory"]["embedding"]
   /** A model provider with a usable API key. */
   provider: (id: string) => { baseUrl?: string; apiKey: string } | undefined
+  processing?: Processing.Service
 }
 
 /**
@@ -37,10 +40,8 @@ export function create(deps: Input) {
       ...(baseUrl === undefined ? {} : { baseURL: baseUrl }),
       model: setting.model,
     })
-    const built: Model.Embedder = {
-      id: `${setting.provider}/${setting.model}`,
-      embed: (texts) => adapter.embed(texts),
-    }
+    const plain: Model.Embedder = { id: `${setting.provider}/${setting.model}`, embed: (texts) => adapter.embed(texts) }
+    const built = deps.processing?.embedder(plain, Provider.endpoint({ baseUrl })) ?? plain
     embedders.set(key, built)
     return built
   }

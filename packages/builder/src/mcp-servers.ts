@@ -49,13 +49,14 @@ export function pool(
   knownSecrets: readonly string[] | (() => readonly string[]) = [],
   approvedInternalHosts: readonly string[] | (() => readonly string[]) = [],
   saveFile?: McpTools.SaveFile,
+  gate?: (url: URL) => void,
 ): Pool {
   const live = new Map<string, McpTools.Connection | { error: string }>()
   const allowedEnv = () => (typeof allowEnv === "function" ? allowEnv() : allowEnv)
   const known = () => (typeof knownSecrets === "function" ? knownSecrets() : knownSecrets)
   const allowedInternal = () =>
     typeof approvedInternalHosts === "function" ? approvedInternalHosts() : approvedInternalHosts
-  const mcpFetch = HttpFetch.create({ policy: () => ({ approvedInternalHosts: allowedInternal() }) })
+  const mcpFetch = HttpFetch.create({ policy: () => ({ approvedInternalHosts: allowedInternal(), gate }) })
   const secretsList = (extra: readonly string[] = []) =>
     [...new Set([...allowedEnv().map((name) => env[name]), ...known(), ...extra])]
       .filter((value): value is string => typeof value === "string" && value.length > 0)

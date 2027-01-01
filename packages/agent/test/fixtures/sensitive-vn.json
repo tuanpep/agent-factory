@@ -1,0 +1,154 @@
+[
+  {
+    "text": "CCCD: 001203012345 của khách hàng",
+    "expect": {
+      "national_id": ["001203012345"]
+    }
+  },
+  {
+    "text": "Số căn cước công dân 079185004321.",
+    "expect": {
+      "national_id": ["079185004321"]
+    }
+  },
+  {
+    "text": "Vui lòng xác minh 048099123456 trước khi giao",
+    "expect": {
+      "national_id": ["048099123456"]
+    }
+  },
+  {
+    "text": "{\"citizen_id\": \"031090000111\"}",
+    "expect": {
+      "national_id": ["031090000111"]
+    }
+  },
+  {
+    "text": "Hồ sơ 092301987654 đã được duyệt",
+    "expect": {
+      "national_id": ["092301987654"]
+    }
+  },
+  {
+    "text": "CCCD 001 203 012 345",
+    "expect": {
+      "national_id": ["001 203 012 345"]
+    }
+  },
+  {
+    "text": "CMND: 012345678 cấp tại Hà Nội",
+    "expect": {
+      "national_id": ["012345678"]
+    }
+  },
+  {
+    "text": "Số CMND 201234567",
+    "expect": {
+      "national_id": ["201234567"]
+    }
+  },
+  {
+    "text": "chứng minh nhân dân số: 312345678",
+    "expect": {
+      "national_id": ["312345678"]
+    }
+  },
+  {
+    "text": "Chứng minh thư 145678901",
+    "expect": {
+      "national_id": ["145678901"]
+    }
+  },
+  {
+    "text": "Giấy tờ số 245678901 của anh ấy",
+    "expect": {
+      "national_id": ["245678901"]
+    }
+  },
+  {
+    "text": "Hộ chiếu B1234567 còn hạn",
+    "expect": {
+      "national_id": ["B1234567"]
+    }
+  },
+  {
+    "text": "Passport C7654321, quốc tịch Việt Nam",
+    "expect": {
+      "national_id": ["C7654321"]
+    }
+  },
+  {
+    "text": "hộ chiếu số E0000001",
+    "expect": {
+      "national_id": ["E0000001"]
+    }
+  },
+  {
+    "text": "hộ chiếu b7654321",
+    "expect": {
+      "national_id": ["b7654321"]
+    }
+  },
+  {
+    "text": "SSN 123-45-6789",
+    "expect": {
+      "national_id": ["123-45-6789"]
+    }
+  },
+  {
+    "text": "NI number AB123456C",
+    "expect": {
+      "national_id": ["AB123456C"]
+    }
+  },
+  {
+    "text": "Gọi 0912 345 678 sau giờ làm",
+    "expect": {
+      "phone": ["0912 345 678"]
+    }
+  },
+  {
+    "text": "Liên hệ +84 98 765 4321",
+    "expect": {
+      "phone": ["+84 98 765 4321"]
+    }
+  },
+  {
+    "text": "Email: nguyen.thu.thao@example.vn",
+    "expect": {
+      "email": ["nguyen.thu.thao@example.vn"]
+    }
+  },
+  {
+    "text": "Tổng tiền 3.000.000 VND cho chuyến đi nội địa",
+    "expect": {}
+  },
+  {
+    "text": "Đơn hàng DH-20260101-0042 đã giao",
+    "expect": {}
+  },
+  {
+    "text": "Phiên bản 2.14.3 phát hành ngày 2026-01-15",
+    "expect": {}
+  },
+  {
+    "text": "Mã sản phẩm B123456 và lô A1234567",
+    "expect": {}
+  },
+  {
+    "text": "Số hợp đồng 123456789 ký hôm qua",
+    "expect": {}
+  },
+  {
+    "text": "Tài khoản nội bộ 999012345678 không phải giấy tờ",
+    "expect": {}
+  },
+  {
+    "text": "Mã vận đơn 045612378901 đang trên đường",
+    "expect": {}
+  },
+  {
+    "text": "Cần 12 người trong 30 ngày",
+    "expect": {}
+  }
+]

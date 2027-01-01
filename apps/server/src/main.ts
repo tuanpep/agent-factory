@@ -197,6 +197,7 @@ const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(
   scores: application.builder.scores,
   providers: application.builder.providers,
   settings: application.builder.settings,
+  content: (endpoint) => application.builder.processing.allows("telemetry", endpoint),
 })
 const app = application.builder
 activeApp = app

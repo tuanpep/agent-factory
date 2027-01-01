@@ -84,7 +84,10 @@ export interface Store {
   list(): Promise<AgentSpec.Info[]>
   /** The same definitions with the optimistic revision each was read at. */
   entries(): Promise<Revision.Entry<AgentSpec.Info>[]>
-  create(spec: AgentSpec.Info): Promise<Revision.Entry<AgentSpec.Info>>
+  /** `personalOwnerID` makes it a personal agent, whose name is unique only among that person's. */
+  create(spec: AgentSpec.Info, personalOwnerID?: string): Promise<Revision.Entry<AgentSpec.Info>>
+  /** Each personal agent and its owner, retired ones included: their runs stay private. */
+  personalOwners(): Promise<[agentID: string, ownerID: string][]>
   /** Compare-and-swap on `expectedRevision`; throws `Revision.ConflictError` with the latest entry when stale. */
   update(spec: AgentSpec.Info, expectedRevision: number): Promise<Revision.Entry<AgentSpec.Info>>
   /** Saves the draft spec without publishing a version. Compare-and-swap when `expectedRevision` is given. */
@@ -251,6 +254,7 @@ export function memory(): Store {
   const templateRecords = new Map<string, AgentTemplate.Record>()
   const reports = new Map<string, AgentRelease.Report[]>()
   const retired = new Set<string>()
+  const owners = new Map<string, string>()
   const editorLog = new Map<string, Editor[]>()
   const live = (id: string) => records.has(id) && !retired.has(id)
   const clone = (entry: { value: AgentSpec.Info; revision: number }): Revision.Entry<AgentSpec.Info> => ({
@@ -279,7 +283,9 @@ export function memory(): Store {
     list: async () =>
       [...records.entries()].filter(([id]) => !retired.has(id)).map(([, entry]) => structuredClone(entry.value)),
     entries: async () => [...records.entries()].filter(([id]) => !retired.has(id)).map(([, entry]) => clone(entry)),
-    async create(spec) {
+    personalOwners: async () => [...owners],
+    async create(spec, personalOwnerID) {
+      if (personalOwnerID) owners.set(spec.id, personalOwnerID)
       const now = new Date().toISOString()
       const entry = { value: structuredClone(spec), revision: 1, createdAt: now, updatedAt: now }
       records.set(spec.id, entry)

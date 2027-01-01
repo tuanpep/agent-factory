@@ -124,3 +124,59 @@ it("saves the run limits, an empty field as no limit", async () => {
     ),
   );
 });
+
+it("saves an approved processing location, observing by default", async () => {
+  const settings = { ...Settings.Info.parse({}), revision: 3 };
+  mocks.get.mockResolvedValue(settings);
+  mocks.update.mockResolvedValue(settings);
+  render(<SettingsPage />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Add service" }));
+  fireEvent.change(screen.getByRole("textbox", { name: /^Host/ }), {
+    target: { value: "models.internal:8080" },
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: /^Location/ }), {
+    target: { value: "Vietnam" },
+  });
+  fireEvent.click(screen.getByRole("switch", { name: "Approved" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+  await waitFor(() =>
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        processing: {
+          mode: "observe",
+          services: [
+            {
+              host: "models.internal:8080",
+              location: "Vietnam",
+              approved: true,
+            },
+          ],
+        },
+      }),
+    ),
+  );
+});
+
+it("saves the sensitive data policy, observing by default", async () => {
+  const settings = { ...Settings.Info.parse({}), revision: 3 };
+  mocks.get.mockResolvedValue(settings);
+  mocks.update.mockResolvedValue(settings);
+  render(<SettingsPage />);
+
+  fireEvent.click(await screen.findByRole("checkbox", { name: "IBAN" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+  await waitFor(() =>
+    expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sensitiveData: {
+          mode: "observe",
+          action: "redact",
+          types: ["email", "phone", "card", "national_id"],
+        },
+      }),
+    ),
+  );
+});

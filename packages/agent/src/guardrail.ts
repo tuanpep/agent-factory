@@ -137,6 +137,29 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
+/**
+ * National ID formats by country. To add one, add a row: a global regex whose repetitions and lookbehind are bounded,
+ * so streamed output can still be screened, plus invented examples in `test/fixtures`.
+ */
+export const NATIONAL_IDS: readonly { country: string; name: string; pattern: RegExp }[] = [
+  { country: "US", name: "Social Security number", pattern: /\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b/g },
+  { country: "GB", name: "National Insurance number", pattern: /\b[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z]\d{6}[A-D]\b/gi },
+  // Citizen ID (CCCD): a province code of 001 to 096, then nine digits.
+  { country: "VN", name: "Citizen identity card", pattern: /\b0(?:0[1-9]|[1-8]\d|9[0-6])\d{9}\b/g },
+  // The old nine-digit card says nothing about itself, so it counts only after its label.
+  {
+    country: "VN",
+    name: "Identity card",
+    pattern: /(?<=(?:CMND|CMT|chứng minh(?: nhân dân| thư)?)(?:\s{1,2}số)?\s{0,2}[:#]?\s{0,2})\d{9}\b/gi,
+  },
+  { country: "VN", name: "Passport", pattern: /\b[BCE]\d{7}\b/g },
+]
+
+/** Which kinds of personal data the text holds. Never the matched values. */
+export function piiFound(content: string, types: readonly Contract.PiiType[]): Contract.PiiType[] {
+  return [...piiMatches(content, types).keys()]
+}
+
 /** Finds PII in a fixed order so card and national IDs are handled before the broader phone pattern. */
 function piiMatches(content: string, types: readonly Contract.PiiType[]): Map<Contract.PiiType, string[]> {
   const found = new Map<Contract.PiiType, string[]>()
@@ -148,8 +171,7 @@ function piiMatches(content: string, types: readonly Contract.PiiType[]): Map<Co
   collect("email", /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)
   collect("iban", /\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/gi, validIban)
   collect("card", /\b(?:\d[ -]?){12,18}\d\b/g, validCard)
-  collect("national_id", /\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b/g)
-  collect("national_id", /\b[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z]\d{6}[A-D]\b/gi)
+  for (const format of NATIONAL_IDS) collect("national_id", format.pattern)
   collect(
     "phone",
     /(?<![A-Za-z0-9])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})(?:[\s.-]?\d{2,4}){2,4}(?![A-Za-z0-9])/g,
@@ -162,10 +184,7 @@ const PII_PATTERNS: Record<Contract.PiiType, readonly RegExp[]> = {
   email: [/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi],
   iban: [/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/gi],
   card: [/\b(?:\d[ -]?){12,18}\d\b/g],
-  national_id: [
-    /\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b/g,
-    /\b[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z]\d{6}[A-D]\b/gi,
-  ],
+  national_id: NATIONAL_IDS.map((format) => format.pattern),
   phone: [/(?<![A-Za-z0-9])(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{2,4})(?:[\s.-]?\d{2,4}){2,4}(?![A-Za-z0-9])/g],
 }
 
@@ -965,10 +984,7 @@ function patternScan(
   const flags = spec.caseSensitive ? "g" : "gi"
   const cutWindow = final
     ? window.length
-    : matchers.reduce(
-        (cut, matcher) => Math.min(cut, window.length - matcher.width - matcher.after + 1),
-        window.length,
-      )
+    : matchers.reduce((cut, matcher) => Math.min(cut, window.length - matcher.width - matcher.after + 1), window.length)
   const ranges: Range[] = []
   for (const matcher of matchers) {
     const expression = new RegExp(matcher.source, flags)
@@ -995,8 +1011,7 @@ function piiScan(spec: Contract.PiiSpec, window: string, offset: number, final: 
     for (const type of spec.types) {
       if (type === "email") continue
       for (const shape of PII_SHAPES[type]) {
-        if (Number.isFinite(shape.width))
-          cutWindow = Math.min(cutWindow, window.length - shape.width - shape.after + 1)
+        if (Number.isFinite(shape.width)) cutWindow = Math.min(cutWindow, window.length - shape.width - shape.after + 1)
       }
     }
   }
@@ -1043,8 +1058,7 @@ function secretsScan(
     }
     if (spec.formats.includes("aws")) {
       for (const shape of SECRET_SHAPES.aws) {
-        if (Number.isFinite(shape.width))
-          cutWindow = Math.min(cutWindow, window.length - shape.width - shape.after + 1)
+        if (Number.isFinite(shape.width)) cutWindow = Math.min(cutWindow, window.length - shape.width - shape.after + 1)
       }
     }
     if (spec.formats.includes("private_key")) {
