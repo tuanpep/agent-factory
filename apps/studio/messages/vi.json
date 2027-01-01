@@ -78,7 +78,8 @@
       "members": "Thành viên",
       "teams": "Nhóm",
       "workspaceSecrets": "Bí mật không gian",
-      "audit": "Nhật ký"
+      "audit": "Nhật ký",
+      "spend": "Chi tiêu"
     },
     "groups": {
       "overview": "Tổng quan",
@@ -4160,7 +4161,8 @@
     "groups": {
       "user": "Người dùng",
       "agent": "Trợ lý",
-      "model": "Mô hình"
+      "model": "Mô hình",
+      "team": "Nhóm"
     },
     "totals": {
       "runs": "Lượt chạy",
@@ -4194,7 +4196,8 @@
       "agent_key": "Khóa trợ lý",
       "mcp": "MCP",
       "a2a": "A2A"
-    }
+    },
+    "noTeam": "Không thuộc nhóm"
   },
   "Security": {
     "title": "Bảo mật",
@@ -4662,5 +4665,52 @@
     "remove": "Gỡ",
     "removeNamed": "Gỡ {name}, kết nối lúc {time}",
     "confirm": "{name} sẽ mất quyền truy cập ngay. Muốn kết nối lại, ứng dụng phải hỏi bạn lần nữa."
+  },
+  "Spend": {
+    "title": "Chi tiêu",
+    "hint": "Hạn mức tính bằng đô la Mỹ theo ngày và tháng UTC. Mọi hạn mức áp dụng cho một lượt chạy đều có hiệu lực, hạn mức chặt nhất sẽ dừng lượt chạy. Lượt đang chạy có thể vượt hạn mức tối đa một bước.",
+    "company": "Toàn công ty",
+    "everyPerson": "Mọi người (mặc định)",
+    "everyAgent": "Mọi trợ lý (mặc định)",
+    "noTeam": "Không thuộc nhóm",
+    "noLimit": "Không giới hạn",
+    "own": "Đặt riêng",
+    "perDay": "{value} mỗi ngày",
+    "perMonth": "{value} mỗi tháng",
+    "daily": "Mỗi ngày",
+    "monthly": "Mỗi tháng",
+    "edit": "Đặt hạn mức",
+    "editTitle": "Hạn mức cho {name}",
+    "editHint": "Để trống là không giới hạn. Người hoặc trợ lý để trống sẽ dùng mức mặc định.",
+    "save": "Lưu",
+    "cancel": "Hủy",
+    "columns": {
+      "name": "Tên",
+      "limit": "Hạn mức",
+      "day": "Đã chi hôm nay",
+      "month": "Đã chi tháng này",
+      "left": "Còn lại",
+      "status": "Trạng thái",
+      "action": "Thay đổi"
+    },
+    "status": {
+      "warning": "Sắp đến hạn mức",
+      "over": "Vượt hạn mức"
+    },
+    "sections": {
+      "company": "Công ty và mặc định",
+      "teams": "Nhóm",
+      "agents": "Trợ lý",
+      "people": "Người dùng"
+    },
+    "teamHint": "Chi tiêu của nhóm là số tiền những người do nhóm chi trả đã dùng.",
+    "agentHint": "Chi tiêu của trợ lý gồm cả phần nó giao cho trợ lý khác.",
+    "payingTeam": "Nhóm chi trả cho {name}",
+    "addAgent": "Đặt hạn mức cho trợ lý",
+    "addPerson": "Đặt hạn mức cho một người",
+    "warnAt": "Cảnh báo ở mức",
+    "warnHint": "Quản trị viên và chủ sở hữu nhận thông báo trong Hộp thư khi đạt tỷ lệ này của hạn mức.",
+    "unowned": "{value} trong tháng này do lịch chạy và webhook sử dụng. Không người hay nhóm nào chi trả.",
+    "empty": "Chưa có chi tiêu."
   }
 }

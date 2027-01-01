@@ -341,6 +341,8 @@ export const MATRIX: Record<string, Policy> = {
 
   "usage.get": "authenticated",
 
+  "spend.get": "admin",
+
   "settings.get": "authenticated",
   "settings.update": "admin-recent",
   "settings.ceiling": "authenticated",

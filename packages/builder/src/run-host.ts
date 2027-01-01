@@ -109,6 +109,7 @@ export function create(deps: Input): Host.Options {
     mayAnswer: (run, responder) =>
       mayAnswer(run, responder, run.principalID ? deps.answersFor?.(run.agentID) : undefined),
     ownedWait: (agentID) => !!deps.answersFor?.(agentID)?.ownerID,
+    spendTeams: () => workspaces.allTeams(),
     ...(deps.startRefusal ? { agentRefusal: deps.startRefusal } : {}),
     approveSwitch: async (input) =>
       ProviderSwitch.refusal({

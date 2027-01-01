@@ -78,7 +78,8 @@
       "members": "Members",
       "teams": "Teams",
       "workspaceSecrets": "Workspace secrets",
-      "audit": "Audit"
+      "audit": "Audit",
+      "spend": "Spend"
     },
     "groups": {
       "overview": "Overview",
@@ -4160,7 +4161,8 @@
     "groups": {
       "user": "User",
       "agent": "Agent",
-      "model": "Model"
+      "model": "Model",
+      "team": "Team"
     },
     "totals": {
       "runs": "Runs",
@@ -4194,7 +4196,8 @@
       "agent_key": "Agent key",
       "mcp": "MCP",
       "a2a": "A2A"
-    }
+    },
+    "noTeam": "No team"
   },
   "Security": {
     "title": "Security",
@@ -4662,5 +4665,52 @@
     "remove": "Remove",
     "removeNamed": "Remove {name}, connected {time}",
     "confirm": "{name} loses access at once. To reconnect, it has to ask you again."
+  },
+  "Spend": {
+    "title": "Spend",
+    "hint": "Limits are in US dollars per UTC day and month. Every limit that applies to a run holds, and the strictest one stops it. A running run can pass a limit by at most one step.",
+    "company": "The company",
+    "everyPerson": "Every person (default)",
+    "everyAgent": "Every agent (default)",
+    "noTeam": "No team",
+    "noLimit": "No limit",
+    "own": "Set for this one",
+    "perDay": "{value} a day",
+    "perMonth": "{value} a month",
+    "daily": "A day",
+    "monthly": "A month",
+    "edit": "Set limit",
+    "editTitle": "Limit for {name}",
+    "editHint": "Leave a field blank for no limit. A person or agent left blank keeps the default.",
+    "save": "Save",
+    "cancel": "Cancel",
+    "columns": {
+      "name": "Name",
+      "limit": "Limit",
+      "day": "Spent today",
+      "month": "Spent this month",
+      "left": "Left",
+      "status": "Status",
+      "action": "Change"
+    },
+    "status": {
+      "warning": "Close to the limit",
+      "over": "Over the limit"
+    },
+    "sections": {
+      "company": "Company and defaults",
+      "teams": "Teams",
+      "agents": "Agents",
+      "people": "People"
+    },
+    "teamHint": "A team's spend is what the people it pays for have spent.",
+    "agentHint": "An agent's spend includes what it delegated to other agents.",
+    "payingTeam": "Team that pays for {name}",
+    "addAgent": "Set a limit for an agent",
+    "addPerson": "Set a limit for a person",
+    "warnAt": "Warn at",
+    "warnHint": "The admins and the owner get an Inbox notice at this share of a limit.",
+    "unowned": "{value} this month was spent by schedules and webhooks. No person or team pays it.",
+    "empty": "Nothing spent yet."
   }
 }

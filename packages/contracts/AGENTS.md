@@ -24,6 +24,7 @@ parsing and framing.
 | `artifact.ts`          | `Artifact.Info`: metadata returned for a ready run artifact.                                                                                                                                    |
 | `session.ts`           | `Session.Info`, `Session.CreateInput`, `UpdateInput`, `ListQuery`, `Page`.                                                                                                                      |
 | `task-list.ts`         | `TaskList.Value`, `Info`: a session's objective and ordered items, with their limits.                                                                                                           |
+| `spend.ts`             | `Spend.limits`, `payingTeam` and `total`: which spending limits hold a run and what counts, shared by the engine and the report; `Spend.Report`.                                                |
 | `search.ts`            | `Search.Query`, `Search.Result`: matching conversations, agents and files for the sidebar search.                                                                                               |
 | `permission.ts`        | `Action`, `Ruleset`, `Request`, `Reply` (`once`, `always`, `reject`), `ReplyInput`, `SavedRule`.                                                                                                |
 | `inbox.ts`             | `Inbox.Info`, `Query`, `Page`, `Count`: a person's pointer to a wait, approval or finished run, with read state and no message text.                                                            |
