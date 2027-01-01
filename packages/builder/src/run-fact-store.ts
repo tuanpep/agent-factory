@@ -12,6 +12,8 @@ export interface Store {
   revisions(runID: string): Promise<RunFact.Info[]>
   /** The latest revision of each matching run, newest run first, at most `limit`. */
   list(query: Omit<RunFact.Query, "runID" | "limit">, limit: number): Promise<RunFact.Info[]>
+  /** When each agent last finished a run that was not a test. */
+  lastUsed(): Promise<Map<string, string>>
   close(): Promise<void>
 }
 
@@ -47,6 +49,14 @@ export function memory(): Store {
         )
         .slice(0, limit)
         .map((fact) => structuredClone(fact)),
+    lastUsed: async () => {
+      const found = new Map<string, string>()
+      for (const fact of [...runs.values()].flat()) {
+        if (fact.workClass === "test") continue
+        if (fact.finishedAt > (found.get(fact.agentID) ?? "")) found.set(fact.agentID, fact.finishedAt)
+      }
+      return found
+    },
     close: async () => {},
   }
 }

@@ -45,6 +45,10 @@ export const Info = z.object({
    * appears. Seeing it does not let them run it.
    */
   listed: z.boolean().default(false),
+  /** Whether the agent is offered on the MCP endpoint. An admin may switch it off. */
+  mcp: z.boolean().default(true),
+  /** Whether the agent is offered on the A2A endpoint. An admin may switch it off. */
+  a2a: z.boolean().default(true),
   revision: z.number().int().positive(),
 })
 export type Info = z.infer<typeof Info>
@@ -98,6 +102,16 @@ export const LifecycleInput = z.object({
   expectedRevision: z.number().int().positive(),
 })
 export type LifecycleInput = z.infer<typeof LifecycleInput>
+
+/** Switch the MCP or A2A endpoint of one agent on or off. Admins only. */
+export const ExposureInput = z
+  .object({
+    mcp: z.boolean().optional(),
+    a2a: z.boolean().optional(),
+    expectedRevision: z.number().int().positive(),
+  })
+  .refine((input) => input.mcp !== undefined || input.a2a !== undefined, { message: "Change MCP or A2A" })
+export type ExposureInput = z.infer<typeof ExposureInput>
 
 /** Admin sets the tier. Tightening applies at once; loosening waits for the next release. */
 export const TierInput = z.object({

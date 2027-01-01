@@ -48,6 +48,8 @@ export interface Store {
   /** Removes every trigger and API key belonging to a deleted agent. */
   removeForAgent(agentID: string): Promise<void>
 
+  /** The agents that have an enabled trigger, and those with a key that still works at `now`. */
+  reachable(now: string): Promise<{ triggers: string[]; keys: string[] }>
   listKeys(agentID: string): Promise<Trigger.Key[]>
   getKey(id: string): Promise<Trigger.Key | undefined>
   createKey(key: Trigger.Key, tokenHash: string): Promise<Trigger.Key>
@@ -148,6 +150,22 @@ export function memory(): Store {
       for (const [id, binding] of bindings) if (binding.agentID === agentID) bindings.delete(id)
     },
 
+    reachable: async (now) => ({
+      triggers: [
+        ...new Set(
+          [...triggers.values()]
+            .filter((entry) => entry.value.trigger.enabled)
+            .map((entry) => entry.value.trigger.agentID),
+        ),
+      ],
+      keys: [
+        ...new Set(
+          [...keys.values()]
+            .filter(({ key }) => key.revokedAt === null && (!key.expiresAt || key.expiresAt > now))
+            .map(({ key }) => key.agentID),
+        ),
+      ],
+    }),
     listKeys: async (agentID) =>
       [...keys.values()]
         .map((entry) => entry.key)

@@ -70,6 +70,11 @@ export function connect(sql: SQL): Store {
         ORDER BY f.run_id DESC LIMIT ${limit}`
       return rows.map(read)
     },
+    async lastUsed() {
+      const rows: { agent_id: string; at: string }[] = await sql`SELECT agent_id, max(finished_at) AS at FROM run_fact
+        WHERE data->>'workClass' <> 'test' GROUP BY agent_id`
+      return new Map(rows.map((row) => [row.agent_id, row.at]))
+    },
     close: async () => {},
   }
 }

@@ -61,6 +61,8 @@ export function proposed(input: { agentID: string; published: boolean; ownerID: 
     lastUsedAt: null,
     statusReason: null,
     listed: false,
+    mcp: true,
+    a2a: true,
     revision: 1,
   }
 }
@@ -499,6 +501,37 @@ export async function create(deps: Input) {
     }
   }
 
+  async function setExposure(agentID: string, input: AgentRecord.ExposureInput, actor: Auth.Actor) {
+    Access.requireAdmin(actor)
+    const current = records.get(agentID)
+    if (!current) return undefined
+    try {
+      const saved = remember(
+        await deps.store.save(
+          { ...current, mcp: input.mcp ?? current.mcp, a2a: input.a2a ?? current.a2a },
+          input.expectedRevision,
+        ),
+      )
+      await deps.recordConfig(
+        "config.agent.exposure_changed",
+        actor.id,
+        agentID,
+        saved.revision,
+        Hash.sha256({ mcp: saved.mcp, a2a: saved.a2a }),
+      )
+      return saved
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      await load()
+      return {
+        conflict: {
+          fields: [{ path: ["expectedRevision"], message: "The record changed; reload and retry." }],
+          current: records.get(agentID),
+        },
+      }
+    }
+  }
+
   async function confirm(agentID: string, input: AgentRecord.ConfirmInput, actor: Auth.Actor) {
     Access.requireAdmin(actor)
     const current = records.get(agentID)
@@ -562,6 +595,8 @@ export async function create(deps: Input) {
       deps.serialize(() => setActsAs(agentID, input, actor)),
     prepareCreate,
     applyCreate,
+    setExposure: (agentID: string, input: AgentRecord.ExposureInput, actor: Auth.Actor) =>
+      deps.serialize(() => setExposure(agentID, input, actor)),
     pause: (agentID: string, input: AgentRecord.LifecycleInput, actor: Auth.Actor) =>
       deps.serialize(() =>
         changeState(

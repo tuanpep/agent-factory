@@ -4,6 +4,7 @@ import {
   IconShieldCheck,
   IconPlugConnected,
   IconReportMoney,
+  IconRobot,
   IconSettings,
   IconShield,
   IconUserCog,
@@ -104,6 +105,11 @@ export function adminNavigation(user: NavUser): NavigationGroup[] {
       key: "policies",
       labelKey: "policies",
       items: [
+        {
+          href: "/admin/agents",
+          label: "agents",
+          icon: IconRobot,
+        },
         {
           href: "/admin/ceiling",
           label: "limits",

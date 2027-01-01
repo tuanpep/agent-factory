@@ -1169,7 +1169,8 @@
           "listed_changed": "Đổi hiển thị trong danh mục",
           "access_requested": "Xin quyền dùng",
           "access_approved": "Duyệt yêu cầu quyền dùng",
-          "access_declined": "Từ chối yêu cầu quyền dùng"
+          "access_declined": "Từ chối yêu cầu quyền dùng",
+          "exposure_changed": "Đã đổi điểm truy cập của agent"
         },
         "trigger": {
           "created": "Tạo bộ kích hoạt",
@@ -4242,7 +4243,12 @@
       "mcp": "MCP",
       "a2a": "A2A"
     },
-    "noTeam": "Không thuộc nhóm"
+    "noTeam": "Không thuộc nhóm",
+    "period": "Thời gian",
+    "periods": {
+      "all": "Toàn bộ",
+      "month": "Tháng này"
+    }
   },
   "Security": {
     "title": "Bảo mật",
@@ -4757,5 +4763,91 @@
     "warnHint": "Quản trị viên và chủ sở hữu nhận thông báo trong Hộp thư khi đạt tỷ lệ này của hạn mức.",
     "unowned": "{value} trong tháng này do lịch chạy và webhook sử dụng. Không người hay nhóm nào chi trả.",
     "empty": "Chưa có chi tiêu."
+  },
+  "AgentRegistry": {
+    "title": "Agent",
+    "description": "Tất cả agent, người chịu trách nhiệm, chi phí tháng này và nơi có thể truy cập.",
+    "search": "Tìm theo tên",
+    "export": "Xuất danh sách",
+    "filtersLabel": "Chỉ hiện",
+    "count": "Đang hiện {number} trên {total} agent",
+    "never": "Chưa bao giờ",
+    "notSet": "Chưa đặt",
+    "noOwner": "Chưa có chủ sở hữu",
+    "ownerDisabled": "Chủ sở hữu bị vô hiệu hóa",
+    "unconfirmed": "Chưa xác nhận chủ sở hữu",
+    "noTier": "Chưa xếp mức",
+    "notPublished": "Chưa phát hành",
+    "actionsFor": "Thao tác cho {name}",
+    "newOwner": "Chủ sở hữu mới",
+    "reason": "Lý do",
+    "cancel": "Hủy",
+    "columns": {
+      "name": "Agent",
+      "owner": "Chủ sở hữu",
+      "scope": "Phạm vi",
+      "state": "Trạng thái",
+      "tier": "Mức rủi ro",
+      "lastUsed": "Dùng lần cuối",
+      "spend": "Chi phí tháng này",
+      "review": "Lần rà soát tới",
+      "reach": "Truy cập qua",
+      "actions": "Thao tác"
+    },
+    "filters": {
+      "noOwner": "Chưa có chủ sở hữu",
+      "disabledOwner": "Chủ sở hữu bị vô hiệu hóa",
+      "unconfirmed": "Chưa xác nhận chủ sở hữu",
+      "paused": "Đang tạm dừng",
+      "reviewOverdue": "Quá hạn rà soát",
+      "unused": "Không dùng trong 90 ngày"
+    },
+    "scopes": {
+      "personal": "Cá nhân",
+      "team": "Nhóm",
+      "company": "Công ty"
+    },
+    "states": {
+      "configuring": "Đang cấu hình",
+      "probation": "Đang thử việc",
+      "active": "Đang hoạt động",
+      "paused": "Tạm dừng",
+      "suspended": "Đình chỉ",
+      "offboarding": "Đang ngừng",
+      "offboarded": "Đã ngừng"
+    },
+    "tiers": {
+      "read-only": "Chỉ đọc",
+      "assisted": "Có hỗ trợ",
+      "sensitive": "Nhạy cảm"
+    },
+    "reach": {
+      "chat": "Chat",
+      "schedules": "Lịch và webhook",
+      "keys": "Khóa API",
+      "channels": "Kênh",
+      "mcp": "MCP",
+      "a2a": "A2A",
+      "mcpOff": "MCP (đang tắt cho tất cả)",
+      "a2aOff": "A2A (đang tắt cho tất cả)"
+    },
+    "switch": {
+      "mcp": "MCP cho {name}",
+      "a2a": "A2A cho {name}"
+    },
+    "changes": {
+      "pause": "Tạm dừng",
+      "resume": "Tiếp tục",
+      "suspend": "Đình chỉ",
+      "lift": "Bỏ đình chỉ",
+      "owner": "Giao chủ sở hữu"
+    },
+    "titles": {
+      "pause": "Tạm dừng {name}",
+      "resume": "Tiếp tục {name}",
+      "suspend": "Đình chỉ {name}",
+      "lift": "Bỏ đình chỉ {name}",
+      "owner": "Giao chủ sở hữu cho {name}"
+    }
   }
 }

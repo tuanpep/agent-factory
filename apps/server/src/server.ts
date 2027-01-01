@@ -582,7 +582,7 @@ export function create(
       .route("/", keyringHandlers(app, { stores: sealedStores, box: secretBox, audit }))
       .route("/", memoryHandlers(app))
       .route("/", knowledgeHandlers(app))
-      .route("/", agentHandlers(app, identity))
+      .route("/", agentHandlers(app, identity, channels))
       .route("/", triggerHandlers(app, identity))
       .route("/", integrationHandlers(app))
       .route("/", channelHandlers(channels, app))

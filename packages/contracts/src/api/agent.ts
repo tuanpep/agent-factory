@@ -7,6 +7,7 @@ import { Agent } from "../agent"
 import { AgentDirectory } from "../agent-directory"
 import { AgentGrant } from "../agent-grant"
 import { AgentRecord } from "../agent-record"
+import { AgentRegistry } from "../agent-registry"
 import { Id } from "../id"
 import { AgentPreview } from "../agent-preview"
 import { AgentRelease } from "../agent-release"
@@ -288,6 +289,15 @@ export const agent = {
     method: "GET",
     path: "/api/agent-records",
     response: z.array(AgentRecord.Info),
+  },
+  /** Every agent with owner, status, spend and where it can be reached, for admins. */
+  registry: { method: "GET", path: "/api/agent-registry", response: AgentRegistry.Report },
+  /** Switch the MCP or A2A endpoint of one agent on or off. Admins only. */
+  exposureRecord: {
+    method: "PUT",
+    path: "/api/agents/:agentID/record/exposure",
+    body: AgentRecord.ExposureInput,
+    response: AgentRecord.Info,
   },
   /** Active people who may be an owner or backup. */
   recordPeople: {

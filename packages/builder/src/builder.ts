@@ -19,6 +19,7 @@ import type { AgentPreview } from "@xone/contracts/agent-preview"
 import { AgentSuggestion as AgentSuggestionContract } from "@xone/contracts/agent-suggestion"
 import type { AgentDirectory } from "@xone/contracts/agent-directory"
 import type { AgentGrant } from "@xone/contracts/agent-grant"
+import type { AgentRegistry } from "@xone/contracts/agent-registry"
 import type { AgentRecord } from "@xone/contracts/agent-record"
 import type { ReleaseApproval as ReleaseApprovalContract } from "@xone/contracts/release-approval"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
@@ -79,6 +80,7 @@ import { Definitions } from "./domains/definitions"
 import { AgentStore } from "./agent-store"
 import { AgentRecordStore } from "./agent-record-store"
 import { AgentRecords } from "./agent-records"
+import { AgentRegistryView } from "./agent-registry"
 import { AgentGrantStore } from "./agent-grant-store"
 import { AgentGrants } from "./agent-grants"
 import { InboxStore } from "./inbox-store"
@@ -1249,6 +1251,8 @@ export interface Info extends Host.Info {
     mine(actor: Auth.Actor): Promise<AccessRequest.Public[]>
   }
   /** Governance records beside agents. */
+  /** Every agent with owner, status, spend and reach, for admins. */
+  agentRegistry(actor?: Auth.Actor, channels?: ReadonlySet<string>): Promise<AgentRegistry.Report>
   /** Who may run each agent. */
   /** Per-person pointers to waiting requests and finished runs. */
   inbox: {
@@ -1315,6 +1319,7 @@ export interface Info extends Host.Info {
     shutdown: AgentRecords.Service["api"]["shutdown"]
     handOver: AgentRecords.Service["api"]["handOver"]
     setTier: AgentRecords.Service["api"]["setTier"]
+    setExposure: AgentRecords.Service["api"]["setExposure"]
     refusal: AgentRecords.Service["api"]["refusal"]
     actsAs: AgentRecords.Service["api"]["actsAs"]
   }
@@ -1819,9 +1824,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     completed: (runID) => scoring.completed(runID),
     forget: (runIDs) => scoring.forget(runIDs),
   })
+  const runFactStore = options.runFacts ?? RunFactStore.memory()
   const runFacts = RunFacts.create({
     runs: options.runs,
-    facts: options.runFacts ?? RunFactStore.memory(),
+    facts: runFactStore,
     agent: (agentID) => agentRecords.api.get(agentID),
     settled: (by, runID, revision) => recordConfig("config.run.write_settled", by, runID, revision, null),
   })
@@ -1919,8 +1925,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     releaseRule,
   })
   const { admitRun, requireRunRights, selectAgent } = admissions
+  const triggerStore = options.triggers ?? TriggerStore.memory()
   const automation = Triggers.create({
-    store: options.triggers ?? TriggerStore.memory(),
+    store: triggerStore,
     rateLimit: options.rateLimit ?? RateLimit.memory(),
     authorizeRunAs: options.authorizeRunAs,
     listAccounts: options.listAccounts,
@@ -2467,6 +2474,16 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     plugins: plugins.api,
     ...catalog.api,
     agentRecords: agentRecords.api,
+    agentRegistry: AgentRegistryView.create({
+      agents: () => options.agents.list(),
+      record: (agentID) => agentRecords.api.get(agentID),
+      usage: (query, actor) => reports.api.usage(query, actor),
+      accounts: async () => (await options.listAccounts?.()) ?? [],
+      lastUsed: () => runFactStore.lastUsed(),
+      published: (agentID) => latestVersionOfAgent(agentID) !== undefined,
+      reachable: (now) => triggerStore.reachable(now),
+      endpoints: () => ({ mcp: state.settings.mcpServer.enabled, a2a: state.settings.a2aServer.enabled }),
+    }),
     grants: agentGrants,
     inbox,
     spend: spend.report,

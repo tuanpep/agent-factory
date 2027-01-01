@@ -1169,7 +1169,8 @@
           "listed_changed": "Directory listing changed",
           "access_requested": "Access requested",
           "access_approved": "Access request approved",
-          "access_declined": "Access request declined"
+          "access_declined": "Access request declined",
+          "exposure_changed": "Agent endpoints changed"
         },
         "trigger": {
           "created": "Trigger created",
@@ -4242,7 +4243,12 @@
       "mcp": "MCP",
       "a2a": "A2A"
     },
-    "noTeam": "No team"
+    "noTeam": "No team",
+    "period": "Period",
+    "periods": {
+      "all": "All time",
+      "month": "This month"
+    }
   },
   "Security": {
     "title": "Security",
@@ -4757,5 +4763,91 @@
     "warnHint": "The admins and the owner get an Inbox notice at this share of a limit.",
     "unowned": "{value} this month was spent by schedules and webhooks. No person or team pays it.",
     "empty": "Nothing spent yet."
+  },
+  "AgentRegistry": {
+    "title": "Agents",
+    "description": "Every agent, who answers for it, what it spent this month and where it can be reached.",
+    "search": "Search by name",
+    "export": "Export list",
+    "filtersLabel": "Show only",
+    "count": "Showing {number} of {total} agents",
+    "never": "Never",
+    "notSet": "Not set",
+    "noOwner": "No owner",
+    "ownerDisabled": "Owner disabled",
+    "unconfirmed": "Owner not confirmed",
+    "noTier": "No tier",
+    "notPublished": "Not published",
+    "actionsFor": "Actions for {name}",
+    "newOwner": "New owner",
+    "reason": "Reason",
+    "cancel": "Cancel",
+    "columns": {
+      "name": "Agent",
+      "owner": "Owner",
+      "scope": "Scope",
+      "state": "Status",
+      "tier": "Risk tier",
+      "lastUsed": "Last used",
+      "spend": "Spend this month",
+      "review": "Next review",
+      "reach": "Reachable through",
+      "actions": "Actions"
+    },
+    "filters": {
+      "noOwner": "No owner",
+      "disabledOwner": "Disabled owner",
+      "unconfirmed": "Owner not confirmed",
+      "paused": "Paused",
+      "reviewOverdue": "Review overdue",
+      "unused": "Unused for 90 days"
+    },
+    "scopes": {
+      "personal": "Personal",
+      "team": "Team",
+      "company": "Company"
+    },
+    "states": {
+      "configuring": "Configuring",
+      "probation": "Probation",
+      "active": "Active",
+      "paused": "Paused",
+      "suspended": "Suspended",
+      "offboarding": "Offboarding",
+      "offboarded": "Shut down"
+    },
+    "tiers": {
+      "read-only": "Read only",
+      "assisted": "Assisted",
+      "sensitive": "Sensitive"
+    },
+    "reach": {
+      "chat": "Chat",
+      "schedules": "Schedules and webhooks",
+      "keys": "API keys",
+      "channels": "Channels",
+      "mcp": "MCP",
+      "a2a": "A2A",
+      "mcpOff": "MCP (off for everyone)",
+      "a2aOff": "A2A (off for everyone)"
+    },
+    "switch": {
+      "mcp": "MCP for {name}",
+      "a2a": "A2A for {name}"
+    },
+    "changes": {
+      "pause": "Pause",
+      "resume": "Resume",
+      "suspend": "Suspend",
+      "lift": "Lift suspension",
+      "owner": "Assign owner"
+    },
+    "titles": {
+      "pause": "Pause {name}",
+      "resume": "Resume {name}",
+      "suspend": "Suspend {name}",
+      "lift": "Lift the suspension of {name}",
+      "owner": "Assign an owner to {name}"
+    }
   }
 }
