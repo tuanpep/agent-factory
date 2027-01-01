@@ -11,6 +11,7 @@ import { PostgresInboxStore } from "@xone/builder/inbox-store/postgres"
 import { PostgresAgentRecordStore } from "@xone/builder/agent-record-store/postgres"
 import { PostgresAgentTestStore } from "@xone/builder/agent-test-store/postgres"
 import { PostgresAutonomyStore } from "@xone/builder/autonomy-store/postgres"
+import { PostgresProjectStore } from "@xone/builder/project-store/postgres"
 import { PostgresTestSpendStore } from "@xone/builder/test-spend-store/postgres"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
@@ -77,6 +78,7 @@ const adapters = [
   PostgresPushStore,
   PostgresRunFactStore,
   PostgresAutonomyStore,
+  PostgresProjectStore,
   PostgresTestSpendStore,
   PostgresDirectoryStore,
 ] as const
@@ -114,6 +116,7 @@ const [
   pushAdapter,
   runFactAdapter,
   autonomyAdapter,
+  projectAdapter,
   testSpendAdapter,
   directoryAdapter,
 ] = adapters
@@ -143,6 +146,7 @@ const workspaceStore = workspaceAdapter.connect(sql)
 const pushStore = pushAdapter.connect(sql)
 const runFacts = runFactAdapter.connect(sql)
 const autonomy = autonomyAdapter.connect(sql)
+const projects = projectAdapter.connect(sql)
 const testSpend = testSpendAdapter.connect(sql)
 const directoryStore = directoryAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
@@ -172,6 +176,7 @@ const application = await Server.compose(config, {
   agents: store,
   agentRecords,
   autonomy,
+  projects,
   testSpend,
   agentGrants,
   accessRequests,

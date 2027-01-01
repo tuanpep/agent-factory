@@ -31,6 +31,8 @@ export interface Deps {
   automation: () => Pick<ReturnType<typeof Triggers.create>, "constrain" | "assertRepeatable">
   defaultAgentID: () => string | undefined
   resolveAgent: (agentID: string, selector?: AgentSelector) => Promise<Agent.Info | undefined>
+  /** Whether this person may still add to a conversation that belongs to a project. */
+  mayContinue?: (sessionID: string, actor: Access.Person) => Promise<boolean>
   /** Why this agent may not start a run. */
   agentRefusal?: (agentID: string) => string | undefined
   /** Whether any personal agent exists, which the engine's own list of agents must then not reach. */
@@ -131,7 +133,12 @@ export function create(deps: Deps) {
         session &&
         (person
           ? Access.canManage(session.userID ?? null, person.actor) && workspaces.mayRun(session.agentID, person.actor)
-          : await mayContinueAs(trigger!.runAs, session.userID, sessionAgentID!))
+          : await mayContinueAs(trigger!.runAs, session.userID, sessionAgentID!)) &&
+        ((await deps.mayContinue?.(
+          session.id,
+          person?.actor ?? { id: trigger!.runAs as Access.Person["id"], role: "contributor" },
+        )) ??
+          true)
       )
     )
       throw new Access.SessionNotFoundError("No session with that ID")

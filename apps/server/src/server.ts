@@ -37,6 +37,7 @@ import { requestId } from "hono/request-id"
 import { secureHeaders } from "hono/secure-headers"
 
 import { PersonalGuard } from "./personal-guard"
+import { ProjectGuard } from "./project-guard"
 import { Middleware } from "./auth/middleware"
 import { OAuth } from "./auth/oauth"
 import { OAuthClient } from "./auth/oauth-client"
@@ -77,6 +78,7 @@ import { triggerHandlers } from "./handlers/trigger"
 import { integrationHandlers } from "./handlers/integration"
 import { spendHandlers } from "./handlers/spend"
 import { autonomyHandlers } from "./handlers/autonomy"
+import { projectHandlers } from "./handlers/project"
 import { usageHandlers } from "./handlers/usage"
 import { inboxHandlers } from "./handlers/inbox"
 import { waitHandlers } from "./handlers/wait"
@@ -540,6 +542,13 @@ export function create(
         if (!other) return next()
         return other.restore(await server.fetch(other.request, c.env))
       })
+      // A project conversation answers its members only.
+      .use(async (c, next) => {
+        await app.projects.refresh()
+        const other = await ProjectGuard.check(app, c.req.raw, () => Middleware.actorOf(c))
+        if (!other) return next()
+        return other instanceof Response ? other : other.restore(await server.fetch(other.request, c.env))
+      })
       .use(async (c, next) => {
         await app.workspaces.refresh()
         const route = app.workspaces.enforced() ? Policy.match(c.req.method, c.req.path) : undefined
@@ -605,6 +614,7 @@ export function create(
           purgeSecrets: (userID, actor) => app.secrets.purgeOwner(userID, actor),
           joined: (userID, role) => app.workspaces.joinDefault(userID, role),
           left: async (userID) => {
+            await app.projects.removeUser(userID)
             await directory.removeUser(userID)
             await app.workspaces.removeUser(userID)
           },
@@ -672,6 +682,7 @@ export function create(
       .route("/", usageHandlers(app))
       .route("/", spendHandlers(app))
       .route("/", autonomyHandlers(app))
+      .route("/", projectHandlers(app, artifacts, identity))
       .route("/", marketplaceHandlers(app, identity))
       .route("/", toolboxHandlers(app, identity))
       .route("/", approvalHandlers(app))

@@ -19,6 +19,8 @@ export interface Input {
   runs: RunStore.Store
   engine: () => Engine.Engine
   answersFor: (agentID: string) => RunHost.Answers
+  /** Whether a run's conversation is still this person's to read, which leaving a project ends. */
+  readable?: (run: Run.Info, actor: Auth.Actor) => Promise<boolean>
   access?: {
     list: () => AccessRequestStore.Record[]
     grantors: (record: AccessRequestStore.Record) => Promise<string[]>
@@ -232,6 +234,8 @@ export function create(deps: Input) {
         !RunHost.mayAnswer(run, responderOf(actor), run.principalID ? deps.answersFor(run.agentID) : undefined)
       )
         return undefined
+      // A request put to a role stays with whoever holds it.
+      if (run && wait.role === undefined && (await deps.readable?.(run, actor)) === false) return undefined
       return {
         ...item,
         ...(run?.agent ? { agent: run.agent } : {}),
@@ -267,6 +271,7 @@ export function create(deps: Input) {
     }
     if (item.closedAt) return undefined
     const run = item.runID ? await deps.runs.get(item.runID) : undefined
+    if (run && (await deps.readable?.(run, actor)) === false) return undefined
     return {
       ...item,
       ...(run?.agent ? { agent: run.agent } : {}),

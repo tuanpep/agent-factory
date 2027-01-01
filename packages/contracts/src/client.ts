@@ -11,6 +11,7 @@ import { RunClient } from "./client/run"
 import { WorkspaceClient } from "./client/workspace"
 import { ApprovalClient } from "./client/approval"
 import { AutonomyClient } from "./client/autonomy"
+import { ProjectClient } from "./client/project"
 import { ClientTransport } from "./client/transport"
 
 export { Error, type ExportedFile, type Options } from "./client/transport"
@@ -76,6 +77,7 @@ export function create(options: ClientTransport.Options = {}) {
     permission: run.permission,
     autonomy: autonomy.autonomy,
     portfolio: autonomy.portfolio,
+    project: ProjectClient.create(transport),
   }
 }
 export type Client = ReturnType<typeof create>

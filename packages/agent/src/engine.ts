@@ -73,6 +73,8 @@ export interface MemoryEntry {
 export type MemorySource = (input: {
   agent: Agent.Info
   userID?: string
+  /** The run the memories are for. */
+  runID?: string
   task: string
   budgetChars: number
   mode: Memory.RecallMode
@@ -1906,6 +1908,7 @@ export function create(options: Options) {
           agent: account ? { ...agent, memory } : agent,
           ...(account || info.userID === undefined ? {} : { userID: info.userID }),
           task: info.task,
+          runID: info.id,
           budgetChars,
           mode,
         })
@@ -2757,10 +2760,16 @@ export function create(options: Options) {
       const session = await options.store.getSession(sessionID)
       return session && shown(session)
     },
-    listSessions: async (query: Session.ListQuery = {}, userID?: string, scope?: Store.AgentScope) => {
+    listSessions: async (
+      query: Session.ListQuery = {},
+      userID?: string,
+      scope?: Store.AgentScope,
+      excludeIDs?: string[],
+    ) => {
       const since = sessionSince(query.time)
       const page = await options.store.listSessions({
         ...(scope ? { scope } : {}),
+        ...(excludeIDs?.length ? { excludeIDs } : {}),
         ...(query.q ? { q: query.q.trim() } : {}),
         ...(query.agentIDs
           ? {

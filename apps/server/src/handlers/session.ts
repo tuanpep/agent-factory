@@ -32,6 +32,11 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
         .filter((run) => app.workspaces.mayReadRun(run, actor))
         .map((run) => Evidence.run(run, (citations) => app.knowledge.resolveCitations(citations, actor))),
     )
+  /** A project conversation is read by its members, whoever started it; any other only by its owner. */
+  const mayRead = (session: Pick<Session.Info, "id" | "userID">, actor: Auth.Actor) => {
+    const standing = app.projects.standing(session.id, actor.id)
+    return standing ? standing.member || Access.isAdmin(actor) : Access.canManage(session.userID ?? null, actor)
+  }
   /** A branch has its own workspace, so the files its conversation names are copied into it. */
   async function copyFiles(from: string, to: string, ids: readonly string[], signal: AbortSignal) {
     const copies = new Map<string, string>()
@@ -54,7 +59,8 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       const actor = Middleware.actorOf(c)
       const { workspaceID, ...filters } = query.data
       const scope = app.workspaces.agentScope(actor, workspaceID)
-      return Http.json(await engine.listSessions(filters, Access.isAdmin(actor) ? undefined : actor.id, scope))
+      const owner = Access.isAdmin(actor) ? undefined : actor.id
+      return Http.json(await engine.listSessions(filters, owner, scope, app.projects.hiddenSessions(actor)))
     })
     .post(Api.routes.session.create.path, async (c) => {
       const input = await Http.body(c.req.raw, Api.routes.session.create.body)
@@ -79,8 +85,7 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
     .get(Api.routes.session.get.path, async (c) => {
       const actor = Middleware.actorOf(c)
       const session = await engine.getSession(c.req.param("sessionID"))
-      if (!session || !Access.canManage(session.userID ?? null, actor))
-        return Http.error("not_found", "No session with that ID")
+      if (!session || !mayRead(session, actor)) return Http.error("not_found", "No session with that ID")
       return Http.json({ session, runs: await visibleRuns(session, actor) })
     })
     .post(Api.routes.session.branch.path, async (c) => {
@@ -89,8 +94,7 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       const sessionID = c.req.param("sessionID")
       const actor = Middleware.actorOf(c)
       const source = await engine.getSession(sessionID)
-      if (!source || !Access.canManage(source.userID ?? null, actor))
-        return Http.error("not_found", "No session with that ID")
+      if (!source || !mayRead(source, actor)) return Http.error("not_found", "No session with that ID")
       const named = await engine.store.get(input.data.runID)
       if (!named || !app.workspaces.mayReadRun(named, actor))
         return Http.error("not_found", "No turn with that ID in this session")
@@ -102,7 +106,10 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
         return refusal(cause)
       }
       const { session, turn } = branch
+      // A copy of a project conversation stays in the project.
+      const project = app.projects.standing(sessionID, actor.id)?.projectID
       try {
+        if (project) await app.projects.link(session.id, project)
         const copies = await copyFiles(sessionID, session.id, branch.attachments, c.req.raw.signal)
         const task = Input.unrender(input.data.task ?? turn.task, turn.inputs)
         const { start } = await app.admitRun(
@@ -120,6 +127,7 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       } catch (cause) {
         // Nothing ran, so no empty branch is left behind.
         await engine.deleteSession(session.id)
+        await app.projects.unlink(session.id)
         await artifacts.deleteSessions([session.id])
         if (cause instanceof Artifacts.Unavailable) return Http.error("upstream", cause.message)
         if (cause instanceof Tool.Error) return Http.error("bad_request", cause.message)
@@ -175,8 +183,7 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       const sessionID = c.req.param("sessionID")
       const actor = Middleware.actorOf(c)
       const session = await engine.getSession(sessionID)
-      if (!session || !Access.canManage(session.userID ?? null, actor))
-        return Http.error("not_found", "No session with that ID")
+      if (!session || !mayRead(session, actor)) return Http.error("not_found", "No session with that ID")
       return Http.json((await engine.store.getTaskList(sessionID)) ?? TaskList.empty())
     })
     .put(Api.routes.session.saveTasks.path, async (c) => {
@@ -225,6 +232,7 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
         )
       }
       if (!deleted) return Http.error("not_found", "No session with that ID")
+      await app.projects.unlink(sessionID)
       await artifacts.deleteRuns(runs.map((run) => run.id))
       await artifacts.deleteSessions([sessionID])
       return Http.empty()

@@ -375,6 +375,16 @@ export const MATRIX: Record<string, Policy> = {
 
   "spend.get": "admin",
 
+  "project.list": "authenticated",
+  "project.create": "authenticated",
+  "project.get": "authenticated",
+  "project.update": "authenticated",
+  "project.close": "authenticated",
+  "project.addMember": "authenticated",
+  "project.removeMember": "authenticated",
+  "project.conversations": "authenticated",
+  "project.startConversation": "authenticated",
+  "project.files": "authenticated",
   "autonomy.status": "authenticated",
   "autonomy.graduate": "admin-recent",
   "autonomy.grant": "admin-recent",

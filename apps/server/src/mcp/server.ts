@@ -1148,6 +1148,7 @@ async function readFile(app: Builder.Info, artifacts: Artifacts.Service, caller:
   const id = uri.startsWith(FILE_URI) ? uri.slice(FILE_URI.length) : ""
   const found = id ? await artifacts.lookup(id) : undefined
   const run = found && (await app.engine.store.get(found.runID))
+  if (run) await app.projects.index([run])
   const own =
     run?.origin?.kind === "mcp" &&
     run.origin.grantID === caller.grant?.id &&
