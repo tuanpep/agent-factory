@@ -359,7 +359,14 @@ export const agent = {
   shutdownRecord: {
     method: "POST",
     path: "/api/agents/:agentID/record/shutdown",
-    body: AgentRecord.LifecycleInput,
+    body: AgentRecord.ShutdownInput,
+    response: AgentRecord.Info,
+  },
+  /** Plan, change or cancel who takes the agent over and when. */
+  handOverRecord: {
+    method: "PUT",
+    path: "/api/agents/:agentID/record/handover",
+    body: AgentRecord.HandOverInput,
     response: AgentRecord.Info,
   },
   /** Who may run this agent. Admins only. */

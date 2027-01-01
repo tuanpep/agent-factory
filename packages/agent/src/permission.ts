@@ -43,6 +43,8 @@ export interface AskInput {
   current?: PermissionContract.Ruleset
   /** Ask even where the rules, a saved approval or an `always` grant would allow. A `deny` still denies. */
   confirm?: boolean
+  /** An MCP app asked for the call; recorded on the request. */
+  origin?: "app"
   /** Judges an edit before it is recorded: whether it changes the call, and what of it may be stored. */
   review?: (edited: string) => Promise<{ changed: boolean; recorded: string }>
   /** The edit that made this request, recorded again when the edited call is approved. */

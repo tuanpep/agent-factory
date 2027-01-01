@@ -2,6 +2,7 @@ export * as McpTools from "./mcp"
 
 import { Client, ProtocolError, SdkHttpError, StreamableHTTPClientTransport } from "@modelcontextprotocol/client"
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
+import { McpApp } from "@xone/contracts/mcp-app"
 import { z } from "zod"
 
 import { Tool } from "../tool"
@@ -16,8 +17,12 @@ export interface Connection {
   name: string
   /** One tool per remote tool, named `<server>_<tool>`. Their descriptions and output are untrusted text. */
   tools: Tool.Info[]
+  /** The HTML of an app resource. Rejects when it is not one `text/html;profile=mcp-app` document within limits. */
+  readApp(uri: string): Promise<AppDocument>
   close(): Promise<void>
 }
+
+export type AppDocument = { html: string; csp?: McpApp.Declared }
 
 /** Stores a binary resource as a file of the run. */
 export type SaveFile = (
@@ -30,6 +35,11 @@ export interface Options {
   saveFile?: SaveFile
   /** How long reading and saving the resources of one result may take. */
   resourceTimeoutMs?: number
+  /**
+   * Tell the server this client shows MCP apps. A tool that names an interface then also returns its structured
+   * content, and `readApp` can fetch the interface.
+   */
+  apps?: boolean
 }
 
 const MAX_NAME = 64
@@ -53,7 +63,13 @@ export async function connect(name: string, server: Server, options: Options = {
   // answer a server that asks for input, so such a result fails the call instead.
   const client = new Client(
     { name: "xone", version: "0.1.0" },
-    { versionNegotiation: { mode: "auto" }, inputRequired: { autoFulfill: false } },
+    {
+      versionNegotiation: { mode: "auto" },
+      inputRequired: { autoFulfill: false },
+      ...(options.apps
+        ? { capabilities: { extensions: { [McpApp.EXTENSION]: { mimeTypes: [McpApp.MIME_TYPE] } } } }
+        : {}),
+    },
   )
   const remoteServer = "url" in server
   // What an HTTP server answers with is not ours to repeat: it may be any service the URL reaches.
@@ -66,7 +82,60 @@ export async function connect(name: string, server: Server, options: Options = {
     await close().catch(() => undefined)
     return refuse(cause)
   })
-  return { name, tools: listed.map((remote) => adapt(name, client, remote, remoteServer, options)), close }
+  const readApp = (uri: string) => readDocument(client, uri).catch(refuse)
+  return { name, tools: listed.map((remote) => adapt(name, client, remote, remoteServer, options)), readApp, close }
+}
+
+async function readDocument(client: Client, uri: string): Promise<AppDocument> {
+  if (!uri.startsWith("ui://")) throw new Tool.Error("An app resource is a ui:// address.")
+  const signal = AbortSignal.timeout(RESOURCE_TIMEOUT_MS)
+  const { contents } = await client.readResource({ uri }, { signal, cacheMode: "bypass" })
+  const [only] = contents as (Contents & { _meta?: unknown })[]
+  if (contents.length !== 1 || !only || only.uri !== uri || only.mimeType !== McpApp.MIME_TYPE)
+    throw new Tool.Error(`An app resource is one ${McpApp.MIME_TYPE} document with the requested address.`)
+  const size =
+    typeof only.text === "string"
+      ? Buffer.byteLength(only.text)
+      : typeof only.blob === "string"
+        ? Buffer.byteLength(only.blob, "base64")
+        : undefined
+  if (size === undefined || size === 0) throw new Tool.Error("The app resource has no content.")
+  if (size > McpApp.MAX_HTML_BYTES) throw new Tool.Error(`The app is over the limit of ${McpApp.MAX_HTML_BYTES} bytes.`)
+  const csp = declared(only._meta)
+  return {
+    html: only.text ?? Buffer.from(only.blob!, "base64").toString("utf8"),
+    ...(csp ? { csp } : {}),
+  }
+}
+
+const UiMeta = z.object({
+  resourceUri: z.string().optional(),
+  visibility: z.array(McpApp.Visibility).optional(),
+  csp: McpApp.Declared.optional(),
+})
+
+const uiOf = (meta: unknown) => (meta as { ui?: unknown } | undefined)?.ui
+
+/** The hosts a resource or listing declares, dropped altogether when the declaration is not of the expected shape. */
+function declared(meta: unknown) {
+  return UiMeta.safeParse(uiOf(meta)).data?.csp
+}
+
+/**
+ * A tool's MCP Apps facts. A `_meta.ui` that cannot be read hides the tool from the model rather than offering it:
+ * the server may have meant it for its app only.
+ */
+function toolUi(meta: unknown): Tool.Ui | undefined {
+  const raw = uiOf(meta)
+  if (raw === undefined) return undefined
+  const parsed = UiMeta.safeParse(raw)
+  if (!parsed.success) return { visibility: [] }
+  const { resourceUri, visibility, csp } = parsed.data
+  return {
+    visibility: visibility ?? ["model", "app"],
+    ...(resourceUri?.startsWith("ui://") ? { resourceUri } : {}),
+    ...(csp ? { csp } : {}),
+  }
 }
 
 /**
@@ -142,6 +211,7 @@ function adapt(server: string, client: Client, remote: Remote, remoteServer: boo
   const name = toolName(server, remote.name)
   const outputSchema = normalizeObject(remote.outputSchema)
   const annotations = normalizeObject(remote.annotations)
+  const ui = toolUi(remote._meta)
   const make = (callName: string): Tool.Info => {
     const tool = Tool.define({
       name,
@@ -177,10 +247,12 @@ function adapt(server: string, client: Client, remote: Remote, remoteServer: boo
         const described = await describe(result.content, context, result.isError ? {} : { client, ...options })
         const text = withStructured(described, result.content, result.structuredContent)
         if (result.isError) throw new Tool.Error(text || `MCP tool '${name}' reported an error.`)
-        return text
+        return options.apps && ui?.resourceUri && result.structuredContent !== undefined
+          ? { output: text, structured: result.structuredContent }
+          : text
       },
     })
-    return { ...tool, rebindRemote: (remoteName: string) => make(remoteName) }
+    return { ...tool, ...(ui ? { ui } : {}), rebindRemote: (remoteName: string) => make(remoteName) }
   }
   return make(remote.name)
 }

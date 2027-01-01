@@ -120,7 +120,9 @@
       "edited": "Bạn đã sửa tham số. Chưa có gì được gửi. Cho phép để gửi đúng nội dung đang hiển thị.",
       "hiddenValue": "*** là giá trị được ẩn. Hãy giữ nguyên.",
       "editNote": "Nội dung sửa sẽ được kiểm tra trước, sau đó bạn sẽ được hỏi lại để cho phép.",
-      "checkEdit": "Kiểm tra nội dung sửa"
+      "checkEdit": "Kiểm tra nội dung sửa",
+      "requestedByApp": "Do một ứng dụng yêu cầu",
+      "requestedByAppFrom": "Do ứng dụng của {toolbox} yêu cầu"
     },
     "arguments": "Tham số",
     "output": "Kết quả",

@@ -1,5 +1,6 @@
 export * as Tool from "./tool"
 
+import type { McpApp } from "@xone/contracts/mcp-app"
 import type { z } from "zod"
 
 import type { Event } from "@xone/contracts/event"
@@ -127,6 +128,18 @@ export interface Info<Input = unknown> {
   remoteName?: string
   /** MCP tools only: a copy that calls the given remote tool name while keeping this tool's adapted name. */
   rebindRemote?: (remoteName: string) => Info
+  /**
+   * MCP Apps facts of the tool. A tool whose visibility lacks `model` is never offered to a model. `hash` names the
+   * reviewed interface a finished call may be shown with. Not part of the definition or its hash.
+   */
+  ui?: Ui
+}
+
+export type Ui = {
+  visibility: McpApp.Visibility[]
+  resourceUri?: string
+  csp?: McpApp.Declared
+  hash?: string
 }
 
 /** What a service identifies a created thing by. */
@@ -186,12 +199,19 @@ export type Prepared = {
 /** Only local tools can attach a visual answer, always with nonempty, copyable fallback text. */
 export type Visual = { presentation: Presentation.Info; fallback: string }
 export type Result =
-  string | ({ output: string; citations?: Knowledge.Citation[] } & (Visual | { presentation?: undefined }))
+  | string
+  | ({
+      output: string
+      citations?: Knowledge.Citation[]
+      /** An MCP result's structured content, for an app to show. The same facts are in `output`. */
+      structured?: unknown
+    } & (Visual | { presentation?: undefined }))
 export type Outcome = {
   output: string
   isError: boolean
   visual?: Visual
   citations?: Knowledge.Citation[]
+  structured?: unknown
   /** Set on a failure that leaves open whether the call took effect. */
   unknown?: true
 }
@@ -287,6 +307,7 @@ export function registry(tools: Info[]): Registry {
             isError: false,
             ...(visual && { visual }),
             ...(result.citations?.length ? { citations: result.citations } : {}),
+            ...(result.structured === undefined ? {} : { structured: result.structured }),
           }
         },
         (cause: unknown): Outcome => {

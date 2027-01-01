@@ -586,5 +586,12 @@
     "timeZone": "Múi giờ",
     "task": "Công việc",
     "add": "Thêm lịch"
+  },
+  "McpApp": {
+    "caption": "Ứng dụng của {toolbox}",
+    "title": "Ứng dụng của {toolbox}",
+    "show": "Hiện ứng dụng của {toolbox}",
+    "removed": "Đã đóng ứng dụng vì gửi quá nhiều tin nhắn.",
+    "failed": "Không tải được ứng dụng. Kết quả ở trên dưới dạng văn bản."
   }
 }

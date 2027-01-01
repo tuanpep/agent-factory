@@ -1257,6 +1257,23 @@ tiers 1 and 3, and anything a written policy asks about or denies stay as they a
 person a run was for can report that an action had to be undone; more than `maxReversals` of them within `windowDays`
 take the right back at once, and the configuration audit records why.
 
+## Interactive MCP Apps
+
+Chat can show the interface an MCP server offers for a tool result, in a sandbox on its own origin. It is off by
+default and **needs a security review before it is turned on**. See [docs/security/mcp-apps.md](docs/security/mcp-apps.md).
+
+## Owners, hand-over and shutting an agent down
+
+Every agent keeps an active owner. When a person is disabled, their shared agents go to the planned successor or the
+backup owner, or are paused. An owner or admin can plan a hand-over ahead of time
+(`PUT /api/agents/:agentID/record/handover`). An agent that has had no active owner for
+`governance.ownerDeadlineDays` days (default 14) goes to its successor, its backup or the oldest active admin; a
+personal agent is shut down instead.
+
+Shutting an agent down (`POST /api/agents/:agentID/record/shutdown`, admins) revokes its keys, bindings and agent
+connections, moves its schedules to `successorAgentID` or switches them off, switches its webhooks off, declines open
+access requests and cancels waiting runs. The record, versions and audit stay readable.
+
 ## Toolboxes and versions
 
 A toolbox draft is edited in Studio or through the API and published as immutable versions. Each published version

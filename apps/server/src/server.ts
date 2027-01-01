@@ -91,6 +91,7 @@ import { directorySyncHandlers } from "./handlers/directory-sync"
 import { ScimHandlers } from "./scim/handlers"
 import { runAsHandlers, userHandlers } from "./handlers/user"
 import { Http } from "./http"
+import { AppsFrames } from "./apps-frames"
 import { A2aPush } from "./a2a/push"
 import { a2aHandlers } from "./a2a/server"
 import { mcpHandlers } from "./mcp/server"
@@ -147,6 +148,8 @@ type Application = {
   rateLimit: RateLimit.Store
   mailer?: Mailer.Port
   publicUrl?: string
+  /** The second origin MCP apps are framed on. Unset means no app is ever shown. */
+  appsFrames?: AppsFrames.Config
   /** The address of the MCP endpoint that app tokens are for. Undefined when no trustworthy public origin is set. */
   mcpResource?: string
   /** Which apps may sign a person in and keep using their tokens. */
@@ -166,6 +169,7 @@ type ComposeOptions = Omit<Builder.Options, "native" | "userName" | "isAdminOwne
   rateLimit?: RateLimit.Store
   mailer?: Mailer.Port
   publicUrl?: string
+  appsFrames?: AppsFrames.Config
   /** Messaging channel bindings and their inbox and outbox. Defaults to memory. */
   channelStore?: ChannelStore.Store
   /** A2A push notification settings and deliveries. Defaults to memory. */
@@ -189,6 +193,7 @@ export async function compose(
     rateLimit = RateLimit.memory(),
     mailer,
     publicUrl,
+    appsFrames,
     channelStore = ChannelStore.memory(),
     pushStore = PushStore.memory(),
     pushSend,
@@ -332,6 +337,7 @@ export async function compose(
   }
   const builderOptions: BuilderOptions = {
     ...options,
+    ...(appsFrames ? { apps: { forbiddenHosts: appsFrames.forbiddenHosts } } : {}),
     audit,
     providers,
     connections,
@@ -446,6 +452,7 @@ export async function compose(
     rateLimit,
     mailer,
     publicUrl,
+    ...(appsFrames ? { appsFrames } : {}),
     mcpResource: OAuth.resourceOf(options.env?.XONE_PUBLIC_ORIGIN),
     // Settings are read from the store on each check, so a change another server made counts at once.
     mcpClients: OAuthClient.create({ identity: liveIdentity, settings: () => options.registry.settings() }),
@@ -474,6 +481,7 @@ export function create(
     rateLimit,
     mailer,
     publicUrl,
+    appsFrames,
     mcpResource,
     mcpClients,
     publicOrigin,
@@ -646,7 +654,7 @@ export function create(
       .route("/", channelHandlers(channels, app))
       .route("/", providerHandlers(app))
       .route("/", artifactHandlers(app, artifacts, { publicUrl }))
-      .route("/", runHandlers(app, artifacts))
+      .route("/", runHandlers(app, artifacts, appsFrames))
       .route("/", agUiHandlers(app))
       .route("/", scoreHandlers(app))
       .route(
@@ -691,7 +699,7 @@ export function create(
       .route("/", autonomyHandlers(app))
       .route("/", projectHandlers(app, artifacts, identity))
       .route("/", marketplaceHandlers(app, identity))
-      .route("/", toolboxHandlers(app, identity))
+      .route("/", toolboxHandlers(app, identity, appsFrames))
       .route("/", approvalHandlers(app))
       .route("/", auditHandlers(app, identity))
       .route("/", retentionHandlers(app))

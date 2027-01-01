@@ -14,6 +14,7 @@ export const ADMIN_ROUTES: ReadonlySet<string> = new Set([
   "agent.suspendRecord",
   "agent.liftRecord",
   "agent.shutdownRecord",
+  "agent.handOverRecord",
   "agent.exposureRecord",
   "agent.personalDefinition",
 ])

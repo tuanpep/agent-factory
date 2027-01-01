@@ -2,6 +2,8 @@ export * as Event from "./event"
 
 import { z } from "zod"
 
+import { Id } from "./id"
+
 import { Completion } from "./completion"
 import { Connection } from "./connection"
 import { ContextBudget } from "./context-budget"
@@ -86,6 +88,8 @@ export const Info = z.discriminatedUnion("type", [
     resources: z.array(z.string()).optional(),
     pin: Toolbox.ToolPin.optional(),
     connections: z.array(Permission.ConnectionRef).optional(),
+    /** Set when an MCP app asked for the call, not the model. */
+    origin: z.literal("app").optional(),
   }),
   z.object({ ...base, type: z.literal("permission.asked"), request: Permission.Request }),
   z.object({ ...base, type: z.literal("connection.required"), request: Connection.Request }),
@@ -186,6 +190,10 @@ export const Info = z.discriminatedUnion("type", [
       .optional(),
     /** Source passages a knowledge tool returned for this call. */
     citations: z.array(Knowledge.Citation).optional(),
+    /** The tool's stored MCP app, when it has one that may be shown. Older clients ignore it and show the text. */
+    app: z.object({ toolboxID: Id.Toolbox, resourceHash: z.string() }).optional(),
+    /** The server's structured result, kept only when nothing screened or shortened the output. */
+    structuredContent: z.unknown().optional(),
   }),
   z.object({
     ...base,

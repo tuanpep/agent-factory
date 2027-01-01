@@ -69,6 +69,10 @@ export type Item =
       arguments: string
       /** What running it means for the world, when the server could tell. */
       effect?: Event.Of<"tool.called">["effect"]
+      /** An MCP app asked for this call. */
+      origin?: "app"
+      /** The app the finished call may be shown with. */
+      app?: Event.Of<"tool.finished">["app"]
       /** An ask can outlive its run without receiving a reply. */
       permission:
         | { state: "pending"; request: Permission.Request }
@@ -582,6 +586,7 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
             tool: event.tool,
             arguments: event.arguments,
             ...(event.effect ? { effect: event.effect } : {}),
+            ...(event.origin ? { origin: event.origin } : {}),
             permission: null,
           },
         ],
@@ -722,6 +727,7 @@ export function apply<T extends Info>(run: T, event: Event.Streamed): T {
         durationMs: event.durationMs,
         ...(event.approval ? { approval: event.approval } : {}),
         ...(event.write ? { write: event.write } : {}),
+        ...(event.app ? { app: event.app } : {}),
       }))
       return {
         ...next,

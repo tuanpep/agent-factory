@@ -106,3 +106,14 @@ it("forwards reading and editing a conversation's task list", () => {
   expect(isAllowed("PUT", "/api/sessions/ses_1/tasks")).toBe(true);
   expect(isAllowed("DELETE", "/api/sessions/ses_1/tasks")).toBe(false);
 });
+
+it("lets a page frame only itself and the configured apps origin", () => {
+  const policy = () =>
+    proxy(new NextRequest("http://localhost:3000/")).headers.get(
+      "content-security-policy",
+    )!;
+  expect(policy()).not.toContain("frame-src");
+  vi.stubEnv("XONE_APPS_ORIGIN", "https://apps.example.net/any; script-src *");
+  expect(policy()).toContain("frame-src 'self' https://apps.example.net");
+  expect(policy()).not.toContain("script-src *");
+});

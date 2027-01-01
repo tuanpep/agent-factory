@@ -6,11 +6,12 @@ import { Api } from "@xone/contracts/api"
 import type { Toolbox } from "@xone/contracts/toolbox"
 import { Hono } from "hono"
 
+import type { AppsFrames } from "../apps-frames"
 import { Middleware } from "../auth/middleware"
 import { Http } from "../http"
 import { connectionHandlers } from "./connection"
 
-export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store) {
+export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store, appsFrames?: AppsFrames.Config) {
   const toolboxes = app.toolboxes
   const names = async () => new Map((await identity.listUsers()).map((account) => [account.id, account.name]))
 
@@ -38,6 +39,20 @@ export function toolboxHandlers(app: Builder.Info, identity: IdentityStore.Store
 
   return new Hono()
     .route("/", connectionHandlers(app, identity))
+    .put(Api.routes.toolbox.apps.path, async (c) => {
+      const input = await Http.body(c.req.raw, Api.routes.toolbox.apps.body)
+      if ("response" in input) return input.response
+      if (input.data.enabled && !appsFrames)
+        return Http.invalid([
+          { path: ["enabled"], message: "Set XONE_APPS_ORIGIN on the server before turning MCP apps on" },
+        ])
+      const saved = await toolboxes.setApps(c.req.param("toolboxID"), input.data, Middleware.actorOf(c))
+      return saved ? savedResult(saved) : missing()
+    })
+    .get(Api.routes.toolbox.appResource.path, async (c) => {
+      const found = await toolboxes.appResource(c.req.param("toolboxID"), c.req.param("hash"), Middleware.actorOf(c))
+      return found ? Http.json(found) : missing()
+    })
     .get(Api.routes.toolbox.list.path, async (c) => {
       const query = Http.query(c.req.raw, Api.routes.toolbox.list.query)
       if ("response" in query) return query.response

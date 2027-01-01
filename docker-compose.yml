@@ -85,6 +85,8 @@ services:
       XONE_ALLOWED_HOSTS: server,${XONE_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}
       XONE_DATABASE_URL: postgres://xone:${XONE_DB_PASSWORD:-xone}@postgres:5432/xone
       XONE_S3_ENDPOINT: http://minio:9000
+      # The MCP app sandbox listens only when XONE_APPS_ORIGIN is set (docs/security/mcp-apps.md).
+      XONE_APPS_PORT: "3004"
     depends_on:
       postgres:
         condition: service_healthy
@@ -92,6 +94,7 @@ services:
         condition: service_completed_successfully
     ports:
       - "127.0.0.1:${XONE_SERVER_PORT:-3001}:3001" # never on every interface
+      - "127.0.0.1:${XONE_APPS_HOST_PORT:-3004}:3004"
     volumes:
       # Local inputs and notes; generated files go to object storage.
       - ./workspace:/app/workspace
@@ -111,6 +114,8 @@ services:
       XONE_SERVER_URL: http://server:3001
       # Host names a browser may use to reach this site; others get 403 on /api/*.
       XONE_ALLOWED_HOSTS: ${XONE_ALLOWED_HOSTS:-localhost,127.0.0.1,[::1]}
+      # Empty means Chat frames no app. Same value as on the server.
+      XONE_APPS_ORIGIN: ${XONE_APPS_ORIGIN:-}
     ports:
       - "127.0.0.1:${XONE_CHAT_PORT:-3000}:3000"
     depends_on:

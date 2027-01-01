@@ -1,5 +1,6 @@
 import path from "node:path"
 
+import { AppsFrames } from "./apps-frames"
 import { Config } from "@xone/agent/config"
 import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
@@ -187,6 +188,8 @@ const artifacts = Artifacts.create({
   report: (entry) => console.info("artifact", entry),
 })
 const mailer = openMailer(process.env)
+// Checked before anything is opened: a wrong apps origin must stop the server, not quietly weaken the sandbox.
+const appsFrames = AppsFrames.configure(process.env, Hosts.parse(process.env.XONE_ALLOWED_HOSTS))
 const application = await Server.compose(config, {
   runs,
   agents: store,
@@ -225,6 +228,7 @@ const application = await Server.compose(config, {
   env: process.env,
   mailer,
   publicUrl: process.env.XONE_PUBLIC_URL,
+  ...(appsFrames ? { appsFrames } : {}),
 })
 // Subscribe before recovering orphaned runs so resumed and interrupted runs are traced too. No endpoint, no exporter.
 const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(process.env), {
@@ -325,6 +329,9 @@ const sweep = async () => {
   }
   if (later?.incompatible?.length)
     console.log(`Left ${later.incompatible.length} run(s) for a worker that can continue them.`)
+  await app.agentRecords.enforceOwners().catch((cause: unknown) => {
+    console.error("Could not check that every agent has an owner; trying again at the next sweep.", cause)
+  })
   await runCron()
   // Not awaited: slow model calls must not delay the next recovery or cron check.
   void runMemoryExtraction()
@@ -332,6 +339,11 @@ const sweep = async () => {
   sweepTimer = setTimeout(() => void sweep(), Math.max(1, (app.settings.current().recovery.leaseSeconds * 1000) / 3))
 }
 sweepTimer = setTimeout(() => void sweep(), Math.max(1, (app.settings.current().recovery.leaseSeconds * 1000) / 3))
+// A second origin, serving only the sandbox page of MCP apps. Nothing listens unless it is configured.
+const appsServer = appsFrames
+  ? AppsFrames.listen(application.builder, appsFrames, process.env.XONE_HOST ?? "127.0.0.1")
+  : undefined
+if (appsServer) console.log(`MCP app sandbox on port ${appsServer.port}, public address ${appsFrames!.origin}`)
 const server = Server.listen(application, {
   port: config.port,
   // Local only unless told otherwise; the container sets XONE_HOST=0.0.0.0.
@@ -413,6 +425,7 @@ const shutdown = () => {
       await application.push.close()
       await telemetry.close()
       await extractionClosed
+      await appsServer?.stop(true)
       await app.close()
       await sql.close()
     },

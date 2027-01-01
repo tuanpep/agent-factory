@@ -238,7 +238,7 @@ export function create(deps: Deps) {
     const refusal =
       person && agent?.target?.kind === "draft" ? deps.draftRefusal(Engine.toolPins(agent), person.actor) : undefined
     if (refusal !== undefined) throw new Access.ForbiddenError(refusal)
-    if (agent) {
+    if (agent && !request.app) {
       const checked = Input.validate(agent.input, {
         ...(task === undefined ? {} : { task }),
         ...(inputs === undefined ? {} : { inputs }),

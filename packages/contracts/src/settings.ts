@@ -505,6 +505,8 @@ export const Info = z.object({
   governance: z
     .object({
       mode: z.enum(["observe", "enforce"]).default("observe"),
+      /** Days an agent may stay without an active owner before the platform names one. Absent means 14. */
+      ownerDeadlineDays: z.number().int().min(0).max(365).optional(),
       /** Earned autonomy. Absent means off. */
       autonomy: EarnedAutonomy.optional(),
     })

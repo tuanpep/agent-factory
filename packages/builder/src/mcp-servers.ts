@@ -16,6 +16,8 @@ export interface Target {
   transport: Toolbox.McpSource["transport"]
   /** Whether `${env:NAME}` may be filled now. Asked at connect and on every call, as the owner's role can change. */
   mayUseEnv(): boolean
+  /** Whether an admin turned MCP apps on for this toolbox: only then is the server told this client shows them. */
+  apps?: boolean
 }
 
 /**
@@ -29,6 +31,8 @@ export interface Pool {
   replace(item: Target): Promise<void>
   /** Connects without keeping the connection, and lists the tools. */
   test(item: Target): Promise<McpTools.Connection["tools"]>
+  /** Like `test`, and reads the interfaces of the tools `select` keeps, when the target has apps on. */
+  discover(item: Target, select: (tools: Tool.Info[]) => Tool.Info[]): Promise<Discovery>
   /**
    * Connects with current settings and closes the old connection, recording the failure instead of rejecting: used
    * at startup and when settings change, so one bad server does not stop the app.
@@ -36,6 +40,14 @@ export interface Pool {
   start(item: Target): Promise<void>
   close(id: string): Promise<void>
   closeAll(): Promise<void>
+}
+
+export interface Discovery {
+  tools: Tool.Info[]
+  /** By tool name: the HTML and declaration of each selected tool's app that could be read. */
+  apps: Map<string, McpTools.AppDocument>
+  /** Why an app could not be read, by tool name. The tool still works as text. */
+  failures: Map<string, string>
 }
 
 /**
@@ -83,6 +95,7 @@ export function pool(
     try {
       const connection = await McpTools.connect(item.prefix, server(item, env, allowedEnv(), mcpFetch), {
         saveFile: saveSafely,
+        ...(item.apps ? { apps: true } : {}),
       })
       // The open connection holds the filled headers, so losing the right to them has to stop its calls too.
       const usesEnv = envNames(item.transport).length > 0
@@ -94,8 +107,27 @@ export function pool(
       const resolved = secretsList()
       const activeSecrets = () => secretsList(resolved)
       const redact = (text: string) => Redact.text(text, activeSecrets())
+      // Structured content cannot be rewritten in step with the text, so one holding a secret is dropped.
+      const redactResult = (result: Awaited<ReturnType<Tool.Info["execute"]>>) => {
+        if (typeof result === "string") return redact(result)
+        const { structured, ...rest } = result
+        return {
+          ...rest,
+          output: redact(result.output),
+          ...("fallback" in result && typeof result.fallback === "string" ? { fallback: redact(result.fallback) } : {}),
+          ...(structured !== undefined && Bun.deepEquals(Redact.value(structured, activeSecrets()), structured)
+            ? { structured }
+            : {}),
+        } as Awaited<ReturnType<Tool.Info["execute"]>>
+      }
       return {
         ...connection,
+        async readApp(uri: string) {
+          const found = await connection.readApp(uri).catch((cause: unknown) => {
+            throw redactCauseWith(cause, activeSecrets())
+          })
+          return { ...found, html: redact(found.html) }
+        },
         tools: connection.tools.map((tool) => {
           const redacted: Tool.Info = {
             ...tool,
@@ -139,15 +171,7 @@ export function pool(
                       async execute(input: unknown, context: Tool.Context) {
                         checkEnv()
                         try {
-                          const result = await rebound.execute(input, context)
-                          if (typeof result === "string") return redact(result)
-                          return {
-                            ...result,
-                            output: redact(result.output),
-                            ...("fallback" in result && typeof result.fallback === "string"
-                              ? { fallback: redact(result.fallback) }
-                              : {}),
-                          }
+                          return redactResult(await rebound.execute(input, context))
                         } catch (cause) {
                           throw redactCauseWith(cause, activeSecrets())
                         }
@@ -158,15 +182,7 @@ export function pool(
             async execute(input: unknown, context: Tool.Context) {
               checkEnv()
               try {
-                const result = await tool.execute(input, context)
-                if (typeof result === "string") return redact(result)
-                return {
-                  ...result,
-                  output: redact(result.output),
-                  ...("fallback" in result && typeof result.fallback === "string"
-                    ? { fallback: redact(result.fallback) }
-                    : {}),
-                }
+                return redactResult(await tool.execute(input, context))
               } catch (cause) {
                 throw redactCauseWith(cause, activeSecrets())
               }
@@ -197,6 +213,25 @@ export function pool(
       const connection = await connect(item)
       await connection.close().catch(() => undefined)
       return connection.tools
+    },
+    async discover(item, select) {
+      const connection = await connect(item)
+      const apps = new Map<string, McpTools.AppDocument>()
+      const failures = new Map<string, string>()
+      // One at a time, and an address shared by several tools is read once.
+      const read = new Map<string, Promise<McpTools.AppDocument>>()
+      for (const tool of item.apps ? select(connection.tools) : []) {
+        const uri = tool.ui?.resourceUri
+        if (!uri) continue
+        const document = read.get(uri) ?? connection.readApp(uri)
+        read.set(uri, document)
+        await document.then(
+          (found) => apps.set(tool.name, found),
+          (cause: unknown) => failures.set(tool.name, cause instanceof Error ? cause.message : String(cause)),
+        )
+      }
+      await connection.close().catch(() => undefined)
+      return { tools: connection.tools, apps, failures }
     },
     async start(item) {
       const next = await connect(item).catch((cause: unknown) => ({

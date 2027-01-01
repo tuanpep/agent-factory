@@ -3,6 +3,7 @@ export * as Toolbox from "./toolbox"
 import { z } from "zod"
 
 import { Id } from "./id"
+import { McpApp } from "./mcp-app"
 import { JsonSchema } from "./json-schema"
 import { ToolboxReview } from "./toolbox-review"
 
@@ -698,6 +699,11 @@ export const Detail = z.object({
   ownerName: z.string().nullable(),
   visibility: Visibility.optional(),
   maintainers: z.array(Maintainer).optional(),
+  /** An admin's opt-in to showing this toolbox's MCP apps. Off by default, and not part of any version. */
+  apps: McpApp.Settings.optional(),
+  /** Apps by tool name, as the draft holds them and as the published version pinned them. */
+  draftApps: z.record(z.string(), McpApp.Resource).optional(),
+  publishedApps: z.record(z.string(), McpApp.Resource).optional(),
   reviewState: ToolboxReview.State.nullable(),
   review: ToolboxReview.Record.nullable(),
   createdAt: z.string(),
@@ -845,7 +851,12 @@ export type SyncChange = z.infer<typeof SyncChange>
 export const SyncDiff = z.object({ tools: z.array(SyncChange) })
 export type SyncDiff = z.infer<typeof SyncDiff>
 
-export const SyncResult = z.object({ detail: Detail, diff: SyncDiff })
+export const SyncResult = z.object({
+  detail: Detail,
+  diff: SyncDiff,
+  /** Tools whose MCP app could not be read. They still work as text. */
+  appFailures: z.array(z.object({ toolName: z.string(), reason: z.string() })).optional(),
+})
 export type SyncResult = z.infer<typeof SyncResult>
 
 /** Which saved MCP source to connect to; optional when the toolbox has one MCP source. */

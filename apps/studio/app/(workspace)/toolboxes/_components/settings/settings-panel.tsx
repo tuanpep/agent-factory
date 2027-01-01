@@ -27,6 +27,7 @@ import {
   maintainerIDsOf,
   maintainersInput,
 } from "../../_lib/settings";
+import { AppsSection } from "./apps-section";
 
 export function SettingsPanel({
   detail,
@@ -239,6 +240,13 @@ export function SettingsPanel({
           />
         </Stack>
       </FormSection>
+      {detail.spec.sources.some((source) => source.type === "mcp") && (
+        <AppsSection
+          detail={detail}
+          admin={admin}
+          onDetailChange={onDetailChange}
+        />
+      )}
       {failure && (
         <Alert color="red" title={t("failed")} role="alert">
           <Text size="sm">{failure}</Text>

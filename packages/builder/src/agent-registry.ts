@@ -70,6 +70,12 @@ export function create(deps: Input) {
           lastUsedAt: lastUsed.get(agent.id) ?? record.lastUsedAt,
           spendMonth: spent.get(agent.id) ?? 0,
           reviewDue: record.reviewDue,
+          ...(record.handOverAt === null
+            ? {}
+            : {
+                handOverAt: record.handOverAt,
+                successorName: people.get(record.successorID ?? "")?.name ?? record.successorID ?? "",
+              }),
           published: deps.published(agent.id),
           mcp: record.mcp,
           a2a: record.a2a,

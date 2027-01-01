@@ -108,7 +108,14 @@ export function create(options: Options) {
     if (!policies.length) return
     const run = await runs.get(runID)
     // A delegated run was not delivered to anyone, and a draft run is a test of no release.
-    if (!run || run.status === "running" || run.parentRunID || run.snapshot?.target.kind === "draft") return
+    if (
+      !run ||
+      run.status === "running" ||
+      run.parentRunID ||
+      run.origin?.kind === "app" ||
+      run.snapshot?.target.kind === "draft"
+    )
+      return
     await sweep()
     for (const policy of policies) {
       if ((await refusal(run, policy)) !== undefined) continue

@@ -45,6 +45,8 @@ export const Request = z.object({
   connections: z.array(ConnectionRef).optional(),
   /** Counts the asks for one call: above 1 when an edit replaced the call that was asked about before. */
   attempt: z.number().int().optional(),
+  /** Set when an MCP app asked for the call. Its approval is shown outside the app's frame. */
+  origin: z.literal("app").optional(),
 })
 export type Request = z.infer<typeof Request>
 

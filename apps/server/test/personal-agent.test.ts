@@ -173,14 +173,14 @@ const DECISIONS = {
       setReleasePolicy removeReleasePolicy compareReleases releaseReports releaseHistory versions version evidence diff deprecate
       maintainers changes openChange change updateChange submitChange approveChange rejectChange rebaseChange remove
       scores scoreRuns scoreLabels evaluations export record updateRecord actsAsRecord confirmRecord tierRecord
-      pauseRecord resumeRecord suspendRecord liftRecord shutdownRecord exposureRecord grants grant revokeGrant`,
+      pauseRecord resumeRecord suspendRecord liftRecord shutdownRecord handOverRecord exposureRecord grants grant revokeGrant`,
     agentMemory: "list create update remove stats",
     agentTest: "examples removeExample generate list create get update remove run runs getRun",
     trigger: "list create update remove rotate",
     agentKey: "list create revoke",
     integration: "list create revoke",
     run: `get artifacts download events agUi agUiRun cancel audit auditExport writes review input scores labelScore
-      evaluations feedback exampleDraft shareExample`,
+      evaluations feedback exampleDraft shareExample appView appCall`,
     session: "get update tasks saveTasks remove branch upload",
     wait: "get reply",
     permission: "reply",
@@ -261,7 +261,8 @@ const DECISIONS = {
     provider: "list create get update remove",
     catalog: "categories",
     marketplace: "list get add custom",
-    toolbox: `list create update remove validate test testSource syncMcp publish versions version diff deprecate yank
+    toolbox: `apps appResource list create update remove validate test testSource syncMcp publish versions version
+      diff deprecate yank
       undeprecate rollback import sync importManifest export submit reviews approve reject changes openChange change
       updateChange runChecks submitChange approveChange rejectChange rebaseChange maintainers fork`,
     audit: "auth",

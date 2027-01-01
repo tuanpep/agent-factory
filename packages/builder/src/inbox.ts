@@ -100,7 +100,8 @@ export function create(deps: Input) {
   }
 
   async function offerResult(run: Run.Info) {
-    if (run.status === "running" || run.parentRunID) return
+    // The person who asked an app to act is looking at its answer.
+    if (run.status === "running" || run.parentRunID || run.origin?.kind === "app") return
     const people = run.userID ? [run.userID] : recipientsOf(run)
     await Promise.all(
       people.map((recipientID) =>

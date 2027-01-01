@@ -14,6 +14,7 @@ import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
 import { Model } from "@xone/agent/model"
 import { Store } from "@xone/agent/store"
+import type { McpApp } from "@xone/contracts/mcp-app"
 import type { Agent as AgentContract } from "@xone/contracts/agent"
 import type { AgentPreview } from "@xone/contracts/agent-preview"
 import { AgentSuggestion as AgentSuggestionContract } from "@xone/contracts/agent-suggestion"
@@ -59,6 +60,7 @@ import { Native } from "@xone/tools/native"
 
 import { Access } from "./access"
 import { Admissions } from "./admission"
+import { McpApps } from "./mcp-apps"
 import { AgentAccess } from "./agent-access"
 import { AgentCompiler } from "./agent-compiler"
 import { AgentFreeze } from "./agent-freeze"
@@ -173,6 +175,8 @@ export interface Options {
   /** Runs, their events and sessions. The caller opens every store and closes it. */
   runs: Store.Store
   agents: AgentStore.Store
+  /** MCP apps: host names of this platform, which no toolbox may approve as a host its apps reach. */
+  apps?: { forbiddenHosts: string[] }
   /** Governance records stored beside agents. Defaults to memory. */
   agentRecords?: AgentRecordStore.Store
   /** Agents an admin recorded that run in other tools. Kept in memory when unset. */
@@ -372,6 +376,8 @@ function trackWrites(options: Options, changed: () => Promise<void>) {
         "remove",
         "saveMaintainers",
         "saveChangeRequest",
+        "saveApps",
+        "saveAppResource",
         "addTest",
         "saveReview",
       ],
@@ -453,7 +459,9 @@ export interface ToolboxSyncDiff {
   tools: ToolDefinitionChange[]
 }
 export type SyncedToolbox =
-  { detail: Toolbox.Detail; diff: ToolboxSyncDiff } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
+  | { detail: Toolbox.Detail; diff: ToolboxSyncDiff; appFailures?: { toolName: string; reason: string }[] }
+  | { errors: Toolbox.FieldError[] }
+  | { conflict: Toolbox.Conflict }
 export type SavedImport =
   { result: OpenApiContract.Result } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
 export type SavedSync = { result: Api.SyncResult } | { errors: Toolbox.FieldError[] } | { conflict: Toolbox.Conflict }
@@ -525,6 +533,8 @@ export type RunRequest = Pick<
   Engine.StartInput,
   "task" | "inputs" | "agentID" | "label" | "version" | "draft" | "expectedDraftRevision" | "sessionID" | "attachments"
 > & {
+  /** A run for an MCP app's one tool call: it has no task of the agent's to check. Never set from a request body. */
+  app?: true
   /** The caller's own identity for this request. Required of, and only read for, a bound integration caller. */
   requestID?: string
   /** What the caller sent, when the task and inputs were rendered from it. */
@@ -555,6 +565,8 @@ export interface Info extends Host.Info {
    * `Access.SelectorConflictError`, or the engine's `ConflictError`, `InputError` and `StaleDraftError`.
    */
   admitRun(caller: RunCaller, request: RunRequest): Promise<Admission>
+  /** What MCP apps of finished calls may see and do. */
+  mcpApps: ReturnType<typeof McpApps.create>
   agents: {
     /**
      * The spec a run that names no version would execute for this actor, under the agent's current name. Undefined
@@ -1194,6 +1206,15 @@ export interface Info extends Host.Info {
     fork(id: string, input: Toolbox.ForkInput, actor: Auth.Actor): Promise<SavedToolbox | undefined>
     /** Replaces a toolbox's maintainers and visibility. */
     maintainers(id: string, input: Toolbox.MaintainersInput, actor: Auth.Actor): Promise<SavedToolbox | undefined>
+    /** An admin's opt-in to MCP apps and the hosts they may reach. Takes effect at once when turned off. */
+    setApps(id: string, input: McpApp.Settings, actor: Auth.Actor): Promise<SavedToolbox | undefined>
+    /** What may be framed now: undefined unless apps are on for the toolbox and a version pinned this HTML. */
+    app(
+      id: string,
+      hash: string,
+    ): Promise<{ name: string; html: string; declared: McpApp.Declared; hosts: string[] } | undefined>
+    /** The stored HTML, for someone who may read the toolbox to review it. */
+    appResource(id: string, hash: string, actor: Auth.Actor): Promise<{ html: string } | undefined>
     remove(id: string, actor: Auth.Actor): Promise<Removed>
     validate(id: string): Toolbox.Validation | undefined
     test(
@@ -1427,7 +1448,18 @@ export interface Info extends Host.Info {
     resume: AgentRecords.Service["api"]["resume"]
     suspend: AgentRecords.Service["api"]["suspend"]
     lift: AgentRecords.Service["api"]["lift"]
-    shutdown: AgentRecords.Service["api"]["shutdown"]
+    /**
+     * Ends an agent for good. Its keys and bindings are revoked, its schedules move to the successor agent or are
+     * switched off, open access requests are declined and waiting runs are cancelled. Record, versions and audit stay.
+     */
+    shutdown(
+      agentID: string,
+      input: AgentRecord.ShutdownInput,
+      actor: Auth.Actor,
+    ): ReturnType<AgentRecords.Service["api"]["shutdown"]>
+    planHandOver: AgentRecords.Service["api"]["planHandOver"]
+    /** Keeps an active owner on every agent; apps call it on a timer. */
+    enforceOwners(at?: Date): Promise<void>
     handOver: AgentRecords.Service["api"]["handOver"]
     setTier: AgentRecords.Service["api"]["setTier"]
     setExposure: AgentRecords.Service["api"]["setExposure"]
@@ -2147,6 +2179,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     releaseRule,
   })
   const { admitRun, requireRunRights, selectAgent } = admissions
+  const mcpApps = McpApps.create({ engine: () => host.engine, admitRun, toolboxes: toolboxes.toolboxes })
   const triggerStore = options.triggers ?? TriggerStore.memory()
   const automation = Triggers.create({
     store: triggerStore,
@@ -2749,6 +2782,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     requireReader: requireAgentMaintainer,
   })
 
+  /** What a shut down agent loses. Its record, versions and audit are kept. */
+  async function revokeAgentAccess(record: AgentRecord.Info, successorID: string | undefined, actorID: string | null) {
+    await serialize(() => automation.offboard(record.agentID, successorID, actorID))
+    await accessRequests.closeFor(record.agentID, actorID)
+    if (record.principalID) await connections.connections.disablePrincipal(record.principalID)
+    for (const wait of await runs.waits({ status: "pending" }))
+      if ((await runs.get(wait.runID))?.agentID === record.agentID) await host.engine.cancelAnywhere(wait.runID)
+  }
+
   await knowledge.resume()
   semanticMemory.resume()
 
@@ -2778,6 +2820,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
 
   return {
     ...host,
+    mcpApps,
     workspaces,
     defaultAgentID: () => registry.default()?.id,
     scores: scoring.scores,
@@ -2820,7 +2863,31 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     plugins: plugins.api,
     ...catalog.api,
     personalAgents: personal,
-    agentRecords: agentRecords.api,
+    agentRecords: {
+      ...agentRecords.api,
+      shutdown: async (agentID, input, actor) => {
+        const successor = input.successorAgentID
+        const successorRecord = successor === undefined ? undefined : agentRecords.api.get(successor)
+        if (
+          successor !== undefined &&
+          (successor === agentID ||
+            !successorRecord ||
+            successorRecord.scope === "personal" ||
+            agentRecords.api.refusal(successor, "start") !== undefined ||
+            workspaces.workspaceOf("agent", successor) !== workspaces.workspaceOf("agent", agentID))
+        )
+          return {
+            errors: [{ path: ["successorAgentID"], message: "Choose another working shared agent of this workspace" }],
+          }
+        const saved = await agentRecords.api.shutdown(agentID, input, actor)
+        if (saved && "agentID" in saved) await revokeAgentAccess(saved, successor, actor.id)
+        return saved
+      },
+      enforceOwners: async (at = new Date()) => {
+        const { expired } = await agentRecords.api.enforceOwners(state.settings.governance.ownerDeadlineDays ?? 14, at)
+        for (const record of expired) await revokeAgentAccess(record, undefined, null)
+      },
+    },
     autonomy: autonomy.api,
     projects,
     portfolio,

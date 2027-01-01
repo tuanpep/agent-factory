@@ -37,6 +37,7 @@ export function RunApprovals({
               arguments={item.permission.request.arguments}
               edited={(item.permission.request.attempt ?? 1) > 1}
               simple
+              fromApp={item.permission.request.origin === "app"}
               onReply={replyTo(item.permission.request.id, onReply)}
               load={loadOf(item.permission.request.id)}
             />,

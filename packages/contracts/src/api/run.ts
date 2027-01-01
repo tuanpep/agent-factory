@@ -6,6 +6,7 @@ import { AgUi } from "../ag-ui"
 import { Artifact } from "../artifact"
 import { Event } from "../event"
 import { Evaluation } from "../evaluation"
+import { McpApp } from "../mcp-app"
 import { Permission } from "../permission"
 import { Run } from "../run"
 import { RunAudit } from "../run-audit"
@@ -73,6 +74,20 @@ export const run = {
     public: true,
     tag: "Runs",
     summary: "Read a run",
+  },
+  /** What Chat needs to frame the MCP app of one finished call. `404` when it may not be shown now. */
+  appView: {
+    method: "GET",
+    path: "/api/runs/:runID/calls/:callID/app",
+    response: McpApp.View,
+  },
+  /** One tool call an app asks for, as a run of its own that never calls a model. */
+  appCall: {
+    method: "POST",
+    path: "/api/runs/:runID/calls/:callID/app-calls",
+    body: McpApp.CallInput,
+    response: Run.Info,
+    status: 201,
   },
   artifacts: {
     method: "GET",

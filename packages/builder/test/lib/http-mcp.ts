@@ -8,6 +8,7 @@ export interface ToolDefinition {
   inputSchema?: Record<string, unknown>
   outputSchema?: Record<string, unknown>
   annotations?: Record<string, unknown>
+  _meta?: Record<string, unknown>
 }
 
 export function httpMcp(
@@ -18,10 +19,15 @@ export function httpMcp(
     inputSchema?: () => Record<string, unknown>
     outputSchema?: () => Record<string, unknown> | undefined
     annotations?: () => Record<string, unknown> | undefined
+    /** What `resources/read` answers for an address. */
+    resource?: (uri: string) => Record<string, unknown>[]
+    /** What `tools/call` answers with. */
+    call?: (name: string, args: unknown) => Record<string, unknown>
   } = {},
 ) {
   const seen: Headers[] = []
   const called: string[] = []
+  const capabilities: unknown[] = []
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -31,14 +37,22 @@ export function httpMcp(
       const message = (await request.json()) as {
         id?: number
         method: string
-        params?: { protocolVersion?: string; name?: string; arguments?: unknown }
+        params?: {
+          protocolVersion?: string
+          name?: string
+          arguments?: unknown
+          uri?: string
+          capabilities?: unknown
+          _meta?: Record<string, unknown>
+        }
       }
+      if (message.method === "initialize") capabilities.push(message.params?.capabilities)
       if (message.id === undefined) return new Response(null, { status: 202 })
       const result =
         message.method === "initialize"
           ? {
               protocolVersion: message.params?.protocolVersion,
-              capabilities: { tools: {} },
+              capabilities: { tools: {}, ...(options.resource ? { resources: {} } : {}) },
               serverInfo: { name: "http-echo", version: "1.0.0" },
             }
           : message.method === "tools/list"
@@ -54,6 +68,7 @@ export function httpMcp(
                     inputSchema: definition.inputSchema ?? options.inputSchema?.() ?? { type: "object" },
                     ...(outputSchema === undefined ? {} : { outputSchema }),
                     ...(annotations === undefined ? {} : { annotations }),
+                    ...(definition._meta === undefined ? {} : { _meta: definition._meta }),
                   }
                 }),
               }
@@ -61,9 +76,15 @@ export function httpMcp(
               ? (() => {
                   const name = message.params?.name ?? ""
                   called.push(name)
-                  return { content: [{ type: "text", text: `called:${name}` }] }
+                  return (
+                    options.call?.(name, message.params?.arguments) ?? {
+                      content: [{ type: "text", text: `called:${name}` }],
+                    }
+                  )
                 })()
-              : {}
+              : message.method === "resources/read"
+                ? { contents: options.resource?.(message.params?.uri ?? "") ?? [] }
+                : {}
       return Response.json({ jsonrpc: "2.0", id: message.id, result })
     },
   })
@@ -71,6 +92,7 @@ export function httpMcp(
     url: `http://127.0.0.1:${server.port}/mcp`,
     seen,
     called,
+    capabilities,
     [Symbol.asyncDispose]: () => server.stop(true),
   }
 }

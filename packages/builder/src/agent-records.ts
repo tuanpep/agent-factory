@@ -17,6 +17,7 @@ export interface Account {
   disabled: boolean
   service?: boolean
   agentID?: string
+  role?: Auth.Role
 }
 
 export interface Input {
@@ -74,6 +75,9 @@ export function proposed(input: { agentID: string; published: boolean; ownerID: 
     trial: false,
     mcp: true,
     a2a: true,
+    successorID: null,
+    handOverAt: null,
+    ownerlessSince: null,
     revision: 1,
   }
 }
@@ -312,6 +316,7 @@ export async function create(deps: Input) {
             purpose: input.purpose ?? current.purpose,
             listed: input.listed ?? current.listed,
             ownerConfirmedAt: ownerChanged ? null : current.ownerConfirmedAt,
+            ...(ownerChanged ? { successorID: null, handOverAt: null, ownerlessSince: null } : {}),
           },
           input.expectedRevision,
         ),
@@ -470,6 +475,128 @@ export async function create(deps: Input) {
 
   const live = new Set<AgentRecord.State>(["configuring", "probation", "active"])
 
+  const usable = (listed: Account[], id: string | null) => {
+    if (!id) return false
+    const account = listed.find((item) => item.id === id)
+    return account !== undefined && !account.disabled && !account.service
+  }
+
+  /** The record after `ownerID` takes over: any plan is used up and the new owner has still to be confirmed. */
+  function takenOver(current: AgentRecord.Info, ownerID: string): AgentRecord.Info {
+    return {
+      ...current,
+      ownerID,
+      backupOwnerID: current.backupOwnerID === ownerID ? null : current.backupOwnerID,
+      ownerConfirmedAt: null,
+      successorID: null,
+      handOverAt: null,
+      ownerlessSince: null,
+    }
+  }
+
+  /** Stores a change the platform or a hand-over made and audits it. Undefined when another process wrote first. */
+  async function apply(next: AgentRecord.Info, type: Audit.ConfigType, actor: string | null) {
+    const saved = await deps.store.save(next, next.revision).catch((cause: unknown) => {
+      if (cause instanceof Revision.ConflictError) return undefined
+      throw cause
+    })
+    if (!saved) return undefined
+    remember(saved)
+    await deps.recordConfig(
+      type,
+      actor,
+      saved.agentID,
+      saved.revision,
+      Hash.sha256({ ownerID: saved.ownerID, successorID: saved.successorID, state: saved.state }),
+    )
+    return saved
+  }
+
+  async function planHandOver(agentID: string, input: AgentRecord.HandOverInput, actor: Auth.Actor) {
+    const current = records.get(agentID)
+    if (!current) return undefined
+    if (!Access.isAdmin(actor) && actor.id !== current.ownerID)
+      throw new Access.ForbiddenError("Only the owner or an admin may plan a hand-over")
+    if (current.scope === "personal")
+      return { errors: [{ path: ["successorID"], message: "A personal agent stays with its owner" }] }
+    if (current.state === "offboarded")
+      return { errors: [{ path: ["successorID"], message: "This agent is shut down" }] }
+    if (input.successorID) {
+      const refused = await personError(input.successorID, "successorID")
+      if (refused) return { errors: [refused] }
+      if (input.successorID === current.ownerID)
+        return { errors: [{ path: ["successorID"], message: "Name someone other than the owner" }] }
+      if (Date.parse(input.at!) <= Date.now())
+        return { errors: [{ path: ["at"], message: "Choose a time in the future, or change the owner now" }] }
+    }
+    const next = {
+      ...current,
+      revision: input.expectedRevision,
+      successorID: input.successorID,
+      handOverAt: input.successorID ? input.at! : null,
+    }
+    const saved = await apply(next, "config.agent.handover_planned", actor.id)
+    if (saved) return saved
+    await load()
+    return {
+      conflict: {
+        fields: [{ path: ["expectedRevision"], message: "The record changed; reload and retry." }],
+        current: records.get(agentID),
+      },
+    }
+  }
+
+  /**
+   * Keeps an active owner on every agent. Applies due hand-overs, starts the clock on an agent whose owner is gone, and
+   * after `deadlineDays` gives a shared agent to its successor, its backup or the oldest active admin. Personal agents
+   * never move, so they are shut down; they are returned for the caller to revoke their access.
+   */
+  async function enforceOwners(deadlineDays: number, at: Date) {
+    const listed = await accounts()
+    const expired: AgentRecord.Info[] = []
+    if (listed.length === 0) return { expired }
+    const admin = listed
+      .filter((account) => account.role === "admin" && usable(listed, account.id))
+      .toSorted((a, b) => a.id.localeCompare(b.id))[0]?.id
+    for (const current of [...records.values()]) {
+      if (current.state === "offboarded") continue
+      const shared = current.scope !== "personal"
+      if (shared && current.successorID && current.handOverAt && Date.parse(current.handOverAt) <= at.getTime()) {
+        await apply(
+          usable(listed, current.successorID)
+            ? takenOver(current, current.successorID)
+            : { ...current, successorID: null, handOverAt: null },
+          "config.agent.owner_changed",
+          null,
+        )
+        continue
+      }
+      if (usable(listed, current.ownerID)) {
+        if (current.ownerlessSince)
+          await apply({ ...current, ownerlessSince: null }, "config.agent.owner_changed", null)
+        continue
+      }
+      const since = current.ownerlessSince ?? at.toISOString()
+      if (at.getTime() - Date.parse(since) < deadlineDays * 24 * 60 * 60 * 1000) {
+        if (!current.ownerlessSince)
+          await apply({ ...current, ownerlessSince: since }, "config.agent.owner_changed", null)
+        continue
+      }
+      if (!shared) {
+        const ended = await apply(
+          { ...current, state: "offboarded", statusReason: "No active owner within the set time." },
+          "config.agent.shutdown",
+          null,
+        )
+        if (ended) expired.push(ended)
+        continue
+      }
+      const next = [current.successorID, current.backupOwnerID].find((id) => usable(listed, id)) ?? admin
+      if (next) await apply(takenOver(current, next), "config.agent.owner_changed", null)
+    }
+    return { expired }
+  }
+
   /**
    * Moves each shared agent this person owns to its backup, or pauses it when no active backup remains.
    * Safe to repeat: an agent whose owner already changed is left alone. Re-enabling the person does not undo this.
@@ -486,25 +613,16 @@ export async function create(deps: Input) {
     const move = async (current: AgentRecord.Info, retry: boolean): Promise<void> => {
       if (current.ownerID !== userID || current.state === "offboarded") return
       try {
-        // A personal agent never moves to someone else. It is paused below.
-        if (current.scope !== "personal" && active(current.backupOwnerID) && current.backupOwnerID) {
-          const saved = remember(
-            await deps.store.save(
-              {
-                ...current,
-                ownerID: current.backupOwnerID,
-                backupOwnerID: null,
-                ownerConfirmedAt: null,
-              },
-              current.revision,
-            ),
-          )
+        // A personal agent never moves to someone else. It is paused below. A planned successor comes before the backup.
+        const heir = [current.successorID, current.backupOwnerID].find((id) => active(id ?? null))
+        if (current.scope !== "personal" && heir) {
+          const saved = remember(await deps.store.save(takenOver(current, heir), current.revision))
           await deps.recordConfig(
             "config.agent.owner_changed",
             actor.id,
             current.agentID,
             saved.revision,
-            Hash.sha256({ ownerID: saved.ownerID, backupOwnerID: null }),
+            Hash.sha256({ ownerID: saved.ownerID, backupOwnerID: saved.backupOwnerID }),
           )
           moved.push(saved)
           return
@@ -512,7 +630,12 @@ export async function create(deps: Input) {
         if (!live.has(current.state)) return
         const saved = remember(
           await deps.store.save(
-            { ...current, state: "paused", statusReason: "The owner was disabled." },
+            {
+              ...current,
+              state: "paused",
+              statusReason: "The owner was disabled.",
+              ownerlessSince: current.ownerlessSince ?? new Date().toISOString(),
+            },
             current.revision,
           ),
         )
@@ -733,6 +856,9 @@ export async function create(deps: Input) {
         ),
       ),
     handOver: (userID: string, actor: Auth.Actor) => deps.serialize(() => handOver(userID, actor)),
+    planHandOver: (agentID: string, input: AgentRecord.HandOverInput, actor: Auth.Actor) =>
+      deps.serialize(() => planHandOver(agentID, input, actor)),
+    enforceOwners: (deadlineDays: number, at: Date) => deps.serialize(() => enforceOwners(deadlineDays, at)),
     setTier: (agentID: string, input: AgentRecord.TierInput, actor: Auth.Actor) =>
       deps.serialize(() => setTier(agentID, input, actor)),
     shutdown: (agentID: string, input: AgentRecord.LifecycleInput, actor: Auth.Actor) =>

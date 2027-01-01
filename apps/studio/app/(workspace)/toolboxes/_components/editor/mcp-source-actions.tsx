@@ -34,6 +34,9 @@ export function McpSourceActions({
   const [tested, setTested] = useState<DiscoveredTool[]>();
   const [testError, setTestError] = useState<string>();
   const [synced, setSynced] = useState<Toolbox.SyncDiff>();
+  const [appFailures, setAppFailures] = useState<
+    { toolName: string; reason: string }[]
+  >([]);
   const [syncError, setSyncError] = useState<string>();
 
   const blockedReason = !toolboxID
@@ -63,6 +66,7 @@ export function McpSourceActions({
       return;
     setSyncError(undefined);
     setSynced(undefined);
+    setAppFailures([]);
     const input =
       expectedDraftVersion === undefined
         ? { sourceID }
@@ -82,6 +86,7 @@ export function McpSourceActions({
     }
     setTested(undefined);
     setSynced(result.value.diff);
+    setAppFailures(result.value.appFailures ?? []);
     onSynced(result.value.detail);
   }
 
@@ -154,6 +159,20 @@ export function McpSourceActions({
       {syncError && (
         <Alert color="red" title={t("sources.mcpSyncFailed")} role="alert">
           <Text size="sm">{syncError}</Text>
+        </Alert>
+      )}
+      {appFailures.length > 0 && (
+        <Alert color="yellow" title={t("sources.mcpAppsFailed")} role="alert">
+          <List size="sm">
+            {appFailures.map((failed) => (
+              <List.Item key={failed.toolName}>
+                <Text span size="sm" ff="monospace">
+                  {failed.toolName}
+                </Text>
+                : {failed.reason}
+              </List.Item>
+            ))}
+          </List>
         </Alert>
       )}
       {synced && (

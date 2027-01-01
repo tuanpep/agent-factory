@@ -1161,7 +1161,8 @@
         "toolbox": {
           "approved": "Duyệt bộ công cụ",
           "rejected": "Từ chối bộ công cụ",
-          "approval_refused": "Từ chối quyền phê duyệt bộ công cụ"
+          "approval_refused": "Từ chối quyền phê duyệt bộ công cụ",
+          "apps_changed": "Đổi ứng dụng MCP của bộ công cụ"
         },
         "library": {
           "approved": "Duyệt thay đổi thư viện",
@@ -1197,7 +1198,8 @@
           "autonomy_revoked_reversals": "Thu hồi quyền tự hành động: quá nhiều lần hoàn tác",
           "action_reversed": "Đã báo hành động bị hoàn tác",
           "exposure_changed": "Đã đổi điểm truy cập của agent",
-          "personal_opened": "Quản trị viên mở trợ lý cá nhân"
+          "personal_opened": "Quản trị viên mở trợ lý cá nhân",
+          "handover_planned": "Đã lên lịch bàn giao"
         },
         "trigger": {
           "created": "Tạo bộ kích hoạt",
@@ -2667,7 +2669,8 @@
       "mcpSyncRemoved": "đã xóa",
       "mcpSyncChanged": "đã thay đổi",
       "mcpSaveFirst": "Lưu bản nháp trước khi kiểm tra hoặc đồng bộ nguồn MCP.",
-      "mcpDirtyHint": "Lưu thay đổi bản nháp trước khi kiểm tra hoặc đồng bộ nguồn MCP."
+      "mcpDirtyHint": "Lưu thay đổi bản nháp trước khi kiểm tra hoặc đồng bộ nguồn MCP.",
+      "mcpAppsFailed": "Không đọc được một số ứng dụng; các công cụ đó vẫn trả về văn bản"
     },
     "nativeTools": {
       "list_files": "Liệt kê tệp trong không gian làm việc",
@@ -3258,7 +3261,24 @@
       },
       "save": "Lưu cài đặt",
       "saved": "Đã lưu cài đặt.",
-      "failed": "Không thể lưu cài đặt"
+      "failed": "Không thể lưu cài đặt",
+      "apps": {
+        "title": "Ứng dụng tương tác",
+        "warningTitle": "Cần đánh giá bảo mật trước",
+        "warning": "Ứng dụng là mã từ máy chủ, hiển thị trong cuộc trò chuyện của mọi người. Chỉ bật sau khi nhóm bảo mật đã đánh giá tính năng này. Sau đó đồng bộ nguồn và xuất bản.",
+        "enabled": "Hiển thị ứng dụng của bộ công cụ này trong Chat",
+        "hosts": "Máy chủ ứng dụng được phép kết nối",
+        "hostsHint": "Mỗi dòng một máy chủ, ví dụ https://api.example.com. Chỉ dùng máy chủ mà ứng dụng cũng khai báo.",
+        "invalidHosts": "Không phải máy chủ https hoặc wss đầy đủ: {hosts}",
+        "size": "{size} KiB",
+        "declares": "yêu cầu kết nối {hosts}",
+        "declaresNone": "không yêu cầu máy chủ nào",
+        "review": "Xem mã HTML",
+        "reviewChanges": "Xem thay đổi HTML",
+        "save": "Lưu ứng dụng",
+        "saved": "Đã lưu",
+        "failed": "Không thực hiện được"
+      }
     },
     "authSchemes": {
       "title": "Lược đồ xác thực",
@@ -5109,15 +5129,23 @@
       "resume": "Tiếp tục",
       "suspend": "Đình chỉ",
       "lift": "Bỏ đình chỉ",
-      "owner": "Giao chủ sở hữu"
+      "owner": "Giao chủ sở hữu",
+      "handover": "Lên lịch bàn giao",
+      "shutdown": "Ngừng hẳn"
     },
     "titles": {
       "pause": "Tạm dừng {name}",
       "resume": "Tiếp tục {name}",
       "suspend": "Đình chỉ {name}",
       "lift": "Bỏ đình chỉ {name}",
-      "owner": "Giao chủ sở hữu cho {name}"
-    }
+      "owner": "Giao chủ sở hữu cho {name}",
+      "handover": "Lên lịch bàn giao {name}",
+      "shutdown": "Ngừng hẳn {name}"
+    },
+    "handOver": "Bàn giao cho {name} vào {date}",
+    "handOverDate": "Vào ngày",
+    "successorAgent": "Trợ lý tiếp nhận lịch chạy (không bắt buộc)",
+    "shutdownEffect": "Không thể hoàn tác. Khóa và liên kết bị thu hồi, webhook bị tắt, yêu cầu quyền đang chờ bị từ chối và các lượt chạy đang chờ bị hủy. Phiên bản và nhật ký vẫn đọc được."
   },
   "AuditStream": {
     "title": "Toàn bộ bản ghi kiểm toán",

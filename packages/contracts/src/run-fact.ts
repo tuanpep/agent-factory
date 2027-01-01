@@ -2,6 +2,8 @@ export * as RunFact from "./run-fact"
 
 import { z } from "zod"
 
+import { ModelChoice } from "./model-choice"
+
 import { AgentRecord } from "./agent-record"
 import { Run } from "./run"
 import { TokenUsage } from "./token-usage"
@@ -60,7 +62,8 @@ export const Write = z.object({
 export type Write = z.infer<typeof Write>
 
 export const Origin = z.object({
-  kind: Run.OriginKind,
+  /** `app` is a call an MCP app asked for. It is no choice for routing or sampling rules. */
+  kind: z.enum([...ModelChoice.ORIGINS, "app"]),
   triggerID: z.string().optional(),
   keyID: z.string().optional(),
   grantID: z.string().optional(),

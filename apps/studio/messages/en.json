@@ -1161,7 +1161,8 @@
         "toolbox": {
           "approved": "Toolbox approved",
           "rejected": "Toolbox rejected",
-          "approval_refused": "Toolbox approval refused"
+          "approval_refused": "Toolbox approval refused",
+          "apps_changed": "Toolbox MCP apps changed"
         },
         "library": {
           "approved": "Library change approved",
@@ -1197,7 +1198,8 @@
           "autonomy_revoked_reversals": "Right to act alone taken back: too many reversals",
           "action_reversed": "Action reported as reversed",
           "exposure_changed": "Agent endpoints changed",
-          "personal_opened": "Personal agent opened by an admin"
+          "personal_opened": "Personal agent opened by an admin",
+          "handover_planned": "Hand-over planned"
         },
         "trigger": {
           "created": "Trigger created",
@@ -2667,7 +2669,8 @@
       "mcpSyncRemoved": "removed",
       "mcpSyncChanged": "changed",
       "mcpSaveFirst": "Save the draft before testing or syncing the MCP source.",
-      "mcpDirtyHint": "Save your draft changes before testing or syncing the MCP source."
+      "mcpDirtyHint": "Save your draft changes before testing or syncing the MCP source.",
+      "mcpAppsFailed": "Some apps could not be read; those tools still work as text"
     },
     "nativeTools": {
       "list_files": "List workspace files",
@@ -3258,7 +3261,24 @@
       },
       "save": "Save settings",
       "saved": "Settings saved.",
-      "failed": "Could not save settings"
+      "failed": "Could not save settings",
+      "apps": {
+        "title": "Interactive apps",
+        "warningTitle": "Needs a security review first",
+        "warning": "An app is code from the server, shown in people's conversations. Turn it on only after your security team has reviewed this feature. Then sync the source and publish.",
+        "enabled": "Show this toolbox's apps in Chat",
+        "hosts": "Hosts the apps may reach",
+        "hostsHint": "One per line, such as https://api.example.com. Only hosts an app also declares are used.",
+        "invalidHosts": "Not an exact https or wss host: {hosts}",
+        "size": "{size} KiB",
+        "declares": "asks to reach {hosts}",
+        "declaresNone": "asks for no host",
+        "review": "Review HTML",
+        "reviewChanges": "Review HTML changes",
+        "save": "Save apps",
+        "saved": "Saved",
+        "failed": "Could not complete"
+      }
     },
     "authSchemes": {
       "title": "Auth schemes",
@@ -5109,15 +5129,23 @@
       "resume": "Resume",
       "suspend": "Suspend",
       "lift": "Lift suspension",
-      "owner": "Assign owner"
+      "owner": "Assign owner",
+      "handover": "Plan hand-over",
+      "shutdown": "Shut down"
     },
     "titles": {
       "pause": "Pause {name}",
       "resume": "Resume {name}",
       "suspend": "Suspend {name}",
       "lift": "Lift the suspension of {name}",
-      "owner": "Assign an owner to {name}"
-    }
+      "owner": "Assign an owner to {name}",
+      "handover": "Plan the hand-over of {name}",
+      "shutdown": "Shut down {name}"
+    },
+    "handOver": "Hands over to {name} on {date}",
+    "handOverDate": "On date",
+    "successorAgent": "Agent that takes over its schedules (optional)",
+    "shutdownEffect": "This cannot be undone. Keys and bindings are revoked, webhooks are switched off, open access requests are declined and waiting runs are cancelled. Versions and audit stay readable."
   },
   "AuditStream": {
     "title": "All audit records",
