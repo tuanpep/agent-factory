@@ -4050,6 +4050,44 @@
     }
   },
   "Settings": {
+    "sensitiveData": {
+      "title": "Dữ liệu nhạy cảm",
+      "hint": "Chính sách áp dụng cho mọi agent đối với nội dung người dùng nhập, kết quả công cụ, câu trả lời, bộ nhớ và tệp tải lên. Định dạng giấy tờ tùy thân hỗ trợ Việt Nam, Hoa Kỳ và Vương quốc Anh. Giá trị khớp không bao giờ được ghi vào nhật ký hoặc bản kiểm toán.",
+      "mode": "Chế độ",
+      "modeHint": "Quan sát ghi lại loại dữ liệu phát hiện được và không thay đổi gì. Bắt buộc áp dụng hành động bên dưới.",
+      "observe": "Quan sát",
+      "enforce": "Bắt buộc",
+      "action": "Hành động khi bắt buộc",
+      "redact": "Che giá trị",
+      "block": "Chặn nội dung",
+      "types": "Loại dữ liệu",
+      "noTypes": "Chọn ít nhất một loại",
+      "type": {
+        "email": "Địa chỉ email",
+        "phone": "Số điện thoại",
+        "card": "Thẻ thanh toán",
+        "iban": "IBAN",
+        "national_id": "Giấy tờ tùy thân"
+      }
+    },
+    "processing": {
+      "title": "Nơi xử lý dữ liệu",
+      "hint": "Ghi rõ nơi xử lý của từng dịch vụ nhận dữ liệu công ty và phê duyệt dịch vụ đó. Yellow Duck thực thi theo những gì bạn khai báo nhưng không thể chứng minh điều đó.",
+      "mode": "Dịch vụ chưa được phê duyệt",
+      "modeHint": "Quan sát chỉ ghi lại những gì lẽ ra bị từ chối. Bắt buộc sẽ từ chối, và người xây dựng chỉ chọn được nhà cung cấp mô hình đã phê duyệt.",
+      "observe": "Quan sát",
+      "enforce": "Bắt buộc",
+      "add": "Thêm dịch vụ",
+      "service": "Dịch vụ",
+      "host": "Máy chủ",
+      "location": "Nơi xử lý",
+      "operator": "Đơn vị vận hành",
+      "approved": "Đã phê duyệt",
+      "remove": "Xóa",
+      "removeLabel": "Xóa {host}",
+      "notStated": "{host}: chưa khai báo nơi xử lý",
+      "state": "Khai báo nơi xử lý cho {host}"
+    },
     "intro": "Cấu hình đăng nhập một lần cho Studio và Chat, và nội dung mà dữ liệu đo từ xa xuất ra.",
     "title": "Cài đặt",
     "runLimits": {

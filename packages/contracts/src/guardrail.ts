@@ -61,8 +61,8 @@ export const PiiType = z.enum(["email", "phone", "card", "iban", "national_id"])
 export type PiiType = z.infer<typeof PiiType>
 
 /**
- * Personal data detection: email, phone, card numbers validated with Luhn, IBAN and national IDs (US SSN and UK
- * National Insurance number). `redact` replaces a match with `***`, `mask` keeps a short unmasked hint, `block`
+ * Personal data detection: email, phone, card numbers validated with Luhn, IBAN and national IDs (US, UK and Vietnam;
+ * see `NATIONAL_IDS` in the engine). `redact` replaces a match with `***`, `mask` keeps a short unmasked hint, `block`
  * refuses the content.
  */
 export const PiiSpec = z.object({

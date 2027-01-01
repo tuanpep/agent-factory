@@ -4050,6 +4050,44 @@
     }
   },
   "Settings": {
+    "sensitiveData": {
+      "title": "Sensitive data",
+      "hint": "A policy for every agent on what people type, what tools return, what agents answer, memory and uploads. National ID formats cover Vietnam, the United States and the United Kingdom. Matched values are never written to logs or the audit.",
+      "mode": "Mode",
+      "modeHint": "Observe records which kinds of data were found and changes nothing. Enforce applies the action below.",
+      "observe": "Observe",
+      "enforce": "Enforce",
+      "action": "Action when enforced",
+      "redact": "Redact the value",
+      "block": "Block the content",
+      "types": "Kinds of data",
+      "noTypes": "Choose at least one kind",
+      "type": {
+        "email": "Email address",
+        "phone": "Phone number",
+        "card": "Payment card",
+        "iban": "IBAN",
+        "national_id": "National ID"
+      }
+    },
+    "processing": {
+      "title": "Processing locations",
+      "hint": "State where each service that receives company data processes it, and approve it. Yellow Duck can enforce what you state but cannot prove it.",
+      "mode": "Unapproved services",
+      "modeHint": "Observe records what would have been refused. Enforce refuses it, and builders can pick approved model providers only.",
+      "observe": "Observe",
+      "enforce": "Enforce",
+      "add": "Add service",
+      "service": "Service",
+      "host": "Host",
+      "location": "Location",
+      "operator": "Operated by",
+      "approved": "Approved",
+      "remove": "Remove",
+      "removeLabel": "Remove {host}",
+      "notStated": "{host}: location not stated",
+      "state": "State location for {host}"
+    },
     "title": "Settings",
     "intro": "Configure single sign-on for Studio and Chat, and what telemetry exports.",
     "runLimits": {

@@ -385,7 +385,10 @@ export async function compose(
   const channels = Channels.create({
     store: channelStore,
     builder,
-    port: HttpChannel.create({ approvedInternalHosts: () => settings().egress.approvedInternalHosts }),
+    port: HttpChannel.create({
+      approvedInternalHosts: () => settings().egress.approvedInternalHosts,
+      gate: builder.processing.gate("channel"),
+    }),
     box: secretBox,
     audit,
     rateLimit,
@@ -412,6 +415,7 @@ export async function compose(
     box: secretBox,
     allowed: (config) => a2aPush.allowed(config),
     ...pushSend,
+    policy: () => ({ ...pushSend?.policy?.(), gate: builder.processing.gate("push") }),
   })
   return {
     builder,
