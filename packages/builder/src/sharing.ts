@@ -161,6 +161,11 @@ export async function create(deps: Input) {
     deps.refresh()
   }
 
+  const toolsOf = (spec: Definition) => {
+    const compiled = deps.compile(spec)
+    return "agent" in compiled ? [...compiled.agent.tools, ...(compiled.agent.deferred ?? [])] : undefined
+  }
+
   const promotions = await Promotions.create({
     store: deps.store,
     seals: deps.seals,
@@ -184,11 +189,10 @@ export async function create(deps: Input) {
       return "errors" in frozen ? frozen : { digest: frozen.release.digest }
     },
     proposedTier: (spec) => {
-      const compiled = deps.compile(spec)
-      return "agent" in compiled
-        ? Governance.proposed([...compiled.agent.tools, ...(compiled.agent.deferred ?? [])])
-        : "sensitive"
+      const tools = toolsOf(spec)
+      return tools ? Governance.proposed(tools) : "sensitive"
     },
+    abilities: (spec) => (toolsOf(spec) ?? []).map((tool) => ({ name: tool.name, kind: Governance.riskOf(tool) })),
     nameTaken,
     runCase: async (spec, testCase, model) => {
       const run = await deps.runCandidate(spec, testCase, model)

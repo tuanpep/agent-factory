@@ -52,6 +52,8 @@ export interface Input {
   secrets: (userID: string) => string[]
   /** The release this definition would publish, or why it cannot. */
   freeze: (spec: AgentSpec.Info) => { digest: string } | { errors: FieldError[] }
+  /** What a definition can read and change. */
+  abilities: (spec: AgentSpec.Info) => Promotion.Ability[]
   proposedTier: (spec: AgentSpec.Info) => AgentRecord.RiskTier
   nameTaken: (agentID: string, name: string) => boolean
   runCase: (spec: AgentSpec.Info, testCase: AgentTest.Case, model: AgentTest.Model) => Promise<Promotion.CaseResult>
@@ -208,6 +210,9 @@ export async function create(deps: Input) {
       agentID: record.agentID,
       creatorID: record.requesterID,
       creatorName: people.get(record.requesterID) ?? record.requesterID,
+      ownerName: people.get(data.ownerID) ?? data.ownerID,
+      backupOwnerName: data.backupOwnerID ? (people.get(data.backupOwnerID) ?? data.backupOwnerID) : null,
+      abilities: deps.abilities(data.candidate.spec),
       state: record.state,
       revision: record.revision,
       ready: ready(record),

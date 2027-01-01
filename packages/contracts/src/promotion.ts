@@ -50,6 +50,10 @@ export const Example = z.strictObject({
 })
 export type Example = z.infer<typeof Example>
 
+/** Something the agent can do, and whether doing it only reads or changes things. */
+export const Ability = z.object({ name: z.string(), kind: z.enum(["read", "write", "destructive"]) })
+export type Ability = z.infer<typeof Ability>
+
 /** What the creator proposes. */
 export const RequestInput = z.strictObject({
   audience: Audience,
@@ -143,6 +147,10 @@ export const Info = Preview.extend({
   name: z.string(),
   purpose: z.string(),
   contributions: z.array(Contribution),
+  ownerName: z.string(),
+  backupOwnerName: z.string().nullable(),
+  /** What the candidate can read and change. */
+  abilities: z.array(Ability),
   results: Results.nullable(),
   /** True when the results ran on the current revision and every case passed. */
   ready: z.boolean(),

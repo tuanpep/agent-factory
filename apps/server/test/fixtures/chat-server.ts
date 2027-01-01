@@ -40,6 +40,7 @@ const scripted = ScriptedModel.create([
   { text: "Second child done." },
   { text: "Note written." },
 ]).model
+const HOURS_PROMPT = "Answer questions about opening hours."
 const suggestion = {
   name: "Returns helper",
   description: "Answers questions about returns",
@@ -91,6 +92,12 @@ const app = await Server.compose(config, {
       if (request.outputSchema?.name === "agent_suggestion")
         return {
           message: { role: "assistant", content: JSON.stringify(suggestion) },
+          finishReason: "stop",
+          usage: { input: 1, output: 1, total: 2 },
+        }
+      if (request.messages.some((message) => message.content?.toString().includes(HOURS_PROMPT)))
+        return {
+          message: { role: "assistant", content: "We open at nine." },
           finishReason: "stop",
           usage: { input: 1, output: 1, total: 2 },
         }
@@ -182,9 +189,45 @@ if (origin) {
   if ("errors" in saved || "conflict" in saved) throw new Error("The fixture could not turn on workspace isolation")
   await app.builder.workspaces.joinDefault(builderID, "builder")
   await app.builder.workspaces.joinDefault(workspaceAdminID, "admin")
+  await seedPromotion(workspaceAdminID)
 }
 const server = Server.listen(app, { hostname: "127.0.0.1", port: Number(process.env.CHAT_FIXTURE_PORT ?? 3148) })
 console.log(`Chat fixture ready: ${server.url.origin}`)
+
+/** A personal agent waiting to be shared, for Studio's promotion test. */
+async function seedPromotion(creatorID: string) {
+  const [workspace] = await app.builder.workspaces.list(actor)
+  const team = await app.builder.workspaces.createTeam(workspace!.id, { name: "Pilot", grant: "viewer" }, actor)
+  await app.builder.workspaces.updateTeam(
+    team!.id,
+    { members: [{ userID: Id.User.parse(creatorID), role: "member" }] },
+    actor,
+  )
+  const settings = app.builder.settings.get()
+  await app.builder.settings.update({ ...settings, personalAgents: { teams: [Id.Team.parse(team!.id)] } }, actor)
+  const creator: Auth.Actor = {
+    id: creatorID as Auth.Actor["id"],
+    email: "workspace-admin@example.com",
+    name: "Workspace Admin",
+    role: "contributor",
+  }
+  const saved = await app.builder.agents.createPersonal(
+    AgentSpec.Input.parse({ name: "Opening hours helper", prompt: HOURS_PROMPT }),
+    creator,
+  )
+  if (!("spec" in saved)) throw new Error("The fixture personal agent did not compile")
+  const submitted = await app.builder.promotions.submit(
+    saved.spec.id,
+    {
+      audience: { kind: "company" },
+      ownerID: Id.User.parse(creatorID),
+      name: "Opening hours helper",
+      purpose: "Tell people when the office is open.",
+    },
+    creator,
+  )
+  if (!submitted || !("id" in submitted)) throw new Error("The fixture promotion was not submitted")
+}
 
 async function shutdown() {
   server.stop(true)
