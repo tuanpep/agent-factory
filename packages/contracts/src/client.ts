@@ -46,6 +46,7 @@ export function create(options: ClientTransport.Options = {}) {
     knowledge: memory.knowledge,
     agent: agent.agent,
     agentTest: agent.agentTest,
+    agentTemplate: agent.agentTemplate,
     trigger: automation.trigger,
     agentKey: automation.agentKey,
     integration: automation.integration,

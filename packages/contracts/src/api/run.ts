@@ -10,6 +10,7 @@ import { Permission } from "../permission"
 import { Run } from "../run"
 import { RunAudit } from "../run-audit"
 import { Score } from "../score"
+import { SharedExample } from "../shared-example"
 import { Session } from "../session"
 import { TaskList } from "../task-list"
 import { Inbox } from "../inbox"
@@ -152,6 +153,15 @@ export const run = {
     response: Score.Label,
   },
   evaluations: { method: "GET", path: "/api/runs/:runID/evaluations", response: z.array(Evaluation.Info) },
+  /** What the run's owner could share with the agent's builder, cleaned. Stores nothing. */
+  exampleDraft: { method: "GET", path: "/api/runs/:runID/example", response: SharedExample.Preview },
+  /** The run's owner agrees to share the text they read and edited. */
+  shareExample: {
+    method: "POST",
+    path: "/api/runs/:runID/example",
+    body: SharedExample.ShareInput,
+    response: SharedExample.Info,
+  },
   /** The run's owner records thumbs-up or thumbs-down feedback as a user score. */
   feedback: {
     method: "POST",

@@ -32,6 +32,7 @@ import type { Catalog as CatalogContract } from "@xone/contracts/catalog"
 import type { Connection } from "@xone/contracts/connection"
 import { Knowledge } from "@xone/contracts/knowledge"
 import { Manifest } from "@xone/contracts/manifest"
+import type { AgentTemplate } from "@xone/contracts/agent-template"
 import { Marketplace } from "@xone/contracts/marketplace"
 import { Memory } from "@xone/contracts/memory"
 import type { OpenApi as OpenApiContract } from "@xone/contracts/openapi"
@@ -41,6 +42,7 @@ import { Registry } from "@xone/contracts/registry"
 import { Release as ReleaseContract } from "@xone/contracts/release"
 import type { RunAudit as RunAuditContract } from "@xone/contracts/run-audit"
 import type { Run } from "@xone/contracts/run"
+import type { SharedExample } from "@xone/contracts/shared-example"
 import { Score } from "@xone/contracts/score"
 import { Secret } from "@xone/contracts/secret"
 import { Settings } from "@xone/contracts/settings"
@@ -74,6 +76,7 @@ import { AgentChanges } from "./agent-changes"
 import { Approvals } from "./approvals"
 import { AgentReleases } from "./agent-releases"
 import { AgentSuggestions } from "./agent-suggestion"
+import { AgentTemplates } from "./agent-templates"
 import { ChangeStore } from "./change-store"
 import { Definitions } from "./domains/definitions"
 import { AgentStore } from "./agent-store"
@@ -756,7 +759,31 @@ export interface Info extends Host.Info {
    * Saved agent test cases: compile a draft or versioned candidate with part overrides, run the case, evaluate
    * assertions over events. Never publishes or moves labels. Results redact known secret values.
    */
+  /** Internal templates, listed by department, that new drafts are copied from. */
+  agentTemplates: {
+    /** For whoever may create an agent. Names no toolbox. */
+    list(actor?: Auth.Actor): Promise<AgentTemplate.Info[]>
+    /** Saves an agent's draft as a template. Admins only. Undefined when there is no such agent. */
+    create(
+      input: AgentTemplate.CreateInput,
+      actor?: Auth.Actor,
+    ): Promise<{ template: AgentTemplate.Info } | { errors: AgentSpecContract.FieldError[] } | undefined>
+    remove(id: string, actor?: Auth.Actor): Promise<boolean>
+    /** A new draft agent from the template. Undefined when there is no such template. */
+    draft(id: string, input: AgentTemplate.DraftInput, actor?: Auth.Actor): Promise<Saved | undefined>
+  }
   agentTests: {
+    /** A run's question and answer as they could be shared, cleaned. The caller checks the run is the person's own. */
+    previewExample(agentID: string, input: SharedExample.Preview): Promise<SharedExample.Preview | undefined>
+    /** Stores the text a person agreed to share, cleaned again. It holds no run, session or user. */
+    shareExample(
+      agentID: string,
+      input: SharedExample.ShareInput,
+      rating: SharedExample.Preview["rating"],
+    ): Promise<SharedExample.Info | undefined>
+    /** Shared examples with their draft cases, for whoever may change the agent. */
+    examples(agentID: string, actor?: Auth.Actor): Promise<SharedExample.Draft[] | undefined>
+    removeExample(agentID: string, exampleID: string, actor?: Auth.Actor): Promise<boolean>
     /** Undefined when there is no such agent. */
     /** Draft cases from the agent's prompt and the knowledge the actor's runs could read. Saves nothing. */
     generate(
@@ -2446,6 +2473,14 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     }),
     knowledge: knowledge.api,
     admitRun,
+    agentTemplates: AgentTemplates.create({
+      store: options.agents,
+      workspaces,
+      exportAgent: definitions.api.export,
+      toolboxesUsable: definitions.toolboxesUsable,
+      draftFromManifest: definitions.draftFromManifest,
+      redactionValues,
+    }),
     agents: {
       ...releases.agents,
       ...changeRequests.api,

@@ -18,6 +18,7 @@ import { errorMessage } from "../lib/format";
 import type { RunView } from "../lib/run-state";
 import classes from "./agent.module.css";
 import { CopyAction, IconAction } from "./icon-action";
+import { ShareExample } from "./share-example";
 
 export type RunStop = {
   stopping: boolean;
@@ -150,6 +151,8 @@ function FeedbackActions({ runID }: { runID: string }) {
       >
         <IconThumbDown size={16} aria-hidden />
       </IconAction>
+      {/* A changed rating offers sharing again, since the example carries the rating. */}
+      {rating && <ShareExample key={rating} runID={runID} />}
       {error && (
         <Text size="xs" c="red" role="alert">
           {t("feedbackFailed")}

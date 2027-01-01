@@ -38,6 +38,7 @@ export const routes = {
   knowledge: MemoryRoutes.knowledge,
   agent: AgentRoutes.agent,
   agentTest: AgentRoutes.agentTest,
+  agentTemplate: AgentRoutes.agentTemplate,
   trigger: AutomationRoutes.trigger,
   agentKey: AutomationRoutes.agentKey,
   integration: AutomationRoutes.integration,

@@ -1,6 +1,7 @@
 export * as AgentStore from "./agent-store"
 
 import type { AgentRelease } from "@xone/contracts/agent-release"
+import type { AgentTemplate } from "@xone/contracts/agent-template"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Change } from "@xone/contracts/change"
 import type { Memory } from "@xone/contracts/memory"
@@ -136,6 +137,11 @@ export interface Store {
   /** Newest first. */
   releaseReports(agentID: string): Promise<AgentRelease.Report[]>
   releaseReport(agentID: string, id: string): Promise<AgentRelease.Report | undefined>
+  /** Agent templates, oldest first. They belong to no agent and outlive the one they were copied from. */
+  templates(): Promise<AgentTemplate.Record[]>
+  createTemplate(template: AgentTemplate.Record): Promise<void>
+  /** False when there is no such template. */
+  removeTemplate(id: string): Promise<boolean>
   /** Stored maintainers for one agent, oldest first by list order. */
   maintainers(agentID: string): Promise<string[]>
   /** Replaces an agent's maintainers. */
@@ -242,6 +248,7 @@ export function memory(): Store {
   const changeRecords = new Map<string, ChangeRequestRecord>()
   const movements = new Map<string, AgentRelease.Movement[]>()
   const releasePolicies = new Map<string, AgentRelease.Policy>()
+  const templateRecords = new Map<string, AgentTemplate.Record>()
   const reports = new Map<string, AgentRelease.Report[]>()
   const retired = new Set<string>()
   const editorLog = new Map<string, Editor[]>()
@@ -447,6 +454,12 @@ export function memory(): Store {
       return AgentSpec.LabelTarget.parse({ label, version })
     },
     releaseHistory: async (agentID) => structuredClone(movements.get(agentID) ?? []),
+    templates: async () =>
+      [...templateRecords.values()]
+        .toSorted((a, b) => a.id.localeCompare(b.id))
+        .map((record) => structuredClone(record)),
+    createTemplate: async (record) => void templateRecords.set(record.id, structuredClone(record)),
+    removeTemplate: async (id) => templateRecords.delete(id),
     releasePolicy: async (agentID) => structuredClone(releasePolicies.get(agentID)),
     async saveReleasePolicy(agentID, policy) {
       if (policy) releasePolicies.set(agentID, structuredClone(policy))

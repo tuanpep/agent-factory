@@ -372,6 +372,16 @@
       "clearTitle": "Clear task list?",
       "clearConfirm": "Clear list",
       "clearChanged": "This is the current list. Clear it?"
+    },
+    "share": {
+      "offer": "Share with the builder",
+      "title": "Share this example",
+      "notice": "Only the text below is shared with the people who build this agent. Personal details were masked; check and edit it first.",
+      "task": "Question",
+      "answer": "Answer",
+      "note": "What should it have done? (optional)",
+      "agree": "I agree, share",
+      "shared": "Shared with the builder"
     }
   },
   "Directory": {

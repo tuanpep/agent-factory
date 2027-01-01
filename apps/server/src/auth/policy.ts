@@ -206,6 +206,12 @@ export const MATRIX: Record<string, Policy> = {
   "agent.evaluations": "authenticated",
 
   "agentTest.list": "authenticated",
+  "agentTest.examples": "admin",
+  "agentTest.removeExample": "admin",
+  "agentTemplate.list": "admin",
+  "agentTemplate.create": "admin-recent",
+  "agentTemplate.remove": "admin-recent",
+  "agentTemplate.draft": "admin-recent",
   "agentTest.create": "admin",
   "agentTest.generate": "admin",
   "agentTest.get": "authenticated",
@@ -376,6 +382,8 @@ export const MATRIX: Record<string, Policy> = {
   "evaluationConsent.get": "authenticated",
   "evaluationConsent.put": "authenticated",
   "run.feedback": "authenticated",
+  "run.exampleDraft": "authenticated",
+  "run.shareExample": "authenticated",
 
   "mcp.post": "authenticated",
   "mcp.stream": "authenticated",
@@ -420,6 +428,11 @@ const WORKSPACE_DELEGATED = new Set([
   "agent.import",
   // A builder writes and runs the cases of the agents they maintain.
   "agentTest.create",
+  "agentTest.examples",
+  "agentTest.removeExample",
+  // Builders start drafts from templates; only an install admin publishes or removes a template.
+  "agentTemplate.list",
+  "agentTemplate.draft",
   "agentTest.generate",
   "agentTest.update",
   "agentTest.remove",
