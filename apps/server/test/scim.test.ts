@@ -331,7 +331,10 @@ test("AGE-109: groups give team roles that follow the directory on the next requ
   expect(await role()).toBe("viewer")
 
   // Added in parts: the second request keeps the first one's member.
-  const add = (id: string, op = "add") => ({ schemas: PATCH, Operations: [{ op, path: "members", value: [{ value: id }] }] })
+  const add = (id: string, op = "add") => ({
+    schemas: PATCH,
+    Operations: [{ op, path: "members", value: [{ value: id }] }],
+  })
   expect((await ctx.send("PATCH", `/Groups/${group.body.id}`, add(ada.account.id))).status).toBe(204)
   await ctx.send("PATCH", `/Groups/${group.body.id}`, add(bob.account.id, "Add"))
   await ctx.send("PATCH", `/Groups/${group.body.id}`, add(bob.account.id, "Add"))
@@ -363,6 +366,12 @@ test("AGE-109: groups give team roles that follow the directory on the next requ
     ctx.admin.client.directorySync.mapGroup(ops.body.id, { mapping: { teamID: team.id, role: "admin" } }),
   ).rejects.toMatchObject({ status: 403 })
   const types = (await ctx.admin.client.audit.auth()).items.map((item) => item.type)
-  for (const type of ["scim.group_created", "scim.group_mapped", "scim.member_added", "scim.member_removed", "scim.group_removed"])
+  for (const type of [
+    "scim.group_created",
+    "scim.group_mapped",
+    "scim.member_added",
+    "scim.member_removed",
+    "scim.group_removed",
+  ])
     expect(types).toContain(type as never)
 })
