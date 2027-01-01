@@ -24,6 +24,7 @@ import { Toolbox } from "@xone/contracts/toolbox"
 import { Server } from "../src/server"
 import { CERT, KEY } from "./fixtures/tls"
 import { adminSession } from "./lib/client"
+import { enableMcp } from "./lib/mcp"
 
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
 
@@ -370,6 +371,7 @@ test("an agent's scheduled run never borrows its creator's connection through a 
 test("a call through an agent key never borrows the key owner's connection", async () => {
   const api = ordersApi()
   const ctx = await setup([{ calls: [{ name: "orders_get_order", arguments: { id: "keyed" } }] }, { text: "Done." }])
+  await enableMcp(ctx.app)
   const orders = await publishReader(ctx, api.url, "orders", "per-user")
   const record = await ctx.admin.client.agent.record(orders.agent.id)
   await ctx.admin.client.agent.actsAsRecord(orders.agent.id, { actsAs: "agent", expectedRevision: record.revision })
