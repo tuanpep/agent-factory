@@ -200,7 +200,7 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       const session = await engine.getSession(sessionID)
       if (!session || !Access.canManage(session.userID ?? null, actor))
         return Http.error("not_found", "No session with that ID")
-      const runs = await engine.sessionRuns(sessionID)
+      const runs = await Store.withDelegated(app.engine.store, await engine.sessionRuns(sessionID))
       let deleted: boolean
       try {
         deleted = await engine.deleteSession(sessionID)

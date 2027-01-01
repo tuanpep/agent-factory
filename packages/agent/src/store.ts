@@ -150,6 +150,14 @@ export interface AgentScope {
   exclude?: boolean
 }
 
+/** These runs and everything they delegated, which is deleted with them. */
+export async function withDelegated(store: Pick<Store, "children">, runs: Run.Info[]): Promise<Run.Info[]> {
+  const found = new Map(runs.map((run) => [run.id, run]))
+  // A map's iteration also visits what is added while it runs.
+  for (const run of found.values()) for (const child of await store.children(run.id)) found.set(child.id, child)
+  return [...found.values()]
+}
+
 export function inAgentScope(scope: AgentScope | undefined): (agentID: string) => boolean {
   if (!scope) return () => true
   const ids = new Set(scope.agentIDs)
@@ -436,6 +444,7 @@ export interface Store {
   /** Marks a session as having taken untrusted input. There is no way back. */
   taintSession(sessionID: string): Promise<void>
   updateSession(sessionID: string, input: Session.UpdateInput): Promise<SessionRecord | undefined>
+  /** Deletes the session, its runs and every run they delegated. Refused while one of them is running. */
   deleteSession(sessionID: string): Promise<boolean>
   /** Undefined while nothing was ever saved, which is revision 0. */
   getTaskList(sessionID: string): Promise<TaskList.Info | undefined>
@@ -833,15 +842,17 @@ export function memory(): Store {
       return structuredClone(next)
     },
     async deleteSession(sessionID) {
-      const active = [...runs.values()]
-        .filter((run) => run.info.sessionID === sessionID && run.info.status === "running")
-        .map((run) => run.info.id)
+      // The session's runs and what they delegated.
+      const doomed = new Set(
+        [...runs.values()].filter((run) => run.info.sessionID === sessionID).map((run) => run.info.id),
+      )
+      for (const id of doomed) runs.forEach((run) => run.info.parentRunID === id && doomed.add(run.info.id))
+      const active = [...doomed].filter((id) => runs.get(id)!.info.status === "running")
       if (active.length) throw new SessionActiveError(active)
       if (!sessions.delete(sessionID)) return false
       threads.forEach((found, key) => found === sessionID && threads.delete(key))
       taskLists.delete(sessionID)
-      runs.forEach((run, id) => {
-        if (run.info.sessionID !== sessionID) return
+      doomed.forEach((id) => {
         runs.delete(id)
         waiting.forEach((wait, waitID) => {
           if (wait.runID === id) waiting.delete(waitID)

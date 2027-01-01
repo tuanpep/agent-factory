@@ -564,10 +564,15 @@ export function connect(sql: SQL): Store.Store {
       sql.begin(async (tx) => {
         const locked: unknown[] = await tx`SELECT id FROM session WHERE id = ${sessionID} FOR UPDATE`
         if (!locked.length) return false
-        const active: { id: string }[] =
-          await tx`SELECT id FROM run WHERE session_id = ${sessionID} AND status = 'running' ORDER BY id`
+        const doomed: { id: string; status: string }[] = await tx`WITH RECURSIVE doomed AS (
+            SELECT id, status FROM run WHERE session_id = ${sessionID}
+            UNION
+            SELECT r.id, r.status FROM run r JOIN doomed d ON r.parent_run_id = d.id
+          ) SELECT id, status FROM doomed ORDER BY id`
+        const active = doomed.filter((row) => row.status === "running")
         if (active.length) throw new Store.SessionActiveError(active.map((row) => row.id))
-        await tx`DELETE FROM run WHERE session_id = ${sessionID}`
+        await tx`DELETE FROM run
+          WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(doomed.map((row) => row.id))}::text::jsonb))`
         await tx`DELETE FROM session WHERE id = ${sessionID}`
         return true
       }),

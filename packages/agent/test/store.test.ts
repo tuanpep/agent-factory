@@ -916,6 +916,32 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.get("run_a")).toBeUndefined()
     })
 
+    test("deletes what a session's runs delegated with it, and refuses while one of those runs", async () => {
+      await using made = await make()
+      const store = made.store
+      await store.createSession({ id: "session_a", agentID: "a", agent: "a", title: "A" })
+      const run = { task: "t", agentID: "a", agent: "a", model: "m", owner: "proc_1" }
+      const ended = {
+        status: "completed" as const,
+        answer: "",
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: { input: 0, output: 0, total: 0, cached: 0, cost: 0 },
+        messages: [],
+      }
+      await store.create({ ...run, id: "run_a", sessionID: "session_a" })
+      await store.create({ ...run, id: "run_b", parentRunID: "run_a" })
+      await store.create({ ...run, id: "run_c", parentRunID: "run_b" })
+      await store.create({ ...run, id: "run_other" })
+      await store.finish("run_a", "proc_1", ended)
+      await store.finish("run_b", "proc_1", ended)
+      await expect(store.deleteSession("session_a")).rejects.toBeInstanceOf(Store.SessionActiveError)
+      await store.finish("run_c", "proc_1", ended)
+      expect(await store.deleteSession("session_a")).toBe(true)
+      expect([...(await store.getRuns(["run_a", "run_b", "run_c", "run_other"])).keys()]).toEqual(["run_other"])
+    })
+
     test("keeps any text a model or tool can produce", async () => {
       await using made = await make()
       const store = made.store

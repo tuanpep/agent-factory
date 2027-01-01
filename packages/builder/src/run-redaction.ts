@@ -1,7 +1,7 @@
 export * as RunRedaction from "./run-redaction"
 
 import { Redact } from "@xone/agent/redact"
-import type { Store } from "@xone/agent/store"
+import { Store } from "@xone/agent/store"
 import type { Event } from "@xone/contracts/event"
 
 import type { AgentStore } from "./agent-store"
@@ -117,7 +117,7 @@ export function wrap(deps: Input): Store.Store {
       return updated && withSessionLabel(updated)
     },
     deleteSession: async (sessionID) => {
-      const runIDs = (await deps.runs.runs(sessionID)).map((run) => run.id)
+      const runIDs = (await Store.withDelegated(deps.runs, await deps.runs.runs(sessionID))).map((run) => run.id)
       const deleted = await deps.runs.deleteSession(sessionID)
       if (deleted) await deps.agents.deleteSessionLabel(sessionID)
       if (deleted) await deps.forget(runIDs)
