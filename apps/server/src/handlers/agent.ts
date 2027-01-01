@@ -327,6 +327,44 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         )
         return removed ? Http.empty() : missingTest()
       })
+      .get(Api.routes.agentTemplate.list.path, async (c) =>
+        Http.json(await app.agentTemplates.list(Middleware.actorOf(c))),
+      )
+      .post(Api.routes.agentTemplate.create.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agentTemplate.create.body)
+        if ("response" in input) return input.response
+        const saved = await app.agentTemplates.create(input.data, Middleware.actorOf(c))
+        if (!saved) return missing()
+        return "errors" in saved ? Http.invalid(saved.errors) : Http.json(saved.template, 201)
+      })
+      .delete(Api.routes.agentTemplate.remove.path, async (c) =>
+        (await app.agentTemplates.remove(c.req.param("templateID"), Middleware.actorOf(c)))
+          ? Http.empty()
+          : Http.error("not_found", "No template with that ID"),
+      )
+      .post(Api.routes.agentTemplate.draft.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agentTemplate.draft.body)
+        if ("response" in input) return input.response
+        const actor = Middleware.actorOf(c)
+        const prepared = await app.agentRecords.prepareCreate(input.data, actor)
+        if ("errors" in prepared) return Http.invalid(prepared.errors)
+        const saved = await app.agentTemplates.draft(c.req.param("templateID"), input.data, actor)
+        if (!saved) return Http.error("not_found", "No template with that ID")
+        if ("spec" in saved) await app.agentRecords.applyCreate(saved.spec.id, prepared.fields)
+        return respond(saved, 201)
+      })
+      .get(Api.routes.agentTest.examples.path, async (c) => {
+        const examples = await app.agentTests.examples(c.req.param("agentID"), Middleware.actorOf(c))
+        return examples ? Http.json(examples) : missing()
+      })
+      .delete(Api.routes.agentTest.removeExample.path, async (c) => {
+        const removed = await app.agentTests.removeExample(
+          c.req.param("agentID"),
+          c.req.param("exampleID"),
+          Middleware.actorOf(c),
+        )
+        return removed ? Http.empty() : Http.error("not_found", "No shared example with that ID")
+      })
       .get(Api.routes.agentTest.getRun.path, async (c) => {
         const found = await app.agentTests.getRun(c.req.param("agentID"), c.req.param("runID"), Middleware.actorOf(c))
         return found ? Http.json(found) : Http.error("not_found", "No test run with that ID")

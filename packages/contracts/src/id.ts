@@ -37,6 +37,8 @@ export const prefixes = {
   knowledgeDocument: "knd",
   trigger: "trg",
   score: "scr",
+  sharedExample: "shx",
+  agentTemplate: "atp",
   evaluation: "evl",
   agentKey: "aak",
   binding: "bnd",
@@ -95,6 +97,8 @@ export const Binding = schema(prefixes.binding)
 export const Channel = schema(prefixes.channel)
 export const ChannelAction = schema(prefixes.channelAction)
 export const AgentTest = schema(prefixes.agentTest)
+export const SharedExample = schema(prefixes.sharedExample)
+export const AgentTemplate = schema(prefixes.agentTemplate)
 export const AgentTestRun = schema(prefixes.agentTestRun)
 export const ReleaseReport = schema(prefixes.releaseReport)
 export const Token = schema(prefixes.pat)

@@ -12,6 +12,7 @@ import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
 import type { Knowledge } from "@xone/contracts/knowledge"
+import type { Manifest } from "@xone/contracts/manifest"
 import type { Provider } from "@xone/contracts/provider"
 import type { Registry } from "@xone/contracts/registry"
 import type { Release as ReleaseContract } from "@xone/contracts/release"
@@ -848,5 +849,39 @@ export function create(deps: Input) {
     }
   }
 
-  return { api, draftConflict, draftErrors }
+  /** Where an agent this person creates would go, when workspaces are isolated. */
+  function toolboxesUsable(names: readonly string[], actor?: Auth.Actor) {
+    const workspaceID = actor && workspaces.enforced() ? workspaces.targetWorkspace(actor) : undefined
+    return names.every((name) =>
+      [...toolboxHeads.values()].some(
+        (head) =>
+          !head.deletedAt &&
+          head.name.toLowerCase() === name.toLowerCase() &&
+          (workspaceID === undefined || workspaces.workspaceOf("toolbox", head.id) === workspaceID) &&
+          (!actor || mayUseToolbox(head.id, actor)),
+      ),
+    )
+  }
+
+  /**
+   * A new draft from a manifest under another name. Unlike an import it never writes over an agent, and it refuses a
+   * toolbox the person cannot use without naming it.
+   */
+  function draftFromManifest(manifest: Manifest.AgentInfo, name: string, actor?: Auth.Actor) {
+    return serialize(async () => {
+      await refreshConnections()
+      if ([...specs.values()].some((spec) => spec.name.toLowerCase() === name.toLowerCase()))
+        return { errors: [{ path: ["name"], message: `An agent named '${name}' already exists` }] }
+      const names = manifest.tools.map((ref) => ref.toolbox)
+      if (!toolboxesUsable(names, actor))
+        return {
+          errors: [
+            { path: ["tools"], message: "This template uses a toolbox you do not have access to. Ask an admin." },
+          ],
+        }
+      return importAgent({ manifest: { ...manifest, name } }, actor)
+    })
+  }
+
+  return { api, draftConflict, draftErrors, toolboxesUsable, draftFromManifest }
 }

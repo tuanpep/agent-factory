@@ -1,5 +1,6 @@
 export * as PostgresAgentStore from "./postgres"
 
+import { AgentTemplate } from "@xone/contracts/agent-template"
 import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { AgentRelease } from "@xone/contracts/agent-release"
@@ -347,6 +348,11 @@ const STEPS = [
       revision  INTEGER NOT NULL,
       user_id   TEXT NOT NULL,
       PRIMARY KEY (agent_id, revision, user_id)
+    );`,
+  // Templates are copies that belong to no agent. JSON, not JSONB: permission pattern order decides which rule wins.
+  `CREATE TABLE agent_template (
+      id    TEXT COLLATE "C" PRIMARY KEY,
+      info  JSON NOT NULL
     );`,
 ]
 
@@ -786,6 +792,17 @@ export function connect(sql: SQL): AgentStore.Store {
             updated_at = ${record.updatedAt}::timestamptz
           WHERE id = ${record.id} AND revision = ${expectedRevision} RETURNING id`
       if (!updated[0]) throw new AgentStore.ConflictError(`Change request ${record.id} changed while saving`)
+    },
+    async templates() {
+      const rows: { info: string }[] = await sql`SELECT info::text AS info FROM agent_template ORDER BY id`
+      return rows.map((row) => AgentTemplate.Record.parse(JSON.parse(row.info)))
+    },
+    async createTemplate(record) {
+      await sql`INSERT INTO agent_template (id, info) VALUES (${record.id}, ${JSON.stringify(record)}::text::json)`
+    },
+    async removeTemplate(id) {
+      const rows: unknown[] = await sql`DELETE FROM agent_template WHERE id = ${id} RETURNING id`
+      return rows.length > 0
     },
     async recordSessionLabel(sessionID, label) {
       await sql`INSERT INTO agent_session_label (session_id, label) VALUES (${sessionID}, ${label})

@@ -1,4 +1,7 @@
 import { Api } from "@xone/contracts/api"
+import type { Auth } from "@xone/contracts/auth"
+import type { Run } from "@xone/contracts/run"
+import { Score } from "@xone/contracts/score"
 import { Access } from "@xone/builder/access"
 import type { Builder } from "@xone/builder/builder"
 import { Sampling } from "@xone/builder/sampling"
@@ -97,6 +100,25 @@ export function scoreHandlers(app: Builder.Info) {
           return Http.error("not_found", "No run with that ID")
         return Http.json(await app.scores.listByRun(runID))
       })
+      /** Only the run's owner may share it, and only after rating it. */
+      .get(Api.routes.run.exampleDraft.path, async (c) => {
+        const rated = await ratedRun(app, c.req.param("runID"), Middleware.actorOf(c))
+        if ("response" in rated) return rated.response
+        const preview = await app.agentTests.previewExample(rated.run.agentID, {
+          task: rated.run.task,
+          answer: answerOf(rated.run),
+          rating: rated.rating,
+        })
+        return preview ? Http.json(preview) : Http.error("not_found", "No agent with that ID")
+      })
+      .post(Api.routes.run.shareExample.path, async (c) => {
+        const rated = await ratedRun(app, c.req.param("runID"), Middleware.actorOf(c))
+        if ("response" in rated) return rated.response
+        const input = await Http.body(c.req.raw, Api.routes.run.shareExample.body)
+        if ("response" in input) return input.response
+        const example = await app.agentTests.shareExample(rated.run.agentID, input.data, rated.rating)
+        return example ? Http.json(example, 201) : Http.error("not_found", "No agent with that ID")
+      })
       /** Only the run's owner may rate it; the score is attributed to the published version the run resolved. */
       .post(Api.routes.run.feedback.path, async (c) => {
         const runID = c.req.param("runID")
@@ -111,4 +133,19 @@ export function scoreHandlers(app: Builder.Info) {
         return Http.json(score, 201)
       })
   )
+}
+
+/** A finished run of the caller's own that they rated, with their latest rating. */
+async function ratedRun(app: Builder.Info, runID: string, actor: Auth.Actor) {
+  const run = await app.engine.store.get(runID)
+  if (!run || !Access.isOwner(run.userID ?? null, actor))
+    return { response: Http.error("not_found", "No run with that ID") }
+  const rating = (await app.scores.listByRun(runID)).findLast((score) => score.scorerID === Score.FEEDBACK_SCORER_ID)
+  if (run.status === "running" || !rating || !answerOf(run).trim())
+    return { response: Http.error("bad_request", "Only a finished, rated answer can be shared") }
+  return { run, rating: rating.value === 1 ? ("up" as const) : ("down" as const) }
+}
+
+function answerOf(run: Run.Info) {
+  return run.answer ?? (run.output === undefined ? "" : JSON.stringify(run.output, null, 2))
 }

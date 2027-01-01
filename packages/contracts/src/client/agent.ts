@@ -250,7 +250,27 @@ export function create({ send, read }: ClientTransport.Transport) {
         ),
     },
 
+    agentTemplate: {
+      list: async () => read(await send(Api.routes.agentTemplate.list), Api.routes.agentTemplate.list.response),
+      create: async (input: z.input<typeof Api.routes.agentTemplate.create.body>) =>
+        read(await send(Api.routes.agentTemplate.create, { body: input }), Api.routes.agentTemplate.create.response),
+      remove: async (templateID: string) =>
+        void (await send(Api.routes.agentTemplate.remove, { params: { templateID } })),
+      draft: async (templateID: string, input: z.input<typeof Api.routes.agentTemplate.draft.body>) =>
+        read(
+          await send(Api.routes.agentTemplate.draft, { params: { templateID }, body: input }),
+          Api.routes.agentTemplate.draft.response,
+        ),
+    },
+
     agentTest: {
+      examples: async (agentID: string) =>
+        read(
+          await send(Api.routes.agentTest.examples, { params: { agentID } }),
+          Api.routes.agentTest.examples.response,
+        ),
+      removeExample: async (agentID: string, exampleID: string) =>
+        void (await send(Api.routes.agentTest.removeExample, { params: { agentID, exampleID } })),
       generate: async (agentID: string, input: z.input<typeof Api.routes.agentTest.generate.body>) =>
         read(
           await send(Api.routes.agentTest.generate, { params: { agentID }, body: input }),

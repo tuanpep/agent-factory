@@ -126,6 +126,13 @@ export function create({ send, read }: ClientTransport.Transport) {
         ),
       evaluations: async (runID: string) =>
         read(await send(Api.routes.run.evaluations, { params: { runID } }), Api.routes.run.evaluations.response),
+      exampleDraft: async (runID: string) =>
+        read(await send(Api.routes.run.exampleDraft, { params: { runID } }), Api.routes.run.exampleDraft.response),
+      shareExample: async (runID: string, input: z.input<typeof Api.routes.run.shareExample.body>) =>
+        read(
+          await send(Api.routes.run.shareExample, { params: { runID }, body: input }),
+          Api.routes.run.shareExample.response,
+        ),
       feedback: async (runID: string, input: z.input<typeof Api.routes.run.feedback.body>) =>
         read(await send(Api.routes.run.feedback, { params: { runID }, body: input }), Api.routes.run.feedback.response),
       /**

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 
 import { AgentTest } from "@xone/contracts/agent-test"
 import { Id } from "@xone/contracts/id"
+import { SharedExample } from "@xone/contracts/shared-example"
 
 import { tmpDatabase } from "../../agent/test/lib/postgres"
 import { AgentTestStore } from "../src/agent-test-store"
@@ -214,6 +215,33 @@ adapters.forEach(([name, skip, open]) => {
         expect(await store.listRuns(agentA, aCase.id)).toEqual([])
         expect(await store.listCases(agentB)).toEqual([bCase])
         expect((await store.listRuns(agentB, bCase.id)).map((entry) => entry.caseID)).toEqual([bCase.id])
+      } finally {
+        await dispose()
+      }
+    })
+
+    test("keeps an agent's newest shared examples and drops them with the agent", async () => {
+      const { store, dispose } = await open()
+      try {
+        const example = (agentID: string) =>
+          SharedExample.Info.parse({
+            id: Id.create("sharedExample"),
+            agentID,
+            task: "Refund order 42",
+            answer: "Done",
+            rating: "up",
+            createdAt: now,
+          })
+        const first = await store.createExample(example(agentA))
+        const second = await store.createExample(example(agentA))
+        const other = await store.createExample(example(agentB))
+        expect(await store.listExamples(agentA)).toEqual([second, first])
+        expect(await store.removeExample(agentB, first.id)).toBe(false)
+        expect(await store.removeExample(agentA, first.id)).toBe(true)
+        expect(await store.listExamples(agentA)).toEqual([second])
+        await store.removeForAgent(agentA)
+        expect(await store.listExamples(agentA)).toEqual([])
+        expect(await store.listExamples(agentB)).toEqual([other])
       } finally {
         await dispose()
       }

@@ -12,12 +12,14 @@ import { AgentPreview } from "../agent-preview"
 import { AgentRelease } from "../agent-release"
 import { AgentSpec } from "../agent-spec"
 import { AgentSuggestion } from "../agent-suggestion"
+import { AgentTemplate } from "../agent-template"
 import { AgentTest } from "../agent-test"
 import { Evaluation } from "../evaluation"
 import { Manifest } from "../manifest"
 import { Registry } from "../registry"
 import { ReleaseApproval } from "../release-approval"
 import { Score } from "../score"
+import { SharedExample } from "../shared-example"
 
 export const agent = {
   /** Runnable agents. `maintained=true` adds the ones the caller maintains that cannot run now. */
@@ -350,7 +352,29 @@ export const agent = {
   },
 } as const
 
+/** Approved examples a builder starts a new agent from. */
+export const agentTemplate = {
+  list: { method: "GET", path: "/api/agent-templates", response: z.array(AgentTemplate.Info) },
+  create: {
+    method: "POST",
+    path: "/api/agent-templates",
+    body: AgentTemplate.CreateInput,
+    response: AgentTemplate.Info,
+  },
+  remove: { method: "DELETE", path: "/api/agent-templates/:templateID" },
+  /** A new draft agent with its own ID, owner and record. Nothing is published. */
+  draft: {
+    method: "POST",
+    path: "/api/agent-templates/:templateID/draft",
+    body: AgentTemplate.DraftInput,
+    response: AgentSpec.Info,
+  },
+} as const
+
 export const agentTest = {
+  /** Examples people chose to share from a rated answer, each with a draft case. Nothing is saved as a test. */
+  examples: { method: "GET", path: "/api/agents/:agentID/shared-examples", response: z.array(SharedExample.Draft) },
+  removeExample: { method: "DELETE", path: "/api/agents/:agentID/shared-examples/:exampleID" },
   /** Draft cases from the agent's prompt and knowledge. Nothing is saved. */
   generate: {
     method: "POST",

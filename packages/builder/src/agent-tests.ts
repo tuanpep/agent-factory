@@ -2,6 +2,7 @@ export * as AgentTests from "./agent-tests"
 
 import type { Agent } from "@xone/agent/agent"
 import type { Config } from "@xone/agent/config"
+import { Guardrail } from "@xone/agent/guardrail"
 import { Host } from "@xone/agent/host"
 import type { Model } from "@xone/agent/model"
 import { ModelCapabilities } from "@xone/agent/model/capabilities"
@@ -16,6 +17,7 @@ import type { Registry } from "@xone/contracts/registry"
 import type { Run } from "@xone/contracts/run"
 import { Release as ReleaseContract } from "@xone/contracts/release"
 import type { Settings } from "@xone/contracts/settings"
+import { SharedExample } from "@xone/contracts/shared-example"
 
 import type { AgentStore } from "./agent-store"
 import { AgentTestAssertions } from "./agent-test-assertions"
@@ -507,7 +509,59 @@ export function create(deps: Input) {
     if (actor && deps.spec(agentID)) deps.requireReader(agentID, actor)
   }
 
+  /** Known secrets and personal data out of text a person is about to share. */
+  async function clean(text: string, agentID: string) {
+    const guards = Guardrail.memoryDefaults(deps.redactionValues)
+    let content = redactText(text, deps.redactionValues())
+    for (const guard of guards) {
+      const verdict = await guard.check({ stage: "memory.write", content, runID: "", agentID })
+      if (verdict.action === "redact") content = verdict.content
+    }
+    return content
+  }
+
+  const judgeOf = (agentID: string) => {
+    const provider = deps.spec(agentID)?.provider
+    return provider !== undefined && deps.providerKey(provider) !== undefined ? provider : undefined
+  }
+
   const agentTests: Builder.Info["agentTests"] = {
+    previewExample: async (agentID, input) => {
+      if (!deps.spec(agentID)) return undefined
+      return {
+        task: (await clean(input.task, agentID)).slice(0, SharedExample.MAX_TASK),
+        answer: (await clean(input.answer, agentID)).slice(0, SharedExample.MAX_ANSWER),
+        rating: input.rating,
+      }
+    },
+    shareExample: async (agentID, input, rating) => {
+      if (!deps.spec(agentID)) return undefined
+      const note = input.note?.trim() ? await clean(input.note.trim(), agentID) : undefined
+      return store.createExample(
+        SharedExample.Info.parse({
+          id: Id.create("sharedExample"),
+          agentID,
+          task: (await clean(input.task, agentID)).slice(0, SharedExample.MAX_TASK),
+          answer: (await clean(input.answer, agentID)).slice(0, SharedExample.MAX_ANSWER),
+          ...(note ? { note: note.slice(0, SharedExample.MAX_NOTE) } : {}),
+          rating,
+          createdAt: new Date().toISOString(),
+        }),
+      )
+    },
+    examples: async (agentID, actor) => {
+      requireWrite(agentID, actor)
+      if (!deps.spec(agentID)) return undefined
+      const judge = judgeOf(agentID)
+      return (await store.listExamples(agentID)).map((example) => ({
+        ...example,
+        draft: CaseDrafts.fromExample(example, judge),
+      }))
+    },
+    removeExample: async (agentID, exampleID, actor) => {
+      requireWrite(agentID, actor)
+      return store.removeExample(agentID, exampleID)
+    },
     generate: generateCases,
     list: async (agentID, actor) => {
       requireRead(agentID, actor)
