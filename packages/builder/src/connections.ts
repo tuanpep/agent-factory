@@ -1,6 +1,7 @@
 export * as Connections from "./connections"
 
 import { AsyncLocalStorage } from "node:async_hooks"
+import { Engine } from "@xone/agent/engine"
 import { Input } from "@xone/agent/input"
 import { Tool } from "@xone/agent/tool"
 import { Api } from "@xone/contracts/api"
@@ -8,7 +9,6 @@ import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import type { AgentRecord } from "@xone/contracts/agent-record"
 import type { Connection } from "@xone/contracts/connection"
-import type { Run } from "@xone/contracts/run"
 import { Id } from "@xone/contracts/id"
 import { Toolbox } from "@xone/contracts/toolbox"
 import { Access } from "./access"
@@ -567,13 +567,6 @@ export async function create(deps: Input) {
     return run?.principalID ?? null
   }
 
-  /** Nobody is there to lend their own access. A run an agent key started through MCP or A2A counts. */
-  function backgroundRun(run: { origin?: Run.Origin } | undefined) {
-    const origin = run?.origin
-    if (origin?.kind === "mcp" || origin?.kind === "a2a") return origin.keyID !== undefined
-    return origin?.kind === "cron" || origin?.kind === "webhook" || origin?.kind === "agent_key"
-  }
-
   async function pickAgentConnection(
     scheme: Toolbox.AuthScheme,
     toolboxID: string,
@@ -607,7 +600,7 @@ export async function create(deps: Input) {
     const acting = run ? agentOf?.(run.agentID) : undefined
     // Background work of an agent that acts as itself never borrows the creator's personal connection.
     // A delegated run of such work is still that work, whatever the target agent acts as.
-    if ((acting?.actsAs === "agent" || run?.principalID) && backgroundRun(run) && mode !== "shared")
+    if ((acting?.actsAs === "agent" || run?.principalID) && Engine.startedUnattended(run?.origin) && mode !== "shared")
       return pickAgentConnection(scheme, toolboxID, context)
     const perUser = mode !== "shared"
     const allowShared = typeof mode === "object" && mode.allowShared

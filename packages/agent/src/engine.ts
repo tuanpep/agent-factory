@@ -1851,17 +1851,20 @@ export function create(options: Options) {
     if (parent && (active.get(parent.runID)?.controller.signal.aborted || stopping.has(parent.runID)))
       controller.abort()
     const guards = mergedGuards(options.guards, agent.guards)
+    const account = actingAlone(info)
+    // Such a run has no personal memory. What the agent shares stays.
+    const memory = account ? { ...(agent.memory ?? Memory.DEFAULT_SETTINGS), scope: "none" as const } : agent.memory
     const systemPrompt = async () => {
       const prompt = agent.prompt.trim() ? agent.prompt : Prompts.DEFAULT_SYSTEM
-      const sharedAccess = agent.memory?.shared?.access ?? "none"
-      if (!options.memory || (agent.memory?.scope === "none" && sharedAccess === "none")) return { prompt }
-      const recall = agent.memory?.recall
+      const sharedAccess = memory?.shared?.access ?? "none"
+      if (!options.memory || (memory?.scope === "none" && sharedAccess === "none")) return { prompt }
+      const recall = memory?.recall
       const budgetChars = recall?.budgetChars ?? Memory.DEFAULT_BUDGET_CHARS
       const mode = recall?.mode ?? Memory.DEFAULT_RECALL.mode
       const loaded = await options
         .memory({
-          agent,
-          ...(info.userID === undefined ? {} : { userID: info.userID }),
+          agent: account ? { ...agent, memory } : agent,
+          ...(account || info.userID === undefined ? {} : { userID: info.userID }),
           task: info.task,
           budgetChars,
           mode,
@@ -1919,7 +1922,8 @@ export function create(options: Options) {
           agentID: info.agentID,
           ...(launched.traceLink ? { traceLink: launched.traceLink } : {}),
           ...(info.userID === undefined ? {} : { userID: info.userID }),
-          ...(agent.memory === undefined ? {} : { memory: agent.memory }),
+          ...(memory === undefined ? {} : { memory }),
+          ...(account === undefined ? {} : { accountID: account }),
           ...(agent.knowledgeBases === undefined ? {} : { knowledgeBases: agent.knowledgeBases }),
           model: SwitchGate.bind(settings.model, {
             store: options.store,
@@ -2949,6 +2953,20 @@ function snapshot(options: Options, agent?: Agent.Info): Behavior {
     maxResumes: options.maxResumes,
     titles: options.titles,
   }
+}
+
+/**
+ * The account a run acts as when no person is there: an agent that acts as itself, started by a schedule, a webhook
+ * or an agent key. `userID` then only records who set that up, so nothing of theirs is read or written for the run.
+ */
+export function actingAlone(run: Pick<Run.Info, "principalID" | "origin">): string | undefined {
+  return startedUnattended(run.origin) ? run.principalID : undefined
+}
+
+/** Nobody is there to lend their own access. A run an agent key started through MCP or A2A counts. */
+export function startedUnattended(origin: Run.Origin | undefined): boolean {
+  if (origin?.kind === "mcp" || origin?.kind === "a2a") return origin.keyID !== undefined
+  return isUnattendedOrigin(origin)
 }
 
 /** Runs from cron, webhook or agent-key origins have no person waiting to answer a pause. */
