@@ -76,8 +76,10 @@ import { approvalHandlers } from "./handlers/approval"
 import { triggerHandlers } from "./handlers/trigger"
 import { integrationHandlers } from "./handlers/integration"
 import { spendHandlers } from "./handlers/spend"
+import { autonomyHandlers } from "./handlers/autonomy"
 import { usageHandlers } from "./handlers/usage"
 import { inboxHandlers } from "./handlers/inbox"
+import { teamViewHandlers } from "./handlers/team-view"
 import { waitHandlers } from "./handlers/wait"
 import { writeHandlers } from "./handlers/write"
 import { directorySyncHandlers } from "./handlers/directory-sync"
@@ -663,12 +665,14 @@ export function create(
       .route("/", permissionHandlers(app))
       .route("/", waitHandlers(app))
       .route("/", inboxHandlers(app))
+      .route("/", teamViewHandlers(app))
       .route("/", writeHandlers(app))
       .route("/", registryHandlers(app, identity))
       .route("/", pluginHandlers(app))
       .route("/", settingsHandlers(app, { holders }))
       .route("/", usageHandlers(app))
       .route("/", spendHandlers(app))
+      .route("/", autonomyHandlers(app))
       .route("/", marketplaceHandlers(app, identity))
       .route("/", toolboxHandlers(app, identity))
       .route("/", approvalHandlers(app))

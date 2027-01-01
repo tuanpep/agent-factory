@@ -379,6 +379,14 @@ export const MATRIX: Record<string, Policy> = {
 
   "spend.get": "admin",
 
+  "autonomy.status": "authenticated",
+  "autonomy.graduate": "admin-recent",
+  "autonomy.grant": "admin-recent",
+  "autonomy.revoke": "authenticated",
+  "autonomy.report": "authenticated",
+  "portfolio.get": "admin",
+  "portfolio.costs": "authenticated",
+
   "settings.get": "authenticated",
   "settings.update": "admin-recent",
   "settings.ceiling": "authenticated",
@@ -439,6 +447,9 @@ export const MATRIX: Record<string, Policy> = {
   "inbox.count": "authenticated",
   "inbox.get": "authenticated",
   "inbox.read": "authenticated",
+  "teamView.led": "authenticated",
+  "teamView.get": "authenticated",
+  "teamView.review": "authenticated",
   "permission.list": "authenticated",
   "permission.reply": "authenticated",
   "permission.rules": "authenticated",

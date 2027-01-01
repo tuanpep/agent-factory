@@ -185,6 +185,8 @@ const DECISIONS = {
     wait: "get reply",
     permission: "reply",
     a2a: "card rpc",
+    autonomy: "status graduate grant revoke report",
+    portfolio: "costs",
   },
   /** Returns agents, runs or their names without naming one: checked below for what it lets out. */
   filtered: {
@@ -206,6 +208,7 @@ const DECISIONS = {
     memory: "list export",
     channel: "list",
     review: "queue",
+    portfolio: "get",
     mcp: "post stream remove",
   },
   /** Takes the agent in the body: refused by the same rights, checked in the tests above and below. */

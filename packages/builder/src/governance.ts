@@ -40,14 +40,21 @@ export function tightens(next: AgentRecord.RiskTier, current: AgentRecord.RiskTi
   return current === null || RANK[next] > RANK[current]
 }
 
+/** Which tools an approver let run unasked. */
+export type Earned = (tool: Pick<Tool.Info, "name" | "pin">) => boolean
+
 export function rules(
-  tools: readonly Pick<Tool.Info, "name" | "effect" | "readOnly" | "risk">[],
+  tools: readonly Pick<Tool.Info, "name" | "effect" | "readOnly" | "risk" | "pin">[],
   tier: AgentRecord.RiskTier | null,
+  earned?: Earned,
 ): Permission.Ruleset {
   return Object.fromEntries(
     tools.flatMap((tool) => {
       const risk = riskOf(tool)
-      return risk === "read" ? [] : [[tool.name, action(tier, risk)] as const]
+      if (risk === "read") return []
+      // Only a reversible write in tier 2 can be earned: never a destructive one, never tier 1 or 3.
+      const unasked = risk === "write" && tier === "assisted" && earned?.(tool)
+      return [[tool.name, unasked ? "allow" : action(tier, risk)] as const]
     }),
   )
 }
@@ -58,11 +65,16 @@ export function locked(tools: readonly Pick<Tool.Info, "name" | "effect" | "read
 }
 
 /** Joins the tier and the launch write rule to a compiled agent. Observe mode leaves the agent unchanged. */
-export function hold(agent: Agent.Info, tier: AgentRecord.RiskTier | null, enforce: boolean): Agent.Info {
+export function hold(
+  agent: Agent.Info,
+  tier: AgentRecord.RiskTier | null,
+  enforce: boolean,
+  earned?: Earned,
+): Agent.Info {
   if (!enforce) return agent
   const tools = [...agent.tools, ...(agent.deferred ?? [])]
   const permission = { ...(agent.permission ?? {}) }
-  for (const [tool, floor] of Object.entries(rules(tools, tier))) {
+  for (const [tool, floor] of Object.entries(rules(tools, tier, earned))) {
     // The whole rule, not one decision: a pattern that denies some resources keeps denying them.
     const current = permission[tool] ?? permission["*"] ?? "allow"
     Object.assign(permission, PermissionPolicy.strictest({ [tool]: current }, { [tool]: floor }))

@@ -10,6 +10,8 @@ import { PostgresAccessRequestStore } from "@xone/builder/access-request-store/p
 import { PostgresInboxStore } from "@xone/builder/inbox-store/postgres"
 import { PostgresAgentRecordStore } from "@xone/builder/agent-record-store/postgres"
 import { PostgresAgentTestStore } from "@xone/builder/agent-test-store/postgres"
+import { PostgresAutonomyStore } from "@xone/builder/autonomy-store/postgres"
+import { PostgresTestSpendStore } from "@xone/builder/test-spend-store/postgres"
 import { PostgresArtifactStore } from "@xone/builder/artifact-store/postgres"
 import { Artifacts } from "@xone/builder/artifacts"
 import { PostgresAuditStore } from "@xone/builder/audit-store/postgres"
@@ -75,6 +77,8 @@ const adapters = [
   PostgresWorkspaceStore,
   PostgresPushStore,
   PostgresRunFactStore,
+  PostgresAutonomyStore,
+  PostgresTestSpendStore,
   PostgresDirectoryStore,
   PostgresAuditStreamStore,
 ] as const
@@ -111,6 +115,8 @@ const [
   workspaceAdapter,
   pushAdapter,
   runFactAdapter,
+  autonomyAdapter,
+  testSpendAdapter,
   directoryAdapter,
   auditStreamAdapter,
 ] = adapters
@@ -139,6 +145,8 @@ const connections = connectionAdapter.connect(sql)
 const workspaceStore = workspaceAdapter.connect(sql)
 const pushStore = pushAdapter.connect(sql)
 const runFacts = runFactAdapter.connect(sql)
+const autonomy = autonomyAdapter.connect(sql)
+const testSpend = testSpendAdapter.connect(sql)
 const directoryStore = directoryAdapter.connect(sql)
 const auditStream = auditStreamAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
@@ -167,6 +175,8 @@ const application = await Server.compose(config, {
   runs,
   agents: store,
   agentRecords,
+  autonomy,
+  testSpend,
   agentGrants,
   accessRequests,
   inbox,
