@@ -155,6 +155,7 @@ export const Origin = z.discriminatedUnion("kind", [
    */
   z.object({
     kind: z.literal("mcp"),
+    keyID: z.string().min(1).optional(),
     grantID: z.string().min(1).optional(),
     clientID: z.string().min(1).optional(),
     canAnswer: z.boolean().optional(),

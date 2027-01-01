@@ -161,7 +161,6 @@ export function userHandlers(
       }
       if (disabling) await identity.updateUserAndRevokeSessions(next)
       else await identity.updateUser(next)
-      if (next.disabled) await options.disabled?.(account.id, actor)
       const meta = AuditStore.requestMeta(c.req.raw, c.env)
       if (next.role !== account.role)
         await audit.append({
@@ -193,6 +192,8 @@ export function userHandlers(
           outcome: "ok",
           reason: next.disabled ? "disabled" : "enabled",
         })
+      // Last, so a hand-over that fails leaves the change above audited. Disabling again finishes it.
+      if (next.disabled) await options.disabled?.(account.id, actor)
       return Http.json(Account.publicUser(next))
     })
     .delete(Api.routes.user.remove.path, async (c) => {

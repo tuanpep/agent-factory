@@ -61,15 +61,15 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       if ("response" in input) return input.response
       const actor = Middleware.actorOf(c)
       const agentID = input.data.agentID ?? app.defaultAgentID()
-      if (agentID !== undefined && !app.workspaces.mayRun(agentID, actor))
+      // A session answers with its agent's name, so making one needs the same grant as running it.
+      if (agentID !== undefined && !(app.workspaces.mayRun(agentID, actor) && app.grants.mayUse(agentID, actor)))
         return Http.error("bad_request", `Unknown agent '${agentID}'`)
       try {
         return Http.json(await engine.createSession(input.data, actor.id), 201)
       } catch (cause) {
         if (cause instanceof Engine.UnknownError) {
           // The engine's own refusal lists every agent of the install.
-          if (app.workspaces.enforced() && !Access.isAdmin(actor))
-            return Http.error("bad_request", `Unknown agent '${agentID ?? ""}'`)
+          if (!Access.isAdmin(actor)) return Http.error("bad_request", `Unknown agent '${agentID ?? ""}'`)
           return Http.error("bad_request", cause.message)
         }
         throw cause

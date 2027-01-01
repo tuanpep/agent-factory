@@ -21,6 +21,7 @@ import { Builder } from "../src/builder"
 import { FileStore } from "../src/file-store"
 import { Hash } from "../src/hash"
 import { RegistryStore } from "../src/registry-store"
+import { Revision } from "../src/revision"
 import { publishNative } from "./lib/native"
 
 const admin = {
@@ -246,6 +247,32 @@ describe("agent records", () => {
     expect(ctx.builder.agentRecords.get(paused.spec.id, admin)?.state).toBe("paused")
   })
 
+  test("a hand-over that loses a race on one record tries that agent again", async () => {
+    const accounts = [
+      { ...admin, disabled: false },
+      { ...person, disabled: false },
+    ]
+    const records = AgentRecordStore.memory()
+    let conflicts = 0
+    await using ctx = await setup({
+      accounts,
+      records: {
+        ...records,
+        save: (...input) =>
+          conflicts-- > 0 ? Promise.reject(new Revision.ConflictError("changed")) : records.save(...input),
+      },
+    })
+    const created = await ctx.builder.agents.create(
+      { ...AgentSpec.Input.parse({ name: "alone", prompt: "Alone." }), ownerID: person.id, purpose: "No backup." },
+      admin,
+    )
+    if (!("spec" in created)) throw new Error("create failed")
+    accounts[1]!.disabled = true
+    conflicts = 1
+    expect(await ctx.builder.agentRecords.handOver(person.id, admin)).toHaveLength(1)
+    expect(ctx.builder.agentRecords.get(created.spec.id, admin)?.state).toBe("paused")
+  })
+
   test("tightening a tier applies at once and loosening waits for a release", async () => {
     await using ctx = await setup({ accounts: [{ ...admin, disabled: false }] })
     const files = await publishNative(ctx.builder, { name: "files", tools: ["write_file"] })
@@ -280,7 +307,7 @@ describe("agent records", () => {
     if (!loosened || !("revision" in loosened)) throw new Error(JSON.stringify(loosened))
     expect(loosened).toMatchObject({ riskTier: "assisted", liveTier: "read-only" })
     expect(ctx.builder.engine.agents.get(created.spec.id)?.permission?.write_file).toBe("deny")
-    const report = ctx.builder.governance.observe(admin).find((row) => row.agentID === created.spec.id)
+    const report = (await ctx.builder.governance.observe(admin)).find((row) => row.agentID === created.spec.id)
     expect(report?.pendingRelease).toBe(true)
     const published = await ctx.builder.agents.publish(created.spec.id, {}, admin)
     if (!published || !("version" in published)) throw new Error(JSON.stringify(published))

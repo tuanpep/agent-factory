@@ -7,6 +7,7 @@ import path from "node:path"
 import { Config } from "@xone/agent/config"
 import { ScriptedModel } from "@xone/agent/model/scripted"
 import { Store } from "@xone/agent/store"
+import { AgentRecordStore } from "@xone/builder/agent-record-store"
 import { AgentStore } from "@xone/builder/agent-store"
 import { Artifacts } from "@xone/builder/artifacts"
 import { ArtifactStore } from "@xone/builder/artifact-store"
@@ -23,13 +24,14 @@ afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((stop) => stop()))
 })
 
-async function setup() {
+async function setup(agentRecords: AgentRecordStore.Store = AgentRecordStore.memory()) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-agent-leaver-"))
   const config = await Config.load({ directory })
   const files = FileStore.memory()
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
     agents: AgentStore.memory(),
+    agentRecords,
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
     identity,
@@ -45,7 +47,7 @@ async function setup() {
     () => rm(directory, { recursive: true, force: true }),
   )
   const admin = await adminSession(server.url.origin, identity)
-  return { url: server.url.origin, identity, admin }
+  return { url: server.url.origin, identity, admin, app: application.builder }
 }
 
 test("disabling an owner hands the agent to its backup and pauses one with none", async () => {
@@ -121,4 +123,54 @@ test("deleting an owner hands the agent over before the account is removed", asy
     ownerConfirmedAt: null,
     state: "active",
   })
+})
+
+test("a disabled person's schedule starts nothing, and a disabled backup is no backup", async () => {
+  const ctx = await setup()
+  const ada = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", name: "Ada", role: "admin" })
+  const bob = await userSession(ctx.url, ctx.identity, { email: "bob@example.test", name: "Bob" })
+  const agent = await ctx.admin.client.agent.create({
+    name: "nightly",
+    prompt: "Report.",
+    ownerID: ada.account.id,
+    backupOwnerID: bob.account.id,
+    purpose: "Report.",
+  })
+  await ada.client.trigger.create(agent.id, {
+    kind: "cron",
+    schedule: "* * * * *",
+    taskTemplate: "Report",
+    runAs: ada.account.id,
+  })
+  await ctx.admin.client.user.update(bob.account.id, { disabled: true })
+  await ctx.admin.client.user.update(ada.account.id, { disabled: true })
+  expect(await ctx.admin.client.agent.record(agent.id)).toMatchObject({ ownerID: ada.account.id, state: "paused" })
+
+  // Even once the agent is going again, nothing starts as the person who left.
+  const paused = await ctx.admin.client.agent.record(agent.id)
+  await ctx.admin.client.agent.resumeRecord(agent.id, { reason: "Resume.", expectedRevision: paused.revision })
+  const due = await ctx.app.triggers.runDue(new Date(Date.now() + 120_000))
+  expect(due.started).toEqual([])
+})
+
+test("a hand-over that failed halfway finishes when disabling is repeated, and the disabling is audited", async () => {
+  const records = AgentRecordStore.memory()
+  let failures = 0
+  const ctx = await setup({
+    ...records,
+    save: (...input) => (failures-- > 0 ? Promise.reject(new Error("store is down")) : records.save(...input)),
+  })
+  const ada = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", name: "Ada" })
+  const agent = await ctx.admin.client.agent.create({
+    name: "alone",
+    prompt: "Alone.",
+    ownerID: ada.account.id,
+    purpose: "No backup.",
+  })
+  failures = 1
+  await expect(ctx.admin.client.user.update(ada.account.id, { disabled: true })).rejects.toMatchObject({ status: 500 })
+  await ctx.admin.client.user.update(ada.account.id, { disabled: true })
+  expect(await ctx.admin.client.agent.record(agent.id)).toMatchObject({ state: "paused" })
+  const audit = await ctx.admin.client.audit.auth()
+  expect(audit.items.filter((item) => item.type === "user.disabled" && item.subject === ada.account.id)).toHaveLength(1)
 })

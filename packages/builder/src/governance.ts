@@ -63,8 +63,9 @@ export function hold(agent: Agent.Info, tier: AgentRecord.RiskTier | null, enfor
   const tools = [...agent.tools, ...(agent.deferred ?? [])]
   const permission = { ...(agent.permission ?? {}) }
   for (const [tool, floor] of Object.entries(rules(tools, tier))) {
-    const current = PermissionPolicy.evaluate(permission, tool)
-    permission[tool] = PermissionPolicy.stricter(current, floor as Permission.Action)
+    // The whole rule, not one decision: a pattern that denies some resources keeps denying them.
+    const current = permission[tool] ?? permission["*"] ?? "allow"
+    Object.assign(permission, PermissionPolicy.strictest({ [tool]: current }, { [tool]: floor }))
   }
   const noRemember = [...new Set([...(agent.noRemember ?? []), ...locked(tools)])]
   return { ...agent, permission, ...(noRemember.length ? { noRemember } : {}) }
@@ -76,11 +77,25 @@ export interface Change {
   to: Permission.Action
 }
 
-/** Calls that enforcing the tier and the write rule would start asking about or refuse. */
-export function changes(agent: Agent.Info, tier: AgentRecord.RiskTier | null): Change[] {
+/**
+ * Calls that enforcing the tier and the write rule would start asking about or refuse. A write somebody saved an
+ * "always" for runs unasked today, so it counts as allowed.
+ */
+export function changes(
+  agent: Agent.Info,
+  tier: AgentRecord.RiskTier | null,
+  saved: readonly Permission.SavedRule[] = [],
+): Change[] {
   const governed = hold(agent, tier, true)
   return [...agent.tools, ...(agent.deferred ?? [])].flatMap((tool) => {
-    const from = PermissionPolicy.evaluateAll(agent.permission ?? {}, tool.name, [], Tool.effectOf(tool))
+    const ruled = PermissionPolicy.evaluateAll(agent.permission ?? {}, tool.name, [], Tool.effectOf(tool))
+    const remembered =
+      !(agent.noRemember ?? []).includes(tool.name) &&
+      saved.some(
+        (rule) =>
+          rule.action === "allow" && rule.tool === tool.name && (rule.agentID === null || rule.agentID === agent.id),
+      )
+    const from = ruled === "ask" && remembered ? "allow" : ruled
     const to = PermissionPolicy.evaluateAll(governed.permission ?? {}, tool.name, [], Tool.effectOf(tool))
     const unlocked = riskOf(tool) !== "read" && !(agent.noRemember ?? []).includes(tool.name)
     if (from === to && !unlocked) return []

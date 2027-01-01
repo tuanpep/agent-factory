@@ -32,7 +32,9 @@ export interface Input {
   /** Why this agent's state stops a run that is already going. */
   agentRefusal?: (agentID: string) => string | undefined
   /** Why this agent may not start a run, including a delegated child. */
-  startRefusal?: (agentID: string) => string | undefined
+  startRefusal?: Host.Options["agentRefusal"]
+  /** What the agent's risk tier holds every call to right now. */
+  floor?: Host.Options["floor"]
   /** Owner and backup who may answer for a run that acted as the agent. */
   answersFor?: (agentID: string) => { ownerID: string | null; backupOwnerID: string | null } | undefined
   currentProvider: NonNullable<Host.Options["currentProvider"]>
@@ -111,6 +113,7 @@ export function create(deps: Input): Host.Options {
     ownedWait: (agentID) => !!deps.answersFor?.(agentID)?.ownerID,
     spendTeams: () => workspaces.allTeams(),
     ...(deps.startRefusal ? { agentRefusal: deps.startRefusal } : {}),
+    ...(deps.floor ? { floor: deps.floor } : {}),
     approveSwitch: async (input) =>
       ProviderSwitch.refusal({
         ...input,

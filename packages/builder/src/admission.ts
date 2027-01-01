@@ -186,7 +186,7 @@ export function create(deps: Deps) {
             : undefined
     const agent = await selectAgent(agentID, selector, expectedDraftRevision)
     // The engine's own refusal lists every agent of the install.
-    if (!agent && person && workspaces.enforced() && !Access.isAdmin(person.actor))
+    if (!agent && person && (workspaces.enforced() || deps.mayUse) && !Access.isAdmin(person.actor))
       throw new Engine.UnknownError(
         spec && deps.mayUse && !deps.mayUse(spec.id, person.actor.id, person.actor.role)
           ? deps.maySee?.(spec.id, person.actor.id, person.actor.role)
@@ -237,7 +237,7 @@ export function create(deps: Deps) {
             : person!.transport === "a2a" || person!.transport === "mcp"
               ? {
                   kind: person!.transport,
-                  ...(person!.transport === "a2a" && key ? { keyID: key.id } : {}),
+                  ...(key ? { keyID: key.id } : {}),
                   ...(person!.transport === "mcp" && person!.grant
                     ? { grantID: person!.grant.id, clientID: person!.grant.clientID }
                     : {}),
