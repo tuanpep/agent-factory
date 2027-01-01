@@ -15,6 +15,8 @@ import {
   emptyConfigFilters,
   validateConfigFilters,
 } from "./config-filters";
+import en from "@/messages/en.json";
+import vi from "@/messages/vi.json";
 
 const ACTOR_ID = "usr_01900000-0000-7000-8000-000000000002";
 const TARGET = "agt_01900000-0000-7000-8000-000000000003";
@@ -174,3 +176,28 @@ describe("configuration audit export helpers", () => {
     expect(configTypeKey(record.type)).toBe("agent.created");
   });
 });
+
+/** A dotted event type is a path into the nested catalog. */
+const label = (types: unknown, type: string) =>
+  type
+    .split(".")
+    .reduce<unknown>(
+      (node, key) => (node as Record<string, unknown> | undefined)?.[key],
+      types,
+    );
+
+it.each(["en", "vi"] as const)(
+  "names every audit event type in %s",
+  (locale) => {
+    const audit = { en, vi }[locale].Audit;
+    expect([
+      ...CONFIG_TYPES.filter(
+        (type) =>
+          typeof label(audit.config.types, configTypeKey(type)) !== "string",
+      ),
+      ...Audit.AuthType.options.filter(
+        (type) => typeof label(audit.auth.types, type) !== "string",
+      ),
+    ]).toEqual([]);
+  },
+);

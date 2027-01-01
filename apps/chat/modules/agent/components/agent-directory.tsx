@@ -4,6 +4,7 @@ import {
   Alert,
   Anchor,
   Badge,
+  Button,
   Card,
   Group,
   Loader,
@@ -19,12 +20,16 @@ import { useEffect, useMemo, useState } from "react";
 import { client } from "@/modules/auth/client";
 import { AccessRequestForm } from "./access-request-form";
 
+/** Several hundred cards at once make the page slow to use, so it draws them a page at a time. */
+const PAGE_SIZE = 50;
+
 export function AgentDirectoryPage() {
   const t = useTranslations("Directory");
   const format = useFormatter();
   const [query, setQuery] = useState("");
   const [cards, setCards] = useState<AgentDirectory.Card[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [limit, setLimit] = useState(PAGE_SIZE);
 
   useEffect(() => {
     let current = true;
@@ -53,7 +58,11 @@ export function AgentDirectoryPage() {
   }, [cards, query]);
 
   const featured = visible.filter((card) => card.featured);
-  const categories = [...new Set(visible.map((card) => card.category))];
+  // Grouped before it is cut, so "Show more" only ever adds cards below the ones already on screen.
+  const shown = [...new Set(visible.map((card) => card.category))]
+    .flatMap((category) => visible.filter((card) => card.category === category))
+    .slice(0, limit);
+  const categories = [...new Set(shown.map((card) => card.category))];
 
   return (
     <Stack p="lg" gap="md" maw={960} mx="auto">
@@ -66,7 +75,10 @@ export function AgentDirectoryPage() {
         label={t("search")}
         placeholder={t("searchHint")}
         value={query}
-        onChange={(event) => setQuery(event.currentTarget.value)}
+        onChange={(event) => {
+          setQuery(event.currentTarget.value);
+          setLimit(PAGE_SIZE);
+        }}
       />
       {failed ? <Alert color="red">{t("failed")}</Alert> : null}
       {!cards && !failed ? <Loader aria-label={t("loading")} /> : null}
@@ -82,7 +94,7 @@ export function AgentDirectoryPage() {
       {categories.map((category) => (
         <Stack key={category} gap="sm">
           <Title order={2}>{category}</Title>
-          {visible
+          {shown
             .filter((card) => card.category === category)
             .map((card) => (
               <Card key={card.id} withBorder padding="md">
@@ -150,6 +162,11 @@ export function AgentDirectoryPage() {
             ))}
         </Stack>
       ))}
+      {shown.length < visible.length ? (
+        <Button variant="default" onClick={() => setLimit(limit + PAGE_SIZE)}>
+          {t("showMore")}
+        </Button>
+      ) : null}
     </Stack>
   );
 }

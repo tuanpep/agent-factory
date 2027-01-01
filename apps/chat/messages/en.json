@@ -375,6 +375,7 @@
     }
   },
   "Directory": {
+    "showMore": "Show more",
     "title": "Directory",
     "back": "Back to chat",
     "intro": "Agents you can use, and listed agents you can ask to use.",

@@ -90,10 +90,15 @@ test("a hidden agent stays out of the directory, and a listed one can be request
   expect(JSON.stringify(inbox)).not.toContain("ledger")
 
   await expect(ada.client.approval.approve(asked.id, { note: "self" })).rejects.toMatchObject({ status: 403 })
+  const bob = await userSession(ctx.url, ctx.identity, { email: "bob@example.test", name: "Bob", role: "contributor" })
+  await expect(bob.client.approval.approve(asked.id, {})).rejects.toMatchObject({ status: 403 })
+  await expect(bob.client.approval.reject(asked.id, { note: "No." })).rejects.toMatchObject({ status: 403 })
 
   const decided = await ctx.admin.client.approval.approve(asked.id, { note: "Yes, take orders." })
   expect(decided.state).toBe("approved")
-  expect((await ada.client.agent.list()).map((agent) => agent.id)).toContain(listed.id)
+  // Only the asked-for agent opens: nothing else changes for Ada or for anyone else.
+  expect((await ada.client.agent.list()).map((agent) => agent.id)).toEqual([listed.id])
+  expect((await bob.client.agent.list()).map((agent) => agent.id)).toEqual([])
   const run = await ada.client.run.create({ task: "hi", agentID: listed.id })
   expect(run.id).toEqual(expect.any(String))
 
@@ -136,11 +141,12 @@ test("a request never names a private toolbox, and approving it grants only that
   const mine = await ada.client.agent.accessRequests()
   expect(JSON.stringify(mine)).not.toContain("ledger")
 
-  await ctx.admin.client.approval.approve(asked.id, { note: "Use the ledger." })
+  await ctx.admin.client.approval.approve(asked.id, { note: "Yes, for your work." })
   const grants = await ctx.admin.client.agent.grants(agent.id)
   expect(grants.some((grant) => grant.audience.kind === "person" && grant.audience.userID === ada.account.id)).toBe(
     false,
   )
+  expect(JSON.stringify(await ada.client.inbox.list({ kind: "result" }))).not.toContain("ledger")
   const [card] = await ada.client.agent.directory({ q: "books" })
   expect(JSON.stringify(card)).not.toContain("ledger")
   expect(card?.changes.join(" ")).not.toContain("tool you cannot open")
@@ -190,4 +196,26 @@ test("the daily limit stops a sixth request", async () => {
   await expect(ada.client.agent.requestAccess(agents[5]!.id, { reason: "Need it." })).rejects.toMatchObject({
     status: 400,
   })
+})
+
+test("approving a knowledge request lets the person read that base only", async () => {
+  const ctx = await setup()
+  const asked1 = await ctx.admin.client.knowledge.create({ name: "handbook" })
+  const other = await ctx.admin.client.knowledge.create({ name: "salaries" })
+  const agent = await ctx.admin.client.agent.create({
+    name: "guide",
+    prompt: "Answer from the handbook.",
+    ownerID: ctx.admin.account.id,
+    purpose: "Answer policy questions.",
+    knowledgeBases: [asked1.id],
+  })
+  const ada = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", name: "Ada", role: "contributor" })
+  const asked = await ada.client.agent.requestAccess(agent.id, { reason: "I need the policies." })
+  expect(asked.need).toBe("knowledge")
+  expect((await ada.client.knowledge.list()).map((base) => base.id)).toEqual([])
+
+  await ctx.admin.client.approval.approve(asked.id, {})
+  const readable = (await ada.client.knowledge.list()).map((base) => base.id)
+  expect(readable).toContain(asked1.id)
+  expect(readable).not.toContain(other.id)
 })
