@@ -1904,6 +1904,13 @@
         "excludes": "Câu trả lời không được chứa",
         "refuses": "Agent phải từ chối yêu cầu này",
         "detailed": "Tất cả tùy chọn"
+      },
+      "shared": {
+        "title": "Được chia sẻ từ chat",
+        "up": "Đánh giá tốt",
+        "down": "Đánh giá chưa tốt",
+        "answer": "Câu trả lời: {answer}",
+        "note": "Mong đợi: {note}"
       }
     },
     "completion": {
@@ -2396,6 +2403,23 @@
       "instructions": "Hướng dẫn: {text}",
       "added": "Thêm: {names}",
       "removed": "Bỏ: {names}"
+    },
+    "templates": {
+      "open": "Từ mẫu",
+      "title": "Mẫu agent",
+      "empty": "Chưa có mẫu. Quản trị viên có thể lưu một agent thành mẫu.",
+      "use": "Dùng mẫu",
+      "remove": "Xóa",
+      "noAccess": "Mẫu này dùng bộ công cụ bạn không có quyền truy cập. Hãy hỏi quản trị viên.",
+      "agentName": "Tên agent mới",
+      "create": "Tạo bản nháp",
+      "save": "Lưu thành mẫu",
+      "saveNotice": "Sao chép chỉ dẫn và công cụ của bản nháp đã lưu. Không sao chép kết nối, bộ nhớ hay hội thoại.",
+      "department": "Phòng ban",
+      "name": "Tên mẫu",
+      "descriptionLabel": "Mô tả",
+      "saved": "Đã lưu mẫu.",
+      "saveConfirm": "Lưu mẫu"
     }
   },
   "Toolboxes": {

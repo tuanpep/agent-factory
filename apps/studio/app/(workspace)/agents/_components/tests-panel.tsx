@@ -689,9 +689,12 @@ function DraftCard({
   generated,
   onSaved,
   onDiscard,
+  context,
 }: {
   agentID: string;
   generated: AgentTest.CaseInput;
+  /** What the draft was made from, shown above it. */
+  context?: React.ReactNode;
   onSaved: () => void;
   onDiscard: () => void;
 }) {
@@ -731,6 +734,7 @@ function DraftCard({
             {draft.name}
           </Text>
         </Group>
+        {context}
         {reviewing ? (
           <CaseEditor
             draft={draft}
@@ -877,6 +881,74 @@ function DraftCases({
             onSaved();
           }}
           onDiscard={() => drop(draft.key)}
+        />
+      ))}
+    </Stack>
+  );
+}
+
+/** Examples people chose to share from a rated answer. Each stays a draft until the builder saves it. */
+function SharedExamples({
+  agentID,
+  onSaved,
+}: {
+  agentID: string;
+  onSaved: () => void;
+}) {
+  const t = useTranslations("Agents.tests.shared");
+  const load = useCallback(() => client.agentTest.examples(agentID), [agentID]);
+  const examples = useResource(`agent.examples:${agentID}`, load);
+  const [error, setError] = useState<string>();
+
+  async function remove(id: string) {
+    setError(undefined);
+    try {
+      await client.agentTest.removeExample(agentID, id);
+      examples.reload();
+    } catch (cause) {
+      setError(errorMessage(cause));
+    }
+  }
+
+  const shown =
+    error ?? (examples.error ? errorMessage(examples.error) : undefined);
+  if (!shown && !examples.data?.length) return null;
+  return (
+    <Stack gap="sm">
+      <Text size="sm" fw={600}>
+        {t("title")}
+      </Text>
+      {shown && (
+        <Alert color="red" role="alert">
+          {shown}
+        </Alert>
+      )}
+      {examples.data?.map((example) => (
+        <DraftCard
+          key={example.id}
+          agentID={agentID}
+          generated={example.draft}
+          onSaved={() => {
+            void remove(example.id);
+            onSaved();
+          }}
+          onDiscard={() => void remove(example.id)}
+          context={
+            <Stack gap={4}>
+              <Badge
+                variant="light"
+                color={example.rating === "up" ? "green" : "red"}
+              >
+                {t(example.rating)}
+              </Badge>
+              <Text size="xs" style={{ whiteSpace: "pre-wrap" }}>
+                {t("answer", { answer: example.answer })}
+              </Text>
+              {example.note && (
+                <Text size="xs">{t("note", { note: example.note })}</Text>
+              )}
+            </Stack>
+          }
         />
       ))}
     </Stack>
@@ -1063,6 +1135,9 @@ export function AgentTestsPanel({
             >
               {t("add")}
             </Button>
+          )}
+          {!readOnly && (
+            <SharedExamples agentID={agentID} onSaved={() => cases.reload()} />
           )}
           {!readOnly && (
             <DraftCases agentID={agentID} onSaved={() => cases.reload()} />
