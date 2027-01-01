@@ -52,6 +52,7 @@ const allowed = [
   agent.directory,
   agent.requestAccess,
   agent.accessRequests,
+  agent.personalRights,
   artifact.list,
   artifact.link,
   artifact.download,

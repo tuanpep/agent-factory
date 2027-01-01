@@ -6,6 +6,7 @@ import { Memory } from "./memory"
 
 import { Auth } from "./auth"
 import { Evaluation } from "./evaluation"
+import { Guardrail } from "./guardrail"
 import { Id } from "./id"
 import { ModelChoice } from "./model-choice"
 import { Permission } from "./permission"
@@ -128,7 +129,43 @@ const ServiceUrl = z
     return /^https?:$/.test(url.protocol) && !url.username && !url.password
   }, "Use an http(s) URL without credentials")
 
+/** A host as a URL spells it, with the port when it is not the scheme's default. */
+const ServiceHost = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine((value) => {
+    const url = `https://${value}`
+    return !value.includes("*") && URL.canParse(url) && new URL(url).host === value
+  }, "Use an exact host name, such as api.example.com or models.internal:8080")
+
+/**
+ * A service that receives company data, identified by host: where the administrator says it processes the data, who
+ * runs it and whether it is approved. The platform can enforce the statement, not prove it.
+ */
+export const ProcessingService = z
+  .object({
+    host: ServiceHost,
+    /** Unset: location not stated. */
+    location: z.string().trim().min(1).max(100).optional(),
+    operator: z.string().trim().min(1).max(100).optional(),
+    approved: z.boolean().default(false),
+  })
+  .refine((service) => !service.approved || service.location !== undefined, {
+    path: ["location"],
+    message: "State the location before approving the service",
+  })
+export type ProcessingService = z.infer<typeof ProcessingService>
+
 export const Info = z.object({
+  /** The company directory's SCIM sync. A dry run lists what it would change and changes nothing. */
+  scim: z
+    .object({
+      dryRun: z.boolean().default(true),
+      /** Whether the directory may give the admin role, to a person or through a group, and adopt admin accounts. */
+      allowAdmin: z.boolean().default(false),
+    })
+    .prefault({}),
   /** Step limit for agents that do not set their own. */
   maxSteps: z.number().int().positive().default(10),
   /** Hard ceiling for any agent's step limit; compile clamps larger values with a warning. */
@@ -443,6 +480,15 @@ export const Info = z.object({
     })
     .prefault({}),
   /**
+   * Who may make personal agents, submit them for sharing and schedule them: the members of these teams. Empty, the
+   * default, switches personal agents off.
+   */
+  personalAgents: z
+    .object({
+      teams: z.array(Id.Team).default([]),
+    })
+    .prefault({}),
+  /**
    * Observe records what later governance steps would refuse; enforce applies those refusals. Existing installs parse
    * as observe. A new install with no saved settings and no agents starts in enforce.
    */
@@ -451,6 +497,34 @@ export const Info = z.object({
       mode: z.enum(["observe", "enforce"]).default("observe"),
       /** Earned autonomy. Absent means off. */
       autonomy: EarnedAutonomy.optional(),
+    })
+    .prefault({}),
+  /**
+   * Processing locations. Observe records calls to services that are not approved; enforce refuses them. Every install
+   * starts in observe, so an upgrade changes nothing.
+   */
+  processing: z
+    .object({
+      mode: z.enum(["observe", "enforce"]).default("observe"),
+      services: z
+        .array(ProcessingService)
+        .max(500)
+        .default([])
+        .refine((list) => new Set(list.map((entry) => entry.host)).size === list.length, "List each host once"),
+    })
+    .prefault({}),
+  /**
+   * The platform's sensitive data policy at input, tool results, output, memory and uploads. Observe records what was
+   * found; enforce redacts or blocks it. Matched values are never recorded.
+   */
+  sensitiveData: z
+    .object({
+      mode: z.enum(["observe", "enforce"]).default("observe"),
+      action: z.enum(["redact", "block"]).default("redact"),
+      types: z
+        .array(Guardrail.PiiType)
+        .min(1)
+        .default([...Guardrail.PiiType.options]),
     })
     .prefault({}),
   /** Browser and bearer session lifetimes. Idle slides forward on use; absolute caps total age. */

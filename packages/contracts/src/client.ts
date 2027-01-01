@@ -38,6 +38,7 @@ export function create(options: ClientTransport.Options = {}) {
     oauthClient: identity.oauthClient,
     oauthMetadata: identity.oauthMetadata,
     user: identity.user,
+    directorySync: identity.directorySync,
     workspace: workspace.workspace,
     team: workspace.team,
     runAs: identity.runAs,

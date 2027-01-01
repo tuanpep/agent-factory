@@ -42,6 +42,10 @@ export interface Input {
   /** Owner and backup who may answer for a run that acted as the agent. */
   answersFor?: (agentID: string) => { ownerID: string | null; backupOwnerID: string | null } | undefined
   currentProvider: NonNullable<Host.Options["currentProvider"]>
+  /** Refuses a model call to a service that is not approved for processing, once enforced. */
+  gate: NonNullable<Host.Options["gate"]>
+  /** Platform guards applied to every run, before an agent's own. */
+  guards: NonNullable<Host.Options["guards"]>
   providers: ReadonlyMap<string, { info: Provider.Info }>
   providerKeys: ReadonlyMap<string, string>
   switchApprovals: () => ProviderSwitch.Approvals
@@ -110,6 +114,8 @@ export function create(deps: Input): Host.Options {
 
   return {
     currentProvider,
+    gate: deps.gate,
+    guards: deps.guards,
     store: runs,
     authorize: authorizeCall,
     readableKnowledge: deps.readableKnowledge,

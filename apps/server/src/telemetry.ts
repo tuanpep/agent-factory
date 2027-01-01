@@ -92,7 +92,12 @@ export function fromEnv(env: Record<string, string | undefined>): Options | unde
 export function start(
   source: Source,
   options?: Options,
-  sources: { scores?: ScoreSource; providers?: ProviderSource; settings?: SettingsSource } = {},
+  sources: {
+    scores?: ScoreSource
+    providers?: ProviderSource
+    settings?: SettingsSource
+    content?: (endpoint: string) => boolean
+  } = {},
 ): Control {
   const endpoint = options?.endpoint.trim()
   if (!options || !endpoint) return disabled()
@@ -129,7 +134,13 @@ export function start(
 
   /** No settings source means no content: the default has to be the private one. */
   const payloadOf = (spans: readonly Span[]) =>
-    buildPayload(spans, serviceName, redact, sources.settings?.current().telemetry.exportContent ?? false)
+    buildPayload(
+      spans,
+      serviceName,
+      redact,
+      // Content leaves only for an approved location; run metadata is always sent.
+      (sources.settings?.current().telemetry.exportContent ?? false) && (sources.content?.(endpoint) ?? true),
+    )
 
   const track = (task: Promise<void>) => {
     const tracked = task.catch((cause: unknown) => console.error("Telemetry export failed:", messageOf(cause)))

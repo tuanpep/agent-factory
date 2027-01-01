@@ -122,18 +122,22 @@ export function TeamsPage() {
                     <Text>
                       {member.name} · {t(`roles.${member.role}`)}
                     </Text>
-                    <Button
-                      variant="default"
-                      onClick={() =>
-                        void update(team.id, {
-                          members: roster(team).filter(
-                            (item) => item.userID !== member.userID,
-                          ),
-                        })
-                      }
-                    >
-                      {t("remove")}
-                    </Button>
+                    {member.directory ? (
+                      <Badge variant="light">{t("fromDirectory")}</Badge>
+                    ) : (
+                      <Button
+                        variant="default"
+                        onClick={() =>
+                          void update(team.id, {
+                            members: roster(team).filter(
+                              (item) => item.userID !== member.userID,
+                            ),
+                          })
+                        }
+                      >
+                        {t("remove")}
+                      </Button>
+                    )}
                   </Group>
                 ))}
                 {candidates.length > 0 && (

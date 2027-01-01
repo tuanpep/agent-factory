@@ -18,11 +18,7 @@ export function searchHandlers(app: Builder.Info, artifacts: Artifacts.Service) 
     const actor = Middleware.actorOf(c)
     const admin = Access.isAdmin(actor)
     const scope = app.workspaces.agentScope(actor, parsed.data.workspaceID)
-    const runIDs = app.workspaces.enforced()
-      ? await reachableRuns(app, actor, parsed.data.workspaceID)
-      : admin
-        ? undefined
-        : await app.engine.store.runIDsByUser(actor.id)
+    const runIDs = await reachableRuns(app, actor, parsed.data.workspaceID)
     const [sessions, files] = await Promise.all([
       app.engine.listSessions({ ...(term ? { q: term } : {}), limit, offset: 0 }, admin ? undefined : actor.id, scope),
       artifacts.search({

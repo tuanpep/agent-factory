@@ -7,7 +7,8 @@ import { Api } from "@xone/contracts/api"
  * `admin-recent` requires both an admin role and recent authentication. Resource-level ownership and role checks live
  * in `@xone/builder`.
  */
-export type Policy = "public" | "authenticated" | "admin" | "recent" | "admin-recent"
+/** `directory` routes take the SCIM credential and nothing else. */
+export type Policy = "public" | "authenticated" | "admin" | "recent" | "admin-recent" | "directory"
 
 export const MATRIX: Record<string, Policy> = {
   "health.get": "public",
@@ -75,6 +76,27 @@ export const MATRIX: Record<string, Policy> = {
   "user.resetLink": "admin-recent",
   "user.remove": "admin-recent",
   "user.service": "admin-recent",
+
+  "directorySync.status": "admin",
+  "directorySync.createCredential": "admin-recent",
+  "directorySync.revokeCredential": "admin-recent",
+  "directorySync.mapGroup": "admin-recent",
+
+  "scim.config": "directory",
+  "scim.resourceTypes": "directory",
+  "scim.schemas": "directory",
+  "scim.users": "directory",
+  "scim.createUser": "directory",
+  "scim.user": "directory",
+  "scim.replaceUser": "directory",
+  "scim.patchUser": "directory",
+  "scim.removeUser": "directory",
+  "scim.groups": "directory",
+  "scim.createGroup": "directory",
+  "scim.group": "directory",
+  "scim.replaceGroup": "directory",
+  "scim.patchGroup": "directory",
+  "scim.removeGroup": "directory",
 
   "workspace.list": "authenticated",
   "workspace.create": "admin-recent",
@@ -150,6 +172,8 @@ export const MATRIX: Record<string, Policy> = {
   "agent.directory": "authenticated",
   "agent.requestAccess": "authenticated",
   "agent.accessRequests": "authenticated",
+  "agent.personalRights": "authenticated",
+  "agent.personalDefinition": "admin-recent",
   "agent.create": "admin-recent",
   "agent.suggest": "admin",
   "agent.createDraft": "admin-recent",

@@ -63,6 +63,7 @@ export const prefixes = {
   accessRequest: "acr",
   autonomyGrant: "aug",
   reversal: "rvs",
+  directoryGroup: "dgr",
 } as const
 export type Kind = keyof typeof prefixes
 

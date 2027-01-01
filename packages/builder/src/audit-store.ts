@@ -29,6 +29,7 @@ export interface ConfigEntry {
   version: number | null
   hash: string | null
   contributors?: string[]
+  change?: { before: unknown; after: unknown }
 }
 
 /** A stored append-only configuration audit fact. Records are never updated or deleted through this port. */

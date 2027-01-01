@@ -103,6 +103,7 @@ import type { Artifacts } from "./artifacts"
 import { AuditReport } from "./audit"
 import { ConnectionStore } from "./connection-store"
 import { AuditStore } from "./audit-store"
+import type { DirectoryStore } from "./directory-store"
 import type { IdentityStore } from "./identity-store"
 import { Extract } from "./extract"
 import { FileStore } from "./file-store"
@@ -114,6 +115,7 @@ import type { PluginExport } from "./plugin-export"
 import type { PluginImport } from "./plugin-import"
 import { Plugins } from "./plugins"
 import { Catalog } from "./catalog"
+import { PersonalAgents } from "./personal-agents"
 import { PolicyCeiling } from "./policy-ceiling"
 import { Reports } from "./reports"
 import { SpendReport } from "./spend"
@@ -131,6 +133,7 @@ import { MemoryStore } from "./memory-store"
 import { RegistryStore } from "./registry-store"
 import { ProviderStore } from "./provider-store"
 import { PlatformSettings } from "./platform-settings"
+import { Processing } from "./processing"
 import { Providers } from "./providers"
 import { RegistryItems } from "./registry-items"
 import { RateLimit } from "./rate-limit"
@@ -140,6 +143,7 @@ import { ScoreStore } from "./score-store"
 import { SecretBox } from "./secret-box"
 import { SecretStore } from "./secret-store"
 import { Secrets } from "./secrets"
+import { SensitiveData } from "./sensitive-data"
 import { ToolboxStore } from "./toolbox-store"
 import type { Integrations } from "./integrations"
 import { TriggerStore } from "./trigger-store"
@@ -239,6 +243,8 @@ export interface Options {
   identityEvents?: () => Promise<IdentityStore.StoredAuthEvent[]>
   /** Workspace, team, and membership storage. Defaults to memory. */
   workspaceStore?: WorkspaceStore.Store
+  /** The company directory's users and groups. Their team memberships apply on the next request. */
+  directoryStore?: DirectoryStore.Store
   /** Accounts used to backfill the default workspace. */
   listAccounts?: () => Promise<
     {
@@ -558,6 +564,16 @@ export interface Info extends Host.Info {
     ): Promise<AgentSuggestionContract.Info | { errors: FieldError[] }>
     /** Saves an agent with no published version. Refuses toolboxes and knowledge bases the actor cannot use. */
     createDraft(input: AgentSpecContract.Input & AgentRecord.CreateFields, actor?: Auth.Actor): Promise<Saved>
+    /**
+     * Saves a personal agent of the actor, with no published version. Refused unless an admin has switched personal
+     * agents on for one of their teams.
+     */
+    createPersonal(input: AgentSpecContract.Input & AgentRecord.CreateFields, actor: Auth.Actor): Promise<Saved>
+    /** The definition of someone's personal agent, for an admin. Recorded in the configuration audit. */
+    personalDefinition(
+      id: string,
+      actor: Auth.Actor,
+    ): Promise<{ spec: AgentSpecContract.Info; ownerID: Auth.User["id"] } | undefined>
     /** Undefined when there is no such agent. */
     update(
       id: string,
@@ -664,6 +680,10 @@ export interface Info extends Host.Info {
     ): Promise<SavedAgentChange | undefined>
   }
   /** Studio-managed model providers: endpoints and write-only API keys. */
+  /** Processing locations: apps ask before a call of theirs carries company data. */
+  processing: Processing.Service
+  /** The platform sensitive data policy, for files an app takes in. */
+  sensitiveData: Pick<SensitiveData.Service, "file">
   providers: {
     list(): Provider.Detail[]
     get(id: string): Provider.Detail | undefined
@@ -1312,6 +1332,8 @@ export interface Info extends Host.Info {
   autonomy: Autonomy.Service["api"]
   /** Forecast and real cost, and the adoption, quality and value of shared agents. */
   portfolio: ReturnType<typeof Portfolio.create>
+  /** Who owns which personal agent, and who may make them. */
+  personalAgents: PersonalAgents.Service
   agentRecords: {
     get(agentID: string, actor?: Auth.Actor): AgentRecord.Info | undefined
     list(actor?: Auth.Actor): AgentRecord.Info[]
@@ -1379,7 +1401,17 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     version: number | null,
     hash: string | null,
     contributors?: string[],
-  ) => auditStore.appendConfig({ type, actor, target, version, hash, ...(contributors ? { contributors } : {}) })
+    change?: { before: unknown; after: unknown },
+  ) =>
+    auditStore.appendConfig({
+      type,
+      actor,
+      target,
+      version,
+      hash,
+      ...(contributors ? { contributors } : {}),
+      ...(change ? { change } : {}),
+    })
   const changes = input.changes ?? ChangeStore.memory()
   /** The newest stored stamp that memory is known to cover. Read before loading, so a later write shows again. */
   let seen = await changes.stamp()
@@ -1397,8 +1429,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const { specs, specRevisions, agentMaintainers } = agentMaps
   const known = Definitions.queries(agentMaps)
   const { versionRecordOfAgent, latestVersionOfAgent, usersOf, releaseUsersOf } = known
+  const personal = PersonalAgents.create({
+    owners: agentMaps.personalOwners,
+    settings: async () => (await options.registry.state()).settings.value,
+    refreshTeams: () => workspaces.refresh(),
+    inTeam: (teamID, userID) => workspaces.inTeam(teamID, userID),
+  })
   const access = AgentAccess.create({
     maintainers: agentMaintainers,
+    personalOwners: agentMaps.personalOwners,
     workspaces: () => workspaces,
     toolbox: (id) => toolboxes.toolboxHeads.get(id),
     canReadToolbox: (head, actor) => toolboxes.canReadHead(head, actor),
@@ -1406,16 +1445,26 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
   const { requireAgentMaintainer, requireAgentRead, importTarget, foreignReferences } = access
   const { mayUseToolbox, unusableReferences, draftRefusal } = access
+  const processing = Processing.create({
+    settings: () => state.settings,
+    record: (type, target) => recordConfig(type, null, target, null, null),
+  })
+  const sensitiveData = SensitiveData.create({
+    settings: () => state.settings,
+    record: (type, target) => recordConfig(type, null, target, null, null),
+  })
   const webhooks = ReleaseWebhooks.create({
     options,
     settings: () => state.settings,
     resolveEnv: (name) => envResolver.resolve(name),
     approvedInternalHosts: () => approvedInternalHosts(),
+    gate: processing.gate("webhook"),
   })
   const guardrails = AgentGuardrails.create({
     options,
     settings: () => state.settings,
-    providerModel: (provider, model) => providerModel(provider, model),
+    providerModel: (provider, model, purpose) => providerModel(provider, model, purpose),
+    gate: processing.gate("guardrail"),
     redactionValues: () => redactionValues(),
   })
   const registryItems = await RegistryItems.create({
@@ -1431,6 +1480,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     providerKeyError: (id) => providerKeyErrors.get(id),
     usersOf,
     releaseUsersOf,
+    isPersonal: (agentID) => agentMaps.personalOwners.has(agentID),
     compileGuardrail: guardrails.compile,
     redactionValues: () => redactionValues(),
     listCases: (agentID) => agentTestStore.listCases(agentID),
@@ -1501,6 +1551,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     agents: options.agents,
     ...(input.listAccounts ? { listAccounts: input.listAccounts } : {}),
     requireAgentRead,
+    personalOwner: personal.owner,
+    names: () => [...specs.values()].map((spec): [string, string] => [spec.id, spec.name]),
     serialize,
     mode: () => state.settings.governance.mode,
     recordConfig,
@@ -1543,6 +1595,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     store: options.memoryStore ?? MemoryStore.memory(),
     embedder: options.memoryEmbedder,
     embedding: () => state.settings.memory.embedding,
+    processing,
     provider: (id) => {
       const record = providerRecords.get(id)
       const apiKey = providerKeys.get(id)
@@ -1552,6 +1605,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const memoryStore = MemoryPolicy.guarded(semanticMemory.store, {
     keys: () => state.settings.memory.preferenceKeys,
     guards: () => [
+      sensitiveData.guard,
       ...state.settings.guardrails.flatMap((id) => {
         const item = items.get(id)
         return item?.kind === "guardrail" ? [guardrails.compile(item, itemVersions.get(id) ?? 1)] : []
@@ -1575,6 +1629,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     reranker: () => state.settings.knowledge.reranker,
     ocr: () => state.settings.knowledge.ocr,
     approvedInternalHosts,
+    processing,
+    sensitiveData,
     resolveSecret: guardrails.resolveSecret,
     provider: (id) => {
       const record = providerRecords.get(id)
@@ -1585,7 +1641,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     removalBlocked: (id) => {
       const users = [
         ...new Set([
-          ...[...specs.values()].filter((spec) => (spec.knowledgeBases ?? []).includes(id)),
+          ...[...specs.values()].filter((spec) => (spec.knowledgeBases ?? []).includes(id)).map(known.masked),
           ...releaseUsersOf(id),
         ]),
       ]
@@ -1623,7 +1679,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     retry: () => state.settings.retry,
     profiles: () => state.settings.modelProfiles,
     compactionModel: () => state.settings.compaction.model,
-    specs: () => [...specs.values()],
+    processing: processing.check,
+    specs: () => [...specs.values()].map(known.masked),
     releaseUsersOf,
     guardrails: () => [...items.values()].filter((item): item is Registry.Of<"guardrail"> => item.kind === "guardrail"),
     listCases: (agentID) => agentTestStore.listCases(agentID),
@@ -1718,13 +1775,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     () => redactionValues(),
     approvedInternalHosts,
     options.native.artifacts && ((file, context) => options.native.artifacts!.write(file, context)),
+    processing.gate("mcp"),
   )
   const toolboxes = await Toolboxes.create({
     options,
     releaseRule,
     recordConfig,
     settings: () => state.settings,
-    agents: () => specs.values(),
+    agents: () => [...specs.values()].map(known.masked),
+    isPersonal: (agentID) => agentMaps.personalOwners.has(agentID),
     releaseUsersOf,
     ceiling,
     refresh: () => agents.refresh(),
@@ -1741,6 +1800,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     turnStartedAt,
     knowledge,
     approvedInternalHosts,
+    gate: processing.gate("tool"),
     connections,
     workspaceOf: (toolboxID) => workspaceRef.current?.workspaceOf("toolbox", toolboxID),
     hidden: (toolboxID, actor) => workspaceRef.current?.hides("toolbox", toolboxID, actor) ?? false,
@@ -1766,10 +1826,14 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
   await reconnectToolboxMcp()
   const workspaces = await Workspaces.create({
+    personalOwners: agentMaps.personalOwners,
     store: options.workspaceStore ?? WorkspaceStore.memory(),
     audit: auditStore,
     settings: () => state.settings,
     accounts: async () => (await options.listAccounts?.()) ?? [],
+    ...(options.directoryStore
+      ? { directory: () => directoryGrants(options.directoryStore!, state.settings.scim.allowAdmin) }
+      : {}),
     maintainers: () => [
       ...[...agentMaintainers.values()].flat(),
       ...[...itemMaintainers.values()].flat(),
@@ -1831,6 +1895,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     settings: () => state.settings,
     ceilingID: () => state.ceiling,
     providers: providerRecords,
+    processing,
     knowledgeBase: (id) => knowledgeRecords.get(id),
     canReadKnowledge: knowledgeCanRead,
     toolboxHeads,
@@ -1902,6 +1967,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
     item: (id) => items.get(id),
     provider: (id) => providerRecords.get(id)?.info,
+    teamExists: (teamID) => workspaces.hasTeam(teamID),
     serialize,
     changed: async (before, after) => {
       if (mcpSettingsChanged(before, after)) await reconnectToolboxMcp()
@@ -1917,6 +1983,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const agentGrants = await AgentGrants.create({
     store: options.agentGrants!,
     agentIDs: () => [...specs.keys()],
+    personalOwner: personal.owner,
     maintains: (agentID, actor) => Access.canMaintain(agentMaintainers.get(agentID) ?? [], actor),
     teamExists: (teamID) => workspaces.hasTeam(teamID),
     inTeam: (teamID, userID) => workspaces.inTeam(teamID, userID),
@@ -1982,6 +2049,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       const record = agentRecords.api.get(agentID)
       return record?.actsAs === "agent" ? (record.principalID ?? undefined) : undefined
     },
+    hasPersonal: personal.any,
+    hidden: personal.hidden,
     releaseRule,
   })
   const { admitRun, requireRunRights, selectAgent } = admissions
@@ -1990,6 +2059,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     rateLimit: options.rateLimit ?? RateLimit.memory(),
     authorizeRunAs: options.authorizeRunAs,
     listAccounts: options.listAccounts,
+    personal,
     actsAsAgent: (agentID) => agentRecords.api.get(agentID)?.actsAs === "agent",
     principalOf: (agentID) => agentRecords.api.get(agentID)?.principalID ?? undefined,
     principalActive: async (principalID) => (await options.activeUser?.(principalID)) !== undefined,
@@ -2009,6 +2079,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     RunHost.create({
       options,
       runs,
+      gate: (endpoint) => processing.check("model", endpoint),
+      guards: [sensitiveData.guard],
       maintainers: agentMaintainers,
       workspaces,
       draftRefusal,
@@ -2136,6 +2208,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     registryStore: options.registry,
     definitions: agentMaps,
     workspaces,
+    personal,
+    nameTaken: known.nameTaken,
     settings: () => state.settings,
     ...(options.model ? { model: options.model } : {}),
     ...(options.userName ? { userName: options.userName } : {}),
@@ -2254,6 +2328,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     store: options.agents,
     definitions: agentMaps,
     workspaces,
+    nameTaken: known.nameTaken,
     requireAgentMaintainer,
     requireAgentRead,
     versionRecordOfAgent,
@@ -2274,7 +2349,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
 
   const approvals = Approvals.create({
-    agentChanges: () => changeRequests.records(),
+    // A personal agent's changes are nobody else's to review, and its name must not reach a queue.
+    agentChanges: () => changeRequests.records().filter((change) => !agentMaps.personalOwners.has(change.agentID)),
     agentName: (agentID) => specs.get(agentID)?.name,
     registryChanges: () => registryItems.changeRecords(),
     registryName: (itemID) => items.get(itemID)?.name,
@@ -2546,6 +2622,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       ...definitions.api,
     },
     providers: providers.api,
+    processing,
+    sensitiveData,
     ...automation.api,
     registry: registryItems.registry,
     ceiling: ceilingApi.api,
@@ -2558,6 +2636,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     approvals,
     plugins: plugins.api,
     ...catalog.api,
+    personalAgents: personal,
     agentRecords: agentRecords.api,
     autonomy: autonomy.api,
     portfolio,
@@ -2603,6 +2682,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         Access.requireAdmin(actor)
         const saved = await options.runs.savedRules()
         return agentRecords.api.list(actor).flatMap((record) => {
+          // The report names tools, which is a personal agent's content.
+          if (personal.owner(record.agentID) !== undefined) return []
           const compiled = agents.ungovernedFor(record.agentID) ?? agents.compiledFor(record.agentID)
           if (!compiled) return []
           const tools = [...compiled.agent.tools, ...(compiled.agent.deferred ?? [])]
@@ -2702,7 +2783,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   function mcpSettingsChanged(before: Settings.Info, after: Settings.Info) {
     return (
       !sameList(before.registry.allowEnv, after.registry.allowEnv) ||
-      !sameList(before.egress.approvedInternalHosts, after.egress.approvedInternalHosts)
+      !sameList(before.egress.approvedInternalHosts, after.egress.approvedInternalHosts) ||
+      // A server refused at connect time is tried again once it is approved.
+      JSON.stringify(before.processing) !== JSON.stringify(after.processing)
     )
   }
 
@@ -2721,4 +2804,14 @@ function sameList(a: readonly string[], b: readonly string[]) {
   const left = new Set(a)
   const right = new Set(b)
   return left.size === right.size && [...left].every((name) => right.has(name))
+}
+
+/** The team roles directory groups give. Without the admin's leave, a group gives at most operator. */
+async function directoryGrants(store: DirectoryStore.Store, allowAdmin: boolean) {
+  const groups = new Map((await store.groups()).map((group) => [group.id, group]))
+  return (await store.members()).flatMap(({ groupID, userID }) => {
+    const group = groups.get(groupID)
+    if (!group?.teamID || !group.role) return []
+    return [{ teamID: group.teamID, userID, role: group.role === "admin" && !allowAdmin ? "operator" : group.role }]
+  })
 }

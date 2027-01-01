@@ -68,6 +68,8 @@ export interface Input {
   usersOf: (id: string) => AgentSpecContract.Info[]
   /** Agents whose published releases use an item. */
   releaseUsersOf: (id: string) => { name: string }[]
+  /** A personal agent is left out of usage lists: nobody but its owner learns of it. */
+  isPersonal?: (agentID: string) => boolean
   compileGuardrail: (item: Registry.Of<"guardrail">, version: number) => Guard.Guard
   redactionValues: () => string[]
   listCases: AgentTestStore.Store["listCases"]
@@ -297,13 +299,15 @@ export async function create(deps: Input) {
       const labels = item.labels ?? {}
       const production = labels[Registry.DEFAULT_LABEL]
       return {
-        agents: usersOf(id).map((spec) => {
-          const ref = usageRefOf(spec, id)
-          const resolvedVersion = resolvedVersionOf(item, id, ref)
-          const versionsBehind =
-            production !== undefined && resolvedVersion !== null ? Math.max(0, production - resolvedVersion) : 0
-          return { id: spec.id, name: spec.name, ref, resolvedVersion, versionsBehind }
-        }),
+        agents: usersOf(id)
+          .filter((spec) => !deps.isPersonal?.(spec.id))
+          .map((spec) => {
+            const ref = usageRefOf(spec, id)
+            const resolvedVersion = resolvedVersionOf(item, id, ref)
+            const versionsBehind =
+              production !== undefined && resolvedVersion !== null ? Math.max(0, production - resolvedVersion) : 0
+            return { id: spec.id, name: spec.name, ref, resolvedVersion, versionsBehind }
+          }),
         ceiling: deps.ceilingID() === id,
         ...(deps.settings().guardrails.includes(id) ? { platform: true } : {}),
       }

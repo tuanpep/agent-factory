@@ -12,6 +12,7 @@ export interface Options {
   /** Read before each call, so a rotated key applies at once. Sent as a bearer token to the URL's host only. */
   apiKey?: () => Promise<string>
   approvedInternalHosts: readonly string[]
+  gate?: (url: URL) => void
   timeoutMs: number
 }
 
@@ -44,7 +45,11 @@ export function create(options: Options): Reranker.Port {
               },
             ]
           : [],
-        policy: { allowHosts: [url.hostname], approvedInternalHosts: options.approvedInternalHosts },
+        policy: {
+          allowHosts: [url.hostname],
+          approvedInternalHosts: options.approvedInternalHosts,
+          gate: options.gate,
+        },
         signal,
         timeoutMs: options.timeoutMs,
         maxBytes: 256 * 1024,

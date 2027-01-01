@@ -13,7 +13,9 @@ import type { Builder } from "./builder"
 export interface Input {
   options: Pick<Builder.Options, "model" | "resolveSecret">
   settings: () => Settings.Info
-  providerModel: (provider: string, model: string | undefined) => Model.Info
+  providerModel: (provider: string, model: string | undefined, purpose: "judge") => Model.Info
+  /** Passed to the egress policy of an HTTP guardrail's request. */
+  gate: (url: URL) => void
   redactionValues: () => string[]
 }
 
@@ -25,7 +27,7 @@ export function create(deps: Input) {
   /** Resolves a classifier guardrail's Studio provider and model through the Model port. */
   function classifierModel(target: Guardrail.ClassifierTarget): Model.Info {
     if (options.model) return options.model
-    return providerModel(target.provider, target.model)
+    return providerModel(target.provider, target.model, "judge")
   }
 
   /** Posts a guardrail subject through the shared transport, which inspects and pins every hop with Egress. */
@@ -50,6 +52,7 @@ export function create(deps: Input) {
       policy: {
         allowHosts: [url.hostname],
         approvedInternalHosts: deps.settings().egress.approvedInternalHosts,
+        gate: deps.gate,
       },
       timeoutMs: 10_000,
       maxBytes: 64 * 1024,

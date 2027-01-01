@@ -125,6 +125,13 @@ export function create({ send, read }: ClientTransport.Transport) {
           Api.routes.agent.rebaseChange.response,
         ),
       remove: async (agentID: string) => void (await send(Api.routes.agent.remove, { params: { agentID } })),
+      personalRights: async () =>
+        read(await send(Api.routes.agent.personalRights), Api.routes.agent.personalRights.response),
+      personalDefinition: async (agentID: string) =>
+        read(
+          await send(Api.routes.agent.personalDefinition, { params: { agentID } }),
+          Api.routes.agent.personalDefinition.response,
+        ),
       specs: async (query: { workspaceID?: string } = {}) =>
         read(await send(Api.routes.agent.specs, { query }), Api.routes.agent.specs.response),
       scores: async (agentID: string) =>

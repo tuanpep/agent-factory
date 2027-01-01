@@ -16,6 +16,8 @@ type FieldError = AgentSpecContract.FieldError
 /** Who may maintain or read an agent, and what a workspace lets a definition name or an import write over. */
 export interface Input {
   maintainers: ReadonlyMap<string, string[]>
+  /** Each personal agent and its owner. Nobody else reads or changes it, admins included. */
+  personalOwners: ReadonlyMap<string, string>
   /** The Builder loads workspaces after the domains that need these checks are created. */
   workspaces: () => Workspaces.Service
   /** The Builder loads toolboxes after the domains that need these checks are created. */
@@ -27,13 +29,22 @@ export interface Input {
 export function create(deps: Input) {
   const agentMaintainers = deps.maintainers
 
+  /** The owner of a personal agent maintains it, and needs no workspace role for it. */
+  function personal(agentID: string, actor: Auth.Actor): boolean {
+    const owner = deps.personalOwners.get(agentID)
+    if (Access.hiddenFrom(owner, actor.id)) throw new Access.ForbiddenError("No agent with that ID")
+    return owner !== undefined
+  }
+
   function requireAgentMaintainer(agentID: string, actor: Auth.Actor): void {
+    if (personal(agentID, actor)) return
     if (deps.workspaces().hides("agent", agentID, actor)) throw new Access.ForbiddenError("Workspace role required")
     deps.workspaces().requireBuilder("agent", agentID, actor)
     Access.requireAgentMaintainer(agentMaintainers.get(agentID) ?? [], actor)
   }
 
   function requireAgentRead(agentID: string, actor: Auth.Actor): void {
+    if (personal(agentID, actor)) return
     if (deps.workspaces().hides("agent", agentID, actor)) throw new Access.ForbiddenError("No agent with that ID")
     Access.requireAgentRead(agentMaintainers.get(agentID) ?? [], actor)
   }
@@ -63,6 +74,12 @@ export function create(deps: Input) {
 
   /** Every stored or published agent definition passes here: it may name only resources of its own workspace. */
   function foreignReferences(spec: AgentSpecContract.Info, workspaceID: string): FieldError[] {
+    // A personal agent delegates to nobody, and nobody delegates to one: a child run would carry the conversation out.
+    if (deps.personalOwners.has(spec.id) && spec.subagents.length)
+      return [{ path: ["subagents"], message: "A personal agent cannot delegate to other agents" }]
+    const personal = spec.subagents.findIndex((ref) => deps.personalOwners.has(subagentRefID(ref)))
+    if (personal !== -1)
+      return [{ path: ["subagents", personal], message: `Unknown agent '${subagentRefID(spec.subagents[personal]!)}'` }]
     if (!deps.workspaces().enforced()) return []
     const outside = (kind: "agent" | "toolbox" | "registry" | "knowledge") => (id: string) =>
       deps.workspaces().workspaceOf(kind, id) !== workspaceID

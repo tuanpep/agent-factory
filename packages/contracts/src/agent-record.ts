@@ -23,6 +23,8 @@ export type RiskTier = z.infer<typeof RiskTier>
 /** Governance fields stored beside the versioned definition, keyed by the agent ID. */
 export const Info = z.object({
   agentID: Id.Agent,
+  /** Only on personal agents in the admin registry, which cannot read them from the agent list. */
+  name: z.string().optional(),
   scope: Scope,
   state: State,
   ownerID: Id.User.nullable(),

@@ -11,6 +11,7 @@ import { RunRoutes } from "./api/run"
 import { WorkspaceRoutes } from "./api/workspace"
 import { ApprovalRoutes } from "./api/approval"
 import { AutonomyRoutes } from "./api/autonomy"
+import { DirectorySyncRoutes } from "./api/directory-sync"
 
 export { SyncChange, SyncInput, SyncResult } from "./api/toolbox"
 
@@ -28,6 +29,8 @@ export const routes = {
   oauthClient: IdentityRoutes.oauthClient,
   oauthMetadata: IdentityRoutes.oauthMetadata,
   user: IdentityRoutes.user,
+  directorySync: DirectorySyncRoutes.directorySync,
+  scim: DirectorySyncRoutes.scim,
   workspace: WorkspaceRoutes.workspace,
   team: WorkspaceRoutes.team,
   runAs: IdentityRoutes.runAs,

@@ -354,6 +354,10 @@ const STEPS = [
       id    TEXT COLLATE "C" PRIMARY KEY,
       info  JSON NOT NULL
     );`,
+  // Personal agents: a name is unique per owner. Shared agents have no personal owner and stay unique among themselves.
+  `ALTER TABLE agent ADD COLUMN personal_owner_id TEXT COLLATE "C";
+  DROP INDEX agent_name;
+  CREATE UNIQUE INDEX agent_name ON agent (coalesce(personal_owner_id, ''), lower(name)) WHERE retired_at IS NULL;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }
@@ -488,9 +492,15 @@ export function connect(sql: SQL): AgentStore.Store {
       return rows.map((row) => AgentSpec.Info.parse(JSON.parse(row.spec)))
     },
     entries,
-    async create(spec) {
-      const rows: { revision: number }[] = await sql`INSERT INTO agent (id, name, spec)
-        VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::json) RETURNING revision::int AS revision`
+    async personalOwners() {
+      const rows: { id: string; owner: string }[] =
+        await sql`SELECT id, personal_owner_id AS owner FROM agent WHERE personal_owner_id IS NOT NULL`
+      return rows.map((row): [string, string] => [row.id, row.owner])
+    },
+    async create(spec, personalOwnerID) {
+      const rows: { revision: number }[] = await sql`INSERT INTO agent (id, name, spec, personal_owner_id)
+        VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::json, ${personalOwnerID ?? null})
+        RETURNING revision::int AS revision`
       return { value: spec, revision: rows[0]!.revision }
     },
     async update(spec, expectedRevision) {

@@ -31,6 +31,7 @@ export async function agents(store: AgentStore.Store) {
     agentMaintainers: new Map(details.map((detail) => [detail.id, detail.maintainers])),
     agentRouting: new Map(details.map((detail) => [detail.id, detail.routing])),
     agentChanges: new Map((await store.changeRequests()).map((change) => [change.id, change])),
+    personalOwners: new Map(await store.personalOwners()),
   }
 }
 
@@ -52,8 +53,17 @@ export function queries(definitions: Awaited<ReturnType<typeof agents>>) {
     return name === undefined || name === agent.name ? agent : { ...agent, name }
   }
 
+  /** What an error about an item in use may call an agent: its users must not learn a personal agent's name. */
+  function masked(spec: AgentSpec.Info) {
+    return definitions.personalOwners.has(spec.id) ? { ...spec, name: "a personal agent" } : spec
+  }
+
   /** Agents with a published version that needs this resource to run. */
   function releaseUsersOf(id: string) {
+    return releaseUsers(id).map(masked)
+  }
+
+  function releaseUsers(id: string) {
     return [...specs.values()].filter((spec) =>
       (agentVersionRecords.get(spec.id) ?? []).some(
         (record) => record.release && Release.references(record.release.manifest).has(id),
@@ -62,6 +72,10 @@ export function queries(definitions: Awaited<ReturnType<typeof agents>>) {
   }
 
   function usersOf(id: string) {
+    return users(id).map(masked)
+  }
+
+  function users(id: string) {
     return [...specs.values()].filter(
       (spec) =>
         AgentSpec.promptRefs(spec).some((ref) => AgentSpecRefs.partID(ref) === id) ||
@@ -71,7 +85,28 @@ export function queries(definitions: Awaited<ReturnType<typeof agents>>) {
     )
   }
 
-  return { latestVersionOfAgent, versionRecordOfAgent, agentWithCurrentName, releaseUsersOf, usersOf }
+  /**
+   * Whether another agent already has this name. Personal names are unique per owner; shared names among shared
+   * agents. One person's "Weekly report" neither blocks nor reveals itself to anyone else.
+   */
+  function nameTaken(agentID: string, name: string, personalOwnerID = definitions.personalOwners.get(agentID)) {
+    return [...specs.values()].some(
+      (other) =>
+        other.id !== agentID &&
+        definitions.personalOwners.get(other.id) === personalOwnerID &&
+        other.name.toLowerCase() === name.toLowerCase(),
+    )
+  }
+
+  return {
+    nameTaken,
+    latestVersionOfAgent,
+    versionRecordOfAgent,
+    agentWithCurrentName,
+    releaseUsersOf,
+    usersOf,
+    masked,
+  }
 }
 
 /** Every stored registry item, with its versions, maintainers, change requests and label gates. */

@@ -10,6 +10,8 @@ export interface Policy {
   allowHosts?: readonly string[]
   /** Operator-managed approval records for internal destinations. Authors cannot set this. */
   approvedInternalHosts?: readonly string[]
+  /** The operator's last word on a destination, asked before it is resolved. It throws to refuse. */
+  gate?: (url: URL) => void
 }
 
 export interface Pinned {
@@ -27,6 +29,7 @@ export async function inspect(url: URL, policy: Policy = {}): Promise<Pinned> {
   if (url.protocol !== "http:" && url.protocol !== "https:")
     throw new Tool.Error(`Only http and https URLs work, not '${url.protocol}'.`)
   const host = bare(url.hostname)
+  policy.gate?.(url)
   if (!host) throw new Tool.Error("The URL has no host.")
   if (policy.allowHosts?.length && !policy.allowHosts.some((pattern) => matches(pattern, host)))
     throw new Tool.Error(`Host '${host}' is not allowed. Allowed hosts: ${policy.allowHosts.join(", ")}.`)

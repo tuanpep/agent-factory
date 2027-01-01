@@ -80,6 +80,7 @@
       "workspaceSecrets": "Workspace secrets",
       "audit": "Audit",
       "spend": "Spend",
+      "directory": "Company directory",
       "portfolio": "Agent portfolio"
     },
     "groups": {
@@ -1090,6 +1091,20 @@
           "member_added": "Team member added",
           "member_removed": "Team member removed",
           "grant_changed": "Team grant changed"
+        },
+        "scim": {
+          "credential_created": "Directory credential created",
+          "credential_revoked": "Directory credential revoked",
+          "user_created": "User created by the directory",
+          "user_linked": "Account linked to the directory",
+          "user_updated": "User updated by the directory",
+          "user_removed": "User removed by the directory",
+          "group_created": "Directory group created",
+          "group_updated": "Directory group renamed",
+          "group_removed": "Directory group removed",
+          "group_mapped": "Directory group connected",
+          "member_added": "Directory group member added",
+          "member_removed": "Directory group member removed"
         }
       }
     },
@@ -4015,7 +4030,8 @@
     "roles": {
       "lead": "Lead",
       "member": "Member"
-    }
+    },
+    "fromDirectory": "From the directory"
   },
   "WorkspaceSecrets": {
     "title": "Workspace secrets",
@@ -4040,6 +4056,44 @@
     }
   },
   "Settings": {
+    "sensitiveData": {
+      "title": "Sensitive data",
+      "hint": "A policy for every agent on what people type, what tools return, what agents answer, memory and uploads. National ID formats cover Vietnam, the United States and the United Kingdom. Matched values are never written to logs or the audit.",
+      "mode": "Mode",
+      "modeHint": "Observe records which kinds of data were found and changes nothing. Enforce applies the action below.",
+      "observe": "Observe",
+      "enforce": "Enforce",
+      "action": "Action when enforced",
+      "redact": "Redact the value",
+      "block": "Block the content",
+      "types": "Kinds of data",
+      "noTypes": "Choose at least one kind",
+      "type": {
+        "email": "Email address",
+        "phone": "Phone number",
+        "card": "Payment card",
+        "iban": "IBAN",
+        "national_id": "National ID"
+      }
+    },
+    "processing": {
+      "title": "Processing locations",
+      "hint": "State where each service that receives company data processes it, and approve it. Yellow Duck can enforce what you state but cannot prove it.",
+      "mode": "Unapproved services",
+      "modeHint": "Observe records what would have been refused. Enforce refuses it, and builders can pick approved model providers only.",
+      "observe": "Observe",
+      "enforce": "Enforce",
+      "add": "Add service",
+      "service": "Service",
+      "host": "Host",
+      "location": "Location",
+      "operator": "Operated by",
+      "approved": "Approved",
+      "remove": "Remove",
+      "removeLabel": "Remove {host}",
+      "notStated": "{host}: location not stated",
+      "state": "State location for {host}"
+    },
     "title": "Settings",
     "intro": "Configure single sign-on for Studio and Chat, and what telemetry exports.",
     "runLimits": {
@@ -4787,6 +4841,52 @@
     "warnHint": "The admins and the owner get an Inbox notice at this share of a limit.",
     "unowned": "{value} this month was spent by schedules and webhooks. No person or team pays it.",
     "empty": "Nothing spent yet."
+  },
+  "Directory": {
+    "title": "Company directory",
+    "description": "Keep accounts and team access in step with your directory through SCIM 2.0, for example Okta or Microsoft Entra ID.",
+    "connection": "Connection",
+    "address": "SCIM base address:",
+    "credential": "Credential created {from}, last used {to}.",
+    "noCredential": "There is no credential yet.",
+    "never": "never",
+    "tokenOnce": "Copy this token now. It is shown once.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "create": "Create credential",
+    "replace": "Replace credential",
+    "revoke": "Revoke",
+    "safety": "Safety",
+    "dryRun": "Dry run",
+    "dryRunHint": "The directory can look people up, but nothing changes. What it tried is listed below.",
+    "allowAdmin": "Allow the directory to manage admins",
+    "allowAdminHint": "Lets it give the admin role, directly or through a group, and take over existing admin accounts.",
+    "managed": "{count, plural, one {# account is managed by the directory} other {# accounts are managed by the directory}}",
+    "planned": "What the sync would change",
+    "plannedHint": "Held back by the dry run. After turning it off, run provisioning again in the directory.",
+    "moves": "{agent} moves to {to}",
+    "pauses": "{agent} is paused",
+    "groups": "Groups",
+    "groupsHint": "Connect a directory group to a team and the workspace role its members get.",
+    "noGroups": "The directory has not sent any group yet.",
+    "members": "{count, plural, one {# member} other {# members}}",
+    "team": "Team",
+    "role": "Role",
+    "actions": {
+      "create": "Create",
+      "link": "Link existing account",
+      "update": "Update",
+      "disable": "Disable",
+      "enable": "Enable",
+      "remove": "Remove",
+      "group": "Change group"
+    },
+    "roles": {
+      "viewer": "Viewer",
+      "builder": "Builder",
+      "operator": "Operator",
+      "admin": "Admin"
+    }
   },
   "Autonomy": {
     "title": "Acting without a person",
