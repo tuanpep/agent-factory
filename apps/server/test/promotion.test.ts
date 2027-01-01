@@ -82,6 +82,7 @@ type Stores = Awaited<ReturnType<typeof memoryStores>>
 
 /** Things of ada's that must never reach the shared agent. */
 const MARKERS = [
+  "my salary",
   "zelda@marker.test",
   "Zelda Marker",
   "Quentin Secretname",
@@ -281,6 +282,11 @@ describe.each(adapters)("promotion (%s)", (_name, open) => {
       await w.admin.client.session.list(),
       await w.admin.client.audit.config(),
       await w.admin.client.artifact.list(),
+      await w.admin.client.agent.releaseHistory(spec.id),
+      await w.admin.client.agent.evidence(spec.id, 1),
+      await w.admin.client.agent.scores(spec.id),
+      // Searching for what only her conversations hold finds nothing.
+      await w.admin.client.search.query({ q: "salary" }),
     ])
     for (const marker of MARKERS) expect(shown).not.toContain(marker)
     // Her conversations from before stay hers.
