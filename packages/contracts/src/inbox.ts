@@ -3,14 +3,15 @@ export * as Inbox from "./inbox"
 import { z } from "zod"
 
 import { Id } from "./id"
+import { Spend } from "./spend"
 import { Wait } from "./wait"
 
 /** What an inbox row points at. The wait, approval or run stays the single source of the message. */
-export const SourceKind = z.enum(["wait", "approval", "run", "access"])
+export const SourceKind = z.enum(["wait", "approval", "run", "access", "spend"])
 export type SourceKind = z.infer<typeof SourceKind>
 
-/** Inbox kinds: a wait's own kind, a governance approval, or a finished run's result. */
-export const Kind = z.enum(["approval", "question", "connection", "review", "external", "result", "access"])
+/** Inbox kinds: a wait's own kind, a governance approval, a finished run's result, or a spending limit warning. */
+export const Kind = z.enum(["approval", "question", "connection", "review", "external", "result", "access", "spend"])
 export type Kind = z.infer<typeof Kind>
 
 /** One person's pointer to something waiting for them. It holds a read state and no message text. */
@@ -41,6 +42,16 @@ export const Info = z.object({
       need: z.enum(["use", "tool", "knowledge"]),
       state: z.enum(["pending", "approved", "declined"]),
       decisionNote: z.string().nullable(),
+    })
+    .optional(),
+  /** A spending limit close to being reached, computed when read. */
+  spend: z
+    .object({
+      scope: Spend.Scope,
+      name: z.string().optional(),
+      window: Spend.Window,
+      spent: z.number().nonnegative(),
+      limit: z.number().nonnegative(),
     })
     .optional(),
 })

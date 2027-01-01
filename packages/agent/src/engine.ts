@@ -8,6 +8,7 @@ import type { Run } from "@xone/contracts/run"
 import type { Permission as PermissionContract } from "@xone/contracts/permission"
 import type { Session } from "@xone/contracts/session"
 import type { Settings as SettingsContract } from "@xone/contracts/settings"
+import { Spend } from "@xone/contracts/spend"
 import { TokenUsage } from "@xone/contracts/token-usage"
 
 import type { Agent } from "./agent"
@@ -98,6 +99,8 @@ export interface Options {
   toolOutputMaxChars?: number
   repeatLimit?: number
   quotas?: SettingsContract.Info["quotas"]
+  /** The teams and who is on them, for spending limits a team pays. Read at each check. */
+  spendTeams?: () => readonly Spend.Team[]
   runLimits?: SettingsContract.Info["runLimits"]
   /** Live behavior provider; each new run and recovery snapshot current values for its agent. */
   settings?: (agent?: Agent.Info) => Behavior
@@ -1173,6 +1176,17 @@ export function create(options: Options) {
     }
   }
 
+  async function agentsOf(run: Run.Info) {
+    const agents = [{ id: run.agentID, name: run.agent }]
+    for (let next = run.parentRunID; next;) {
+      const parent = await options.store.get(next)
+      if (parent && !agents.some((agent) => agent.id === parent.agentID))
+        agents.push({ id: parent.agentID, name: parent.agent })
+      next = parent?.parentRunID ?? null
+    }
+    return agents
+  }
+
   function endingOf({ status, stopReason, answer, usage, output, warnings }: Store.Outcome): Ending {
     return {
       status,
@@ -1867,6 +1881,17 @@ export function create(options: Options) {
         }),
       }
     }
+    // The run's own agent, then those whose runs delegated to it: their limits count this run too.
+    let lineage: Promise<{ id: string; name: string }[]> | undefined
+    const limits = async () =>
+      settings.quotas
+        ? Spend.limits({
+            quotas: settings.quotas,
+            ...(info.userID === undefined ? {} : { userID: info.userID }),
+            agents: await (lineage ??= agentsOf(info)),
+            ...(options.spendTeams ? { teams: options.spendTeams() } : {}),
+          })
+        : []
     let superseded = false
     const done = Promise.resolve(after)
       .then(systemPrompt)
@@ -1892,7 +1917,7 @@ export function create(options: Options) {
             store: options.store,
             run: info,
             agent,
-            quotas: settings.quotas,
+            limits,
             ...(options.approveSwitch ? { approve: options.approveSwitch } : {}),
             ...(options.authorize ? { authorize: (run: Run.Info) => options.authorize!(run) } : {}),
           }),
@@ -1934,15 +1959,8 @@ export function create(options: Options) {
           compaction: settings.compaction,
           toolOutputMaxChars: settings.toolOutputMaxChars,
           repeatLimit: settings.repeatLimit,
-          quotas: settings.quotas,
-          quotaSpent: ({ scope, since }) => {
-            if (scope === "user" && info.userID === undefined) return Promise.resolve(0)
-            return options.store.costSince({
-              since,
-              excludeRunID: info.id,
-              ...(scope === "user" ? { userID: info.userID } : { agentID: info.agentID }),
-            })
-          },
+          limits,
+          quotaSpent: (query) => options.store.costSince({ ...query, excludeRunID: info.id }),
           systemPrompt: prompt,
           budget: agent.budget,
           ...(agent.output === undefined ? {} : { output: agent.output }),

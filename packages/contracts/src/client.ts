@@ -60,6 +60,7 @@ export function create(options: ClientTransport.Options = {}) {
     registry: registry.registry,
     plugin: registry.plugin,
     usage: platform.usage,
+    spend: platform.spend,
     settings: platform.settings,
     artifact: run.artifact,
     run: run.run,

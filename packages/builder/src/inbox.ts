@@ -11,6 +11,7 @@ import type { Wait } from "@xone/contracts/wait"
 import { Access } from "./access"
 import type { AccessRequestStore } from "./access-request-store"
 import type { InboxStore } from "./inbox-store"
+import type { SpendReport } from "./spend"
 import { RunHost } from "./run-host"
 
 export interface Input {
@@ -39,10 +40,12 @@ export interface Input {
     >
     agentName: (agentID: string) => string | undefined
   }
+  /** Spending limits close to being reached, and who is told of each. */
+  spendWarnings?: () => Promise<SpendReport.Warning[]>
   now?: () => number
 }
 
-const WAITING: InboxContract.Kind[] = ["approval", "question", "connection", "review", "external", "access"]
+const WAITING: InboxContract.Kind[] = ["approval", "question", "connection", "review", "external", "access", "spend"]
 
 export function create(deps: Input) {
   const now = deps.now ?? Date.now
@@ -135,6 +138,40 @@ export function create(deps: Input) {
     )
   }
 
+  /** Tells each recipient once for a limit and its day or month. */
+  async function offerSpend() {
+    const warnings = (await deps.spendWarnings?.()) ?? []
+    for (const warning of warnings) {
+      for (const recipientID of warning.recipients) {
+        await ensure(recipientID, {
+          kind: "spend",
+          sourceKind: "spend",
+          sourceID: warning.key,
+          ...(warning.scope === "agent" && warning.id ? { agentID: warning.id } : {}),
+        }).catch(async (cause: unknown) => {
+          // Another process told them between the look and the write.
+          if (!(await deps.store.find(recipientID, "spend", warning.key))) throw cause
+        })
+      }
+    }
+  }
+
+  // One check at a time: events that arrive during it ask for one more.
+  let checking: Promise<void> | undefined
+  let again = false
+  function checkSpend() {
+    again = true
+    checking ??= (async () => {
+      while (again) {
+        again = false
+        await offerSpend()
+      }
+    })().finally(() => {
+      checking = undefined
+    })
+    return checking
+  }
+
   async function sync() {
     const pending = await deps.runs.waits({ status: "pending" })
     await Promise.all(pending.map(offerWait))
@@ -147,8 +184,33 @@ export function create(deps: Input) {
     )
   }
 
-  async function view(item: InboxStore.Item, actor: Auth.Actor): Promise<InboxContract.Info | undefined> {
+  /** Warnings as they stand now, read at most once for a request. */
+  function warningsOnce() {
+    let found: Promise<SpendReport.Warning[]> | undefined
+    return () => (found ??= deps.spendWarnings?.() ?? Promise.resolve([]))
+  }
+
+  async function view(
+    item: InboxStore.Item,
+    actor: Auth.Actor,
+    warnings = warningsOnce(),
+  ): Promise<InboxContract.Info | undefined> {
     if (item.recipientID !== actor.id) return undefined
+    if (item.sourceKind === "spend") {
+      // A raised limit, or a new day or month, takes the warning away.
+      const warning = (await warnings()).find((entry) => entry.key === item.sourceID)
+      if (!warning?.recipients.includes(actor.id)) return undefined
+      return {
+        ...item,
+        spend: {
+          scope: warning.scope,
+          ...(warning.name === undefined ? {} : { name: warning.name }),
+          window: warning.window,
+          spent: warning.spent,
+          limit: warning.limit,
+        },
+      }
+    }
     if (item.sourceKind === "wait") {
       const wait = await deps.engine().getWait(item.sourceID, responderOf(actor))
       if (!wait || wait.status !== "pending" || Date.parse(wait.expiresAt) <= now()) {
@@ -206,7 +268,8 @@ export function create(deps: Input) {
   async function listed(actor: Auth.Actor, query: InboxContract.Query) {
     await sync()
     const rows = await deps.store.list(actor.id)
-    const views = (await Promise.all(rows.map((item) => view(item, actor)))).filter(
+    const warnings = warningsOnce()
+    const views = (await Promise.all(rows.map((item) => view(item, actor, warnings)))).filter(
       (item): item is InboxContract.Info => item !== undefined,
     )
     const filtered = query.kind
@@ -230,6 +293,7 @@ export function create(deps: Input) {
       if (event.type === "permission.replied" || event.type === "input.replied" || event.type === "wait.closed") {
         await deps.store.closeSource("wait", event.requestID, new Date(now()).toISOString())
       }
+      if (event.type === "step.finished" || event.type === "run.finished") await checkSpend()
       if (event.type === "run.finished") {
         const run = await deps.runs.get(event.runID)
         if (run) await offerResult(run)
@@ -246,15 +310,17 @@ export function create(deps: Input) {
   void sync().catch((cause: unknown) => console.error("Could not load the inbox.", cause))
 
   return {
+    checkSpend,
     stop,
     list: listed,
     count: async (actor: Auth.Actor) => {
       await sync()
       const rows = await deps.store.list(actor.id)
+      const warnings = warningsOnce()
       const open = (
         await Promise.all(
           rows.map(async (item) => {
-            const shown = await view(item, actor)
+            const shown = await view(item, actor, warnings)
             return shown && WAITING.includes(shown.kind) ? shown : undefined
           }),
         )

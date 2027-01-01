@@ -55,11 +55,23 @@ export const Quota = z.object({
 })
 export type Quota = z.infer<typeof Quota>
 
-/** Cost quotas per signed-in user and per agent, checked at run start and between steps. */
+/**
+ * US-dollar spending limits, checked at run start and between steps. `user` and `agent` are the defaults for every
+ * person and agent; `users`, `agents` and `teams` set a limit for one of them. Every limit that applies to a run holds,
+ * so the strictest one stops it. See `Spend`.
+ */
 export const Quotas = z
   .object({
     user: Quota.prefault({}),
     agent: Quota.prefault({}),
+    company: Quota.optional(),
+    teams: z.record(Id.Team, Quota).optional(),
+    users: z.record(Id.User, Quota).optional(),
+    agents: z.record(z.string().min(1), Quota).optional(),
+    /** The team that pays for a person on several. Otherwise the oldest of their teams pays. */
+    payingTeams: z.record(Id.User, Id.Team).optional(),
+    /** The share of a limit at which the owner and admins are warned. Defaults to 80. */
+    warnPercent: z.number().int().min(1).max(100).optional(),
   })
   .prefault({})
 export type Quotas = z.infer<typeof Quotas>
@@ -297,7 +309,7 @@ export const Info = z.object({
       waitSeconds: z.number().int().positive().default(86_400),
     })
     .prefault({}),
-  /** Optional daily/monthly cost quotas per signed-in user and per agent, in US dollars. */
+  /** Optional daily/monthly spending limits, in US dollars. */
   quotas: Quotas,
   runLimits: RunLimits.prefault({}),
   /** Live scoring behavior. `budget` limits model-judge scorer cost per UTC day, in US dollars. */

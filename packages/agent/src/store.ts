@@ -7,6 +7,7 @@ import type { Presentation } from "@xone/contracts/presentation"
 import type { Run } from "@xone/contracts/run"
 import type { Session } from "@xone/contracts/session"
 import type { TaskList } from "@xone/contracts/task-list"
+import { Spend } from "@xone/contracts/spend"
 import { TokenUsage } from "@xone/contracts/token-usage"
 import type { Toolbox } from "@xone/contracts/toolbox"
 import type { Wait } from "@xone/contracts/wait"
@@ -132,12 +133,10 @@ export interface Outcome {
   messages: Model.Message[]
 }
 
-/** Which runs to sum cost over for quota checks. */
-export interface CostQuery {
-  /** ISO time; runs finished (or created) before it are excluded. */
+/** Which runs to sum cost over for spending limits. */
+export interface CostQuery extends Spend.Query {
+  /** ISO time; runs finished before it are excluded. A run still going counts whenever it started. */
   since: string
-  userID?: string
-  agentID?: string
   /** The run currently open, whose usage the caller adds itself. */
   excludeRunID?: string
 }
@@ -360,8 +359,14 @@ export interface Store {
   runningForTrigger(triggerID: string): Promise<number>
   /** Direct child runs this run delegated, oldest first. */
   children(parentRunID: string): Promise<Run.Info[]>
-  /** Sum of recorded `usage.cost` for runs matching the scope, finished at or after `since`. */
+  /**
+   * What the runs matching the query spent: those finished at or after `since`, and those still running, which count
+   * what their last checkpoint holds, so a limit sees what other processes are spending. A run's spend is its own,
+   * without what it delegated.
+   */
   costSince(query: CostQuery): Promise<number>
+  /** The same spend as `costSince`, of every run, grouped by who spent it. */
+  spending(since: string): Promise<Spend.Entry[]>
   events(runID: string, after?: number): Promise<Event.Info[]>
   messages(runID: string): Promise<Model.Message[] | undefined>
   /** Renews the owner's lease: its runs are not orphans while `at` is recent. Times are epoch milliseconds. */
@@ -554,6 +559,20 @@ export function memory(): Store {
   >()
   const watchers = new Set<(signal: Signal) => void>()
   let messageID = 0
+  const spentSince = (since: string, excludeRunID?: string): Spend.Entry[] => {
+    const own = ownUsage([...runs.values()].map((run) => run.info))
+    return [...runs.values()].flatMap(({ info, checkpoint }) => {
+      const running = info.status === "running"
+      if (info.id === excludeRunID || (!running && (info.finishedAt ?? info.createdAt) < since)) return []
+      const agentIDs = [info.agentID]
+      for (let parent = info.parentRunID; parent; parent = runs.get(parent)?.info.parentRunID ?? null) {
+        const agentID = runs.get(parent)?.info.agentID
+        if (agentID && !agentIDs.includes(agentID)) agentIDs.push(agentID)
+      }
+      const cost = running ? (checkpoint?.usage.cost ?? 0) : Math.max(0, own.get(info.id)?.cost ?? 0)
+      return [{ ...(info.userID === undefined ? {} : { userID: info.userID }), agentIDs, cost }]
+    })
+  }
   const signal = (sent: Signal) => watchers.forEach((watcher) => queueMicrotask(() => watcher(structuredClone(sent))))
   const sessions = new Map<string, SessionRecord>()
   const requests = new Map<string, { runID: string; digest: string; caller: string }>()
@@ -737,19 +756,8 @@ export function memory(): Store {
       [...runs.values()].filter((run) => run.info.status === "running" && run.info.triggerID === triggerID).length,
     children: async (parentRunID) =>
       [...runs.values()].map((run) => run.info).filter((run) => run.parentRunID === parentRunID),
-    costSince: async (query) => {
-      const all = [...runs.values()].map((run) => run.info)
-      const own = ownUsage(all)
-      return all
-        .filter(
-          (info) =>
-            info.id !== query.excludeRunID &&
-            (query.userID === undefined || info.userID === query.userID) &&
-            (query.agentID === undefined || info.agentID === query.agentID) &&
-            (info.finishedAt ?? info.createdAt) >= query.since,
-        )
-        .reduce((sum, info) => sum + (own.get(info.id)?.cost ?? 0), 0)
-    },
+    costSince: async (query) => Spend.total(spentSince(query.since, query.excludeRunID), query),
+    spending: async (since) => spentSince(since),
     events: async (runID, after = 0) => (runs.get(runID)?.events ?? []).filter((event) => event.seq > after),
     messages: async (runID) => runs.get(runID)?.messages,
     heartbeat: async (owner, at) => void leases.set(owner, at),

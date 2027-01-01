@@ -1216,6 +1216,30 @@ caller may manage are read; others answer `not_found`. A run the scorer already 
 the agent's model provider with a price for the model. Before each call its upper estimate is checked against what is
 left of `maxCost` and of `scoring.budget`; a call with no reported cost counts at that estimate.
 
+## Spending limits
+
+Limits are US dollars per UTC day and calendar month, in platform settings `quotas`. An admin sets them in Studio under
+Admin, Spend. `user` and `agent` are the defaults for every person and agent; `users` and `agents` set one apart, window
+by window; `company` limits everything; `teams` limits what a team's people spend. Settings saved before these were
+added keep their meaning.
+
+- Every limit that applies holds. A run stops as `budget_exceeded` (`quota`) when any is passed, checked before its
+  first model call and between steps, and its answer names the strictest one: the one with the least left.
+- One team pays for each person: the one an admin chose (`payingTeams`) while they are on it, else their oldest team.
+  A team's spend is what the people it pays for now have spent, so moving someone moves their month's spend with them.
+- A delegated run counts towards the person, team and company, its own agent, and every agent that delegated to it. It
+  is held to those agents' limits too. An agent's spend therefore includes what it delegated, and agent rows do not add
+  up to the company's total.
+- Runs nobody signed in for (schedules, webhooks) count towards the company and agent limits only.
+- Running runs count what their last checkpoint holds, so server processes see each other's spend. **Margin:** a limit
+  can be passed by at most one step (a model call, with any summary or judge call it needs) for each run going on at
+  that moment. `runLimits.total`, per server process, bounds the number of runs. A raised or lowered limit applies to
+  runs started after it.
+- At `warnPercent` of a limit (80 unless set) the admins and the owner of what is limited get one Inbox notice per limit
+  per day or month: the person, the agent's owner and backup, or the team's leads.
+- `GET /api/spend` (admin) reports limit, spent and left. `GET /api/usage?groupBy=team&since=...` counts the same
+  finished runs, so the totals for a period agree.
+
 ## Toolboxes and versions
 
 A toolbox draft is edited in Studio or through the API and published as immutable versions. Each published version

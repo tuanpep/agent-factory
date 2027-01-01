@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { SQL } from "bun"
+import { Spend } from "@xone/contracts/spend"
 import { TokenUsage } from "@xone/contracts/token-usage"
 
 import { Store } from "../src/store"
@@ -261,6 +262,75 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.costSince({ since, agentID: "researcher" })).toBeCloseTo(0.3)
       expect(await store.costSince({ since, agentID: "helper" })).toBeCloseTo(0.2)
       expect(await store.costSince({ since, userID: "usr_alice", excludeRunID: "run_lead" })).toBeCloseTo(0.5)
+    })
+
+    test("spending limits see delegated work, running runs and the people of a team, in one way", async () => {
+      await using made = await make()
+      const store = made.store
+      const usage = (cost: number) => ({ input: 1, output: 1, total: 2, cached: 0, cost })
+      const finished = (cost: number): Store.Outcome => ({
+        status: "completed",
+        answer: "ok",
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: usage(cost),
+        messages: [],
+      })
+      const create = (id: string, agentID: string, userID?: string, parentRunID?: string) =>
+        store.create({
+          id,
+          task: "t",
+          agentID,
+          agent: agentID,
+          model: "m",
+          owner: "proc_1",
+          ...(userID ? { userID } : {}),
+          ...(parentRunID ? { parentRunID } : {}),
+        })
+      // lead delegated to researcher, which delegated to helper: own 1.0, 0.3 and 0.2.
+      await create("run_lead", "lead", "usr_a")
+      await create("run_researcher", "researcher", "usr_a", "run_lead")
+      await create("run_helper", "helper", "usr_a", "run_researcher")
+      await store.finish("run_helper", "proc_1", finished(0.2))
+      await store.finish("run_researcher", "proc_1", finished(0.5))
+      await store.finish("run_lead", "proc_1", finished(1.5))
+      // Nobody signed in for this one, and this one is still running with 0.7 spent so far.
+      await create("run_cron", "lead")
+      await store.finish("run_cron", "proc_1", finished(0.1))
+      await create("run_live", "helper", "usr_b")
+      await store.checkpoint("run_live", {
+        format: 1,
+        messages: [],
+        steps: 1,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: usage(0.7),
+      } as never)
+
+      const since = "1970-01-01T00:00:00.000Z"
+      expect(await store.costSince({ since })).toBeCloseTo(2.3)
+      expect(await store.costSince({ since, userIDs: ["usr_a", "usr_b"] })).toBeCloseTo(2.2)
+      expect(await store.costSince({ since, userIDs: [] })).toBe(0)
+      expect(await store.costSince({ since, userID: "usr_b" })).toBeCloseTo(0.7)
+      expect(await store.costSince({ since, excludeRunID: "run_live" })).toBeCloseTo(1.6)
+      expect(await store.costSince({ since, agentID: "lead" })).toBeCloseTo(1.1)
+      expect(await store.costSince({ since, agentID: "lead", delegated: true })).toBeCloseTo(1.6)
+      expect(await store.costSince({ since, agentID: "researcher", delegated: true })).toBeCloseTo(0.5)
+      expect(await store.costSince({ since, agentID: "helper", delegated: true })).toBeCloseTo(0.9)
+      // A later period holds only what is still running.
+      expect(await store.costSince({ since: "2999-01-01T00:00:00.000Z" })).toBeCloseTo(0.7)
+
+      const entries = await store.spending(since)
+      for (const query of [
+        {},
+        { userID: "usr_a" },
+        { userIDs: ["usr_b"] },
+        { agentID: "lead" },
+        { agentID: "lead", delegated: true },
+        { agentID: "helper", delegated: true },
+      ])
+        expect(Spend.total(entries, query)).toBeCloseTo(await store.costSince({ since, ...query }))
     })
 
     test("stores tool and part pins on the run record", async () => {

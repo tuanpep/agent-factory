@@ -21,7 +21,14 @@ import { Migrations } from "./migrations"
  * `run.info` as generated columns can parse it: reading a field fails on a NUL or lone surrogate escape anywhere in the
  * document. Escaped backslashes are dropped first, so only real escapes match. No looked-up field holds either.
  */
-const INFO = String.raw`(regexp_replace(replace(info::text, '\\', ''), '\\u(0000|[dD][89a-fA-F][0-9a-fA-F]{2})', '', 'g')::json)`
+const clean = (column: string) =>
+  String.raw`(regexp_replace(replace(${column}::text, '\\', ''), '\\u(0000|[dD][89a-fA-F][0-9a-fA-F]{2})', '', 'g')::json)`
+const INFO = clean("info")
+
+/** One run's own spend: what its checkpoint holds while it runs, and then its usage less its children's. */
+const OWN_COST = `CASE WHEN r.status = 'running'
+  THEN COALESCE((SELECT (${clean("c.snapshot")}->'usage'->>'cost')::float8 FROM run_checkpoint c WHERE c.run_id = r.id), 0)
+  ELSE GREATEST(0, r.cost - COALESCE((SELECT sum(k.cost) FROM run k WHERE k.parent_run_id = r.id), 0)) END`
 
 /**
  * Model and tool text is JSON, not JSONB: JSONB refuses `\u0000`, which a fetched page or a file can hold. IDs sort by
@@ -183,6 +190,10 @@ const STEPS = [
    );`,
   // Set when a run is about to complete, so no message is accepted that it would not read.
   `ALTER TABLE run ADD COLUMN sealed BOOLEAN NOT NULL DEFAULT FALSE;`,
+  // What a run and its children cost, so spending limits sum it without reading every run.
+  `ALTER TABLE run ADD COLUMN cost DOUBLE PRECISION
+     GENERATED ALWAYS AS (COALESCE((${INFO}->'usage'->>'cost')::float8, 0)) STORED;
+   CREATE INDEX run_spent ON run (spent_at);`,
 ]
 
 /** The `NOTIFY` channel of run signals. Payloads must stay under PostgreSQL's 8000 bytes. */
@@ -379,34 +390,55 @@ export function connect(sql: SQL): Store.Store {
       return rows.map(readInfo)
     },
     async costSince(query) {
-      const excluded = query.excludeRunID ?? null
-      const user = query.userID ?? null
-      const agent = query.agentID ?? null
       const values: string[] = []
       const bind = (value: string) => `$${values.push(value)}`
+      const list = (ids: readonly string[]) =>
+        `(SELECT jsonb_array_elements_text(${bind(JSON.stringify(ids))}::text::jsonb))`
+      const since = bind(query.since)
       const where = [
-        `spent_at >= ${bind(query.since)}`,
-        excluded !== null && `id <> ${bind(excluded)}`,
-        user !== null && `user_id = ${bind(user)}`,
-        agent !== null && `agent_id = ${bind(agent)}`,
+        `(r.status = 'running' OR r.spent_at >= ${since})`,
+        query.excludeRunID !== undefined && `r.id <> ${bind(query.excludeRunID)}`,
+        query.userID !== undefined && `r.user_id = ${bind(query.userID)}`,
+        query.userIDs !== undefined && `r.user_id IN ${list(query.userIDs)}`,
+        query.agentID !== undefined && !query.delegated && `r.agent_id = ${bind(query.agentID)}`,
       ].filter(Boolean)
-      const rows: InfoRow[] = await sql.unsafe(
-        `SELECT info::text AS info FROM run WHERE ${where.join(" AND ")}`,
+      // Walks up from each run in the period to find the ones that agent's runs delegated.
+      const tree =
+        query.agentID !== undefined && query.delegated
+          ? `WITH RECURSIVE chain AS (
+               SELECT id AS run_id, agent_id, parent_run_id FROM run WHERE status = 'running' OR spent_at >= ${since}
+               UNION
+               SELECT chain.run_id, p.agent_id, p.parent_run_id FROM chain JOIN run p ON p.id = chain.parent_run_id
+             )`
+          : ""
+      if (tree) where.push(`r.id IN (SELECT run_id FROM chain WHERE agent_id = ${bind(query.agentID!)})`)
+      const rows: { cost: number }[] = await sql.unsafe(
+        `${tree} SELECT COALESCE(sum(${OWN_COST}), 0)::float8 AS cost FROM run r WHERE ${where.join(" AND ")}`,
         values,
       )
-      const matched = rows.map(readInfo)
-      if (!matched.length) return 0
-      const ids = JSON.stringify(matched.map((run) => run.id))
-      const childRows: InfoRow[] = await sql`SELECT info::text AS info FROM run
-        WHERE parent_run_id IN (SELECT jsonb_array_elements_text(${ids}::text::jsonb))`
-      // Children of matched runs may also be matched themselves, so keep one copy before reading folded usage.
-      const all = new Map(matched.map((run) => [run.id, run]))
-      for (const row of childRows) {
-        const child = readInfo(row)
-        all.set(child.id, child)
-      }
-      const own = Store.ownUsage([...all.values()])
-      return matched.reduce((sum, run) => sum + (own.get(run.id)?.cost ?? 0), 0)
+      return rows[0]?.cost ?? 0
+    },
+    async spending(since) {
+      const rows: { user_id: string | null; agents: string; cost: number }[] = await sql.unsafe(
+        `WITH RECURSIVE chain AS (
+           SELECT id AS run_id, agent_id, parent_run_id, 0 AS depth FROM run
+             WHERE status = 'running' OR spent_at >= $1
+           UNION ALL
+           SELECT chain.run_id, p.agent_id, p.parent_run_id, chain.depth + 1
+             FROM chain JOIN run p ON p.id = chain.parent_run_id
+         ), chains AS (
+           SELECT run_id, json_agg(agent_id ORDER BY depth)::text AS agents FROM chain GROUP BY run_id
+         )
+         SELECT user_id, agents, sum(own)::float8 AS cost FROM (
+           SELECT r.user_id, chains.agents, ${OWN_COST} AS own FROM run r JOIN chains ON chains.run_id = r.id
+         ) spent GROUP BY user_id, agents`,
+        [since],
+      )
+      return rows.map((row) => ({
+        ...(row.user_id === null ? {} : { userID: row.user_id }),
+        agentIDs: [...new Set(JSON.parse(row.agents) as string[])],
+        cost: row.cost,
+      }))
     },
     async events(runID, after = 0) {
       const rows: EventRow[] = await sql`SELECT seq::int AS seq, time, data::text AS data FROM run_event

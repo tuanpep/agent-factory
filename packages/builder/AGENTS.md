@@ -110,7 +110,8 @@ secrets: the opened values held in memory, their API and reload), `chat-preferen
 import and export, maintainers and removal), `agent-records.ts` (the governance record beside each agent, backfilled on start), `agent-suggestion.ts` (also the suggest call), `agent-preview.ts` (the run
 preview and its token estimate), `run-redaction.ts` (the redacting run store), `agent-releases.ts` (publishing, version
 reads, label movements, release policy and comparisons), `agent-changes.ts` (change requests against published agent
-versions), `approvals.ts` (one queue over open agent, toolbox and library reviews, read in place), `policy-ceiling.ts` (the ceiling API), `plugins.ts` (the wiring of package import and export), `catalog.ts`
+versions), `approvals.ts` (one queue over open agent, toolbox and library reviews, read in place), `spend.ts` (spending limits
+against what was spent, and who is warned), `policy-ceiling.ts` (the ceiling API), `plugins.ts` (the wiring of package import and export), `catalog.ts`
 (the workspace-scoped tool catalog), `reports.ts` (usage, run audit and the auth and configuration audit exports),
 the `marketplace` part of `marketplace.ts`, `agent-compiler.ts` (compiling a saved spec, its routing choices and
 delegation refs), `agent-parts.ts` (part resolution, pins and the ceiling), `agent-guardrails.ts` (compiled guardrails

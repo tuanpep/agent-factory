@@ -2,6 +2,8 @@ export * as Reports from "./reports"
 
 import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { Inputs } from "@xone/contracts/inputs"
+import type { Settings } from "@xone/contracts/settings"
+import { Spend } from "@xone/contracts/spend"
 import type { Release as ReleaseContract } from "@xone/contracts/release"
 import { TokenUsage } from "@xone/contracts/token-usage"
 import { Usage } from "@xone/contracts/usage"
@@ -20,7 +22,9 @@ import type { Workspaces } from "./workspaces"
 export interface Input {
   /** The Builder's redacting run store. */
   runs: Store.Store
-  workspaces: Pick<Workspaces.Service, "enforced" | "mayAuditRun" | "visible">
+  workspaces: Pick<Workspaces.Service, "enforced" | "mayAuditRun" | "visible" | "allTeams">
+  /** Read for which team pays for each person. */
+  settings: () => Settings.Info
   auditStore: AuditStore.Store
   identityEvents?: () => Promise<IdentityStore.StoredAuthEvent[]>
   spec: (agentID: string) => AgentSpecContract.Info | undefined
@@ -53,14 +57,32 @@ export function create(deps: Input) {
         ),
       )
       const all = actor ? listed.filter((run) => visibleRuns.has(run.id) || !workspaces.enforced()) : listed
-      const source = parsed.origin === undefined ? all : all.filter((run) => run.origin?.kind === parsed.origin)
-      const own = Store.ownUsage(source)
+      const matched = parsed.origin === undefined ? all : all.filter((run) => run.origin?.kind === parsed.origin)
+      // Read over every matched run, so a run in the period still leaves out what its children cost.
+      const own = Store.ownUsage(matched)
+      const { since } = parsed
+      const source =
+        since === undefined
+          ? matched
+          : matched.filter((run) => run.status === "running" || (run.finishedAt ?? run.createdAt) >= since)
+      const teams = groupBy === "team" ? workspaces.allTeams() : []
+      const teamOf = (userID: string | undefined) =>
+        userID === undefined ? undefined : Spend.payingTeam(userID, teams, deps.settings().quotas.payingTeams)
       const buckets = new Map<string, Usage.Row>()
       for (const run of source) {
-        const key = groupBy === "user" ? (run.userID ?? "unowned") : groupBy === "agent" ? run.agentID : run.model
+        const team = groupBy === "team" ? teamOf(run.userID) : undefined
+        const key =
+          groupBy === "user"
+            ? (run.userID ?? "unowned")
+            : groupBy === "agent"
+              ? run.agentID
+              : groupBy === "team"
+                ? (team?.id ?? "none")
+                : run.model
         const existing = buckets.get(key) ?? {
           key,
           ...(groupBy === "agent" ? { label: run.agent } : {}),
+          ...(team ? { label: team.name } : {}),
           runs: 0,
           usage: TokenUsage.empty(),
         }
