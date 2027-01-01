@@ -433,6 +433,41 @@ describe("completion rules", () => {
     ])
   })
 
+  test("a run that lost its authority while answering is not judged", async () => {
+    const store = Store.memory()
+    const scoring = judge([verdict(0.9)])
+    const agents = Agent.registry([
+      Agent.define({
+        name: "a",
+        description: "a",
+        prompt: "p",
+        tools: [],
+        completion: { evidence: [], judge: scoring.info },
+      }),
+    ])
+    const scripted = ScriptedModel.create([{ text: DRAFT }])
+    let stopped: string | undefined
+    const engine = Engine.create({
+      model: {
+        id: scripted.model.id,
+        generate: async (request) => {
+          const reply = await scripted.model.generate(request)
+          stopped = "This agent is unavailable."
+          return reply
+        },
+      },
+      agents,
+      store,
+      ruleset: { "*": "allow" },
+      permissionTimeoutMs: 60_000,
+      authorize: async () => stopped,
+    })
+    const { runID } = await engine.run({ task: "go" })
+
+    expect(scoring.requests).toHaveLength(0)
+    expect(await store.get(runID)).toMatchObject({ status: "blocked", answer: "This agent is unavailable." })
+  })
+
   test("a judge's reason is screened before it is recorded", async () => {
     const store = Store.memory()
     const scoring = judge([verdict(0.9, "Mentions hunter2-secret")])

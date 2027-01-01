@@ -260,6 +260,15 @@ test("an agent call uses only that agent's credential", async () => {
   })
   expect(await stopped.json()).toMatchObject({ disabled: true })
 
+  // Shutting down stops the credential too.
+  const billed = await ctx.admin.client.agent.record(billing.agent.id)
+  await ctx.admin.client.agent.shutdownRecord(billing.agent.id, {
+    reason: "Retired.",
+    expectedRevision: billed.revision,
+  })
+  const connections = await ctx.app.connections.list(ctx.admin.account)
+  expect(connections.find((entry) => entry.ownerID === billed.principalID)).toMatchObject({ disabled: true })
+
   const stored = Run.Info.parse({
     id: "run_old",
     task: "old",
