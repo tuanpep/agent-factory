@@ -19,6 +19,7 @@ import { afterEach, expect, test } from "bun:test"
 
 import { Server } from "../src/server"
 import { adminSession, userSession, withCreateDefaults } from "./lib/client"
+import { enableMcp } from "./lib/mcp"
 
 const cleanup: (() => unknown)[] = []
 afterEach(async () => {
@@ -52,6 +53,7 @@ async function setup(mode: "observe" | "enforce" = "enforce") {
   const author = await adminSession(url, identity)
   const second = await userSession(url, identity, { email: "second@example.test", role: "admin" })
   const app = application.builder
+  await enableMcp(app)
   const enforce = () => app.settings.update({ ...app.settings.get(), governance: { mode: "enforce" } })
   return { url, identity, app, author, second, enforce }
 }
