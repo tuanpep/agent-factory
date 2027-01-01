@@ -5,6 +5,8 @@ What the report leaves open, where it and the code or approved documents disagre
 
 ## 1. Decisions needed
 
+Ruled on 1 January 2027 (AGE-124): the defaults for Q5–Q7, Q9, Q10 and C3–C6 stand.
+
 Nothing here blocks steps 1.1–1.5. **Q3 blocks step 1.6.**
 
 | # | Question | Why it matters | Default until answered | Needed before |

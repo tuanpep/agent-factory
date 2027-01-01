@@ -1,6 +1,6 @@
 # ADR 008 · Metering hooks, not billing
 
-**Status:** proposed, 31 December 2026 · **Report:** §5.3 "Pricing", §5.4, §6e, §6f, §7 "Pricing suggestion"
+**Status:** accepted, 1 January 2027 · **Report:** §5.3 "Pricing", §5.4, §6e, §6f, §7 "Pricing suggestion"
 
 ## Context
 

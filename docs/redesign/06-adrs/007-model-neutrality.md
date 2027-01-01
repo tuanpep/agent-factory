@@ -1,6 +1,6 @@
 # ADR 007 · Stay model-neutral, with approval by location
 
-**Status:** proposed; needs your confirmation (07 Q5) · **Report:** §1 point 10, §5.4, §6g, "Single LLM or model-agnostic"
+**Status:** accepted, 1 January 2027 · **Report:** §1 point 10, §5.4, §6g, "Single LLM or model-agnostic"
 
 ## Context
 
