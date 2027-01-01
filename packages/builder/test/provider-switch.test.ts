@@ -78,13 +78,7 @@ async function setup() {
   })
   const add = async (name: string, model: string, baseUrl: string) => {
     const saved = await builder.providers.create(
-      Provider.CreateInput.parse({
-        name,
-        models: [model],
-        baseUrl,
-        apiKey: `key-${name}`,
-        pricing: { [model]: price },
-      }),
+      Provider.CreateInput.parse({ name, models: [model], baseUrl, apiKey: `key-${name}`, pricing: { [model]: price } }),
       adminActor,
     )
     if (!("provider" in saved)) throw new Error(JSON.stringify(saved))
@@ -172,9 +166,7 @@ describe("enabling an approved provider switch", () => {
     await ctx.settings({ providerSwitch: ctx.approvals({ threshold: undefined }) })
     expect(await ctx.refusal()).toContain("No reliability threshold is set")
 
-    await ctx.settings({
-      providerSwitch: ctx.approvals({ threshold: { minimumSamples: 500, minimumSuccessRate: 0.5 } }),
-    })
+    await ctx.settings({ providerSwitch: ctx.approvals({ threshold: { minimumSamples: 500, minimumSuccessRate: 0.5 } }) })
     expect(await ctx.refusal()).toContain("does not reach the threshold")
 
     await ctx.settings({ providerSwitch: ctx.approvals({ destinations: [] }) })

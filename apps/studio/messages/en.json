@@ -539,7 +539,13 @@
         "title": "No reviews yet",
         "description": "Submitted reviews appear here for a decision."
       }
-    }
+    },
+    "blocked": {
+      "contributor": "You built or changed this version, so someone else has to approve it.",
+      "admin": "This version was live before approvals existed. An administrator has to confirm it.",
+      "republish": "This version has no frozen release. Publish it again first."
+    },
+    "beforeGovernance": "Approved before approvals existed"
   },
   "Secrets": {
     "title": "Secrets",

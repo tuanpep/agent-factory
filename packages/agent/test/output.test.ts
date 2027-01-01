@@ -148,7 +148,10 @@ describe("declared output files", () => {
 
   test("a valid structured result still gets the required file nudge and keeps its output", async () => {
     const ctx = setup(
-      [{ text: "Calculating.", calls: [{ name: Output.SUBMIT_RESULT, arguments: { total: 12 } }] }, { text: "Done." }],
+      [
+        { text: "Calculating.", calls: [{ name: Output.SUBMIT_RESULT, arguments: { total: 12 } }] },
+        { text: "Done." },
+      ],
       { schema, files },
       async () => [],
     )

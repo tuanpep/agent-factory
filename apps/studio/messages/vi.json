@@ -539,7 +539,13 @@
         "title": "Chưa có bản duyệt",
         "description": "Các bản đã gửi sẽ hiện ở đây để quyết định."
       }
-    }
+    },
+    "blocked": {
+      "contributor": "Bạn đã tạo hoặc sửa phiên bản này nên người khác phải phê duyệt.",
+      "admin": "Phiên bản này đã chạy trước khi có phê duyệt. Cần quản trị viên xác nhận.",
+      "republish": "Phiên bản này chưa có bản phát hành cố định. Hãy xuất bản lại trước."
+    },
+    "beforeGovernance": "Được phát hành trước khi có phê duyệt"
   },
   "Secrets": {
     "title": "Bí mật",

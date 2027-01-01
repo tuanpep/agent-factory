@@ -8,6 +8,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 
+import { ApprovalBlockNote } from "@/app/_components/approval-block";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { DataTable, type DataTableColumn } from "@/app/_components/data-table";
 import { EmptyState } from "@/app/_components/empty-state";
@@ -117,7 +118,14 @@ export function ApprovalQueue() {
       key: "version",
       header: t("table.columns.version"),
       render: (item) => (
-        <Text size="sm">{t("version", { version: item.version })}</Text>
+        <Stack gap={2}>
+          <Text size="sm">{t("version", { version: item.version })}</Text>
+          {item.beforeGovernance && (
+            <Text size="xs" c="dimmed">
+              {t("beforeGovernance")}
+            </Text>
+          )}
+        </Stack>
       ),
     },
     {
@@ -145,10 +153,12 @@ export function ApprovalQueue() {
       align: "right",
       render: (item) =>
         item.state === "pending" ? (
+          <Stack gap={2} align="flex-end">
           <Group gap="xs" justify="flex-end" wrap="nowrap">
             <Button
               type="button"
               size="xs"
+              disabled={item.blocked !== undefined}
               aria-label={t("approveLabel", { name: item.subjectName })}
               onClick={() => {
                 setNotice(undefined);
@@ -172,6 +182,8 @@ export function ApprovalQueue() {
               {t("reject")}
             </Button>
           </Group>
+            <ApprovalBlockNote reason={item.blocked} />
+          </Stack>
         ) : (
           <Text size="sm" c="dimmed">
             {item.reviewerName

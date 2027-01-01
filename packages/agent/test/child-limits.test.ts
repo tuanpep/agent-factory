@@ -178,15 +178,7 @@ describe("handoff", () => {
 
   test("a child that would publish what the parent's result transforms drop cannot take over", async () => {
     const transforms: Agent.Info["transforms"] = [
-      {
-        id: "t",
-        type: "project.pick",
-        stage: "output",
-        order: 1,
-        maxChars: 1000,
-        onFailure: "stop",
-        fields: ["amount"],
-      },
+      { id: "t", type: "project.pick", stage: "output", order: 1, maxChars: 1000, onFailure: "stop", fields: ["amount"] },
     ]
     const contract = { output: { schema: AMOUNT } }
     const refused = setup([lead({ ...contract, transforms }), clerk(contract)], {

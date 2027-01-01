@@ -220,7 +220,9 @@ export async function run(set: Set, options: Options = {}): Promise<Report> {
   const sorted = latencies.toSorted((a, b) => a - b)
   const percentile = (share: number) => Math.round(sorted[Math.max(0, Math.ceil(sorted.length * share) - 1)] ?? 0)
   return {
-    ...(reranker ? { reranker: { p50: percentile(0.5), p95: percentile(0.95), max: percentile(1), fallbacks } } : {}),
+    ...(reranker
+      ? { reranker: { p50: percentile(0.5), p95: percentile(0.95), max: percentile(1), fallbacks } }
+      : {}),
     version: set.version,
     documents: set.documents.length,
     chunks: [...chunks.values()].reduce((total, pieces) => total + pieces.length, 0),

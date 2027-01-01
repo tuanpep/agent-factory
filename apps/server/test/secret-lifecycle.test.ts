@@ -211,12 +211,7 @@ test("after the step-up window a shared connection needs a fresh sign-in and a p
   cleanup.push(() => clock.mockRestore())
   const create = (scope: "shared" | "personal") =>
     jar.request("/api/connections", {
-      body: {
-        toolboxID: "tbx_00000000-0000-7000-8000-000000000001",
-        authSchemeID: "key",
-        scope,
-        secret: "ORDERS_TOKEN",
-      },
+      body: { toolboxID: "tbx_00000000-0000-7000-8000-000000000001", authSchemeID: "key", scope, secret: "ORDERS_TOKEN" },
       origin: ctx.url,
     })
   const shared = await create("shared")
