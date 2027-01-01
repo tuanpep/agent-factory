@@ -126,8 +126,10 @@ export interface Options {
   mayAnswer?: (run: Run.Info, responder: Responder) => boolean | Promise<boolean>
   /** True when background asks of this agent wait for a person instead of following `unattendedOnAsk`. */
   ownedWait?: (agentID: string) => boolean
-  /** Why this agent may not start a run, including a delegated child. */
-  agentRefusal?: (agentID: string) => string | undefined
+  /** Why this agent may not start a run. `child` is set for a delegated run and names the person it is for. */
+  agentRefusal?: (agentID: string, child?: { userID?: string }) => string | undefined | Promise<string | undefined>
+  /** Rules that hold now, whatever the run started with. Only ever narrows what its tools may do. */
+  floor?: (agent: Agent.Info) => PermissionContract.Ruleset
   /** The host's checks before an approved provider switch. Unset: no run switches. See `SwitchGate`. */
   approveSwitch?: SwitchGate.Approve
   /** Content guards applied at the loop's stages in list order. */
@@ -1327,7 +1329,10 @@ export function create(options: Options) {
     // Resolved once: what is validated here is what runs, whatever labels or drafts move from now on.
     const selected = mode?.agent ?? (await resolveAgentBy(resolvedID, selector))
     if (!selected) throw unknownAgent(resolvedID, selector)
-    const blocked = options.agentRefusal?.(selected.id)
+    const blocked = await options.agentRefusal?.(
+      selected.id,
+      input.parentRunID === undefined ? undefined : { ...(userID === undefined ? {} : { userID }) },
+    )
     if (blocked) throw new ConflictError(blocked)
     const revision = selected.target?.kind === "draft" ? selected.target.revision : undefined
     if (input.expectedDraftRevision !== undefined && input.expectedDraftRevision !== revision)
@@ -1698,10 +1703,13 @@ export function create(options: Options) {
     const base = snapshot(options, registered).ruleset
     const merged = PermissionPolicy.merge(base, (draft ? registered : agent).permission)
     const changed = Object.entries(base).filter(([key, rule]) => JSON.stringify(rule) !== JSON.stringify(started[key]))
-    const own = changed.reduce<PermissionContract.Ruleset>((rules, [key, rule]) => {
-      const held = rules[key] ?? rules["*"] ?? "allow"
-      return { ...rules, ...PermissionPolicy.strictest({ [key]: held }, { [key]: rule }) }
-    }, merged)
+    const own = [...changed, ...Object.entries(options.floor?.(agent) ?? {})].reduce<PermissionContract.Ruleset>(
+      (rules, [key, rule]) => {
+        const held = rules[key] ?? rules["*"] ?? "allow"
+        return { ...rules, ...PermissionPolicy.strictest({ [key]: held }, { [key]: rule }) }
+      },
+      merged,
+    )
     const parent = parentRunID === undefined ? undefined : currentRules.get(parentRunID)
     if (!parent) return own
     const inherited = parent()

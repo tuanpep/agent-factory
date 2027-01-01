@@ -100,6 +100,8 @@ export interface Options {
   mayAnswer?: Engine.Options["mayAnswer"]
   ownedWait?: Engine.Options["ownedWait"]
   agentRefusal?: Engine.Options["agentRefusal"]
+  /** Rules that hold now. See `Engine.Options.floor`. */
+  floor?: Engine.Options["floor"]
   /** See `Engine.Options.approveSwitch`. */
   approveSwitch?: Engine.Options["approveSwitch"]
   /** Content guards applied by the engine at each stage. */
@@ -274,6 +276,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     ...(options.mayAnswer ? { mayAnswer: options.mayAnswer } : {}),
     ...(options.ownedWait ? { ownedWait: options.ownedWait } : {}),
     ...(options.agentRefusal ? { agentRefusal: options.agentRefusal } : {}),
+    ...(options.floor ? { floor: options.floor } : {}),
     ...(options.approveSwitch ? { approveSwitch: options.approveSwitch } : {}),
     ...(options.guards ? { guards: options.guards } : {}),
     ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),

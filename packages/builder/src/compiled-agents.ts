@@ -277,6 +277,12 @@ export function create(deps: Input) {
     return { ...result, agent: Governance.hold(result.agent, rule.tier, rule.enforce) }
   }
 
+  /** A rebuilt agent and its delegation targets, each held to its own tier. */
+  function governedAgent(agent: Agent.Info): Agent.Info {
+    const held = governed(agent.id, { agent }).agent
+    return held.children ? { ...held, children: held.children.map(governedAgent) } : held
+  }
+
   /** Stamps a compilation with the saved definition it came from, so both are always read together. */
   function identified(result: Builder.CompiledInfo, target: Run.Target): Builder.CompiledInfo {
     return { ...result, agent: { ...result.agent, target } }
@@ -408,6 +414,7 @@ export function create(deps: Input) {
     recompileLabelFollowers,
     recompileItemConsumers,
     compiledFor,
+    governedAgent,
     ungovernedFor: (agentID: string) =>
       ungoverned.get(compileKey(agentID, latestVersionOfAgent(agentID)?.version ?? "draft")),
     resolveAgentFor,

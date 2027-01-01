@@ -25,12 +25,17 @@ afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((stop) => stop()))
 })
 
-async function setup(agents: AgentStore.Store = AgentStore.memory()) {
+async function setup(
+  agents: AgentStore.Store = AgentStore.memory(),
+  script: ScriptedModel.Reply[] = [{ text: "Done." }],
+) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-agent-retire-"))
   const config = await Config.load({ directory })
   const files = FileStore.memory()
   const identity = IdentityStore.memory()
   const audit = AuditStore.memory()
+  const runs = Store.memory()
+  const scripted = ScriptedModel.create(script)
   const application = await Server.compose(config, {
     agents,
     registry: RegistryStore.memory(),
@@ -39,8 +44,8 @@ async function setup(agents: AgentStore.Store = AgentStore.memory()) {
     audit,
     files,
     artifacts: Artifacts.create({ store: ArtifactStore.memory(), files, writes: true }),
-    runs: Store.memory(),
-    model: ScriptedModel.create([{ text: "Done." }]).model,
+    runs,
+    model: scripted.model,
   })
   const server = Server.listen(application, { port: 0 })
   cleanup.push(
@@ -49,7 +54,7 @@ async function setup(agents: AgentStore.Store = AgentStore.memory()) {
     () => rm(directory, { recursive: true, force: true }),
   )
   const admin = await adminSession(server.url.origin, identity)
-  return { url: server.url.origin, identity, admin, audit, agents }
+  return { url: server.url.origin, identity, admin, audit, agents, runs, scripted }
 }
 
 async function retireKeepsHistory(agents: AgentStore.Store) {
@@ -87,6 +92,11 @@ async function retireKeepsHistory(agents: AgentStore.Store) {
 
   const versions = await ctx.admin.client.agent.versions(created.id)
   expect(versions.length).toBeGreaterThan(1)
+  const record = await ctx.admin.client.agent.record(created.id)
+  await ctx.admin.client.agent.updateRecord(created.id, {
+    purpose: "Take orders.",
+    expectedRevision: record.revision,
+  })
   await ctx.admin.client.agent.remove(created.id)
 
   expect((await ctx.admin.client.agent.list()).some((agent) => agent.id === created.id)).toBe(false)
@@ -123,9 +133,10 @@ async function retireKeepsHistory(agents: AgentStore.Store) {
     "config.agent.promoted",
     "config.agent.approved",
     "config.agent.rejected",
+    "config.agent.owner_changed",
     "config.agent.removed",
   ]) {
-    expect(named(type).length, type).toBeGreaterThan(0)
+    expect(named(type).length, type).toBe(1)
     expect(named(type)[0]).toMatchObject({ actor: ctx.admin.account.id, target: created.id })
   }
   expect(JSON.stringify(audit.items)).not.toContain("Take orders.")
@@ -134,6 +145,30 @@ async function retireKeepsHistory(agents: AgentStore.Store) {
 
 test("retiring an agent stops it, frees its name and keeps versions for an admin", async () => {
   await retireKeepsHistory(AgentStore.memory())
+})
+
+test("removing an agent stops the run it is in the middle of", async () => {
+  const ctx = await setup(AgentStore.memory(), [
+    { calls: [{ name: "ask_user", arguments: { question: "Which order?" } }] },
+    { text: "Should not run." },
+  ])
+  const created = await ctx.admin.client.agent.create({ name: "orders", prompt: "Take orders." })
+  const run = await ctx.admin.client.run.create({ agentID: created.id, task: "Run it." })
+  let waits = await ctx.admin.client.wait.list(run.id)
+  for (let attempt = 0; attempt < 200 && !waits.length; attempt++) {
+    await Bun.sleep(10)
+    waits = await ctx.admin.client.wait.list(run.id)
+  }
+  await ctx.admin.client.agent.remove(created.id)
+  const asked = ctx.scripted.requests.length
+  await ctx.admin.client.wait.reply(waits[0]!.id, { action: "answer", data: { answer: "The first." } })
+  let stored = await ctx.runs.get(run.id)
+  for (let attempt = 0; attempt < 200 && stored?.status === "running"; attempt++) {
+    await Bun.sleep(10)
+    stored = await ctx.runs.get(run.id)
+  }
+  expect(stored?.status).not.toBe("running")
+  expect(ctx.scripted.requests.length).toBe(asked)
 })
 
 test.skipIf(!process.env.XONE_TEST_DATABASE_URL)(

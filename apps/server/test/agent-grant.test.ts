@@ -23,7 +23,9 @@ afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((stop) => stop()))
 })
 
-async function setup(input: { agents?: AgentStore.Store; grants?: AgentGrantStore.Store } = {}) {
+async function setup(
+  input: { agents?: AgentStore.Store; grants?: AgentGrantStore.Store; script?: ScriptedModel.Reply[] } = {},
+) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-agent-grant-"))
   const config = await Config.load({ directory })
   const files = FileStore.memory()
@@ -39,7 +41,7 @@ async function setup(input: { agents?: AgentStore.Store; grants?: AgentGrantStor
     files,
     artifacts: Artifacts.create({ store: ArtifactStore.memory(), files, writes: true }),
     runs: Store.memory(),
-    model: ScriptedModel.create([{ text: "Done." }]).model,
+    model: ScriptedModel.create(input.script ?? [{ text: "Done." }]).model,
   })
   const server = Server.listen(application, { port: 0 })
   cleanup.push(
@@ -161,4 +163,63 @@ test("an agent stored before grants existed is usable after the upgrade", async 
   })
   expect((await ada.client.agent.list()).map((agent) => agent.id)).toContain(created.id)
   expect(await fresh.listByAgent(created.id)).toMatchObject([{ audience: { kind: "everyone" } }])
+})
+
+async function restricted(ctx: Awaited<ReturnType<typeof setup>>, name: string) {
+  const created = await ctx.admin.client.agent.create({
+    name,
+    description: "Restricted.",
+    mode: "all",
+    prompt: "Help.",
+    ownerID: ctx.admin.account.id,
+    purpose: "Help.",
+  })
+  const [everyone] = await ctx.admin.client.agent.grants(created.id)
+  await ctx.admin.client.agent.revokeGrant(created.id, everyone!.id)
+  return created
+}
+
+test("delegating to an agent the person has no grant for starts no run of it", async () => {
+  const ctx = await setup({
+    script: [
+      { calls: [{ name: "task", arguments: { agent: "payroll", description: "pay", prompt: "pay" } }] },
+      { text: "Done." },
+      { text: "Done." },
+    ],
+  })
+  const payroll = await restricted(ctx, "payroll")
+  const desk = await ctx.admin.client.agent.create({
+    name: "desk",
+    prompt: "Delegate.",
+    subagents: [payroll.id],
+    ownerID: ctx.admin.account.id,
+    purpose: "Delegate.",
+  })
+  const ada = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", name: "Ada", role: "contributor" })
+  const run = await ada.client.run.create({ task: "hi", agentID: desk.id })
+  for (let attempt = 0; attempt < 200; attempt++) {
+    if ((await ctx.app.engine.store.get(run.id))?.status !== "running") break
+    await Bun.sleep(10)
+  }
+  expect((await ctx.app.engine.store.get(run.id))?.status).toBe("completed")
+  expect(await ctx.app.engine.store.children(run.id)).toEqual([])
+})
+
+test("no refusal names an agent the person has no grant for", async () => {
+  const ctx = await setup()
+  const payroll = await restricted(ctx, "payroll")
+  const ada = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", name: "Ada", role: "contributor" })
+  const unknown = "agt_00000000-0000-7000-8000-000000000000" as never
+  for (const attempt of [
+    () => ada.client.session.create({ agentID: payroll.id }),
+    () => ada.client.session.create({ agentID: unknown }),
+    () => ada.client.run.create({ task: "hi", agentID: unknown }),
+  ]) {
+    const error = await attempt().then(
+      () => undefined,
+      (cause: Error) => cause,
+    )
+    expect(error).toBeDefined()
+    expect(error!.message).not.toContain("payroll")
+  }
 })

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { z } from "zod"
 
 import type { Agent } from "@xone/agent/agent"
+import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Tool } from "@xone/agent/tool"
 
 import { Governance } from "../src/governance"
@@ -75,4 +76,10 @@ test("the observe report names writes that would start asking", () => {
     { tool: "update", from: "allow", to: "ask" },
     { tool: "erase", from: "allow", to: "deny" },
   ])
+})
+
+test("a tier never loosens a rule that denies some resources", () => {
+  const held = Governance.hold(agent({ update: { "*": "allow", "prod/*": "deny" } }), "assisted", true)
+  expect(PermissionPolicy.evaluate(held.permission!, "update", "prod/orders")).toBe("deny")
+  expect(PermissionPolicy.evaluate(held.permission!, "update", "test/orders")).toBe("ask")
 })

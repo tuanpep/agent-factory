@@ -70,7 +70,9 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store)
         const found = app.agents.get(agentID, actor)
         return found ? Http.json(namedDetail(found, await lookupNames())) : missing()
       })
-      .get(Api.routes.agent.tierObserve.path, (c) => Http.json(app.governance.observe(Middleware.actorOf(c))))
+      .get(Api.routes.agent.tierObserve.path, async (c) =>
+        Http.json(await app.governance.observe(Middleware.actorOf(c))),
+      )
       .get(Api.routes.agent.records.path, (c) => Http.json(app.agentRecords.list(Middleware.actorOf(c))))
       .get(Api.routes.agent.recordPeople.path, async (c) =>
         Http.json(await app.agentRecords.people(Middleware.actorOf(c))),
