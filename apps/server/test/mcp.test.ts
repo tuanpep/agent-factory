@@ -21,6 +21,7 @@ import { RunTimeline } from "@xone/contracts/run-timeline"
 
 import { Server } from "../src/server"
 import { adminSession, cookieJar, userSession } from "./lib/client"
+import { enableMcp } from "./lib/mcp"
 
 const cleanup: (() => unknown)[] = []
 afterEach(async () => {
@@ -53,6 +54,7 @@ async function setup(
     model: options.model ?? scripted.model,
   })
   const app = application.builder
+  await enableMcp(app)
   const server = Server.listen(application, { port: 0 })
   cleanup.push(
     () => server.stop(true),

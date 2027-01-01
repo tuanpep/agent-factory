@@ -2244,8 +2244,12 @@ personal access token setup with pasteable client configuration, and the `tools/
 
 `?label=` selects an agent label and defaults to `production`; agent labels are not implemented here yet, so every
 label serves the same agents. With a progress token, the endpoint forwards `step.finished` and `tool.called` run
-events as `notifications/progress`; `notifications/cancelled` cancels the run. `mcpServer.enabled` in the platform
-settings (default on) turns the endpoint off.
+events as `notifications/progress`; `notifications/cancelled` cancels the run.
+
+MCP serving is off on a new install, and the endpoint answers `403`. An admin turns it on by setting
+`mcpServer.enabled` to `true` in the platform settings (`PUT /api/settings`, with the rest of the settings as `GET`
+returned them). Upgrading changes nothing: an existing install keeps serving, and one that turned MCP off stays off.
+A new install is one with no saved settings and no agents at startup.
 
 Clients of revisions before 2026-07-28 keep an MCP session, which lives in the server process. It is closed after 30
 days without use (the lifetime of a refresh token), when a server holding 100 sessions needs room for another (the
@@ -2273,7 +2277,7 @@ before the setting is turned on.
 1. Set `XONE_PUBLIC_ORIGIN` for the server and restart it. It must be the **Studio** origin (Studio serves the consent
    page and forwards `/api/*` and the discovery paths; Chat answers `/api/mcp` with 404), over `https`; `http` is
    accepted only for `localhost`, `127.0.0.1` and `[::1]`. Its host must also be in `XONE_ALLOWED_HOSTS`.
-2. In the platform settings keep `mcpServer.enabled` on and set `mcpServer.signIn.enabled` to `true`. There is no Studio
+2. In the platform settings set `mcpServer.enabled` (off on a new install) and `mcpServer.signIn.enabled` to `true`. There is no Studio
    screen for this: read `GET /api/settings` and send the whole document back, changed, with its `revision`, to
    `PUT /api/settings` (admin, recent sign-in).
 3. Say which clients to accept (below). With the defaults no client that identifies itself by a web address is accepted.

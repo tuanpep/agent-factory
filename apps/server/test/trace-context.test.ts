@@ -19,6 +19,7 @@ import { Server } from "../src/server"
 import { Telemetry } from "../src/telemetry"
 import { TraceContext } from "../src/trace-context"
 import { adminSession } from "./lib/client"
+import { enableMcp } from "./lib/mcp"
 
 const TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
 const SPAN = "00f067aa0ba902b7"
@@ -119,6 +120,7 @@ async function setup(options: { model?: Model.Info; runs?: (store: Store.Store) 
     runs: options.runs?.(runs) ?? runs,
     model,
   })
+  await enableMcp(application.builder)
   const exports: { headers: Headers; body: string }[] = []
   const collector = Bun.serve({
     port: 0,
