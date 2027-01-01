@@ -164,19 +164,13 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store,
       .post(Api.routes.agent.shutdownRecord.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.shutdownRecord.body)
         if ("response" in input) return input.response
+        return recordResult(await app.agentRecords.shutdown(c.req.param("agentID"), input.data, Middleware.actorOf(c)))
+      })
+      .put(Api.routes.agent.handOverRecord.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.agent.handOverRecord.body)
+        if ("response" in input) return input.response
         const actor = Middleware.actorOf(c)
-        const saved = await app.agentRecords.shutdown(c.req.param("agentID"), input.data, actor)
-        // An admin holds no rights over a personal agent's keys; being shut down already refuses them every run.
-        if (saved && "agentID" in saved && !app.personalAgents.hidden(saved.agentID, actor.id)) {
-          const keys = await app.agentKeys.list(saved.agentID, actor)
-          await Promise.all(
-            keys
-              .filter((key) => key.revokedAt === null)
-              .map((key) => app.agentKeys.revoke(saved.agentID, key.id, actor)),
-          )
-          if (saved.principalID) await app.connections.disablePrincipal(saved.principalID)
-        }
-        return recordResult(saved)
+        return recordResult(await app.agentRecords.planHandOver(c.req.param("agentID"), input.data, actor))
       })
       .put(Api.routes.agent.update.path, async (c) => {
         const input = await Http.body(c.req.raw, Api.routes.agent.update.body)

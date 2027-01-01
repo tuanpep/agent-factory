@@ -23,6 +23,9 @@ export const Row = z.object({
   /** Cost of this month's runs, counted as the usage report counts it for `groupBy=agent`. */
   spendMonth: z.number().nonnegative(),
   reviewDue: z.string().nullable(),
+  /** A planned hand-over: when it happens and to whom. */
+  handOverAt: z.string().optional(),
+  successorName: z.string().optional(),
   published: z.boolean(),
   /** The agent's own switches. The endpoint must also be on for the install. */
   mcp: z.boolean(),

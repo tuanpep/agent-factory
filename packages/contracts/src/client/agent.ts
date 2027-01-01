@@ -261,6 +261,11 @@ export function create({ send, read }: ClientTransport.Transport) {
           await send(Api.routes.agent.liftRecord, { params: { agentID }, body: input }),
           Api.routes.agent.liftRecord.response,
         ),
+      handOverRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.handOverRecord.body>) =>
+        read(
+          await send(Api.routes.agent.handOverRecord, { params: { agentID }, body: input }),
+          Api.routes.agent.handOverRecord.response,
+        ),
       shutdownRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.shutdownRecord.body>) =>
         read(
           await send(Api.routes.agent.shutdownRecord, { params: { agentID }, body: input }),

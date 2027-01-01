@@ -173,7 +173,7 @@ const DECISIONS = {
       setReleasePolicy removeReleasePolicy compareReleases releaseReports releaseHistory versions version evidence diff deprecate
       maintainers changes openChange change updateChange submitChange approveChange rejectChange rebaseChange remove
       scores scoreRuns scoreLabels evaluations export record updateRecord actsAsRecord confirmRecord tierRecord
-      pauseRecord resumeRecord suspendRecord liftRecord shutdownRecord exposureRecord grants grant revokeGrant`,
+      pauseRecord resumeRecord suspendRecord liftRecord shutdownRecord handOverRecord exposureRecord grants grant revokeGrant`,
     agentMemory: "list create update remove stats",
     agentTest: "generate list create get update remove run runs getRun",
     trigger: "list create update remove rotate",

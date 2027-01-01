@@ -175,9 +175,26 @@ export async function create(deps: Input) {
     return saved
   }
 
+  /** Declines what is still open for an agent that was shut down: there is nothing left to give. */
+  async function closeFor(agentID: string, actorID: string | null) {
+    for (const current of [...records.values()]) {
+      if (current.agentID !== agentID || current.state !== "pending") continue
+      const saved = await deps.store.save({
+        ...current,
+        state: "declined",
+        decisionNote: "This agent was shut down.",
+        reviewerID: null,
+        decidedAt: new Date(now()).toISOString(),
+      })
+      records.set(saved.id, saved)
+      await deps.recordConfig("config.agent.access_declined", actorID, saved.id, null, Hash.sha256(saved))
+    }
+  }
+
   await load()
 
   return {
+    closeFor: (agentID: string, actorID: string | null) => deps.serialize(() => closeFor(agentID, actorID)),
     maySee,
     missing,
     grantedToolbox: (toolboxID: string, userID: string) => grantedRead("toolbox", toolboxID, userID),

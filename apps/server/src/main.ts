@@ -294,6 +294,9 @@ const sweep = async () => {
   }
   if (later?.incompatible?.length)
     console.log(`Left ${later.incompatible.length} run(s) for a worker that can continue them.`)
+  await app.agentRecords.enforceOwners().catch((cause: unknown) => {
+    console.error("Could not check that every agent has an owner; trying again at the next sweep.", cause)
+  })
   await runCron()
   // Not awaited: slow model calls must not delay the next recovery or cron check.
   void runMemoryExtraction()

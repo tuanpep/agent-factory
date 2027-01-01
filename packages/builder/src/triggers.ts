@@ -602,8 +602,52 @@ export function create(deps: Input) {
     return undefined
   }
 
+  /**
+   * What is left of a shut down agent's automation. Keys and bindings are revoked. A schedule moves to `successorID`
+   * when the person shutting down may run it as its user; every other trigger is switched off.
+   */
+  async function offboard(agentID: string, successorID: string | undefined, actorID: string | null) {
+    const at = new Date().toISOString()
+    const bindings = await store.listBindings(agentID)
+    for (const trigger of await store.list(agentID)) {
+      const current = await store.record(trigger.id)
+      if (!current) continue
+      const previous = current.value.trigger
+      const moves =
+        successorID !== undefined &&
+        actorID !== null &&
+        previous.kind === "cron" &&
+        previous.enabled &&
+        previous.session?.mode !== "continue" &&
+        !bindings.some((binding) => binding.caller.kind !== "agent_key" && binding.caller.triggerID === previous.id) &&
+        !(await authorizeRunAs(actorID, previous.runAs))
+      if (!moves && !previous.enabled) continue
+      const next: Trigger.Info = moves
+        ? { ...previous, agentID: successorID, runAsBy: actorID, updatedAt: at }
+        : { ...previous, enabled: false, updatedAt: at }
+      const entry = await store.update(
+        { ...current.value, trigger: next, nextRunAt: moves ? current.value.nextRunAt : null },
+        current.revision,
+      )
+      if (moves) await workspaces.place("trigger", next.id, workspaces.workspaceOf("agent", successorID))
+      await recordConfig("config.trigger.updated", actorID, next.id, entry.revision, Hash.sha256(next))
+    }
+    for (const key of await store.listKeys(agentID)) {
+      if (key.revokedAt !== null) continue
+      const revoked = await store.revokeKey(agentID, key.id, at)
+      if (revoked) await recordConfig("config.key.revoked", actorID, revoked.id, null, Hash.sha256(revoked))
+    }
+    for (const binding of bindings) {
+      if (binding.revokedAt !== null) continue
+      const revoked = await store.revokeBinding(agentID, binding.id, at)
+      if (revoked)
+        await recordConfig("config.binding.revoked", actorID, revoked.id, revoked.version, Hash.sha256(revoked))
+    }
+  }
+
   return {
     api,
+    offboard,
     runRefusal,
     constrain: integrations.constrain,
     assertRepeatable: integrations.assertRepeatable,

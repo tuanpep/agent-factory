@@ -1404,7 +1404,18 @@ export interface Info extends Host.Info {
     resume: AgentRecords.Service["api"]["resume"]
     suspend: AgentRecords.Service["api"]["suspend"]
     lift: AgentRecords.Service["api"]["lift"]
-    shutdown: AgentRecords.Service["api"]["shutdown"]
+    /**
+     * Ends an agent for good. Its keys and bindings are revoked, its schedules move to the successor agent or are
+     * switched off, open access requests are declined and waiting runs are cancelled. Record, versions and audit stay.
+     */
+    shutdown(
+      agentID: string,
+      input: AgentRecord.ShutdownInput,
+      actor: Auth.Actor,
+    ): ReturnType<AgentRecords.Service["api"]["shutdown"]>
+    planHandOver: AgentRecords.Service["api"]["planHandOver"]
+    /** Keeps an active owner on every agent; apps call it on a timer. */
+    enforceOwners(at?: Date): Promise<void>
     handOver: AgentRecords.Service["api"]["handOver"]
     setTier: AgentRecords.Service["api"]["setTier"]
     setExposure: AgentRecords.Service["api"]["setExposure"]
@@ -2649,6 +2660,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     requireReader: requireAgentMaintainer,
   })
 
+  /** What a shut down agent loses. Its record, versions and audit are kept. */
+  async function revokeAgentAccess(record: AgentRecord.Info, successorID: string | undefined, actorID: string | null) {
+    await serialize(() => automation.offboard(record.agentID, successorID, actorID))
+    await accessRequests.closeFor(record.agentID, actorID)
+    if (record.principalID) await connections.connections.disablePrincipal(record.principalID)
+    for (const wait of await runs.waits({ status: "pending" }))
+      if ((await runs.get(wait.runID))?.agentID === record.agentID) await host.engine.cancelAnywhere(wait.runID)
+  }
+
   await knowledge.resume()
   semanticMemory.resume()
 
@@ -2703,7 +2723,31 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     plugins: plugins.api,
     ...catalog.api,
     personalAgents: personal,
-    agentRecords: agentRecords.api,
+    agentRecords: {
+      ...agentRecords.api,
+      shutdown: async (agentID, input, actor) => {
+        const successor = input.successorAgentID
+        const successorRecord = successor === undefined ? undefined : agentRecords.api.get(successor)
+        if (
+          successor !== undefined &&
+          (successor === agentID ||
+            !successorRecord ||
+            successorRecord.scope === "personal" ||
+            agentRecords.api.refusal(successor, "start") !== undefined ||
+            workspaces.workspaceOf("agent", successor) !== workspaces.workspaceOf("agent", agentID))
+        )
+          return {
+            errors: [{ path: ["successorAgentID"], message: "Choose another working shared agent of this workspace" }],
+          }
+        const saved = await agentRecords.api.shutdown(agentID, input, actor)
+        if (saved && "agentID" in saved) await revokeAgentAccess(saved, successor, actor.id)
+        return saved
+      },
+      enforceOwners: async (at = new Date()) => {
+        const { expired } = await agentRecords.api.enforceOwners(state.settings.governance.ownerDeadlineDays ?? 14, at)
+        for (const record of expired) await revokeAgentAccess(record, undefined, null)
+      },
+    },
     autonomy: autonomy.api,
     portfolio,
     evidencePack: EvidencePackView.create({

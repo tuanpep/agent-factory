@@ -1194,7 +1194,8 @@
           "autonomy_revoked": "Người thu hồi quyền tự hành động",
           "autonomy_revoked_reversals": "Thu hồi quyền tự hành động: quá nhiều lần hoàn tác",
           "action_reversed": "Đã báo hành động bị hoàn tác",
-          "exposure_changed": "Đã đổi điểm truy cập của agent"
+          "exposure_changed": "Đã đổi điểm truy cập của agent",
+          "handover_planned": "Đã lên lịch bàn giao"
         },
         "trigger": {
           "created": "Tạo bộ kích hoạt",
@@ -5072,15 +5073,23 @@
       "resume": "Tiếp tục",
       "suspend": "Đình chỉ",
       "lift": "Bỏ đình chỉ",
-      "owner": "Giao chủ sở hữu"
+      "owner": "Giao chủ sở hữu",
+      "handover": "Lên lịch bàn giao",
+      "shutdown": "Ngừng hẳn"
     },
     "titles": {
       "pause": "Tạm dừng {name}",
       "resume": "Tiếp tục {name}",
       "suspend": "Đình chỉ {name}",
       "lift": "Bỏ đình chỉ {name}",
-      "owner": "Giao chủ sở hữu cho {name}"
-    }
+      "owner": "Giao chủ sở hữu cho {name}",
+      "handover": "Lên lịch bàn giao {name}",
+      "shutdown": "Ngừng hẳn {name}"
+    },
+    "handOver": "Bàn giao cho {name} vào {date}",
+    "handOverDate": "Vào ngày",
+    "successorAgent": "Trợ lý tiếp nhận lịch chạy (không bắt buộc)",
+    "shutdownEffect": "Không thể hoàn tác. Khóa và liên kết bị thu hồi, webhook bị tắt, yêu cầu quyền đang chờ bị từ chối và các lượt chạy đang chờ bị hủy. Phiên bản và nhật ký vẫn đọc được."
   },
   "AuditStream": {
     "title": "Toàn bộ bản ghi kiểm toán",

@@ -76,6 +76,9 @@ adapters.forEach(([name, skip, open]) => {
           lastUsedAt: at,
           statusReason: "Held.",
           listed: true,
+          successorID: Id.create("user"),
+          handOverAt: at,
+          ownerlessSince: at,
         }
         const saved = await store.save(full, 1)
         expect(saved).toEqual({ ...full, revision: 2 })

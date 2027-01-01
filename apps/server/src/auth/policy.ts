@@ -215,6 +215,7 @@ export const MATRIX: Record<string, Policy> = {
   "agent.suspendRecord": "admin",
   "agent.liftRecord": "admin",
   "agent.shutdownRecord": "admin",
+  "agent.handOverRecord": "authenticated",
   "agent.grants": "admin",
   "agent.grant": "admin",
   "agent.revokeGrant": "admin",

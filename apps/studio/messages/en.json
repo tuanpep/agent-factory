@@ -1194,7 +1194,8 @@
           "autonomy_revoked": "Right to act alone taken back by a person",
           "autonomy_revoked_reversals": "Right to act alone taken back: too many reversals",
           "action_reversed": "Action reported as reversed",
-          "exposure_changed": "Agent endpoints changed"
+          "exposure_changed": "Agent endpoints changed",
+          "handover_planned": "Hand-over planned"
         },
         "trigger": {
           "created": "Trigger created",
@@ -5072,15 +5073,23 @@
       "resume": "Resume",
       "suspend": "Suspend",
       "lift": "Lift suspension",
-      "owner": "Assign owner"
+      "owner": "Assign owner",
+      "handover": "Plan hand-over",
+      "shutdown": "Shut down"
     },
     "titles": {
       "pause": "Pause {name}",
       "resume": "Resume {name}",
       "suspend": "Suspend {name}",
       "lift": "Lift the suspension of {name}",
-      "owner": "Assign an owner to {name}"
-    }
+      "owner": "Assign an owner to {name}",
+      "handover": "Plan the hand-over of {name}",
+      "shutdown": "Shut down {name}"
+    },
+    "handOver": "Hands over to {name} on {date}",
+    "handOverDate": "On date",
+    "successorAgent": "Agent that takes over its schedules (optional)",
+    "shutdownEffect": "This cannot be undone. Keys and bindings are revoked, webhooks are switched off, open access requests are declined and waiting runs are cancelled. Versions and audit stay readable."
   },
   "AuditStream": {
     "title": "All audit records",

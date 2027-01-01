@@ -49,6 +49,11 @@ export const Info = z.object({
   listed: z.boolean().default(false),
   /** Whether the agent is offered on the MCP endpoint. An admin may switch it off. */
   mcp: z.boolean().default(true),
+  /** A planned hand-over: who takes the agent over, and from when. Also preferred over the backup if the owner leaves. */
+  successorID: Id.User.nullable().default(null),
+  handOverAt: z.string().nullable().default(null),
+  /** Since when the agent has had no active owner. The platform names one after `governance.ownerDeadlineDays`. */
+  ownerlessSince: z.string().nullable().default(null),
   /** Whether the agent is offered on the A2A endpoint. An admin may switch it off. */
   a2a: z.boolean().default(true),
   revision: z.number().int().positive(),
@@ -104,6 +109,23 @@ export const LifecycleInput = z.object({
   expectedRevision: z.number().int().positive(),
 })
 export type LifecycleInput = z.infer<typeof LifecycleInput>
+
+/** Plan who takes over and when, ahead of time. A null `successorID` cancels the plan. */
+export const HandOverInput = z
+  .object({
+    successorID: Id.User.nullable(),
+    at: z.iso.datetime().optional(),
+    expectedRevision: z.number().int().positive(),
+  })
+  .refine((input) => input.successorID === null || input.at !== undefined, {
+    path: ["at"],
+    message: "Say when the hand-over takes place",
+  })
+export type HandOverInput = z.infer<typeof HandOverInput>
+
+/** Why an agent is shut down, and which agent takes over its schedules. Without one, they are switched off. */
+export const ShutdownInput = LifecycleInput.extend({ successorAgentID: Id.Agent.optional() })
+export type ShutdownInput = z.infer<typeof ShutdownInput>
 
 /** Switch the MCP or A2A endpoint of one agent on or off. Admins only. */
 export const ExposureInput = z

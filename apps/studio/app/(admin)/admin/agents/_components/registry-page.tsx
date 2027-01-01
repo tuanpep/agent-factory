@@ -32,7 +32,8 @@ import { useAction, useResource } from "@/app/_lib/use-request";
 
 import { csv, FILTERS, PAGE_SIZE, select } from "../_lib/registry";
 
-type Change = "pause" | "resume" | "suspend" | "lift" | "owner";
+type Change =
+  "pause" | "resume" | "suspend" | "lift" | "owner" | "handover" | "shutdown";
 
 const STATE_COLORS: Record<string, string> = {
   active: "green",
@@ -131,6 +132,14 @@ export function RegistryPage() {
             <Badge color="red" size="xs" variant="light">
               {t("ownerDisabled")}
             </Badge>
+          )}
+          {row.handOverAt && (
+            <Text size="xs" c="dimmed">
+              {t("handOver", {
+                name: row.successorName ?? "",
+                date: date(row.handOverAt),
+              })}
+            </Text>
           )}
           {row.ownerID !== null && row.ownerConfirmedAt === null && (
             <Badge color="yellow" size="xs" variant="light">
@@ -249,6 +258,9 @@ export function RegistryPage() {
               : []),
             ...(row.state === "suspended" ? ["lift" as const] : []),
             "owner",
+            ...(row.state === "offboarded"
+              ? []
+              : ["handover" as const, "shutdown" as const]),
           ] as Change[]
         ).filter(
           (change) => !personal || change === "suspend" || change === "lift",
@@ -349,10 +361,16 @@ export function RegistryPage() {
           change={changing.change}
           row={changing.row}
           people={people.data ?? []}
+          agents={report.items.filter(
+            (item) =>
+              item.agentID !== changing.row.agentID &&
+              item.scope !== "personal" &&
+              ["configuring", "probation", "active"].includes(item.state),
+          )}
           pending={action.pending}
           error={action.error}
           onClose={() => setChanging(undefined)}
-          onSubmit={(value) => {
+          onSubmit={(value, extra) => {
             const { change, row } = changing;
             const expectedRevision = row.revision;
             void apply(() => {
@@ -361,7 +379,19 @@ export function RegistryPage() {
                   ownerID: value,
                   expectedRevision,
                 });
+              if (change === "handover")
+                return client.agent.handOverRecord(row.agentID, {
+                  successorID: value,
+                  // The start of that day where the admin is.
+                  at: new Date(`${extra}T00:00:00`).toISOString(),
+                  expectedRevision,
+                });
               const input = { reason: value, expectedRevision };
+              if (change === "shutdown")
+                return client.agent.shutdownRecord(row.agentID, {
+                  ...input,
+                  ...(extra ? { successorAgentID: extra } : {}),
+                });
               if (change === "pause")
                 return client.agent.pauseRecord(row.agentID, input);
               if (change === "resume")
@@ -377,11 +407,12 @@ export function RegistryPage() {
   );
 }
 
-/** Asks for the new owner, or for the reason of a status change. */
+/** Asks for the new owner, the successor and date, or the reason of a status change. */
 function ChangeModal({
   change,
   row,
   people,
+  agents,
   pending,
   error,
   onClose,
@@ -390,17 +421,21 @@ function ChangeModal({
   change: Change;
   row: AgentRegistry.Row;
   people: { id: string; name: string }[];
+  /** Agents that could take over the schedules of one being shut down. */
+  agents: AgentRegistry.Row[];
   pending: boolean;
   error?: string;
   onClose: () => void;
-  onSubmit: (value: string) => void;
+  onSubmit: (value: string, extra: string) => void;
 }) {
   const t = useTranslations("AgentRegistry");
   const [value, setValue] = useState("");
+  const [extra, setExtra] = useState("");
+  const incomplete = !value.trim() || (change === "handover" && !extra);
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (value.trim()) onSubmit(value.trim());
+    if (!incomplete) onSubmit(value.trim(), extra);
   }
 
   return (
@@ -411,7 +446,7 @@ function ChangeModal({
     >
       <form onSubmit={submit}>
         <Stack gap="sm">
-          {change === "owner" ? (
+          {change === "owner" || change === "handover" ? (
             <Select
               label={t("newOwner")}
               searchable
@@ -433,6 +468,33 @@ function ChangeModal({
               data-autofocus
             />
           )}
+          {change === "handover" && (
+            <TextInput
+              type="date"
+              label={t("handOverDate")}
+              value={extra}
+              onChange={(event) => setExtra(event.currentTarget.value)}
+              required
+            />
+          )}
+          {change === "shutdown" && (
+            <>
+              <Text size="sm" c="dimmed">
+                {t("shutdownEffect")}
+              </Text>
+              <Select
+                label={t("successorAgent")}
+                clearable
+                searchable
+                data={agents.map((agent) => ({
+                  value: agent.agentID,
+                  label: agent.name,
+                }))}
+                value={extra || null}
+                onChange={(next) => setExtra(next ?? "")}
+              />
+            </>
+          )}
           {error && (
             <Alert color="red" role="alert">
               {error}
@@ -442,7 +504,7 @@ function ChangeModal({
             <Button variant="default" onClick={onClose}>
               {t("cancel")}
             </Button>
-            <Button type="submit" loading={pending} disabled={!value.trim()}>
+            <Button type="submit" loading={pending} disabled={incomplete}>
               {t(`changes.${change}`)}
             </Button>
           </Group>
