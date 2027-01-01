@@ -11,6 +11,7 @@ import { RunRoutes } from "./api/run"
 import { WorkspaceRoutes } from "./api/workspace"
 import { ApprovalRoutes } from "./api/approval"
 import { DirectorySyncRoutes } from "./api/directory-sync"
+import { TeamViewRoutes } from "./api/team-view"
 
 export { SyncChange, SyncInput, SyncResult } from "./api/toolbox"
 
@@ -67,6 +68,7 @@ export const routes = {
   session: RunRoutes.session,
   wait: RunRoutes.wait,
   inbox: RunRoutes.inbox,
+  teamView: TeamViewRoutes.teamView,
   permission: RunRoutes.permission,
 } as const
 

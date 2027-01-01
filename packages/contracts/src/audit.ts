@@ -82,6 +82,7 @@ export const AuthType = z.enum([
   "team.member_added",
   "team.member_removed",
   "team.grant_changed",
+  "team.measures_reviewed",
   "scim.credential_created",
   "scim.credential_revoked",
   "scim.user_created",

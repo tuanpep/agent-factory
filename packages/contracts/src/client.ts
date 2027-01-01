@@ -8,6 +8,7 @@ import { AutomationClient } from "./client/automation"
 import { ToolboxClient } from "./client/toolbox"
 import { RegistryClient } from "./client/registry"
 import { RunClient } from "./client/run"
+import { TeamViewClient } from "./client/team-view"
 import { WorkspaceClient } from "./client/workspace"
 import { ApprovalClient } from "./client/approval"
 import { ClientTransport } from "./client/transport"
@@ -27,6 +28,7 @@ export function create(options: ClientTransport.Options = {}) {
   const run = RunClient.create(transport)
   const workspace = WorkspaceClient.create(transport)
   const approval = ApprovalClient.create(transport)
+  const team = TeamViewClient.create(transport)
 
   return {
     health: platform.health,
@@ -71,6 +73,7 @@ export function create(options: ClientTransport.Options = {}) {
     session: run.session,
     wait: run.wait,
     inbox: run.inbox,
+    teamView: team.teamView,
     permission: run.permission,
   }
 }
