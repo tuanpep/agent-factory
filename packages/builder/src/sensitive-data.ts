@@ -144,8 +144,7 @@ export function create(deps: Input) {
 
 /** The bytes as text, when they are text. */
 function decoded(bytes: Uint8Array): string | undefined {
-  if (bytes.subarray(0, 4).every((byte, index) => byte === "%PDF".charCodeAt(index))) return undefined
-  if (bytes.includes(0)) return undefined
+  if (Extract.isPdf(bytes) || bytes.includes(0)) return undefined
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
   } catch {
