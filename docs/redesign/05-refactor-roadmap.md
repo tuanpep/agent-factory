@@ -42,7 +42,7 @@ flowchart LR
 **Goal:** every agent has an owner, a purpose, a status and an identity, and no ordinary action can erase what it did.
 **Report:** §5.3, §6c, §6e step 1. **Closes:** A1, A2, A6, S7; base for A7, X6, X8.
 
-Steps 1.1 and 1.3 can start next week. Neither needs an open question answered. Step 1.6 needs Q3 answered first (07).
+Steps 1.1 and 1.3 can start next week. Neither needs an open question answered. Step 1.6 was built before Q3 was answered (07, ADR 009).
 
 | Step | Goal | Affected modules | Data migration | Risk | How to verify | Unblocks |
 |---|---|---|---|---|---|---|

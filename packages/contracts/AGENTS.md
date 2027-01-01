@@ -20,6 +20,7 @@ parsing and framing.
 | `provider-switch.ts`   | Approved provider pairs, evidence, threshold, data destinations and an agent's opt-in.                                                                                                          |
 | `run.ts`               | `Run.Info`, `Run.Status`, `Run.StopReason`, `Run.CreateInput`.                                                                                                                                  |
 | `run-audit.ts`         | `RunAudit.Info`: a run explained for audit, without inputs or payloads.                                                                                                                         |
+| `run-fact.ts`          | `RunFact.Info`: what is kept of a finished run after its chat is deleted.                                                                                                                       |
 | `evaluation.ts`        | `Evaluation.Policy`, `Info`, `Report`, `Consent`: sampled scoring of delivered runs.                                                                                                            |
 | `artifact.ts`          | `Artifact.Info`: metadata returned for a ready run artifact.                                                                                                                                    |
 | `session.ts`           | `Session.Info`, `Session.CreateInput`, `UpdateInput`, `ListQuery`, `Page`.                                                                                                                      |

@@ -68,6 +68,8 @@ import { AgentTestStore } from "./agent-test-store"
 import { AgentTests } from "./agent-tests"
 import { AgentDefinitions } from "./agent-definitions"
 import { RunRedaction } from "./run-redaction"
+import { RunFacts } from "./run-facts"
+import { RunFactStore } from "./run-fact-store"
 import { AgentChanges } from "./agent-changes"
 import { Approvals } from "./approvals"
 import { AgentReleases } from "./agent-releases"
@@ -220,6 +222,8 @@ export interface Options {
   oauthRefreshSkewMs?: number
   /** Append-only auth audit store. Defaults to memory. */
   audit?: AuditStore.Store
+  /** What each finished run did, kept after its chat is deleted. Defaults to memory. */
+  runFacts?: RunFactStore.Store
   /** The account log, whose MCP sign-in events the auth audit export includes. */
   identityEvents?: () => Promise<IdentityStore.StoredAuthEvent[]>
   /** Workspace, team, and membership storage. Defaults to memory. */
@@ -1190,6 +1194,8 @@ export interface Info extends Host.Info {
   workspaces: Workspaces.Service
   /** The agent a session or run without one would use. */
   defaultAgentID(): string | undefined
+  /** What each finished run did, kept after its chat is deleted. */
+  runFacts: Pick<ReturnType<typeof RunFacts.create>, "list" | "backfill">
   /**
    * One run and what it delegated, explained without its inputs or payloads, as the actor may read it now. Undefined
    * when there is no such run or it is not theirs.
@@ -1802,7 +1808,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
   await registryItems.migrateSkillFiles()
   agents.refresh()
-  const runs = RunRedaction.wrap({
+  const redacted = RunRedaction.wrap({
     runs: options.runs,
     agents: options.agents,
     workspaces,
@@ -1813,6 +1819,13 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     completed: (runID) => scoring.completed(runID),
     forget: (runIDs) => scoring.forget(runIDs),
   })
+  const runFacts = RunFacts.create({
+    runs: options.runs,
+    facts: options.runFacts ?? RunFactStore.memory(),
+    agent: (agentID) => agentRecords.api.get(agentID),
+    settled: (by, runID, revision) => recordConfig("config.run.write_settled", by, runID, revision, null),
+  })
+  const runs = runFacts.wrap(redacted)
   const platformSettings = PlatformSettings.create({
     store: options.registry,
     settings: () => state.settings,
@@ -2514,6 +2527,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       },
     },
     ...reports.api,
+    runFacts: { list: runFacts.list, backfill: runFacts.backfill },
     auditToolboxCalls: toolboxes.auditToolboxCalls,
     auditToolboxLifecycle: toolboxes.auditToolboxLifecycle,
     sync: (options = {}) => {

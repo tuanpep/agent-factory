@@ -198,6 +198,7 @@ export const ConfigType = z.enum([
   "config.connection.authorized",
   "config.connection.removed",
   "config.keyring.rewrapped",
+  "config.run.write_settled",
 ])
 export type ConfigType = z.infer<typeof ConfigType>
 

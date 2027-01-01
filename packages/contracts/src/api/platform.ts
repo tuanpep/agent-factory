@@ -3,6 +3,7 @@ export * as PlatformRoutes from "./platform"
 import { z } from "zod"
 
 import { Audit } from "../audit"
+import { RunFact } from "../run-fact"
 import { Evaluation } from "../evaluation"
 import { Health } from "../health"
 import { McpEndpoint } from "../mcp-endpoint"
@@ -54,6 +55,13 @@ export const audit = {
     path: "/api/audit/config",
     query: Audit.ConfigQuery,
     response: Audit.ConfigExport,
+  },
+  /** What each finished run did, kept after its chat is deleted. */
+  runs: {
+    method: "GET",
+    path: "/api/audit/runs",
+    query: RunFact.Query,
+    response: RunFact.Export,
   },
 } as const
 

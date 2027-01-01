@@ -185,7 +185,7 @@
     "archiveSession": "Lưu trữ",
     "unarchiveSession": "Bỏ lưu trữ",
     "deleteSession": "Xóa",
-    "deleteSessionConfirm": "Xóa cuộc trò chuyện và các tin nhắn của cuộc trò chuyện này?",
+    "deleteSessionConfirm": "Xóa cuộc trò chuyện và các tin nhắn của cuộc trò chuyện này? Hệ thống vẫn giữ bản ghi rằng công việc đã diễn ra: ai đã chạy trợ lý nào và khi nào, các thao tác, phê duyệt, thao tác ghi và chi phí, không kèm nội dung tin nhắn.",
     "menu": "Menu",
     "menuAccount": "Tài khoản",
     "menuActivity": "Hoạt động",

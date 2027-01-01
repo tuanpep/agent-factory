@@ -43,6 +43,9 @@ live registry, and wires the engine to it. Any save or settings update recompile
 - `completion.ts` compiles an agent's `completion` policy into the engine's rules, with the judge's prompt and verdict
   from `scoring.ts`. An enabled judge with no usable provider or price is unavailable, never a pass; a release stores its
   provider and model.
+- `run-facts.ts` keeps one append-only fact per ended run, which outlives the chat (ADR 009). It picks every field by
+  name and stores identifiers, fixed words, counts and times only; never add message text, arguments, resources, error
+  text or names of people. It assumes an answer to 07 Q3 that has not been given.
 - `run-audit.ts` projects one run and its delegated runs for audit on every read. It stores nothing and never adds the
   task, inputs, model text, tool arguments, output or error messages; a new field must hold none of them.
 - `evidence.ts` checks stored citations against the viewer's current access before they are served; new places that

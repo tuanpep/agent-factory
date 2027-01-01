@@ -27,6 +27,7 @@ import { PostgresProviderStore } from "@xone/builder/provider-store/postgres"
 import { PostgresPushStore } from "@xone/builder/push-store/postgres"
 import { PostgresRateLimitStore } from "@xone/builder/rate-limit/postgres"
 import { PostgresRegistryStore } from "@xone/builder/registry-store/postgres"
+import { PostgresRunFactStore } from "@xone/builder/run-fact-store/postgres"
 import { PostgresScoreStore } from "@xone/builder/score-store/postgres"
 import { PostgresSecretStore } from "@xone/builder/secret-store/postgres"
 import { PostgresToolboxStore } from "@xone/builder/toolbox-store/postgres"
@@ -71,6 +72,7 @@ const adapters = [
   PostgresConnectionStore,
   PostgresWorkspaceStore,
   PostgresPushStore,
+  PostgresRunFactStore,
 ] as const
 await Migrations.applyAll(
   sql,
@@ -104,6 +106,7 @@ const [
   connectionAdapter,
   workspaceAdapter,
   pushAdapter,
+  runFactAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
 const store = agentAdapter.connect(sql)
@@ -129,6 +132,7 @@ const changes = changeAdapter.connect(sql)
 const connections = connectionAdapter.connect(sql)
 const workspaceStore = workspaceAdapter.connect(sql)
 const pushStore = pushAdapter.connect(sql)
+const runFacts = runFactAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
   process.exit(1)
@@ -176,6 +180,7 @@ const application = await Server.compose(config, {
   changes,
   connections,
   workspaceStore,
+  runFacts,
   files,
   artifacts,
   env: process.env,
@@ -311,6 +316,11 @@ const pushSweep = async () => {
   if (!stopped) pushTimer = setTimeout(() => void pushSweep(), 1000)
 }
 void pushSweep()
+// Runs that finished before facts were kept, or whose fact could not be stored, get one now. A page at a time.
+void app.runFacts
+  .backfill()
+  .then((added) => added && console.log(`Recorded the facts of ${added} finished run(s).`))
+  .catch((cause: unknown) => console.error("Could not record the facts of finished runs.", cause))
 // Extraction can make model calls for many finished runs, so it starts after the server is listening.
 void runMemoryExtraction()
 

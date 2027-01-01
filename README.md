@@ -1717,6 +1717,7 @@ field is the agent's name at the time, for display.
 | `GET /api/toolbox-reviews`                                     | Admin: review queue, optionally filtered by `state`.                                                                                                                                                                  |
 | `GET /api/audit/toolbox-calls`                                 | Admin: JSON attachment of redacted toolbox calls with version, hash, target, approval and outcome.                                                                                                                    |
 | `GET /api/audit/auth`                                                | Admin: JSON attachment of append-only auth audit records with filters `user`, `type`, `from`, `to`, `limit`.                                                                                                                             |
+| `GET /api/audit/runs`                                                | Admin: facts of finished runs, kept after their chat is deleted.                                                                                                                                                                         |
 | `GET /api/runs`                                                | Runs, newest first, as `{ items, nextCursor }`. Query `cursor`, `limit` (50, max 100), `agentID`, `status`, `topLevel=true`, `sessionless=true`.                                                                      |
 | `POST /api/runs`                                               | Start a run. Body `{ task, agentID?, label?, version?, sessionID?, attachments? }`; `label` defaults to `production`. Answers `201` with `Run.Info` at once. Attachments are session workspace artifact IDs.          |
 | `GET /api/runs/:runID`                                         | One run.                                                                                                                                                                                                              |
@@ -1955,6 +1956,13 @@ passkey security events (`mfa.enrolled`, `mfa.verify_failed`, `mfa.recovery_code
 attachment at `GET /api/audit/auth`, newest first, filtered by `user` (actor or subject ID), `type`, `from`, `to` and
 `limit` (default 1000, maximum 10000), with `Cache-Control: no-store`; the response reports `truncated`. The
 toolbox-call audit export is separate (`GET /api/audit/toolbox-calls`).
+
+Deleting a chat removes its text, including what its runs delegated, but not the record that work happened. Each ended
+run leaves a fact at `GET /api/audit/runs` (filters `runID`, `agentID`, `userID`, `from`, `to`, `limit`): user,
+account, agent and version IDs, work class, actions, approvals, writes, token usage, cost and times, with no message
+text, arguments or names. Settling an uncertain write later adds a revision and a `config.run.write_settled` audit
+record. Nothing in the product removes facts. This assumes they may be kept after an erasure request; that legal
+question is still open (`docs/redesign/07-open-questions.md`, Q3).
 
 ### Operator settings and environment
 

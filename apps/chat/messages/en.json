@@ -185,7 +185,7 @@
     "archiveSession": "Archive",
     "unarchiveSession": "Unarchive",
     "deleteSession": "Delete",
-    "deleteSessionConfirm": "Delete this conversation and its messages?",
+    "deleteSessionConfirm": "Delete this conversation and its messages? A record that work happened is kept: who ran which agent and when, its actions, approvals, writes and cost, with no message text.",
     "menu": "Menu",
     "menuAccount": "Account",
     "menuActivity": "Activity",

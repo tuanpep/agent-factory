@@ -58,6 +58,11 @@ export function auditHandlers(app: Builder.Info, identity: IdentityStore.Store) 
         "Cache-Control": "no-store",
       })
     })
+    .get(Api.routes.audit.runs.path, async (c) => {
+      const query = Http.query(c.req.raw, Api.routes.audit.runs.query)
+      if ("response" in query) return query.response
+      return Http.json(await app.runFacts.list(query.data), 200, { "Cache-Control": "no-store" })
+    })
     .get(Api.routes.audit.config.path, async (c) => {
       const query = Http.query(c.req.raw, Api.routes.audit.config.query)
       if ("response" in query) return query.response

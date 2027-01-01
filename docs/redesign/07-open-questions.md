@@ -7,13 +7,13 @@ What the report leaves open, where it and the code or approved documents disagre
 
 Ruled on 1 January 2027 (AGE-124): the defaults for Q5–Q7, Q9, Q10 and C3–C6 stand.
 
-Nothing here blocks steps 1.1–1.5. **Q3 blocks step 1.6.**
+Nothing here blocks steps 1.1–1.5. **Q3 is still open; step 1.6 was built ahead of it** (ADR 009).
 
 | # | Question | Why it matters | Default until answered | Needed before |
 |---|---|---|---|---|
 | **Q1** | Which **sector and country** is the first customer in? | Sets retention, hold, residency and personal-data rules | No periods preset; Admin must choose | 3.1, 3.2, 3.3 |
 | **Q2** | Does this customer have a security or AI team, or **one IT team** for everything? | Decides who can approve, and how simple Admin must be | One small IT team (§6f) | 2.3 |
-| **Q3** | May evidence that names a person survive their **erasure request**? | ADR 009 keeps it. This needs legal advice | None. Step 1.6 waits for the answer; keeping facts with names maskable is my proposal | 1.6 |
+| **Q3** | May evidence that names a person survive their **erasure request**? | ADR 009 keeps it. This needs legal advice | Unanswered. Step 1.6 was built on the owner's instruction, assuming facts with user IDs only may be kept (ADR 009) | 1.6 |
 | **Q4** | Which **first job** proves the value, and for whom? | §"Open questions" 5; also open in `docs/profile/open-questions.md:7-8` | None | Phase 4 |
 | **Q5** | Are you **committed to model neutrality**? | The report recommends yes | Yes (ADR 007) | 3.2 |
 | **Q6** | Will customers bring **their own model keys**? | Changes price, support and cost reports | Yes when self-hosted | 3.6 |
