@@ -27,6 +27,7 @@ import { DefinitionSync } from "../src/definition-sync"
 import { Server } from "../src/server"
 import { ChannelSandbox } from "./lib/channel-sandbox"
 import { ADMIN, adminSession, cookieJar, userSession } from "./lib/client"
+import { enableMcp } from "./lib/mcp"
 
 const UNAVAILABLE = "This agent is unavailable."
 const REASON = "The private stop reason."
@@ -60,6 +61,7 @@ async function setup(
     publicUrl: "https://chat.example.test",
     model,
   })
+  await enableMcp(application.builder)
   const server = Server.listen(application, { port: 0 })
   cleanup.push(
     () => server.stop(true),

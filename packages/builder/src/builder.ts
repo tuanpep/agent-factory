@@ -1380,9 +1380,17 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     settings: configState.settings.value,
     settingsRevision: configState.settings.revision,
   }
-  // Existing installs keep observe. A fresh install with no saved settings and no agents starts enforced.
+  // Existing installs keep the schema defaults: governance observes and MCP is served. A fresh install, with no saved
+  // settings and no agents, starts enforced and with MCP serving off.
   if (state.settingsRevision === 0 && specs.size === 0) {
-    const saved = await options.registry.setSettings({ ...state.settings, governance: { mode: "enforce" } }, 0)
+    const saved = await options.registry.setSettings(
+      {
+        ...state.settings,
+        governance: { mode: "enforce" },
+        mcpServer: { ...state.settings.mcpServer, enabled: false },
+      },
+      0,
+    )
     state.settings = saved.value
     state.settingsRevision = saved.revision
   }

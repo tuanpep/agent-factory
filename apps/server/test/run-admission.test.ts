@@ -24,6 +24,7 @@ import { Trigger } from "@xone/contracts/trigger"
 import { tmpProject } from "../../../packages/agent/test/lib/project"
 import { Server } from "../src/server"
 import { adminSession, cookieJar, userSession } from "./lib/client"
+import { enableMcp } from "./lib/mcp"
 
 const PUBLISHED = "PUBLISHED-DEFINITION"
 const DRAFT = "DRAFT-DEFINITION"
@@ -91,6 +92,7 @@ async function world(script: ScriptedModel.Reply[] = Array.from({ length: 30 }, 
     model,
   })
   const app = application.builder
+  await enableMcp(app)
   const server = Server.listen(application, { port: 0 })
   const url = server.url.origin
   const admin = await adminSession(url, identity)

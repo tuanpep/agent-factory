@@ -199,7 +199,10 @@ export const Info = z.object({
    * An array is accepted as shorthand for `{ targets: [...] }`.
    */
   webhooks: z.preprocess((value) => (Array.isArray(value) ? { targets: value } : value), Webhook.Config),
-  /** Serving stored agents as MCP tools at `/api/mcp`. */
+  /**
+   * Serving stored agents as MCP tools at `/api/mcp`. A new install saves `enabled: false`. The default stays `true`
+   * because it is what an existing install that never saved the setting parses as.
+   */
   mcpServer: z
     .object({
       enabled: z.boolean().default(true),
