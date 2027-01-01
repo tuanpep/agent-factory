@@ -383,6 +383,17 @@
       "note": "What should it have done? (optional)",
       "agree": "I agree, share",
       "shared": "Shared with the builder"
+    },
+    "memoryRuleOff": "Your administrator turned memory off.",
+    "memoryRuleNoPersonal": "Your administrator does not allow memories about you.",
+    "memoryRuleKinds": "Only these may be remembered: {kinds}.",
+    "memoryRulePeriod": "Memories are kept for at most {days} days.",
+    "memoryRuleBlocked": "Memory is off for: {agents}.",
+    "memoryRuleKind": {
+      "fact": "facts",
+      "preference": "preferences",
+      "episode": "past events",
+      "instruction": "instructions"
     }
   },
   "Directory": {
