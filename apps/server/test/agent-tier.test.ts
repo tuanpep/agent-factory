@@ -141,7 +141,7 @@ async function setup(script: ScriptedModel.Reply[]) {
     ownerID: admin.account.id,
     purpose: "Add orders.",
   })
-  const second = { id: Id.create("user"), name: "Second", role: "admin" as const }
+  const second = { id: Id.create("user"), email: "second@example.test", name: "Second", role: "admin" as const }
   const release = (version: number) => app.approvals.approve(`${agent.id}.${version}`, {}, second)
   await release(1)
   await app.settings.update({ ...app.settings.get(), governance: { mode: "enforce" } })
