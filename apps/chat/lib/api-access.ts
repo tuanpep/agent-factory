@@ -66,6 +66,8 @@ const allowed = [
   run.review,
   run.input,
   run.feedback,
+  run.exampleDraft,
+  run.shareExample,
   search.query,
   session.list,
   session.create,

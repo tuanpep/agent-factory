@@ -372,6 +372,16 @@
       "clearTitle": "Xóa danh sách công việc?",
       "clearConfirm": "Xóa danh sách",
       "clearChanged": "Đây là danh sách hiện tại. Xóa danh sách này?"
+    },
+    "share": {
+      "offer": "Chia sẻ cho người xây dựng",
+      "title": "Chia sẻ ví dụ này",
+      "notice": "Chỉ nội dung bên dưới được chia sẻ với người xây dựng agent này. Thông tin cá nhân đã được che; hãy kiểm tra và sửa trước.",
+      "task": "Câu hỏi",
+      "answer": "Câu trả lời",
+      "note": "Lẽ ra nên làm gì? (không bắt buộc)",
+      "agree": "Tôi đồng ý, chia sẻ",
+      "shared": "Đã chia sẻ cho người xây dựng"
     }
   },
   "Directory": {
