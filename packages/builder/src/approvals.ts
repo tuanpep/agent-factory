@@ -38,7 +38,8 @@ export interface Input {
     actor: Auth.Actor,
   ) => Promise<AccessRequestStore.Record | { errors: FieldError[] } | undefined>
   personName: (userID: string) => string
-  enforced: () => boolean
+  /** Whether this person is refused a decision on something they contributed to. */
+  refusesContributor: (actor: Auth.Actor) => boolean
   contributorsOfChange: (agentID: string, change: AgentStore.ChangeRequestRecord) => string[]
   toolboxContributors: (review: ToolboxReview.Record) => string[]
   /** Published versions waiting for a decision of their own. */
@@ -90,7 +91,7 @@ export function create(deps: Input) {
     if (item.state !== "pending" || item.kind === "access") return item
     // A published version is a new decision, so a contributor is refused while observing too.
     const ownVersion = isVersion(item)
-    if ((ownVersion || deps.enforced()) && item.contributors?.includes(actor.id))
+    if ((ownVersion || deps.refusesContributor(actor)) && item.contributors?.includes(actor.id))
       return { ...item, blocked: "contributor" }
     return item.beforeGovernance && !Access.isAdmin(actor) ? { ...item, blocked: "admin" } : item
   }

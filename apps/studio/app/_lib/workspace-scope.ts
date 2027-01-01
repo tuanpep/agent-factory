@@ -39,6 +39,13 @@ export function canAuthor(user: Auth.User): boolean {
   return Workspace.canAuthor(user, currentMembership(user)?.role);
 }
 
+/** Someone who builds on a workspace role rather than as an admin: what they publish waits for another person. */
+export function isBuilder(user: Auth.User): boolean {
+  return (
+    user.role !== "admin" && memberships(user).length > 0 && canAuthor(user)
+  );
+}
+
 /**
  * Whether the role in the current workspace allows writing resources or proposing changes. Always true while
  * isolation is off, so the owner and maintainer rules that call it decide alone.

@@ -78,6 +78,8 @@ export interface Input {
   toolNames: (agent: Agent.Info) => string[]
   redactionValues: () => string[]
   requireMaintainer: (agentID: string, actor: Auth.Actor) => void
+  /** Saved cases and their runs stay inside the agent's workspace. */
+  requireReader: (agentID: string, actor: Auth.Actor) => void
   serialize: <T>(task: () => Promise<T>) => Promise<T>
   /** Why this agent may not start a Studio test. */
   agentRefusal?: (agentID: string) => string | undefined
@@ -497,13 +499,28 @@ export function create(deps: Input) {
     ]
   }
 
+  /** Cases are written and run by whoever may change the agent. */
+  const requireWrite = (agentID: string, actor: Auth.Actor | undefined) => {
+    if (actor && deps.spec(agentID)) deps.requireMaintainer(agentID, actor)
+  }
+  const requireRead = (agentID: string, actor: Auth.Actor | undefined) => {
+    if (actor && deps.spec(agentID)) deps.requireReader(agentID, actor)
+  }
+
   const agentTests: Builder.Info["agentTests"] = {
     generate: generateCases,
-    list: async (agentID) => (deps.spec(agentID) ? store.listCases(agentID) : undefined),
-    get: (agentID, caseID) => store.getCase(agentID, caseID),
-    create: (agentID, input) =>
+    list: async (agentID, actor) => {
+      requireRead(agentID, actor)
+      return deps.spec(agentID) ? store.listCases(agentID) : undefined
+    },
+    get: async (agentID, caseID, actor) => {
+      requireRead(agentID, actor)
+      return store.getCase(agentID, caseID)
+    },
+    create: (agentID, input, actor) =>
       deps.serialize(async () => {
         if (!deps.spec(agentID)) return undefined
+        requireWrite(agentID, actor)
         const parsed = AgentTest.CaseInput.safeParse(input)
         if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
         const referenceErrors = agentTestReferenceErrors(parsed.data)
@@ -521,8 +538,9 @@ export function create(deps: Input) {
           }),
         )
       }),
-    update: (agentID, caseID, input) =>
+    update: (agentID, caseID, input, actor) =>
       deps.serialize(async () => {
+        requireWrite(agentID, actor)
         const existing = await store.getCase(agentID, caseID)
         if (!existing) return undefined
         const parsed = AgentTest.CaseInput.safeParse(input)
@@ -542,14 +560,25 @@ export function create(deps: Input) {
           }),
         )
       }),
-    remove: (agentID, caseID) => deps.serialize(() => store.removeCase(agentID, caseID)),
-    run: queueAgentTest,
-    runs: async (agentID, caseID) => {
+    remove: (agentID, caseID, actor) =>
+      deps.serialize(async () => {
+        requireWrite(agentID, actor)
+        return store.removeCase(agentID, caseID)
+      }),
+    run: async (agentID, input, actor) => {
+      requireWrite(agentID, actor)
+      return queueAgentTest(agentID, input)
+    },
+    runs: async (agentID, caseID, actor) => {
+      requireRead(agentID, actor)
       if (!deps.spec(agentID)) return undefined
       if (!(await store.getCase(agentID, caseID))) return undefined
       return store.listRuns(agentID, caseID)
     },
-    getRun: (agentID, runID) => store.getRun(agentID, runID),
+    getRun: async (agentID, runID, actor) => {
+      requireRead(agentID, actor)
+      return store.getRun(agentID, runID)
+    },
   }
 
   return {

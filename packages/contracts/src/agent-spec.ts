@@ -394,6 +394,8 @@ const versionFields = {
   deprecatedAt: z.string().nullable().optional(),
   /** Null: published before releases existed, so this version has no manifest and follows live labels. */
   release: Release.Summary.nullable().optional(),
+  /** Set while this version cannot serve until another person approves it. */
+  awaitingApproval: z.literal(true).optional(),
 }
 
 /** One published version of an agent in a history list, without its spec snapshot. */

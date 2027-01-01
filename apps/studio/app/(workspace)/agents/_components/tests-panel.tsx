@@ -5,11 +5,13 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   Group,
   List,
   NativeSelect,
   NumberInput,
   Stack,
+  Switch,
   Table,
   Text,
   TextInput,
@@ -30,6 +32,9 @@ import {
   deleteAgentTestCase,
   draftFromCase,
   emptyCaseDraft,
+  emptySimpleCase,
+  simpleCaseDraft,
+  type SimpleCase,
   listAgentTestCases,
   runAgentTestCase,
   toCandidate,
@@ -154,6 +159,61 @@ function CaseEditor({
           suffix="%"
         />
       </Group>
+    </Stack>
+  );
+}
+
+/** A case as a question and what its answer should say. */
+function SimpleCaseEditor({
+  value,
+  issues,
+  disabled,
+  onChange,
+}: {
+  value: SimpleCase;
+  issues: CaseDraftIssues;
+  disabled: boolean;
+  onChange: (next: SimpleCase) => void;
+}) {
+  const t = useTranslations("Agents.tests.simple");
+  return (
+    <Stack gap="sm">
+      <Textarea
+        label={t("question")}
+        value={value.question}
+        onChange={(event) =>
+          onChange({ ...value, question: event.currentTarget.value })
+        }
+        error={issues.task}
+        disabled={disabled}
+        autosize
+        minRows={2}
+      />
+      <TextInput
+        label={t("contains")}
+        description={t("containsHint")}
+        value={value.contains}
+        onChange={(event) =>
+          onChange({ ...value, contains: event.currentTarget.value })
+        }
+        disabled={disabled}
+      />
+      <TextInput
+        label={t("excludes")}
+        value={value.excludes}
+        onChange={(event) =>
+          onChange({ ...value, excludes: event.currentTarget.value })
+        }
+        disabled={disabled}
+      />
+      <Checkbox
+        label={t("refuses")}
+        checked={value.refuses}
+        onChange={(event) =>
+          onChange({ ...value, refuses: event.currentTarget.checked })
+        }
+        disabled={disabled}
+      />
     </Stack>
   );
 }
@@ -844,6 +904,8 @@ export function AgentTestsPanel({
   const versions = useResource(`agent:${agentID}:versions`, loadVersions);
 
   const [creating, setCreating] = useState(false);
+  const [detailed, setDetailed] = useState(false);
+  const [simple, setSimple] = useState<SimpleCase>(emptySimpleCase);
   const [draft, setDraft] = useState<CaseDraft>(emptyCaseDraft);
   const [issues, setIssues] = useState<CaseDraftIssues>({});
   const [createError, setCreateError] = useState<string>();
@@ -870,7 +932,9 @@ export function AgentTestsPanel({
   const messages = caseMessages(t);
 
   async function create() {
-    const found = toCaseInput(draft, messages);
+    const found = detailed
+      ? toCaseInput(draft, messages)
+      : toCaseInput(simpleCaseDraft(simple), messages);
     if ("issues" in found) {
       setIssues(found.issues);
       return;
@@ -881,6 +945,7 @@ export function AgentTestsPanel({
     try {
       await createAgentTestCase(agentID, found.input);
       setDraft(emptyCaseDraft());
+      setSimple(emptySimpleCase());
       setCreating(false);
       cases.reload();
     } catch (cause) {
@@ -920,12 +985,36 @@ export function AgentTestsPanel({
                 <Text size="sm" fw={600}>
                   {t("newTitle")}
                 </Text>
-                <CaseEditor
-                  draft={draft}
-                  issues={issues}
-                  disabled={pending}
-                  onChange={(next) => {
-                    setDraft(next);
+                {detailed ? (
+                  <CaseEditor
+                    draft={draft}
+                    issues={issues}
+                    disabled={pending}
+                    onChange={(next) => {
+                      setDraft(next);
+                      setIssues({});
+                    }}
+                  />
+                ) : (
+                  <SimpleCaseEditor
+                    value={simple}
+                    issues={issues}
+                    disabled={pending}
+                    onChange={(next) => {
+                      setSimple(next);
+                      setIssues({});
+                    }}
+                  />
+                )}
+                <Switch
+                  label={t("simple.detailed")}
+                  checked={detailed}
+                  onChange={(event) => {
+                    const next = event.currentTarget.checked;
+                    // What was typed in the short form carries over; the full form cannot be folded back.
+                    if (next && simple.question.trim())
+                      setDraft(simpleCaseDraft(simple));
+                    setDetailed(next);
                     setIssues({});
                   }}
                 />
@@ -947,6 +1036,8 @@ export function AgentTestsPanel({
                     onClick={() => {
                       setCreating(false);
                       setDraft(emptyCaseDraft());
+                      setSimple(emptySimpleCase());
+                      setDetailed(false);
                       setIssues({});
                       setCreateError(undefined);
                     }}

@@ -1084,7 +1084,8 @@ limit is an error; a policy whose rules exceed the ceiling is an error. Clean it
 ### Agent test cases
 
 Each agent can keep saved test cases: a named task plus one or more assertions over a finished run. Cases live under
-`/api/agents/:agentID/tests` (list and get are authenticated; create, update, delete and run need admin). A case body is
+`/api/agents/:agentID/tests` (list and get are authenticated; create, update, delete and run need admin, or, with workspace isolation on, a
+workspace builder who maintains the agent). A case body is
 `{ name, task, assertions, script?, dataset?, approvals? }` with at least one assertion. Assertion kinds:
 
 | Type                     | Checks                                                                                        |
@@ -1659,7 +1660,7 @@ field is the agent's name at the time, for display.
 | `GET /api/agents/:agentID/tests`                               | Saved agent test cases for one agent.                                                                                                                                                                                 |
 | `POST /api/agents/:agentID/tests`                              | Admin: create a saved test case (`AgentTest.CaseInput`, see above). Answers `201`.                                                                                                                                    |
 | `POST /api/agents/:agentID/tests/generate`                     | Admin: draft up to 10 cases from the prompt and readable knowledge (`{ count }`). Saves nothing.                                                                                                                      |
-| `POST /api/agents/suggest`                                     | Admin: propose an agent and test cases from `{ description, provider? }`, using only what the caller can use. Saves nothing.                                                                                          |
+| `POST /api/agents/suggest`                                     | Admin or builder: propose an agent from `{ description, provider? }`, or a change to `current`, using only what the caller can use. Saves nothing.                                                                    |
 | `POST /api/agents/drafts`                                      | Admin, recent sign-in: create an agent from a spec without publishing a version.                                                                                                                                      |
 | `GET /api/agents/:agentID/tests/:testID`                       | One saved agent test case.                                                                                                                                                                                            |
 | `PUT /api/agents/:agentID/tests/:testID`                       | Admin: replace a saved test case.                                                                                                                                                                                     |
@@ -1855,6 +1856,9 @@ lists and for newly created or imported resources. Someone removed from their la
 sees no catalog until invited again. A workspace admin manages that workspace’s members, teams, invites, shared connections, automation
 and write-only workspace secrets. A workspace operator reads the run audit projection, not another member’s transcript.
 Workspace builders create, draft and import agents and registry items, in Studio as through the API. Changing, publishing or proposing a change to an agent, toolbox, registry item or knowledge base also needs at least the `builder` role in its workspace. A viewer who still maintains or owns one reads it, and Studio hides its write controls. `GET /api/agents?maintained=true` keeps the agents they maintain listed while those cannot run. HTTP guardrails
+Builders also suggest and refine drafts and write and run the test cases of agents they maintain. Whatever a builder
+publishes waits for another person's approval before it is live, even while `governance.mode` is `observe`, and a
+builder cannot approve or release their own work. HTTP guardrails
 stay with install admins, because they can send admin secrets. Runs, files, approvals, connections, knowledge search
 and automation follow the same workspace boundaries. New SSO users join the default workspace as viewer. Agent and toolbox names stay unique across the install.
 

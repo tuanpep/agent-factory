@@ -11,6 +11,7 @@ import type { RunAudit } from "@xone/contracts/run-audit"
 import { RunTimeline } from "@xone/contracts/run-timeline"
 import type { Score } from "@xone/contracts/score"
 import { TokenUsage } from "@xone/contracts/token-usage"
+import type { Toolbox } from "@xone/contracts/toolbox"
 
 import { Access } from "./access"
 
@@ -19,6 +20,7 @@ export interface Sources {
   release(agentID: string, version: number): Release.Info | undefined
   /** The input names the agent declares, in the version the run used or, for a draft run, in the draft as it is now. */
   declaredInputs(agentID: string, version?: number): readonly string[]
+  toolboxName?(toolboxID: string): string | undefined
   scores(runID: string): Promise<Score.Info[]>
   evaluations(runID: string): Promise<Evaluation.Info[]>
   /** Known secret values of one run, redacted again in case one became known after the run was stored. */
@@ -86,6 +88,12 @@ async function node(sources: Sources, run: Run.Info, actor: Auth.Actor): Promise
         : [],
     ),
   )
+  // The pin each call ran under, else the one the run was accepted with.
+  const pinned = new Map(
+    events.flatMap((event) =>
+      event.type === "tool.called" && event.pin ? [[`${event.step}:${event.callID}`, event.pin] as const] : [],
+    ),
+  )
   const actions = view.trace.flatMap((item): RunAudit.Action[] => {
     if (item.kind !== "tool") return []
     const effect = effects.find((entry) => entry.step === item.step && entry.callID === item.callID)
@@ -101,6 +109,10 @@ async function node(sources: Sources, run: Run.Info, actor: Auth.Actor): Promise
         callID: item.callID,
         tool: item.tool,
         ...(item.effect ? { effect: item.effect } : {}),
+        grant: grantOf(
+          sources,
+          pinned.get(`${item.step}:${item.callID}`) ?? run.pins?.find((pin) => pin.toolName === item.tool),
+        ),
         resources: touched.get(`${item.step}:${item.callID}`) ?? [],
         ...(item.approval ? { approval: item.approval } : {}),
         ...(item.notRun ? { notRun: item.notRun } : {}),
@@ -185,6 +197,18 @@ async function node(sources: Sources, run: Run.Info, actor: Auth.Actor): Promise
     },
   }
   return { ...(Redact.value(projection, secrets) as typeof projection), children }
+}
+
+/** Read from the pins the run was accepted with, so a later change to the agent or toolbox does not rewrite it. */
+function grantOf(sources: Sources, pin: Toolbox.ToolPin | undefined): RunAudit.Grant {
+  if (!pin?.toolboxID) return { source: "platform" }
+  const name = sources.toolboxName?.(pin.toolboxID)
+  return {
+    source: "toolbox",
+    toolboxID: pin.toolboxID,
+    ...(name === undefined ? {} : { toolbox: name }),
+    ...(pin.toolboxVersion === undefined ? {} : { version: pin.toolboxVersion }),
+  }
 }
 
 /** The failed call an event stands for. A rejected key or request, or a rate limit, is not billed. */
