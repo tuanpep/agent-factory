@@ -135,6 +135,7 @@
     "historyLabel": "Lịch sử trò chuyện",
     "library": "Thư viện",
     "directory": "Danh mục",
+    "myTeam": "Nhóm của tôi",
     "inbox": "Hộp thư",
     "inboxCount": "Hộp thư, {count} đang chờ",
     "libraryRecents": "Gần đây",
@@ -445,5 +446,48 @@
     "spendAgent": "Trợ lý {name}",
     "spendDay": "{who} đã chi {spent} trong hạn mức {limit} của hôm nay.",
     "spendMonth": "{who} đã chi {spent} trong hạn mức {limit} của tháng này."
+  },
+  "Team": {
+    "title": "Nhóm của tôi",
+    "back": "Về trò chuyện",
+    "failed": "Không tải được thông tin nhóm.",
+    "loading": "Đang tải thông tin nhóm",
+    "notLead": "Bạn không làm trưởng nhóm nào.",
+    "team": "Nhóm",
+    "month": "Tháng",
+    "exceptions": "Cần chú ý",
+    "noExceptions": "Không có gì cần chú ý.",
+    "kind": {
+      "failure": "Lỗi",
+      "long_wait": "Chờ quá 4 giờ",
+      "limit": "Đã chạm giới hạn",
+      "spend": "Sắp chạm giới hạn chi tiêu"
+    },
+    "count": "{count} lần",
+    "agents": "Tác tử",
+    "noAgents": "Chưa có tác tử nào phục vụ nhóm này.",
+    "agent": "Tác tử",
+    "owner": "Người phụ trách",
+    "noOwner": "Chưa có người phụ trách",
+    "status": "Trạng thái",
+    "state": {
+      "configuring": "Đang thiết lập",
+      "probation": "Đang thử việc",
+      "active": "Đang hoạt động",
+      "paused": "Tạm dừng",
+      "suspended": "Bị đình chỉ",
+      "offboarding": "Đang ngừng",
+      "offboarded": "Đã ngừng"
+    },
+    "runs": "Lượt chạy",
+    "completed": "Hoàn thành",
+    "people": "Số người được phục vụ",
+    "toolErrors": "Lỗi công cụ",
+    "averageTime": "Thời gian trung bình",
+    "seconds": "{count} giây",
+    "before": "Tháng trước: {value}",
+    "markReviewed": "Đánh dấu đã xem xét",
+    "reviewed": "{name} đã xem xét ngày {date}",
+    "notReviewed": "Chưa xem xét"
   }
 }

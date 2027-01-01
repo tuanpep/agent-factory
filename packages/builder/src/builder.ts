@@ -90,6 +90,8 @@ import { AgentGrantStore } from "./agent-grant-store"
 import { AgentGrants } from "./agent-grants"
 import { InboxStore } from "./inbox-store"
 import { Inbox } from "./inbox"
+import { TeamView } from "./team-view"
+import { AssistantRouting } from "./assistant-routing"
 import { AccessRequestStore } from "./access-request-store"
 import { AccessRequests } from "./access-requests"
 import { AgentDirectory as AgentDirectoryView } from "./agent-directory"
@@ -1319,6 +1321,8 @@ export interface Info extends Host.Info {
     /** Puts a spending warning in the inbox of whoever is to be told. Runs and settings changes already ask for it. */
     checkSpend(): Promise<void>
   }
+  /** What a team lead sees about the agents that serve their team. */
+  teamView: ReturnType<typeof TeamView.create>
   grants: {
     mayUse(agentID: string, actor: Auth.Actor | undefined): boolean
     list(agentID: string, actor: Auth.Actor): AgentGrant.Info[] | undefined
@@ -2096,6 +2100,25 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         return agentGrants.mayUse(agentID, { id: child.userID, role }) ? undefined : "You cannot use this agent"
       },
       releaseRefusal: releaseRule.refusal,
+      delegates: AssistantRouting.create({
+        assistant: () => state.settings.defaultAgent,
+        agentIDs: () => [...specs.keys()],
+        spec: (agentID) => specs.get(agentID),
+        record: (agentID) => agentRecords.api.get(agentID),
+        resolve: agents.resolveAgentFor,
+        published: (agentID) => latestVersionOfAgent(agentID) !== undefined,
+        mayUse: (agentID, person) => agentGrants.mayUse(agentID, person),
+        refusal: (agentID, agent) =>
+          agentRecords.api.refusal(agentID, "start") ??
+          releaseRule.refusal(agentID, agent.target) ??
+          releaseRule.treeRefusal(agent),
+        person: async (userID) => {
+          if (!options.activeUser) return { id: userID, role: "contributor" }
+          const account = await options.activeUser(userID)
+          return account && { id: userID, role: account.role }
+        },
+        workspaces,
+      }),
       floor: (agent) =>
         state.settings.governance.mode === "enforce"
           ? Governance.rules(
@@ -2150,6 +2173,19 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
 
   const scoreStore = options.scores ?? ScoreStore.memory()
+  const teamView = TeamView.create({
+    workspaces: workspaces.store,
+    teams: () => workspaces.allTeams(),
+    records: () => agentRecords.api.list(),
+    grantedTo: agentGrants.grantedToTeam,
+    agentName: (agentID) => specs.get(agentID)?.name,
+    accounts: async () => (await options.listAccounts?.()) ?? [],
+    facts: runFacts.list,
+    runs,
+    spendWarnings: spend.warnings,
+    audit: auditStore,
+  })
+
   const scoring = Scores.create({
     store: scoreStore,
     runs: options.runs,
@@ -2642,6 +2678,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     portfolio,
     grants: agentGrants,
     inbox,
+    teamView,
     spend: spend.report,
     accessRequests: {
       request: async (agentID, input, actor) => {

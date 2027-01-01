@@ -1546,6 +1546,7 @@
     "skills": "Skills",
     "skillsHint": "Skills from the registry the model may load on demand.",
     "subagents": "Subagents",
+    "assistantReach": "This is the company assistant. In Chat it can also pass work to the directory agents a person may use, including these. Paused and suspended agents are left out.",
     "subagentsHint": "Agents this agent may delegate tasks to.",
     "policies": "Policies",
     "policiesHint": "Policies are merged in this order before this agent’s own rules.",
@@ -4496,6 +4497,8 @@
     "filesFailed": "Could not load files from this run.",
     "retry": "Try again",
     "run": "Run",
+    "delegatedRun": "Call to {agent}",
+    "delegatedFailed": "Could not load this call.",
     "runningChildren": "Still running: {names}",
     "waitsInServer": "This wait lives in the running server. A server restart ends it, and you then run again."
   },

@@ -1546,6 +1546,7 @@
     "skills": "Kỹ năng",
     "skillsHint": "Các kỹ năng từ Thư viện mà mô hình có thể tải khi cần.",
     "subagents": "Trợ lý phụ",
+    "assistantReach": "Đây là trợ lý của công ty. Trong Chat, trợ lý còn có thể giao việc cho các tác tử trong danh mục mà người đó được dùng, gồm các tác tử dưới đây. Tác tử đang tạm dừng hoặc bị đình chỉ sẽ không được chọn.",
     "subagentsHint": "Các trợ lý mà trợ lý này có thể giao việc.",
     "policies": "Chính sách",
     "policiesHint": "Các chính sách được hợp nhất theo thứ tự này trước các quy tắc riêng của trợ lý.",
@@ -4496,6 +4497,8 @@
     "filesFailed": "Không thể cập nhật danh sách tệp của lượt chạy này.",
     "retry": "Thử lại",
     "run": "Lượt chạy",
+    "delegatedRun": "Lượt gọi {agent}",
+    "delegatedFailed": "Không tải được lượt gọi này.",
     "runningChildren": "Đang chạy: {names}",
     "waitsInServer": "Yêu cầu đang chờ này nằm trong máy chủ đang chạy. Khởi động lại máy chủ sẽ kết thúc nó và bạn phải chạy lại."
   },
