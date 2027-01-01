@@ -1262,6 +1262,13 @@
           "recorded": "Outside agent recorded",
           "updated": "Outside agent changed",
           "removed": "Outside agent removed"
+        },
+        "project": {
+          "created": "Project created",
+          "updated": "Project updated",
+          "closed": "Project closed",
+          "member_added": "Project member added",
+          "member_removed": "Project member removed"
         }
       }
     }

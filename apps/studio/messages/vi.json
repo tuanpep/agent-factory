@@ -1262,6 +1262,13 @@
           "recorded": "Đã ghi nhận trợ lý bên ngoài",
           "updated": "Đã sửa trợ lý bên ngoài",
           "removed": "Đã xóa trợ lý bên ngoài"
+        },
+        "project": {
+          "created": "Tạo dự án",
+          "updated": "Cập nhật dự án",
+          "closed": "Đóng dự án",
+          "member_added": "Thêm thành viên dự án",
+          "member_removed": "Gỡ thành viên dự án"
         }
       }
     }
