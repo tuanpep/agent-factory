@@ -175,7 +175,7 @@ const DECISIONS = {
       scores scoreRuns scoreLabels evaluations export record updateRecord actsAsRecord confirmRecord tierRecord
       pauseRecord resumeRecord suspendRecord liftRecord shutdownRecord exposureRecord grants grant revokeGrant`,
     agentMemory: "list create update remove stats",
-    agentTest: "generate list create get update remove run runs getRun examples removeExample",
+    agentTest: "examples removeExample generate list create get update remove run runs getRun",
     trigger: "list create update remove rotate",
     agentKey: "list create revoke",
     integration: "list create revoke",
@@ -194,9 +194,10 @@ const DECISIONS = {
   filtered: {
     agent: "list directory accessRequests specs records registry tierObserve releaseObserve",
     approval: "list get approve reject",
-    audit: "toolboxCalls config runs stream",
+    // Run facts hold identifiers, fixed words, counts and times only, so a personal agent's are listed too.
+    audit: "toolboxCalls config stream runs",
     registry: "usage",
-    /** Team figures, which leave personal agents out. */
+    // Leaves personal agents out: they are never a team's.
     teamView: "led get review",
     toolbox: "get",
     catalog: "tools",
@@ -227,16 +228,14 @@ const DECISIONS = {
     integration: "status",
     channelEvents: "",
     evaluationConsent: "put",
+    // Copies an agent's definition, through the export that refuses someone else's personal agent.
+    agentTemplate: "create",
   },
   /** Knows nothing about agents. */
   none: {
     // Lists and makes only the caller's own.
     personalAgent: "list resources suggest create",
     health: "get",
-    agentTemplate: "list create remove draft",
-    directorySync: "status createCredential revokeCredential mapGroup",
-    scim: `config resourceTypes schemas users createUser user replaceUser patchUser removeUser groups createGroup group
-      replaceGroup patchGroup removeGroup`,
     apiDocument: "get",
     auth: `me login logout sessions revokeSession revokeOtherSessions password reauth mfaEnroll mfaConfirm mfaDisable
       mfaVerify passkeys passkeyRegisterOptions passkeyRegister passkeyRemove passkeySignInOptions passkeySignIn
@@ -272,6 +271,13 @@ const DECISIONS = {
     plugin: "preview apply export",
     settings: "get update ceiling setCeiling preferences updatePreferences",
     evaluationConsent: "get",
+    // A template is its own copy and names no agent.
+    agentTemplate: "list remove draft",
+    // The company directory sends people and groups, never agents.
+    directorySync: "status createCredential revokeCredential mapGroup",
+    scim: `config resourceTypes schemas users createUser user replaceUser patchUser removeUser groups createGroup group
+      replaceGroup patchGroup removeGroup`,
+    // Agents kept in other tools, typed in by an admin: none is one of ours.
     externalAgent: "list create import update remove",
   },
 } satisfies Record<string, Record<string, string>>
@@ -499,6 +505,9 @@ describe.each(STORES.flatMap(([name, stores]) => [false, true].map((isolated) =>
 
       expect((await w.admin.client.agent.personalDefinition(w.agent.id)).spec.prompt).toBe(PROMPT)
       await expect(w.bob.client.agent.personalDefinition(w.agent.id)).rejects.toMatchObject({ status: 403 })
+      await expect(
+        w.admin.client.agentTemplate.create({ agentID: w.agent.id, department: "Sales", name: "Copy" }),
+      ).rejects.toMatchObject({ status: 403 })
       const opened = (await w.admin.client.audit.config({ type: "config.agent.personal_opened" })).items
       expect(opened).toMatchObject([{ actor: w.admin.account.id, target: w.agent.id }])
 

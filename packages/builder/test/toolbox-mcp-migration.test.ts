@@ -97,6 +97,11 @@ async function seedLegacyReview(
       ${Tool.hash(options.definition)}, ${Tool.hash(current)}, ${options.state})`
 }
 
+/** Written as the legacy schema stored it: today's store names columns that schema does not have yet. */
+async function seedLegacyAgent(sql: SQL, agent: AgentSpec.Info) {
+  await sql`INSERT INTO agent (id, name, spec) VALUES (${agent.id}, ${agent.name}, ${JSON.stringify(agent)}::text::json)`
+}
+
 async function tableExists(sql: SQL, table: string) {
   const [row] = await sql`SELECT to_regclass(${table}) AS name`
   return row?.name !== null && row?.name !== undefined
@@ -165,7 +170,7 @@ test.skipIf(!url)("PostgreSQL migrates registry MCP items and agent McpRefs to p
         { toolbox: existingToolboxID, version: 3, tools: ["keep"], discover: true },
       ],
     })
-    await PostgresAgentStore.connect(sql).create(agent)
+    await seedLegacyAgent(sql, agent)
 
     await applyAll(sql)
 
@@ -266,7 +271,8 @@ test.skipIf(!url)("migrated MCP toolboxes compile and run agents from their snap
       definition: dotted,
       state: "approved",
     })
-    await PostgresAgentStore.connect(sql).create(
+    await seedLegacyAgent(
+      sql,
       AgentSpec.Info.parse({
         id: agentID,
         name: "assistant",
@@ -336,7 +342,8 @@ async function seedLegacyItemAndAgent(sql: SQL, url: string) {
     description: "Echo.",
     spec: { prefix: "echo", transport: { type: "http", url } },
   })
-  await PostgresAgentStore.connect(sql).create(
+  await seedLegacyAgent(
+    sql,
     AgentSpec.Info.parse({
       id: agentID,
       name: "assistant",

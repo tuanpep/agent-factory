@@ -235,6 +235,14 @@ export const ConfigType = z.enum([
   "config.sensitive.observed",
   "config.sensitive.redacted",
   "config.sensitive.refused",
+  "config.retention.policy_saved",
+  "config.retention.applied",
+  "config.retention.deleted",
+  "config.retention.held",
+  "config.retention.hold_placed",
+  "config.retention.hold_released",
+  "config.retention.held_opened",
+  "config.retention.replayed",
 ])
 export type ConfigType = z.infer<typeof ConfigType>
 

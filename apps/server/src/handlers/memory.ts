@@ -70,7 +70,10 @@ export function memoryHandlers(app: Builder.Info) {
     .delete(Api.routes.agentMemory.remove.path, async (c) => {
       const agentID = c.req.param("agentID")
       if (!app.agents.get(agentID)) return missingAgent()
-      const removed = await app.memory.removeShared(agentID, c.req.param("memoryID"), Middleware.actorOf(c))
+      const actor = Middleware.actorOf(c)
+      const removed = await app.retention.actingAs(actor.id, () =>
+        app.memory.removeShared(agentID, c.req.param("memoryID"), actor),
+      )
       return removed ? Http.empty() : Http.error("not_found", "No shared memory with that ID")
     })
     .get(Api.routes.memory.export.path, async (c) => {
@@ -91,7 +94,8 @@ export function memoryHandlers(app: Builder.Info) {
       return Http.json(await app.memory.updatePreferences(Middleware.actorOf(c).id, input.data))
     })
     .delete(Api.routes.memory.purge.path, async (c) => {
-      await app.memory.purgeAllOwned(Middleware.actorOf(c).id)
+      const { id } = Middleware.actorOf(c)
+      await app.retention.actingAs(id, () => app.memory.purgeAllOwned(id))
       return Http.empty()
     })
     .get(Api.routes.memory.list.path, async (c) => {
@@ -142,7 +146,7 @@ export function memoryHandlers(app: Builder.Info) {
       if (await hidden(memoryID, actor)) return missingMemory()
       const removed =
         query.data.purge === "true"
-          ? await app.memory.purgeOwned(actor.id, memoryID)
+          ? await app.retention.actingAs(actor.id, () => app.memory.purgeOwned(actor.id, memoryID))
           : await app.memory.forgetOwned(actor.id, memoryID)
       return removed ? Http.empty() : missingMemory()
     })

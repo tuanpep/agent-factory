@@ -385,6 +385,17 @@
       "agree": "Tôi đồng ý, chia sẻ",
       "shared": "Đã chia sẻ cho người xây dựng"
     },
+    "memoryRuleOff": "Quản trị viên đã tắt bộ nhớ.",
+    "memoryRuleNoPersonal": "Quản trị viên không cho phép ghi nhớ về bạn.",
+    "memoryRuleKinds": "Chỉ được ghi nhớ: {kinds}.",
+    "memoryRulePeriod": "Bộ nhớ được giữ tối đa {days} ngày.",
+    "memoryRuleBlocked": "Bộ nhớ bị tắt với: {agents}.",
+    "memoryRuleKind": {
+      "fact": "sự kiện",
+      "preference": "sở thích",
+      "episode": "chuyện đã qua",
+      "instruction": "chỉ dẫn"
+    },
     "makeAgent": "Tạo trợ lý từ trò chuyện này"
   },
   "Projects": {

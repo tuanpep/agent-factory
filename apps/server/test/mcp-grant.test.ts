@@ -180,7 +180,9 @@ test("an app token works on the MCP endpoint and nowhere else", async () => {
       return [route.key, response.status]
     }),
   )
-  expect(answers.filter(([, status]) => status !== 403)).toEqual([])
+  // A directory route knows only the SCIM credential, so to it any other one is no sign-in at all.
+  const directory = new Set(others.map((route) => route.key).filter((key) => Policy.MATRIX[key] === "directory"))
+  expect(answers.filter(([key, status]) => status !== (directory.has(String(key)) ? 401 : 403))).toEqual([])
 })
 
 test("a token that does not count is refused with a challenge", async () => {

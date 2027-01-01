@@ -73,6 +73,8 @@ import { AgentTests } from "./agent-tests"
 import { AgentDefinitions } from "./agent-definitions"
 import { RunRedaction } from "./run-redaction"
 import { RunFacts } from "./run-facts"
+import { RetentionService } from "./retention"
+import { RetentionStore } from "./retention-store"
 import { RunFactStore } from "./run-fact-store"
 import { AgentChanges } from "./agent-changes"
 import { Approvals } from "./approvals"
@@ -257,6 +259,10 @@ export interface Options {
   runFacts?: RunFactStore.Store
   /** The numbered audit stream. Defaults to memory. */
   auditStream?: AuditStreamStore.Store
+  /** The retention policy, legal holds and what they kept. Defaults to memory. */
+  retention?: RetentionStore.Store
+  /** The clock ages are counted against. Only tests set it. */
+  retentionNow?: () => number
   /** The account log, whose MCP sign-in events the auth audit export includes. */
   identityEvents?: (after?: number) => Promise<IdentityStore.StoredAuthEvent[]>
   /** Workspace, team, and membership storage. Defaults to memory. */
@@ -1283,6 +1289,8 @@ export interface Info extends Host.Info {
   defaultAgentID(): string | undefined
   /** What each finished run did, kept after its chat is deleted. */
   runFacts: Pick<ReturnType<typeof RunFacts.create>, "list" | "backfill">
+  /** The retention policy, legal holds, deletion and the memory rule. */
+  retention: RetentionService.Service
   /**
    * One run and what it delegated, explained without its inputs or payloads, as the actor may read it now. Undefined
    * when there is no such run or it is not theirs.
@@ -1633,6 +1641,26 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       connectionRecords,
       envFallback: effectiveEnvFallback,
     })
+  // Holds and the deletion list sit below every store a person or the policy deletes from.
+  const retention = RetentionService.create({
+    store: options.retention ?? RetentionStore.memory(),
+    files: options.files,
+    runs: () => recordedRuns,
+    memories: () => semanticMemory.store,
+    tests: () => rawTestStore,
+    scores: () => rawScoreStore,
+    agentIDs: async () => (await options.agents.list()).map((agent) => agent.id),
+    ...(options.artifacts ? { artifacts: options.artifacts } : {}),
+    isPersonal: (agentID) => agentMaps.personalOwners.has(agentID),
+    ...(options.activeUser
+      ? { accountActive: async (userID: string) => (await options.activeUser?.(userID)) !== undefined }
+      : {}),
+    legacyFileDays: () => state.settings.artifactRetentionDays,
+    record: (type, actor, target) => recordConfig(type, actor, target, null, null),
+    changed: () => recompile(),
+    ...(options.retentionNow ? { now: options.retentionNow } : {}),
+  })
+  await retention.refresh()
   // Every write goes through this: the API, the agent's memory tool and background extraction.
   const semanticMemory = MemorySemantic.create({
     store: options.memoryStore ?? MemoryStore.memory(),
@@ -1645,7 +1673,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       return record && apiKey !== undefined ? { baseUrl: record.info.baseUrl, apiKey } : undefined
     },
   })
-  const memoryStore = MemoryPolicy.guarded(semanticMemory.store, {
+  const memoryStore = MemoryPolicy.guarded(retention.wrapMemories(semanticMemory.store), {
+    rule: retention.memoryRule,
     keys: () => state.settings.memory.preferenceKeys,
     guards: () => [
       sensitiveData.guard,
@@ -1714,7 +1743,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const knowledgeRecords = knowledge.records
   const knowledgeCanRead = knowledge.canRead
   const secretBox = options.secretKeyring ? await SecretBox.create(options.secretKeyring) : undefined
-  const agentTestStore = options.agentTests ?? AgentTestStore.memory()
+  const rawTestStore = options.agentTests ?? AgentTestStore.memory()
+  const agentTestStore = retention.wrapTests(rawTestStore)
   const providers = await Providers.create({
     store: options.providers,
     secretBox,
@@ -1917,6 +1947,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   let writing: Promise<unknown> = Promise.resolve()
   let closed = false
   const compiler = AgentCompiler.create({
+    memoryFor: retention.memoryFor,
     options,
     definitions: agentMaps,
     parts,
@@ -2011,7 +2042,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     agent: (agentID) => agentRecords.api.get(agentID),
     settled: (by, runID, revision) => recordConfig("config.run.write_settled", by, runID, revision, null),
   })
-  const runs = runFacts.wrap(redacted)
+  const recordedRuns = runFacts.wrap(redacted)
+  const runs = retention.wrapRuns(recordedRuns)
   const platformSettings = PlatformSettings.create({
     store: options.registry,
     settings: () => state.settings,
@@ -2241,7 +2273,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     store: externalAgentStore,
     record: (type, actor, target) => recordConfig(type, actor, target, null, null),
   })
-  const scoreStore = options.scores ?? ScoreStore.memory()
+  const rawScoreStore = options.scores ?? ScoreStore.memory()
+  const scoreStore = retention.wrapScores(rawScoreStore)
   const teamView = TeamView.create({
     workspaces: workspaces.store,
     teams: () => workspaces.allTeams(),
@@ -2893,10 +2926,15 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       report: (message) => console.error(message),
     }),
     runFacts: { list: runFacts.list, backfill: runFacts.backfill },
+    retention,
     auditToolboxCalls: toolboxes.auditToolboxCalls,
     auditToolboxLifecycle: toolboxes.auditToolboxLifecycle,
     sync: (options = {}) => {
-      const next = writing.then(() => catchUp(options.force))
+      const next = writing.then(async () => {
+        // Another server may have changed the policy, which changes what agents may remember.
+        if (await retention.refresh()) agents.refresh()
+        return catchUp(options.force)
+      })
       writing = next.catch(() => undefined)
       return next
     },

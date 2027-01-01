@@ -350,6 +350,16 @@ export const MATRIX: Record<string, Policy> = {
   "audit.runs": "admin",
   "audit.stream": "admin",
 
+  "retention.get": "admin",
+  "retention.preview": "admin",
+  "retention.apply": "admin-recent",
+  "retention.holds": "admin",
+  "retention.placeHold": "admin-recent",
+  "retention.releaseHold": "admin-recent",
+  "retention.held": "admin-recent",
+  "retention.heldFile": "admin-recent",
+  "retention.memoryRule": "authenticated",
+
   "registry.list": "authenticated",
   "registry.items": "authenticated",
   "registry.create": "admin-recent",

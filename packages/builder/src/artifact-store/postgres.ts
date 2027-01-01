@@ -99,6 +99,23 @@ export function connect(sql: SQL): ArtifactStore.Store {
     })
   }
   return {
+    async inventory() {
+      const rows: (Omit<ArtifactStore.FileRef, "createdAt" | "runID" | "sessionID"> & {
+        runID: string | null
+        sessionID: string | null
+        createdAt: Date
+      })[] = await sql`SELECT id, run_id AS "runID", session_id AS "sessionID", filename,
+            size_bytes AS "sizeBytes", created_at AS "createdAt" FROM run_artifact WHERE status = 'ready'
+          UNION ALL
+          SELECT id, NULL, session_id, filename, size_bytes, created_at FROM session_file WHERE cleanup_at IS NULL
+          ORDER BY id`
+      return rows.map(({ runID, sessionID, createdAt, ...row }) => ({
+        ...row,
+        ...(runID ? { runID } : {}),
+        ...(sessionID ? { sessionID } : {}),
+        createdAt: createdAt.toISOString(),
+      }))
+    },
     async reserve(input, expiresAt) {
       const { id, runID, step, filename, mediaType, sizeBytes, digest } = input
       const callID = JSON.stringify(input.callID)

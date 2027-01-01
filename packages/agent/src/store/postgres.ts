@@ -243,6 +243,20 @@ async function bindClient(tx: SQL, input: Store.CreateInput) {
     throw new Store.DuplicateRequestError("This run ID is already bound to a run")
 }
 
+/** Deletes the matching runs and what they delegated. Refused while any of them is running. */
+async function deleteRuns(tx: SQL, roots: SQL.Query<unknown>) {
+  const doomed: { id: string; status: string }[] = await tx`WITH RECURSIVE doomed AS (
+      SELECT id, status FROM run WHERE ${roots}
+      UNION
+      SELECT r.id, r.status FROM run r JOIN doomed d ON r.parent_run_id = d.id
+    ) SELECT id, status FROM doomed ORDER BY id`
+  const active = doomed.filter((row) => row.status === "running")
+  if (active.length) throw new Store.SessionActiveError(active.map((row) => row.id))
+  await tx`DELETE FROM run
+    WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(doomed.map((row) => row.id))}::text::jsonb))`
+  return doomed.length > 0
+}
+
 export function connect(sql: SQL): Store.Store {
   return {
     async create(input) {
@@ -588,18 +602,11 @@ export function connect(sql: SQL): Store.Store {
       sql.begin(async (tx) => {
         const locked: unknown[] = await tx`SELECT id FROM session WHERE id = ${sessionID} FOR UPDATE`
         if (!locked.length) return false
-        const doomed: { id: string; status: string }[] = await tx`WITH RECURSIVE doomed AS (
-            SELECT id, status FROM run WHERE session_id = ${sessionID}
-            UNION
-            SELECT r.id, r.status FROM run r JOIN doomed d ON r.parent_run_id = d.id
-          ) SELECT id, status FROM doomed ORDER BY id`
-        const active = doomed.filter((row) => row.status === "running")
-        if (active.length) throw new Store.SessionActiveError(active.map((row) => row.id))
-        await tx`DELETE FROM run
-          WHERE id IN (SELECT jsonb_array_elements_text(${JSON.stringify(doomed.map((row) => row.id))}::text::jsonb))`
+        await deleteRuns(tx, tx`session_id = ${sessionID}`)
         await tx`DELETE FROM session WHERE id = ${sessionID}`
         return true
       }),
+    deleteRun: (runID) => sql.begin((tx) => deleteRuns(tx, tx`id = ${runID}`)),
     getTaskList: (sessionID) => readTaskList(sql, sessionID),
     saveTaskList: (sessionID, expectedRevision, value, run) =>
       sql.begin(async (tx): Promise<Store.TaskListSave> => {

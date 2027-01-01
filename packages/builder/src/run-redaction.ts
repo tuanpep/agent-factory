@@ -123,6 +123,13 @@ export function wrap(deps: Input): Store.Store {
       if (deleted) await deps.forget(runIDs)
       return deleted
     },
+    deleteRun: async (runID) => {
+      const roots = [...(await deps.runs.getRuns([runID])).values()]
+      const runIDs = (await Store.withDelegated(deps.runs, roots)).map((run) => run.id)
+      const deleted = await deps.runs.deleteRun(runID)
+      if (deleted) await deps.forget(runIDs)
+      return deleted
+    },
     renameSession: (sessionID, from, to) => {
       const values = redactionValues()
       return deps.runs.renameSession(sessionID, Redact.text(from, values), Redact.text(to, values))

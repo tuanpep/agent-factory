@@ -82,7 +82,8 @@
       "spend": "Chi tiêu",
       "directory": "Thư mục công ty",
       "portfolio": "Danh mục agent",
-      "inventory": "Danh mục trợ lý"
+      "inventory": "Danh mục trợ lý",
+      "retention": "Lưu giữ dữ liệu"
     },
     "groups": {
       "overview": "Tổng quan",
@@ -1093,7 +1094,8 @@
           "created": "Tạo nhóm",
           "member_added": "Thêm thành viên nhóm",
           "member_removed": "Gỡ thành viên nhóm",
-          "grant_changed": "Đổi quyền nhóm"
+          "grant_changed": "Đổi quyền nhóm",
+          "measures_reviewed": "Đã xem số liệu của nhóm"
         },
         "scim": {
           "credential_created": "Đã tạo khóa của thư mục công ty",
@@ -1194,7 +1196,8 @@
           "autonomy_revoked": "Người thu hồi quyền tự hành động",
           "autonomy_revoked_reversals": "Thu hồi quyền tự hành động: quá nhiều lần hoàn tác",
           "action_reversed": "Đã báo hành động bị hoàn tác",
-          "exposure_changed": "Đã đổi điểm truy cập của agent"
+          "exposure_changed": "Đã đổi điểm truy cập của agent",
+          "personal_opened": "Quản trị viên mở trợ lý cá nhân"
         },
         "trigger": {
           "created": "Tạo bộ kích hoạt",
@@ -1248,6 +1251,35 @@
           "recorded": "Đã ghi nhận trợ lý bên ngoài",
           "updated": "Đã sửa trợ lý bên ngoài",
           "removed": "Đã xóa trợ lý bên ngoài"
+        },
+        "retention": {
+          "policy_saved": "Đã lưu chính sách lưu giữ",
+          "applied": "Đã áp dụng chính sách lưu giữ",
+          "deleted": "Đã xoá dữ liệu",
+          "held": "Giữ lại dữ liệu đã xoá theo lệnh giữ pháp lý",
+          "hold_placed": "Đã đặt lệnh giữ pháp lý",
+          "hold_released": "Đã gỡ lệnh giữ pháp lý",
+          "held_opened": "Đã mở dữ liệu đang bị giữ",
+          "replayed": "Đã xoá lại sau khi khôi phục"
+        },
+        "personal_agents": {
+          "changed": "Đổi cài đặt trợ lý cá nhân"
+        },
+        "processing": {
+          "observed": "Ghi nhận nơi xử lý chưa được duyệt",
+          "refused": "Từ chối nơi xử lý"
+        },
+        "sensitive": {
+          "observed": "Ghi nhận dữ liệu cá nhân",
+          "redacted": "Đã che dữ liệu cá nhân",
+          "refused": "Từ chối dữ liệu cá nhân"
+        },
+        "project": {
+          "created": "Tạo dự án",
+          "updated": "Cập nhật dự án",
+          "closed": "Đóng dự án",
+          "member_added": "Thêm thành viên dự án",
+          "member_removed": "Gỡ thành viên dự án"
         }
       }
     }
@@ -2077,7 +2109,12 @@
       "pin": "Ghim bộ nhớ dùng chung",
       "unpin": "Bỏ ghim bộ nhớ dùng chung",
       "pinned": "Đã ghim",
-      "revision": "Phiên bản {count}"
+      "revision": "Phiên bản {count}",
+      "ruleOff": "Quản trị viên đã tắt bộ nhớ.",
+      "ruleLimits": "Quy tắc bộ nhớ của quản trị viên thắng các cài đặt này.",
+      "rulePeriod": "Bộ nhớ được giữ tối đa {number} ngày.",
+      "ruleNoPeriod": "Chưa đặt thời hạn bộ nhớ. Trợ lý dùng chung tạo sau khi có chính sách lưu giữ bị tắt bộ nhớ; trợ lý cũ vẫn giữ bộ nhớ không thời hạn.",
+      "ruleBlocked": "Quản trị viên đã tắt bộ nhớ cho {count} trợ lý."
     },
     "unpublishedChanges": "Thay đổi chưa xuất bản",
     "addSkill": "Thêm kỹ năng",
@@ -5174,6 +5211,84 @@
       "format": "Dùng mảng JSON, hoặc CSV có dòng đầu gồm name và tool, không có cột lạ.",
       "row": "Mục {row}: {problem}",
       "done": "Đã thêm {added}, cập nhật {updated}, bỏ qua {skipped}."
+    }
+  },
+  "Retention": {
+    "title": "Lưu giữ dữ liệu",
+    "description": "Một chính sách quyết định nội dung được giữ bao lâu. Không có gì bị xoá cho đến khi bạn xem trước và xác nhận, ở mỗi lần.",
+    "notChosen": "Chưa chọn thời hạn nào nên trang này không xoá gì và dữ liệu được giữ lại. Trợ lý dùng chung tạo sau khi cài bản này không có bộ nhớ cho đến khi bạn chọn số ngày lưu bộ nhớ.",
+    "legacyFiles": "Một cài đặt cũ vẫn xoá tệp sau {number} ngày. Lưu chính sách này sẽ thay thế cài đặt đó.",
+    "choose": "Chọn",
+    "deleteAfter": "Xoá sau một số ngày",
+    "keep": "Giữ không thời hạn",
+    "days": "Số ngày",
+    "classes": {
+      "chats": "Cuộc trò chuyện",
+      "runs": "Lượt chạy ngoài trò chuyện",
+      "files": "Tệp",
+      "memory": "Bộ nhớ",
+      "tests": "Kiểm thử"
+    },
+    "classHints": {
+      "chats": "Gồm lượt chạy và tệp, tính từ hoạt động cuối.",
+      "runs": "Lượt chạy từ API, trình kích hoạt và lịch.",
+      "files": "Tệp tải lên và tệp được tạo, tính từ lúc lưu.",
+      "memory": "Tính từ lần sửa cuối. Cũng là hạn muộn nhất của mục mới.",
+      "tests": "Kết quả kiểm thử trợ lý và ví dụ được chia sẻ."
+    },
+    "records": "Bản ghi lượt chạy và nhật ký kiểm toán không chứa nội dung tin nhắn. Chúng được giữ không thời hạn và không thể xoá trong Yellow Duck.",
+    "backupDays": "Thời gian giữ bản sao lưu (ngày)",
+    "backupHint": "Bản sao lưu cơ sở dữ liệu và tệp được giữ bao lâu. Nội dung đã xoá vẫn nằm trong đó đến khi hết hạn. Sau khi khôi phục cơ sở dữ liệu, các lần xoá về sau được áp dụng lại khi khởi động; đừng khôi phục lùi thư mục retention trong kho đối tượng.",
+    "memory": {
+      "title": "Trợ lý được nhớ gì",
+      "description": "Các quy tắc này thắng lựa chọn của người dùng và trợ lý. Siết chặt quy tắc cũng xoá bộ nhớ đã lưu không còn phù hợp, sau khi xem trước.",
+      "allowed": "Trợ lý được phép ghi nhớ",
+      "personal": "Bộ nhớ về một người",
+      "shared": "Bộ nhớ trợ lý dùng chung cho mọi người dùng nó",
+      "kinds": "Loại được phép lưu",
+      "blocked": "Trợ lý bị tắt bộ nhớ",
+      "kindNames": {
+        "fact": "Sự kiện",
+        "preference": "Sở thích",
+        "episode": "Chuyện đã qua",
+        "instruction": "Chỉ dẫn"
+      }
+    },
+    "preview": {
+      "title": "Những gì sẽ bị xoá lúc này",
+      "action": "Xem trước",
+      "chats": "Cuộc trò chuyện: {count}",
+      "runs": "Lượt chạy ngoài trò chuyện: {count}",
+      "files": "Tệp: {count}",
+      "memories": "Mục bộ nhớ: {count}",
+      "tests": "Kết quả kiểm thử và ví dụ: {count}",
+      "heldCopies": "Bản sao từ lệnh giữ đã gỡ: {count}",
+      "held": "Được giữ vì lệnh giữ pháp lý: {count}"
+    },
+    "apply": "Lưu và xoá",
+    "confirm": {
+      "title": "Xoá vĩnh viễn?",
+      "body": "Thao tác này lưu chính sách và xoá vĩnh viễn đúng những gì bản xem trước đã liệt kê. Không thể hoàn tác."
+    },
+    "holds": {
+      "title": "Lệnh giữ pháp lý",
+      "description": "Dữ liệu bị giữ không bị chính sách này hay chính người dùng xoá mất. Khi ai đó xoá một cuộc trò chuyện hoặc bộ nhớ đang bị giữ, chỉ người đặt lệnh còn xem được.",
+      "scope": "Giữ",
+      "kinds": {
+        "user": "Một người",
+        "agent": "Một trợ lý",
+        "session": "Một cuộc trò chuyện",
+        "all": "Tất cả"
+      },
+      "target": "Đối tượng",
+      "sessionID": "ID cuộc trò chuyện",
+      "reason": "Lý do",
+      "place": "Đặt lệnh giữ",
+      "empty": "Chưa có lệnh giữ nào.",
+      "released": "Đã gỡ",
+      "view": "Xem phần được giữ",
+      "release": "Gỡ",
+      "nothingKept": "Chưa có gì bị xoá trong lệnh giữ này."
     }
   }
 }

@@ -87,6 +87,12 @@ export interface Service extends Files.Artifacts {
   ): Promise<Artifact.Info>
   /** Removes uploaded session files and their object bytes for these sessions. */
   deleteSessions(sessionIDs: string[]): Promise<void>
+  /** Every readable file, for the retention policy. */
+  inventory(): Promise<ArtifactStore.FileRef[]>
+  /** Removes exactly these files: the object bytes first, then their index rows. Throws when that fails. */
+  discard(refs: ArtifactStore.FileRef[]): Promise<void>
+  /** The bytes of a file, whatever became of its run. */
+  bytes(ref: Pick<ArtifactStore.FileRef, "id" | "runID" | "sessionID">): Promise<Blob | undefined>
 }
 
 export class Unavailable extends Tool.Error {}
@@ -98,6 +104,8 @@ export function create(options: {
   writes: boolean | (() => boolean)
   /** Optional live age cap in days for stored artifacts and session files; unset keeps them indefinitely. */
   retentionDays?: number | (() => number | undefined)
+  /** Asked before the age limit deletes anything: true keeps every file, as a legal hold does. */
+  keep?: () => Promise<boolean>
   /** Secret for signed artifact links. Defaults to a random per-process key. */
   linkSecret?: string | Uint8Array
   /** Resolves the conversation a run belongs to; defaults to the store adapter when it can see runs. */
@@ -508,6 +516,15 @@ export function create(options: {
       await removeSessions(sessionIDs)
     },
     deleteSessions: removeSessions,
+    inventory: () => store.inventory(),
+    async discard(refs) {
+      if (!refs.length) return
+      await files.remove(refs.map(objectKey))
+      const uploads = refs.filter((ref) => !ref.runID)
+      await store.remove(refs.flatMap((ref) => (ref.runID ? [{ runID: ref.runID, id: ref.id }] : [])))
+      await store.removeSessionFiles(uploads.map((ref) => ({ sessionID: ref.sessionID!, id: ref.id })))
+    },
+    bytes: (ref) => files.get(objectKey(ref)),
   }
 
   async function sweep() {
@@ -542,7 +559,7 @@ export function create(options: {
 
   async function expire() {
     const kept = retention()
-    if (kept === undefined) return
+    if (kept === undefined || (await options.keep?.())) return
     const cutoff = Date.now() - kept
     const found = await until(AbortSignal.timeout(options.sweepMs ?? SWEEP_IO_MS), store.expired(cutoff)).catch(() => {
       report?.({ event: "cleanup_failed", category: "retention" })
@@ -603,6 +620,11 @@ function readStorage<T>(budget: AbortSignal, operation: () => Promise<T>, catego
 
 function key({ runID, id }: Scope) {
   return `artifacts/${runID}/${id}`
+}
+
+/** Where a file's bytes are: a run's artifacts under the run, uploads under the conversation. */
+function objectKey(ref: { id: string; runID?: string; sessionID?: string }) {
+  return ref.runID ? key({ runID: ref.runID, id: ref.id }) : sessionKey({ sessionID: ref.sessionID!, id: ref.id })
 }
 
 function sessionKey({ sessionID, id }: { sessionID: string; id: string }) {

@@ -45,7 +45,8 @@ export async function skillFile(bytes: Uint8Array, name: string): Promise<string
 /** `text`, and for a PDF also the text of each page, in order, so passages can say where they are. */
 export async function document(bytes: Uint8Array, name: string): Promise<{ text: string; pages?: string[] }> {
   const extension = extensionOf(name)
-  const pages = extension === "pdf" ? await pdf(bytes, name) : undefined
+  // Also by magic bytes: a PDF under another name must not reach officeparser, which would never settle.
+  const pages = extension === "pdf" || (!PLAIN.has(extension) && isPdf(bytes)) ? await pdf(bytes, name) : undefined
   const extracted = pages
     ? pages.join("\n\n")
     : PLAIN.has(extension)
@@ -58,6 +59,10 @@ export async function document(bytes: Uint8Array, name: string): Promise<{ text:
 
 function extensionOf(name: string) {
   return name.toLowerCase().split(".").at(-1) ?? ""
+}
+
+export function isPdf(bytes: Uint8Array) {
+  return new TextDecoder("latin1").decode(bytes.subarray(0, 4)) === "%PDF"
 }
 
 /** The bytes as text, when they are valid UTF-8 without NUL. */
