@@ -19,8 +19,14 @@ import { AgentPlugin } from "@xone/contracts/agent-plugin"
 import { Id } from "@xone/contracts/id"
 import { Toolbox } from "@xone/contracts/toolbox"
 
+import Ajv2020 from "ajv/dist/2020"
+
 import { httpMcp } from "../../../packages/builder/test/lib/http-mcp"
 import { Server } from "../src/server"
+// The official Agent Plugins 1.1.0 schemas, copied unchanged from github.com/agentplugins/agent-plugins-spec at
+// 3d00b03add3144cf21697ece5b233cb2af41d886 (Apache-2.0, see LICENSE.txt beside them).
+import mcpSchema from "./fixtures/agent-plugins-1.1.0/mcp.schema.json"
+import pluginSchema from "./fixtures/agent-plugins-1.1.0/plugin.schema.json"
 import { adminSession, userSession } from "./lib/client"
 
 const cleanup: (() => unknown)[] = []
@@ -74,6 +80,18 @@ async function publishAll(admin: Admin) {
     await admin.toolbox.publish(box.id)
   }
   return [...skills, ...boxes].map(({ id }) => ({ id }))
+}
+
+const ajv = new Ajv2020({ strict: false, allErrors: true })
+const schemas = { "plugin.json": ajv.compile(pluginSchema), "mcp.json": ajv.compile(mcpSchema) }
+
+/** Holds each JSON document the package has to the official schema for it. */
+function conforms(exported: AgentPlugin.Export) {
+  for (const [name, validate] of Object.entries(schemas)) {
+    if (!exported.files.some((entry) => entry.path === name)) continue
+    validate(JSON.parse(text(exported, name)))
+    expect(validate.errors ?? []).toEqual([])
+  }
 }
 
 /** The package as our own reader sees it. */
@@ -207,8 +225,16 @@ test("writes no credential, reports what it leaves out and hides what the caller
   ])
   const everything = JSON.stringify(exported) + exported.files.map((entry) => text(exported, entry.path)).join("\n")
   for (const value of [stored, "literal-header-value", query]) expect(everything).not.toContain(value)
+  conforms(exported)
   const reread = await read(exported)
   expect(reread).toMatchObject({ ok: true, invalid: [], skipped: [] })
+
+  // What the caller types about the package goes into plugin.json, so it is held to the same rule.
+  for (const typed of [{ description: `Uses ${stored}.` }, { version: stored }, { name: stored }]) {
+    const refused = await admin.plugin.export({ name: "shop", items: [{ id: orders }], ...typed }).catch(String)
+    expect(refused).toContain("secret value")
+    expect(refused).not.toContain(stored)
+  }
 
   const hidden = await admin.toolbox.create(
     Toolbox.Input.parse({
@@ -221,6 +247,7 @@ test("writes no credential, reports what it leaves out and hides what the caller
   const contributor = await userSession(origin, identity, { email: "reader@example.test" })
   const theirs = await contributor.client.plugin.export({ name: "shop", items: [{ id: hidden.id }, { id: missing }] })
   expect(theirs.files.map((entry) => entry.path)).toEqual(["plugin.json"])
+  conforms(theirs)
   expect(theirs.omitted).toEqual(
     [hidden.id, missing].map((id) => ({ id, reason: "not_found", message: "No item with that ID" })),
   )
