@@ -75,6 +75,10 @@ import { RunFactStore } from "./run-fact-store"
 import { AgentChanges } from "./agent-changes"
 import { Approvals } from "./approvals"
 import { AgentReleases } from "./agent-releases"
+import { Autonomy } from "./autonomy"
+import { AutonomyStore } from "./autonomy-store"
+import { Portfolio } from "./portfolio"
+import { TestSpendStore } from "./test-spend-store"
 import { AgentSuggestions } from "./agent-suggestion"
 import { AgentTemplates } from "./agent-templates"
 import { ChangeStore } from "./change-store"
@@ -156,6 +160,10 @@ export interface Options {
   agents: AgentStore.Store
   /** Governance records stored beside agents. Defaults to memory. */
   agentRecords?: AgentRecordStore.Store
+  /** Probations, earned grants and reversals. Defaults to memory. */
+  autonomy?: AutonomyStore.Store
+  /** What saved agent tests cost. Defaults to memory. */
+  testSpend?: TestSpendStore.Store
   /** Who may run each agent. Defaults to memory. */
   agentGrants?: AgentGrantStore.Store
   /** Per-person inbox pointers. Defaults to memory. */
@@ -295,6 +303,11 @@ function trackWrites(options: Options, changed: () => Promise<void>) {
     agentRecords: ChangeStore.tracked(
       options.agentRecords ?? AgentRecordStore.memory(),
       ["insertIfAbsent", "save", "remove"],
+      changed,
+    ),
+    autonomy: ChangeStore.tracked(
+      options.autonomy ?? AutonomyStore.memory(),
+      ["startProbation", "passProbation", "saveGrant", "addReversal", "removeAgent"],
       changed,
     ),
     agentGrants: ChangeStore.tracked(
@@ -1316,6 +1329,9 @@ export interface Info extends Host.Info {
     ): Promise<AgentGrant.Info | { errors: { path: (string | number)[]; message: string }[] } | undefined>
     revoke(agentID: string, grantID: string, actor: Auth.Actor): Promise<true | undefined>
   }
+  autonomy: Autonomy.Service["api"]
+  /** Forecast and real cost, and the adoption, quality and value of shared agents. */
+  portfolio: ReturnType<typeof Portfolio.create>
   /** Who owns which personal agent, and who may make them. */
   personalAgents: PersonalAgents.Service
   agentRecords: {
@@ -1508,7 +1524,29 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     state.settingsRevision = saved.revision
   }
   let recompile = () => {}
+  const factStore = options.runFacts ?? RunFactStore.memory()
+  const testSpend = options.testSpend ?? TestSpendStore.memory()
+  const autonomy = await Autonomy.create({
+    store: options.autonomy!,
+    facts: factStore,
+    settings: () => state.settings,
+    record: (agentID) => agentRecords.api.get(agentID),
+    compiled: (agentID) => {
+      const found = agents.ungovernedFor(agentID) ?? agents.compiledFor(agentID)
+      return (
+        found && {
+          tools: [...found.agent.tools, ...(found.agent.deferred ?? [])],
+          permission: found.agent.permission ?? {},
+        }
+      )
+    },
+    graduate: (agentID, actor) => agentRecords.graduate(agentID, actor),
+    recordConfig,
+    refresh: () => recompile(),
+    serialize,
+  })
   const agentRecords = await AgentRecords.create({
+    probation: autonomy.probation,
     store: options.agentRecords!,
     agents: options.agents,
     ...(input.listAccounts ? { listAccounts: input.listAccounts } : {}),
@@ -1882,6 +1920,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     govern: (agentID) => ({
       tier: agentRecords.api.get(agentID)?.liveTier ?? null,
       enforce: state.settings.governance.mode === "enforce",
+      earned: autonomy.earned(agentID),
     }),
     runnable: releaseRule.runnable,
   })
@@ -1913,7 +1952,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
   const runFacts = RunFacts.create({
     runs: options.runs,
-    facts: options.runFacts ?? RunFactStore.memory(),
+    facts: factStore,
     agent: (agentID) => agentRecords.api.get(agentID),
     settled: (by, runID, revision) => recordConfig("config.run.write_settled", by, runID, revision, null),
   })
@@ -2062,6 +2101,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
           ? Governance.rules(
               [...agent.tools, ...(agent.deferred ?? [])],
               agentRecords.api.get(agent.id)?.liveTier ?? null,
+              autonomy.earned(agent.id),
             )
           : {},
       answersFor: (agentID) => {
@@ -2109,8 +2149,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
   })
 
+  const scoreStore = options.scores ?? ScoreStore.memory()
   const scoring = Scores.create({
-    store: options.scores ?? ScoreStore.memory(),
+    store: scoreStore,
     runs: options.runs,
     agents: options.agents,
     spec: (agentID) => specs.get(agentID),
@@ -2128,6 +2169,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
 
   const agentTests = AgentTests.create({
+    testSpend,
     config,
     ...(options.model ? { model: options.model } : {}),
     store: agentTestStore,
@@ -2526,6 +2568,21 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     runSecretValues,
   })
 
+  const portfolio = Portfolio.create({
+    facts: factStore,
+    scores: scoreStore,
+    testSpend,
+    records: () => agentRecords.api.list(),
+    name: (agentID) => specs.get(agentID)?.name,
+    versions: async (agentID) =>
+      (await options.agents.versions(agentID)).map((record) => ({
+        version: record.version,
+        digest: record.release?.digest ?? null,
+      })),
+    reversals: autonomy.reversals,
+    requireReader: requireAgentMaintainer,
+  })
+
   await knowledge.resume()
   semanticMemory.resume()
 
@@ -2581,6 +2638,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     ...catalog.api,
     personalAgents: personal,
     agentRecords: agentRecords.api,
+    autonomy: autonomy.api,
+    portfolio,
     grants: agentGrants,
     inbox,
     spend: spend.report,
@@ -2690,6 +2749,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
 
     const previous = state.settings
     Definitions.adopt(agentMaps, nextAgents)
+    await autonomy.reload()
     await agentRecords.reload()
     await agentGrants.reload()
     await accessRequests.reload()

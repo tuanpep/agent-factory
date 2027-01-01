@@ -80,7 +80,8 @@
       "workspaceSecrets": "Workspace secrets",
       "audit": "Audit",
       "spend": "Spend",
-      "directory": "Company directory"
+      "directory": "Company directory",
+      "portfolio": "Agent portfolio"
     },
     "groups": {
       "overview": "Overview",
@@ -1184,7 +1185,12 @@
           "listed_changed": "Directory listing changed",
           "access_requested": "Access requested",
           "access_approved": "Access request approved",
-          "access_declined": "Access request declined"
+          "access_declined": "Access request declined",
+          "probation_passed": "Probation passed",
+          "autonomy_granted": "Action allowed without asking",
+          "autonomy_revoked": "Right to act alone taken back by a person",
+          "autonomy_revoked_reversals": "Right to act alone taken back: too many reversals",
+          "action_reversed": "Action reported as reversed"
         },
         "trigger": {
           "created": "Trigger created",
@@ -4880,6 +4886,79 @@
       "builder": "Builder",
       "operator": "Operator",
       "admin": "Admin"
+    }
+  },
+  "Autonomy": {
+    "title": "Acting without a person",
+    "description": "Every write asks until an approver lets one proven, reversible action run on its own.",
+    "off": "Earned autonomy is switched off, so every write asks.",
+    "probation": "On probation",
+    "probationEvidence": "{runs} of {needed} completed runs, {reversals} reversals.",
+    "graduate": "End probation",
+    "noWrites": "This agent makes no writes.",
+    "columns": {
+      "action": "Action",
+      "evidence": "Evidence",
+      "status": "Status",
+      "decide": "Decision"
+    },
+    "evidence": "{approved} of {needed} approved, {reversals} reversed",
+    "unasked": "Runs without asking",
+    "eligible": "Eligible",
+    "allow": "Let it run",
+    "allowNamed": "Let {tool} run without asking",
+    "revoke": "Take back",
+    "revokeNamed": "Make {tool} ask again",
+    "report": {
+      "action": "Reversed action",
+      "run": "Run ID",
+      "reason": "What had to be undone",
+      "send": "Report reversal"
+    },
+    "blockers": {
+      "disabled": "Switched off",
+      "not_enforced": "Governance only observes",
+      "personal": "Personal agent",
+      "probation": "On probation",
+      "inactive": "Not active",
+      "tier": "Needs risk tier 2",
+      "destructive": "Destructive: never",
+      "policy": "A policy still asks",
+      "history": "Too little history",
+      "reversals": "Too many reversals"
+    }
+  },
+  "ReleaseCosts": {
+    "title": "Cost per release",
+    "description": "Forecast from test runs beside real cost. Estimates from configured prices, never an invoice.",
+    "empty": "No releases yet.",
+    "noTests": "No priced tests",
+    "noRuns": "No runs yet",
+    "columns": {
+      "version": "Version",
+      "forecast": "Forecast per run",
+      "actual": "Real per run",
+      "runs": "Runs",
+      "total": "Real total"
+    }
+  },
+  "Portfolio": {
+    "title": "Agent portfolio",
+    "description": "Adoption, quality and value of shared agents over the last 30 days. Costs are estimates. Outcome KPIs are not recorded yet.",
+    "testCost": "Spent on tests: {value}",
+    "truncated": "Too many runs to count them all; figures cover the newest.",
+    "empty": "No shared agents yet.",
+    "feedback": "{up} up, {down} down",
+    "columns": {
+      "agent": "Agent",
+      "people": "People",
+      "runs": "Runs",
+      "completed": "Completed",
+      "feedback": "Feedback",
+      "reversals": "Reversals",
+      "actions": "Writes done",
+      "cost": "Cost",
+      "perCompleted": "Cost per completed run"
     }
   }
 }

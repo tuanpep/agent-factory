@@ -76,6 +76,7 @@ import { approvalHandlers } from "./handlers/approval"
 import { triggerHandlers } from "./handlers/trigger"
 import { integrationHandlers } from "./handlers/integration"
 import { spendHandlers } from "./handlers/spend"
+import { autonomyHandlers } from "./handlers/autonomy"
 import { usageHandlers } from "./handlers/usage"
 import { inboxHandlers } from "./handlers/inbox"
 import { waitHandlers } from "./handlers/wait"
@@ -670,6 +671,7 @@ export function create(
       .route("/", settingsHandlers(app, { holders }))
       .route("/", usageHandlers(app))
       .route("/", spendHandlers(app))
+      .route("/", autonomyHandlers(app))
       .route("/", marketplaceHandlers(app, identity))
       .route("/", toolboxHandlers(app, identity))
       .route("/", approvalHandlers(app))

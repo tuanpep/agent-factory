@@ -10,6 +10,7 @@ import { RegistryClient } from "./client/registry"
 import { RunClient } from "./client/run"
 import { WorkspaceClient } from "./client/workspace"
 import { ApprovalClient } from "./client/approval"
+import { AutonomyClient } from "./client/autonomy"
 import { ClientTransport } from "./client/transport"
 
 export { Error, type ExportedFile, type Options } from "./client/transport"
@@ -27,6 +28,7 @@ export function create(options: ClientTransport.Options = {}) {
   const run = RunClient.create(transport)
   const workspace = WorkspaceClient.create(transport)
   const approval = ApprovalClient.create(transport)
+  const autonomy = AutonomyClient.create(transport)
 
   return {
     health: platform.health,
@@ -72,6 +74,8 @@ export function create(options: ClientTransport.Options = {}) {
     wait: run.wait,
     inbox: run.inbox,
     permission: run.permission,
+    autonomy: autonomy.autonomy,
+    portfolio: autonomy.portfolio,
   }
 }
 export type Client = ReturnType<typeof create>

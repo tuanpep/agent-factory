@@ -11,6 +11,7 @@ import {
   IconUsers,
   IconUsersGroup,
   IconClipboardCheck,
+  IconChartBar,
 } from "@tabler/icons-react";
 
 import type { NavigationGroup } from "@/app/(workspace)/_components/shell-nav";
@@ -121,6 +122,11 @@ export function adminNavigation(user: NavUser): NavigationGroup[] {
           href: "/admin/spend",
           label: "spend",
           icon: IconReportMoney,
+        },
+        {
+          href: "/admin/portfolio",
+          label: "portfolio",
+          icon: IconChartBar,
         },
       ],
     },
