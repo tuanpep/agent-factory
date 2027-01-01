@@ -159,7 +159,7 @@ test("no draft a builder saves may name a toolbox or knowledge base they cannot 
   const forbidden = [
     { tools: [ref(made.secret)] },
     { knowledgeBases: [made.closed.id] },
-  ] as const
+  ]
 
   for (const extra of forbidden) {
     await expect(client.agent.createDraft({ ...allowed, ...extra })).rejects.toThrow()
