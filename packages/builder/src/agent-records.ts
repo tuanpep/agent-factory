@@ -502,6 +502,8 @@ export async function create(deps: Input) {
     if (!ownerID) return { errors: [{ path: ["ownerID"], message: "Name an owner before confirming" }] }
     const refused = await personError(ownerID, "ownerID")
     if (refused) return { errors: [refused] }
+    if (ownerID === current.backupOwnerID)
+      return { errors: [{ path: ["ownerID"], message: "The backup must be a different person" }] }
     try {
       const saved = remember(
         await deps.store.save(

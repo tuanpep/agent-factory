@@ -53,6 +53,38 @@ adapters.forEach(([name, skip, open]) => {
       }
     })
 
+    test("reads every field back as it was saved", async () => {
+      const { store, dispose } = await open()
+      try {
+        const first = proposed({ agentID: Id.create("agent"), published: true, ownerID: Id.create("user") })
+        await store.insertIfAbsent(first)
+        const at = "2026-12-31T10:00:00.000Z"
+        const full = {
+          ...first,
+          scope: "team" as const,
+          state: "paused" as const,
+          backupOwnerID: Id.create("user"),
+          teamID: Id.create("team"),
+          purpose: "Help the team.",
+          riskTier: "assisted" as const,
+          liveTier: "read-only" as const,
+          actsAs: "agent" as const,
+          principalID: Id.create("user"),
+          ownerConfirmedAt: at,
+          lastReviewedAt: at,
+          reviewDue: at,
+          lastUsedAt: at,
+          statusReason: "Held.",
+          listed: true,
+        }
+        const saved = await store.save(full, 1)
+        expect(saved).toEqual({ ...full, revision: 2 })
+        expect(await store.list()).toEqual([saved])
+      } finally {
+        await dispose()
+      }
+    })
+
     test("saves only while the revision still matches, then removes the record", async () => {
       const { store, dispose } = await open()
       try {

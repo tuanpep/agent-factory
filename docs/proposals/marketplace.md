@@ -20,15 +20,18 @@ review, and no installed copy of an agent. `marketplace_listing`, `marketplace_s
 `cursor/marketplace-custom-connections-3eee` added the connector catalog, not the agent marketplace. The missing
 work was never merged. Nothing here should be restored from another branch.
 
-Still true, and already built:
+What still applies, and is built (slice 0):
 
 - A draft run, a draft save, and a change request refuse a private toolbox the person cannot read
   (`packages/builder/test/draft-toolbox-access.test.ts`).
 - A compile error that would name a hidden tool says "A tool you may not see cannot be used"
   (`packages/builder/src/agent-preview.ts`).
+- `GET /api/catalog/tools` and its category counts leave out private toolboxes the person cannot read
+  (`catalogVisible` in `packages/builder/src/toolboxes.ts`, `apps/server/test/catalog-private.test.ts`). Built-in tools
+  stay visible. Tool names in the agent list are not filtered.
 
-Not built: the filtered tool catalog. On `dev`, `GET /api/catalog/tools` still lists tools from private
-toolboxes. That filter is AGE-91, not a finished part of slice 0.
+What the redesign replaces: sharing by copy. Listings, submission and review, installing a copy and update notices
+(slices 1 to 4) are not to be built from this document.
 
 The sections below are the paused design. Slice statuses in the table are corrected.
 
@@ -273,13 +276,13 @@ return. Copy goes in `en.json` and `vi.json`.
 
 ## Slices
 
-| #         | Slice                                                      | Done when                                                                                                                       |
-| --------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| 0 (partial) | Draft toolbox access, masked errors and a filtered catalog | Draft access and the masked compile error are in the code. The catalog filter is not; see AGE-91 |
-| 1 (not built) | Contracts and stores                                     | Both adapters pass one contract suite, including races                                                                          |
-| 2 (not built) | Submit and review                                        | API and Studio work; snapshot survives edits and deletion of its source                                                         |
-| 3 (not built) | Browse and install                                       | Two users complete submit → approve → find → install → edit → publish → run                                                     |
-| 4 (not built) | Update notices                                           | Notice, diff and separate copy                                                                                                  |
+| #             | Slice                                                      | Done when                                                                   |
+| ------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------- |
+| 0 (built)     | Draft toolbox access, masked errors and a filtered catalog | In the code; see "What the code has"                                        |
+| 1 (not built) | Contracts and stores                                       | Both adapters pass one contract suite, including races                      |
+| 2 (not built) | Submit and review                                          | API and Studio work; snapshot survives edits and deletion of its source     |
+| 3 (not built) | Browse and install                                         | Two users complete submit → approve → find → install → edit → publish → run |
+| 4 (not built) | Update notices                                             | Notice, diff and separate copy                                              |
 
 The notes that used to follow this table described slices 3 and 4 as built, including a knowledge base left out of a
 copy and an unlisted `origin` response. Those behaviors are not in the code. `packages/builder/src/marketplace.ts`

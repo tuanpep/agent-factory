@@ -20,8 +20,10 @@ import { SecretStore } from "@xone/builder/secret-store"
 import { TriggerStore } from "@xone/builder/trigger-store"
 import { Api } from "@xone/contracts/api"
 import { Client } from "@xone/contracts/client"
+import { Toolbox } from "@xone/contracts/toolbox"
 import { Trigger } from "@xone/contracts/trigger"
 
+import { DefinitionSync } from "../src/definition-sync"
 import { Server } from "../src/server"
 import { ChannelSandbox } from "./lib/channel-sandbox"
 import { ADMIN, adminSession, cookieJar, userSession } from "./lib/client"
@@ -379,7 +381,14 @@ test("another process sees a suspend, and recovery does not continue the run", a
     id: "held",
     generate: async () => {
       calls++
-      if (calls === 1) {
+      // A first step that ends leaves a checkpoint, so recovery would continue this run if nothing refused it.
+      if (calls === 1)
+        return {
+          message: { role: "assistant", content: null, toolCalls: [{ id: "c1", name: "unknown", arguments: "{}" }] },
+          finishReason: "tool_calls",
+          usage: { input: 1, output: 1, total: 2 },
+        }
+      if (calls === 2) {
         hold.resolve()
         await new Promise(() => undefined)
       }
@@ -433,11 +442,12 @@ test("another process sees a suspend, and recovery does not continue the run", a
   const run = await admin.client.run.create({ task: "hang", agentID: agent.id })
   await hold.promise
 
+  const continued = ScriptedModel.create([{ text: "should not run" }])
   const second = await Server.compose(config, {
     ...shared,
     secretStore: SecretStore.memory(),
     artifacts: Artifacts.create({ store: ArtifactStore.memory(), files, writes: true }),
-    model: ScriptedModel.create([{ text: "should not run" }]).model,
+    model: { ...continued.model, id: model.id },
   })
   cleanup.push(() => second.builder.close())
   const record = await admin.client.agent.record(agent.id)
@@ -449,9 +459,10 @@ test("another process sees a suspend, and recovery does not continue the run", a
   ).rejects.toThrow(UNAVAILABLE)
 
   dead = true
-  const before = calls
   await second.builder.engine.recover({ resume: true })
-  expect(calls).toBe(before)
+  for (let attempt = 0; attempt < 100 && (await runs.get(run.id))?.status === "running"; attempt++) await Bun.sleep(20)
+  expect(continued.requests).toHaveLength(0)
+  expect(calls).toBe(2)
   expect((await runs.get(run.id))?.status).not.toBe("running")
 })
 
@@ -477,6 +488,191 @@ test("shutdown revokes keys, keeps the record, and cannot be undone", async () =
   ).rejects.toMatchObject({ status: 400 })
   const audit = await ctx.admin.client.audit.config()
   expect(audit.items.some((item) => item.type === "config.agent.shutdown")).toBe(true)
+})
+
+test("after a suspend, the calls still waiting in the same reply are never sent", async () => {
+  const scripted = ScriptedModel.create([
+    {
+      calls: [
+        { name: "shop_place_order", arguments: { id: "1" } },
+        { name: "shop_place_order", arguments: { id: "2" } },
+      ],
+    },
+    { text: "Should not be asked." },
+  ])
+  const sent: string[] = []
+  const received = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const shop = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      sent.push(new URL(request.url).pathname)
+      received.resolve()
+      await release.promise
+      return Response.json({ ok: true })
+    },
+  })
+  cleanup.push(() => shop.stop(true))
+  const ctx = await setup(scripted.model)
+  await ctx.admin.client.settings.update({
+    ...(await ctx.admin.client.settings.get()),
+    egress: { approvedInternalHosts: ["127.0.0.1"] },
+  })
+  const box = await ctx.admin.client.toolbox.create(
+    Toolbox.Input.parse({
+      name: "shop",
+      prefix: "shop",
+      sources: [
+        {
+          type: "api",
+          id: "shop-api",
+          name: "Shop API",
+          baseUrl: `http://127.0.0.1:${shop.port}`,
+          allowHosts: ["127.0.0.1"],
+          operations: [
+            {
+              name: "place_order",
+              description: "Place one order.",
+              method: "POST",
+              path: "/orders/{id}",
+              risk: "write",
+              parameters: {
+                type: "object",
+                additionalProperties: false,
+                required: ["id"],
+                properties: { id: { type: "string" } },
+              },
+            },
+          ],
+        },
+      ],
+    }),
+  )
+  const published = await ctx.admin.client.toolbox.publish(box.id, {})
+  await ctx.admin.client.agent.saveDraft(ctx.agent.id, {
+    ...(await ctx.admin.client.agent.get(ctx.agent.id)).spec,
+    tools: [{ toolbox: box.id, version: published.publishedVersion! }],
+  })
+  await ctx.admin.client.agent.publish(ctx.agent.id, {})
+
+  const run = await ctx.admin.client.run.create({ task: "order twice", agentID: ctx.agent.id })
+  const done = ctx.admin.client.run.events(run.id, {
+    onEvent: (event) => {
+      if (event.type === "permission.asked") void ctx.admin.client.permission.reply(event.request.id, "once")
+    },
+  })
+  await received.promise
+  const record = await ctx.admin.client.agent.record(ctx.agent.id)
+  await ctx.admin.client.agent.suspendRecord(ctx.agent.id, { reason: REASON, expectedRevision: record.revision })
+  release.resolve()
+  await done
+
+  expect(sent).toEqual(["/orders/1"])
+  expect(scripted.requests).toHaveLength(1)
+  expect(await ctx.admin.client.run.get(run.id)).toMatchObject({ status: "blocked", answer: UNAVAILABLE })
+})
+
+test("a suspended parent's child run makes no further model or tool call", async () => {
+  const held = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let calls = 0
+  const model: Model.Info = {
+    id: "held",
+    generate: async () => {
+      calls++
+      const reply = (name: string, args: object) => ({
+        message: {
+          role: "assistant" as const,
+          content: null,
+          toolCalls: [{ id: `call-${calls}`, name, arguments: JSON.stringify(args) }],
+        },
+        finishReason: "tool_calls" as const,
+        usage: { input: 1, output: 1, total: 2 },
+      })
+      if (calls === 1) return reply("task", { agent: "helper", description: "work", prompt: "Go." })
+      if (calls === 2) {
+        held.resolve()
+        await release.promise
+        return reply("get_current_time", {})
+      }
+      return {
+        message: { role: "assistant", content: "Should not be asked.", toolCalls: undefined },
+        finishReason: "stop",
+        usage: { input: 1, output: 1, total: 2 },
+      }
+    },
+  }
+  const ctx = await setup(model)
+  const helper = await ctx.admin.client.agent.create({ name: "helper", prompt: "Help.", mode: "subagent" })
+  await ctx.admin.client.agent.saveDraft(ctx.agent.id, {
+    ...(await ctx.admin.client.agent.get(ctx.agent.id)).spec,
+    subagents: [helper.id],
+  })
+  await ctx.admin.client.agent.publish(ctx.agent.id, {})
+  const run = await ctx.admin.client.run.create({ task: "delegate", agentID: ctx.agent.id })
+  const done = ctx.admin.client.run.events(run.id, {
+    onEvent: (event) => {
+      if (event.type === "permission.asked") void ctx.admin.client.permission.reply(event.request.id, "once")
+    },
+  })
+  await held.promise
+  const record = await ctx.admin.client.agent.record(ctx.agent.id)
+  await ctx.admin.client.agent.suspendRecord(ctx.agent.id, { reason: REASON, expectedRevision: record.revision })
+  release.resolve()
+  await done
+
+  expect(calls).toBe(2)
+  expect(await ctx.admin.client.run.get(run.id)).toMatchObject({ status: "blocked" })
+})
+
+test("another process picks up a suspend within seconds without being asked", async () => {
+  const ctx = await setup()
+  const second = await Server.compose(ctx.config, {
+    ...ctx.shared,
+    changes: ctx.shared.changes,
+    secretStore: SecretStore.memory(),
+    artifacts: Artifacts.create({ store: ArtifactStore.memory(), files: ctx.shared.files, writes: true }),
+    model: ctx.model,
+  })
+  const stop = DefinitionSync.keep(second.builder.sync)
+  cleanup.push(
+    () => second.builder.close(),
+    () => stop(),
+  )
+  expect(second.builder.agentRecords.refusal(ctx.agent.id, "start")).toBeUndefined()
+  const record = await ctx.admin.client.agent.record(ctx.agent.id)
+  await ctx.admin.client.agent.suspendRecord(ctx.agent.id, { reason: REASON, expectedRevision: record.revision })
+
+  const deadline = Date.now() + DefinitionSync.INTERVAL_MS * 2
+  while (!second.builder.agentRecords.refusal(ctx.agent.id, "continue") && Date.now() < deadline) await Bun.sleep(50)
+  expect(second.builder.agentRecords.refusal(ctx.agent.id, "continue")).toBe(UNAVAILABLE)
+})
+
+test("only an admin lifts or shuts down, and each action is audited", async () => {
+  const ctx = await setup()
+  const ada = await userSession(ctx.url, ctx.identity, { email: "ada@example.test", name: "Ada" })
+  const record = await ctx.admin.client.agent.record(ctx.agent.id)
+  const owned = await ctx.admin.client.agent.updateRecord(ctx.agent.id, {
+    ownerID: ada.account.id,
+    expectedRevision: record.revision,
+  })
+  const suspended = await ctx.admin.client.agent.suspendRecord(ctx.agent.id, {
+    reason: REASON,
+    expectedRevision: owned.revision,
+  })
+  const input = { reason: REASON, expectedRevision: suspended.revision }
+  await expect(ada.client.agent.liftRecord(ctx.agent.id, input)).rejects.toMatchObject({ status: 403 })
+  await expect(ada.client.agent.shutdownRecord(ctx.agent.id, input)).rejects.toMatchObject({ status: 403 })
+  await expect(ada.client.agent.pauseRecord(ctx.agent.id, input)).rejects.toMatchObject({ status: 400 })
+  const lifted = await ctx.admin.client.agent.liftRecord(ctx.agent.id, input)
+  await ctx.admin.client.agent.shutdownRecord(ctx.agent.id, { reason: REASON, expectedRevision: lifted.revision })
+
+  const audit = await ctx.admin.client.audit.config()
+  const actions = audit.items.filter((item) => item.target === ctx.agent.id && item.actor === ctx.admin.account.id)
+  expect(actions.map((item) => item.type)).toEqual(
+    expect.arrayContaining(["config.agent.suspended", "config.agent.lifted", "config.agent.shutdown"]),
+  )
 })
 
 async function mcpCall(ctx: Ctx, name: string, args: object) {
