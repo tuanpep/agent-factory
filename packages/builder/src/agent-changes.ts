@@ -32,6 +32,7 @@ export interface Input {
   requireAgentMaintainer: (agentID: string, actor: Auth.Actor) => void
   requireAgentRead: (agentID: string, actor: Auth.Actor) => void
   versionRecordOfAgent: (agentID: string, version: number) => AgentStore.VersionRecord | undefined
+  nameTaken: (agentID: string, name: string) => boolean
   latestVersionOfAgent: (agentID: string) => AgentStore.VersionRecord | undefined
   foreignReferences: (spec: AgentSpecContract.Info, workspaceID: string) => FieldError[]
   unusableReferences: (
@@ -84,7 +85,7 @@ export interface Input {
 export function create(deps: Input) {
   const { workspaces, compile, switchApprovals, serialize, refresh } = deps
   const { requireAgentMaintainer, requireAgentRead, versionRecordOfAgent, latestVersionOfAgent } = deps
-  const { foreignReferences, unusableReferences, dependentFailure, freeze, draftConflict } = deps
+  const { nameTaken, foreignReferences, unusableReferences, dependentFailure, freeze, draftConflict } = deps
   const { publishLabels, autoPromote, publishVersionFor } = deps
   const { specs, specRevisions, agentMaintainers, agentChanges } = deps.definitions
 
@@ -126,7 +127,11 @@ export function create(deps: Input) {
 
   async function readable(id: string, actor?: Auth.Actor) {
     if (specs.has(id)) {
-      if (actor) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+      if (actor) {
+        if (Access.hiddenFrom(deps.definitions.personalOwners.get(id), actor.id))
+          throw new Access.ForbiddenError("No agent with that ID")
+        Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+      }
       return true
     }
     return Boolean(actor && Access.isAdmin(actor) && (await deps.store.versions(id)).length)
@@ -220,8 +225,7 @@ export function create(deps: Input) {
     const errors: FieldError[] = [...AgentSpecContract.boundViolations(spec)]
     const foreign = foreignReferences(spec, workspaces.workspaceOf("agent", spec.id))
     if (foreign.length) return [...errors, ...foreign]
-    const others = [...specs.values()].filter((other) => other.id !== spec.id)
-    if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
+    if (nameTaken(spec.id, spec.name))
       errors.push({ path: ["name"], message: `An agent named '${spec.name}' already exists` })
     const result = compile(spec)
     if ("errors" in result) errors.push(...result.errors)

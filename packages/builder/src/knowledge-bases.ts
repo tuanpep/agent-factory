@@ -6,6 +6,7 @@ import type { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
 import { Knowledge } from "@xone/contracts/knowledge"
+import { Provider } from "@xone/contracts/provider"
 import type { Settings } from "@xone/contracts/settings"
 import type { Native } from "@xone/tools/native"
 
@@ -18,9 +19,11 @@ import { KnowledgeFiles } from "./knowledge-files"
 import { KnowledgeIndex } from "./knowledge-index"
 import type { KnowledgeStore } from "./knowledge-store"
 import type { Ocr } from "./ocr"
+import type { Processing } from "./processing"
 import { DoclingOcr } from "./ocr/docling"
 import { Reranker } from "./reranker"
 import { HttpReranker } from "./reranker/http"
+import type { SensitiveData } from "./sensitive-data"
 
 /** Everything knowledge needs from the Builder. Functions are read at call time, so settings and providers stay live. */
 export interface Input {
@@ -36,6 +39,8 @@ export interface Input {
   reranker: () => Settings.Info["knowledge"]["reranker"]
   ocr: () => Settings.Info["knowledge"]["ocr"]
   approvedInternalHosts: () => readonly string[]
+  processing: Processing.Service
+  sensitiveData: Pick<SensitiveData.Service, "screen" | "stored">
   resolveSecret: (name: string) => Promise<string | undefined>
   /** A model provider with a usable API key. */
   provider: (id: string) => { baseUrl?: string; apiKey: string } | undefined
@@ -94,8 +99,20 @@ export async function create(deps: Input) {
       ocr && cause instanceof Extract.NoText ? { text: "", pages: [] } : (cause as Error),
     )
     if (extracted instanceof Error) return { errors: [{ path: ["file"], message: extracted.message }] }
+    const screened = await screenUpload(extracted.pages ?? [extracted.text])
+    if ("refused" in screened) return { errors: [{ path: ["file"], message: screened.refused }] }
+    const text = screened.changed ? screened.pages.join("\n\n") : extracted.text
+    // A text file is kept redacted too; another format keeps its original, which search and reads never show.
+    const bytes =
+      screened.changed && /\.(txt|md|markdown|csv|json)$/i.test(upload.name)
+        ? new TextEncoder().encode(text)
+        : upload.bytes
     const context = deps.context()
-    const chunks = passages(extracted.pages ?? extracted.text, upload.name, context)
+    const chunks = passages(
+      screened.changed ? (extracted.pages ? screened.pages : text) : (extracted.pages ?? extracted.text),
+      upload.name,
+      context,
+    )
     const background = ocr || configuredEmbedder() !== undefined
     const document: Knowledge.Document = {
       id: Id.create("knowledgeDocument"),
@@ -103,14 +120,14 @@ export async function create(deps: Input) {
       name: upload.name,
       contentType: upload.contentType,
       sizeBytes: upload.bytes.byteLength,
-      chars: extracted.text.length,
+      chars: text.length,
       chunks: chunks.length,
       uploadedAt: new Date().toISOString(),
       revision: KnowledgeIndex.revision(upload.bytes),
       indexVersion: KnowledgeIndex.version(context),
       ...(background ? { indexing: "running" as const } : {}),
     }
-    await KnowledgeFiles.put(deps.files, document, upload.bytes, extracted.text)
+    await KnowledgeFiles.put(deps.files, document, bytes, text)
     try {
       await store.addDocument(document, chunks)
     } catch (cause) {
@@ -121,6 +138,16 @@ export async function create(deps: Input) {
     if (updated) records.set(base.id, updated)
     if (background) enqueue(document.id)
     return { document }
+  }
+  /** The pages of a new document under the sensitive data policy. */
+  const screenUpload = async (
+    pages: string[],
+  ): Promise<{ refused: string } | { pages: string[]; changed: boolean }> => {
+    const screened = await Promise.all(pages.map((page) => deps.sensitiveData.screen("upload", page)))
+    const refused = screened.find((entry) => "refused" in entry)
+    if (refused && "refused" in refused) return { refused: refused.refused }
+    const next = screened.map((entry) => ("content" in entry ? entry.content : ""))
+    return { pages: next, changed: next.some((page, index) => page !== pages[index]) }
   }
   /** Documents waiting for OCR or vectors, one at a time so uploads do not crowd the services. */
   const queued = new Set<string>()
@@ -177,20 +204,22 @@ export async function create(deps: Input) {
       { name: "original.pdf", bytes: new Uint8Array(await original.arrayBuffer()) },
       shutdown.signal,
     )
-    const text = read.join("\n\n").trim()
-    if (!text) throw new Error("The OCR service found no text in the document")
+    if (!read.join("").trim()) throw new Error("The OCR service found no text in the document")
+    const screened = await screenUpload(read)
+    if ("refused" in screened) throw new Error(screened.refused)
+    const text = screened.pages.join("\n\n").trim()
     await deps.serialize(async () => {
       const document = await store.getDocument(documentID)
       if (stopped || document?.indexing !== "running") return
       const context = deps.context()
-      const chunks = passages(read, document.name, context)
+      const chunks = passages(screened.pages, document.name, context)
       await deps.files.put(KnowledgeFiles.keys(document)[1], text, KnowledgeFiles.TEXT_TYPE)
       await store.replaceChunks(
         { ...document, chars: text.length, chunks: chunks.length, indexVersion: KnowledgeIndex.version(context) },
         chunks,
       )
       // Last, so a process that dies before this reads the document again.
-      await KnowledgeFiles.putPages(deps.files, document, read)
+      await KnowledgeFiles.putPages(deps.files, document, screened.pages)
     })
   }
   /** The stored original of a PDF, the only kind with pages; nothing for other documents. */
@@ -207,6 +236,7 @@ export async function create(deps: Input) {
       url,
       ...(apiKeyRef === undefined ? {} : { apiKey: () => secretValue(apiKeyRef) }),
       approvedInternalHosts: deps.approvedInternalHosts(),
+      gate: deps.processing.gate("ocr"),
       timeoutMs,
     })
   const secretValue = async (name: string) => {
@@ -273,6 +303,7 @@ export async function create(deps: Input) {
         const current = await deps.currentProvider(setting.provider)
         if (current.apiKey !== apiKey || current.baseURL !== baseUrl)
           throw new Error("The embedding provider changed; try again")
+        deps.processing.check("embedding", Provider.endpoint({ baseUrl }))
         return adapter.embed(texts)
       },
     }
@@ -286,6 +317,12 @@ export async function create(deps: Input) {
    * already extracted. Undefined keeps the passages a document has, as for a scan nothing has read yet.
    */
   const source = async (document: Knowledge.Document): Promise<string | string[] | undefined> => {
+    const raw = await unscreened(document)
+    // Documents taken in before the policy was enforced are redacted when they are read again.
+    if (Array.isArray(raw)) return Promise.all(raw.map(deps.sensitiveData.stored))
+    return raw === undefined ? undefined : deps.sensitiveData.stored(raw)
+  }
+  const unscreened = async (document: Knowledge.Document): Promise<string | string[] | undefined> => {
     const read = await KnowledgeFiles.pages(deps.files, document)
     if (read) return read
     const original = document.chunks ? await pdfOriginal(document) : undefined
@@ -346,6 +383,7 @@ export async function create(deps: Input) {
       model,
       ...(apiKeyRef === undefined ? {} : { apiKey: () => secretValue(apiKeyRef) }),
       approvedInternalHosts: deps.approvedInternalHosts(),
+      gate: deps.processing.gate("reranking"),
       timeoutMs,
     })
     const text = (hit: Knowledge.Hit) =>

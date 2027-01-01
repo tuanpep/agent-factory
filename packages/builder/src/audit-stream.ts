@@ -85,7 +85,10 @@ function fromAccount(record: ReturnType<typeof AuditReport.oauthRecords>[number]
   }
 }
 
-/** The facts of one run as records: the run, its calls, the decisions about them and its writes. */
+/**
+ * The facts of one run as records: the run, its calls, the decisions about them and its writes. A personal agent's
+ * records say that something was done, not which tool: its tool names tell what the owner worked on.
+ */
 function fromFact(fact: RunFact.Info): Entry[] {
   const base = {
     actor: fact.userID ?? null,
@@ -94,6 +97,8 @@ function fromFact(fact: RunFact.Info): Entry[] {
     agentID: fact.agentID,
   }
   const iso = (time: string) => new Date(time).toISOString()
+  const personal = fact.scope === "personal"
+  const tool = (name: string) => (personal ? "private" : name)
   return [
     {
       ...base,
@@ -121,15 +126,14 @@ function fromFact(fact: RunFact.Info): Entry[] {
       time: iso(action.time),
       category: "tool_call",
       action: "tool.called",
-      target: action.tool,
+      target: tool(action.tool),
       result: action.approval === "denied" || action.approval === "rejected" ? "denied" : action.outcome,
       detail: defined({
         step: action.step,
         effect: action.effect,
         approval: action.approval,
         notRun: action.notRun,
-        toolboxID: action.toolboxID,
-        toolboxVersion: action.toolboxVersion,
+        ...(personal ? {} : { toolboxID: action.toolboxID, toolboxVersion: action.toolboxVersion }),
         effectID: action.effectID,
         childRunID: action.childRunID,
       }),
@@ -142,7 +146,7 @@ function fromFact(fact: RunFact.Info): Entry[] {
       action: `approval.${approval.status}`,
       // Who decided. The person the run was for is in `detail.askedFor`.
       actor: approval.decidedBy ?? null,
-      target: approval.tool,
+      target: tool(approval.tool),
       result: approval.status === "resolved" ? "ok" : approval.status === "pending" ? "unknown" : "denied",
       detail: defined({
         approvalID: approval.id,
@@ -159,7 +163,7 @@ function fromFact(fact: RunFact.Info): Entry[] {
       category: "write",
       action: write.reconciliation ? "write.settled" : `write.${write.state}`,
       actor: write.reconciliation?.by ?? base.actor,
-      target: write.tool,
+      target: tool(write.tool),
       result:
         write.reconciliation?.outcome === "applied" || write.state === "succeeded"
           ? "ok"

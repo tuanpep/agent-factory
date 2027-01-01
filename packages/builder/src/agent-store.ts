@@ -1,6 +1,7 @@
 export * as AgentStore from "./agent-store"
 
 import type { AgentRelease } from "@xone/contracts/agent-release"
+import type { AgentTemplate } from "@xone/contracts/agent-template"
 import { AgentSpec } from "@xone/contracts/agent-spec"
 import type { Change } from "@xone/contracts/change"
 import type { Memory } from "@xone/contracts/memory"
@@ -83,7 +84,10 @@ export interface Store {
   list(): Promise<AgentSpec.Info[]>
   /** The same definitions with the optimistic revision each was read at. */
   entries(): Promise<Revision.Entry<AgentSpec.Info>[]>
-  create(spec: AgentSpec.Info): Promise<Revision.Entry<AgentSpec.Info>>
+  /** `personalOwnerID` makes it a personal agent, whose name is unique only among that person's. */
+  create(spec: AgentSpec.Info, personalOwnerID?: string): Promise<Revision.Entry<AgentSpec.Info>>
+  /** Each personal agent and its owner, retired ones included: their runs stay private. */
+  personalOwners(): Promise<[agentID: string, ownerID: string][]>
   /** Compare-and-swap on `expectedRevision`; throws `Revision.ConflictError` with the latest entry when stale. */
   update(spec: AgentSpec.Info, expectedRevision: number): Promise<Revision.Entry<AgentSpec.Info>>
   /** Saves the draft spec without publishing a version. Compare-and-swap when `expectedRevision` is given. */
@@ -136,6 +140,11 @@ export interface Store {
   /** Newest first. */
   releaseReports(agentID: string): Promise<AgentRelease.Report[]>
   releaseReport(agentID: string, id: string): Promise<AgentRelease.Report | undefined>
+  /** Agent templates, oldest first. They belong to no agent and outlive the one they were copied from. */
+  templates(): Promise<AgentTemplate.Record[]>
+  createTemplate(template: AgentTemplate.Record): Promise<void>
+  /** False when there is no such template. */
+  removeTemplate(id: string): Promise<boolean>
   /** Stored maintainers for one agent, oldest first by list order. */
   maintainers(agentID: string): Promise<string[]>
   /** Replaces an agent's maintainers. */
@@ -242,8 +251,10 @@ export function memory(): Store {
   const changeRecords = new Map<string, ChangeRequestRecord>()
   const movements = new Map<string, AgentRelease.Movement[]>()
   const releasePolicies = new Map<string, AgentRelease.Policy>()
+  const templateRecords = new Map<string, AgentTemplate.Record>()
   const reports = new Map<string, AgentRelease.Report[]>()
   const retired = new Set<string>()
+  const owners = new Map<string, string>()
   const editorLog = new Map<string, Editor[]>()
   const live = (id: string) => records.has(id) && !retired.has(id)
   const clone = (entry: { value: AgentSpec.Info; revision: number }): Revision.Entry<AgentSpec.Info> => ({
@@ -272,7 +283,9 @@ export function memory(): Store {
     list: async () =>
       [...records.entries()].filter(([id]) => !retired.has(id)).map(([, entry]) => structuredClone(entry.value)),
     entries: async () => [...records.entries()].filter(([id]) => !retired.has(id)).map(([, entry]) => clone(entry)),
-    async create(spec) {
+    personalOwners: async () => [...owners],
+    async create(spec, personalOwnerID) {
+      if (personalOwnerID) owners.set(spec.id, personalOwnerID)
       const now = new Date().toISOString()
       const entry = { value: structuredClone(spec), revision: 1, createdAt: now, updatedAt: now }
       records.set(spec.id, entry)
@@ -447,6 +460,12 @@ export function memory(): Store {
       return AgentSpec.LabelTarget.parse({ label, version })
     },
     releaseHistory: async (agentID) => structuredClone(movements.get(agentID) ?? []),
+    templates: async () =>
+      [...templateRecords.values()]
+        .toSorted((a, b) => a.id.localeCompare(b.id))
+        .map((record) => structuredClone(record)),
+    createTemplate: async (record) => void templateRecords.set(record.id, structuredClone(record)),
+    removeTemplate: async (id) => templateRecords.delete(id),
     releasePolicy: async (agentID) => structuredClone(releasePolicies.get(agentID)),
     async saveReleasePolicy(agentID, policy) {
       if (policy) releasePolicies.set(agentID, structuredClone(policy))

@@ -3,9 +3,10 @@ export * as PostgresAgentTestStore from "./postgres"
 import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { AgentTest } from "@xone/contracts/agent-test"
+import { SharedExample } from "@xone/contracts/shared-example"
 import { SQL } from "bun"
 
-import { DEFAULT_KEEP_LAST, retainCount, type CreateRunOptions, type Store } from "../agent-test-store"
+import { DEFAULT_KEEP_LAST, MAX_EXAMPLES, retainCount, type CreateRunOptions, type Store } from "../agent-test-store"
 
 const STEPS = [
   `CREATE TABLE agent_test_case (
@@ -26,6 +27,12 @@ const STEPS = [
     );
     CREATE INDEX agent_test_run_case ON agent_test_run (case_id, created_at DESC, id DESC);
     CREATE INDEX agent_test_run_agent ON agent_test_run (agent_id, id);`,
+  `CREATE TABLE agent_shared_example (
+      id       TEXT COLLATE "C" PRIMARY KEY,
+      agent_id TEXT COLLATE "C" NOT NULL,
+      info     JSONB NOT NULL
+    );
+    CREATE INDEX agent_shared_example_agent ON agent_shared_example (agent_id, id DESC);`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent_test", steps: STEPS }
@@ -125,7 +132,29 @@ export function connect(sql: SQL): Store {
         RETURNING id`
       return rows.length > 0 ? run : undefined
     },
+    async listExamples(agentID) {
+      const rows = await sql<CaseRow[]>`SELECT info::text AS info FROM agent_shared_example
+        WHERE agent_id = ${agentID} ORDER BY id DESC`
+      return rows.map((row) => SharedExample.Info.parse(JSON.parse(row.info)))
+    },
+    async createExample(example) {
+      await sql`INSERT INTO agent_shared_example (id, agent_id, info)
+        VALUES (${example.id}, ${example.agentID}, ${JSON.stringify(example)}::text::jsonb)`
+      await sql`DELETE FROM agent_shared_example
+        WHERE agent_id = ${example.agentID}
+          AND id NOT IN (
+            SELECT id FROM agent_shared_example WHERE agent_id = ${example.agentID}
+            ORDER BY id DESC LIMIT ${MAX_EXAMPLES}
+          )`
+      return example
+    },
+    async removeExample(agentID, exampleID) {
+      const rows: unknown[] = await sql`DELETE FROM agent_shared_example
+        WHERE agent_id = ${agentID} AND id = ${exampleID} RETURNING id`
+      return rows.length > 0
+    },
     async removeForAgent(agentID) {
+      await sql`DELETE FROM agent_shared_example WHERE agent_id = ${agentID}`
       await sql`DELETE FROM agent_test_case WHERE agent_id = ${agentID}`
     },
     close: async () => {},

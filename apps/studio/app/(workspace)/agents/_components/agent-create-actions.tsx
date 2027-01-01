@@ -26,6 +26,9 @@ export function AgentCreateActions() {
         >
           {t("manifest.open")}
         </Button>
+        <Button component={Link} href="/agents/templates" variant="default">
+          {t("templates.open")}
+        </Button>
         <Button component={Link} href="/agents/draft" variant="default">
           {t("suggest.open")}
         </Button>

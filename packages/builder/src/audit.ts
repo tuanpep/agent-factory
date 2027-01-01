@@ -90,7 +90,8 @@ export async function auth(
 
 /**
  * Configuration audit export from the append-only store, newest first. Filters by actor, type, target and time range.
- * Records carry identifiers, version and content hash only; values and secrets never enter the store.
+ * Records carry identifiers, version and content hash, and for a few settings their old and new values. Content and
+ * secrets never enter the store.
  */
 export async function config(store: AuditStore.Store, query: Audit.ConfigQuery = {}): Promise<Audit.ConfigExport> {
   const parsed = Audit.ConfigQuery.parse(query)
@@ -117,6 +118,7 @@ export async function config(store: AuditStore.Store, query: Audit.ConfigQuery =
     version: record.version,
     hash: record.hash,
     ...(record.contributors ? { contributors: record.contributors } : {}),
+    ...(record.change ? { change: record.change } : {}),
   }))
   return { generatedAt: new Date().toISOString(), items, truncated }
 }
@@ -129,6 +131,8 @@ export async function toolboxCalls(
   runs: Store.Store,
   query: Audit.Query = {},
   secrets: readonly string[] | ((call: Audit.Call) => readonly string[]) = [],
+  /** Runs left out of the trail: a personal agent's calls name what its owner worked on. */
+  hidden: (agentID: string) => boolean = () => false,
 ): Promise<Audit.Export> {
   const parsed = Audit.Query.parse(query)
   const from = parsed.from === undefined ? undefined : Date.parse(parsed.from)
@@ -137,7 +141,7 @@ export async function toolboxCalls(
     parsed.runID
       ? [await runs.get(parsed.runID)].filter((run): run is NonNullable<typeof run> => run !== undefined)
       : await runs.list(MAX_RUNS)
-  ).filter((run) => parsed.origin === undefined || run.origin?.kind === parsed.origin)
+  ).filter((run) => !hidden(run.agentID) && (parsed.origin === undefined || run.origin?.kind === parsed.origin))
   const calls: Audit.Call[] = []
   for (const run of candidates) {
     const events = await runs.events(run.id)

@@ -19,6 +19,7 @@ import { PostgresChangeStore } from "@xone/builder/change-store/postgres"
 import { PostgresChannelStore } from "@xone/builder/channel-store/postgres"
 import { S3FileStore } from "@xone/builder/file-store/s3"
 import { PostgresConnectionStore } from "@xone/builder/connection-store/postgres"
+import { PostgresDirectoryStore } from "@xone/builder/directory-store/postgres"
 import { PostgresIdentityStore } from "@xone/builder/identity-store/postgres"
 import { PostgresKnowledgeStore } from "@xone/builder/knowledge-store/postgres"
 import { Mailer } from "@xone/builder/mailer"
@@ -74,6 +75,7 @@ const adapters = [
   PostgresWorkspaceStore,
   PostgresPushStore,
   PostgresRunFactStore,
+  PostgresDirectoryStore,
   PostgresAuditStreamStore,
 ] as const
 await Migrations.applyAll(
@@ -109,6 +111,7 @@ const [
   workspaceAdapter,
   pushAdapter,
   runFactAdapter,
+  directoryAdapter,
   auditStreamAdapter,
 ] = adapters
 const runs = runAdapter.connect(sql)
@@ -136,6 +139,7 @@ const connections = connectionAdapter.connect(sql)
 const workspaceStore = workspaceAdapter.connect(sql)
 const pushStore = pushAdapter.connect(sql)
 const runFacts = runFactAdapter.connect(sql)
+const directoryStore = directoryAdapter.connect(sql)
 const auditStream = auditStreamAdapter.connect(sql)
 const secretKeyring = await Bootstrap.secretKeyring(process.env).catch((cause: unknown) => {
   console.error("Invalid secret keyring configuration:", cause instanceof Error ? cause.message : cause)
@@ -185,6 +189,7 @@ const application = await Server.compose(config, {
   connections,
   workspaceStore,
   runFacts,
+  directoryStore,
   auditStream,
   files,
   artifacts,
@@ -197,6 +202,7 @@ const telemetry = Telemetry.start(application.builder.engine, Telemetry.fromEnv(
   scores: application.builder.scores,
   providers: application.builder.providers,
   settings: application.builder.settings,
+  content: (endpoint) => application.builder.processing.allows("telemetry", endpoint),
 })
 const app = application.builder
 activeApp = app

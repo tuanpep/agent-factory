@@ -10,6 +10,7 @@ it("shows an install admin the company controls", () => {
   ).toEqual([
     "/admin/approvals",
     "/admin/users",
+    "/admin/directory",
     "/admin/providers",
     "/admin/agents",
     "/admin/ceiling",

@@ -104,16 +104,22 @@ export function RegistryPage() {
     {
       key: "name",
       header: t("columns.name"),
-      render: (row) => (
-        <Text
-          size="sm"
-          fw={600}
-          component={Link}
-          href={`/agents/${row.agentID}`}
-        >
-          {row.name}
-        </Text>
-      ),
+      render: (row) =>
+        // Someone else's personal agent cannot be opened from here.
+        row.scope === "personal" ? (
+          <Text size="sm" fw={600}>
+            {row.name}
+          </Text>
+        ) : (
+          <Text
+            size="sm"
+            fw={600}
+            component={Link}
+            href={`/agents/${row.agentID}`}
+          >
+            {row.name}
+          </Text>
+        ),
     },
     {
       key: "owner",
@@ -231,16 +237,22 @@ export function RegistryPage() {
       key: "actions",
       header: t("columns.actions"),
       render: (row) => {
-        const changes: Change[] = [
-          ...(["configuring", "probation", "active"].includes(row.state)
-            ? ["pause" as const, "suspend" as const]
-            : []),
-          ...(row.state === "paused"
-            ? ["resume" as const, "suspend" as const]
-            : []),
-          ...(row.state === "suspended" ? ["lift" as const] : []),
-          "owner",
-        ];
+        // A personal agent stays with its owner, so an admin may only suspend it or lift that.
+        const personal = row.scope === "personal";
+        const changes: Change[] = (
+          [
+            ...(["configuring", "probation", "active"].includes(row.state)
+              ? ["pause" as const, "suspend" as const]
+              : []),
+            ...(row.state === "paused"
+              ? ["resume" as const, "suspend" as const]
+              : []),
+            ...(row.state === "suspended" ? ["lift" as const] : []),
+            "owner",
+          ] as Change[]
+        ).filter(
+          (change) => !personal || change === "suspend" || change === "lift",
+        );
         return (
           <Menu withinPortal position="bottom-end">
             <Menu.Target>

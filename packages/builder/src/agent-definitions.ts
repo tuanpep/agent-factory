@@ -12,6 +12,7 @@ import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import { Id } from "@xone/contracts/id"
 import type { Knowledge } from "@xone/contracts/knowledge"
+import type { Manifest } from "@xone/contracts/manifest"
 import type { Provider } from "@xone/contracts/provider"
 import type { Registry } from "@xone/contracts/registry"
 import type { Release as ReleaseContract } from "@xone/contracts/release"
@@ -21,6 +22,7 @@ import { Access } from "./access"
 import type { AgentStore } from "./agent-store"
 import type { Builder } from "./builder"
 import type { Definitions } from "./domains/definitions"
+import type { PersonalAgents } from "./personal-agents"
 import {
   conflictFields,
   fieldErrorsFromFindings,
@@ -70,6 +72,9 @@ export interface Input {
   refreshConnections: () => Promise<void>
   requireAgentMaintainer: (agentID: string, actor: Auth.Actor) => void
   requireAgentRead: (agentID: string, actor: Auth.Actor) => void
+  /** Who may make and change personal agents. */
+  personal: Pick<PersonalAgents.Service, "require">
+  nameTaken: (agentID: string, name: string, personalOwnerID?: string) => boolean
   agentRecords: {
     opened(agentID: string, published: boolean, actor?: Auth.Actor): Promise<unknown>
     published(agentID: string): Promise<unknown>
@@ -165,6 +170,13 @@ export function create(deps: Input) {
   const { publishLabels, autoPromote, publishVersionFor, reloadAgentReleases, recordConfig } = deps
   const { serialize, refresh } = deps
   const { specs, specRevisions, agentMaintainers, agentVersionRecords, agentLabels, agentRouting } = deps.definitions
+  const { personalOwners } = deps.definitions
+  const { nameTaken } = deps
+  /** A personal agent is refused to everyone but its owner, as one that does not exist. */
+  const requireVisible = (agentID: string, actor: Auth.Actor) => {
+    if (Access.hiddenFrom(personalOwners.get(agentID), actor.id))
+      throw new Access.ForbiddenError("No agent with that ID")
+  }
 
   const api: Pick<
     Builder.Info["agents"],
@@ -174,6 +186,8 @@ export function create(deps: Input) {
     | "unlisted"
     | "create"
     | "createDraft"
+    | "createPersonal"
+    | "personalDefinition"
     | "update"
     | "draft"
     | "saveDraft"
@@ -264,6 +278,7 @@ export function create(deps: Input) {
         .toSorted((a, b) => a.spec.name.localeCompare(b.spec.name)),
     unlisted: (actor) =>
       [...specs.values()]
+        .filter((spec) => !Access.hiddenFrom(personalOwners.get(spec.id), actor.id))
         .filter((spec) => !compiledFor(spec.id) && Access.canMaintain(agentMaintainers.get(spec.id) ?? [], actor))
         .map(({ id, name, description, mode, model, tools }) => ({
           id,
@@ -274,6 +289,22 @@ export function create(deps: Input) {
           tools: tools.map((ref) => ("toolbox" in ref ? ref.toolbox : ref.mcp)),
         })),
     create: (input, actor) => serialize(() => saveAgent(input, undefined, actor)),
+    createPersonal: (input, actor) =>
+      serialize(async () => {
+        await deps.personal.require(actor.id, "create")
+        if (input.subagents?.length)
+          return { errors: [{ path: ["subagents"], message: "A personal agent cannot delegate to other agents" }] }
+        return createDraftAgent(input, actor, actor.id)
+      }),
+    personalDefinition: async (id, actor) => {
+      Access.requireAdmin(actor)
+      const spec = specs.get(id)
+      const ownerID = personalOwners.get(id)
+      if (!spec || ownerID === undefined) return undefined
+      // Recorded before anything is returned, so a definition is never read without a trace.
+      await recordConfig("config.agent.personal_opened", actor.id, id, specRevisions.get(id) ?? 1, Hash.agent(spec))
+      return { spec: structuredClone(spec), ownerID: ownerID as Auth.User["id"] }
+    },
     createDraft: (input, actor) => serialize(() => createDraftAgent(input, actor)),
     update: (id, input, actor) =>
       serialize(async () => {
@@ -336,7 +367,10 @@ export function create(deps: Input) {
       return spec ? agentStaticChecks(spec).map(toRegistryCheck) : undefined
     },
     export: (id, query, actor) => {
-      if (actor && specs.has(id)) Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+      if (actor && specs.has(id)) {
+        requireVisible(id, actor)
+        Access.requireAgentRead(agentMaintainers.get(id) ?? [], actor)
+      }
       return ManifestExport.exportAgent(
         {
           agent: (agentID) => specs.get(agentID),
@@ -363,6 +397,8 @@ export function create(deps: Input) {
         const spec = specs.get(id)
         if (!spec) return undefined
         requireAgentMaintainer(id, actor)
+        if (personalOwners.has(id))
+          return { errors: [{ path: ["maintainers"], message: "Only its owner maintains a personal agent" }] }
         const parsed = AgentSpecContract.MaintainersInput.safeParse(input)
         if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
         await saveAgentMaintainers(id, parsed.data.maintainers)
@@ -375,8 +411,9 @@ export function create(deps: Input) {
   async function createDraftAgent(
     input: AgentSpecContract.Input & AgentRecord.CreateFields,
     actor?: Auth.Actor,
+    personalOwnerID?: string,
   ): Promise<Saved> {
-    if (actor && workspaces.enforced()) workspaces.creationWorkspace(actor)
+    if (actor && workspaces.enforced() && !personalOwnerID) workspaces.creationWorkspace(actor)
     const errors = !actor
       ? []
       : (input.knowledgeBases ?? []).flatMap((id, index) => {
@@ -385,7 +422,9 @@ export function create(deps: Input) {
             ? []
             : [{ path: ["knowledgeBases", index], message: `Unknown knowledge base '${id}'` }]
         })
-    return errors.length ? { errors } : saveAgent(input, undefined, actor, { publish: false })
+    return errors.length
+      ? { errors }
+      : saveAgent(input, undefined, actor, { publish: false, ...(personalOwnerID ? { personalOwnerID } : {}) })
   }
 
   function agentMaintainerInfos(agentID: string): AgentSpecContract.Maintainer[] {
@@ -405,7 +444,7 @@ export function create(deps: Input) {
     input: AgentSpecContract.Input & { revision?: number } & AgentRecord.CreateFields,
     existing: { id: string; expectedRevision: number } | undefined,
     actor?: Auth.Actor,
-    options_: { publish?: boolean } = {},
+    options_: { publish?: boolean; personalOwnerID?: string } = {},
   ): Promise<Saved> {
     await refreshConnections()
     const { changelog, revision: _revision, ownerID, backupOwnerID, purpose, ...fields } = input
@@ -414,7 +453,8 @@ export function create(deps: Input) {
       ? await deps.agentRecords.prepareCreate({ ownerID, backupOwnerID, purpose }, actor)
       : undefined
     if (created && "errors" in created) return created
-    if (!existing && actor) {
+    const personalOwnerID = existing ? personalOwners.get(existing.id) : options_.personalOwnerID
+    if (!existing && actor && personalOwnerID === undefined) {
       if (!workspaces.enforced()) Access.requireAdmin(actor)
       else workspaces.creationWorkspace(actor)
     }
@@ -434,7 +474,7 @@ export function create(deps: Input) {
     const unusable = actor ? unusableReferences(spec, actor, specs.get(spec.id)) : []
     if (unusable.length) return { errors: unusable }
     const others = [...specs.values()].filter((other) => other.id !== spec.id)
-    if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
+    if (nameTaken(spec.id, spec.name, personalOwnerID))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
     const result = compile(spec)
     if ("errors" in result) return result
@@ -463,13 +503,15 @@ export function create(deps: Input) {
     try {
       entry =
         existing === undefined
-          ? await deps.store.create(spec)
+          ? await deps.store.create(spec, personalOwnerID)
           : await deps.store.update(spec, existing.expectedRevision)
     } catch (cause) {
       return agentConflict(cause, spec.id)
     }
     specs.set(entry.value.id, entry.value)
     specRevisions.set(entry.value.id, entry.revision)
+    // Before the record and the grants are made, which both differ for a personal agent.
+    if (personalOwnerID !== undefined) personalOwners.set(entry.value.id, personalOwnerID)
     await deps.releaseRule.recordEditor(entry.value.id, actor, entry.revision)
     if (existing === undefined && actor) await saveAgentMaintainers(entry.value.id, [actor.id])
     if (existing === undefined)
@@ -525,8 +567,7 @@ export function create(deps: Input) {
     if (foreign.length) return { errors: foreign }
     const unusable = actor ? unusableReferences(spec, actor, specs.get(spec.id)) : []
     if (unusable.length) return { errors: unusable }
-    const others = [...specs.values()].filter((other) => other.id !== id)
-    if (others.some((other) => other.name.toLowerCase() === spec.name.toLowerCase()))
+    if (nameTaken(id, spec.name))
       return { errors: [{ path: ["name"], message: `An agent named '${spec.name}' already exists` }] }
     const result = compile(spec)
     if ("errors" in result) return result
@@ -597,7 +638,10 @@ export function create(deps: Input) {
       "agent",
       agentID !== undefined
         ? specs.get(agentID)
-        : [...specs.values()].find((spec) => spec.name.toLowerCase() === manifest.name.toLowerCase()),
+        : // By name, an import reaches a shared agent, or the caller's own personal one.
+          [...specs.values()]
+            .filter((spec) => !Access.hiddenFrom(personalOwners.get(spec.id), actor?.id))
+            .find((spec) => spec.name.toLowerCase() === manifest.name.toLowerCase()),
       agentID !== undefined,
       actor,
     )
@@ -607,6 +651,7 @@ export function create(deps: Input) {
     const here = (kind: "agent" | "registry" | "toolbox", id: string) =>
       !workspaces.enforced() || !actor || workspaces.workspaceOf(kind, id) === workspaceID
     if (existing && actor) requireAgentMaintainer(existing.id, actor)
+    if (existing && actor && personalOwners.has(existing.id)) await deps.personal.require(actor.id, "create")
     if (expectedDraftRevision !== undefined) {
       if (!existing)
         return {
@@ -639,7 +684,10 @@ export function create(deps: Input) {
       versions: (itemID) => deps.registryStore.versions(itemID),
       version: (itemID, version) => deps.registryStore.version(itemID, version),
       findAgent: (name) =>
-        [...specs.values()].find((spec) => spec.name.toLowerCase() === name.toLowerCase() && here("agent", spec.id)),
+        [...specs.values()].find(
+          (spec) =>
+            spec.name.toLowerCase() === name.toLowerCase() && !personalOwners.has(spec.id) && here("agent", spec.id),
+        ),
       agentVersions: (agentID) => deps.store.versions(agentID),
       agentVersion: (agentID, version) => deps.store.version(agentID, version),
       agentLabels: (agentID) => deps.store.labels(agentID),
@@ -848,5 +896,39 @@ export function create(deps: Input) {
     }
   }
 
-  return { api, draftConflict, draftErrors }
+  /** Where an agent this person creates would go, when workspaces are isolated. */
+  function toolboxesUsable(names: readonly string[], actor?: Auth.Actor) {
+    const workspaceID = actor && workspaces.enforced() ? workspaces.targetWorkspace(actor) : undefined
+    return names.every((name) =>
+      [...toolboxHeads.values()].some(
+        (head) =>
+          !head.deletedAt &&
+          head.name.toLowerCase() === name.toLowerCase() &&
+          (workspaceID === undefined || workspaces.workspaceOf("toolbox", head.id) === workspaceID) &&
+          (!actor || mayUseToolbox(head.id, actor)),
+      ),
+    )
+  }
+
+  /**
+   * A new draft from a manifest under another name. Unlike an import it never writes over an agent, and it refuses a
+   * toolbox the person cannot use without naming it.
+   */
+  function draftFromManifest(manifest: Manifest.AgentInfo, name: string, actor?: Auth.Actor) {
+    return serialize(async () => {
+      await refreshConnections()
+      if ([...specs.values()].some((spec) => spec.name.toLowerCase() === name.toLowerCase()))
+        return { errors: [{ path: ["name"], message: `An agent named '${name}' already exists` }] }
+      const names = manifest.tools.map((ref) => ref.toolbox)
+      if (!toolboxesUsable(names, actor))
+        return {
+          errors: [
+            { path: ["tools"], message: "This template uses a toolbox you do not have access to. Ask an admin." },
+          ],
+        }
+      return importAgent({ manifest: { ...manifest, name } }, actor)
+    })
+  }
+
+  return { api, draftConflict, draftErrors, toolboxesUsable, draftFromManifest }
 }

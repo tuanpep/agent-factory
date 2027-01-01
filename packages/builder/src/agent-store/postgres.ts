@@ -1,5 +1,6 @@
 export * as PostgresAgentStore from "./postgres"
 
+import { AgentTemplate } from "@xone/contracts/agent-template"
 import { Database } from "@xone/agent/store/database"
 import { Migrations } from "@xone/agent/store/migrations"
 import { AgentRelease } from "@xone/contracts/agent-release"
@@ -348,6 +349,15 @@ const STEPS = [
       user_id   TEXT NOT NULL,
       PRIMARY KEY (agent_id, revision, user_id)
     );`,
+  // Templates are copies that belong to no agent. JSON, not JSONB: permission pattern order decides which rule wins.
+  `CREATE TABLE agent_template (
+      id    TEXT COLLATE "C" PRIMARY KEY,
+      info  JSON NOT NULL
+    );`,
+  // Personal agents: a name is unique per owner. Shared agents have no personal owner and stay unique among themselves.
+  `ALTER TABLE agent ADD COLUMN personal_owner_id TEXT COLLATE "C";
+  DROP INDEX agent_name;
+  CREATE UNIQUE INDEX agent_name ON agent (coalesce(personal_owner_id, ''), lower(name)) WHERE retired_at IS NULL;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "agent", steps: STEPS }
@@ -482,9 +492,15 @@ export function connect(sql: SQL): AgentStore.Store {
       return rows.map((row) => AgentSpec.Info.parse(JSON.parse(row.spec)))
     },
     entries,
-    async create(spec) {
-      const rows: { revision: number }[] = await sql`INSERT INTO agent (id, name, spec)
-        VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::json) RETURNING revision::int AS revision`
+    async personalOwners() {
+      const rows: { id: string; owner: string }[] =
+        await sql`SELECT id, personal_owner_id AS owner FROM agent WHERE personal_owner_id IS NOT NULL`
+      return rows.map((row): [string, string] => [row.id, row.owner])
+    },
+    async create(spec, personalOwnerID) {
+      const rows: { revision: number }[] = await sql`INSERT INTO agent (id, name, spec, personal_owner_id)
+        VALUES (${spec.id}, ${spec.name}, ${JSON.stringify(spec)}::text::json, ${personalOwnerID ?? null})
+        RETURNING revision::int AS revision`
       return { value: spec, revision: rows[0]!.revision }
     },
     async update(spec, expectedRevision) {
@@ -786,6 +802,17 @@ export function connect(sql: SQL): AgentStore.Store {
             updated_at = ${record.updatedAt}::timestamptz
           WHERE id = ${record.id} AND revision = ${expectedRevision} RETURNING id`
       if (!updated[0]) throw new AgentStore.ConflictError(`Change request ${record.id} changed while saving`)
+    },
+    async templates() {
+      const rows: { info: string }[] = await sql`SELECT info::text AS info FROM agent_template ORDER BY id`
+      return rows.map((row) => AgentTemplate.Record.parse(JSON.parse(row.info)))
+    },
+    async createTemplate(record) {
+      await sql`INSERT INTO agent_template (id, info) VALUES (${record.id}, ${JSON.stringify(record)}::text::json)`
+    },
+    async removeTemplate(id) {
+      const rows: unknown[] = await sql`DELETE FROM agent_template WHERE id = ${id} RETURNING id`
+      return rows.length > 0
     },
     async recordSessionLabel(sessionID, label) {
       await sql`INSERT INTO agent_session_label (session_id, label) VALUES (${sessionID}, ${label})

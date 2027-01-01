@@ -2,6 +2,7 @@ export * as CaseDrafts from "./case-drafts"
 
 import type { Model } from "@xone/agent/model"
 import { AgentTest } from "@xone/contracts/agent-test"
+import type { SharedExample } from "@xone/contracts/shared-example"
 
 /** Characters of knowledge excerpts one request shows the model. */
 export const EXCERPT_CHARS = 24_000
@@ -107,6 +108,26 @@ export function parse(
       return parsed.success ? [parsed.data] : []
     })
     .slice(0, options.count)
+}
+
+/**
+ * The draft case for an example a person shared. Without a judge the case only checks that the run finishes, and the
+ * builder adds checks from the shared answer.
+ */
+export function fromExample(example: SharedExample.Info, judge?: string): SharedExample.Draft["draft"] {
+  const rubric =
+    example.rating === "up"
+      ? `A person rated this answer as helpful. A good answer gives the same substance.\n\nAnswer:\n${example.answer}`
+      : `A person rated this answer as unhelpful. A good answer does not repeat its problems.\n\nAnswer:\n${example.answer}`
+  const expected = example.note ? `\n\nWhat they expected:\n${example.note}` : ""
+  return AgentTest.CaseInput.parse({
+    name: example.task.replace(/\s+/g, " ").slice(0, 80),
+    task: example.task,
+    assertions: [
+      { type: "finished_ok" },
+      ...(judge ? [{ type: "judge", rubric: `${rubric}${expected}`.slice(0, 8000), provider: judge }] : []),
+    ],
+  })
 }
 
 function json(text: string): unknown {

@@ -23,6 +23,7 @@ import {
   AgentCreateRecordFields,
   AgentRecordPanel,
 } from "./agent-record-panel";
+import { SaveAsTemplate } from "./agent-templates";
 
 const loadAgentSpecs = () => client.agent.specs();
 /**
@@ -181,6 +182,9 @@ function ExistingAgent({
   return (
     <>
       <AgentRecordPanel agentID={id} />
+      {isAdmin(user) && (
+        <SaveAsTemplate agentID={id} name={detail.data.spec.name} />
+      )}
       <AgentEditor
         detail={detail.data}
         draftRecord={draft.data}

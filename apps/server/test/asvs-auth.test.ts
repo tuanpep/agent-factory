@@ -77,10 +77,7 @@ function tokenFromLink(link: string) {
   return token
 }
 
-async function createUser(
-  ctx: Ctx,
-  input: { email: string; name?: string; role?: Auth.Role; password: string },
-) {
+async function createUser(ctx: Ctx, input: { email: string; name?: string; role?: Auth.Role; password: string }) {
   const invited = await ctx.admin.client.user.invite({
     email: input.email,
     name: input.name ?? "User",
@@ -191,7 +188,10 @@ test("cookie-authenticated unsafe routes require an allowed Origin (CSRF), while
   expect(login.status).toBe(200)
   expect(await login.text()).not.toContain(jar.cookie("xone_session")!)
 
-  const routes = Policy.all().filter((route) => UNSAFE.has(route.method) && Policy.MATRIX[route.key] !== "public")
+  // Directory routes never accept a cookie, so there is no cookie write to forge.
+  const routes = Policy.all().filter(
+    (route) => UNSAFE.has(route.method) && !["public", "directory"].includes(Policy.MATRIX[route.key]!),
+  )
   expect(routes.length).toBeGreaterThan(20)
   for (const route of routes) {
     const pathname = route.path.replace(/:\w+/g, "sample")
@@ -490,9 +490,9 @@ test("logout revokes only the current session; password change, reset and disabl
   const personalToken = await tokenFor(ctx.url, credentials.email, credentials.password)
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session1}` } })).status).toBe(200)
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session2}` } })).status).toBe(200)
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status).toBe(
-    200,
-  )
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status,
+  ).toBe(200)
 
   // Cookie logout revokes the cookie session and clears the cookie; the other session and token stay valid.
   const cookieLogout = await jar1.request("/api/auth/logout", { method: "POST", origin: ctx.url })
@@ -500,9 +500,9 @@ test("logout revokes only the current session; password change, reset and disabl
   expect(cookieLogout.headers.get("set-cookie")).toContain("Max-Age=0")
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session1}` } })).status).toBe(401)
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session2}` } })).status).toBe(200)
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status).toBe(
-    200,
-  )
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status,
+  ).toBe(200)
 
   // Password change requires the current password and policy; a successful change revokes every session and token.
   const client = Client.create({ baseUrl: ctx.url, token: personalToken })
@@ -512,9 +512,9 @@ test("logout revokes only the current session; password change, reset and disabl
   await expect(
     client.auth.password({ currentPassword: credentials.password, newPassword: "short" }),
   ).rejects.toMatchObject({ status: 400 })
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status).toBe(
-    200,
-  )
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status,
+  ).toBe(200)
 
   const changedResponse = await fetch(`${ctx.url}/api/auth/password`, {
     method: "POST",
@@ -537,9 +537,9 @@ test("logout revokes only the current session; password change, reset and disabl
   expect(JSON.stringify(changed)).not.toContain("new-sessions-pass-456")
   expect(JSON.stringify(changed)).not.toContain("passwordHash")
   expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { cookie: `xone_session=${session2}` } })).status).toBe(401)
-  expect((await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status).toBe(
-    401,
-  )
+  expect(
+    (await fetch(`${ctx.url}/api/auth/me`, { headers: { authorization: `Bearer ${personalToken}` } })).status,
+  ).toBe(401)
   await expect(tokenFor(ctx.url, credentials.email, credentials.password)).rejects.toThrow()
   const secondToken = await tokenFor(ctx.url, credentials.email, "new-sessions-pass-456")
   expect(secondToken).toBeTruthy()

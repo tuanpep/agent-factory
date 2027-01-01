@@ -312,3 +312,49 @@ test("sends no content unless the platform setting allows it", async () => {
 
   await control.close()
 })
+
+test("sends no content to a collector that is not approved for processing", async () => {
+  const listeners = new Set<(event: Event.Streamed) => void>()
+  const bodies: string[] = []
+  const asked: string[] = []
+  const control = Telemetry.start(
+    {
+      subscribeAll(listener) {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    },
+    {
+      endpoint: "http://collector.example/v1/traces",
+      fetch: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        bodies.push(String(init?.body))
+        return new Response("{}", { status: 200 })
+      }) as typeof fetch,
+    },
+    {
+      settings: { current: () => Settings.Info.parse({ telemetry: { exportContent: true } }) },
+      content: (endpoint) => {
+        asked.push(endpoint)
+        return false
+      },
+    },
+  )
+  const base = { runID: Id.create("run"), time: "2026-01-01T00:00:01.000Z" }
+  const emit = (event: Event.Info) => listeners.forEach((listener) => listener(event))
+  emit({ ...base, seq: 1, type: "run.started", task: "private-task", agent: "assistant", model: "scripted" })
+  emit({
+    ...base,
+    seq: 2,
+    type: "run.finished",
+    status: "completed",
+    answer: "private-reply",
+    steps: 1,
+    toolCalls: 0,
+    toolErrors: 0,
+    usage: { input: 1, output: 1 },
+  } as Event.Info)
+  await control.close()
+  expect(bodies.length).toBeGreaterThan(0)
+  expect(bodies.join()).not.toContain("private-task")
+  expect(asked).toContain("http://collector.example/v1/traces")
+})

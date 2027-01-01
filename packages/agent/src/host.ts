@@ -2,7 +2,7 @@ export * as Host from "./host"
 
 import type { Event } from "@xone/contracts/event"
 import type { Permission } from "@xone/contracts/permission"
-import type { Provider as ProviderContract } from "@xone/contracts/provider"
+import { Provider } from "@xone/contracts/provider"
 import type { Settings as SettingsContract } from "@xone/contracts/settings"
 import { Model } from "./model"
 import type { Agent } from "./agent"
@@ -28,9 +28,9 @@ type Price = {
 /** One model endpoint a run can call: what Studio stores for a provider, with its write-only key. */
 export interface ModelSettings {
   /** Wire protocol; OpenAI-compatible when unset. */
-  kind?: ProviderContract.Kind
+  kind?: Provider.Kind
   /** The wire API of an OpenAI-compatible endpoint; unset is Chat Completions. */
-  api?: ProviderContract.Api
+  api?: Provider.Api
   model: string
   apiKey: string
   baseURL?: string
@@ -39,14 +39,14 @@ export interface ModelSettings {
   /** Optional price for this model, in US dollars per million tokens. */
   price?: Price
   /** The model's capability record. Unset means what is built in for its ID, else safe defaults. */
-  capabilities?: ProviderContract.Capabilities
+  capabilities?: Provider.Capabilities
 }
 
 /** Platform behavior needed by the engine; the builder supplies a live persisted view. */
 export interface Settings {
   maxTokens: number
   /** Reasoning effort of the agent, sent to each model that lists it. */
-  effort?: ProviderContract.Effort
+  effort?: Provider.Effort
   /** Thinking token budget of the agent, for models that take one. */
   thinkingBudget?: number
   retry: { attempts: number; baseMs: number; maxMs: number }
@@ -74,7 +74,7 @@ export interface Settings {
 export interface Choice {
   provider?: string
   model?: string
-  effort?: ProviderContract.Effort
+  effort?: Provider.Effort
   thinkingBudget?: number
   maxOutputTokens?: number
   fallbacks?: { provider: string; model: string }[]
@@ -91,6 +91,8 @@ export interface Options {
    * removed one never. Rejects with an `auth` model error when the provider cannot be used any more.
    */
   currentProvider?: (providerID: string) => Promise<Pick<ModelSettings, "kind" | "apiKey" | "baseURL">>
+  /** Asked with the endpoint before every call to a configured provider. It throws to refuse the call. */
+  gate?: (endpoint: string) => void
   /** In place of the configured model, for tests. */
   model?: Model.Info
   /** See `Engine.Options.readableKnowledge`. */
@@ -169,13 +171,44 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     }
     const adapter = (target: Pick<ModelSettings, "kind" | "apiKey" | "baseURL">) => {
       const input = { ...shared, apiKey: target.apiKey, baseURL: target.baseURL }
-      return target.kind === "anthropic"
-        ? AnthropicModel.create({ ...input, thinking: settings.thinkingBudget })
-        : OpenAIModel.create({ ...input, api: entry.api })
+      return gated(
+        target.kind === "anthropic"
+          ? AnthropicModel.create({ ...input, thinking: settings.thinkingBudget })
+          : OpenAIModel.create({ ...input, api: entry.api }),
+        Provider.endpoint({ kind: target.kind, baseUrl: target.baseURL }),
+      )
     }
     const base = live(adapter(entry), entry, adapter)
     const priced = entry.price ? withPrice(base, entry.price) : base
     return RetryModel.wrap(entry.providerID ? { ...priced, provider: entry.providerID } : priced, settings.retry)
+  }
+  const gated = (model: Model.Info, endpoint: string): Model.Info => {
+    const { gate } = options
+    if (!gate) return model
+    const ask = () => {
+      try {
+        gate(endpoint)
+      } catch (cause) {
+        // A refusal is a decision, not an outage: nothing retries it or switches providers over it.
+        throw new Model.Error("bad_request", cause instanceof Error ? cause.message : String(cause))
+      }
+    }
+    const { stream } = model
+    return {
+      ...model,
+      generate: async (request) => {
+        ask()
+        return model.generate(request)
+      },
+      ...(stream
+        ? {
+            stream: async (request, onDelta) => {
+              ask()
+              return stream(request, onDelta)
+            },
+          }
+        : {}),
+    }
   }
   /** `model` while the stored provider is what it was built from, otherwise one built from what is stored now. */
   const live = (

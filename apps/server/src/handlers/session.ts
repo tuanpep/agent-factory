@@ -69,7 +69,8 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       } catch (cause) {
         if (cause instanceof Engine.UnknownError) {
           // The engine's own refusal lists every agent of the install.
-          if (!Access.isAdmin(actor)) return Http.error("bad_request", `Unknown agent '${agentID ?? ""}'`)
+          if (!Access.isAdmin(actor) || app.personalAgents.any())
+            return Http.error("bad_request", `Unknown agent '${agentID ?? ""}'`)
           return Http.error("bad_request", cause.message)
         }
         throw cause
@@ -144,8 +145,14 @@ export function sessionHandlers(app: Builder.Info, artifacts: Artifacts.Service)
       if (!bytes.byteLength) return Http.error("bad_request", "The file is empty")
       if (bytes.byteLength > Artifact.MAX_UPLOAD_BYTES)
         return Http.error("bad_request", `Request body is larger than ${Artifact.MAX_UPLOAD_BYTES} bytes`, 413)
+      const screened = await app.sensitiveData.file(name, bytes)
+      if ("refused" in screened) return Http.error("bad_request", screened.refused)
       try {
-        const saved = await artifacts.upload(sessionID, { filename: name, bytes, mediaType }, c.req.raw.signal)
+        const saved = await artifacts.upload(
+          sessionID,
+          { filename: name, bytes: screened.bytes, mediaType },
+          c.req.raw.signal,
+        )
         return Http.json(saved, 201)
       } catch (cause) {
         if (cause instanceof Artifacts.Unavailable) return Http.error("upstream", cause.message)

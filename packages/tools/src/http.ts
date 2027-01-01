@@ -14,6 +14,8 @@ export interface Options {
   allowHosts?: readonly string[]
   /** Operator-managed internal destination approvals, read live so settings updates apply without restart. */
   approvedInternalHosts?: () => readonly string[]
+  /** Passed to the egress policy of every request. */
+  gate?: (url: URL) => void
   /** Longest response text returned, in bytes. Default 20000. */
   maxBytes?: number
 }
@@ -51,6 +53,7 @@ export function tools(options: Options = {}) {
           policy: {
             allowHosts: options.allowHosts,
             approvedInternalHosts: options.approvedInternalHosts?.() ?? [],
+            gate: options.gate,
           },
           signal: context.signal,
           timeoutMs: TIMEOUT_MS,
