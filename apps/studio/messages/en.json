@@ -1132,7 +1132,17 @@
         "hash": "Hash"
       },
       "types": {
+        "toolbox": {
+          "approved": "Toolbox approved",
+          "rejected": "Toolbox rejected",
+          "approval_refused": "Toolbox approval refused"
+        },
+        "library": {
+          "approved": "Library change approved",
+          "approval_refused": "Library approval refused"
+        },
         "agent": {
+          "approval_refused": "Agent approval refused",
           "created": "Agent created",
           "updated": "Agent updated",
           "removed": "Agent removed",

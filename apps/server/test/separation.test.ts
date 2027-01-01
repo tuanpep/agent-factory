@@ -92,9 +92,9 @@ test("an unapproved version is refused by latest, by number, by default, by key 
 
   // Publishing moved nothing live, whatever automatic promotion says.
   expect(ctx.app.settings.get().registry.autoPromote).not.toBe(false)
-  await expect(
-    ctx.author.client.agent.promote(spec.id, "production", { version: 1 }),
-  ).rejects.toMatchObject({ status: 400 })
+  await expect(ctx.author.client.agent.promote(spec.id, "production", { version: 1 })).rejects.toMatchObject({
+    status: 400,
+  })
 
   // The maintainer may still test the draft.
   await finished(ctx, (await run.create({ agentID: spec.id, task: "hi", draft: true })).id)
@@ -155,7 +155,11 @@ test("neither the admin who wrote a version nor one who edited a draft may appro
   const ctx = await setup()
   const spec = await ctx.author.client.agent.create({ name: "orders", prompt: "One." })
   const edited = await ctx.second.client.agent.draft(spec.id)
-  await ctx.second.client.agent.saveDraft(spec.id, { ...edited.spec, prompt: "Two.", expectedRevision: edited.revision })
+  await ctx.second.client.agent.saveDraft(spec.id, {
+    ...edited.spec,
+    prompt: "Two.",
+    expectedRevision: edited.revision,
+  })
   await ctx.author.client.agent.publish(spec.id)
 
   for (const client of [ctx.author.client, ctx.second.client]) {

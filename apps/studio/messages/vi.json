@@ -1132,7 +1132,17 @@
         "hash": "Mã băm"
       },
       "types": {
+        "toolbox": {
+          "approved": "Duyệt bộ công cụ",
+          "rejected": "Từ chối bộ công cụ",
+          "approval_refused": "Từ chối quyền phê duyệt bộ công cụ"
+        },
+        "library": {
+          "approved": "Duyệt thay đổi thư viện",
+          "approval_refused": "Từ chối quyền phê duyệt thư viện"
+        },
         "agent": {
+          "approval_refused": "Từ chối quyền phê duyệt trợ lý",
           "created": "Tạo trợ lý",
           "updated": "Cập nhật trợ lý",
           "removed": "Xóa trợ lý",
