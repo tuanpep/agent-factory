@@ -161,7 +161,7 @@ export function piiFound(content: string, types: readonly Contract.PiiType[]): C
 }
 
 /** Finds PII in a fixed order so card and national IDs are handled before the broader phone pattern. */
-function piiMatches(content: string, types: readonly Contract.PiiType[]): Map<Contract.PiiType, string[]> {
+export function piiMatches(content: string, types: readonly Contract.PiiType[]): Map<Contract.PiiType, string[]> {
   const found = new Map<Contract.PiiType, string[]>()
   const collect = (type: Contract.PiiType, pattern: RegExp, valid: (value: string) => boolean = () => true) => {
     if (!types.includes(type)) return

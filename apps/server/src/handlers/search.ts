@@ -61,7 +61,8 @@ export function searchHandlers(app: Builder.Info, artifacts: Artifacts.Service) 
     return Http.json({
       conversations: app.workspaces.scoped(
         "agent",
-        sessions.items,
+        // Conversations from before an agent was shared stay their creator's.
+        sessions.items.filter((session) => !app.personalAgents.sealedRun(session, actor.id)),
         (session) => session.agentID,
         actor,
         parsed.data.workspaceID,

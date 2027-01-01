@@ -19,6 +19,7 @@ import { isAdmin } from "@/app/_lib/roles";
 import { useResource } from "@/app/_lib/use-request";
 import { fetchAgentDraft } from "../_lib/history";
 import { AgentEditor } from "./agent-editor";
+import { JobDescriptionNote } from "./job-description";
 import {
   AgentCreateRecordFields,
   AgentRecordPanel,
@@ -183,6 +184,9 @@ function ExistingAgent({
   }
   return (
     <>
+      <PageContainer variant="agent">
+        <JobDescriptionNote agentID={id} />
+      </PageContainer>
       <AgentRecordPanel agentID={id} />
       {isAdmin(user) && (
         <SaveAsTemplate agentID={id} name={detail.data.spec.name} />

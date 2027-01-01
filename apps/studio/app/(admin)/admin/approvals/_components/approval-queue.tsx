@@ -28,6 +28,7 @@ import {
   toApprovalSearch,
   type ApprovalFilter,
 } from "../_lib/queue";
+import { RequestReview } from "./request-review";
 
 function formatDate(value: string, locale: string): string {
   const date = new Date(value);
@@ -54,6 +55,7 @@ export function ApprovalQueue() {
   );
   const [decision, setDecision] = useState<Decision>();
   const [note, setNote] = useState("");
+  const [reviewing, setReviewing] = useState<Approval.Item>();
   const [notice, setNotice] = useState<string>();
   const { pending, runDetailed } = useAction();
 
@@ -152,36 +154,49 @@ export function ApprovalQueue() {
       header: t("table.columns.actions"),
       align: "right",
       render: (item) =>
-        item.state === "pending" ? (
+        item.kind === "promotion" || item.kind === "hiring" ? (
+          <Button
+            type="button"
+            size="xs"
+            variant={item.state === "pending" ? "filled" : "default"}
+            aria-label={t("reviewLabel", { name: item.subjectName })}
+            onClick={() => {
+              setNotice(undefined);
+              setReviewing(item);
+            }}
+          >
+            {t("review")}
+          </Button>
+        ) : item.state === "pending" ? (
           <Stack gap={2} align="flex-end">
-          <Group gap="xs" justify="flex-end" wrap="nowrap">
-            <Button
-              type="button"
-              size="xs"
-              disabled={item.blocked !== undefined}
-              aria-label={t("approveLabel", { name: item.subjectName })}
-              onClick={() => {
-                setNotice(undefined);
-                setNote("");
-                setDecision({ item, action: "approve" });
-              }}
-            >
-              {t("approve")}
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="default"
-              aria-label={t("rejectLabel", { name: item.subjectName })}
-              onClick={() => {
-                setNotice(undefined);
-                setNote("");
-                setDecision({ item, action: "reject" });
-              }}
-            >
-              {t("reject")}
-            </Button>
-          </Group>
+            <Group gap="xs" justify="flex-end" wrap="nowrap">
+              <Button
+                type="button"
+                size="xs"
+                disabled={item.blocked !== undefined}
+                aria-label={t("approveLabel", { name: item.subjectName })}
+                onClick={() => {
+                  setNotice(undefined);
+                  setNote("");
+                  setDecision({ item, action: "approve" });
+                }}
+              >
+                {t("approve")}
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                aria-label={t("rejectLabel", { name: item.subjectName })}
+                onClick={() => {
+                  setNotice(undefined);
+                  setNote("");
+                  setDecision({ item, action: "reject" });
+                }}
+              >
+                {t("reject")}
+              </Button>
+            </Group>
             <ApprovalBlockNote reason={item.blocked} />
           </Stack>
         ) : (
@@ -250,6 +265,26 @@ export function ApprovalQueue() {
           empty={empty}
         />
       </Stack>
+      <RequestReview
+        item={reviewing}
+        onClose={() => setReviewing(undefined)}
+        onDecided={(item, action) => {
+          setReviewing(undefined);
+          setNotice(
+            t(
+              action === "approve"
+                ? "notices.approved"
+                : action === "reject"
+                  ? "notices.rejected"
+                  : "notices.changes",
+              { name: item.subjectName },
+            ),
+          );
+          invalidate("approval.list");
+          invalidate("promotion.");
+          queue.reload();
+        }}
+      />
       <ConfirmModal
         opened={decision !== undefined}
         onClose={() => {

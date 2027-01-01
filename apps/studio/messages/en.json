@@ -83,7 +83,8 @@
       "directory": "Company directory",
       "portfolio": "Agent portfolio",
       "inventory": "Agent inventory",
-      "retention": "Data retention"
+      "retention": "Data retention",
+      "promotions": "Sharing requests"
     },
     "groups": {
       "overview": "Overview",
@@ -521,7 +522,8 @@
     },
     "notices": {
       "approved": "Approved {name}.",
-      "rejected": "Rejected {name}."
+      "rejected": "Rejected {name}.",
+      "changes": "Asked for changes to {name}."
     },
     "empty": {
       "pending": {
@@ -550,7 +552,9 @@
       "admin": "This version was live before approvals existed. An administrator has to confirm it.",
       "republish": "This version has no frozen release. Publish it again first."
     },
-    "beforeGovernance": "Approved before approvals existed"
+    "beforeGovernance": "Approved before approvals existed",
+    "review": "Review",
+    "reviewLabel": "Review {name}"
   },
   "Secrets": {
     "title": "Secrets",
@@ -1199,7 +1203,17 @@
           "action_reversed": "Action reported as reversed",
           "exposure_changed": "Agent endpoints changed",
           "personal_opened": "Personal agent opened by an admin",
-          "handover_planned": "Hand-over planned"
+          "handover_planned": "Hand-over planned",
+          "promotion_requested": "Sharing requested",
+          "promotion_changed": "Sharing candidate changed",
+          "promotion_changes_asked": "Changes asked before sharing",
+          "promotion_approved": "Sharing approved",
+          "promotion_rejected": "Sharing rejected",
+          "promotion_withdrawn": "Sharing request withdrawn",
+          "promotion_refused": "Approval by a contributor refused",
+          "hire_requested": "New agent requested",
+          "hire_approved": "New agent approved",
+          "hire_rejected": "New agent rejected"
         },
         "trigger": {
           "created": "Trigger created",
@@ -5318,5 +5332,111 @@
       "release": "Release",
       "nothingKept": "Nothing was deleted under this hold yet."
     }
+  },
+  "Promotions": {
+    "title": "Sharing requests",
+    "name": "Agent",
+    "creator": "Created by",
+    "state": "State",
+    "states": {
+      "pending": "Waiting for a decision",
+      "changes": "Changes asked",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "withdrawn": "Withdrawn"
+    },
+    "empty": {
+      "title": "No sharing requests",
+      "description": "Personal agents proposed for sharing appear here."
+    },
+    "note": "Message from the approver",
+    "instructions": "Instructions",
+    "tier": "Proposed risk tier",
+    "tiers": {
+      "read-only": "Read only",
+      "assisted": "Assisted: asks before changes",
+      "sensitive": "Sensitive: asks before risky changes"
+    },
+    "budget": "Proposed monthly budget",
+    "ownAccess": "Use the agent’s own access for {name}",
+    "cases": "Test cases ({count})",
+    "caseName": "New test name",
+    "caseTask": "What to ask",
+    "caseContains": "Answer must contain (optional)",
+    "save": "Save changes",
+    "model": "Test with",
+    "models": {
+      "agent": "The agent’s model",
+      "scripted": "Scripted model"
+    },
+    "runTests": "Run tests"
+  },
+  "PromotionSummary": {
+    "purpose": "Purpose",
+    "people": "People",
+    "creator": "Created by {name}",
+    "owner": "Owner: {name}",
+    "backup": "Backup: {name}",
+    "audience": {
+      "team": "Shared with one team",
+      "company": "Shared with everyone"
+    },
+    "instructions": "Instructions",
+    "reads": "Can read",
+    "changes": "Can change",
+    "none": "None",
+    "results": "Test results",
+    "noResults": "No tests have run.",
+    "outdated": "These results are outdated: the candidate changed after they ran.",
+    "passed": "Passed",
+    "notPassed": "Not passed",
+    "contributors": "Contributors",
+    "contribution": "{name} changed {fields}",
+    "fields": {
+      "prompt": "instructions",
+      "description": "description",
+      "tools": "tools",
+      "cases": "test cases",
+      "riskTier": "risk tier",
+      "budget": "budget"
+    },
+    "warnings": "The new audience will not have access to everything"
+  },
+  "RequestReview": {
+    "none": "Nothing to review",
+    "name": "Name",
+    "owner": "Owner",
+    "backup": "Backup owner",
+    "tier": "Risk tier",
+    "tiers": {
+      "read-only": "Read only",
+      "assisted": "Assisted: asks before changes",
+      "sensitive": "Sensitive: asks before risky changes"
+    },
+    "tierHelp": "The permissions never go beyond this tier or the ceiling.",
+    "budget": "Monthly budget",
+    "reviewDue": "Next review",
+    "message": "Message to the person who asked",
+    "notReady": "Every test case must pass on this version before it can be approved.",
+    "reject": "Reject",
+    "askChanges": "Ask for changes",
+    "approve": "Approve",
+    "inScope": "Tasks",
+    "outOfScope": "Not its tasks",
+    "systems": "Systems",
+    "measures": "Measures",
+    "limits": "Limits: {value}",
+    "contact": "Who to contact: {name}",
+    "requester": "Asked by {name}",
+    "builder": "Builder who sets it up"
+  },
+  "JobDescription": {
+    "title": "Job description, asked by {name}",
+    "inScope": "Tasks: {value}",
+    "outOfScope": "Not its tasks: {value}",
+    "systems": "Systems: {value}",
+    "limits": "Limits: {value}",
+    "measures": "Measures: {value}",
+    "contact": "Who to contact: {name}"
   }
 }

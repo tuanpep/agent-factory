@@ -23,6 +23,7 @@ it("shows contributors Runs and the shared destinations", () => {
   expect(hrefs("contributor")).toEqual([
     "/",
     "/agents",
+    "/promotions",
     "/toolboxes",
     "/registry",
     "/knowledge",
@@ -35,6 +36,7 @@ it("shows admins Studio destinations and no Admin pages", () => {
   expect(hrefs("admin")).toEqual([
     "/",
     "/agents",
+    "/promotions",
     "/toolboxes",
     "/registry",
     "/knowledge",

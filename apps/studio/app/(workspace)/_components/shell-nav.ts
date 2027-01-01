@@ -6,6 +6,7 @@ import {
   IconHome,
   IconLibrary,
   IconRobot,
+  IconShare,
   IconTools,
   type Icon,
 } from "@tabler/icons-react";
@@ -56,6 +57,7 @@ const NAVIGATION: {
     labelKey: "build",
     items: [
       { href: "/agents", label: "agents", icon: IconRobot },
+      { href: "/promotions", label: "promotions", icon: IconShare },
       { href: "/toolboxes", label: "tools", icon: IconTools, area: "tools" },
       { href: "/registry", label: "library", icon: IconLibrary },
       { href: "/knowledge", label: "knowledge", icon: IconBooks },

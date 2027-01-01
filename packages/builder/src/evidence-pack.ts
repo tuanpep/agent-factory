@@ -23,6 +23,8 @@ export interface Input {
   knowledgeBaseName: (baseID: string) => string | undefined
   /** Throws unless the actor may read the agent. */
   requireRead: (agentID: string, actor: Auth.Actor) => void
+  /** Whether this version is from before the agent was shared, and not this person's to see. */
+  sealed?: (agentID: string, version: number, actor: Auth.Actor) => boolean
   /** Every secret value the named people's work could have touched. */
   secrets: (userIDs: string[]) => string[]
 }
@@ -34,6 +36,7 @@ export function create(deps: Input) {
     const found = versions.find((entry) => entry.version === version)
     if (!found) return undefined
     if (actor) deps.requireRead(agentID, actor)
+    if (actor && deps.sealed?.(agentID, version, actor)) return undefined
     const [record, accounts, reports, movements, cases] = await Promise.all([
       deps.record(agentID),
       deps.accounts(),

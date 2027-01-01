@@ -146,6 +146,19 @@ export function create(deps: Input) {
     return AgentTest.Drafts.parse({ drafts, documents, ...(cost === undefined ? {} : { cost }) })
   }
 
+  /** One run of a case on a definition nobody has stored, such as a promotion's candidate. Keeps no record. */
+  function runCandidate(spec: AgentSpecContract.Info, testCase: AgentTest.Case, model: AgentTest.Model) {
+    const next = agentTestQueue.then(() =>
+      runAgentTestCase(
+        spec.id,
+        { caseID: testCase.id, candidate: { agent: { draft: true } }, model },
+        { spec, testCase },
+      ),
+    )
+    agentTestQueue = next.catch(() => undefined)
+    return next
+  }
+
   /** One test run at a time. */
   function queueAgentTest(agentID: string, input: Parameters<typeof runAgentTestCase>[1]) {
     const next = agentTestQueue.then(() => runAgentTestCase(agentID, input))
@@ -168,13 +181,17 @@ export function create(deps: Input) {
       }
       model?: AgentTest.Model
     },
+    /** A definition and case that are stored nowhere, so nothing about the run is stored either. */
+    adhoc?: { spec: AgentSpecContract.Info; testCase: AgentTest.Case },
   ): Promise<AgentTest.Run | { errors: FieldError[] } | undefined> {
     if (!deps.spec(agentID)) return undefined
     const parsed = AgentTest.RunInput.safeParse(raw)
     if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
     const input = parsed.data
-    const testCase = await store.getCase(agentID, input.caseID)
+    const testCase = adhoc?.testCase ?? (await store.getCase(agentID, input.caseID))
     if (!testCase) return undefined
+    const createRun: typeof store.createRun = adhoc ? async (_, run) => run : store.createRun
+    const updateRun: typeof store.updateRun = adhoc ? async (_, run) => run : store.updateRun
 
     const createdAt = new Date().toISOString()
     const facts = {
@@ -217,7 +234,7 @@ export function create(deps: Input) {
           secrets,
         ),
       )
-      return store.createRun(agentID, record)
+      return createRun(agentID, record)
     }
 
     const identityOf = (target: AgentTest.Identity["target"]): AgentTest.Identity => ({
@@ -230,7 +247,7 @@ export function create(deps: Input) {
     let agentVersion: number | undefined
     let release: ReleaseContract.Info | undefined
     if ("draft" in input.candidate.agent) {
-      const draft = deps.spec(agentID)
+      const draft = adhoc?.spec ?? deps.spec(agentID)
       if (!draft) return undefined
       agentSpec = draft
       identity = identityOf({ kind: "draft", revision: deps.specRevision(agentID) ?? 1, hash: Hash.agent(draft) })
@@ -272,7 +289,7 @@ export function create(deps: Input) {
     manifest = ReleaseContract.Manifest.parse({ compiler: ReleaseContract.COMPILER, agent: resolved.node })
     identity = { ...identity!, digest: Release.digest(manifest) }
 
-    await store.createRun(agentID, {
+    await createRun(agentID, {
       ...baseRun(),
       status: "running",
     })
@@ -297,7 +314,7 @@ export function create(deps: Input) {
       const finished = AgentTest.Run.parse(
         redactValue({ ...baseRun(), ...summary, finishedAt: new Date().toISOString() }, deps.redactionValues()),
       )
-      return (await store.updateRun(agentID, finished)) ?? finished
+      return (await updateRun(agentID, finished)) ?? finished
     } catch (cause) {
       const secrets = deps.redactionValues()
       const failed = AgentTest.Run.parse(
@@ -306,7 +323,7 @@ export function create(deps: Input) {
           secrets,
         ),
       )
-      return (await store.updateRun(agentID, failed)) ?? failed
+      return (await updateRun(agentID, failed)) ?? failed
     }
   }
 
@@ -685,6 +702,7 @@ export function create(deps: Input) {
     runCase: runAgentTestCase,
     /** One run of a case, after the runs queued before it. */
     run: queueAgentTest,
+    runCandidate,
   }
 }
 

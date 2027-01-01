@@ -76,6 +76,7 @@ import { marketplaceHandlers } from "./handlers/marketplace"
 import { toolboxHandlers } from "./handlers/toolbox"
 import { approvalHandlers } from "./handlers/approval"
 import { personalAgentHandlers } from "./handlers/personal-agent"
+import { promotionHandlers } from "./handlers/promotion"
 import { triggerHandlers } from "./handlers/trigger"
 import { integrationHandlers } from "./handlers/integration"
 import { spendHandlers } from "./handlers/spend"
@@ -701,6 +702,7 @@ export function create(
       .route("/", marketplaceHandlers(app, identity))
       .route("/", toolboxHandlers(app, identity, appsFrames))
       .route("/", approvalHandlers(app))
+      .route("/", promotionHandlers(app))
       .route("/", auditHandlers(app, identity))
       .route("/", retentionHandlers(app))
       .notFound(() => Http.error("not_found", "Not found"))

@@ -175,6 +175,7 @@ const DECISIONS = {
       scores scoreRuns scoreLabels evaluations export record updateRecord actsAsRecord confirmRecord tierRecord
       pauseRecord resumeRecord suspendRecord liftRecord shutdownRecord handOverRecord exposureRecord grants grant revokeGrant`,
     agentMemory: "list create update remove stats",
+    promotion: "preview submit",
     agentTest: "examples removeExample generate list create get update remove run runs getRun",
     trigger: "list create update remove rotate",
     agentKey: "list create revoke",
@@ -196,6 +197,7 @@ const DECISIONS = {
     approval: "list get approve reject",
     // Run facts hold identifiers, fixed words, counts and times only, so a personal agent's are listed too.
     audit: "toolboxCalls config stream runs",
+    promotion: "list get update test withdraw decide",
     registry: "usage",
     // Leaves personal agents out: they are never a team's.
     teamView: "led get review",
@@ -236,6 +238,7 @@ const DECISIONS = {
     // Lists and makes only the caller's own.
     personalAgent: "list resources suggest create",
     health: "get",
+    jobRequest: "create list get",
     apiDocument: "get",
     auth: `me login logout sessions revokeSession revokeOtherSessions password reauth mfaEnroll mfaConfirm mfaDisable
       mfaVerify passkeys passkeyRegisterOptions passkeyRegister passkeyRemove passkeySignInOptions passkeySignIn

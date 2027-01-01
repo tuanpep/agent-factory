@@ -86,6 +86,11 @@ export interface Store {
   entries(): Promise<Revision.Entry<AgentSpec.Info>[]>
   /** `personalOwnerID` makes it a personal agent, whose name is unique only among that person's. */
   create(spec: AgentSpec.Info, personalOwnerID?: string): Promise<Revision.Entry<AgentSpec.Info>>
+  /**
+   * Makes a personal agent shared on the same ID, with `spec` as its draft. Its labels, release history, reports,
+   * change requests and instruction drafts go, because they hold what its owner worked on. Versions stay.
+   */
+  share(spec: AgentSpec.Info, expectedRevision: number): Promise<Revision.Entry<AgentSpec.Info>>
   /** Each personal agent and its owner, retired ones included: their runs stay private. */
   personalOwners(): Promise<[agentID: string, ownerID: string][]>
   /** Compare-and-swap on `expectedRevision`; throws `Revision.ConflictError` with the latest entry when stale. */
@@ -284,6 +289,22 @@ export function memory(): Store {
       [...records.entries()].filter(([id]) => !retired.has(id)).map(([, entry]) => structuredClone(entry.value)),
     entries: async () => [...records.entries()].filter(([id]) => !retired.has(id)).map(([, entry]) => clone(entry)),
     personalOwners: async () => [...owners],
+    async share(spec, expectedRevision) {
+      const current = live(spec.id) ? records.get(spec.id) : undefined
+      if (!current || current.revision !== expectedRevision || !owners.has(spec.id))
+        throw new Revision.ConflictError(`Agent ${spec.id} changed while saving`, current ? clone(current) : undefined)
+      const next = {
+        value: structuredClone(spec),
+        revision: current.revision + 1,
+        createdAt: current.createdAt,
+        updatedAt: new Date().toISOString(),
+      }
+      records.set(spec.id, next)
+      owners.delete(spec.id)
+      for (const map of [labels, routing, movements, reports, drafts, releasePolicies]) map.delete(spec.id)
+      for (const [id, change] of changeRecords) if (change.agentID === spec.id) changeRecords.delete(id)
+      return clone(next)
+    },
     async create(spec, personalOwnerID) {
       if (personalOwnerID) owners.set(spec.id, personalOwnerID)
       const now = new Date().toISOString()

@@ -42,6 +42,16 @@ export interface Input {
     >
     agentName: (agentID: string) => string | undefined
   }
+  /** Promotions and requests for new agents, which their requester follows here. */
+  requests?: () => {
+    id: string
+    kind: "promotion" | "hiring"
+    requesterID: string
+    name: string
+    state: "pending" | "changes" | "approved" | "rejected" | "withdrawn"
+    note: string | null
+    agentID?: string
+  }[]
   /** Spending limits close to being reached, and who is told of each. */
   spendWarnings?: () => Promise<SpendReport.Warning[]>
   /** The personal agent a warning is about, while it still stands. */
@@ -146,6 +156,18 @@ export function create(deps: Input) {
     )
   }
 
+  async function offerRequest(record: { id: string; requesterID: string; agentID?: string | null }) {
+    const existing = await deps.store.find(record.requesterID, "request", record.id)
+    // Each change is news again.
+    if (existing) return void (await deps.store.save({ ...existing, readAt: undefined }))
+    await ensure(record.requesterID, {
+      kind: "result",
+      sourceKind: "request",
+      sourceID: record.id,
+      ...(record.agentID ? { agentID: record.agentID } : {}),
+    })
+  }
+
   // Reading them sums the month's runs, and Chat asks for the inbox every few seconds, so they are held for a while.
   // Anything that finishes a step or changes settings here reads them anew.
   let held: { at: number; warnings: Promise<SpendReport.Warning[]> } | undefined
@@ -200,6 +222,13 @@ export function create(deps: Input) {
     const pending = await deps.runs.waits({ status: "pending" })
     await Promise.all(pending.map(offerWait))
     if (deps.access) await Promise.all(deps.access.list().map(offerAccess))
+    for (const request of deps.requests?.() ?? [])
+      await ensure(request.requesterID, {
+        kind: "result",
+        sourceKind: "request",
+        sourceID: request.id,
+        ...(request.agentID ? { agentID: request.agentID } : {}),
+      })
     const decided = await Promise.all(
       (["resolved", "denied", "expired", "cancelled"] as const).map((status) => deps.runs.waits({ status })),
     )
@@ -275,6 +304,12 @@ export function create(deps: Input) {
           decisionNote: access.decisionNote,
         },
       }
+    }
+    if (item.sourceKind === "request") {
+      const found = deps.requests?.().find((entry) => entry.id === item.sourceID)
+      if (!found) return undefined
+      const { requesterID: _requester, agentID: _agent, ...request } = found
+      return { ...item, agent: found.name, request }
     }
     if (item.closedAt) return undefined
     const run = item.runID ? await deps.runs.get(item.runID) : undefined
@@ -366,6 +401,7 @@ export function create(deps: Input) {
       return item ? view(item, actor) : undefined
     },
     offerAccess,
+    offerRequest,
     read: async (itemID: string, actor: Auth.Actor) => {
       const item = await deps.store.get(itemID)
       if (!item || item.recipientID !== actor.id) return undefined

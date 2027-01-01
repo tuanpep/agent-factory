@@ -396,7 +396,8 @@
       "episode": "chuyện đã qua",
       "instruction": "chỉ dẫn"
     },
-    "makeAgent": "Tạo trợ lý từ trò chuyện này"
+    "makeAgent": "Tạo trợ lý từ trò chuyện này",
+    "requests": "Yêu cầu"
   },
   "Projects": {
     "title": "Dự án",
@@ -487,7 +488,14 @@
     "spendDay": "{who} đã chi {spent} trong hạn mức {limit} của hôm nay.",
     "spendMonth": "{who} đã chi {spent} trong hạn mức {limit} của tháng này.",
     "expiring": "{agent} không được dùng và sẽ bị xoá vào ngày {date}.",
-    "openAgent": "Mở trợ lý"
+    "openAgent": "Mở trợ lý",
+    "requestStates": {
+      "pending": "Đang chờ quyết định: {name}",
+      "changes": "Cần chỉnh sửa: {name}",
+      "approved": "Đã duyệt: {name}",
+      "rejected": "Bị từ chối: {name}",
+      "withdrawn": "Đã rút lại: {name}"
+    }
   },
   "Team": {
     "title": "Nhóm của tôi",
@@ -593,5 +601,47 @@
     "show": "Hiện ứng dụng của {toolbox}",
     "removed": "Đã đóng ứng dụng vì gửi quá nhiều tin nhắn.",
     "failed": "Không tải được ứng dụng. Kết quả ở trên dưới dạng văn bản."
+  },
+  "Requests": {
+    "title": "Yêu cầu",
+    "back": "Quay lại trò chuyện",
+    "failed": "Không tải được yêu cầu của bạn.",
+    "new": "Yêu cầu trợ lý mới",
+    "mine": "Yêu cầu của tôi",
+    "none": "Chưa có yêu cầu nào.",
+    "onePerLine": "Mỗi dòng một mục",
+    "measureCount": "Ba đến năm mục, mỗi dòng một mục",
+    "send": "Gửi yêu cầu",
+    "sent": "Đã gửi yêu cầu.",
+    "sendFailed": "Không gửi được yêu cầu.",
+    "reason": "Lý do: {reason}",
+    "shareOf": "Chia sẻ {name}",
+    "withdraw": "Rút lại",
+    "changed": "{name} đã sửa {fields}",
+    "fields": {
+      "prompt": "chỉ dẫn",
+      "description": "mô tả",
+      "tools": "công cụ",
+      "cases": "ca kiểm thử",
+      "riskTier": "mức rủi ro",
+      "budget": "ngân sách"
+    },
+    "states": {
+      "pending": "Đang chờ quyết định",
+      "changes": "Cần chỉnh sửa",
+      "approved": "Đã duyệt",
+      "rejected": "Bị từ chối",
+      "withdrawn": "Đã rút lại"
+    },
+    "form": {
+      "name": "Tên trợ lý",
+      "purpose": "Mục đích",
+      "inScope": "Việc cần làm",
+      "outOfScope": "Việc không được làm",
+      "systems": "Hệ thống sử dụng",
+      "limits": "Giới hạn",
+      "contactID": "Người liên hệ",
+      "measures": "Thước đo thành công"
+    }
   }
 }

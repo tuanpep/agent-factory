@@ -396,7 +396,8 @@
       "episode": "past events",
       "instruction": "instructions"
     },
-    "makeAgent": "Make an agent from this"
+    "makeAgent": "Make an agent from this",
+    "requests": "Requests"
   },
   "Projects": {
     "title": "Projects",
@@ -487,7 +488,14 @@
     "spendDay": "{who} has spent {spent} of its {limit} limit for today.",
     "spendMonth": "{who} has spent {spent} of its {limit} limit for this month.",
     "expiring": "{agent} is unused and will be removed on {date}.",
-    "openAgent": "Open the agent"
+    "openAgent": "Open the agent",
+    "requestStates": {
+      "pending": "Waiting for a decision: {name}",
+      "changes": "Changes asked: {name}",
+      "approved": "Approved: {name}",
+      "rejected": "Rejected: {name}",
+      "withdrawn": "Withdrawn: {name}"
+    }
   },
   "Team": {
     "title": "My team",
@@ -593,5 +601,47 @@
     "show": "Show the app from {toolbox}",
     "removed": "The app was closed because it sent too many messages.",
     "failed": "The app could not be loaded. The result is above as text."
+  },
+  "Requests": {
+    "title": "Requests",
+    "back": "Back to chat",
+    "failed": "Your requests could not be loaded.",
+    "new": "Request an agent",
+    "mine": "My requests",
+    "none": "No requests yet.",
+    "onePerLine": "One per line",
+    "measureCount": "Three to five, one per line",
+    "send": "Send request",
+    "sent": "Request sent.",
+    "sendFailed": "The request could not be sent.",
+    "reason": "Reason: {reason}",
+    "shareOf": "Sharing {name}",
+    "withdraw": "Withdraw",
+    "changed": "{name} changed {fields}",
+    "fields": {
+      "prompt": "instructions",
+      "description": "description",
+      "tools": "tools",
+      "cases": "test cases",
+      "riskTier": "risk tier",
+      "budget": "budget"
+    },
+    "states": {
+      "pending": "Waiting for a decision",
+      "changes": "Changes asked",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "withdrawn": "Withdrawn"
+    },
+    "form": {
+      "name": "Agent name",
+      "purpose": "Purpose",
+      "inScope": "Tasks it should do",
+      "outOfScope": "Tasks it should not do",
+      "systems": "Systems it works with",
+      "limits": "Limits",
+      "contactID": "Who to contact",
+      "measures": "How success is measured"
+    }
   }
 }

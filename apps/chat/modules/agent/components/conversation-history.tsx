@@ -21,6 +21,7 @@ import {
   IconChevronDown,
   IconHistory,
   IconLibrary,
+  IconRobot,
   IconPlus,
   IconSelector,
   IconSettings,
@@ -288,6 +289,13 @@ export function ConversationHistory({
             href="/projects"
             label={t("projects")}
             leftSection={<IconLibrary size={18} aria-hidden />}
+          />
+          <NavLink
+            component="a"
+            className={classes["nav-item"]}
+            href="/requests"
+            label={t("requests")}
+            leftSection={<IconRobot size={18} aria-hidden />}
           />
           <NavLink
             component="a"

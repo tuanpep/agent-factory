@@ -38,6 +38,14 @@ export interface Input {
     actor: Auth.Actor,
   ) => Promise<AccessRequestStore.Record | { errors: FieldError[] } | undefined>
   personName: (userID: string) => string
+  /** Promotions and requests for new agents, which their own modules decide. */
+  requestItems?: () => Approval.Item[]
+  decideRequest?: (
+    id: string,
+    action: "approve" | "reject",
+    input: Approval.DecideInput,
+    actor: Auth.Actor,
+  ) => Promise<{ errors: FieldError[] } | { conflict: { fields: FieldError[]; current: unknown } } | undefined>
   /** Whether this person is refused a decision on something they contributed to. */
   refusesContributor: (actor: Auth.Actor) => boolean
   contributorsOfChange: (agentID: string, change: AgentStore.ChangeRequestRecord) => string[]
@@ -90,7 +98,7 @@ export function create(deps: Input) {
   function forActor(item: Approval.Item, actor: Auth.Actor): Approval.Item {
     if (item.state !== "pending" || item.kind === "access") return item
     // A published version is a new decision, so a contributor is refused while observing too.
-    const ownVersion = isVersion(item)
+    const ownVersion = isVersion(item) || item.kind === "promotion" || item.kind === "hiring"
     if ((ownVersion || deps.refusesContributor(actor)) && item.contributors?.includes(actor.id))
       return { ...item, blocked: "contributor" }
     return item.beforeGovernance && !Access.isAdmin(actor) ? { ...item, blocked: "admin" } : item
@@ -121,6 +129,12 @@ export function create(deps: Input) {
     if (!item) return undefined
     if (item.state !== "pending") return { errors: [{ path: ["state"], message: `Review is already ${item.state}` }] }
     const note = parsed.data.note
+    if (item.kind === "promotion" || item.kind === "hiring") {
+      const result = await deps.decideRequest!(id, action, parsed.data, actor)
+      if (result) return result
+      const decided = items().find((entry) => entry.id === id)
+      return decided ? { item: decided } : undefined
+    }
     if (item.kind === "access") {
       const saved =
         action === "approve" ? await deps.approveAccess(id, note, actor) : await deps.declineAccess(id, note, actor)
@@ -185,6 +199,7 @@ export function create(deps: Input) {
     for (const review of deps.toolboxReviews())
       built(fromToolboxReview(review, deps.toolboxName(review.toolboxID)), () => deps.toolboxContributors(review))
     deps.versionItems().forEach(add)
+    deps.requestItems?.().forEach(add)
     for (const request of deps.accessRequests())
       add(fromAccess(request, deps.agentName(request.agentID), deps.personName))
     return listed

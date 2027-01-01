@@ -73,7 +73,7 @@ export interface Input {
   requireAgentMaintainer: (agentID: string, actor: Auth.Actor) => void
   requireAgentRead: (agentID: string, actor: Auth.Actor) => void
   /** Who may make and change personal agents. */
-  personal: Pick<PersonalAgents.Service, "require">
+  personal: Pick<PersonalAgents.Service, "require" | "sealedVersion">
   /** Why a compiled personal agent may not be saved. */
   personalErrors: (agent: Agent.Info) => FieldError[]
   nameTaken: (agentID: string, name: string, personalOwnerID?: string) => boolean
@@ -382,8 +382,14 @@ export function create(deps: Input) {
       return ManifestExport.exportAgent(
         {
           agent: (agentID) => specs.get(agentID),
-          versions: (agentID) => deps.store.versions(agentID),
-          version: (agentID, version) => deps.store.version(agentID, version),
+          versions: async (agentID) =>
+            (await deps.store.versions(agentID)).filter(
+              (record) => !actor || !deps.personal.sealedVersion(agentID, record.version, actor),
+            ),
+          version: async (agentID, version) =>
+            actor && deps.personal.sealedVersion(agentID, version, actor)
+              ? undefined
+              : deps.store.version(agentID, version),
           labels: (agentID) => deps.store.labels(agentID),
           providerName: (providerID) => deps.providers.get(providerID)?.info.name,
           toolboxName: (toolboxID) => {
@@ -953,5 +959,8 @@ export function create(deps: Input) {
     })
   }
 
-  return { api, draftConflict, draftErrors, toolboxesUsable, draftFromManifest }
+  /** A new shared agent's first draft, made for an approved request. The caller holds the write queue. */
+  const hire = (input: AgentSpecContract.Input) => createDraftAgent(input)
+
+  return { api, hire, draftConflict, draftErrors, toolboxesUsable, draftFromManifest }
 }

@@ -65,6 +65,8 @@ export interface Input {
   agents: () => Iterable<AgentSpecContract.Info>
   releaseUsersOf: (id: string) => { name: string }[]
   isPersonal?: (agentID: string) => boolean
+  /** A run from before its agent was shared, which no audit trail shows. */
+  isSealed?: (run: { agentID: string; userID?: string; createdAt?: string }) => boolean
   ceiling: () => { policy: Permission.Ruleset }
   refresh: () => void
   serialize: <T>(task: () => Promise<T>) => Promise<T>
@@ -3739,7 +3741,7 @@ export async function create(deps: Input) {
             })
           : redactionValues()
       },
-      deps.isPersonal,
+      (agentID, run) => !!deps.isPersonal?.(agentID) || !!deps.isSealed?.({ ...run, agentID }),
     )
   }
   const auditToolboxLifecycle: Builder.Info["auditToolboxLifecycle"] = () => structuredClone(lifecycleAudit)

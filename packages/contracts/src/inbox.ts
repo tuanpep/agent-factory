@@ -7,7 +7,7 @@ import { Spend } from "./spend"
 import { Wait } from "./wait"
 
 /** What an inbox row points at. The wait, approval or run stays the single source of the message. */
-export const SourceKind = z.enum(["wait", "approval", "run", "access", "spend", "personal_agent"])
+export const SourceKind = z.enum(["wait", "approval", "run", "access", "spend", "personal_agent", "request"])
 export type SourceKind = z.infer<typeof SourceKind>
 
 /** Inbox kinds: a wait's own kind, a governance approval, a finished run's result, or a spending limit warning. */
@@ -42,6 +42,16 @@ export const Info = z.object({
       need: z.enum(["use", "tool", "knowledge"]),
       state: z.enum(["pending", "approved", "declined"]),
       decisionNote: z.string().nullable(),
+    })
+    .optional(),
+  /** A promotion or a request for a new agent, and where it stands. */
+  request: z
+    .object({
+      id: z.string().min(1),
+      kind: z.enum(["promotion", "hiring"]),
+      name: z.string(),
+      state: z.enum(["pending", "changes", "approved", "rejected", "withdrawn"]),
+      note: z.string().nullable(),
     })
     .optional(),
   /** A spending limit close to being reached, computed when read. */

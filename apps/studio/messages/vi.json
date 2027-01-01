@@ -83,7 +83,8 @@
       "directory": "Thư mục công ty",
       "portfolio": "Danh mục agent",
       "inventory": "Danh mục trợ lý",
-      "retention": "Lưu giữ dữ liệu"
+      "retention": "Lưu giữ dữ liệu",
+      "promotions": "Yêu cầu chia sẻ"
     },
     "groups": {
       "overview": "Tổng quan",
@@ -521,7 +522,8 @@
     },
     "notices": {
       "approved": "Đã duyệt {name}.",
-      "rejected": "Đã từ chối {name}."
+      "rejected": "Đã từ chối {name}.",
+      "changes": "Đã yêu cầu chỉnh sửa {name}."
     },
     "empty": {
       "pending": {
@@ -550,7 +552,9 @@
       "admin": "Phiên bản này đã chạy trước khi có phê duyệt. Cần quản trị viên xác nhận.",
       "republish": "Phiên bản này chưa có bản phát hành cố định. Hãy xuất bản lại trước."
     },
-    "beforeGovernance": "Được phát hành trước khi có phê duyệt"
+    "beforeGovernance": "Được phát hành trước khi có phê duyệt",
+    "review": "Xem xét",
+    "reviewLabel": "Xem xét {name}"
   },
   "Secrets": {
     "title": "Bí mật",
@@ -1199,7 +1203,17 @@
           "action_reversed": "Đã báo hành động bị hoàn tác",
           "exposure_changed": "Đã đổi điểm truy cập của agent",
           "personal_opened": "Quản trị viên mở trợ lý cá nhân",
-          "handover_planned": "Đã lên lịch bàn giao"
+          "handover_planned": "Đã lên lịch bàn giao",
+          "promotion_requested": "Đã yêu cầu chia sẻ",
+          "promotion_changed": "Đã sửa phiên bản đề xuất",
+          "promotion_changes_asked": "Yêu cầu chỉnh sửa trước khi chia sẻ",
+          "promotion_approved": "Đã duyệt chia sẻ",
+          "promotion_rejected": "Từ chối chia sẻ",
+          "promotion_withdrawn": "Đã rút yêu cầu chia sẻ",
+          "promotion_refused": "Từ chối việc người đóng góp tự duyệt",
+          "hire_requested": "Đã yêu cầu trợ lý mới",
+          "hire_approved": "Đã duyệt trợ lý mới",
+          "hire_rejected": "Từ chối trợ lý mới"
         },
         "trigger": {
           "created": "Tạo bộ kích hoạt",
@@ -5318,5 +5332,111 @@
       "release": "Gỡ",
       "nothingKept": "Chưa có gì bị xoá trong lệnh giữ này."
     }
+  },
+  "Promotions": {
+    "title": "Yêu cầu chia sẻ",
+    "name": "Trợ lý",
+    "creator": "Người tạo",
+    "state": "Trạng thái",
+    "states": {
+      "pending": "Đang chờ quyết định",
+      "changes": "Cần chỉnh sửa",
+      "approved": "Đã duyệt",
+      "rejected": "Bị từ chối",
+      "withdrawn": "Đã rút lại"
+    },
+    "empty": {
+      "title": "Không có yêu cầu chia sẻ",
+      "description": "Trợ lý cá nhân được đề xuất chia sẻ sẽ xuất hiện ở đây."
+    },
+    "note": "Lời nhắn của người duyệt",
+    "instructions": "Chỉ dẫn",
+    "tier": "Mức rủi ro đề xuất",
+    "tiers": {
+      "read-only": "Chỉ đọc",
+      "assisted": "Có hỗ trợ: hỏi trước khi thay đổi",
+      "sensitive": "Nhạy cảm: hỏi trước thay đổi rủi ro"
+    },
+    "budget": "Ngân sách tháng đề xuất",
+    "ownAccess": "Dùng quyền truy cập riêng của trợ lý cho {name}",
+    "cases": "Ca kiểm thử ({count})",
+    "caseName": "Tên ca kiểm thử mới",
+    "caseTask": "Câu hỏi",
+    "caseContains": "Câu trả lời phải chứa (không bắt buộc)",
+    "save": "Lưu thay đổi",
+    "model": "Kiểm thử bằng",
+    "models": {
+      "agent": "Mô hình của trợ lý",
+      "scripted": "Mô hình giả lập"
+    },
+    "runTests": "Chạy kiểm thử"
+  },
+  "PromotionSummary": {
+    "purpose": "Mục đích",
+    "people": "Con người",
+    "creator": "Người tạo: {name}",
+    "owner": "Người sở hữu: {name}",
+    "backup": "Dự phòng: {name}",
+    "audience": {
+      "team": "Chia sẻ với một nhóm",
+      "company": "Chia sẻ với toàn công ty"
+    },
+    "instructions": "Chỉ dẫn",
+    "reads": "Có thể đọc",
+    "changes": "Có thể thay đổi",
+    "none": "Không có",
+    "results": "Kết quả kiểm thử",
+    "noResults": "Chưa chạy kiểm thử nào.",
+    "outdated": "Kết quả đã cũ: phiên bản đề xuất đã thay đổi sau khi kiểm thử.",
+    "passed": "Đạt",
+    "notPassed": "Chưa đạt",
+    "contributors": "Người đóng góp",
+    "contribution": "{name} đã sửa {fields}",
+    "fields": {
+      "prompt": "chỉ dẫn",
+      "description": "mô tả",
+      "tools": "công cụ",
+      "cases": "ca kiểm thử",
+      "riskTier": "mức rủi ro",
+      "budget": "ngân sách"
+    },
+    "warnings": "Đối tượng mới sẽ không có quyền với mọi thứ"
+  },
+  "RequestReview": {
+    "none": "Không có gì để xem",
+    "name": "Tên",
+    "owner": "Người sở hữu",
+    "backup": "Người dự phòng",
+    "tier": "Mức rủi ro",
+    "tiers": {
+      "read-only": "Chỉ đọc",
+      "assisted": "Có hỗ trợ: hỏi trước khi thay đổi",
+      "sensitive": "Nhạy cảm: hỏi trước thay đổi rủi ro"
+    },
+    "tierHelp": "Quyền không bao giờ vượt quá mức này hoặc mức trần.",
+    "budget": "Ngân sách tháng",
+    "reviewDue": "Lần rà soát tiếp theo",
+    "message": "Lời nhắn cho người yêu cầu",
+    "notReady": "Mọi ca kiểm thử phải đạt trên phiên bản này mới có thể duyệt.",
+    "reject": "Từ chối",
+    "askChanges": "Yêu cầu chỉnh sửa",
+    "approve": "Duyệt",
+    "inScope": "Nhiệm vụ",
+    "outOfScope": "Ngoài phạm vi",
+    "systems": "Hệ thống",
+    "measures": "Thước đo",
+    "limits": "Giới hạn: {value}",
+    "contact": "Liên hệ: {name}",
+    "requester": "Người yêu cầu: {name}",
+    "builder": "Người thiết lập"
+  },
+  "JobDescription": {
+    "title": "Mô tả công việc, do {name} yêu cầu",
+    "inScope": "Nhiệm vụ: {value}",
+    "outOfScope": "Ngoài phạm vi: {value}",
+    "systems": "Hệ thống: {value}",
+    "limits": "Giới hạn: {value}",
+    "measures": "Thước đo: {value}",
+    "contact": "Liên hệ: {name}"
   }
 }
