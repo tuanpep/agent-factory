@@ -12,6 +12,7 @@ import { Id } from "../id"
 import { AgentPreview } from "../agent-preview"
 import { AgentRelease } from "../agent-release"
 import { AgentSpec } from "../agent-spec"
+import { EvidencePack } from "../evidence-pack"
 import { AgentSuggestion } from "../agent-suggestion"
 import { AgentTemplate } from "../agent-template"
 import { AgentTest } from "../agent-test"
@@ -155,6 +156,12 @@ export const agent = {
     method: "GET",
     path: "/api/agents/:agentID/versions/:version",
     response: AgentSpec.Version,
+  },
+  /** One file that shows why a version was allowed to run. */
+  evidence: {
+    method: "GET",
+    path: "/api/agents/:agentID/versions/:version/evidence",
+    response: EvidencePack.Info,
   },
   diff: {
     method: "GET",

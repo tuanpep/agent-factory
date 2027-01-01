@@ -179,6 +179,11 @@ export function create({ send, read }: ClientTransport.Transport) {
           await send(Api.routes.agent.version, { params: { agentID, version: String(version) } }),
           Api.routes.agent.version.response,
         ),
+      evidence: async (agentID: string, version: number) =>
+        read(
+          await send(Api.routes.agent.evidence, { params: { agentID, version: String(version) } }),
+          Api.routes.agent.evidence.response,
+        ),
       diff: async (agentID: string, from: number, to: number) =>
         read(
           await send(Api.routes.agent.diff, { params: { agentID, from: String(from), to: String(to) } }),

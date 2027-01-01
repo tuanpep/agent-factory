@@ -20,6 +20,7 @@ import { AgentSuggestion as AgentSuggestionContract } from "@xone/contracts/agen
 import type { AgentDirectory } from "@xone/contracts/agent-directory"
 import type { AgentGrant } from "@xone/contracts/agent-grant"
 import type { AgentRegistry } from "@xone/contracts/agent-registry"
+import type { EvidencePack } from "@xone/contracts/evidence-pack"
 import type { AgentRecord } from "@xone/contracts/agent-record"
 import type { ReleaseApproval as ReleaseApprovalContract } from "@xone/contracts/release-approval"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
@@ -104,6 +105,7 @@ import { AuditStore } from "./audit-store"
 import type { DirectoryStore } from "./directory-store"
 import { AuditStreamStore } from "./audit-stream-store"
 import { AuditStreamView } from "./audit-stream"
+import { EvidencePackView } from "./evidence-pack"
 import type { IdentityStore } from "./identity-store"
 import { Extract } from "./extract"
 import { FileStore } from "./file-store"
@@ -1306,6 +1308,11 @@ export interface Info extends Host.Info {
   /** Governance records beside agents. */
   /** Every agent with owner, status, spend and reach, for admins. */
   agentRegistry(actor?: Auth.Actor, channels?: ReadonlySet<string>): Promise<AgentRegistry.Report>
+  /**
+   * The evidence behind one published version, for its maintainers, admins and approvers. Undefined when there is no
+   * such version.
+   */
+  evidencePack(agentID: string, version: number, actor?: Auth.Actor): Promise<EvidencePack.Info | undefined>
   /** Who may run each agent. */
   /** Per-person pointers to waiting requests and finished runs. */
   inbox: {
@@ -2594,6 +2601,22 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     ...catalog.api,
     personalAgents: personal,
     agentRecords: agentRecords.api,
+    evidencePack: EvidencePackView.create({
+      store: options.agents,
+      tests: agentTestStore,
+      record: async (agentID) => agentRecords.api.get(agentID),
+      accounts: async () => (await options.listAccounts?.()) ?? [],
+      providerName: (id) => providerRecords.get(id)?.info.name,
+      toolboxName: (id) => toolboxHeads.get(id)?.name,
+      knowledgeBaseName: (id) => knowledgeRecords.get(id)?.name,
+      requireRead: (agentID, actor) => {
+        const hidden = personal.hidden(agentID, actor.id) || workspaces.hides("agent", agentID, actor)
+        if (hidden) throw new Access.ForbiddenError("No agent with that ID")
+        // An approver reads what they are asked to approve; everyone else needs to maintain the agent.
+        if (!Access.canDecide(actor)) requireAgentRead(agentID, actor)
+      },
+      secrets: (userIDs) => [...redactionValues(), ...userIDs.flatMap((id) => secrets.valuesFor(id))],
+    }),
     agentRegistry: AgentRegistryView.create({
       agents: () => options.agents.list(),
       record: (agentID) => agentRecords.api.get(agentID),

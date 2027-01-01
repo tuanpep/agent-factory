@@ -192,6 +192,7 @@ export const MATRIX: Record<string, Policy> = {
   "agent.releaseHistory": "authenticated",
   "agent.versions": "authenticated",
   "agent.version": "authenticated",
+  "agent.evidence": "authenticated",
   "agent.diff": "authenticated",
   "agent.deprecate": "authenticated",
   "agent.remove": "authenticated",

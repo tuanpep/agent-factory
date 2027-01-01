@@ -274,6 +274,18 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store,
         const found = await app.agents.version(c.req.param("agentID"), version, Middleware.actorOf(c))
         return found ? Http.json(found) : missing()
       })
+      .get(Api.routes.agent.evidence.path, async (c) => {
+        const version = Number(c.req.param("version"))
+        if (!Number.isInteger(version) || version < 1)
+          return Http.error("bad_request", "Version must be a positive integer")
+        const agentID = c.req.param("agentID")
+        const pack = await app.evidencePack(agentID, version, Middleware.actorOf(c))
+        return pack
+          ? Http.json(pack, 200, {
+              "content-disposition": `attachment; filename="evidence-${pack.agent.id}-v${version}.json"`,
+            })
+          : missing()
+      })
       .get(Api.routes.agent.diff.path, async (c) => {
         const from = Number(c.req.param("from"))
         const to = Number(c.req.param("to"))

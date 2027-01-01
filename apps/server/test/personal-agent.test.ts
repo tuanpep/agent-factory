@@ -170,7 +170,7 @@ const DECISIONS = {
   /** Names an agent, session, run or wait in its path: someone else's answers like an ID that does not exist. */
   path: {
     agent: `requestAccess personalDefinition get update draft preview saveDraft publish promote releasePolicy
-      setReleasePolicy removeReleasePolicy compareReleases releaseReports releaseHistory versions version diff deprecate
+      setReleasePolicy removeReleasePolicy compareReleases releaseReports releaseHistory versions version evidence diff deprecate
       maintainers changes openChange change updateChange submitChange approveChange rejectChange rebaseChange remove
       scores scoreRuns scoreLabels evaluations export record updateRecord actsAsRecord confirmRecord tierRecord
       pauseRecord resumeRecord suspendRecord liftRecord shutdownRecord exposureRecord grants grant revokeGrant`,

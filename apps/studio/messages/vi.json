@@ -2321,7 +2321,9 @@
       "first": "v{version}",
       "change": "v{from} sang v{to}",
       "restored": "Khôi phục",
-      "promote": "Đưa v{version} lên {label}"
+      "promote": "Đưa v{version} lên {label}",
+      "evidenceVersion": "Bằng chứng cho phiên bản",
+      "exportEvidence": "Xuất bằng chứng"
     },
     "viewToolboxVersions": "Xem phiên bản của {name}",
     "workbench": {
