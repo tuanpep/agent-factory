@@ -145,6 +145,7 @@ async function setup() {
   await toolboxes.create(head, version)
   await toolboxes.saveMaintainers(head, [admin.id])
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry,
     files: FileStore.memory(),

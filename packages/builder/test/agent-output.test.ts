@@ -33,6 +33,7 @@ const output = {
 async function setup() {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-agent-output-"))
   const builder = await Builder.create(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),

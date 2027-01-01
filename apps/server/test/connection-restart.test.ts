@@ -130,7 +130,12 @@ test.skipIf(!url)(
     const keyring = `k1:${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")}`
     const first = await boot(project.directory, database.url, keyring)
     const settings = await first.request("GET", "/api/settings")
-    await first.request("PUT", "/api/settings", { ...settings, egress: { approvedInternalHosts: ["127.0.0.1"] } })
+    // Observing lets the one admin publish directly; what this test is about is the restart.
+    await first.request("PUT", "/api/settings", {
+      ...settings,
+      governance: { mode: "observe" },
+      egress: { approvedInternalHosts: ["127.0.0.1"] },
+    })
     await first.request("PUT", "/api/secrets/ORDERS_TOKEN", { value: "stored-orders-token" })
     const toolbox = await first.request("POST", "/api/toolboxes", {
       name: "orders",

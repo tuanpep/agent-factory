@@ -16,6 +16,7 @@ import { AgentTest } from "../agent-test"
 import { Evaluation } from "../evaluation"
 import { Manifest } from "../manifest"
 import { Registry } from "../registry"
+import { ReleaseApproval } from "../release-approval"
 import { Score } from "../score"
 
 export const agent = {
@@ -275,6 +276,12 @@ export const agent = {
     method: "GET",
     path: "/api/agent-tiers",
     response: z.array(AgentRecord.TierReport),
+  },
+  /** Shared agent and toolbox versions that enforcing separation of duties would stop. */
+  releaseObserve: {
+    method: "GET",
+    path: "/api/governance/releases",
+    response: ReleaseApproval.Observation,
   },
   /** Every agent record, for admins. */
   records: {

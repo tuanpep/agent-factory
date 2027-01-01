@@ -42,6 +42,7 @@ async function setup() {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-approvals-"))
   const config = await Config.load({ directory })
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),
@@ -144,11 +145,12 @@ test("every open review appears once and a contributor without the duty cannot l
   await using ctx = await setup()
   const pending = await pendingReviews(ctx.builder)
   const listed = ctx.builder.approvals.list({}, admin)
+  // The agent's own first version was published without anyone else looking at it, so it waits too.
   expect(listed.map((item) => item.id).toSorted()).toEqual(
-    [pending.agent.id, pending.library.id, pending.toolbox.id].toSorted(),
+    [`${pending.agentID}.1`, pending.agent.id, pending.library.id, pending.toolbox.id].toSorted(),
   )
-  expect(new Set(listed.map((item) => item.id)).size).toBe(3)
-  expect(listed.map((item) => item.kind).toSorted()).toEqual(["agent", "library", "toolbox"])
+  expect(new Set(listed.map((item) => item.id)).size).toBe(4)
+  expect(listed.map((item) => item.kind).toSorted()).toEqual(["agent", "agent", "library", "toolbox"])
   expect(() => ctx.builder.approvals.list({}, author)).toThrow(Access.ForbiddenError)
 })
 

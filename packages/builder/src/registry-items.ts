@@ -4,6 +4,7 @@ import { AgentSpec } from "@xone/agent/agent-spec"
 import { Guard } from "@xone/agent/guard"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Redact } from "@xone/agent/redact"
+import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { Change } from "@xone/contracts/change"
@@ -37,6 +38,7 @@ import { ManifestImport } from "./manifest-import"
 import { PluginExport } from "./plugin-export"
 import { PluginImport } from "./plugin-import"
 import { RegistryStore } from "./registry-store"
+import type { ReleaseRule } from "./release-rule"
 import { Revision } from "./revision"
 import { ToolboxChanges } from "./toolbox-changes"
 import { Workspaces } from "./workspaces"
@@ -71,6 +73,16 @@ export interface Input {
   listCases: AgentTestStore.Store["listCases"]
   runCase: ReturnType<typeof AgentTests.create>["runCase"]
   emitWebhook: (fact: WebhookFact) => Promise<void>
+  /** Refuses a contributor approving their own change once governance is enforced. */
+  requireSecondPerson: ReleaseRule.Service["requireSecondPerson"]
+  recordConfig: (
+    type: Audit.ConfigType,
+    actor: string | null,
+    target: string,
+    version: number | null,
+    hash: string | null,
+    contributors?: string[],
+  ) => Promise<unknown>
   /** The Builder's write queue, shared so item writes never interleave with other writes. */
   serialize: <T>(task: () => Promise<T>) => Promise<T>
   refresh: () => void
@@ -768,6 +780,9 @@ export async function create(deps: Input) {
     if (!Access.canDecide(actor)) requireItemMaintainer(item.id, actor)
     const change = registryChangeByID(item.id, changeID)
     if (!change) return undefined
+    await deps.requireSecondPerson("config.library.approval_refused", actor, item.id, change.baseVersion, change.hash, [
+      change.authorID,
+    ])
     if (change.authorID === actor.id && !Access.isAdmin(actor))
       throw new Access.ForbiddenError("A maintainer other than the author must approve a change request")
     const parsed = Registry.ChangeDecideInput.safeParse(rawInput)
@@ -841,6 +856,9 @@ export async function create(deps: Input) {
     }
     const saved = await persistRegistryChange(next, change.revision)
     if (!saved) return registryChangeConflictAfterReload(item.id, changeID, change.revision)
+    await deps.recordConfig("config.library.approved", actor.id, item.id, publishedVersion, change.hash, [
+      change.authorID,
+    ])
     return { change: toRegistryChange(saved) }
   }
 

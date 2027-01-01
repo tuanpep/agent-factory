@@ -52,6 +52,7 @@ async function setup(
     artifacts,
   }
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     ...shared,
     runs: options.runs?.(runs) ?? runs,
     model: options.model ?? scripted.model,
@@ -87,7 +88,7 @@ async function setup(
   const replicas: (typeof app)[] = []
   /** A second server process on the same stored data, which holds none of the first one's runs. */
   const replica = async (listen: { cancelWaitMs?: number } = {}) => {
-    const other = await Server.compose(config, { ...shared, runs, model: scripted.model })
+    const other = await Server.compose(config, { newInstallMode: "observe", ...shared, runs, model: scripted.model })
     const second = Server.listen(other, { port: 0, ...listen })
     replicas.push(other.builder)
     cleanup.unshift(

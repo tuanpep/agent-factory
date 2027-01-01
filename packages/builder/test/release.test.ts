@@ -28,6 +28,7 @@ async function setup() {
   const config = await Config.load({ directory })
   const scripted = ScriptedModel.create(Array.from({ length: 20 }, () => ({ text: "Done." })))
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),

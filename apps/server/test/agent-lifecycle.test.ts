@@ -54,6 +54,7 @@ async function setup(
   const runs = Store.memory()
   const shared = { agents, registry, agentRecords: records, changes, triggers, runs, identity, files }
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     ...shared,
     secretStore: SecretStore.memory(),
     secretKeyring: { active: "k1", keys: { k1: Buffer.alloc(32, 7).toString("base64") } },
@@ -424,6 +425,7 @@ test("another process sees a suspend, and recovery does not continue the run", a
     },
   }
   const first = await Server.compose(config, {
+    newInstallMode: "observe",
     ...shared,
     secretStore: SecretStore.memory(),
     artifacts: Artifacts.create({ store: ArtifactStore.memory(), files, writes: true }),
@@ -446,6 +448,7 @@ test("another process sees a suspend, and recovery does not continue the run", a
 
   const continued = ScriptedModel.create([{ text: "should not run" }])
   const second = await Server.compose(config, {
+    newInstallMode: "observe",
     ...shared,
     secretStore: SecretStore.memory(),
     artifacts: Artifacts.create({ store: ArtifactStore.memory(), files, writes: true }),

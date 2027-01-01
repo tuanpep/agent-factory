@@ -51,6 +51,7 @@ async function world() {
     },
   })
   const application = await Server.compose(project.config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),

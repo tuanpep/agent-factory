@@ -82,6 +82,7 @@ async function setup(script: ScriptedModel.Reply[], options: { guarded?: boolean
     return HttpRequest.send({ ...input, url: plain })
   }
   const shared = {
+    newInstallMode: "observe" as const,
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

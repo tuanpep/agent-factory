@@ -129,8 +129,15 @@ export interface Options {
   mayAnswer?: (run: Run.Info, responder: Responder) => boolean | Promise<boolean>
   /** True when background asks of this agent wait for a person instead of following `unattendedOnAsk`. */
   ownedWait?: (agentID: string) => boolean
-  /** Why this agent may not start a run. `child` is set for a delegated run and names the person it is for. */
-  agentRefusal?: (agentID: string, child?: { userID?: string }) => string | undefined | Promise<string | undefined>
+  /**
+   * Why this agent may not start a run. `child` is set for a delegated run and names the person it is for; `target` is
+   * the definition the run would use.
+   */
+  agentRefusal?: (
+    agentID: string,
+    child?: { userID?: string },
+    target?: Run.Target,
+  ) => string | undefined | Promise<string | undefined>
   /** Rules that hold now, whatever the run started with. Only ever narrows what its tools may do. */
   floor?: (agent: Agent.Info) => PermissionContract.Ruleset
   /** The host's checks before an approved provider switch. Unset: no run switches. See `SwitchGate`. */
@@ -1346,6 +1353,7 @@ export function create(options: Options) {
     const blocked = await options.agentRefusal?.(
       selected.id,
       input.parentRunID === undefined ? undefined : { ...(userID === undefined ? {} : { userID }) },
+      selected.target,
     )
     if (blocked) throw new ConflictError(blocked)
     const revision = selected.target?.kind === "draft" ? selected.target.revision : undefined

@@ -35,6 +35,7 @@ async function setup(
   const agents = input.agents ?? AgentStore.memory()
   const grants = input.grants ?? AgentGrantStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents,
     agentGrants: grants,
     registry: RegistryStore.memory(),

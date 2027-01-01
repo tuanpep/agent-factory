@@ -38,6 +38,17 @@ export interface Input {
     actor: Auth.Actor,
   ) => Promise<AccessRequestStore.Record | { errors: FieldError[] } | undefined>
   personName: (userID: string) => string
+  enforced: () => boolean
+  contributorsOfChange: (agentID: string, change: AgentStore.ChangeRequestRecord) => string[]
+  toolboxContributors: (review: ToolboxReview.Record) => string[]
+  /** Published versions waiting for a decision of their own. */
+  versionItems: () => Approval.Item[]
+  decideVersion: (
+    item: Approval.Item,
+    action: "approve" | "reject",
+    note: string | null,
+    actor: Auth.Actor,
+  ) => Promise<{ errors: FieldError[] } | undefined | Record<string, never>>
 }
 
 /** One queue over agent releases, toolbox reviews and library changes. Open reviews are read in place. */
@@ -62,6 +73,7 @@ export function create(deps: Input) {
     return shown
       .filter((item) => (!query.kind || item.kind === query.kind) && (state === "all" || item.state === state))
       .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      .map((item) => forActor(item, actor))
   }
 
   function get(id: string, actor: Auth.Actor): Approval.Item | undefined {
@@ -70,7 +82,17 @@ export function create(deps: Input) {
       const record = deps.accessRequests().find((entry) => entry.id === id)
       if (!record || !deps.canGrantAccess(record, actor)) Access.requireDecide(actor)
     }
-    return item
+    return item && forActor(item, actor)
+  }
+
+  /** Says why this person's approve button is unavailable, before they press it. */
+  function forActor(item: Approval.Item, actor: Auth.Actor): Approval.Item {
+    if (item.state !== "pending" || item.kind === "access") return item
+    // A published version is a new decision, so a contributor is refused while observing too.
+    const ownVersion = isVersion(item)
+    if ((ownVersion || deps.enforced()) && item.contributors?.includes(actor.id))
+      return { ...item, blocked: "contributor" }
+    return item.beforeGovernance && !Access.isAdmin(actor) ? { ...item, blocked: "admin" } : item
   }
 
   async function approve(id: string, input: Approval.DecideInput, actor: Auth.Actor): Promise<Decided | undefined> {
@@ -106,12 +128,19 @@ export function create(deps: Input) {
       const decided = items().find((entry) => entry.id === id)
       return decided ? { item: decided } : undefined
     }
-    const saved = await apply(item, note, actor, action)
+    const saved = isVersion(item)
+      ? await deps.decideVersion(item, action, note ?? null, actor)
+      : await apply(item, note, actor, action)
     if (!saved) return undefined
     if ("errors" in saved) return { errors: saved.errors }
     if ("conflict" in saved) return { conflict: saved.conflict }
     const decided = items().find((entry) => entry.id === id)
-    return decided ? { item: decided } : undefined
+    return decided ? { item: forActor(decided, actor) } : undefined
+  }
+
+  /** A version waiting on its own, not behind a change request or a toolbox review. */
+  function isVersion(item: Approval.Item) {
+    return item.id === `${item.subjectID}.${item.version}`
   }
 
   async function apply(item: Approval.Item, note: string | undefined, actor: Auth.Actor, action: "approve" | "reject") {
@@ -144,9 +173,17 @@ export function create(deps: Input) {
       seen.add(item.id)
       listed.push(item)
     }
-    for (const change of deps.agentChanges()) add(fromChange("agent", change, deps.agentName(change.agentID)))
-    for (const change of deps.registryChanges()) add(fromChange("library", change, deps.registryName(change.itemID)))
-    for (const review of deps.toolboxReviews()) add(fromToolboxReview(review, deps.toolboxName(review.toolboxID)))
+    const built = (item: Approval.Item | undefined, contributors: () => string[]) =>
+      add(item && { ...item, contributors: contributors() })
+    for (const change of deps.agentChanges())
+      built(fromChange("agent", change, deps.agentName(change.agentID)), () =>
+        deps.contributorsOfChange(change.agentID, change),
+      )
+    for (const change of deps.registryChanges())
+      built(fromChange("library", change, deps.registryName(change.itemID)), () => [change.authorID])
+    for (const review of deps.toolboxReviews())
+      built(fromToolboxReview(review, deps.toolboxName(review.toolboxID)), () => deps.toolboxContributors(review))
+    deps.versionItems().forEach(add)
     for (const request of deps.accessRequests())
       add(fromAccess(request, deps.agentName(request.agentID), deps.personName))
     return listed

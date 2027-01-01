@@ -46,6 +46,7 @@ async function setup(script: ScriptedModel.Reply[] = []) {
     },
   }
   const application = await Server.compose(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

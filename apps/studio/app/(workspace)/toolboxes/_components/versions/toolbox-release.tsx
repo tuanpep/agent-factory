@@ -13,6 +13,10 @@ import type { Auth } from "@xone/contracts/auth";
 import type { Toolbox } from "@xone/contracts/toolbox";
 import type { ToolboxReview } from "@xone/contracts/toolbox-review";
 import { useLocale, useTranslations } from "next-intl";
+import {
+  ApprovalBlockNote,
+  useApprovalBlock,
+} from "@/app/_components/approval-block";
 import { useCallback, useState } from "react";
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
@@ -183,6 +187,7 @@ function SavedRelease(props: ToolboxReleaseProps & { detail: Toolbox.Detail }) {
   const submitHint = useReadOnlyHint(user, t("review.submitHint"));
   const ownerOnlyHint = useReadOnlyHint(user, t("review.ownerOnlyHint"));
   const canDecide = detail.review !== null && canApprove(user, detail.review);
+  const approvalBlock = useApprovalBlock(canDecide ? detail.review?.id : undefined);
   const loadVersions = useCallback(() => client.toolbox.versions(id), [id]);
   const loadReviews = useCallback(() => client.toolbox.reviews(id), [id]);
   // Definitions are admin-only. They only add each agent's stored selector, which the version references carry too.
@@ -617,7 +622,7 @@ function SavedRelease(props: ToolboxReleaseProps & { detail: Toolbox.Detail }) {
                         type="button"
                         color="green"
                         loading={approveAction.pending}
-                        disabled={blocked}
+                        disabled={blocked || approvalBlock !== undefined}
                         onClick={() => void handleDecision("approve")}
                       >
                         {t("review.approve")}
@@ -633,6 +638,7 @@ function SavedRelease(props: ToolboxReleaseProps & { detail: Toolbox.Detail }) {
                         {t("review.reject")}
                       </Button>
                     </Group>
+                    <ApprovalBlockNote reason={approvalBlock} />
                   </Stack>
                 </Card>
               )}

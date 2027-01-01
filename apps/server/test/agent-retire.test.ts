@@ -38,6 +38,7 @@ async function setup(
   const runs = Store.memory()
   const scripted = ScriptedModel.create(script)
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents,
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

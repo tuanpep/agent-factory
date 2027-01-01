@@ -94,6 +94,7 @@ async function setup(replies: ScriptedModel.Reply[] = []) {
   const artifactStore = ArtifactStore.memory()
   const memoryStore = MemoryStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),

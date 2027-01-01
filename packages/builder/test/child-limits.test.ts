@@ -81,6 +81,7 @@ async function setup() {
   /** A builder that dies never renews its lease, so the next one takes its runs over. */
   const open = async (dies = false) => {
     const builder = await Builder.create(config, {
+      newInstallMode: "observe",
       ...stores,
       runs: dies ? { ...runs, heartbeat: (owner: string) => runs.heartbeat(owner, 0) } : runs,
       env: {},

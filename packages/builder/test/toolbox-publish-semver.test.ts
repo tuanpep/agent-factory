@@ -43,6 +43,7 @@ async function setup(options: { audit?: (entry: AuditReport.LifecycleEntry) => v
   const directory = await mkdtemp(path.join(tmpdir(), "xone-publish-semver-"))
   const config = await Config.load({ directory })
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),
@@ -297,6 +298,7 @@ describe("deprecate, yank and undeprecate", () => {
     const directory = await mkdtemp(path.join(tmpdir(), "xone-lifecycle-restart-"))
     const config = await Config.load({ directory })
     const options = {
+      newInstallMode: "observe" as const,
       agents: AgentStore.memory(),
       registry: RegistryStore.memory(),
       files: FileStore.memory(),

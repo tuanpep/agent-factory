@@ -36,6 +36,7 @@ async function setup(runModel: ScriptedModel.Reply[] | Model.Info = [], memoryEm
   const runs = Store.memory()
   const memoryStore = MemoryStore.memory()
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),

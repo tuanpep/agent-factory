@@ -39,6 +39,7 @@ async function setup(options: { publicOrigin?: string } = {}) {
     { text: "Wrote it." },
   ])
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

@@ -89,6 +89,7 @@ async function startPostgresServers(seed?: (stores: StoreSet) => Promise<void>) 
     const files = FileStore.memory()
     const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: false })
     const application = await Server.compose(config, {
+      newInstallMode: "observe",
       runs: stores.runs,
       agents: stores.agents,
       registry: stores.registry,
@@ -402,6 +403,7 @@ test.skipIf(!url)(
       const files = FileStore.memory()
       const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: false })
       const application = await Server.compose(config, {
+        newInstallMode: "observe",
         runs: stores.runs,
         agents: stores.agents,
         registry: stores.registry,

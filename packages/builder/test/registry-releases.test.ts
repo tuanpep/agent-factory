@@ -32,6 +32,7 @@ async function setup(options: { registry?: RegistryStore.Store } = {}) {
   const config = await Config.load({ directory })
   const registry = options.registry ?? RegistryStore.memory()
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry,
     files: FileStore.memory(),

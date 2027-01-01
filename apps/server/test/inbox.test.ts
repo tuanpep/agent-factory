@@ -54,6 +54,7 @@ async function setup(script: ScriptedModel.Reply[], shared?: Shared, options: { 
   const runs = shared?.runs ?? Store.memory()
   const leased = options.lapsed ? { ...runs, heartbeat: (owner: string) => runs.heartbeat(owner, 0) } : runs
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents,
     agentRecords,
     registry,

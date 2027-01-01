@@ -112,6 +112,7 @@ async function setup(adapter: keyof typeof adapters, options: Options = {}) {
   const stores = await adapters[adapter]()
   const channelStore = options.wrap?.(stores.channels) ?? stores.channels
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

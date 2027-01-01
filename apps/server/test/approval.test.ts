@@ -74,6 +74,7 @@ async function setup(
   const identity = IdentityStore.memory()
   const scripted = ScriptedModel.create([...script, { text: "Done." }])
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

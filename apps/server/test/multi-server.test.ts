@@ -76,6 +76,7 @@ async function twoServers(runStore: (store: Store.Store) => Store.Store) {
     const sql = Database.open(database.url)
     const identity = PostgresIdentityStore.connect(sql)
     const application = await Server.compose(project.config, {
+      newInstallMode: "observe",
       runs: runStore(PostgresStore.connect(sql)),
       agents: PostgresAgentStore.connect(sql),
       registry: PostgresRegistryStore.connect(sql),

@@ -24,6 +24,7 @@ test("a user's consent, the release report and the run's records are scoped to w
   const identity = IdentityStore.memory()
   const files = FileStore.memory()
   const application = await Server.compose(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     identity,

@@ -31,6 +31,7 @@ import {
   type StaticFinding,
 } from "./domains/shared"
 import { Hash } from "./hash"
+import type { ReleaseRule } from "./release-rule"
 import { ManifestExport } from "./manifest-export"
 import { ManifestImport } from "./manifest-import"
 import { ProviderSwitch } from "./provider-switch"
@@ -147,6 +148,7 @@ export interface Input {
     version: number | null,
     hash: string | null,
   ) => Promise<unknown>
+  releaseRule: Pick<ReleaseRule.Service, "recordEditor">
   /** Recompiles every agent. */
   refresh: () => void
   /** The Builder's write queue. */
@@ -467,6 +469,7 @@ export function create(deps: Input) {
     }
     specs.set(entry.value.id, entry.value)
     specRevisions.set(entry.value.id, entry.revision)
+    await deps.releaseRule.recordEditor(entry.value.id, actor, entry.revision)
     if (existing === undefined && actor) await saveAgentMaintainers(entry.value.id, [actor.id])
     if (existing === undefined)
       await workspaces.place(
@@ -535,6 +538,7 @@ export function create(deps: Input) {
     }
     specs.set(id, entry.value)
     specRevisions.set(id, entry.revision)
+    await deps.releaseRule.recordEditor(id, actor, entry.revision)
     refresh()
     await recordConfig("config.agent.draft_saved", actor?.id ?? null, id, entry.revision, Hash.agent(entry.value))
     const draft = await agentDraftView(id)

@@ -297,6 +297,7 @@ test.skipIf(!url)("migrated MCP toolboxes compile and run agents from their snap
     const config = await Config.load({ directory })
     const scripted = ScriptedModel.create([{ calls: [{ name: "echo_a_b", arguments: {} }] }, { text: "Done." }])
     const builder = await Builder.create(config, {
+      newInstallMode: "observe",
       agents: PostgresAgentStore.connect(sql),
       registry,
       toolboxes: PostgresToolboxStore.connect(sql),
@@ -360,6 +361,7 @@ async function expectRetiredAgentFails(sql: SQL, agentID: string) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-mcp-migration-"))
   const config = await Config.load({ directory })
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: PostgresAgentStore.connect(sql),
     registry,
     toolboxes: PostgresToolboxStore.connect(sql),

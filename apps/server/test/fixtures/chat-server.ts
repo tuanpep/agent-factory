@@ -63,6 +63,7 @@ if (process.env.STUDIO_FIXTURE_IDP_PORT)
     signsIn: { subject: "sso-person", email: "sso@example.com", emailVerified: true, name: "Sso Person" },
   })
 const app = await Server.compose(config, {
+  newInstallMode: "observe",
   ...(origin
     ? {
         env: { XONE_PUBLIC_ORIGIN: origin },
