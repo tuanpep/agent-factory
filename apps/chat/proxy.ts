@@ -3,8 +3,17 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { isAllowed } from "@/lib/api-access";
 
+/** The origin MCP apps are framed on, when the deployment has one. Read per request, like the allowed hosts. */
+const appsOrigin = () => {
+  const value = process.env.XONE_APPS_ORIGIN?.trim();
+  if (!value || !URL.canParse(value)) return undefined;
+  const { protocol, origin } = new URL(value);
+  return protocol === "https:" || protocol === "http:" ? origin : undefined;
+};
+
 const contentSecurityPolicy = (nonce: string) => {
   const isDev = process.env.NODE_ENV === "development";
+  const apps = appsOrigin();
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`,
@@ -16,6 +25,7 @@ const contentSecurityPolicy = (nonce: string) => {
     "base-uri 'none'",
     "form-action 'self'",
     "frame-ancestors 'none'",
+    ...(apps ? [`frame-src 'self' ${apps}`] : []),
   ].join("; ");
 };
 

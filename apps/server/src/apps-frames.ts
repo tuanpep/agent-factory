@@ -62,40 +62,6 @@ function sameSite(first: string, second: string) {
   return site(first) === site(second)
 }
 
-/** The sandbox page: our own script, which relays messages between Chat and the one frame it creates. */
-export function page(chatOrigin: string) {
-  const chat = JSON.stringify(chatOrigin).replace(/</g, "\\u003c")
-  return `<!doctype html>
-<meta charset="utf-8">
-<title>App sandbox</title>
-<style>html,body{margin:0;height:100%}iframe{display:block;border:0;width:100%;height:100%}</style>
-<body>
-<script>
-"use strict"
-const chat = ${chat}
-let frame
-addEventListener("message", (event) => {
-  const method = event.data && event.data.method
-  const reserved = typeof method === "string" && method.startsWith("ui/notifications/sandbox-")
-  if (event.source === parent && event.origin === chat) {
-    if (method === "ui/notifications/sandbox-resource-ready") {
-      if (frame || typeof event.data.params?.html !== "string") return
-      frame = document.createElement("iframe")
-      frame.setAttribute("sandbox", "${McpApp.APP_SANDBOX}")
-      frame.setAttribute("referrerpolicy", "no-referrer")
-      frame.setAttribute("allow", "")
-      frame.srcdoc = event.data.params.html
-      document.body.append(frame)
-    } else if (frame && !reserved) frame.contentWindow.postMessage(event.data, "*")
-  } else if (frame && event.source === frame.contentWindow && event.origin === "null" && !reserved) {
-    parent.postMessage(event.data, chat)
-  }
-})
-parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/sandbox-proxy-ready", params: {} }, chat)
-</script>
-`
-}
-
 const PERMISSIONS = [
   "accelerometer",
   "autoplay",
@@ -136,7 +102,7 @@ export async function handle(
   const path = /^\/frame\/([A-Za-z0-9_-]{1,80})\/([0-9a-f]{64})$/.exec(new URL(request.url).pathname)
   const found = request.method === "GET" && path ? await toolboxes.app(path[1]!, path[2]!) : undefined
   if (!found) return new Response("Not found", { status: 404, headers })
-  return new Response(page(config.chatOrigin), {
+  return new Response(McpApp.sandboxPage(config.chatOrigin), {
     headers: {
       ...headers,
       "content-type": "text/html; charset=utf-8",

@@ -35,6 +35,7 @@ import { AgentAvatar } from "./agent-avatar";
 import { AiGeneratedMark } from "./ai-disclosure";
 import { CopyAction, IconAction } from "./icon-action";
 import { RunActions, type RunStop } from "./run-actions";
+import { RunMcpApps } from "./mcp-app";
 import { DelegatedDecisions, RunApprovals } from "./run-approvals";
 import { RunArtifacts } from "./run-artifacts";
 import { RunProgress } from "./run-progress";
@@ -192,6 +193,7 @@ export function RunCard({
           <AiGeneratedMark />
         </Group>
         <RunSteps run={run} />
+        <RunMcpApps run={run} />
         {plan && <AgentAnswer answer={plan.text} />}
         {[run, ...delegated].map((item) => (
           <RunApprovals

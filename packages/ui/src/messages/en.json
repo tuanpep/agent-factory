@@ -120,7 +120,9 @@
       "edited": "You changed the arguments. Nothing has been sent yet. Allow it to send exactly what is shown.",
       "hiddenValue": "*** is a hidden value. Leave it as it is.",
       "editNote": "Your edit is checked first, then you are asked to allow the edited call.",
-      "checkEdit": "Check edited call"
+      "checkEdit": "Check edited call",
+      "requestedByApp": "Requested by an app",
+      "requestedByAppFrom": "Requested by the app from {toolbox}"
     },
     "arguments": "Arguments",
     "output": "Result",

@@ -497,5 +497,12 @@
     "memory": "{count, plural, one {# memory suggestion to review} other {# memory suggestions to review}}",
     "setting": "Suggestions",
     "settingHint": "Point out things worth a look when you start a chat. Nothing is done for you, and it costs nothing. Kept on this browser."
+  },
+  "McpApp": {
+    "caption": "App from {toolbox}",
+    "title": "App from {toolbox}",
+    "show": "Show the app from {toolbox}",
+    "removed": "The app was closed because it sent too many messages.",
+    "failed": "The app could not be loaded. The result is above as text."
   }
 }

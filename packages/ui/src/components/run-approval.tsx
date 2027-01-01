@@ -32,6 +32,7 @@ export function RunApproval({
   arguments: args,
   edited = false,
   simple = false,
+  fromApp = false,
   onReply,
   load,
 }: {
@@ -43,6 +44,8 @@ export function RunApproval({
   edited?: boolean;
   /** Chat's end-user prompt: the decision and the values it depends on, without builder controls. */
   simple?: boolean;
+  /** An MCP app asked for the call, not the agent. A string names the app's toolbox. */
+  fromApp?: boolean | string;
   /** Reads the stored decision, should the request have been closed already. */
   load?: () => Promise<RunSettled | undefined>;
   /** Resolves with the stored decision when the reply found the request closed. */
@@ -143,6 +146,13 @@ export function RunApproval({
         <Text size="sm" fw={600}>
           {t("approval.title")} · {agentName}
         </Text>
+        {fromApp !== false && (
+          <Text size="sm" fw={600}>
+            {typeof fromApp === "string"
+              ? t("approval.requestedByAppFrom", { toolbox: fromApp })
+              : t("approval.requestedByApp")}
+          </Text>
+        )}
         <Text size="sm" style={{ overflowWrap: "anywhere" }}>
           {t("approval.prompt", {
             tool,

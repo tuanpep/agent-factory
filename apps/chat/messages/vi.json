@@ -497,5 +497,12 @@
     "memory": "{count, plural, other {# đề xuất ghi nhớ cần xem lại}}",
     "setting": "Gợi ý",
     "settingHint": "Chỉ ra những việc nên xem khi bạn bắt đầu trò chuyện. Không có thao tác nào được thực hiện thay bạn và không tốn chi phí. Được lưu trên trình duyệt này."
+  },
+  "McpApp": {
+    "caption": "Ứng dụng của {toolbox}",
+    "title": "Ứng dụng của {toolbox}",
+    "show": "Hiện ứng dụng của {toolbox}",
+    "removed": "Đã đóng ứng dụng vì gửi quá nhiều tin nhắn.",
+    "failed": "Không tải được ứng dụng. Kết quả ở trên dưới dạng văn bản."
   }
 }

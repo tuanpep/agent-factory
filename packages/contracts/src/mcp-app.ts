@@ -115,6 +115,40 @@ export const APP_SANDBOX = "allow-scripts"
 /** The sandbox attribute of the proxy frame, which runs only our code on the apps origin. */
 export const PROXY_SANDBOX = "allow-scripts allow-same-origin"
 
+/** The sandbox page: our own script, which relays messages between Chat and the one frame it creates. */
+export function sandboxPage(chatOrigin: string) {
+  const chat = JSON.stringify(chatOrigin).replace(/</g, "\\u003c")
+  return `<!doctype html>
+<meta charset="utf-8">
+<title>App sandbox</title>
+<style>html,body{margin:0;height:100%}iframe{display:block;border:0;width:100%;height:100%}</style>
+<body>
+<script>
+"use strict"
+const chat = ${chat}
+let frame
+addEventListener("message", (event) => {
+  const method = event.data && event.data.method
+  const reserved = typeof method === "string" && method.startsWith("ui/notifications/sandbox-")
+  if (event.source === parent && event.origin === chat) {
+    if (method === "ui/notifications/sandbox-resource-ready") {
+      if (frame || typeof event.data.params?.html !== "string") return
+      frame = document.createElement("iframe")
+      frame.setAttribute("sandbox", "${APP_SANDBOX}")
+      frame.setAttribute("referrerpolicy", "no-referrer")
+      frame.setAttribute("allow", "")
+      frame.srcdoc = event.data.params.html
+      document.body.append(frame)
+    } else if (frame && !reserved) frame.contentWindow.postMessage(event.data, "*")
+  } else if (frame && event.source === frame.contentWindow && event.origin === "null" && !reserved) {
+    parent.postMessage(event.data, chat)
+  }
+})
+parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/sandbox-proxy-ready", params: {} }, chat)
+</script>
+`
+}
+
 /** Whether an app can be framed: what Chat gets for one finished call. */
 export const View = z.object({
   /** The page on the apps origin that holds the app's frame. */

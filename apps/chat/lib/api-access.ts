@@ -58,6 +58,8 @@ const allowed = [
   artifact.link,
   artifact.download,
   run.list,
+  run.appView,
+  run.appCall,
   run.create,
   run.get,
   run.agUi,
