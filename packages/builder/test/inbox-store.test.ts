@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test"
 
+import { Store } from "@xone/agent/store"
 import { Id } from "@xone/contracts/id"
 
 import { tmpDatabase } from "../../agent/test/lib/postgres"
+import { Inbox } from "../src/inbox"
 import { InboxStore } from "../src/inbox-store"
 import { PostgresInboxStore } from "../src/inbox-store/postgres"
 
@@ -37,6 +39,25 @@ const adapters: [string, boolean, () => Promise<{ store: InboxStore.Store; dispo
 
 adapters.forEach(([name, skip, open]) => {
   describe.skipIf(skip)(`inbox store: ${name}`, () => {
+    test("two offers of one item at once keep a single pointer", async () => {
+      const { store, dispose } = await open()
+      try {
+        const requesterID = Id.create("user")
+        const inbox = Inbox.create({
+          store,
+          runs: Store.memory(),
+          engine: () => ({ subscribeAll: () => () => {} }) as never,
+          answersFor: () => ({}) as never,
+        })
+        const record = { id: Id.create("promotion"), requesterID }
+        await Promise.all([inbox.offerRequest(record), inbox.offerRequest(record)])
+        if (name === "postgres") expect(await store.list(requesterID)).toHaveLength(1)
+        await inbox.stop()
+      } finally {
+        await dispose()
+      }
+    })
+
     test("stores a pointer, finds the open one, and closes every recipient of a source", async () => {
       const { store, dispose } = await open()
       try {

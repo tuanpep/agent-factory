@@ -78,12 +78,14 @@ export function create(deps: Input) {
   async function ensure(recipientID: string, item: Omit<InboxStore.Item, "id" | "recipientID" | "createdAt">) {
     const existing = await deps.store.find(recipientID, item.sourceKind, item.sourceID)
     if (existing) return existing
-    return deps.store.insert({
-      ...item,
-      id: Id.create("inbox"),
-      recipientID,
-      createdAt: new Date(now()).toISOString(),
-    })
+    return deps.store
+      .insert({ ...item, id: Id.create("inbox"), recipientID, createdAt: new Date(now()).toISOString() })
+      .catch(async (cause: unknown) => {
+        // Reading the inbox and a run's events offer the same item at once; the store keeps the first.
+        const held = await deps.store.find(recipientID, item.sourceKind, item.sourceID)
+        if (held) return held
+        throw cause
+      })
   }
 
   async function offerWait(wait: Wait.Info) {
@@ -193,9 +195,6 @@ export function create(deps: Input) {
           sourceKind: "spend",
           sourceID: warning.key,
           ...(warning.scope === "agent" && warning.id ? { agentID: warning.id } : {}),
-        }).catch(async (cause: unknown) => {
-          // Another process told them between the look and the write.
-          if (!(await deps.store.find(recipientID, "spend", warning.key))) throw cause
         })
       }
     }
