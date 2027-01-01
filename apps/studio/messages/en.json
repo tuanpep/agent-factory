@@ -1047,7 +1047,8 @@
         "user": {
           "role_changed": "Role changed",
           "disabled": "User disabled",
-          "deleted": "User deleted"
+          "deleted": "User deleted",
+          "region_changed": "Region changed"
         },
         "token": {
           "created": "Token created",
@@ -1127,7 +1128,26 @@
         "agent": {
           "created": "Agent created",
           "updated": "Agent updated",
-          "removed": "Agent removed"
+          "removed": "Agent removed",
+          "published": "Agent published",
+          "promoted": "Version promoted",
+          "approved": "Agent change approved",
+          "rejected": "Agent change rejected",
+          "draft_saved": "Draft saved",
+          "owner_changed": "Owner changed",
+          "acts_as_changed": "Access identity changed",
+          "paused": "Agent paused",
+          "resumed": "Agent resumed",
+          "suspended": "Agent suspended",
+          "lifted": "Suspension lifted",
+          "shutdown": "Agent shut down",
+          "tier_changed": "Risk tier changed",
+          "access_granted": "Access granted",
+          "access_revoked": "Access revoked",
+          "listed_changed": "Directory listing changed",
+          "access_requested": "Access requested",
+          "access_approved": "Access request approved",
+          "access_declined": "Access request declined"
         },
         "trigger": {
           "created": "Trigger created",
@@ -1166,6 +1186,13 @@
         },
         "keyring": {
           "rewrapped": "Encryption key applied to stored secrets"
+        },
+        "channel": {
+          "created": "Channel created",
+          "disabled": "Channel turned off",
+          "enabled": "Channel turned on",
+          "sender_added": "Channel sender added",
+          "sender_removed": "Channel sender removed"
         }
       }
     }
