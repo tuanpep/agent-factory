@@ -21,6 +21,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/app/_lib/client", () => ({
   client: {
+    retention: { memoryRule: () => new Promise(() => {}) },
     agent: {
       create: vi.fn(),
       update: (...args: unknown[]) => mocks.update(...args),

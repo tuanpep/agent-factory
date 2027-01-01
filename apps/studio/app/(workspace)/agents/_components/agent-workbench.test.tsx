@@ -23,6 +23,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/app/_lib/client", () => ({
   client: {
+    retention: { memoryRule: () => new Promise(() => {}) },
     agent: {
       releasePolicy: () => mocks.policy(),
       draft: async () => ({ revision: 2, spec: {} }),
