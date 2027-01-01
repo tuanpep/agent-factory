@@ -48,6 +48,8 @@ async function setup(script: ScriptedModel.Reply[]) {
     },
   }
   const application = await Server.compose(await Config.load({ directory }), {
+    // This is about what an agent key may do, not about approving releases.
+    newInstallMode: "observe",
     runs: Store.memory(),
     agents: AgentStore.memory(),
     agentRecords: AgentRecordStore.memory(),
