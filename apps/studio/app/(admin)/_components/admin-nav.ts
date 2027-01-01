@@ -1,5 +1,6 @@
 import {
   IconAddressBook,
+  IconArchive,
   IconGauge,
   IconKey,
   IconShieldCheck,
@@ -123,6 +124,11 @@ export function adminNavigation(user: NavUser): NavigationGroup[] {
           href: "/admin/tiers",
           label: "tiers",
           icon: IconShieldCheck,
+        },
+        {
+          href: "/admin/retention",
+          label: "retention",
+          icon: IconArchive,
         },
         {
           href: "/admin/spend",

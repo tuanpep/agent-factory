@@ -32,6 +32,7 @@ export interface Store {
   /** False when no case has that agent and id. Cascades to its runs. */
   removeCase(agentID: string, caseID: string): Promise<boolean>
 
+  removeRun(agentID: string, runID: string): Promise<void>
   /** Newest first. */
   listRuns(agentID: string, caseID: string): Promise<AgentTest.Run[]>
   getRun(agentID: string, runID: string): Promise<AgentTest.Run | undefined>
@@ -103,6 +104,9 @@ export function memory(): Store {
       cases.delete(key)
       for (const [id, entry] of runs) if (entry.run.caseID === caseID) runs.delete(id)
       return true
+    },
+    async removeRun(agentID, runID) {
+      if (runs.get(runID)?.agentID === agentID) runs.delete(runID)
     },
     listRuns: async (agentID, caseID) =>
       [...runs.values()]

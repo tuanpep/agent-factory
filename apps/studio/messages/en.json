@@ -81,7 +81,8 @@
       "audit": "Audit",
       "spend": "Spend",
       "directory": "Company directory",
-      "portfolio": "Agent portfolio"
+      "portfolio": "Agent portfolio",
+      "retention": "Data retention"
     },
     "groups": {
       "overview": "Overview",
@@ -1242,6 +1243,16 @@
         },
         "run": {
           "write_settled": "Uncertain write settled"
+        },
+        "retention": {
+          "policy_saved": "Retention policy saved",
+          "applied": "Retention policy applied",
+          "deleted": "Data deleted",
+          "held": "Deleted data kept for a legal hold",
+          "hold_placed": "Legal hold placed",
+          "hold_released": "Legal hold released",
+          "held_opened": "Held data opened",
+          "replayed": "Deletions applied again after a restore"
         }
       }
     }
@@ -2071,7 +2082,12 @@
       "pin": "Pin shared memory",
       "unpin": "Unpin shared memory",
       "pinned": "Pinned",
-      "revision": "Revision {count}"
+      "revision": "Revision {count}",
+      "ruleOff": "An administrator turned memory off.",
+      "ruleLimits": "The administrator's memory rule wins over these settings.",
+      "rulePeriod": "Memories are kept for at most {number} days.",
+      "ruleNoPeriod": "No memory period is set. Shared agents created since retention was installed have memory off; older ones keep memories with no end date.",
+      "ruleBlocked": "An administrator turned memory off for {count} agent(s)."
     },
     "unpublishedChanges": "Unpublished changes",
     "addSkill": "Add skill",
@@ -5108,5 +5124,83 @@
     "count": "{count} records shown",
     "older": "Load older records",
     "download": "Download shown records"
+  },
+  "Retention": {
+    "title": "Data retention",
+    "description": "One policy decides how long content is kept. Nothing is deleted until you preview it and confirm, each time.",
+    "notChosen": "No periods are chosen, so this page deletes nothing and data is kept. Shared agents created since this was installed have no memory until a memory period in days is chosen.",
+    "legacyFiles": "An older setting still deletes files after {number} days. Saving this policy replaces it.",
+    "choose": "Choose",
+    "deleteAfter": "Delete after a number of days",
+    "keep": "Keep with no end date",
+    "days": "Days",
+    "classes": {
+      "chats": "Chats",
+      "runs": "Runs outside chats",
+      "files": "Files",
+      "memory": "Memory",
+      "tests": "Tests"
+    },
+    "classHints": {
+      "chats": "With their runs and files, from the last activity.",
+      "runs": "Runs started by the API, triggers and schedules.",
+      "files": "Uploaded and generated files, from when they were stored.",
+      "memory": "From the last change. Also the latest any new entry may expire.",
+      "tests": "Agent test results and shared examples."
+    },
+    "records": "Run records and audit records hold no message text. They are kept with no end date and cannot be removed in Yellow Duck.",
+    "backupDays": "Backup period in days",
+    "backupHint": "How long your database and file backups are kept. Deleted content stays in them until they expire. After restoring a database backup, later deletions are applied again at startup; do not roll back the retention folder in object storage.",
+    "memory": {
+      "title": "What agents may remember",
+      "description": "These rules win over what a person or an agent chose. Tightening them also deletes stored memory that no longer fits, after the preview.",
+      "allowed": "Agents may remember",
+      "personal": "Memory about a person",
+      "shared": "Memory an agent shares with everyone who uses it",
+      "kinds": "Kinds that may be kept",
+      "blocked": "Agents with memory off",
+      "kindNames": {
+        "fact": "Facts",
+        "preference": "Preferences",
+        "episode": "Past events",
+        "instruction": "Instructions"
+      }
+    },
+    "preview": {
+      "title": "What would be deleted now",
+      "action": "Preview",
+      "chats": "Chats: {count}",
+      "runs": "Runs outside chats: {count}",
+      "files": "Files: {count}",
+      "memories": "Memory entries: {count}",
+      "tests": "Test results and examples: {count}",
+      "heldCopies": "Copies from released holds: {count}",
+      "held": "Kept because of a legal hold: {count}"
+    },
+    "apply": "Save and delete",
+    "confirm": {
+      "title": "Delete permanently?",
+      "body": "This saves the policy and permanently deletes exactly what the preview listed. It cannot be undone."
+    },
+    "holds": {
+      "title": "Legal holds",
+      "description": "Held data survives this policy and a person's own delete. When someone deletes a held chat or memory, only the person who placed the hold can still see it.",
+      "scope": "Hold",
+      "kinds": {
+        "user": "One person",
+        "agent": "One agent",
+        "session": "One chat",
+        "all": "Everything"
+      },
+      "target": "Which one",
+      "sessionID": "Chat ID",
+      "reason": "Reason",
+      "place": "Place hold",
+      "empty": "No legal holds.",
+      "released": "Released",
+      "view": "Show what was kept",
+      "release": "Release",
+      "nothingKept": "Nothing was deleted under this hold yet."
+    }
   }
 }

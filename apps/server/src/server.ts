@@ -48,6 +48,7 @@ import { agentHandlers } from "./handlers/agent"
 import { apiDocumentHandlers } from "./handlers/api-document"
 import { artifactHandlers } from "./handlers/artifact"
 import { auditHandlers } from "./handlers/audit"
+import { retentionHandlers } from "./handlers/retention"
 import { authHandlers } from "./handlers/auth"
 import { channelHandlers } from "./handlers/channel"
 import { healthHandlers } from "./handlers/health"
@@ -677,6 +678,7 @@ export function create(
       .route("/", toolboxHandlers(app, identity))
       .route("/", approvalHandlers(app))
       .route("/", auditHandlers(app, identity))
+      .route("/", retentionHandlers(app))
       .notFound(() => Http.error("not_found", "Not found"))
       .onError((cause) => {
         if (cause instanceof Access.ForbiddenError) return Http.error("forbidden", cause.message)

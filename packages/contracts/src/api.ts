@@ -13,6 +13,7 @@ import { ApprovalRoutes } from "./api/approval"
 import { AutonomyRoutes } from "./api/autonomy"
 import { DirectorySyncRoutes } from "./api/directory-sync"
 import { TeamViewRoutes } from "./api/team-view"
+import { RetentionRoutes } from "./api/retention"
 
 export { SyncChange, SyncInput, SyncResult } from "./api/toolbox"
 
@@ -73,6 +74,7 @@ export const routes = {
   permission: RunRoutes.permission,
   autonomy: AutonomyRoutes.autonomy,
   portfolio: AutonomyRoutes.portfolio,
+  retention: RetentionRoutes.retention,
 } as const
 
 /** Carries an uploaded file's name, URI-encoded. */

@@ -15,6 +15,7 @@ it("shows an install admin the company controls", () => {
     "/admin/agents",
     "/admin/ceiling",
     "/admin/tiers",
+    "/admin/retention",
     "/admin/spend",
     "/admin/portfolio",
     "/admin/settings",

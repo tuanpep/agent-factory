@@ -64,6 +64,9 @@ export const prefixes = {
   autonomyGrant: "aug",
   reversal: "rvs",
   directoryGroup: "dgr",
+  hold: "hld",
+  heldItem: "hit",
+  deletion: "del",
 } as const
 export type Kind = keyof typeof prefixes
 
@@ -75,6 +78,8 @@ function schema(prefix: string) {
 }
 
 export const Agent = schema(prefixes.agent)
+export const Hold = schema(prefixes.hold)
+export const HeldItem = schema(prefixes.heldItem)
 export const Policy = schema(prefixes.policy)
 export const Guardrail = schema(prefixes.guardrail)
 export const Skill = schema(prefixes.skill)

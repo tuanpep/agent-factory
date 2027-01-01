@@ -80,6 +80,30 @@ for (const [name, make] of Object.entries(adapters)) {
       expect(await store.readResult("run_a", "res_1")).toBeUndefined()
     })
 
+    test("deletes one run outside a session with what it delegated, once none of them is running", async () => {
+      await using made = await make()
+      const store = made.store
+      const input = { agentID: "a", agent: "a", task: "t", model: "m", owner: "proc_1" }
+      await store.create({ ...input, id: "run_a" })
+      await store.create({ ...input, id: "run_b", parentRunID: "run_a" })
+      await expect(store.deleteRun("run_a")).rejects.toBeInstanceOf(Store.SessionActiveError)
+      const ended = {
+        status: "completed" as const,
+        answer: "",
+        steps: 0,
+        toolCalls: 0,
+        toolErrors: 0,
+        usage: TokenUsage.empty(),
+        messages: [],
+      }
+      await store.finish("run_a", "proc_1", ended)
+      await store.finish("run_b", "proc_1", ended)
+      expect(await store.deleteRun("run_a")).toBe(true)
+      expect(await store.get("run_a")).toBeUndefined()
+      expect(await store.get("run_b")).toBeUndefined()
+      expect(await store.deleteRun("run_a")).toBe(false)
+    })
+
     test("saves a session's task list by compare-and-swap, keeping the revision through a clear", async () => {
       await using made = await make()
       const store = made.store

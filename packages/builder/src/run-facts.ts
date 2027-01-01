@@ -88,6 +88,11 @@ export function create(deps: Input) {
         for (const run of await Store.withDelegated(store, await store.runs(sessionID))) await refresh(run.id)
         return store.deleteSession(sessionID)
       },
+      deleteRun: async (runID) => {
+        const roots = [...(await store.getRuns([runID])).values()]
+        for (const run of await Store.withDelegated(store, roots)) await refresh(run.id)
+        return store.deleteRun(runID)
+      },
     }),
 
     /** Records the finished runs that have no fact yet, a page at a time. Safe to repeat. Answers how many it added. */

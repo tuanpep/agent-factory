@@ -105,6 +105,9 @@ export function connect(sql: SQL): Store {
         await sql`DELETE FROM agent_test_case WHERE agent_id = ${agentID} AND id = ${caseID} RETURNING id`
       return rows.length > 0
     },
+    async removeRun(agentID, runID) {
+      await sql`DELETE FROM agent_test_run WHERE agent_id = ${agentID} AND id = ${runID}`
+    },
     async listRuns(agentID, caseID) {
       const rows = await sql<RunRow[]>`SELECT ${runColumns} FROM agent_test_run
         WHERE agent_id = ${agentID} AND case_id = ${caseID}
