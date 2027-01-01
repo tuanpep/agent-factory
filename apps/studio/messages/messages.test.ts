@@ -164,6 +164,8 @@ it.each([
       added: 1,
       updated: 1,
       skipped: 1,
+      // MCP app review.
+      size: 1,
     }),
   );
   expect(failed).toEqual([]);
