@@ -409,8 +409,8 @@ export async function create(deps: Input) {
       return account !== undefined && !account.disabled && !account.service
     }
     const moved: AgentRecord.Info[] = []
-    for (const current of [...records.values()]) {
-      if (current.ownerID !== userID || current.scope === "personal" || current.state === "offboarded") continue
+    const move = async (current: AgentRecord.Info, retry: boolean): Promise<void> => {
+      if (current.ownerID !== userID || current.scope === "personal" || current.state === "offboarded") return
       try {
         if (active(current.backupOwnerID) && current.backupOwnerID) {
           const saved = remember(
@@ -432,9 +432,9 @@ export async function create(deps: Input) {
             Hash.sha256({ ownerID: saved.ownerID, backupOwnerID: null }),
           )
           moved.push(saved)
-          continue
+          return
         }
-        if (!live.has(current.state)) continue
+        if (!live.has(current.state)) return
         const saved = remember(
           await deps.store.save(
             { ...current, state: "paused", statusReason: "The owner was disabled." },
@@ -452,8 +452,13 @@ export async function create(deps: Input) {
       } catch (cause) {
         if (!(cause instanceof Revision.ConflictError)) throw cause
         await load()
+        // Another process wrote the record first. A second loss fails the request, so disabling is repeated.
+        const fresh = records.get(current.agentID)
+        if (!retry || !fresh) throw cause
+        await move(fresh, false)
       }
     }
+    for (const current of [...records.values()]) await move(current, true)
     return moved
   }
 

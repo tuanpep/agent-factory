@@ -102,6 +102,8 @@ export interface Options {
   agentRefusal?: Engine.Options["agentRefusal"]
   /** See `Engine.Options.spendTeams`. */
   spendTeams?: Engine.Options["spendTeams"]
+  /** Rules that hold now. See `Engine.Options.floor`. */
+  floor?: Engine.Options["floor"]
   /** See `Engine.Options.approveSwitch`. */
   approveSwitch?: Engine.Options["approveSwitch"]
   /** Content guards applied by the engine at each stage. */
@@ -277,6 +279,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     ...(options.ownedWait ? { ownedWait: options.ownedWait } : {}),
     ...(options.spendTeams ? { spendTeams: options.spendTeams } : {}),
     ...(options.agentRefusal ? { agentRefusal: options.agentRefusal } : {}),
+    ...(options.floor ? { floor: options.floor } : {}),
     ...(options.approveSwitch ? { approveSwitch: options.approveSwitch } : {}),
     ...(options.guards ? { guards: options.guards } : {}),
     ...(options.knownSecrets ? { knownSecrets: options.knownSecrets } : {}),

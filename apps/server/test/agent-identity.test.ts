@@ -17,6 +17,7 @@ import { IdentityStore } from "@xone/builder/identity-store"
 import { RegistryStore } from "@xone/builder/registry-store"
 import { SecretStore } from "@xone/builder/secret-store"
 import { ToolboxStore } from "@xone/builder/toolbox-store"
+import { McpEndpoint } from "@xone/contracts/mcp-endpoint"
 import { Run } from "@xone/contracts/run"
 import { Toolbox } from "@xone/contracts/toolbox"
 
@@ -324,5 +325,85 @@ test("a scheduled run cannot use a toolbox only its creator can use", async () =
   await ctx.admin.client.wait.reply(waiting[0]!.id, { action: "rejected" })
   const scheduled = await finished(ctx, runID)
   expect(scheduled.principalID).toBeTruthy()
+  expect(api.seen).toEqual([])
+})
+
+test("an agent's scheduled run never borrows its creator's connection through a delegated agent", async () => {
+  const api = ordersApi()
+  const ctx = await setup([
+    { calls: [{ name: "task", arguments: { agent: "orders", description: "read", prompt: "read" } }] },
+    { calls: [{ name: "orders_get_order", arguments: { id: "borrowed" } }] },
+    { text: "Child." },
+    { text: "Parent." },
+  ])
+  const orders = await publishReader(ctx, api.url, "orders", "per-user")
+  const spec = await ctx.admin.client.agent.draft(orders.agent.id)
+  await ctx.admin.client.agent.saveDraft(orders.agent.id, {
+    ...spec.spec,
+    mode: "all",
+    expectedRevision: spec.revision,
+  })
+  await ctx.admin.client.agent.publish(orders.agent.id, {})
+  const desk = await ctx.admin.client.agent.create({ name: "desk", prompt: "Delegate.", subagents: [orders.agent.id] })
+  const record = await ctx.admin.client.agent.record(desk.id)
+  await ctx.admin.client.agent.actsAsRecord(desk.id, { actsAs: "agent", expectedRevision: record.revision })
+  await ctx.app.secrets.put(ctx.admin.account.id, "ADMIN_TOKEN", "admin-secret")
+  await connect(ctx, orders.box.id, "personal", "ADMIN_TOKEN")
+  await ctx.admin.client.trigger.create(desk.id, {
+    kind: "cron",
+    schedule: "* * * * *",
+    taskTemplate: "Scheduled order",
+    runAs: ctx.admin.account.id,
+  })
+  const due = await ctx.app.triggers.runDue(new Date(Date.now() + 120_000))
+  const runID = due.started[0]!
+  // The child either waits for a connection of its own or ends. It never sends the creator's.
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const [child] = await ctx.app.engine.store.children(runID)
+    if (child && (child.status !== "running" || (await ctx.admin.client.wait.list(child.id)).length)) break
+    await Bun.sleep(20)
+  }
+  expect(await ctx.app.engine.store.children(runID)).toHaveLength(1)
+  expect(api.seen).toEqual([])
+})
+
+test("a call through an agent key never borrows the key owner's connection", async () => {
+  const api = ordersApi()
+  const ctx = await setup([{ calls: [{ name: "orders_get_order", arguments: { id: "keyed" } }] }, { text: "Done." }])
+  const orders = await publishReader(ctx, api.url, "orders", "per-user")
+  const record = await ctx.admin.client.agent.record(orders.agent.id)
+  await ctx.admin.client.agent.actsAsRecord(orders.agent.id, { actsAs: "agent", expectedRevision: record.revision })
+  await ctx.app.secrets.put(ctx.admin.account.id, "ADMIN_TOKEN", "admin-secret")
+  await connect(ctx, orders.box.id, "personal", "ADMIN_TOKEN")
+  const key = await ctx.admin.client.agentKey.create(orders.agent.id, { name: "CI" })
+  const post = async (body: object, session?: string) => {
+    const response = await fetch(`${ctx.url}/api/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key.key}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...(session ? { "mcp-session-id": session } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", ...body }),
+    })
+    return { session: response.headers.get("mcp-session-id") ?? undefined, text: await response.text() }
+  }
+  const { session } = await post({
+    id: 1,
+    method: "initialize",
+    params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+  })
+  await post({ method: "notifications/initialized" }, session)
+  await post(
+    { id: 2, method: "tools/call", params: { name: McpEndpoint.toolName("orders"), arguments: { task: "keyed" } } },
+    session,
+  )
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const [run] = await ctx.app.engine.store.list(1)
+    if (run && (run.status !== "running" || (await ctx.admin.client.wait.list(run.id)).length)) break
+    await Bun.sleep(20)
+  }
+  expect(await ctx.app.engine.store.list(1)).toHaveLength(1)
   expect(api.seen).toEqual([])
 })

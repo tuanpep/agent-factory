@@ -894,7 +894,7 @@ export interface Info extends Host.Info {
     ): Promise<SavedRegistryChange | undefined>
   }
   governance: {
-    observe(actor: Auth.Actor): AgentRecord.TierReport[]
+    observe(actor: Auth.Actor): Promise<AgentRecord.TierReport[]>
   }
   ceiling: {
     get(): Registry.CeilingDetail
@@ -1726,7 +1726,11 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     items,
     settings: () => state.settings,
     ceilingID: () => state.ceiling,
-    recover: (info) => recovery.restoreAgent(info),
+    // A restored run is held to the tier like a new one: a restart never unlocks a write.
+    recover: async (info) => {
+      const restored = await recovery.restoreAgent(info)
+      return "errors" in restored ? restored : agents.governedAgent(restored)
+    },
     govern: (agentID) => ({
       tier: agentRecords.api.get(agentID)?.liveTier ?? null,
       enforce: state.settings.governance.mode === "enforce",
@@ -1879,7 +1883,20 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       draftRefusal,
       runRefusal: (run) => automation.runRefusal(run),
       agentRefusal: (agentID) => agentRecords.api.refusal(agentID, "continue"),
-      startRefusal: (agentID) => agentRecords.api.refusal(agentID, "start"),
+      startRefusal: async (agentID, child) => {
+        const refusal = agentRecords.api.refusal(agentID, "start")
+        if (refusal !== undefined || child?.userID === undefined) return refusal
+        // Delegating is starting: the person the run is for needs their own grant.
+        const role = (await options.activeUser?.(child.userID))?.role ?? "contributor"
+        return agentGrants.mayUse(agentID, { id: child.userID, role }) ? undefined : "You cannot use this agent"
+      },
+      floor: (agent) =>
+        state.settings.governance.mode === "enforce"
+          ? Governance.rules(
+              [...agent.tools, ...(agent.deferred ?? [])],
+              agentRecords.api.get(agent.id)?.liveTier ?? null,
+            )
+          : {},
       answersFor: (agentID) => {
         const record = agentRecords.api.get(agentID)
         return record ? { ownerID: record.ownerID, backupOwnerID: record.backupOwnerID } : undefined
@@ -2259,8 +2276,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         actor,
       }),
     governance: {
-      observe: (actor) => {
+      observe: async (actor) => {
         Access.requireAdmin(actor)
+        const saved = await options.runs.savedRules()
         return agentRecords.api.list(actor).flatMap((record) => {
           const compiled = agents.ungovernedFor(record.agentID) ?? agents.compiledFor(record.agentID)
           if (!compiled) return []
@@ -2273,7 +2291,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
               liveTier: record.liveTier,
               proposed: Governance.proposed(tools),
               pendingRelease: record.riskTier !== record.liveTier,
-              changes: Governance.changes(compiled.agent, record.liveTier ?? record.riskTier),
+              changes: Governance.changes(compiled.agent, record.liveTier ?? record.riskTier, saved),
             },
           ]
         })
