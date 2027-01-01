@@ -94,6 +94,8 @@ async function finishRun(
     messages?: Model.Message[]
     userID?: string
     parentRunID?: string
+    principalID?: string
+    origin?: Run.Origin
   } = {},
 ) {
   const id = Id.create("run")
@@ -106,6 +108,8 @@ async function finishRun(
     owner: "proc_test",
     ...(input.userID === undefined ? {} : { userID: input.userID }),
     ...(input.parentRunID === undefined ? {} : { parentRunID: input.parentRunID }),
+    ...(input.principalID === undefined ? {} : { principalID: input.principalID }),
+    ...(input.origin === undefined ? {} : { origin: input.origin }),
   })
   await runs.finish(id, "proc_test", {
     status: input.status ?? "completed",
@@ -284,6 +288,20 @@ describe("background memory extraction", () => {
     expect(await ctx.extractor.runDue()).toEqual({ processed: 3, failed: 0 })
     expect(ctx.scripted.requests).toHaveLength(0)
     expect(await ctx.memories.all()).toEqual([])
+  })
+
+  test("learns nothing from a run an agent made alone for the person on record", async () => {
+    const ctx = setup()
+    await finishRun(ctx.runs, ctx.agents[0]!, {
+      userID: "usr_alice",
+      principalID: "usr_agent",
+      origin: { kind: "cron", triggerID: "trg_nightly" },
+      messages: [{ role: "user", content: "My budget is 1,000 USD." }],
+    })
+
+    expect(await ctx.extractor.runDue()).toEqual({ processed: 1, failed: 0 })
+    expect(ctx.scripted.requests).toEqual([])
+    expect(await ctx.memories.list(`user:usr_alice/agent:${ctx.agents[0]!.id}`)).toEqual([])
   })
 
   test("consolidates per candidate with add, update, invalidate and noop", async () => {
