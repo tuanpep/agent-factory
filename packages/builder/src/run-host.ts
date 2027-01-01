@@ -34,6 +34,7 @@ export interface Input {
   /** Why this agent's state stops a run that is already going. */
   agentRefusal?: (agentID: string) => string | undefined
   /** Why this agent may not start a run, including a delegated child. */
+  delegates?: Host.Options["delegates"]
   startRefusal?: Host.Options["agentRefusal"]
   /** Why the version a run was accepted with may not run, checked again when a run continues. */
   releaseRefusal?: (agentID: string, target?: Run.Target) => string | undefined
@@ -50,6 +51,8 @@ export interface Input {
   providerKeys: ReadonlyMap<string, string>
   switchApprovals: () => ProviderSwitch.Approvals
   memoryStore: MemoryStore.Store
+  /** Whether others than the person a run is for read what it answers. */
+  sharedRun?: (runID: string) => Promise<boolean>
   settings: () => Settings.Info
   secrets: Pick<Secrets.Scoped, "valuesFor">
   refreshSecrets: () => Promise<unknown>
@@ -124,6 +127,7 @@ export function create(deps: Input): Host.Options {
     ownedWait: (agentID) => !!deps.answersFor?.(agentID)?.ownerID,
     spendTeams: () => workspaces.allTeams(),
     ...(deps.startRefusal ? { agentRefusal: deps.startRefusal } : {}),
+    ...(deps.delegates ? { delegates: deps.delegates } : {}),
     ...(deps.floor ? { floor: deps.floor } : {}),
     approveSwitch: async (input) =>
       ProviderSwitch.refusal({
@@ -142,7 +146,7 @@ export function create(deps: Input): Host.Options {
         ...(file.mediaType === undefined ? {} : { mediaType: file.mediaType }),
       }))
     },
-    memory: async ({ agent, userID, task, budgetChars, mode }) => {
+    memory: async ({ agent, userID, runID, task, budgetChars, mode }) => {
       if (userID !== undefined && (await memoryStore.preferences(userID)).optedOut) return []
       const settings = agent.memory ?? Memory.DEFAULT_SETTINGS
       const sharedNamespace = Memory.sharedNamespace(agent.id)
@@ -151,8 +155,10 @@ export function create(deps: Input): Host.Options {
           ? []
           : await MemoryStore.recall(memoryStore, sharedNamespace, { task, budgetChars, mode })
       const used = shared.reduce((sum, entry) => sum + entry.text.length, 0)
+      // Others read a project conversation, so what a person's private conversations taught stays out of it.
+      const others = runID !== undefined && (await deps.sharedRun?.(runID))
       const personalNamespace = Memory.namespace(settings, {
-        ...(userID === undefined ? {} : { userID }),
+        ...(userID === undefined || others ? {} : { userID }),
         agentID: agent.id,
       })
       const remaining = Math.max(0, budgetChars - used)

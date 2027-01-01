@@ -40,6 +40,13 @@ export interface Input {
   createPrincipal?: (agentID: string, name: string) => Promise<string>
   /** Recompiles agents after a tier that runs use has changed. */
   refresh?: () => void
+  /** Earned autonomy's probation. A new shared agent starts on it while the feature is on. */
+  probation?: {
+    enabled: () => boolean
+    pending: (agentID: string) => boolean
+    start: (agentID: string) => Promise<void>
+    removed: (agentID: string) => Promise<void>
+  }
 }
 
 type FieldError = { path: (string | number)[]; message: string }
@@ -65,6 +72,8 @@ export function proposed(input: { agentID: string; published: boolean; ownerID: 
     statusReason: null,
     listed: false,
     trial: false,
+    mcp: true,
+    a2a: true,
     revision: 1,
   }
 }
@@ -150,7 +159,8 @@ export async function create(deps: Input) {
       await deps.store.insertIfAbsent(
         proposed({
           agentID,
-          published,
+          // On probation the publish that follows decides the state.
+          published: published && !deps.probation?.enabled(),
           ownerID: ownerFromActor ?? proposedOwner(maintainers, listed),
         }),
       ),
@@ -160,7 +170,16 @@ export async function create(deps: Input) {
   async function published(agentID: string) {
     const current = records.get(agentID)
     if (!current) return current
-    const state = current.state === "configuring" ? "active" : current.state
+    // Only a first release starts probation: agents that were already live keep their state.
+    if (
+      deps.probation?.enabled() &&
+      current.scope !== "personal" &&
+      current.state !== "active" &&
+      (current.state === "configuring" || (await deps.agents.versions(agentID)).length === 1)
+    )
+      await deps.probation.start(agentID)
+    const released = deps.probation?.pending(agentID) ? "probation" : "active"
+    const state = current.state === "configuring" ? released : current.state
     if (state === current.state && current.liveTier === current.riskTier) return current
     const saved = remember(await deps.store.save({ ...current, state, liveTier: current.riskTier }, current.revision))
     deps.refresh?.()
@@ -176,6 +195,7 @@ export async function create(deps: Input) {
   async function removed(agentID: string) {
     await deps.store.remove(agentID)
     records.delete(agentID)
+    await deps.probation?.removed(agentID)
   }
 
   async function reload() {
@@ -335,9 +355,27 @@ export async function create(deps: Input) {
     return Access.isAdmin(actor) || actor.id === record.ownerID || actor.id === record.backupOwnerID
   }
 
-  /** Launch has no probation bar yet, so a published agent returns to active and a draft-only agent to configuring. */
+  /** Where a stopped agent returns to: still on probation if it had not left it. */
   async function restored(agentID: string): Promise<AgentRecord.State> {
-    return (await deps.agents.versions(agentID)).length > 0 ? "active" : "configuring"
+    if ((await deps.agents.versions(agentID)).length === 0) return "configuring"
+    return deps.probation?.pending(agentID) ? "probation" : "active"
+  }
+
+  /** Leaves probation. The caller has checked who decides and on what evidence. */
+  async function graduate(agentID: string, actor: Auth.Actor) {
+    const current = records.get(agentID)
+    if (!current) return undefined
+    if (current.state !== "probation")
+      return { errors: [{ path: ["state"], message: "This agent is not on probation" }] }
+    const saved = remember(await deps.store.save({ ...current, state: "active" }, current.revision))
+    await deps.recordConfig(
+      "config.agent.probation_passed",
+      actor.id,
+      agentID,
+      saved.revision,
+      Hash.sha256({ state: saved.state }),
+    )
+    return saved
   }
 
   async function changeState(
@@ -361,12 +399,14 @@ export async function create(deps: Input) {
           {
             ...current,
             state,
-            statusReason: state === "active" || state === "configuring" ? null : input.reason,
+            statusReason: state === "active" || state === "configuring" || state === "probation" ? null : input.reason,
           },
           input.expectedRevision,
         ),
       )
       await deps.recordConfig(type, actor.id, agentID, saved.revision, Hash.sha256({ state: saved.state }))
+      // Earned grants only hold for an active agent, so what was compiled must be read again.
+      if (deps.probation?.enabled()) deps.refresh?.()
       return saved
     } catch (cause) {
       if (!(cause instanceof Revision.ConflictError)) throw cause
@@ -534,6 +574,37 @@ export async function create(deps: Input) {
     }
   }
 
+  async function setExposure(agentID: string, input: AgentRecord.ExposureInput, actor: Auth.Actor) {
+    Access.requireAdmin(actor)
+    const current = records.get(agentID)
+    if (!current) return undefined
+    try {
+      const saved = remember(
+        await deps.store.save(
+          { ...current, mcp: input.mcp ?? current.mcp, a2a: input.a2a ?? current.a2a },
+          input.expectedRevision,
+        ),
+      )
+      await deps.recordConfig(
+        "config.agent.exposure_changed",
+        actor.id,
+        agentID,
+        saved.revision,
+        Hash.sha256({ mcp: saved.mcp, a2a: saved.a2a }),
+      )
+      return saved
+    } catch (cause) {
+      if (!(cause instanceof Revision.ConflictError)) throw cause
+      await load()
+      return {
+        conflict: {
+          fields: [{ path: ["expectedRevision"], message: "The record changed; reload and retry." }],
+          current: records.get(agentID),
+        },
+      }
+    }
+  }
+
   async function confirm(agentID: string, input: AgentRecord.ConfirmInput, actor: Auth.Actor) {
     Access.requireAdmin(actor)
     const current = records.get(agentID)
@@ -603,6 +674,8 @@ export async function create(deps: Input) {
       deps.serialize(() => setActsAs(agentID, input, actor)),
     prepareCreate,
     applyCreate,
+    setExposure: (agentID: string, input: AgentRecord.ExposureInput, actor: Auth.Actor) =>
+      deps.serialize(() => setExposure(agentID, input, actor)),
     pause: (agentID: string, input: AgentRecord.LifecycleInput, actor: Auth.Actor) =>
       deps.serialize(() =>
         changeState(
@@ -687,7 +760,7 @@ export async function create(deps: Input) {
     },
   }
 
-  return { api, opened, published, mark, removed, reload, backfill, prepareCreate, applyCreate }
+  return { api, graduate, opened, published, mark, removed, reload, backfill, prepareCreate, applyCreate }
 }
 
 export type Service = Awaited<ReturnType<typeof create>>

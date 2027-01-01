@@ -56,12 +56,16 @@ export const prefixes = {
   oauthRequest: "oar",
   authToken: "atk",
   workspace: "wsp",
+  project: "prj",
   team: "tem",
   agentGrant: "agr",
   workspaceInvite: "win",
   inbox: "ibx",
   accessRequest: "acr",
+  autonomyGrant: "aug",
+  reversal: "rvs",
   directoryGroup: "dgr",
+  externalAgent: "xag",
 } as const
 export type Kind = keyof typeof prefixes
 
@@ -108,11 +112,15 @@ export const OAuthClient = schema(prefixes.oauthClient)
 export const OAuthRequest = schema(prefixes.oauthRequest)
 export const AuthToken = schema(prefixes.authToken)
 export const Workspace = schema(prefixes.workspace)
+export const Project = schema(prefixes.project)
 export const Team = schema(prefixes.team)
 export const AgentGrant = schema(prefixes.agentGrant)
 export const WorkspaceInvite = schema(prefixes.workspaceInvite)
 export const Inbox = schema(prefixes.inbox)
 export const AccessRequest = schema(prefixes.accessRequest)
+export const AutonomyGrant = schema(prefixes.autonomyGrant)
+export const Reversal = schema(prefixes.reversal)
+export const ExternalAgent = schema(prefixes.externalAgent)
 
 export function create(kind: Kind) {
   return Identifier.ascending(prefixes[kind])

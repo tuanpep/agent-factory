@@ -153,6 +153,11 @@ export async function create(deps: Input) {
 
   const api = {
     mayUse,
+    /** Agents a live grant gives to this team. */
+    grantedToTeam: (teamID: string) =>
+      [...grants.values()].flatMap((item) =>
+        item.audience.kind === "team" && item.audience.teamID === teamID && active(item) ? [item.agentID] : [],
+      ),
     list: (agentID: string, actor: Auth.Actor) => {
       Access.requireAdmin(actor)
       if (!deps.agentIDs().includes(agentID) || deps.personalOwner?.(agentID) !== undefined) return undefined

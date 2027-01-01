@@ -675,7 +675,7 @@ async function boundTo(app: Builder.Info, caller: Caller): Promise<{ tool?: McpE
       throw cause
     })
   if (binding === undefined) return undefined
-  if (binding === "refused") return {}
+  if (binding === "refused" || !offered(app, binding.agentID, "mcp")) return {}
   const spec = (await app.agents.version(binding.agentID, binding.version))?.spec
   return spec ? { tool: McpEndpoint.boundTool(binding, spec.description) } : {}
 }
@@ -755,12 +755,17 @@ async function finished(engine: Engine.Engine, runID: string, signal: AbortSigna
   unsubscribe()
 }
 
+/** Whether an admin left this agent on the endpoint. */
+export const offered = (app: Builder.Info, agentID: string, transport: "mcp" | "a2a") =>
+  app.agentRecords.get(agentID)?.[transport] !== false
+
 /**
  * The agents this caller may run as tools, each described by the spec that would run: runnable, not subagent-only,
  * described, and allowed by its key. An agent key never sees an unpublished agent.
  */
-export function runnable(app: Builder.Info, caller: Caller): AgentSpec.Info[] {
+export function runnable(app: Builder.Info, caller: Caller, transport: "mcp" | "a2a" = "mcp"): AgentSpec.Info[] {
   return app.agents.list().flatMap((entry) => {
+    if (!offered(app, entry.spec.id, transport)) return []
     if (!Access.canRunAgent(entry.spec.id, caller.agentKey)) return []
     // A personal agent is offered only where its owner put it: to a key they made for it.
     if (!caller.agentKey && app.personalAgents.owner(entry.spec.id) !== undefined) return []
@@ -777,7 +782,7 @@ async function unpublished(app: Builder.Info, caller: Caller, name: string): Pro
     .list()
     .filter((candidate) => caller.agentKey || app.personalAgents.owner(candidate.spec.id) === undefined)
     .find((candidate) => McpEndpoint.toolName(candidate.spec.name) === name)
-  if (!entry || !Access.canRunAgent(entry.spec.id, caller.agentKey)) return undefined
+  if (!entry || !offered(app, entry.spec.id, "mcp") || !Access.canRunAgent(entry.spec.id, caller.agentKey)) return undefined
   return app.admitRun({ transport: "mcp", ...caller }, { task: name, agentID: entry.spec.id }).then(
     () => undefined,
     (cause: unknown) => (cause instanceof Access.NotPublishedError ? cause.message : undefined),
@@ -1148,6 +1153,7 @@ async function readFile(app: Builder.Info, artifacts: Artifacts.Service, caller:
   const id = uri.startsWith(FILE_URI) ? uri.slice(FILE_URI.length) : ""
   const found = id ? await artifacts.lookup(id) : undefined
   const run = found && (await app.engine.store.get(found.runID))
+  if (run) await app.projects.index([run])
   const own =
     run?.origin?.kind === "mcp" &&
     run.origin.grantID === caller.grant?.id &&

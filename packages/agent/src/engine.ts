@@ -73,6 +73,8 @@ export interface MemoryEntry {
 export type MemorySource = (input: {
   agent: Agent.Info
   userID?: string
+  /** The run the memories are for. */
+  runID?: string
   task: string
   budgetChars: number
   mode: Memory.RecallMode
@@ -143,6 +145,11 @@ export interface Options {
     child?: { userID?: string },
     target?: Run.Target,
   ) => string | undefined | Promise<string | undefined>
+  /**
+   * The agent with the delegation targets this run's person may use now. Asked when a run starts and when it is taken
+   * up again. The stored snapshot keeps what the definition itself names, so a target added here never stops a resume.
+   */
+  delegates?: (agent: Agent.Info, run: { userID?: string }) => Agent.Info | Promise<Agent.Info>
   /** Rules that hold now, whatever the run started with. Only ever narrows what its tools may do. */
   floor?: (agent: Agent.Info) => PermissionContract.Ruleset
   /** The host's checks before an approved provider switch. Unset: no run switches. See `SwitchGate`. */
@@ -831,6 +838,10 @@ export function create(options: Options) {
     return withTask(base, task)
   }
 
+  async function offeredTo(agent: Agent.Info, userID: string | undefined) {
+    return options.delegates ? options.delegates(agent, userID === undefined ? {} : { userID }) : agent
+  }
+
   /** The delegation target captured with the parent, or the registry's when it captured none. */
   function childOf(parent: Agent.Info, id: string): Agent.Info | undefined {
     return parent.children ? parent.children.find((child) => child.id === id) : options.agents.get(id)
@@ -1398,10 +1409,12 @@ export function create(options: Options) {
         ? await selected.route(selected, { userID, origin, inputs: input.inputs })
         : selected
     const agent = mode?.budget ? { ...routed, budget: mode.budget } : routed
+    const offered = await offeredTo(agent, userID)
+    pinChildModels(offered)
     const own = snapshot(options, agent)
     // A child keeps its parent's run behavior, but always resolves the model its own provider selection names.
     const settings = inheritedSettings ? { ...inheritedSettings, model: own.model, context: own.context } : own
-    const tools = toolsFor(agent)
+    const tools = toolsFor(offered)
     if (!mode?.handoff && previous?.status === "running") {
       // A client run streams the run it started, so it cannot join one.
       if (input.whenBusy === "refuse" || input.client) throw stillRunning()
@@ -1493,7 +1506,7 @@ export function create(options: Options) {
       )
     // Live at once, so whoever hears of it can follow it, but it does nothing until it has been announced.
     const announced = mode?.announce ? Promise.withResolvers<void>() : undefined
-    const done = launch(info, agent, {
+    const done = launch(info, offered, {
       tools,
       parent,
       history,
@@ -1906,6 +1919,7 @@ export function create(options: Options) {
           agent: account ? { ...agent, memory } : agent,
           ...(account || info.userID === undefined ? {} : { userID: info.userID }),
           task: info.task,
+          runID: info.id,
           budgetChars,
           mode,
         })
@@ -2329,7 +2343,9 @@ export function create(options: Options) {
         throw cause
       })
       const finished = children.filter((child) => child.status !== "running")
-      if (checkpoint) await recallHandoffs(agent, checkpoint, children)
+      const offered = await offeredTo(agent, info.userID)
+      pinChildModels(offered)
+      if (checkpoint) await recallHandoffs(offered, checkpoint, children)
       const parent: Parent | undefined =
         parentID === null
           ? undefined
@@ -2340,9 +2356,9 @@ export function create(options: Options) {
             }
       const inherited = parentID === null ? undefined : runSettings.get(parentID)
       const confirmTools = info.sessionID ? (await options.store.getSession(info.sessionID))?.confirmTools : undefined
-      const done = launch(info, agent, {
+      const done = launch(info, offered, {
         ...(confirmTools ? { confirmTools } : {}),
-        tools: toolsFor(agent),
+        tools: toolsFor(offered),
         ...(parent ? { parent } : {}),
         resume: checkpoint,
         delegated: {
@@ -2757,10 +2773,16 @@ export function create(options: Options) {
       const session = await options.store.getSession(sessionID)
       return session && shown(session)
     },
-    listSessions: async (query: Session.ListQuery = {}, userID?: string, scope?: Store.AgentScope) => {
+    listSessions: async (
+      query: Session.ListQuery = {},
+      userID?: string,
+      scope?: Store.AgentScope,
+      excludeIDs?: string[],
+    ) => {
       const since = sessionSince(query.time)
       const page = await options.store.listSessions({
         ...(scope ? { scope } : {}),
+        ...(excludeIDs?.length ? { excludeIDs } : {}),
         ...(query.q ? { q: query.q.trim() } : {}),
         ...(query.agentIDs
           ? {

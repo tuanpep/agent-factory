@@ -1,6 +1,7 @@
 "use client";
 
 import { Group, Select, SimpleGrid, Stack, Text } from "@mantine/core";
+import { Spend } from "@xone/contracts/spend";
 import type { Usage } from "@xone/contracts/usage";
 import { PageHeader } from "@xone/ui/components/page-header";
 import { useFormatter, useTranslations } from "next-intl";
@@ -35,16 +36,18 @@ export function UsagePage() {
   const [origin, setOrigin] = useState<Usage.Query["origin"]>(() =>
     ORIGINS.find((item) => item === asked),
   );
+  const [month, setMonth] = useState(false);
   const load = useCallback(
     () =>
       client.usage.get({
+        ...(month ? { since: Spend.windowStart("month", new Date()) } : {}),
         groupBy,
         ...(origin === undefined ? {} : { origin }),
       }),
-    [groupBy, origin],
+    [groupBy, origin, month],
   );
   const resource = useResource<Usage.Report>(
-    `usage:${groupBy}:${origin ?? "all"}`,
+    `usage:${groupBy}:${origin ?? "all"}:${month ? "month" : "all"}`,
     load,
   );
 
@@ -183,6 +186,17 @@ export function UsagePage() {
                   value: item,
                   label: t(`origins.${item}`),
                 })),
+              ]}
+              allowDeselect={false}
+              w={220}
+            />
+            <Select
+              label={t("period")}
+              value={month ? "month" : "all"}
+              onChange={(value) => setMonth(value === "month")}
+              data={[
+                { value: "all", label: t("periods.all") },
+                { value: "month", label: t("periods.month") },
               ]}
               allowDeselect={false}
               w={220}

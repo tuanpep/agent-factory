@@ -42,7 +42,11 @@ export interface Input {
   /** Rebuilds what a run was accepted with. */
   recover: NonNullable<Agent.Registry["recover"]>
   /** Tier runs currently use, and whether governance is enforced. */
-  govern?: (agentID: string) => { tier: AgentRecord.RiskTier | null; enforce: boolean }
+  govern?: (agentID: string) => {
+    tier: AgentRecord.RiskTier | null
+    enforce: boolean
+    earned?: Governance.Earned
+  }
   /** Whether new sessions may be routed to this version. */
   runnable?: (agentID: string, version: number) => boolean
 }
@@ -280,7 +284,7 @@ export function create(deps: Input) {
   function governed<T extends { agent: Agent.Info }>(agentID: string, result: T): T {
     const rule = deps.govern?.(agentID)
     if (!rule) return result
-    return { ...result, agent: Governance.hold(result.agent, rule.tier, rule.enforce) }
+    return { ...result, agent: Governance.hold(result.agent, rule.tier, rule.enforce, rule.earned) }
   }
 
   /** A rebuilt agent and its delegation targets, each held to its own tier. */

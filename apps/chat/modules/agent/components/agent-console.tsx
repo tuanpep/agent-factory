@@ -30,6 +30,7 @@ import { accountSettings } from "@/app/_components/account-source";
 import { client } from "@/modules/auth/client";
 import { ReauthDialog } from "@/modules/auth/reauth-dialog";
 import { SecurityDialog } from "@/modules/auth/security-dialog";
+import { Suggestions } from "@/modules/suggestions/suggestions";
 
 import { errorMessage, sessionAgentLabel } from "../lib/format";
 import { RunTimeline } from "@xone/contracts/run-timeline";
@@ -437,6 +438,9 @@ export function AgentConsole() {
                 {t("assistantIntro", { name: assistant.name })}
               </Alert>
             )}
+          {startingChat && (
+            <Suggestions onOpenMemory={() => setOverlay("memory")} />
+          )}
           {assistantMissing && (
             <Alert color="yellow" mb="sm">
               {t("assistantMissing")}

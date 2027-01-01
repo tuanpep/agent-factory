@@ -9,8 +9,12 @@ import { AutomationClient } from "./client/automation"
 import { ToolboxClient } from "./client/toolbox"
 import { RegistryClient } from "./client/registry"
 import { RunClient } from "./client/run"
+import { TeamViewClient } from "./client/team-view"
+import { ExternalAgentClient } from "./client/external-agent"
 import { WorkspaceClient } from "./client/workspace"
 import { ApprovalClient } from "./client/approval"
+import { AutonomyClient } from "./client/autonomy"
+import { ProjectClient } from "./client/project"
 import { ClientTransport } from "./client/transport"
 
 export { Error, type ExportedFile, type Options } from "./client/transport"
@@ -29,6 +33,8 @@ export function create(options: ClientTransport.Options = {}) {
   const run = RunClient.create(transport)
   const workspace = WorkspaceClient.create(transport)
   const approval = ApprovalClient.create(transport)
+  const autonomy = AutonomyClient.create(transport)
+  const team = TeamViewClient.create(transport)
 
   return {
     health: platform.health,
@@ -74,7 +80,12 @@ export function create(options: ClientTransport.Options = {}) {
     session: run.session,
     wait: run.wait,
     inbox: run.inbox,
+    teamView: team.teamView,
+    externalAgent: ExternalAgentClient.create(transport).externalAgent,
     permission: run.permission,
+    autonomy: autonomy.autonomy,
+    portfolio: autonomy.portfolio,
+    project: ProjectClient.create(transport),
   }
 }
 export type Client = ReturnType<typeof create>

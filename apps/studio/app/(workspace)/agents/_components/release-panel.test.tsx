@@ -1,3 +1,4 @@
+import type { AgentSpec } from "@xone/contracts/agent-spec";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -61,6 +62,28 @@ const movement = {
   previousVersion: 1,
   actor: "owner",
   createdAt: STAMP,
+};
+
+const evidence = {
+  format: 1,
+  agent: { id: AGENT_ID, name: "orders" },
+  version: 2,
+  publishedAt: STAMP,
+  contentHash: "abc",
+  releaseDigest: "not recorded",
+  builtBy: {
+    publishedBy: { id: "owner", name: "Owner" },
+    contributors: "not recorded",
+    incomplete: false,
+  },
+  approval: "not recorded",
+  rejection: "not recorded",
+  owner: "not recorded",
+  models: "not recorded",
+  data: "not recorded",
+  tests: { runs: "not recorded", releaseReports: "not recorded" },
+  releases: "not recorded",
+  changes: { changelog: "not recorded", previousVersion: null, fields: [] },
 };
 
 const sent: { url: string; body: unknown }[] = [];
@@ -147,4 +170,46 @@ it("promotes with the report and restores the previous release", async () => {
     expectedVersion: 2,
     expectedRevision: 2,
   });
+});
+
+it("saves the evidence of one version as a file", async () => {
+  const asked: string[] = [];
+  const saved: string[] = [];
+  serve([]);
+  const served = globalThis.fetch;
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (!input.endsWith("/evidence")) return served(input, init);
+    asked.push(input);
+    return new Response(JSON.stringify(evidence), {
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: () => "blob:evidence",
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: () => {},
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    saved.push(this.download);
+  });
+
+  render(
+    <AgentReleasePanel
+      agentID={AGENT_ID}
+      versions={[{ version: 2 } as AgentSpec.VersionSummary]}
+      labels={{ production: 2 }}
+      readOnly
+      onMoved={async () => {}}
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Export evidence" }),
+  );
+  await waitFor(() => expect(saved).toEqual([`evidence-${AGENT_ID}-v2.json`]));
+  expect(asked[0]).toContain(`/api/agents/${AGENT_ID}/versions/2/evidence`);
 });

@@ -1241,6 +1241,22 @@ added keep their meaning.
 - `GET /api/spend` (admin) reports limit, spent and left. `GET /api/usage?groupBy=team&since=...` counts the same
   finished runs, so the totals for a period agree.
 
+Saved agent tests may have their own limit, `quotas.tests` (`daily`, `monthly`). It covers every test together,
+replaces the other limits inside a test run, and a test never counts towards an agent's, person's or team's spend.
+Agent pages show each release's forecast (the average priced test run of the same release) beside what its runs cost,
+and **Admin > Agent portfolio** shows adoption, quality and cost of shared agents. All costs are estimates from
+configured prices.
+
+## Earned autonomy
+
+Off unless an admin sets `governance.autonomy.enabled` through `PUT /api/settings`, and it acts only in
+`governance.mode: enforce`. While on, a new shared agent starts on probation and leaves it when an admin who neither
+owns nor backs it decides, after `minRuns` completed runs. The same kind of admin may then let one reversible write of
+an agent in risk tier 2 run without asking, after `minApprovals` approved and successful calls. Destructive actions,
+tiers 1 and 3, and anything a written policy asks about or denies stay as they are. The owner, backup, an admin or the
+person a run was for can report that an action had to be undone; more than `maxReversals` of them within `windowDays`
+take the right back at once, and the configuration audit records why.
+
 ## Toolboxes and versions
 
 A toolbox draft is edited in Studio or through the API and published as immutable versions. Each published version

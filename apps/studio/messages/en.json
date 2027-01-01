@@ -80,7 +80,9 @@
       "workspaceSecrets": "Workspace secrets",
       "audit": "Audit",
       "spend": "Spend",
-      "directory": "Company directory"
+      "directory": "Company directory",
+      "portfolio": "Agent portfolio",
+      "inventory": "Agent inventory"
     },
     "groups": {
       "overview": "Overview",
@@ -125,7 +127,8 @@
       "secrets": "Secrets",
       "connections": "Connections",
       "sessions": "Sessions",
-      "tokens": "Access tokens"
+      "tokens": "Access tokens",
+      "allRecords": "All records"
     },
     "settings": "Preferences"
   },
@@ -641,7 +644,8 @@
     "scopes": {
       "read": "Read",
       "write": "Write",
-      "admin": "Admin"
+      "admin": "Admin",
+      "audit": "Audit (read only)"
     },
     "list": {
       "label": "Access tokens",
@@ -1184,7 +1188,13 @@
           "listed_changed": "Directory listing changed",
           "access_requested": "Access requested",
           "access_approved": "Access request approved",
-          "access_declined": "Access request declined"
+          "access_declined": "Access request declined",
+          "probation_passed": "Probation passed",
+          "autonomy_granted": "Action allowed without asking",
+          "autonomy_revoked": "Right to act alone taken back by a person",
+          "autonomy_revoked_reversals": "Right to act alone taken back: too many reversals",
+          "action_reversed": "Action reported as reversed",
+          "exposure_changed": "Agent endpoints changed"
         },
         "trigger": {
           "created": "Trigger created",
@@ -1230,6 +1240,14 @@
           "enabled": "Channel turned on",
           "sender_added": "Channel sender added",
           "sender_removed": "Channel sender removed"
+        },
+        "run": {
+          "write_settled": "Uncertain write settled"
+        },
+        "external_agent": {
+          "recorded": "Outside agent recorded",
+          "updated": "Outside agent changed",
+          "removed": "Outside agent removed"
         }
       }
     }
@@ -1540,6 +1558,7 @@
     "skills": "Skills",
     "skillsHint": "Skills from the registry the model may load on demand.",
     "subagents": "Subagents",
+    "assistantReach": "This is the company assistant. In Chat it can also pass work to the directory agents a person may use, including these. Paused and suspended agents are left out.",
     "subagentsHint": "Agents this agent may delegate tasks to.",
     "policies": "Policies",
     "policiesHint": "Policies are merged in this order before this agent’s own rules.",
@@ -2315,7 +2334,9 @@
       "first": "v{version}",
       "change": "v{from} to v{to}",
       "restored": "Restored",
-      "promote": "Promote v{version} to {label}"
+      "promote": "Promote v{version} to {label}",
+      "evidenceVersion": "Evidence for version",
+      "exportEvidence": "Export evidence"
     },
     "viewToolboxVersions": "View {name} versions",
     "workbench": {
@@ -3255,6 +3276,19 @@
       "allTools": "All tools",
       "empty": "No agents use this toolbox yet.",
       "unpublished": "Agents can use this toolbox once it is published."
+    },
+    "process": {
+      "title": "Fixed processes",
+      "hint": "A view of the definition. It cannot be edited here.",
+      "steps": "Steps of {name}",
+      "step": "{number}. {step}",
+      "checks": "{count, plural, one {# check} other {# checks}}",
+      "fromInput": "input {path}",
+      "fromConstant": "fixed value {value}",
+      "fromStep": "{path} of step {step}",
+      "fromStatus": "status of step {step}",
+      "result": "Result",
+      "lastStep": "The last step's output, unchanged."
     }
   },
   "Catalog": {
@@ -4320,7 +4354,12 @@
       "mcp": "MCP",
       "a2a": "A2A"
     },
-    "noTeam": "No team"
+    "noTeam": "No team",
+    "period": "Period",
+    "periods": {
+      "all": "All time",
+      "month": "This month"
+    }
   },
   "Security": {
     "title": "Security",
@@ -4490,6 +4529,8 @@
     "filesFailed": "Could not load files from this run.",
     "retry": "Try again",
     "run": "Run",
+    "delegatedRun": "Call to {agent}",
+    "delegatedFailed": "Could not load this call.",
     "runningChildren": "Still running: {names}",
     "waitsInServer": "This wait lives in the running server. A server restart ends it, and you then run again."
   },
@@ -4880,6 +4921,259 @@
       "builder": "Builder",
       "operator": "Operator",
       "admin": "Admin"
+    }
+  },
+  "Autonomy": {
+    "title": "Acting without a person",
+    "description": "Every write asks until an approver lets one proven, reversible action run on its own.",
+    "off": "Earned autonomy is switched off, so every write asks.",
+    "probation": "On probation",
+    "probationEvidence": "{runs} of {needed} completed runs, {reversals} reversals.",
+    "graduate": "End probation",
+    "noWrites": "This agent makes no writes.",
+    "columns": {
+      "action": "Action",
+      "evidence": "Evidence",
+      "status": "Status",
+      "decide": "Decision"
+    },
+    "evidence": "{approved} of {needed} approved, {reversals} reversed",
+    "unasked": "Runs without asking",
+    "eligible": "Eligible",
+    "allow": "Let it run",
+    "allowNamed": "Let {tool} run without asking",
+    "revoke": "Take back",
+    "revokeNamed": "Make {tool} ask again",
+    "report": {
+      "action": "Reversed action",
+      "run": "Run ID",
+      "reason": "What had to be undone",
+      "send": "Report reversal"
+    },
+    "blockers": {
+      "disabled": "Switched off",
+      "not_enforced": "Governance only observes",
+      "personal": "Personal agent",
+      "probation": "On probation",
+      "inactive": "Not active",
+      "tier": "Needs risk tier 2",
+      "destructive": "Destructive: never",
+      "policy": "A policy still asks",
+      "history": "Too little history",
+      "reversals": "Too many reversals"
+    }
+  },
+  "ReleaseCosts": {
+    "title": "Cost per release",
+    "description": "Forecast from test runs beside real cost. Estimates from configured prices, never an invoice.",
+    "empty": "No releases yet.",
+    "noTests": "No priced tests",
+    "noRuns": "No runs yet",
+    "columns": {
+      "version": "Version",
+      "forecast": "Forecast per run",
+      "actual": "Real per run",
+      "runs": "Runs",
+      "total": "Real total"
+    }
+  },
+  "Portfolio": {
+    "title": "Agent portfolio",
+    "description": "Adoption, quality and value of shared agents over the last 30 days. Costs are estimates. Outcome KPIs are not recorded yet.",
+    "testCost": "Spent on tests: {value}",
+    "truncated": "Too many runs to count them all; figures cover the newest.",
+    "empty": "No shared agents yet.",
+    "feedback": "{up} up, {down} down",
+    "columns": {
+      "agent": "Agent",
+      "people": "People",
+      "runs": "Runs",
+      "completed": "Completed",
+      "feedback": "Feedback",
+      "reversals": "Reversals",
+      "actions": "Writes done",
+      "cost": "Cost",
+      "perCompleted": "Cost per completed run"
+    }
+  },
+  "AgentRegistry": {
+    "title": "Agents",
+    "description": "Every agent, who answers for it, what it spent this month and where it can be reached.",
+    "search": "Search by name",
+    "export": "Export list",
+    "filtersLabel": "Show only",
+    "count": "Showing {number} of {total} agents",
+    "never": "Never",
+    "notSet": "Not set",
+    "noOwner": "No owner",
+    "ownerDisabled": "Owner disabled",
+    "unconfirmed": "Owner not confirmed",
+    "noTier": "No tier",
+    "notPublished": "Not published",
+    "actionsFor": "Actions for {name}",
+    "newOwner": "New owner",
+    "reason": "Reason",
+    "cancel": "Cancel",
+    "columns": {
+      "name": "Agent",
+      "owner": "Owner",
+      "scope": "Scope",
+      "state": "Status",
+      "tier": "Risk tier",
+      "lastUsed": "Last used",
+      "spend": "Spend this month",
+      "review": "Next review",
+      "reach": "Reachable through",
+      "actions": "Actions"
+    },
+    "filters": {
+      "noOwner": "No owner",
+      "disabledOwner": "Disabled owner",
+      "unconfirmed": "Owner not confirmed",
+      "paused": "Paused",
+      "reviewOverdue": "Review overdue",
+      "unused": "Unused for 90 days"
+    },
+    "scopes": {
+      "personal": "Personal",
+      "team": "Team",
+      "company": "Company"
+    },
+    "states": {
+      "configuring": "Configuring",
+      "probation": "Probation",
+      "active": "Active",
+      "paused": "Paused",
+      "suspended": "Suspended",
+      "offboarding": "Offboarding",
+      "offboarded": "Shut down"
+    },
+    "tiers": {
+      "read-only": "Read only",
+      "assisted": "Assisted",
+      "sensitive": "Sensitive"
+    },
+    "reach": {
+      "chat": "Chat",
+      "schedules": "Schedules and webhooks",
+      "keys": "API keys",
+      "channels": "Channels",
+      "mcp": "MCP",
+      "a2a": "A2A",
+      "mcpOff": "MCP (off for everyone)",
+      "a2aOff": "A2A (off for everyone)"
+    },
+    "switch": {
+      "mcp": "MCP for {name}",
+      "a2a": "A2A for {name}"
+    },
+    "changes": {
+      "pause": "Pause",
+      "resume": "Resume",
+      "suspend": "Suspend",
+      "lift": "Lift suspension",
+      "owner": "Assign owner"
+    },
+    "titles": {
+      "pause": "Pause {name}",
+      "resume": "Resume {name}",
+      "suspend": "Suspend {name}",
+      "lift": "Lift the suspension of {name}",
+      "owner": "Assign an owner to {name}"
+    }
+  },
+  "AuditStream": {
+    "title": "All audit records",
+    "hint": "Sign-ins, configuration changes, runs, tool calls, approvals and writes in one place, newest first. Runs appear when they finish.",
+    "filters": {
+      "category": "Kind",
+      "result": "Result",
+      "actor": "Person",
+      "account": "Account that acted",
+      "target": "Item",
+      "action": "Action",
+      "runID": "Run",
+      "from": "From (ISO time)",
+      "to": "To (ISO time)"
+    },
+    "columns": {
+      "time": "Time",
+      "category": "What",
+      "actor": "Who",
+      "target": "Item",
+      "result": "Result",
+      "run": "Run"
+    },
+    "categories": {
+      "account": "Account and sign-in",
+      "configuration": "Configuration",
+      "run": "Run",
+      "tool_call": "Tool call",
+      "approval": "Approval",
+      "write": "Write"
+    },
+    "results": {
+      "ok": "Succeeded",
+      "error": "Failed",
+      "denied": "Refused",
+      "unknown": "Unknown"
+    },
+    "as": "as {name}",
+    "none": "None",
+    "search": "Search",
+    "failed": "Search failed",
+    "invalid": "Check the filters. Times are written like 2027-01-31T00:00:00Z.",
+    "empty": "No records match",
+    "count": "{count} records shown",
+    "older": "Load older records",
+    "download": "Download shown records"
+  },
+  "Inventory": {
+    "title": "Agent inventory",
+    "description": "Agents built here, and agents you record as running in other tools. Recording one does not connect to it or govern it.",
+    "filter": "Runs in",
+    "all": "Everywhere",
+    "here": "Yellow Duck",
+    "add": "Record an agent",
+    "edit": "Edit",
+    "editNamed": "Edit {name}",
+    "remove": "Remove",
+    "removeNamed": "Remove {name}",
+    "removeHint": "Only this record is removed. Nothing changes in the tool it runs in.",
+    "actions": "Actions",
+    "none": "Not recorded",
+    "empty": "No agents to show.",
+    "save": "Save",
+    "cancel": "Cancel",
+    "close": "Close",
+    "status": {
+      "running": "Running",
+      "stopped": "Stopped"
+    },
+    "fields": {
+      "name": "Name",
+      "tool": "Runs in",
+      "toolHint": "The product or platform, named the same way each time.",
+      "owner": "Owner",
+      "purpose": "Purpose",
+      "url": "Address",
+      "urlHint": "A link to open by hand. It is never fetched.",
+      "status": "Status"
+    },
+    "invalid": {
+      "name": "Enter a name of up to 120 characters",
+      "tool": "Enter a tool of up to 80 characters",
+      "owner": "Use at most 200 characters",
+      "url": "Enter an http or https address without a user name or password"
+    },
+    "import": {
+      "title": "Import a list",
+      "hint": "Paste a JSON array, or CSV with a first line naming the columns: name and tool, then any of owner, purpose, url, status (running or stopped). An entry with the same tool and name is updated.",
+      "label": "List",
+      "submit": "Import",
+      "format": "Use a JSON array, or CSV whose first line has name and tool and no unknown column.",
+      "row": "Entry {row}: {problem}",
+      "done": "Added {added}, updated {updated}, skipped {skipped}."
     }
   }
 }

@@ -11,7 +11,11 @@ import { RegistryRoutes } from "./api/registry"
 import { RunRoutes } from "./api/run"
 import { WorkspaceRoutes } from "./api/workspace"
 import { ApprovalRoutes } from "./api/approval"
+import { AutonomyRoutes } from "./api/autonomy"
+import { ProjectRoutes } from "./api/project"
 import { DirectorySyncRoutes } from "./api/directory-sync"
+import { TeamViewRoutes } from "./api/team-view"
+import { ExternalAgentRoutes } from "./api/external-agent"
 
 export { SyncChange, SyncInput, SyncResult } from "./api/toolbox"
 
@@ -69,7 +73,12 @@ export const routes = {
   session: RunRoutes.session,
   wait: RunRoutes.wait,
   inbox: RunRoutes.inbox,
+  teamView: TeamViewRoutes.teamView,
+  externalAgent: ExternalAgentRoutes.externalAgent,
   permission: RunRoutes.permission,
+  autonomy: AutonomyRoutes.autonomy,
+  portfolio: AutonomyRoutes.portfolio,
+  project: ProjectRoutes.project,
 } as const
 
 /** Carries an uploaded file's name, URI-encoded. */

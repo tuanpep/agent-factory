@@ -69,6 +69,7 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
           ...(key ? { agentKeyID: key.id } : {}),
         })
         // An agent key is already limited to its own runs, whichever workspaces its owner belongs to.
+        await app.projects.index(page.items)
         const items = key
           ? page.items
           : app.workspaces

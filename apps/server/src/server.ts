@@ -37,6 +37,7 @@ import { requestId } from "hono/request-id"
 import { secureHeaders } from "hono/secure-headers"
 
 import { PersonalGuard } from "./personal-guard"
+import { ProjectGuard } from "./project-guard"
 import { Middleware } from "./auth/middleware"
 import { OAuth } from "./auth/oauth"
 import { OAuthClient } from "./auth/oauth-client"
@@ -77,8 +78,12 @@ import { personalAgentHandlers } from "./handlers/personal-agent"
 import { triggerHandlers } from "./handlers/trigger"
 import { integrationHandlers } from "./handlers/integration"
 import { spendHandlers } from "./handlers/spend"
+import { autonomyHandlers } from "./handlers/autonomy"
+import { projectHandlers } from "./handlers/project"
 import { usageHandlers } from "./handlers/usage"
 import { inboxHandlers } from "./handlers/inbox"
+import { teamViewHandlers } from "./handlers/team-view"
+import { externalAgentHandlers } from "./handlers/external-agent"
 import { waitHandlers } from "./handlers/wait"
 import { writeHandlers } from "./handlers/write"
 import { directorySyncHandlers } from "./handlers/directory-sync"
@@ -277,7 +282,7 @@ export async function compose(
     createRunAsGrant: (grant) => identity.createRunAsGrant(grant),
     deleteRunAsGrant: (userID, granteeID) => identity.deleteRunAsGrant(userID, granteeID),
     recordAuthEvent: (event) => identity.recordAuthEvent(event),
-    authEvents: () => identity.authEvents(),
+    authEvents: (after) => identity.authEvents(after),
     createPersonalAccessToken: (token) => identity.createPersonalAccessToken(token),
     personalAccessToken: (tokenHash) => identity.personalAccessToken(tokenHash),
     listPersonalAccessTokensForUser: (userID) => identity.listPersonalAccessTokensForUser(userID),
@@ -335,7 +340,7 @@ export async function compose(
     resolveSecret: (name) => resolveSecret(name),
     rateLimit,
     userName: (userID) => (userID === null ? null : (names.get(userID) ?? null)),
-    identityEvents: () => identity.authEvents(),
+    identityEvents: (after) => identity.authEvents(after),
     listAccounts: async () =>
       (await identity.listUsers()).map((account) => ({
         id: account.id,
@@ -398,6 +403,7 @@ export async function compose(
       return account && !account.disabled && !account.service ? Access.actor(account) : undefined
     },
     chatURL: publicUrl?.trim(),
+    approved: (url) => builder.processing.approved(url),
     mayManage: (agentID, actor) => builder.workspaces.mayManageAutomation(agentID, actor),
     mayAct: (agentID, actor) => builder.workspaces.mayRun(agentID, actor),
     placed: (bindingID, agentID) =>
@@ -539,6 +545,13 @@ export function create(
         if (!other) return next()
         return other.restore(await server.fetch(other.request, c.env))
       })
+      // A project conversation answers its members only.
+      .use(async (c, next) => {
+        await app.projects.refresh()
+        const other = await ProjectGuard.check(app, c.req.raw, () => Middleware.actorOf(c))
+        if (!other) return next()
+        return other instanceof Response ? other : other.restore(await server.fetch(other.request, c.env))
+      })
       .use(async (c, next) => {
         await app.workspaces.refresh()
         const route = app.workspaces.enforced() ? Policy.match(c.req.method, c.req.path) : undefined
@@ -604,6 +617,7 @@ export function create(
           purgeSecrets: (userID, actor) => app.secrets.purgeOwner(userID, actor),
           joined: (userID, role) => app.workspaces.joinDefault(userID, role),
           left: async (userID) => {
+            await app.projects.removeUser(userID)
             await directory.removeUser(userID)
             await app.workspaces.removeUser(userID)
           },
@@ -624,7 +638,7 @@ export function create(
       .route("/", keyringHandlers(app, { stores: sealedStores, box: secretBox, audit }))
       .route("/", memoryHandlers(app))
       .route("/", knowledgeHandlers(app))
-      .route("/", agentHandlers(app, identity))
+      .route("/", agentHandlers(app, identity, channels))
       .route("/", personalAgentHandlers(app))
       .route("/", triggerHandlers(app, identity))
       .route("/", integrationHandlers(app))
@@ -665,12 +679,16 @@ export function create(
       .route("/", permissionHandlers(app))
       .route("/", waitHandlers(app))
       .route("/", inboxHandlers(app))
+      .route("/", teamViewHandlers(app))
+      .route("/", externalAgentHandlers(app))
       .route("/", writeHandlers(app))
       .route("/", registryHandlers(app, identity))
       .route("/", pluginHandlers(app))
       .route("/", settingsHandlers(app, { holders }))
       .route("/", usageHandlers(app))
       .route("/", spendHandlers(app))
+      .route("/", autonomyHandlers(app))
+      .route("/", projectHandlers(app, artifacts, identity))
       .route("/", marketplaceHandlers(app, identity))
       .route("/", toolboxHandlers(app, identity))
       .route("/", approvalHandlers(app))

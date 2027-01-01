@@ -80,7 +80,9 @@
       "workspaceSecrets": "Bí mật không gian",
       "audit": "Nhật ký",
       "spend": "Chi tiêu",
-      "directory": "Thư mục công ty"
+      "directory": "Thư mục công ty",
+      "portfolio": "Danh mục agent",
+      "inventory": "Danh mục trợ lý"
     },
     "groups": {
       "overview": "Tổng quan",
@@ -125,7 +127,8 @@
       "secrets": "Bí mật",
       "connections": "Kết nối",
       "sessions": "Phiên đăng nhập",
-      "tokens": "Token truy cập"
+      "tokens": "Token truy cập",
+      "allRecords": "Toàn bộ"
     },
     "settings": "Tùy chọn"
   },
@@ -641,7 +644,8 @@
     "scopes": {
       "read": "Đọc",
       "write": "Ghi",
-      "admin": "Quản trị"
+      "admin": "Quản trị",
+      "audit": "Kiểm toán (chỉ đọc)"
     },
     "list": {
       "label": "Token truy cập",
@@ -1184,7 +1188,13 @@
           "listed_changed": "Đổi hiển thị trong danh mục",
           "access_requested": "Xin quyền dùng",
           "access_approved": "Duyệt yêu cầu quyền dùng",
-          "access_declined": "Từ chối yêu cầu quyền dùng"
+          "access_declined": "Từ chối yêu cầu quyền dùng",
+          "probation_passed": "Đã qua thử việc",
+          "autonomy_granted": "Cho hành động chạy không cần hỏi",
+          "autonomy_revoked": "Người thu hồi quyền tự hành động",
+          "autonomy_revoked_reversals": "Thu hồi quyền tự hành động: quá nhiều lần hoàn tác",
+          "action_reversed": "Đã báo hành động bị hoàn tác",
+          "exposure_changed": "Đã đổi điểm truy cập của agent"
         },
         "trigger": {
           "created": "Tạo bộ kích hoạt",
@@ -1230,6 +1240,14 @@
           "enabled": "Bật kênh",
           "sender_added": "Thêm người gửi vào kênh",
           "sender_removed": "Gỡ người gửi khỏi kênh"
+        },
+        "run": {
+          "write_settled": "Đã chốt thao tác ghi chưa rõ"
+        },
+        "external_agent": {
+          "recorded": "Đã ghi nhận trợ lý bên ngoài",
+          "updated": "Đã sửa trợ lý bên ngoài",
+          "removed": "Đã xóa trợ lý bên ngoài"
         }
       }
     }
@@ -1540,6 +1558,7 @@
     "skills": "Kỹ năng",
     "skillsHint": "Các kỹ năng từ Thư viện mà mô hình có thể tải khi cần.",
     "subagents": "Trợ lý phụ",
+    "assistantReach": "Đây là trợ lý của công ty. Trong Chat, trợ lý còn có thể giao việc cho các tác tử trong danh mục mà người đó được dùng, gồm các tác tử dưới đây. Tác tử đang tạm dừng hoặc bị đình chỉ sẽ không được chọn.",
     "subagentsHint": "Các trợ lý mà trợ lý này có thể giao việc.",
     "policies": "Chính sách",
     "policiesHint": "Các chính sách được hợp nhất theo thứ tự này trước các quy tắc riêng của trợ lý.",
@@ -2315,7 +2334,9 @@
       "first": "v{version}",
       "change": "v{from} sang v{to}",
       "restored": "Khôi phục",
-      "promote": "Đưa v{version} lên {label}"
+      "promote": "Đưa v{version} lên {label}",
+      "evidenceVersion": "Bằng chứng cho phiên bản",
+      "exportEvidence": "Xuất bằng chứng"
     },
     "viewToolboxVersions": "Xem phiên bản của {name}",
     "workbench": {
@@ -3255,6 +3276,19 @@
       "allTools": "Tất cả công cụ",
       "empty": "Chưa có trợ lý nào dùng bộ công cụ này.",
       "unpublished": "Trợ lý dùng được bộ công cụ này sau khi xuất bản."
+    },
+    "process": {
+      "title": "Quy trình cố định",
+      "hint": "Chỉ hiển thị định nghĩa. Không thể chỉnh sửa tại đây.",
+      "steps": "Các bước của {name}",
+      "step": "{number}. {step}",
+      "checks": "{count, plural, other {# điều kiện kiểm tra}}",
+      "fromInput": "đầu vào {path}",
+      "fromConstant": "giá trị cố định {value}",
+      "fromStep": "{path} của bước {step}",
+      "fromStatus": "mã trạng thái của bước {step}",
+      "result": "Kết quả",
+      "lastStep": "Đầu ra của bước cuối, giữ nguyên."
     }
   },
   "Catalog": {
@@ -4320,7 +4354,12 @@
       "mcp": "MCP",
       "a2a": "A2A"
     },
-    "noTeam": "Không thuộc nhóm"
+    "noTeam": "Không thuộc nhóm",
+    "period": "Thời gian",
+    "periods": {
+      "all": "Toàn bộ",
+      "month": "Tháng này"
+    }
   },
   "Security": {
     "title": "Bảo mật",
@@ -4490,6 +4529,8 @@
     "filesFailed": "Không thể cập nhật danh sách tệp của lượt chạy này.",
     "retry": "Thử lại",
     "run": "Lượt chạy",
+    "delegatedRun": "Lượt gọi {agent}",
+    "delegatedFailed": "Không tải được lượt gọi này.",
     "runningChildren": "Đang chạy: {names}",
     "waitsInServer": "Yêu cầu đang chờ này nằm trong máy chủ đang chạy. Khởi động lại máy chủ sẽ kết thúc nó và bạn phải chạy lại."
   },
@@ -4880,6 +4921,259 @@
       "builder": "Người xây dựng",
       "operator": "Người vận hành",
       "admin": "Quản trị viên"
+    }
+  },
+  "Autonomy": {
+    "title": "Hành động không cần người duyệt",
+    "description": "Mọi thao tác ghi đều hỏi cho đến khi người phê duyệt cho phép một hành động đã chứng minh và hoàn tác được tự chạy.",
+    "off": "Quyền tự chủ đang tắt nên mọi thao tác ghi đều hỏi.",
+    "probation": "Đang thử việc",
+    "probationEvidence": "{runs}/{needed} lần chạy hoàn tất, {reversals} lần hoàn tác.",
+    "graduate": "Kết thúc thử việc",
+    "noWrites": "Agent này không ghi dữ liệu.",
+    "columns": {
+      "action": "Hành động",
+      "evidence": "Bằng chứng",
+      "status": "Trạng thái",
+      "decide": "Quyết định"
+    },
+    "evidence": "{approved}/{needed} lần được duyệt, {reversals} lần hoàn tác",
+    "unasked": "Chạy không cần hỏi",
+    "eligible": "Đủ điều kiện",
+    "allow": "Cho tự chạy",
+    "allowNamed": "Cho {tool} chạy không cần hỏi",
+    "revoke": "Thu hồi",
+    "revokeNamed": "Bắt {tool} hỏi lại",
+    "report": {
+      "action": "Hành động bị hoàn tác",
+      "run": "Mã lần chạy",
+      "reason": "Điều gì phải hoàn tác",
+      "send": "Báo hoàn tác"
+    },
+    "blockers": {
+      "disabled": "Đang tắt",
+      "not_enforced": "Quản trị chỉ quan sát",
+      "personal": "Agent cá nhân",
+      "probation": "Đang thử việc",
+      "inactive": "Không hoạt động",
+      "tier": "Cần mức rủi ro 2",
+      "destructive": "Phá hủy: không bao giờ",
+      "policy": "Chính sách vẫn hỏi",
+      "history": "Chưa đủ lịch sử",
+      "reversals": "Quá nhiều lần hoàn tác"
+    }
+  },
+  "ReleaseCosts": {
+    "title": "Chi phí theo bản phát hành",
+    "description": "Dự báo từ các lần chạy thử, đặt cạnh chi phí thật. Là ước tính theo đơn giá cấu hình, không phải hóa đơn.",
+    "empty": "Chưa có bản phát hành.",
+    "noTests": "Chưa có bài thử có giá",
+    "noRuns": "Chưa chạy",
+    "columns": {
+      "version": "Phiên bản",
+      "forecast": "Dự báo mỗi lần chạy",
+      "actual": "Thực tế mỗi lần chạy",
+      "runs": "Số lần chạy",
+      "total": "Tổng thực tế"
+    }
+  },
+  "Portfolio": {
+    "title": "Danh mục agent",
+    "description": "Mức sử dụng, chất lượng và giá trị của các agent dùng chung trong 30 ngày qua. Chi phí là ước tính. Chưa ghi nhận KPI kết quả.",
+    "testCost": "Đã chi cho chạy thử: {value}",
+    "truncated": "Quá nhiều lần chạy để đếm hết; số liệu gồm các lần mới nhất.",
+    "empty": "Chưa có agent dùng chung.",
+    "feedback": "{up} khen, {down} chê",
+    "columns": {
+      "agent": "Agent",
+      "people": "Người dùng",
+      "runs": "Số lần chạy",
+      "completed": "Hoàn tất",
+      "feedback": "Phản hồi",
+      "reversals": "Hoàn tác",
+      "actions": "Thao tác ghi",
+      "cost": "Chi phí",
+      "perCompleted": "Chi phí mỗi lần hoàn tất"
+    }
+  },
+  "AgentRegistry": {
+    "title": "Agent",
+    "description": "Tất cả agent, người chịu trách nhiệm, chi phí tháng này và nơi có thể truy cập.",
+    "search": "Tìm theo tên",
+    "export": "Xuất danh sách",
+    "filtersLabel": "Chỉ hiện",
+    "count": "Đang hiện {number} trên {total} agent",
+    "never": "Chưa bao giờ",
+    "notSet": "Chưa đặt",
+    "noOwner": "Chưa có chủ sở hữu",
+    "ownerDisabled": "Chủ sở hữu bị vô hiệu hóa",
+    "unconfirmed": "Chưa xác nhận chủ sở hữu",
+    "noTier": "Chưa xếp mức",
+    "notPublished": "Chưa phát hành",
+    "actionsFor": "Thao tác cho {name}",
+    "newOwner": "Chủ sở hữu mới",
+    "reason": "Lý do",
+    "cancel": "Hủy",
+    "columns": {
+      "name": "Agent",
+      "owner": "Chủ sở hữu",
+      "scope": "Phạm vi",
+      "state": "Trạng thái",
+      "tier": "Mức rủi ro",
+      "lastUsed": "Dùng lần cuối",
+      "spend": "Chi phí tháng này",
+      "review": "Lần rà soát tới",
+      "reach": "Truy cập qua",
+      "actions": "Thao tác"
+    },
+    "filters": {
+      "noOwner": "Chưa có chủ sở hữu",
+      "disabledOwner": "Chủ sở hữu bị vô hiệu hóa",
+      "unconfirmed": "Chưa xác nhận chủ sở hữu",
+      "paused": "Đang tạm dừng",
+      "reviewOverdue": "Quá hạn rà soát",
+      "unused": "Không dùng trong 90 ngày"
+    },
+    "scopes": {
+      "personal": "Cá nhân",
+      "team": "Nhóm",
+      "company": "Công ty"
+    },
+    "states": {
+      "configuring": "Đang cấu hình",
+      "probation": "Đang thử việc",
+      "active": "Đang hoạt động",
+      "paused": "Tạm dừng",
+      "suspended": "Đình chỉ",
+      "offboarding": "Đang ngừng",
+      "offboarded": "Đã ngừng"
+    },
+    "tiers": {
+      "read-only": "Chỉ đọc",
+      "assisted": "Có hỗ trợ",
+      "sensitive": "Nhạy cảm"
+    },
+    "reach": {
+      "chat": "Chat",
+      "schedules": "Lịch và webhook",
+      "keys": "Khóa API",
+      "channels": "Kênh",
+      "mcp": "MCP",
+      "a2a": "A2A",
+      "mcpOff": "MCP (đang tắt cho tất cả)",
+      "a2aOff": "A2A (đang tắt cho tất cả)"
+    },
+    "switch": {
+      "mcp": "MCP cho {name}",
+      "a2a": "A2A cho {name}"
+    },
+    "changes": {
+      "pause": "Tạm dừng",
+      "resume": "Tiếp tục",
+      "suspend": "Đình chỉ",
+      "lift": "Bỏ đình chỉ",
+      "owner": "Giao chủ sở hữu"
+    },
+    "titles": {
+      "pause": "Tạm dừng {name}",
+      "resume": "Tiếp tục {name}",
+      "suspend": "Đình chỉ {name}",
+      "lift": "Bỏ đình chỉ {name}",
+      "owner": "Giao chủ sở hữu cho {name}"
+    }
+  },
+  "AuditStream": {
+    "title": "Toàn bộ bản ghi kiểm toán",
+    "hint": "Đăng nhập, thay đổi cấu hình, lượt chạy, lệnh gọi công cụ, phê duyệt và thao tác ghi ở một nơi, mới nhất trước. Lượt chạy xuất hiện khi kết thúc.",
+    "filters": {
+      "category": "Loại",
+      "result": "Kết quả",
+      "actor": "Người thực hiện",
+      "account": "Tài khoản đã hành động",
+      "target": "Đối tượng",
+      "action": "Hành động",
+      "runID": "Lượt chạy",
+      "from": "Từ (giờ ISO)",
+      "to": "Đến (giờ ISO)"
+    },
+    "columns": {
+      "time": "Thời gian",
+      "category": "Việc gì",
+      "actor": "Ai",
+      "target": "Đối tượng",
+      "result": "Kết quả",
+      "run": "Lượt chạy"
+    },
+    "categories": {
+      "account": "Tài khoản và đăng nhập",
+      "configuration": "Cấu hình",
+      "run": "Lượt chạy",
+      "tool_call": "Gọi công cụ",
+      "approval": "Phê duyệt",
+      "write": "Thao tác ghi"
+    },
+    "results": {
+      "ok": "Thành công",
+      "error": "Lỗi",
+      "denied": "Bị từ chối",
+      "unknown": "Chưa rõ"
+    },
+    "as": "dưới tài khoản {name}",
+    "none": "Không có",
+    "search": "Tìm",
+    "failed": "Không tìm được",
+    "invalid": "Kiểm tra lại bộ lọc. Thời gian viết dạng 2027-01-31T00:00:00Z.",
+    "empty": "Không có bản ghi phù hợp",
+    "count": "Đang hiện {count} bản ghi",
+    "older": "Tải bản ghi cũ hơn",
+    "download": "Tải các bản ghi đang hiện"
+  },
+  "Inventory": {
+    "title": "Danh mục trợ lý",
+    "description": "Các trợ lý tạo tại đây và các trợ lý bạn ghi nhận là đang chạy trong công cụ khác. Việc ghi nhận không kết nối và không quản trị trợ lý đó.",
+    "filter": "Chạy trong",
+    "all": "Mọi nơi",
+    "here": "Yellow Duck",
+    "add": "Ghi nhận trợ lý",
+    "edit": "Sửa",
+    "editNamed": "Sửa {name}",
+    "remove": "Xóa",
+    "removeNamed": "Xóa {name}",
+    "removeHint": "Chỉ bản ghi này bị xóa. Không có gì thay đổi trong công cụ đang chạy trợ lý.",
+    "actions": "Thao tác",
+    "none": "Chưa ghi nhận",
+    "empty": "Không có trợ lý nào.",
+    "save": "Lưu",
+    "cancel": "Hủy",
+    "close": "Đóng",
+    "status": {
+      "running": "Đang chạy",
+      "stopped": "Đã dừng"
+    },
+    "fields": {
+      "name": "Tên",
+      "tool": "Chạy trong",
+      "toolHint": "Sản phẩm hoặc nền tảng, ghi cùng một tên mỗi lần.",
+      "owner": "Người phụ trách",
+      "purpose": "Mục đích",
+      "url": "Địa chỉ",
+      "urlHint": "Liên kết để tự mở. Hệ thống không bao giờ truy cập.",
+      "status": "Trạng thái"
+    },
+    "invalid": {
+      "name": "Nhập tên tối đa 120 ký tự",
+      "tool": "Nhập tên công cụ tối đa 80 ký tự",
+      "owner": "Tối đa 200 ký tự",
+      "url": "Nhập địa chỉ http hoặc https không kèm tên người dùng hay mật khẩu"
+    },
+    "import": {
+      "title": "Nhập danh sách",
+      "hint": "Dán một mảng JSON, hoặc CSV có dòng đầu đặt tên cột: name và tool, rồi tùy chọn owner, purpose, url, status (running hoặc stopped). Mục trùng công cụ và tên sẽ được cập nhật.",
+      "label": "Danh sách",
+      "submit": "Nhập",
+      "format": "Dùng mảng JSON, hoặc CSV có dòng đầu gồm name và tool, không có cột lạ.",
+      "row": "Mục {row}: {problem}",
+      "done": "Đã thêm {added}, cập nhật {updated}, bỏ qua {skipped}."
     }
   }
 }

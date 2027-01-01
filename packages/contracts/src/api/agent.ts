@@ -7,10 +7,12 @@ import { Agent } from "../agent"
 import { AgentDirectory } from "../agent-directory"
 import { AgentGrant } from "../agent-grant"
 import { AgentRecord } from "../agent-record"
+import { AgentRegistry } from "../agent-registry"
 import { Id } from "../id"
 import { AgentPreview } from "../agent-preview"
 import { AgentRelease } from "../agent-release"
 import { AgentSpec } from "../agent-spec"
+import { EvidencePack } from "../evidence-pack"
 import { AgentSuggestion } from "../agent-suggestion"
 import { AgentTemplate } from "../agent-template"
 import { AgentTest } from "../agent-test"
@@ -154,6 +156,12 @@ export const agent = {
     method: "GET",
     path: "/api/agents/:agentID/versions/:version",
     response: AgentSpec.Version,
+  },
+  /** One file that shows why a version was allowed to run. */
+  evidence: {
+    method: "GET",
+    path: "/api/agents/:agentID/versions/:version/evidence",
+    response: EvidencePack.Info,
   },
   diff: {
     method: "GET",
@@ -303,6 +311,15 @@ export const agent = {
     method: "GET",
     path: "/api/agent-records",
     response: z.array(AgentRecord.Info),
+  },
+  /** Every agent with owner, status, spend and where it can be reached, for admins. */
+  registry: { method: "GET", path: "/api/agent-registry", response: AgentRegistry.Report },
+  /** Switch the MCP or A2A endpoint of one agent on or off. Admins only. */
+  exposureRecord: {
+    method: "PUT",
+    path: "/api/agents/:agentID/record/exposure",
+    body: AgentRecord.ExposureInput,
+    response: AgentRecord.Info,
   },
   /** Active people who may be an owner or backup. */
   recordPeople: {

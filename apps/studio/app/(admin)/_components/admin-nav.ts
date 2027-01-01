@@ -5,12 +5,15 @@ import {
   IconShieldCheck,
   IconPlugConnected,
   IconReportMoney,
+  IconRobot,
   IconSettings,
   IconShield,
   IconUserCog,
   IconUsers,
   IconUsersGroup,
   IconClipboardCheck,
+  IconChartBar,
+  IconListDetails,
 } from "@tabler/icons-react";
 
 import type { NavigationGroup } from "@/app/(workspace)/_components/shell-nav";
@@ -107,6 +110,11 @@ export function adminNavigation(user: NavUser): NavigationGroup[] {
       labelKey: "policies",
       items: [
         {
+          href: "/admin/agents",
+          label: "agents",
+          icon: IconRobot,
+        },
+        {
           href: "/admin/ceiling",
           label: "limits",
           icon: IconGauge,
@@ -121,6 +129,16 @@ export function adminNavigation(user: NavUser): NavigationGroup[] {
           href: "/admin/spend",
           label: "spend",
           icon: IconReportMoney,
+        },
+        {
+          href: "/admin/portfolio",
+          label: "portfolio",
+          icon: IconChartBar,
+        },
+        {
+          href: "/admin/external-agents",
+          label: "inventory",
+          icon: IconListDetails,
         },
       ],
     },

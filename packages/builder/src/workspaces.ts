@@ -25,6 +25,14 @@ export interface Account {
   service?: boolean
 }
 
+export interface ReadableRun {
+  id: string
+  userID?: string
+  agentID?: string
+  sessionID?: string | null
+  parentRunID?: string | null
+}
+
 export interface Deps {
   store: WorkspaceStore.Store
   audit: AuditStore.Store
@@ -37,6 +45,8 @@ export interface Deps {
   directory?: () => Promise<{ teamID: string; userID: string; role: Workspace.Role }[]>
   /** Each personal agent and its owner. It applies with isolation on or off. */
   personalOwners?: ReadonlyMap<string, string>
+  /** For a run of a project conversation, whether this person is a member. Undefined for every other run. */
+  projectMember?: (run: ReadableRun, userID: string) => boolean | undefined
   now?: () => string
 }
 
@@ -97,8 +107,8 @@ export interface Service {
   agentScope(actor: Auth.Actor, workspaceID?: string): { agentIDs: string[]; exclude: boolean } | undefined
   assertWritable(workspaceID: string): void
   mayRun(agentID: string, actor: Auth.Actor | undefined): boolean
-  mayReadRun(run: { id: string; userID?: string; agentID?: string }, actor: Auth.Actor): boolean
-  mayAuditRun(run: { id: string; userID?: string; agentID?: string }, actor: Auth.Actor): boolean
+  mayReadRun(run: ReadableRun, actor: Auth.Actor): boolean
+  mayAuditRun(run: ReadableRun, actor: Auth.Actor): boolean
   mayOperateRuns(actor: Auth.Actor, workspaceID?: string): boolean
   /** The workspace the current request named. */
   requested(): string | undefined
@@ -767,7 +777,9 @@ export async function create(deps: Deps): Promise<Service> {
     },
     mayReadRun(run, actor) {
       if (personal(run.agentID, actor.id)) return false
-      if (Access.canManage(run.userID ?? null, actor)) {
+      // A project conversation belongs to its members, not to whoever started it.
+      const member = deps.projectMember?.(run, actor.id)
+      if (member === undefined ? Access.canManage(run.userID ?? null, actor) : member || Access.isAdmin(actor)) {
         if (!deps.settings().workspaces.enforce || Access.isAdmin(actor)) return true
         return inWorkspace(workspaceOf("run", run.id), actor)
       }

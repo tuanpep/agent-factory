@@ -119,7 +119,9 @@ reads, label movements, release policy and comparisons), `agent-changes.ts` (cha
 versions), `release-rule.ts` (separation of duties: once `governance.mode` is `enforce` nobody approves what they built
 and shared agents run only approved versions; there is no bypass), `approvals.ts` (one queue over open agent, toolbox
 and library reviews, and published versions nobody else has decided), `spend.ts` (spending limits
-against what was spent, and who is warned), `policy-ceiling.ts` (the ceiling API), `plugins.ts` (the wiring of package import and export), `catalog.ts`
+against what was spent, and who is warned), `autonomy.ts` (probation, the grants that let one reversible tier 2 write
+run unasked, and the reversals that take them back; off unless `governance.autonomy.enabled`), `portfolio.ts` (forecast
+and real cost per release, and the Admin view of shared agents), `policy-ceiling.ts` (the ceiling API), `plugins.ts` (the wiring of package import and export), `catalog.ts`
 (the workspace-scoped tool catalog), `reports.ts` (usage, run audit and the auth and configuration audit exports),
 the `marketplace` part of `marketplace.ts`, `agent-compiler.ts` (compiling a saved spec, its routing choices and
 delegation refs), `agent-parts.ts` (part resolution, pins and the ceiling), `agent-guardrails.ts` (compiled guardrails

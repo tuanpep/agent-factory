@@ -49,6 +49,22 @@ export const SsoProvider = z
   })
 export type SsoProvider = z.infer<typeof SsoProvider>
 
+/**
+ * While off, every write of a shared agent asks. While on, a new shared agent starts on probation, and an approver may
+ * let one reversible action of a proven agent run unasked.
+ */
+export const EarnedAutonomy = z.object({
+  enabled: z.boolean().default(false),
+  /** Approved calls of an action before it may stop asking. */
+  minApprovals: z.number().int().positive().default(20),
+  /** Completed runs before an agent leaves probation. */
+  minRuns: z.number().int().positive().default(20),
+  /** Reversals tolerated in the window; one more takes the right back. */
+  maxReversals: z.number().int().nonnegative().default(0),
+  windowDays: z.number().int().positive().default(90),
+})
+export type EarnedAutonomy = z.infer<typeof EarnedAutonomy>
+
 /** Optional US-dollar cost ceilings for one day and/or calendar month. */
 export const Quota = z.object({
   daily: z.number().nonnegative().optional(),
@@ -69,6 +85,8 @@ export const Quotas = z
     teams: z.record(Id.Team, Quota).optional(),
     users: z.record(Id.User, Quota).optional(),
     agents: z.record(z.string().min(1), Quota).optional(),
+    /** What saved agent tests may spend in all. Apart from every other limit: tests count towards nothing else. */
+    tests: Quota.optional(),
     /** The team that pays for a person on several. Otherwise the oldest of their teams pays. */
     payingTeams: z.record(Id.User, Id.Team).optional(),
     /** The share of a limit at which the owner and admins are warned. Defaults to 80. */
@@ -236,6 +254,10 @@ export const Info = z.object({
    * An array is accepted as shorthand for `{ targets: [...] }`.
    */
   webhooks: z.preprocess((value) => (Array.isArray(value) ? { targets: value } : value), Webhook.Config),
+  /**
+   * Where audit records are pushed as they arrive, signed with an admin-owned secret. Absent: nothing is sent.
+   */
+  auditPush: z.object({ url: z.url({ protocol: /^https?$/ }), secretName: Secret.Name }).optional(),
   /**
    * Serving stored agents as MCP tools at `/api/mcp`. A new install saves `enabled: false`. The default stays `true`
    * because it is what an existing install that never saved the setting parses as.
@@ -483,6 +505,8 @@ export const Info = z.object({
   governance: z
     .object({
       mode: z.enum(["observe", "enforce"]).default("observe"),
+      /** Earned autonomy. Absent means off. */
+      autonomy: EarnedAutonomy.optional(),
     })
     .prefault({}),
   /**

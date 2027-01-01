@@ -166,6 +166,8 @@ export function inAgentScope(scope: AgentScope | undefined): (agentID: string) =
 
 export interface ListSessionsQuery {
   scope?: AgentScope
+  /** Sessions left out of the items and counts. */
+  excludeIDs?: string[]
   /** Matches title or agent name, ignoring case. */
   q?: string
   agentIDs?: string[]
@@ -890,8 +892,12 @@ export function memory(): Store {
     },
     async listSessions(query = {}) {
       const inScope = inAgentScope(query.scope)
+      const excluded = new Set(query.excludeIDs)
       const all = [...sessions.values()].filter(
-        (session) => (query.userID === undefined || session.userID === query.userID) && inScope(session.agentID),
+        (session) =>
+          !excluded.has(session.id) &&
+          (query.userID === undefined || session.userID === query.userID) &&
+          inScope(session.agentID),
       )
       const counts = { active: 0, archived: 0 }
       all.forEach((session) => (session.archived ? counts.archived++ : counts.active++))

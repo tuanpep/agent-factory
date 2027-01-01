@@ -48,6 +48,7 @@ import {
   replaceRefAt,
   versionRef,
 } from "../_lib/part-refs";
+import { AssistantReach } from "./assistant-reach";
 import { PartRefRow } from "./part-ref-fields";
 import { ToolFields } from "./tool-fields";
 
@@ -410,6 +411,7 @@ export function ReferencesSection({
               {t("subagentsHint")}
             </Text>
           </Stack>
+          <AssistantReach name={draft.name} />
           <Select
             aria-label={t("addSubagent")}
             placeholder={t("selectSubagent")}

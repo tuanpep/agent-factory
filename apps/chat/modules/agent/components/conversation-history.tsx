@@ -35,6 +35,7 @@ import {
   IconArchiveOff,
   IconPinFilled,
   IconSearch,
+  IconUsers,
   IconInbox,
 } from "@tabler/icons-react";
 import { useTranslations } from "next-intl";
@@ -202,6 +203,13 @@ export function ConversationHistory({
   }
 
   const startingChat = !history && !library && sessionID === null;
+  const [leads, setLeads] = useState(false);
+  useEffect(() => {
+    void client.teamView
+      .led()
+      .then((found) => setLeads(found.teams.length > 0))
+      .catch(() => setLeads(false));
+  }, []);
   const [waiting, setWaiting] = useState(0);
   useEffect(() => {
     let current = true;
@@ -263,6 +271,22 @@ export function ConversationHistory({
             className={classes["nav-item"]}
             href="/directory"
             label={t("directory")}
+            leftSection={<IconLibrary size={18} aria-hidden />}
+          />
+          {leads ? (
+            <NavLink
+              component="a"
+              className={classes["nav-item"]}
+              href="/team"
+              label={t("myTeam")}
+              leftSection={<IconUsers size={18} aria-hidden />}
+            />
+          ) : null}
+          <NavLink
+            component="a"
+            className={classes["nav-item"]}
+            href="/projects"
+            label={t("projects")}
             leftSection={<IconLibrary size={18} aria-hidden />}
           />
           <NavLink
