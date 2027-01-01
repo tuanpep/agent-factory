@@ -279,6 +279,9 @@ const DECISIONS = {
       replaceGroup patchGroup removeGroup`,
     // Agents kept in other tools, typed in by an admin: none is one of ours.
     externalAgent: "list create import update remove",
+    // Counts and holds name no agent. The one admin who placed a legal hold may read the chats it kept, personal
+    // agents' included, and every such read is audited.
+    retention: "get preview apply holds placeHold releaseHold held heldFile memoryRule",
   },
 } satisfies Record<string, Record<string, string>>
 
