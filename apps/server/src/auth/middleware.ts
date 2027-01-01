@@ -4,6 +4,7 @@ import type { IdentityStore } from "@xone/builder/identity-store"
 import type { Auth } from "@xone/contracts/auth"
 import { Api } from "@xone/contracts/api"
 import { Hosts } from "@xone/contracts/hosts"
+import { Scim } from "@xone/contracts/scim"
 import { Settings } from "@xone/contracts/settings"
 import type { Context, Next } from "hono"
 
@@ -212,6 +213,8 @@ export function authenticate(options: {
   identity: IdentityStore.Store
   allowedHosts?: readonly string[]
   agentKeys?: AgentKeyResolver
+  /** Whether a bearer token is the current directory credential. Without it none is. */
+  directory?: (token: string) => Promise<boolean>
   /** The address app access tokens must have been issued for. Without it none is accepted. */
   mcpResource?: string
   /** Whether the app behind an access token is still accepted, asked on every request. Without it none is. */
@@ -230,6 +233,15 @@ export function authenticate(options: {
     const route = Policy.match(method, c.req.path)
     if (!route) return next()
     if (route.policy === undefined) return Http.error("forbidden", "This route has no access policy")
+    const bearer = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization")?.trim() ?? "")?.[1]
+    const directoryToken = bearer?.startsWith(Scim.TOKEN_PREFIX) ? bearer : undefined
+    if (route.policy === "directory") {
+      if (!directoryToken || !(await options.directory?.(directoryToken)))
+        return Http.error("unauthorized", "The directory credential is required")
+      return next()
+    }
+    if (directoryToken !== undefined)
+      return Http.error("forbidden", "The directory credential works only on the SCIM endpoints")
     const accessToken = accessTokenOf(c.req.raw)
     if (accessToken !== undefined && !MCP_TOKEN_ROUTES.has(route.key))
       return Http.error("forbidden", "App access tokens may only use the MCP endpoint")

@@ -33,6 +33,8 @@ export interface Deps {
   /** User ids that maintain any agent, toolbox, or registry item. */
   maintainers: () => Iterable<string>
   secretBox?: SecretBox.Box
+  /** Team memberships that follow the company directory. They exist beside the hand-made ones, never in them. */
+  directory?: () => Promise<{ teamID: string; userID: string; role: Workspace.Role }[]>
   now?: () => string
 }
 
@@ -131,6 +133,7 @@ export async function create(deps: Deps): Promise<Service> {
   let members = new Map<string, WorkspaceStore.MemberRecord>()
   let teams = new Map<string, WorkspaceStore.TeamRecord>()
   let teamMembers: WorkspaceStore.TeamMemberRecord[] = []
+  let directory: { teamID: string; userID: string; role: Workspace.Role }[] = []
   let placements = new Map<string, string>()
   let secrets = new Map<string, { value?: string; error?: string }>()
   let defaultID = ""
@@ -169,6 +172,7 @@ export async function create(deps: Deps): Promise<Service> {
     members = nextMembers
     teams = nextTeams
     teamMembers = nextTeamMembers
+    directory = (await deps.directory?.()) ?? []
     const nextPlacements = new Map<string, string>()
     for (const kind of [
       "agent",
@@ -255,8 +259,28 @@ export async function create(deps: Deps): Promise<Service> {
         const team = teams.get(item.teamID)
         return team && team.workspaceID === workspaceID ? [team.grant] : []
       })
-    const roles = [direct, ...granted].filter((role): role is Workspace.Role => role !== undefined)
+    const synced = directory
+      .filter((item) => item.userID === actor.id && teams.get(item.teamID)?.workspaceID === workspaceID)
+      .map((item) => item.role)
+    const roles = [direct, ...granted, ...synced].filter((role): role is Workspace.Role => role !== undefined)
     return roles.toSorted((a, b) => Workspace.ROLE_RANK[b] - Workspace.ROLE_RANK[a])[0]
+  }
+
+  /** Hand-made members, then the people only the directory put on a team. */
+  function everyone(): (WorkspaceStore.TeamMemberRecord & { directory?: boolean })[] {
+    const synced = new Map(directory.map((item) => [`${item.teamID}\0${item.userID}`, item]))
+    const manual = teamMembers.map((item) =>
+      synced.delete(`${item.teamID}\0${item.userID}`) ? { ...item, directory: true } : item,
+    )
+    return [
+      ...manual,
+      ...[...synced.values()].map((item) => ({
+        teamID: item.teamID,
+        userID: item.userID,
+        role: "member" as const,
+        directory: true,
+      })),
+    ]
   }
 
   function inWorkspace(workspaceID: string, actor: Auth.Actor) {
@@ -374,7 +398,7 @@ export async function create(deps: Deps): Promise<Service> {
     const accounts = new Map((await deps.accounts()).map((account) => [account.id, account]))
     const ids = new Set<string>()
     for (const member of members.values()) if (member.workspaceID === workspaceID) ids.add(member.userID)
-    for (const item of teamMembers) {
+    for (const item of everyone()) {
       const team = teams.get(item.teamID)
       if (team?.workspaceID === workspaceID) ids.add(item.userID)
     }
@@ -399,12 +423,21 @@ export async function create(deps: Deps): Promise<Service> {
 
   async function teamDetail(team: WorkspaceStore.TeamRecord): Promise<Workspace.TeamDetail> {
     const accounts = new Map((await deps.accounts()).map((account) => [account.id, account]))
-    const roster = (await deps.store.teamMembers(team.id)).flatMap((item) => {
-      const account = accounts.get(item.userID)
-      return account
-        ? [{ userID: item.userID as Workspace.TeamMember["userID"], name: account.name, role: item.role }]
-        : []
-    })
+    const roster = everyone()
+      .filter((item) => item.teamID === team.id)
+      .flatMap((item) => {
+        const account = accounts.get(item.userID)
+        return account
+          ? [
+              {
+                userID: item.userID as Workspace.TeamMember["userID"],
+                name: account.name,
+                role: item.role,
+                ...(item.directory ? { directory: true } : {}),
+              },
+            ]
+          : []
+      })
     return Workspace.TeamDetail.parse({
       id: team.id,
       workspaceID: team.workspaceID,
@@ -635,6 +668,20 @@ export async function create(deps: Deps): Promise<Service> {
         parsed.members?.some((member) => !members.has(memberKey(record.workspaceID, member.userID)))
       )
         throw new Access.ForbiddenError("Team members must already belong to the workspace")
+      const managed = everyone().filter((item) => item.teamID === teamID && item.directory)
+      const byHand = new Set(teamMembers.filter((item) => item.teamID === teamID).map((item) => item.userID))
+      if (parsed.members) {
+        const given = new Map(parsed.members.map((member) => [member.userID as string, member.role]))
+        const edited = managed.some((item) => {
+          const role = given.get(item.userID)
+          return !byHand.has(item.userID) && role !== "member"
+        })
+        if (edited) throw new Access.ForbiddenError("The company directory manages these members")
+        // The list sent back includes the directory's people; only hand-made entries are stored.
+        parsed.members = parsed.members.filter(
+          (member) => byHand.has(member.userID) || !managed.some((item) => item.userID === member.userID),
+        )
+      }
       const next = {
         ...record,
         name: parsed.name ?? record.name,
@@ -734,7 +781,7 @@ export async function create(deps: Deps): Promise<Service> {
     },
     allTeams() {
       return [...teams.values()].map((team) => {
-        const own = teamMembers.filter((item) => item.teamID === team.id)
+        const own = everyone().filter((item) => item.teamID === team.id)
         return {
           id: team.id,
           name: team.name,
@@ -744,14 +791,14 @@ export async function create(deps: Deps): Promise<Service> {
       })
     },
     inTeam(teamID, userID) {
-      return teamMembers.some((item) => item.teamID === teamID && item.userID === userID)
+      return everyone().some((item) => item.teamID === teamID && item.userID === userID)
     },
     memberOfAgent(agentID, userID) {
       if (!deps.settings().workspaces.enforce) return true
       const workspaceID = workspaceOf("agent", agentID)
       if (workspaces.get(workspaceID)?.state !== "active") return false
       if (members.get(memberKey(workspaceID, userID))) return true
-      return teamMembers.some((item) => item.userID === userID && teams.get(item.teamID)?.workspaceID === workspaceID)
+      return everyone().some((item) => item.userID === userID && teams.get(item.teamID)?.workspaceID === workspaceID)
     },
     async listSecrets(workspaceID, actor) {
       if (!workspaces.has(workspaceID) || !inWorkspace(workspaceID, actor)) return undefined

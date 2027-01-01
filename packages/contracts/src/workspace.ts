@@ -123,6 +123,8 @@ export const TeamMember = z.object({
   userID: Id.User,
   name: z.string(),
   role: TeamRole,
+  /** The company directory put them on the team, so they cannot be edited here. */
+  directory: z.boolean().optional(),
 })
 export type TeamMember = z.infer<typeof TeamMember>
 

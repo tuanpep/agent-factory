@@ -1,4 +1,5 @@
 import {
+  IconAddressBook,
   IconGauge,
   IconKey,
   IconShieldCheck,
@@ -75,6 +76,7 @@ export function adminNavigation(user: NavUser): NavigationGroup[] {
       labelKey: "people",
       items: [
         { href: "/admin/users", label: "users", icon: IconUsers },
+        { href: "/admin/directory", label: "directory", icon: IconAddressBook },
         ...(workspaceAdmin
           ? [
               { href: "/admin/members", label: "members", icon: IconUserCog },

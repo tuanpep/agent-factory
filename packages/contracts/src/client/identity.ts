@@ -58,6 +58,18 @@ export function create({ send, read }: ClientTransport.Transport) {
         read(await send(Api.routes.oauthMetadata.resource), Api.routes.oauthMetadata.resource.response),
     },
 
+    directorySync: {
+      status: async () => read(await send(Api.routes.directorySync.status), Api.routes.directorySync.status.response),
+      createCredential: async () =>
+        read(await send(Api.routes.directorySync.createCredential), Api.routes.directorySync.createCredential.response),
+      revokeCredential: async () => void (await send(Api.routes.directorySync.revokeCredential)),
+      mapGroup: async (groupID: string, input: z.input<typeof Api.routes.directorySync.mapGroup.body>) =>
+        read(
+          await send(Api.routes.directorySync.mapGroup, { params: { groupID }, body: input }),
+          Api.routes.directorySync.mapGroup.response,
+        ),
+    },
+
     oauthClient: {
       list: async () => read(await send(Api.routes.oauthClient.list), Api.routes.oauthClient.list.response),
       create: async (input: z.input<typeof Api.routes.oauthClient.create.body>) =>

@@ -79,7 +79,8 @@
       "teams": "Nhóm",
       "workspaceSecrets": "Bí mật không gian",
       "audit": "Nhật ký",
-      "spend": "Chi tiêu"
+      "spend": "Chi tiêu",
+      "directory": "Thư mục công ty"
     },
     "groups": {
       "overview": "Tổng quan",
@@ -1089,6 +1090,20 @@
           "member_added": "Thêm thành viên nhóm",
           "member_removed": "Gỡ thành viên nhóm",
           "grant_changed": "Đổi quyền nhóm"
+        },
+        "scim": {
+          "credential_created": "Đã tạo khóa của thư mục công ty",
+          "credential_revoked": "Đã thu hồi khóa của thư mục công ty",
+          "user_created": "Thư mục đã tạo người dùng",
+          "user_linked": "Đã liên kết tài khoản với thư mục",
+          "user_updated": "Thư mục đã cập nhật người dùng",
+          "user_removed": "Thư mục đã gỡ người dùng",
+          "group_created": "Đã tạo nhóm thư mục",
+          "group_updated": "Đã đổi tên nhóm thư mục",
+          "group_removed": "Đã xóa nhóm thư mục",
+          "group_mapped": "Đã nối nhóm thư mục",
+          "member_added": "Đã thêm thành viên nhóm thư mục",
+          "member_removed": "Đã gỡ thành viên nhóm thư mục"
         }
       }
     },
@@ -4009,7 +4024,8 @@
     "roles": {
       "lead": "Trưởng nhóm",
       "member": "Thành viên"
-    }
+    },
+    "fromDirectory": "Từ thư mục công ty"
   },
   "WorkspaceSecrets": {
     "title": "Bí mật không gian",
@@ -4781,5 +4797,51 @@
     "warnHint": "Quản trị viên và chủ sở hữu nhận thông báo trong Hộp thư khi đạt tỷ lệ này của hạn mức.",
     "unowned": "{value} trong tháng này do lịch chạy và webhook sử dụng. Không người hay nhóm nào chi trả.",
     "empty": "Chưa có chi tiêu."
+  },
+  "Directory": {
+    "title": "Thư mục công ty",
+    "description": "Đồng bộ tài khoản và quyền theo nhóm với thư mục công ty qua SCIM 2.0, ví dụ Okta hoặc Microsoft Entra ID.",
+    "connection": "Kết nối",
+    "address": "Địa chỉ SCIM:",
+    "credential": "Khóa tạo lúc {from}, dùng lần cuối {to}.",
+    "noCredential": "Chưa có khóa.",
+    "never": "chưa bao giờ",
+    "tokenOnce": "Hãy sao chép token ngay. Token chỉ hiện một lần.",
+    "copy": "Sao chép",
+    "copied": "Đã sao chép",
+    "create": "Tạo khóa",
+    "replace": "Thay khóa",
+    "revoke": "Thu hồi",
+    "safety": "An toàn",
+    "dryRun": "Chạy thử",
+    "dryRunHint": "Thư mục vẫn tra cứu được người dùng nhưng không có gì thay đổi. Những gì nó định làm được liệt kê bên dưới.",
+    "allowAdmin": "Cho phép thư mục quản lý quản trị viên",
+    "allowAdminHint": "Cho phép cấp quyền quản trị, trực tiếp hoặc qua nhóm, và tiếp quản tài khoản quản trị sẵn có.",
+    "managed": "{count, plural, other {# tài khoản do thư mục quản lý}}",
+    "planned": "Những gì đồng bộ sẽ thay đổi",
+    "plannedHint": "Bị giữ lại do chạy thử. Sau khi tắt, hãy chạy lại việc cấp phát trong thư mục.",
+    "moves": "{agent} chuyển cho {to}",
+    "pauses": "{agent} bị tạm dừng",
+    "groups": "Nhóm",
+    "groupsHint": "Nối một nhóm trong thư mục với một đội và vai trò không gian làm việc của thành viên.",
+    "noGroups": "Thư mục chưa gửi nhóm nào.",
+    "members": "{count, plural, other {# thành viên}}",
+    "team": "Đội",
+    "role": "Vai trò",
+    "actions": {
+      "create": "Tạo",
+      "link": "Liên kết tài khoản sẵn có",
+      "update": "Cập nhật",
+      "disable": "Vô hiệu hóa",
+      "enable": "Bật lại",
+      "remove": "Gỡ",
+      "group": "Đổi nhóm"
+    },
+    "roles": {
+      "viewer": "Người xem",
+      "builder": "Người xây dựng",
+      "operator": "Người vận hành",
+      "admin": "Quản trị viên"
+    }
   }
 }

@@ -82,6 +82,18 @@ export const AuthType = z.enum([
   "team.member_added",
   "team.member_removed",
   "team.grant_changed",
+  "scim.credential_created",
+  "scim.credential_revoked",
+  "scim.user_created",
+  "scim.user_linked",
+  "scim.user_updated",
+  "scim.user_removed",
+  "scim.group_created",
+  "scim.group_updated",
+  "scim.group_removed",
+  "scim.group_mapped",
+  "scim.member_added",
+  "scim.member_removed",
 ])
 export type AuthType = z.infer<typeof AuthType>
 
@@ -99,8 +111,10 @@ export const AuthRecord = z.object({
   seq: z.number().int().positive(),
   time: z.string(),
   type: AuthType,
-  actor: Id.User.nullable(),
-  subject: Id.User.nullable(),
+  /** `directory` is the company directory acting through SCIM. */
+  actor: z.union([Id.User, z.literal("directory")]).nullable(),
+  /** A user, or the team or workspace a team or workspace fact is about. */
+  subject: z.union([Id.User, Id.Team, Id.Workspace]).nullable(),
   ip: z.string().nullable(),
   userAgent: z.string().nullable(),
   outcome: AuthOutcome,

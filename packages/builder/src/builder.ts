@@ -99,6 +99,7 @@ import type { Artifacts } from "./artifacts"
 import { AuditReport } from "./audit"
 import { ConnectionStore } from "./connection-store"
 import { AuditStore } from "./audit-store"
+import type { DirectoryStore } from "./directory-store"
 import type { IdentityStore } from "./identity-store"
 import { Extract } from "./extract"
 import { FileStore } from "./file-store"
@@ -231,6 +232,8 @@ export interface Options {
   identityEvents?: () => Promise<IdentityStore.StoredAuthEvent[]>
   /** Workspace, team, and membership storage. Defaults to memory. */
   workspaceStore?: WorkspaceStore.Store
+  /** The company directory's users and groups. Their team memberships apply on the next request. */
+  directoryStore?: DirectoryStore.Store
   /** Accounts used to backfill the default workspace. */
   listAccounts?: () => Promise<
     {
@@ -1732,6 +1735,9 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     audit: auditStore,
     settings: () => state.settings,
     accounts: async () => (await options.listAccounts?.()) ?? [],
+    ...(options.directoryStore
+      ? { directory: () => directoryGrants(options.directoryStore!, state.settings.scim.allowAdmin) }
+      : {}),
     maintainers: () => [
       ...[...agentMaintainers.values()].flat(),
       ...[...itemMaintainers.values()].flat(),
@@ -2661,4 +2667,14 @@ function sameList(a: readonly string[], b: readonly string[]) {
   const left = new Set(a)
   const right = new Set(b)
   return left.size === right.size && [...left].every((name) => right.has(name))
+}
+
+/** The team roles directory groups give. Without the admin's leave, a group gives at most operator. */
+async function directoryGrants(store: DirectoryStore.Store, allowAdmin: boolean) {
+  const groups = new Map((await store.groups()).map((group) => [group.id, group]))
+  return (await store.members()).flatMap(({ groupID, userID }) => {
+    const group = groups.get(groupID)
+    if (!group?.teamID || !group.role) return []
+    return [{ teamID: group.teamID, userID, role: group.role === "admin" && !allowAdmin ? "operator" : group.role }]
+  })
 }
