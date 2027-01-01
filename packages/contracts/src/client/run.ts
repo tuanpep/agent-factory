@@ -102,6 +102,13 @@ export function create({ send, read }: ClientTransport.Transport) {
       /** Starts a run on the server and returns at once. Chat and Studio follow it with `agUi`. */
       create: async (input: Run.CreateInput) =>
         read(await send(Api.routes.run.create, { body: input }), Api.routes.run.create.response),
+      appView: async (runID: string, callID: string) =>
+        read(await send(Api.routes.run.appView, { params: { runID, callID } }), Api.routes.run.appView.response),
+      appCall: async (runID: string, callID: string, input: z.input<typeof Api.routes.run.appCall.body>) =>
+        read(
+          await send(Api.routes.run.appCall, { params: { runID, callID }, body: input }),
+          Api.routes.run.appCall.response,
+        ),
       cancel: async (runID: string) => void (await send(Api.routes.run.cancel, { params: { runID } })),
       audit: async (runID: string) =>
         read(await send(Api.routes.run.audit, { params: { runID } }), Api.routes.run.audit.response),

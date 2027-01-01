@@ -168,6 +168,7 @@ export const ConfigType = z.enum([
   "config.agent.approved",
   "config.agent.rejected",
   "config.agent.approval_refused",
+  "config.toolbox.apps_changed",
   "config.toolbox.approved",
   "config.toolbox.rejected",
   "config.toolbox.approval_refused",

@@ -95,7 +95,7 @@ export function create(options: Options): Extractor {
 
   const processRun = async (run: Run.Info, settings: SettingsContract.Info) => {
     // Nobody said anything in a run that acts alone, and the person on record is not in it.
-    if (run.parentRunID || Engine.actingAlone(run)) return
+    if (run.parentRunID || Engine.actingAlone(run) || run.origin?.kind === "app") return
     if (ERROR_STATUSES.has(run.status as Run.Status)) return
     const agent = options.agents.get(run.agentID)
     if (!agent) return

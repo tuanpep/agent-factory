@@ -7,6 +7,7 @@ import { AgentSpec } from "@xone/agent/agent-spec"
 import { Input } from "@xone/agent/input"
 import { PermissionPolicy } from "@xone/agent/permission/policy"
 import { Tool } from "@xone/agent/tool"
+import { McpApp } from "@xone/contracts/mcp-app"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { Api } from "@xone/contracts/api"
 import type { Audit } from "@xone/contracts/audit"
@@ -47,7 +48,7 @@ import { inUse, message, redactText, zodErrors } from "./domains/shared"
 export interface Input {
   options: Pick<
     Builder.Options,
-    "toolboxes" | "confirmationTtlMs" | "files" | "lifecycleAudit" | "native" | "runs" | "userName"
+    "apps" | "toolboxes" | "confirmationTtlMs" | "files" | "lifecycleAudit" | "native" | "runs" | "userName"
   >
   settings: () => Settings.Info
   /** Separation of duties on toolbox reviews and publishing. */
@@ -256,11 +257,17 @@ export async function create(deps: Input) {
 
   function mcpTargets(heads: ToolboxStore.HeadRecord[], versions: ToolboxStore.VersionRecord[]) {
     const active = new Set(heads.flatMap((head) => (head.deletedAt ? [] : [head.id])))
+    const appsOf = new Map(heads.map((head) => [head.id, head.apps]))
     return new Map(
       versions.flatMap((version) => {
         const found = active.has(version.id) && !isHeld(version) ? mcpSourceOf(version.spec) : undefined
         if (!found) return []
-        const target = mcpTargetOf(version.spec, found.source, version, version.version)
+        const target = mcpTargetOf(
+          version.spec,
+          found.source,
+          { ...version, apps: appsOf.get(version.id) },
+          version.version,
+        )
         return [[target.id, target] as const]
       }),
     )
@@ -632,6 +639,9 @@ export async function create(deps: Input) {
       ownerName: ownerNameOf(head.ownerID),
       visibility: visibilityOf(head),
       maintainers: maintainerInfos(head),
+      apps: head.apps ?? McpApp.OFF,
+      ...(draft.apps ? { draftApps: draft.apps } : {}),
+      ...(published?.apps ? { publishedApps: published.apps } : {}),
       reviewState: latest?.state ?? null,
       review: latest,
       createdAt: head.createdAt,
@@ -874,10 +884,11 @@ export async function create(deps: Input) {
   function mcpTargetOf(
     spec: Toolbox.Spec,
     source: Toolbox.McpSource,
-    head: Pick<ToolboxStore.HeadRecord, "id" | "ownerID" | "envFallback">,
+    head: Pick<ToolboxStore.HeadRecord, "id" | "ownerID" | "envFallback" | "apps">,
     version: number,
   ) {
     return {
+      ...(head.apps?.enabled ? { apps: true } : {}),
       id: mcpSourceKey(head.id, version, source.id),
       prefix: spec.prefix,
       transport: source.transport,
@@ -906,6 +917,51 @@ export async function create(deps: Input) {
     if (definition.remoteName === undefined) delete next.remoteName
     else next.remoteName = definition.remoteName
     return next
+  }
+
+  /**
+   * A compiled tool's MCP Apps facts. Whether an app may call it comes only from what the version pinned, never from
+   * what the server says now; what hides a tool from the model comes from either.
+   */
+  function withApps(tool: Tool.Info, context: CompileContext): Tool.Info {
+    const record = versionsOf(context.toolboxID!).find((entry) => entry.version === context.toolboxVersion)?.apps?.[
+      tool.name
+    ]
+    const live = tool.ui
+    if (!record && !live) return tool
+    const model = (live?.visibility.includes("model") ?? true) && (record?.visibility.includes("model") ?? true)
+    const app = record?.visibility.includes("app") ?? false
+    const shown = record?.hash !== undefined && toolboxHeads.get(context.toolboxID!)?.apps?.enabled === true
+    return {
+      ...tool,
+      ui: {
+        visibility: [...(model ? (["model"] as const) : []), ...(app ? (["app"] as const) : [])],
+        ...(shown ? { hash: record.hash } : {}),
+      },
+    }
+  }
+
+  /** The records a synced draft keeps, storing the HTML of each interface by its hash. */
+  async function storeApps(toolboxID: string, tools: Tool.Info[], documents: McpServers.Discovery["apps"]) {
+    const records: NonNullable<ToolboxStore.VersionRecord["apps"]> = {}
+    for (const tool of tools) {
+      if (!tool.ui) continue
+      const document = documents.get(tool.name)
+      if (!document) {
+        records[tool.name] = { visibility: tool.ui.visibility }
+        continue
+      }
+      const hash = new Bun.CryptoHasher("sha256").update(document.html).digest("hex")
+      await toolboxStore.saveAppResource(toolboxID, hash, document.html)
+      records[tool.name] = {
+        visibility: tool.ui.visibility,
+        uri: tool.ui.resourceUri,
+        hash,
+        size: Buffer.byteLength(document.html),
+        csp: document.csp ?? tool.ui.csp ?? { connectDomains: [], resourceDomains: [] },
+      }
+    }
+    return Object.keys(records).length ? records : undefined
   }
 
   function withMcpPin(
@@ -937,7 +993,7 @@ export async function create(deps: Input) {
     const published = versionsOf(context.toolboxID).some(
       (version) => version.version === context.toolboxVersion && version.status === "published",
     )
-    if (!published) return selected.map((tool) => withMcpPin(tool, spec, source, context))
+    if (!published) return selected.map((tool) => withApps(withMcpPin(tool, spec, source, context), context))
     return (toolboxSnapshots.get(key) ?? []).map((snapshot) => {
       const definition = snapshot.definition
       const live =
@@ -951,7 +1007,7 @@ export async function create(deps: Input) {
         throw new Error(
           `MCP tool '${snapshot.toolName}' changed on the server; sync the source and publish a new version`,
         )
-      return withMcpPin(mcpToolFromSnapshot(live, definition), spec, source, context)
+      return withApps(withMcpPin(mcpToolFromSnapshot(live, definition), spec, source, context), context)
     })
   }
 
@@ -1441,6 +1497,9 @@ export async function create(deps: Input) {
       savedBy: actor.id,
       // Editing a held draft keeps it held while the server it names stays the same.
       ...(imported || (previous && isHeld(draftOf(previous)) && sameServer(previousSpec, spec)) ? { held: true } : {}),
+      ...(previous && draftOf(previous)?.apps && sameServer(previousSpec, spec)
+        ? { apps: draftOf(previous)!.apps }
+        : {}),
     }
     if (previous) {
       const failed = await toolboxStore.save(head, version, expectedOf(previous)).then(
@@ -1999,6 +2058,7 @@ export async function create(deps: Input) {
       envFallback: head.envFallback,
       createdAt: now,
       publishedAt: now,
+      ...(target.apps ? { apps: target.apps } : {}),
       ...(release.governance
         ? {
             governance: finalize
@@ -2179,10 +2239,12 @@ export async function create(deps: Input) {
       }
       const staticErrors = validateMcpSource(draft.spec, found, head.ownerID, head.envFallback)
       if (staticErrors.length) return { errors: staticErrors }
-      const discovered = await mcp.test(mcpTargetOf(draft.spec, found, head, draft.version)).then(
-        (tools) => ({ tools }),
-        (cause: unknown) => ({ error: message(cause) }),
-      )
+      const discovered = await mcp
+        .discover(mcpTargetOf(draft.spec, found, head, draft.version), (tools) => selectedMcpTools(found, tools))
+        .then(
+          (result) => result,
+          (cause: unknown) => ({ error: message(cause) }),
+        )
       if ("error" in discovered)
         return {
           errors: [
@@ -2205,7 +2267,9 @@ export async function create(deps: Input) {
       const diff: Builder.ToolboxSyncDiff = { tools: diffSnapshots(before, after) }
       const now = new Date().toISOString()
       const versionNumber = Math.max(0, ...versionsOf(head.id).map((entry) => entry.version)) + 1
+      const apps = await storeApps(head.id, selected, discovered.apps)
       const version: ToolboxStore.VersionRecord = {
+        ...(apps ? { apps } : {}),
         id: head.id,
         version: versionNumber,
         spec: draft.spec,
@@ -2242,7 +2306,14 @@ export async function create(deps: Input) {
       await startToolboxMcpVersion(updated, versionNumber, draft.spec)
       await reconnectToolboxMcpFor(head.id, versionNumber)
       refresh()
-      return { detail: detailOf(updated), diff }
+      return {
+        detail: detailOf(updated),
+        diff,
+        // A tool whose app could not be read keeps working as text.
+        ...(discovered.failures.size
+          ? { appFailures: [...discovered.failures].map(([toolName, reason]) => ({ toolName, reason })) }
+          : {}),
+      }
     })
   }
 
@@ -3229,7 +3300,7 @@ export async function create(deps: Input) {
         if (version.version === skipVersion || isHeld(version)) return []
         const found = mcpSourceOf(version.spec)
         if (!found) return []
-        return [mcp.start(mcpTargetOf(version.spec, found.source, version, version.version))]
+        return [mcp.start(mcpTargetOf(version.spec, found.source, { ...version, apps: head.apps }, version.version))]
       }),
     )
   }
@@ -3335,6 +3406,62 @@ export async function create(deps: Input) {
         toolboxMaintainers.set(id, maintainers)
         return { detail: detailOf(next) }
       }),
+    setApps: (id, input, actor) =>
+      serialize(async () => {
+        const head = activeHead(id)
+        if (!head) return undefined
+        if (!Access.isAdmin(actor)) throw new Access.ForbiddenError("Only an admin may turn MCP apps on or off")
+        const parsed = McpApp.Settings.safeParse(input)
+        if (!parsed.success) return { errors: zodErrors(parsed.error.issues) }
+        const hosts = [...new Set(parsed.data.hosts)]
+        const errors = hosts.flatMap((host, index) => {
+          const problem = McpApp.hostProblem(host, options.apps?.forbiddenHosts)
+          return problem ? [{ path: ["hosts", index], message: problem }] : []
+        })
+        if (errors.length) return { errors }
+        const apps = { enabled: parsed.data.enabled, hosts }
+        await toolboxStore.saveApps(id, apps)
+        const next = { ...head, apps }
+        toolboxHeads.set(id, next)
+        const published = publishedOf(next)
+        await deps.recordConfig(
+          "config.toolbox.apps_changed",
+          actor.id,
+          id,
+          published?.version ?? null,
+          published?.hash ?? null,
+          [],
+        )
+        // The server is told whether apps are shown when a connection opens.
+        for (const version of new Set([next.draftVersion, next.publishedVersion])) {
+          if (version !== null) await reconnectToolboxMcpFor(id, version)
+        }
+        refresh()
+        return { detail: detailOf(next) }
+      }),
+    app: async (id, hash) => {
+      const head = activeHead(id)
+      if (!head?.apps?.enabled) return undefined
+      const record = versionsOf(id)
+        .toReversed()
+        .flatMap((version) => Object.values(version.apps ?? {}))
+        .find((entry) => entry.hash === hash)
+      const html = record && (await toolboxStore.appResource(id, hash))
+      return html === undefined
+        ? undefined
+        : {
+            name: publishedOf(head)?.spec.name ?? draftOf(head)!.spec.name,
+            html,
+            declared: record!.csp ?? { connectDomains: [], resourceDomains: [] },
+            hosts: head.apps.hosts,
+          }
+    },
+    appResource: async (id, hash, actor) => {
+      const head = activeHead(id)
+      if (!head || !canReadHead(head, actor) || hidden?.(head.id, actor)) return undefined
+      const html = await toolboxStore.appResource(id, hash)
+      return html === undefined ? undefined : { html }
+    },
     remove: (id, actor) =>
       serialize(async () => {
         const head = activeHead(id)

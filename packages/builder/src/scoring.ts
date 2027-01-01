@@ -22,6 +22,8 @@ export function originOf(run: Run.Info): string {
 
 /** Whether a scorer should run for a finished run: origin filter, then hash(runID, scorerID) < rate. */
 export function shouldSample(run: Run.Info, scorer: ScoringContract.Scorer): boolean {
+  // An app's call has no answer of a model to score, and its arguments are hostile input to a judge.
+  if (run.origin?.kind === "app") return false
   const { rate, origins } = scorer.sample
   if (origins?.length && !origins.includes(originOf(run))) return false
   return fraction(run.id, scorer.id) < rate

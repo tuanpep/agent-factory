@@ -2,6 +2,7 @@ export * as ToolboxRoutes from "./toolbox"
 
 import { z } from "zod"
 
+import { McpApp } from "../mcp-app"
 import { Catalog } from "../catalog"
 import { Marketplace } from "../marketplace"
 import { OpenApi } from "../openapi"
@@ -245,6 +246,19 @@ export const toolbox = {
     path: "/api/toolboxes/:toolboxID/changes/:changeID/rebase",
     body: ToolboxReview.ChangeRebaseInput,
     response: Toolbox.ChangeRequest,
+  },
+  /** Turn MCP apps of a toolbox on or off and approve the hosts they may reach. Admins only. */
+  apps: {
+    method: "PUT",
+    path: "/api/toolboxes/:toolboxID/apps",
+    body: McpApp.Settings,
+    response: Toolbox.Detail,
+  },
+  /** The stored HTML of one app, so that what is reviewed is what runs. */
+  appResource: {
+    method: "GET",
+    path: "/api/toolboxes/:toolboxID/apps/:hash",
+    response: z.object({ html: z.string() }),
   },
   maintainers: {
     method: "PUT",

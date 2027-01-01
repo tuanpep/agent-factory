@@ -1159,7 +1159,8 @@
         "toolbox": {
           "approved": "Toolbox approved",
           "rejected": "Toolbox rejected",
-          "approval_refused": "Toolbox approval refused"
+          "approval_refused": "Toolbox approval refused",
+          "apps_changed": "Toolbox MCP apps changed"
         },
         "library": {
           "approved": "Library change approved",

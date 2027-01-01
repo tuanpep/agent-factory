@@ -170,6 +170,16 @@ export function create({ send, read }: ClientTransport.Transport) {
           await send(Api.routes.toolbox.rebaseChange, { params: { toolboxID, changeID }, body: input }),
           Api.routes.toolbox.rebaseChange.response,
         ),
+      apps: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.apps.body>) =>
+        read(
+          await send(Api.routes.toolbox.apps, { params: { toolboxID }, body: input }),
+          Api.routes.toolbox.apps.response,
+        ),
+      appResource: async (toolboxID: string, hash: string) =>
+        read(
+          await send(Api.routes.toolbox.appResource, { params: { toolboxID, hash } }),
+          Api.routes.toolbox.appResource.response,
+        ),
       maintainers: async (toolboxID: string, input: z.input<typeof Api.routes.toolbox.maintainers.body>) =>
         read(
           await send(Api.routes.toolbox.maintainers, { params: { toolboxID }, body: input }),

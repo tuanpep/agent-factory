@@ -2,6 +2,7 @@ export * as Loop from "./loop"
 
 import { z } from "zod"
 
+import { McpApp } from "@xone/contracts/mcp-app"
 import type { ContextBudget } from "@xone/contracts/context-budget"
 import type { Event } from "@xone/contracts/event"
 import type { Knowledge } from "@xone/contracts/knowledge"
@@ -59,6 +60,11 @@ export interface Tasks {
 }
 
 export interface Options {
+  /**
+   * The one tool call this run makes for an MCP app. The model is never called. `arguments` is unset on a resumed run,
+   * which continues from its checkpoint.
+   */
+  direct?: { tool: string; arguments?: string }
   runID: string
   /** Name of the agent running, recorded on `run.started`. */
   agent: string
@@ -831,6 +837,21 @@ export async function execute(options: Options): Promise<Store.Outcome> {
       : stop("failed", BROKEN, { failure: { kind: "result" } })
   }
   if (resumed?.handoff !== undefined) return handoff(resumed.handoff)
+  if (options.direct) {
+    const { tool, arguments: args } = options.direct
+    const called = state.messages.some((message) => message.role === "assistant" && message.toolCalls?.length)
+    if (!called) {
+      if (args === undefined) return stop("failed", "The app's call was lost.", { failure: { kind: "result" } })
+      state.steps = 1
+      const pending = await screenCall(options, { id: APP_CALL, name: tool, arguments: args })
+      state.messages.push({ role: "assistant", content: "", toolCalls: [pending.recorded] })
+      await options.checkpoint?.(snapshot(state))
+      const answered = await answerCalls(options, state, [pending])
+      if (answered.blocked !== undefined) return stop("blocked", answered.blocked)
+    }
+    if (options.signal?.aborted) return cancel()
+    return stop("completed", "The app's tool call finished.")
+  }
   /** A published answer that does not meet the rules, or could not be checked, never reads as plain success. */
   const flagged = (draft: Rules.Draft, note?: string) =>
     end("completed", Rules.stopReason(draft.verdict), draft.answer, {
@@ -2386,6 +2407,9 @@ function taskIndex(messages: Model.Message[], task: string) {
   return found === -1 ? Math.min(1, messages.length - 1) : found
 }
 
+/** The call ID of the only call a run for an MCP app makes. */
+export const APP_CALL = "call_app"
+
 /** Estimated tokens of each attached file's content: its text, a flat figure for an image, else its bytes. */
 async function attachmentSizes(options: Options, state: State, memory: Memory) {
   const sizes = (memory.attachments ??= new Map<string, number>())
@@ -2626,6 +2650,7 @@ async function begin(options: Options, state: State, entry: Pending): Promise<Ap
     tool: call.name,
     // A structured result still to be checked against the completion rules is not shown yet.
     arguments: submission && options.completion ? Screen.WITHHELD : recorded.arguments,
+    ...(options.direct ? { origin: "app" as const } : {}),
     ...(submission || call.name === ASK_USER ? {} : await operationOf(options, state, entry)),
   })
   await announceFindings(options, input?.findings ?? submission?.findings ?? [], call.id)
@@ -2819,7 +2844,9 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
       pending = { id: claim.write.id, sent: false }
     }
     // While another write of this tool is unresolved, a person decides even where the rules allow it.
-    const asker = claim?.kind === "ready" && claim.related ? gate.reconfirm(tool.name) : gate
+    // An app is hostile input: whatever it asks to change is put to the person, and the answer is not remembered.
+    const appWrite = options.direct !== undefined && effect !== "read"
+    const asker = appWrite || (claim?.kind === "ready" && claim.related) ? gate.reconfirm(tool.name) : gate
     const asking: Permission.AskInput = {
       runID: options.runID,
       callID: call.id,
@@ -2832,6 +2859,8 @@ async function admit(options: Options, state: State, entry: Pending, gate: Permi
       ...(tool.pin ? { pin: tool.pin } : {}),
       ...(connections.length ? { connections: connections.map(reference) } : {}),
       attempt,
+      ...(appWrite ? { confirm: true } : {}),
+      ...(options.direct ? { origin: "app" as const } : {}),
       ...(authority?.ruleset ? { current: authority.ruleset } : {}),
       wait: bindingFor(state, entry.prior),
     }
@@ -3468,6 +3497,7 @@ async function finish(options: Options, state: State, running: Running): Promise
     resources: running.audit.resources,
     approval: running.audit.approval,
     ...(citations?.length ? { citations } : {}),
+    ...appOf(options, running, settled, outcome, redacted || blocked !== undefined),
   })
   state.toolCalls++
   const child = options.background?.started(state.steps, running.call.id)
@@ -3499,6 +3529,30 @@ async function finish(options: Options, state: State, running: Running): Promise
   // A crash after this keeps the result: the call does not run again on resume.
   await options.checkpoint?.(snapshot(state))
   return blocked
+}
+
+/**
+ * What `tool.finished` says about the call's MCP app. The app is later given the recorded output, so structured
+ * content is kept only when that output is exactly what the tool returned and holds no known secret.
+ */
+function appOf(
+  options: Options,
+  running: Running,
+  settled: Tool.Outcome,
+  outcome: Tool.Outcome,
+  screened: boolean,
+): { app?: { toolboxID: string; resourceHash: string }; structuredContent?: unknown } {
+  const tool = options.tools.lookup(running.call.name)
+  if (!tool?.ui?.hash || !running.audit.pin?.toolboxID || outcome.isError || running.notRun) return {}
+  const app = { toolboxID: running.audit.pin.toolboxID, resourceHash: tool.ui.hash }
+  const json = settled.structured === undefined ? undefined : JSON.stringify(settled.structured)
+  const kept =
+    json !== undefined &&
+    !screened &&
+    outcome.output === settled.output &&
+    Buffer.byteLength(json) <= McpApp.MAX_STRUCTURED_BYTES &&
+    Screen.secrets(policyOf(options), json) === json
+  return { app, ...(kept ? { structuredContent: settled.structured } : {}) }
 }
 
 /**

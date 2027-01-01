@@ -321,6 +321,8 @@ export const MATRIX: Record<string, Policy> = {
   "toolbox.approveChange": "authenticated",
   "toolbox.rejectChange": "authenticated",
   "toolbox.rebaseChange": "authenticated",
+  "toolbox.apps": "admin-recent",
+  "toolbox.appResource": "authenticated",
   "toolbox.maintainers": "authenticated",
   "toolbox.fork": "authenticated",
 
@@ -408,6 +410,8 @@ export const MATRIX: Record<string, Policy> = {
   "run.list": "authenticated",
   "run.create": "authenticated",
   "run.get": "authenticated",
+  "run.appView": "authenticated",
+  "run.appCall": "authenticated",
   "run.artifacts": "authenticated",
   "run.download": "authenticated",
   "run.events": "authenticated",

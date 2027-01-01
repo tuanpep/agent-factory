@@ -175,6 +175,17 @@ export const Origin = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("cron"), triggerID: z.string().min(1) }),
   z.object({ kind: z.literal("webhook"), triggerID: z.string().min(1) }),
   z.object({ kind: z.literal("agent_key"), keyID: z.string().min(1) }),
+  /**
+   * One tool call an MCP app asked for, on behalf of the person looking at it. Such a run never calls a model: `tool`
+   * is the only call it may make.
+   */
+  z.object({
+    kind: z.literal("app"),
+    sourceRunID: z.string().min(1),
+    sourceCallID: z.string().min(1),
+    toolboxID: z.string().min(1),
+    tool: z.string().min(1),
+  }),
 ])
 export type Origin = z.infer<typeof Origin>
 

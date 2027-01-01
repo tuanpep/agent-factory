@@ -348,6 +348,16 @@ const STEPS = [
   // NULL, which is what marks them as published before approvals existed.
   `ALTER TABLE toolbox_version ADD COLUMN saved_by TEXT;
     ALTER TABLE toolbox_version ADD COLUMN governance JSONB;`,
+  // MCP apps: an admin's opt-in per toolbox (off), the apps a version pins, and the reviewed HTML by hash.
+  `ALTER TABLE toolbox ADD COLUMN app_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE toolbox ADD COLUMN app_hosts JSONB NOT NULL DEFAULT '[]';
+    ALTER TABLE toolbox_version ADD COLUMN apps JSONB;
+    CREATE TABLE toolbox_app_resource (
+      toolbox_id TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      html TEXT NOT NULL,
+      PRIMARY KEY (toolbox_id, hash)
+    );`,
 ]
 
 export const migration: Migrations.Plan = { scope: "toolbox", steps: STEPS }
@@ -370,6 +380,8 @@ interface HeadRow {
   owner_id: string | null
   env_fallback: boolean
   visibility: string
+  app_enabled: boolean
+  app_hosts: string[] | string
   created_at: Date | string
   updated_at: Date | string
   deleted_at: Date | string | null
@@ -389,6 +401,7 @@ interface VersionRow {
   held: boolean
   saved_by?: string | null
   governance?: ReleaseApproval.Governance | string | null
+  apps?: VersionRecord["apps"] | string | null
   owner_id: string | null
   env_fallback: boolean
   created_at: Date | string
@@ -460,7 +473,9 @@ function iso(value: Date | string) {
 }
 
 function readHead(row: HeadRow): HeadRecord {
+  const hosts: string[] = typeof row.app_hosts === "string" ? JSON.parse(row.app_hosts) : row.app_hosts
   return {
+    ...(row.app_enabled || hosts.length ? { apps: { enabled: row.app_enabled, hosts } } : {}),
     id: row.id,
     name: row.name,
     enabled: row.enabled,
@@ -496,6 +511,7 @@ function readVersion(row: VersionRow): VersionRecord {
     ...(row.governance
       ? { governance: typeof row.governance === "string" ? JSON.parse(row.governance) : row.governance }
       : {}),
+    ...(row.apps ? { apps: typeof row.apps === "string" ? JSON.parse(row.apps) : row.apps } : {}),
   }
 }
 
@@ -584,12 +600,13 @@ export function connect(sql: SQL): Store {
     const semver = version.status === "draft" ? null : (version.semver ?? null)
     await executor`INSERT INTO toolbox_version
       (id, version, semver, spec, hash, status, note, reverted_from, deprecated_at, yanked_at, owner_id, env_fallback,
-        created_at, published_at, held, saved_by, governance)
+        created_at, published_at, held, saved_by, governance, apps)
       VALUES (${version.id}, ${version.version}, ${semver}, ${json(storedSpec(version.spec))}::text::json, ${version.hash},
         ${version.status}, ${version.note}, ${version.revertedFrom}, ${version.deprecatedAt ?? null}::timestamptz,
         ${version.yankedAt ?? null}::timestamptz, ${version.ownerID}, ${version.envFallback},
         ${version.createdAt}::timestamptz, ${version.publishedAt}::timestamptz, ${version.held ?? false},
-        ${version.savedBy ?? null}, ${version.governance ? json(version.governance) : null}::text::jsonb)`
+        ${version.savedBy ?? null}, ${version.governance ? json(version.governance) : null}::text::jsonb,
+        ${version.apps ? json(version.apps) : null}::text::jsonb)`
     for (const snapshot of snapshots) {
       await executor`INSERT INTO tool_definition_snapshot (toolbox_id, version, tool_name, definition, hash)
         VALUES (${snapshot.toolboxID}, ${snapshot.version}, ${snapshot.toolName},
@@ -673,7 +690,7 @@ export function connect(sql: SQL): Store {
         sql<
           VersionRow[]
         >`SELECT id, version, semver, spec::text AS spec, hash, status, note, reverted_from, deprecated_at, yanked_at,
-              owner_id, env_fallback, created_at, published_at, held, saved_by, governance
+              owner_id, env_fallback, created_at, published_at, held, saved_by, governance, apps
             FROM toolbox_version ORDER BY id, version`,
         sql<SnapshotRow[]>`SELECT toolbox_id, version, tool_name, definition::text AS definition, hash
             FROM tool_definition_snapshot ORDER BY toolbox_id, version, tool_name`,
@@ -730,7 +747,26 @@ export function connect(sql: SQL): Store {
         WHERE id = ${version.id} AND version = ${version.version} RETURNING id`
       if (!rows.length) throw new Error(`Toolbox ${version.id} version ${version.version} does not exist`)
     },
-    remove: (head) => updateHead(sql, head) as Promise<void>,
+    remove: (head) =>
+      sql.begin(async (tx) => {
+        await updateHead(tx, head)
+        await tx`DELETE FROM toolbox_app_resource WHERE toolbox_id = ${head.id}`
+      }) as Promise<void>,
+    saveApps: async (id, apps) => {
+      const rows =
+        await sql`UPDATE toolbox SET app_enabled = ${apps.enabled}, app_hosts = ${json(apps.hosts)}::text::jsonb
+        WHERE id = ${id} RETURNING id`
+      if (!rows.length) throw new ConflictError(`Toolbox ${id} changed while saving`)
+    },
+    saveAppResource: async (toolboxID, hash, html) => {
+      await sql`INSERT INTO toolbox_app_resource (toolbox_id, hash, html) VALUES (${toolboxID}, ${hash}, ${html})
+        ON CONFLICT (toolbox_id, hash) DO NOTHING`
+    },
+    appResource: async (toolboxID, hash) => {
+      const rows = await sql<{ html: string }[]>`SELECT html FROM toolbox_app_resource
+        WHERE toolbox_id = ${toolboxID} AND hash = ${hash}`
+      return rows[0]?.html
+    },
     saveMaintainers: (head, maintainers) =>
       sql.begin(async (tx) => {
         await updateHead(tx, head)

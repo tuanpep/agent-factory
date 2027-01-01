@@ -1159,7 +1159,8 @@
         "toolbox": {
           "approved": "Duyệt bộ công cụ",
           "rejected": "Từ chối bộ công cụ",
-          "approval_refused": "Từ chối quyền phê duyệt bộ công cụ"
+          "approval_refused": "Từ chối quyền phê duyệt bộ công cụ",
+          "apps_changed": "Đổi ứng dụng MCP của bộ công cụ"
         },
         "library": {
           "approved": "Duyệt thay đổi thư viện",

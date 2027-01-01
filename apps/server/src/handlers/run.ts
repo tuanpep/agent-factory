@@ -10,6 +10,7 @@ import type { Run as RunContract } from "@xone/contracts/run"
 import { Hono } from "hono"
 import type { Context } from "hono"
 
+import type { AppsFrames } from "../apps-frames"
 import { Middleware } from "../auth/middleware"
 import { AgUiStream } from "../ag-ui-stream"
 import { EventFeed } from "../event-feed"
@@ -18,7 +19,7 @@ import { TraceContext } from "../trace-context"
 import { artifactResponse, downloadResponse } from "./artifact"
 import { responderOf } from "./wait"
 
-export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
+export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service, appsFrames?: AppsFrames.Config) {
   const engine = app.engine
   const keyRun = (run: { origin?: RunContract.Origin }, key: { id: string }) =>
     (run.origin?.kind === "agent_key" || run.origin?.kind === "a2a") && run.origin.keyID === key.id
@@ -79,6 +80,33 @@ export function runHandlers(app: Builder.Info, artifacts: Artifacts.Service) {
           ? await Promise.all(redacted.map((run) => app.integrations.project(run, binding)))
           : redacted
         return Http.json({ ...page, items: await served(shown, actor) })
+      })
+      .get(Api.routes.run.appView.path, async (c) => {
+        const run = await viewed(c, "outcome")
+        const found =
+          appsFrames && run ? await app.mcpApps.view(run.id, c.req.param("callID"), Middleware.actorOf(c)) : undefined
+        if (!appsFrames || !found) return Http.error("not_found", "No app to show")
+        const { resourceHash, ...view } = found
+        return Http.json({
+          ...view,
+          frameURL: `${appsFrames.origin}/frame/${view.toolboxID}/${resourceHash}`,
+          origin: appsFrames.origin,
+        })
+      })
+      .post(Api.routes.run.appCall.path, async (c) => {
+        const input = await Http.body(c.req.raw, Api.routes.run.appCall.body)
+        if ("response" in input) return input.response
+        // A person looking at an app asks for its calls; an agent key has no app to look at.
+        const run = Middleware.agentKeyOf(c) ? undefined : await viewed(c, "outcome")
+        try {
+          const started =
+            appsFrames && run
+              ? await app.mcpApps.call(run.id, c.req.param("callID"), input.data, Middleware.actorOf(c))
+              : undefined
+          return started ? Http.json(started, 201) : Http.error("not_found", "No app to show")
+        } catch (cause) {
+          return refusal(cause)
+        }
       })
       /** Starts a run that lives on the server, and answers at once. */
       .post(Api.routes.run.create.path, async (c) => {

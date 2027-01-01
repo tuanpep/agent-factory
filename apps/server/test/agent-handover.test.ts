@@ -133,7 +133,6 @@ test("shutting down moves schedules, refuses the credentials and keeps versions 
   const key = await ctx.admin.client.agentKey.create(old.id, { name: "CI" })
   const cron = await ctx.admin.client.trigger.create(old.id, {
     kind: "cron",
-    name: "nightly",
     schedule: "0 1 * * *",
     runAs: ctx.admin.account.id,
     taskTemplate: "Tidy up.",
@@ -141,7 +140,6 @@ test("shutting down moves schedules, refuses the credentials and keeps versions 
   })
   const hook = await ctx.admin.client.trigger.create(old.id, {
     kind: "webhook",
-    name: "hook",
     runAs: ctx.admin.account.id,
     taskTemplate: "Take it.",
     enabled: true,

@@ -255,6 +255,8 @@ export interface StartInput {
   files?: readonly Input.FileInfo[]
   /** The caller's span, recorded on `run.started`. A subagent run gets none. */
   traceLink?: Run.TraceLink
+  /** With an `app` origin: the arguments of the one call that origin names. */
+  direct?: { arguments: string }
 }
 
 /** What a child inherits from the run that started it. */
@@ -280,6 +282,8 @@ type Launch = {
   confirmTools?: readonly string[]
   /** The run takes over its parent's conversation. */
   handoff?: boolean
+  /** The arguments of an app run's one call. Unset when it is resumed from its checkpoint. */
+  direct?: { arguments: string }
   /** Gives back the place a new run already holds under the run limits. */
   freeSlot?: () => void
   /** The run does nothing until this resolves, and fails if it rejects. */
@@ -816,9 +820,22 @@ export function create(options: Options) {
     }
   }
 
-  /** The agent's tools, plus `tool_search` for deferred tools and `task` when it may delegate. */
-  function toolsFor(agent: Agent.Info): Tool.Registry {
-    const base = agent.deferred?.length ? deferredRegistry(agent.tools, agent.deferred) : Tool.registry(agent.tools)
+  /**
+   * The agent's tools, plus `tool_search` for deferred tools and `task` when it may delegate. A tool made for an MCP
+   * app only is never among them; a run for an app gets that one tool and nothing else.
+   */
+  function toolsFor(agent: Agent.Info, origin?: Run.Origin): Tool.Registry {
+    if (origin?.kind === "app")
+      return Tool.registry(
+        [...agent.tools, ...(agent.deferred ?? [])]
+          .filter((tool) => tool.name === origin.tool && tool.pin?.toolboxID === origin.toolboxID)
+          .filter((tool) => tool.ui?.visibility.includes("app"))
+          .slice(0, 1),
+      )
+    const offered = (tool: Tool.Info) => !tool.ui || tool.ui.visibility.includes("model")
+    const tools = agent.tools.filter(offered)
+    const deferred = agent.deferred?.filter(offered)
+    const base = deferred?.length ? deferredRegistry(tools, deferred) : Tool.registry(tools)
     // A target the parent cannot resolve is left out, so naming it is refused as invalid arguments.
     const roster = (agent.subagents ?? []).flatMap((id) => childOf(agent, id) ?? [])
     if (!roster.length) return base
@@ -1403,16 +1420,17 @@ export function create(options: Options) {
     pinChildModels(selected)
     // A message joining a running session starts nothing, so nothing is selected for it.
     const routed =
-      selected.route && (mode?.handoff || previous?.status !== "running")
+      // A router may ask a model, and a run for an app never does.
+      selected.route && origin?.kind !== "app" && (mode?.handoff || previous?.status !== "running")
         ? await selected.route(selected, { userID, origin, inputs: input.inputs })
         : selected
-    const agent = mode?.budget ? { ...routed, budget: mode.budget } : routed
+    const agent = shaped(mode?.budget ? { ...routed, budget: mode.budget } : routed, origin)
     const offered = await offeredTo(agent, userID)
     pinChildModels(offered)
     const own = snapshot(options, agent)
     // A child keeps its parent's run behavior, but always resolves the model its own provider selection names.
     const settings = inheritedSettings ? { ...inheritedSettings, model: own.model, context: own.context } : own
-    const tools = toolsFor(offered)
+    const tools = toolsFor(offered, origin)
     if (!mode?.handoff && previous?.status === "running") {
       // A client run streams the run it started, so it cannot join one.
       if (input.whenBusy === "refuse" || input.client) throw stillRunning()
@@ -1514,6 +1532,7 @@ export function create(options: Options) {
       ...(input.traceLink && !parent ? { traceLink: input.traceLink } : {}),
       settings,
       ...(freeSlot ? { freeSlot } : {}),
+      ...(input.direct ? { direct: input.direct } : {}),
       ...(mode?.handoff ? { handoff: true } : {}),
       ...(announced ? { after: announced.promise } : {}),
     })
@@ -2046,6 +2065,7 @@ export function create(options: Options) {
           }),
           history,
           ...(tainted ? { tainted: true } : {}),
+          ...(info.origin?.kind === "app" ? { direct: { tool: info.origin.tool, ...launched.direct } } : {}),
           ...(attachments ? { attachmentIDs: attachments } : {}),
           ...(options.attachments ? { attachments: options.attachments } : {}),
           resume,
@@ -2340,7 +2360,7 @@ export function create(options: Options) {
         throw cause
       })
       const finished = children.filter((child) => child.status !== "running")
-      const offered = await offeredTo(agent, info.userID)
+      const offered = await offeredTo(shaped(agent, info.origin), info.userID)
       pinChildModels(offered)
       if (checkpoint) await recallHandoffs(offered, checkpoint, children)
       const parent: Parent | undefined =
@@ -2355,7 +2375,7 @@ export function create(options: Options) {
       const confirmTools = info.sessionID ? (await options.store.getSession(info.sessionID))?.confirmTools : undefined
       const done = launch(info, offered, {
         ...(confirmTools ? { confirmTools } : {}),
-        tools: toolsFor(offered),
+        tools: toolsFor(offered, info.origin),
         ...(parent ? { parent } : {}),
         resume: checkpoint,
         delegated: {
@@ -2932,6 +2952,27 @@ export function create(options: Options) {
   }
 }
 export type Engine = ReturnType<typeof create>
+
+/**
+ * An agent as a run for an MCP app uses it: its tools, guards and permissions, without anything that would call a
+ * model or act beyond the one call.
+ */
+function shaped(agent: Agent.Info, origin: Run.Origin | undefined): Agent.Info {
+  if (origin?.kind !== "app") return agent
+  const {
+    completion: _completion,
+    output: _output,
+    subagents: _subagents,
+    knowledgeBases: _knowledgeBases,
+    memory: _memory,
+    taskList: _taskList,
+    presentAnswer: _presentAnswer,
+    route: _route,
+    input: _input,
+    ...kept
+  } = agent
+  return kept
+}
 
 /** A session as callers of the engine see it: whether it is tainted stays between the engine and the store. */
 function shown({ tainted: _, ...session }: Store.SessionRecord) {
