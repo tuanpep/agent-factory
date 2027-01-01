@@ -423,6 +423,7 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store,
         const input = await Http.body(c.req.raw, Api.routes.agent.import.body)
         if ("response" in input) return input.response
         const manifest = input.data.manifest
+        const actor = Middleware.actorOf(c)
         const existing =
           input.data.agentID !== undefined
             ? app.agents.get(input.data.agentID)
@@ -430,7 +431,6 @@ export function agentHandlers(app: Builder.Info, identity?: IdentityStore.Store,
                 .list()
                 .filter((entry) => !app.personalAgents.hidden(entry.spec.id, actor.id))
                 .find((entry) => entry.spec.name.toLowerCase() === manifest.name.toLowerCase())
-        const actor = Middleware.actorOf(c)
         const prepared =
           input.data.agentID !== undefined || existing
             ? undefined

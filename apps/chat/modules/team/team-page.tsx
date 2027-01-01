@@ -39,16 +39,18 @@ export function TeamPage() {
       .catch(() => setFailed(true));
   }, []);
 
-  const load = useCallback(async () => {
-    if (!teamID) return;
-    setView(await client.teamView.get(teamID, { month }));
-    setFailed(false);
-  }, [teamID, month]);
+  const load = useCallback(
+    () =>
+      client.teamView.get(teamID, { month }).then((found) => {
+        setView(found);
+        setFailed(false);
+      }),
+    [teamID, month],
+  );
 
   useEffect(() => {
-    setView(null);
-    void load().catch(() => setFailed(true));
-  }, [load]);
+    if (teamID) void load().catch(() => setFailed(true));
+  }, [teamID, load]);
 
   const monthName = (value: string) =>
     format.dateTime(new Date(`${value}-01T00:00:00Z`), {
@@ -85,7 +87,10 @@ export function TeamPage() {
           <NativeSelect
             label={t("team")}
             value={teamID}
-            onChange={(event) => setTeamID(event.currentTarget.value)}
+            onChange={(event) => {
+              setView(null);
+              setTeamID(event.currentTarget.value);
+            }}
             data={(teams ?? []).map((team) => ({
               value: team.id,
               label: team.name,
@@ -94,7 +99,10 @@ export function TeamPage() {
           <NativeSelect
             label={t("month")}
             value={month}
-            onChange={(event) => setMonth(event.currentTarget.value)}
+            onChange={(event) => {
+              setView(null);
+              setMonth(event.currentTarget.value);
+            }}
             data={months().map((value) => ({
               value,
               label: monthName(value),

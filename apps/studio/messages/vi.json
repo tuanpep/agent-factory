@@ -1094,7 +1094,8 @@
           "created": "Tạo nhóm",
           "member_added": "Thêm thành viên nhóm",
           "member_removed": "Gỡ thành viên nhóm",
-          "grant_changed": "Đổi quyền nhóm"
+          "grant_changed": "Đổi quyền nhóm",
+          "measures_reviewed": "Đã xem số liệu của nhóm"
         },
         "scim": {
           "credential_created": "Đã tạo khóa của thư mục công ty",
@@ -1195,7 +1196,8 @@
           "autonomy_revoked": "Người thu hồi quyền tự hành động",
           "autonomy_revoked_reversals": "Thu hồi quyền tự hành động: quá nhiều lần hoàn tác",
           "action_reversed": "Đã báo hành động bị hoàn tác",
-          "exposure_changed": "Đã đổi điểm truy cập của agent"
+          "exposure_changed": "Đã đổi điểm truy cập của agent",
+          "personal_opened": "Quản trị viên mở trợ lý cá nhân"
         },
         "trigger": {
           "created": "Tạo bộ kích hoạt",
@@ -1259,6 +1261,25 @@
           "hold_released": "Đã gỡ lệnh giữ pháp lý",
           "held_opened": "Đã mở dữ liệu đang bị giữ",
           "replayed": "Đã xoá lại sau khi khôi phục"
+        },
+        "personal_agents": {
+          "changed": "Đổi cài đặt trợ lý cá nhân"
+        },
+        "processing": {
+          "observed": "Ghi nhận nơi xử lý chưa được duyệt",
+          "refused": "Từ chối nơi xử lý"
+        },
+        "sensitive": {
+          "observed": "Ghi nhận dữ liệu cá nhân",
+          "redacted": "Đã che dữ liệu cá nhân",
+          "refused": "Từ chối dữ liệu cá nhân"
+        },
+        "project": {
+          "created": "Tạo dự án",
+          "updated": "Cập nhật dự án",
+          "closed": "Đóng dự án",
+          "member_added": "Thêm thành viên dự án",
+          "member_removed": "Gỡ thành viên dự án"
         }
       }
     }

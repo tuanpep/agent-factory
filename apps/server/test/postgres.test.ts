@@ -368,13 +368,14 @@ test.skipIf(!url)(
           VALUES (${serverID}, ${toolName}, 'echo', ${remoteName}, ${JSON.stringify(entry)}::text::json,
             ${JSON.stringify(entry)}::text::json, ${Tool.hash(entry)}, ${Tool.hash(entry)}, 'approved')`
       }
-      await PostgresAgentStore.connect(legacy).create(
-        AgentSpec.Info.parse({
-          id: agentID,
-          name: "assistant",
-          tools: [{ mcp: serverID, tools: ["ping", "add"] }],
-        }),
-      )
+      // Written as the legacy schema stored it: today's store names columns that schema does not have yet.
+      const agent = AgentSpec.Info.parse({
+        id: agentID,
+        name: "assistant",
+        tools: [{ mcp: serverID, tools: ["ping", "add"] }],
+      })
+      await legacy`INSERT INTO agent (id, name, spec)
+        VALUES (${agent.id}, ${agent.name}, ${JSON.stringify(agent)}::text::json)`
     } finally {
       await legacy.close()
     }

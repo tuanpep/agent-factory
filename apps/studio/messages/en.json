@@ -1094,7 +1094,8 @@
           "created": "Team created",
           "member_added": "Team member added",
           "member_removed": "Team member removed",
-          "grant_changed": "Team grant changed"
+          "grant_changed": "Team grant changed",
+          "measures_reviewed": "Team measures reviewed"
         },
         "scim": {
           "credential_created": "Directory credential created",
@@ -1195,7 +1196,8 @@
           "autonomy_revoked": "Right to act alone taken back by a person",
           "autonomy_revoked_reversals": "Right to act alone taken back: too many reversals",
           "action_reversed": "Action reported as reversed",
-          "exposure_changed": "Agent endpoints changed"
+          "exposure_changed": "Agent endpoints changed",
+          "personal_opened": "Personal agent opened by an admin"
         },
         "trigger": {
           "created": "Trigger created",
@@ -1259,6 +1261,25 @@
           "hold_released": "Legal hold released",
           "held_opened": "Held data opened",
           "replayed": "Deletions applied again after a restore"
+        },
+        "personal_agents": {
+          "changed": "Personal agent setting changed"
+        },
+        "processing": {
+          "observed": "Unapproved processing location observed",
+          "refused": "Processing location refused"
+        },
+        "sensitive": {
+          "observed": "Personal data observed",
+          "redacted": "Personal data redacted",
+          "refused": "Personal data refused"
+        },
+        "project": {
+          "created": "Project created",
+          "updated": "Project updated",
+          "closed": "Project closed",
+          "member_added": "Project member added",
+          "member_removed": "Project member removed"
         }
       }
     }
