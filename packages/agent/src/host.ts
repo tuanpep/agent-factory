@@ -102,6 +102,7 @@ export interface Options {
   mayAnswer?: Engine.Options["mayAnswer"]
   ownedWait?: Engine.Options["ownedWait"]
   agentRefusal?: Engine.Options["agentRefusal"]
+  delegates?: Engine.Options["delegates"]
   /** See `Engine.Options.spendTeams`. */
   spendTeams?: Engine.Options["spendTeams"]
   /** Rules that hold now. See `Engine.Options.floor`. */
@@ -282,6 +283,7 @@ export function create(config: Config.Resolved, agents: Agent.Registry, options:
     ...(options.readableKnowledge ? { readableKnowledge: options.readableKnowledge } : {}),
     ...(options.spendTeams ? { spendTeams: options.spendTeams } : {}),
     ...(options.agentRefusal ? { agentRefusal: options.agentRefusal } : {}),
+    ...(options.delegates ? { delegates: options.delegates } : {}),
     ...(options.floor ? { floor: options.floor } : {}),
     ...(options.approveSwitch ? { approveSwitch: options.approveSwitch } : {}),
     ...(options.guards ? { guards: options.guards } : {}),
