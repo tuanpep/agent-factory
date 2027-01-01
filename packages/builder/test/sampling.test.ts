@@ -85,6 +85,7 @@ async function setup(open: (typeof adapters)[number][2], options: { env?: Record
   }
   const registry = RegistryStore.memory()
   const builder = await Builder.create(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry,
     files: FileStore.memory(),

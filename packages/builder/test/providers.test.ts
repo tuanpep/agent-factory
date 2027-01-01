@@ -44,6 +44,7 @@ async function setup(
   const scripted = ScriptedModel.create(options.script ?? [])
   const providerStore = options.providers ?? ProviderStore.memory()
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: options.agents ?? AgentStore.memory(),
     registry,
     files: FileStore.memory(),

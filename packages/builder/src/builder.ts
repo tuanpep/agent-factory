@@ -20,13 +20,14 @@ import { AgentSuggestion as AgentSuggestionContract } from "@xone/contracts/agen
 import type { AgentDirectory } from "@xone/contracts/agent-directory"
 import type { AgentGrant } from "@xone/contracts/agent-grant"
 import type { AgentRecord } from "@xone/contracts/agent-record"
+import type { ReleaseApproval as ReleaseApprovalContract } from "@xone/contracts/release-approval"
 import { AgentSpec as AgentSpecContract } from "@xone/contracts/agent-spec"
 import { AgentRelease } from "@xone/contracts/agent-release"
 import { AgentTest } from "@xone/contracts/agent-test"
 import { Api } from "@xone/contracts/api"
 import type { Audit } from "@xone/contracts/audit"
 import type { Auth } from "@xone/contracts/auth"
-import type { Approval } from "@xone/contracts/approval"
+import { Approval } from "@xone/contracts/approval"
 import type { Catalog as CatalogContract } from "@xone/contracts/catalog"
 import type { Connection } from "@xone/contracts/connection"
 import { Knowledge } from "@xone/contracts/knowledge"
@@ -86,6 +87,8 @@ import { AgentDirectory as AgentDirectoryView } from "./agent-directory"
 import type { AccessRequest } from "@xone/contracts/access-request"
 
 import { Governance } from "./governance"
+import { ReleaseApproval } from "./release-approval"
+import { ReleaseRule } from "./release-rule"
 import { AgentPreviews } from "./agent-preview"
 import type { Artifacts } from "./artifacts"
 import { AuditReport } from "./audit"
@@ -243,6 +246,11 @@ export interface Options {
   attachments?: Model.AttachmentSource
   /** Receives lifecycle audit entries for deprecate, yank and undeprecate operations. */
   lifecycleAudit?: AuditReport.LifecycleSink
+  /**
+   * `governance.mode` a new install starts with, which an admin can change in platform settings afterwards. Defaults to
+   * enforce; an install with saved settings or agents keeps what it has.
+   */
+  newInstallMode?: "observe" | "enforce"
   /** Draws label routing splits for new sessions; defaults to Math.random. */
   random?: () => number
   /** Timeout in milliseconds for each outbound webhook delivery. Defaults to five seconds. */
@@ -257,7 +265,18 @@ function trackWrites(options: Options, changed: () => Promise<void>) {
     ...options,
     agents: ChangeStore.tracked(
       options.agents,
-      ["create", "update", "saveDraft", "remove", "publish", "promote", "saveMaintainers", "saveChangeRequest"],
+      [
+        "create",
+        "update",
+        "saveDraft",
+        "remove",
+        "publish",
+        "promote",
+        "saveMaintainers",
+        "saveChangeRequest",
+        "recordEditor",
+        "decideVersion",
+      ],
       changed,
     ),
     agentRecords: ChangeStore.tracked(
@@ -894,6 +913,8 @@ export interface Info extends Host.Info {
     ): Promise<SavedRegistryChange | undefined>
   }
   governance: {
+    /** Shared agent and toolbox versions that enforcing separation of duties would stop. Admins only. */
+    releases(actor: Auth.Actor): Promise<ReleaseApprovalContract.Observation>
     observe(actor: Auth.Actor): Promise<AgentRecord.TierReport[]>
   }
   ceiling: {
@@ -1302,7 +1323,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     target: string,
     version: number | null,
     hash: string | null,
-  ) => auditStore.appendConfig({ type, actor, target, version, hash })
+    contributors?: string[],
+  ) => auditStore.appendConfig({ type, actor, target, version, hash, ...(contributors ? { contributors } : {}) })
   const changes = input.changes ?? ChangeStore.memory()
   /** The newest stored stamp that memory is known to cover. Read before loading, so a later write shows again. */
   let seen = await changes.stamp()
@@ -1359,6 +1381,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     listCases: (agentID) => agentTestStore.listCases(agentID),
     runCase: (agentID, input) => agentTests.runCase(agentID, input),
     emitWebhook: webhooks.emit,
+    requireSecondPerson: (...args) => releaseRule.requireSecondPerson(...args),
+    recordConfig,
     serialize,
     refresh: () => agents.refresh(),
     recompileLabelFollowers: (id, label) => agents.recompileLabelFollowers(id, label),
@@ -1382,7 +1406,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   }
   // Existing installs keep observe. A fresh install with no saved settings and no agents starts enforced.
   if (state.settingsRevision === 0 && specs.size === 0) {
-    const saved = await options.registry.setSettings({ ...state.settings, governance: { mode: "enforce" } }, 0)
+    const saved = await options.registry.setSettings(
+      { ...state.settings, governance: { mode: input.newInstallMode ?? "enforce" } },
+      0,
+    )
     state.settings = saved.value
     state.settingsRevision = saved.revision
   }
@@ -1397,6 +1424,14 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     recordConfig,
     refresh: () => recompile(),
     ...(input.createAgentPrincipal ? { createPrincipal: input.createAgentPrincipal } : {}),
+  })
+  const releaseRule = ReleaseRule.create({
+    mode: () => state.settings.governance.mode,
+    store: options.agents,
+    definitions: agentMaps,
+    record: (agentID) => agentRecords.api.get(agentID),
+    accounts: async () => (await options.listAccounts?.()) ?? [],
+    recordConfig,
   })
   const parts = AgentParts.create({
     items,
@@ -1602,6 +1637,8 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   )
   const toolboxes = await Toolboxes.create({
     options,
+    releaseRule,
+    recordConfig,
     settings: () => state.settings,
     agents: () => specs.values(),
     releaseUsersOf,
@@ -1735,6 +1772,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       tier: agentRecords.api.get(agentID)?.liveTier ?? null,
       enforce: state.settings.governance.mode === "enforce",
     }),
+    runnable: releaseRule.runnable,
   })
   recompile = agents.refresh
   const { registry } = agents
@@ -1852,6 +1890,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       const record = agentRecords.api.get(agentID)
       return record?.actsAs === "agent" ? (record.principalID ?? undefined) : undefined
     },
+    releaseRule,
   })
   const { admitRun, requireRunRights, selectAgent } = admissions
   const automation = Triggers.create({
@@ -1883,13 +1922,14 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
       draftRefusal,
       runRefusal: (run) => automation.runRefusal(run),
       agentRefusal: (agentID) => agentRecords.api.refusal(agentID, "continue"),
-      startRefusal: async (agentID, child) => {
-        const refusal = agentRecords.api.refusal(agentID, "start")
+      startRefusal: async (agentID, child, target) => {
+        const refusal = agentRecords.api.refusal(agentID, "start") ?? releaseRule.refusal(agentID, target)
         if (refusal !== undefined || child?.userID === undefined) return refusal
         // Delegating is starting: the person the run is for needs their own grant.
         const role = (await options.activeUser?.(child.userID))?.role ?? "contributor"
         return agentGrants.mayUse(agentID, { id: child.userID, role }) ? undefined : "You cannot use this agent"
       },
+      releaseRefusal: releaseRule.refusal,
       floor: (agent) =>
         state.settings.governance.mode === "enforce"
           ? Governance.rules(
@@ -2028,6 +2068,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     subagentCompiledErrors: agents.subagentCompiledErrors,
     switchApprovals,
     dependentFailure,
+    releaseRule,
     resolvePolicyRef: (ref) => parts.resolvePartRef(ref, "policy"),
     freeze,
     publishLabels: () => releases.publishLabels(),
@@ -2083,6 +2124,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   })
 
   const releases = AgentReleases.create({
+    releaseRule,
     store: options.agents,
     definitions: agentMaps,
     settings: () => state.settings,
@@ -2108,6 +2150,7 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
   const { autoPromote, publishLabels, publishVersionFor } = releases
 
   const changeRequests = AgentChanges.create({
+    releaseRule,
     store: options.agents,
     definitions: agentMaps,
     workspaces,
@@ -2140,6 +2183,14 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     agents: changeRequests.api,
     registry: registryItems.registry,
     toolboxes: toolboxes.toolboxes,
+    enforced: releaseRule.enforced,
+    contributorsOfChange: releaseRule.contributorsOfChange,
+    toolboxContributors: toolboxes.reviewContributors,
+    versionItems: () => versionItems(),
+    decideVersion: (item, action, note, actor) =>
+      item.kind === "agent"
+        ? releases.decideVersion(item.subjectID, item.version, action, note, actor)
+        : toolboxes.decideVersion(item.subjectID, item.version, action, note, actor),
     accessRequests: () => accessRequests.list(),
     canGrantAccess,
     approveAccess: async (id, note, actor) => {
@@ -2158,6 +2209,148 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
     },
     personName: (userID) => accountNames.get(userID) ?? userID,
   })
+
+  /**
+   * Published versions the queue decides on their own: direct publishes nobody else has approved, and live versions
+   * from before approvals existed. Only the latest and labelled agent versions and the live toolbox version wait;
+   * older ones stay in the observe report.
+   */
+  function versionItems(): Approval.Item[] {
+    const item = (input: {
+      kind: "agent" | "toolbox"
+      subjectID: string
+      name: string
+      version: number
+      hash: string
+      author: string
+      contributors: string[]
+      governance: ReleaseApproval.Governance | undefined
+      createdAt: string
+    }) => {
+      const decision = input.governance?.approval ?? input.governance?.rejection
+      // A change request or toolbox review already lists its own decision.
+      if (decision && decision.source !== "queue") return []
+      const submitter = input.author === "system" ? input.contributors[0] : input.author
+      if (!submitter) return []
+      return [
+        Approval.Item.parse({
+          id: `${input.subjectID}.${input.version}`,
+          kind: input.kind,
+          subjectID: input.subjectID,
+          subjectName: input.name,
+          version: input.version,
+          hash: input.hash,
+          submitterID: submitter,
+          submitterName: accountNames.get(submitter) ?? submitter,
+          state: input.governance?.approval ? "approved" : input.governance?.rejection ? "rejected" : "pending",
+          note: null,
+          decisionNote: decision?.note ?? null,
+          reviewerID: decision?.by ?? null,
+          reviewerName: decision?.byName ?? null,
+          publishedVersion: input.version,
+          createdAt: input.createdAt,
+          decidedAt: decision?.at ?? null,
+          contributors: input.contributors,
+          ...(input.governance ? {} : { beforeGovernance: true }),
+        }),
+      ]
+    }
+    return [
+      ...[...specs.values()].flatMap((spec) => {
+        if (!releaseRule.shared(spec.id)) return []
+        const live = new Set(Object.values(agentMaps.agentLabels.get(spec.id) ?? {}))
+        return (agentMaps.agentVersionRecords.get(spec.id) ?? []).flatMap((record) =>
+          record.release && (record.governance?.approval?.source === "queue" || live.has(record.version))
+            ? item({
+                kind: "agent",
+                subjectID: spec.id,
+                name: spec.name,
+                version: record.version,
+                hash: record.hash,
+                author: record.author,
+                contributors: releaseRule.contributorsOf(record),
+                governance: record.governance,
+                createdAt: record.createdAt,
+              })
+            : [],
+        )
+      }),
+      ...toolboxes.publishedVersions().flatMap(({ record, name, live, contributors }) =>
+        record.governance?.approval?.source === "queue" || live
+          ? item({
+              kind: "toolbox",
+              subjectID: record.id,
+              name,
+              version: record.version,
+              hash: record.hash,
+              author: record.ownerID ?? "system",
+              contributors,
+              governance: record.governance,
+              createdAt: record.publishedAt ?? record.createdAt,
+            })
+          : [],
+      ),
+    ]
+  }
+
+  /** Every shared agent and toolbox version that enforcing separation of duties would stop. */
+  async function stoppedReleases(): Promise<ReleaseApprovalContract.Observation> {
+    const approvers = await releaseRule.approvers()
+    const admins = new Set(
+      ((await options.listAccounts?.()) ?? []).filter((account) => account.role === "admin").map((a) => a.id),
+    )
+    const stopped = (input: {
+      kind: "agent" | "toolbox"
+      id: string
+      name: string
+      version: number
+      labels: string[]
+      reason: ReleaseApprovalContract.Reason
+      contributors: string[]
+    }) => ({
+      ...input,
+      eligibleApprovers: approvers.filter(
+        (id) => !input.contributors.includes(id) && (input.reason !== "before-governance" || admins.has(id)),
+      ).length,
+    })
+    return {
+      mode: state.settings.governance.mode,
+      approvers: approvers.length,
+      items: [
+        ...[...specs.values()].flatMap((spec) => {
+          if (!releaseRule.shared(spec.id)) return []
+          const labels = Object.entries(agentMaps.agentLabels.get(spec.id) ?? {})
+          return (agentMaps.agentVersionRecords.get(spec.id) ?? [])
+            .filter((record) => !record.release || !ReleaseApproval.approved(record.governance))
+            .map((record) =>
+              stopped({
+                kind: "agent",
+                id: spec.id,
+                name: spec.name,
+                version: record.version,
+                labels: labels.flatMap(([label, version]) => (version === record.version ? [label] : [])),
+                reason: !record.release ? "republish" : record.governance ? "unapproved" : "before-governance",
+                contributors: releaseRule.contributorsOf(record),
+              }),
+            )
+        }),
+        ...toolboxes
+          .publishedVersions()
+          .filter(({ record }) => !ReleaseApproval.approved(record.governance))
+          .map(({ record, name, live, contributors }) =>
+            stopped({
+              kind: "toolbox",
+              id: record.id,
+              name,
+              version: record.version,
+              labels: live ? ["published"] : [],
+              reason: record.governance ? "unapproved" : "before-governance",
+              contributors,
+            }),
+          ),
+      ],
+    }
+  }
 
   const ceilingApi = PolicyCeiling.create({
     store: options.registry,
@@ -2276,6 +2469,10 @@ export async function create(config: Config.Resolved, input: Options): Promise<I
         actor,
       }),
     governance: {
+      releases: async (actor) => {
+        Access.requireAdmin(actor)
+        return stoppedReleases()
+      },
       observe: async (actor) => {
         Access.requireAdmin(actor)
         const saved = await options.runs.savedRules()

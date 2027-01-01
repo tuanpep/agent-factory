@@ -48,6 +48,7 @@ async function setup(
     artifacts,
   }
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     ...shared,
     runs: options.runs?.(runs) ?? runs,
     model: options.model ?? scripted.model,
@@ -84,7 +85,7 @@ async function setup(
   const helper = await add({ name: "helper", description: "Helps another agent.", mode: "subagent" })
   /** The engine of a second server process on the same stores. */
   const replica = async (model: Model.Info) => {
-    const other = await Server.compose(config, { ...shared, runs, model })
+    const other = await Server.compose(config, { newInstallMode: "observe", ...shared, runs, model })
     cleanup.unshift(() => other.builder.close())
     return other.builder.engine
   }

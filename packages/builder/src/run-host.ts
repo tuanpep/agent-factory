@@ -33,6 +33,8 @@ export interface Input {
   agentRefusal?: (agentID: string) => string | undefined
   /** Why this agent may not start a run, including a delegated child. */
   startRefusal?: Host.Options["agentRefusal"]
+  /** Why the version a run was accepted with may not run, checked again when a run continues. */
+  releaseRefusal?: (agentID: string, target?: Run.Target) => string | undefined
   /** What the agent's risk tier holds every call to right now. */
   floor?: Host.Options["floor"]
   /** Owner and backup who may answer for a run that acted as the agent. */
@@ -99,7 +101,7 @@ export function create(deps: Input): Host.Options {
       if (!mayAnswer(run, { id: approvedBy, admin: approver?.role === "admin" }, answers))
         return "The person who approved this call may no longer approve it."
     }
-    const stopped = deps.agentRefusal?.(run.agentID)
+    const stopped = deps.agentRefusal?.(run.agentID) ?? deps.releaseRefusal?.(run.agentID, run.snapshot?.target)
     if (stopped) return stopped
     return deps.runRefusal(run)
   }

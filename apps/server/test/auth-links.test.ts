@@ -58,6 +58,7 @@ async function setup(options: { mailer?: Mailer.Port; publicUrl?: string } = {})
   const identity = IdentityStore.memory()
   const audit = AuditStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),

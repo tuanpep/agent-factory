@@ -53,6 +53,7 @@ async function setup(options: { origin?: string | null; signIn?: boolean; endpoi
   const identity = IdentityStore.memory()
   const origin = options.origin === undefined ? ORIGIN : options.origin
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

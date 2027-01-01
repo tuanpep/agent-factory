@@ -11,6 +11,7 @@ import { Access } from "./access"
 import type { Builder } from "./builder"
 import { Definitions } from "./domains/definitions"
 import type { AgentSelector, PersonCaller } from "./domains/shared"
+import type { ReleaseRule } from "./release-rule"
 import type { Triggers } from "./triggers"
 import type { Workspaces } from "./workspaces"
 
@@ -38,6 +39,8 @@ export interface Deps {
   maySee?: (agentID: string, userID: string, role: Access.Person["role"]) => boolean
   /** The principal a run acts as, when the agent acts as itself. */
   principalOf?: (agentID: string) => string | undefined
+  /** Separation of duties: which versions and drafts a shared agent may run. */
+  releaseRule?: Pick<ReleaseRule.Service, "held" | "treeRefusal">
 }
 
 export function create(deps: Deps) {
@@ -185,6 +188,18 @@ export function create(deps: Deps) {
             ? { label }
             : undefined
     const agent = await selectAgent(agentID, selector, expectedDraftRevision)
+    if (spec && deps.releaseRule?.held(spec.id)) {
+      const maintains =
+        !!person && !person.agentKey && Access.canMaintain(agentMaintainers.get(spec.id) ?? [], person.actor)
+      if (agent?.target?.kind === "draft" && !maintains)
+        throw new Access.ForbiddenError("Only a maintainer may run the draft of a shared agent.")
+      // Nothing is live until someone promotes a version, and publishing does not do that here.
+      if (!agent && selector === undefined && agentVersionRecords.get(spec.id)?.length)
+        throw new Access.ForbiddenError("No approved version of this agent is live yet.")
+    }
+    const unapproved = agent && deps.releaseRule?.treeRefusal(agent)
+    if (unapproved) throw new Access.ForbiddenError(unapproved)
+
     // The engine's own refusal lists every agent of the install.
     if (!agent && person && (workspaces.enforced() || deps.mayUse) && !Access.isAdmin(person.actor))
       throw new Engine.UnknownError(

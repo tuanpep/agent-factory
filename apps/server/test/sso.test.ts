@@ -44,6 +44,7 @@ async function setup(options: { secret?: string | null; idp?: Partial<IdpOptions
   const identity = IdentityStore.memory()
   const secretStore = SecretStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),

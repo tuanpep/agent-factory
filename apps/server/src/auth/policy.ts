@@ -180,6 +180,7 @@ export const MATRIX: Record<string, Policy> = {
   "agent.confirmRecord": "admin",
   "agent.tierRecord": "admin",
   "agent.tierObserve": "admin",
+  "agent.releaseObserve": "admin",
   "agent.records": "admin",
   "agent.recordPeople": "authenticated",
   "agent.pauseRecord": "authenticated",

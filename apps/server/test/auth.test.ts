@@ -55,6 +55,7 @@ async function setup(
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),

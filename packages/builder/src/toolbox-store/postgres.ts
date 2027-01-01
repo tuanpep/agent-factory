@@ -7,6 +7,7 @@ import { ToolboxReview } from "@xone/contracts/toolbox-review"
 import { SQL } from "bun"
 
 import { ConnectionMigration } from "../connection-store/migration"
+import type { ReleaseApproval } from "../release-approval"
 import type {
   ChangeRequestRecord,
   Expected,
@@ -343,6 +344,10 @@ const STEPS = [
   END
   $composites$;
   DROP FUNCTION IF EXISTS xone_toolbox_canonical(jsonb);`,
+  // Separation of duties: who saved a draft, and who built and decided a published version. Earlier versions keep
+  // NULL, which is what marks them as published before approvals existed.
+  `ALTER TABLE toolbox_version ADD COLUMN saved_by TEXT;
+    ALTER TABLE toolbox_version ADD COLUMN governance JSONB;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "toolbox", steps: STEPS }
@@ -382,6 +387,8 @@ interface VersionRow {
   deprecated_at: Date | string | null
   yanked_at: Date | string | null
   held: boolean
+  saved_by?: string | null
+  governance?: ReleaseApproval.Governance | string | null
   owner_id: string | null
   env_fallback: boolean
   created_at: Date | string
@@ -485,6 +492,10 @@ function readVersion(row: VersionRow): VersionRecord {
     createdAt: iso(row.created_at),
     publishedAt: row.published_at === null ? null : iso(row.published_at),
     ...(row.held ? { held: true } : {}),
+    ...(row.saved_by ? { savedBy: row.saved_by } : {}),
+    ...(row.governance
+      ? { governance: typeof row.governance === "string" ? JSON.parse(row.governance) : row.governance }
+      : {}),
   }
 }
 
@@ -573,11 +584,12 @@ export function connect(sql: SQL): Store {
     const semver = version.status === "draft" ? null : (version.semver ?? null)
     await executor`INSERT INTO toolbox_version
       (id, version, semver, spec, hash, status, note, reverted_from, deprecated_at, yanked_at, owner_id, env_fallback,
-        created_at, published_at, held)
+        created_at, published_at, held, saved_by, governance)
       VALUES (${version.id}, ${version.version}, ${semver}, ${json(storedSpec(version.spec))}::text::json, ${version.hash},
         ${version.status}, ${version.note}, ${version.revertedFrom}, ${version.deprecatedAt ?? null}::timestamptz,
         ${version.yankedAt ?? null}::timestamptz, ${version.ownerID}, ${version.envFallback},
-        ${version.createdAt}::timestamptz, ${version.publishedAt}::timestamptz, ${version.held ?? false})`
+        ${version.createdAt}::timestamptz, ${version.publishedAt}::timestamptz, ${version.held ?? false},
+        ${version.savedBy ?? null}, ${version.governance ? json(version.governance) : null}::text::jsonb)`
     for (const snapshot of snapshots) {
       await executor`INSERT INTO tool_definition_snapshot (toolbox_id, version, tool_name, definition, hash)
         VALUES (${snapshot.toolboxID}, ${snapshot.version}, ${snapshot.toolName},
@@ -661,7 +673,7 @@ export function connect(sql: SQL): Store {
         sql<
           VersionRow[]
         >`SELECT id, version, semver, spec::text AS spec, hash, status, note, reverted_from, deprecated_at, yanked_at,
-              owner_id, env_fallback, created_at, published_at, held
+              owner_id, env_fallback, created_at, published_at, held, saved_by, governance
             FROM toolbox_version ORDER BY id, version`,
         sql<SnapshotRow[]>`SELECT toolbox_id, version, tool_name, definition::text AS definition, hash
             FROM tool_definition_snapshot ORDER BY toolbox_id, version, tool_name`,
@@ -713,7 +725,8 @@ export function connect(sql: SQL): Store {
       const semver = version.status === "draft" ? null : (version.semver ?? null)
       const rows = await sql`UPDATE toolbox_version SET semver = ${semver},
         deprecated_at = ${version.deprecatedAt ?? null}::timestamptz,
-        yanked_at = ${version.yankedAt ?? null}::timestamptz
+        yanked_at = ${version.yankedAt ?? null}::timestamptz,
+        governance = ${version.governance ? json(version.governance) : null}::text::jsonb
         WHERE id = ${version.id} AND version = ${version.version} RETURNING id`
       if (!rows.length) throw new Error(`Toolbox ${version.id} version ${version.version} does not exist`)
     },

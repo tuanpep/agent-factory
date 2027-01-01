@@ -43,6 +43,8 @@ export interface Input {
   recover: NonNullable<Agent.Registry["recover"]>
   /** Tier runs currently use, and whether governance is enforced. */
   govern?: (agentID: string) => { tier: AgentRecord.RiskTier | null; enforce: boolean }
+  /** Whether new sessions may be routed to this version. */
+  runnable?: (agentID: string, version: number) => boolean
 }
 
 export function create(deps: Input) {
@@ -109,6 +111,7 @@ export function create(deps: Input) {
         if (version === undefined) return []
         if (!versionRecordOfAgent(agentID, version)) return []
         if (!compiled.get(compileKey(agentID, version))) return []
+        if (deps.runnable && !deps.runnable(agentID, version)) return []
         return [{ label, weight, version }]
       })
       .toSorted((left, right) => left.label.localeCompare(right.label))

@@ -83,6 +83,7 @@ async function setup(script: ScriptedModel.Reply[] = []) {
   const secretStore = SecretStore.memory()
   const scripted = ScriptedModel.create(script)
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry,
     files: FileStore.memory(),
@@ -297,6 +298,7 @@ describe("agent test runs against a candidate", () => {
         (await registry.state()).settings.revision,
       )
       const builder = await Builder.create(config, {
+        newInstallMode: "observe",
         agents: AgentStore.memory(),
         registry,
         files: FileStore.memory(),

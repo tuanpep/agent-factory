@@ -41,6 +41,7 @@ async function setup(script: ScriptedModel.Reply[] = [], options: { approvals?: 
   const scripted = ScriptedModel.create(script)
   const registry = RegistryStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry,
     secretStore: SecretStore.memory(),

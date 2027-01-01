@@ -32,6 +32,7 @@ async function setup() {
   const files = FileStore.memory()
   const identity = IdentityStore.memory()
   const stores = {
+    newInstallMode: "observe" as const,
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

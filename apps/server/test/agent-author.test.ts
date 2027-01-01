@@ -25,6 +25,7 @@ test("agent versions record the signed-in actor as author on create and update",
   const store = ArtifactStore.memory()
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

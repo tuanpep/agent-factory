@@ -116,6 +116,7 @@ describe("memory keyword search and budgeted recall", () => {
       const scripted = ScriptedModel.create([{ text: "ok" }])
       const memoryStore = MemoryStore.memory()
       const builder = await Builder.create(config, {
+        newInstallMode: "observe",
         agents: AgentStore.memory(),
         registry: RegistryStore.memory(),
         files: FileStore.memory(),

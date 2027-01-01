@@ -152,24 +152,31 @@ export async function agentInput(
 
   const prompts: AgentSpecContract.PromptRef[] = []
   for (const [index, ref] of manifest.prompts.entries()) {
-    const selector: { label: string } | { version: number } = "label" in ref ? { label: ref.label } : { version: ref.version }
+    const selector: { label: string } | { version: number } =
+      "label" in ref ? { label: ref.label } : { version: ref.version }
     const id = await resolveItem("prompt", "prompts", index, ref.prompt, selector)
     if (id)
-      prompts.push("label" in selector ? { prompt: id, label: selector.label } : { prompt: id, version: selector.version })
+      prompts.push(
+        "label" in selector ? { prompt: id, label: selector.label } : { prompt: id, version: selector.version },
+      )
   }
   const skills: AgentSpecContract.SkillRef[] = []
   for (const [index, ref] of manifest.skills.entries()) {
-    const selector: { label: string } | { version: number } = "label" in ref ? { label: ref.label } : { version: ref.version }
+    const selector: { label: string } | { version: number } =
+      "label" in ref ? { label: ref.label } : { version: ref.version }
     const id = await resolveItem("skill", "skills", index, ref.skill, selector)
     if (id)
       skills.push("label" in selector ? { skill: id, label: selector.label } : { skill: id, version: selector.version })
   }
   const policies: AgentSpecContract.PolicyRef[] = []
   for (const [index, ref] of manifest.policies.entries()) {
-    const selector: { label: string } | { version: number } = "label" in ref ? { label: ref.label } : { version: ref.version }
+    const selector: { label: string } | { version: number } =
+      "label" in ref ? { label: ref.label } : { version: ref.version }
     const id = await resolveItem("policy", "policies", index, ref.policy, selector)
     if (id)
-      policies.push("label" in selector ? { policy: id, label: selector.label } : { policy: id, version: selector.version })
+      policies.push(
+        "label" in selector ? { policy: id, label: selector.label } : { policy: id, version: selector.version },
+      )
   }
   const subagents: AgentSpecContract.SubagentRef[] = []
   for (const [index, ref] of manifest.subagents.entries()) {

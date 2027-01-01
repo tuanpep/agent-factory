@@ -14,6 +14,8 @@ import type { Definitions } from "./domains/definitions"
 import { message, zodErrors } from "./domains/shared"
 import { Hash } from "./hash"
 import { ProviderSwitch } from "./provider-switch"
+import type { ReleaseApproval } from "./release-approval"
+import type { ReleaseRule } from "./release-rule"
 import { Revision } from "./revision"
 import { ToolboxChanges } from "./toolbox-changes"
 import type { Workspaces } from "./workspaces"
@@ -40,6 +42,7 @@ export interface Input {
   /** Compiles a spec without keeping the result; `candidate` stands in for the subagent with its ID. */
   compile: (spec: AgentSpecContract.Info, candidate?: AgentSpecContract.Info) => object | { errors: FieldError[] }
   switchApprovals: () => ProviderSwitch.Approvals
+  releaseRule: ReleaseRule.Service
   dependentFailure: (
     targetID: string,
     candidate: AgentSpecContract.Info,
@@ -60,6 +63,7 @@ export interface Input {
       expectedRevision?: number
       promote: boolean
       release: Pick<ReleaseContract.Info, "digest" | "manifest">
+      governance?: ReleaseApproval.Governance
     },
   ) => Promise<{ ok: true; record: AgentStore.VersionRecord } | { ok: false; cause: unknown }>
   /** Recompiles every agent. */
@@ -72,6 +76,7 @@ export interface Input {
     target: string,
     version: number | null,
     hash: string | null,
+    contributors?: string[],
   ) => Promise<unknown>
 }
 
@@ -354,6 +359,15 @@ export function create(deps: Input) {
     if (!Access.canDecide(actor)) requireAgentMaintainer(agentID, actor)
     const change = agentChangeByID(agentID, changeID)
     if (!change) return undefined
+    const contributors = deps.releaseRule.contributorsOfChange(agentID, change)
+    await deps.releaseRule.requireSecondPerson(
+      "config.agent.approval_refused",
+      actor,
+      agentID,
+      change.baseVersion,
+      change.hash,
+      contributors,
+    )
     if (change.authorID === actor.id && !Access.isAdmin(actor))
       throw new Access.ForbiddenError("A maintainer other than the author must approve a change request")
     const parsed = AgentSpecContract.ChangeDecideInput.safeParse(rawInput)
@@ -427,6 +441,16 @@ export function create(deps: Input) {
       expectedRevision: entry.revision,
       promote: autoPromote(),
       release: frozen.release,
+      governance: {
+        contributors,
+        approval: {
+          by: actor.id,
+          byName: actor.name,
+          at: new Date().toISOString(),
+          note: decisionNote,
+          source: "change",
+        },
+      },
     })
     if (!published.ok) {
       if (published.cause instanceof Revision.ConflictError) {
@@ -454,7 +478,14 @@ export function create(deps: Input) {
     }
     const saved = await persistAgentChange(next, change.revision)
     if (!saved) return agentChangeConflictAfterReload(agentID, changeID, change.revision)
-    await deps.recordConfig("config.agent.approved", actor.id, agentID, published.record.version, published.record.hash)
+    await deps.recordConfig(
+      "config.agent.approved",
+      actor.id,
+      agentID,
+      published.record.version,
+      published.record.hash,
+      contributors,
+    )
     return { change: toAgentChange(saved) }
   }
 

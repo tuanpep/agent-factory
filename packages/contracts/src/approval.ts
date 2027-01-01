@@ -36,6 +36,12 @@ export const Item = z.object({
   publishedVersion: z.number().int().positive().nullable(),
   createdAt: z.string(),
   decidedAt: z.string().nullable(),
+  /** Who built or changed the version. None of them may approve it. */
+  contributors: z.array(z.string()).optional(),
+  /** A live version published before approvals existed, waiting for an admin to confirm it. */
+  beforeGovernance: z.boolean().optional(),
+  /** Why the caller may not approve this review, when they may not. */
+  blocked: z.enum(["contributor", "admin", "republish"]).optional(),
 })
 export type Item = z.infer<typeof Item>
 

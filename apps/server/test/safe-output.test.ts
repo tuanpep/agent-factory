@@ -129,6 +129,7 @@ async function start(adapter: "memory" | "postgres") {
   }
   const files = FileStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: set.agents,
     registry: set.registry,
     identity: set.identity,

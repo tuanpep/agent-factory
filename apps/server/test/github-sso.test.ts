@@ -37,6 +37,7 @@ async function setup(options: { clientID?: string; clientSecret?: string } = {})
   const identity = IdentityStore.memory()
   const secretStore = SecretStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),
@@ -224,6 +225,7 @@ test("sso: lists a Google brand from the issuer without exposing it", async () =
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),

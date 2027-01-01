@@ -28,6 +28,7 @@ const STEPS = [
       ADD COLUMN version INTEGER,
       ADD COLUMN hash    TEXT;
     CREATE INDEX auth_audit_target ON auth_audit (target);`,
+  `ALTER TABLE auth_audit ADD COLUMN contributors JSONB;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "audit", steps: STEPS }
@@ -54,6 +55,7 @@ interface AuditRow {
   target: string | null
   version: number | string | null
   hash: string | null
+  contributors?: string[] | string | null
 }
 
 function iso(value: Date | string) {
@@ -83,6 +85,9 @@ function readConfigRecord(row: AuditRow): ConfigRecord {
     target: row.target ?? "",
     version: row.version === null ? null : Number(row.version),
     hash: row.hash,
+    ...(row.contributors
+      ? { contributors: typeof row.contributors === "string" ? JSON.parse(row.contributors) : row.contributors }
+      : {}),
   }
 }
 
@@ -98,9 +103,10 @@ export function connect(sql: SQL): Store {
     },
     async appendConfig(entry: ConfigEntry, time = new Date().toISOString()) {
       const rows: AuditRow[] = await sql`INSERT INTO auth_audit
-        (time, type, actor, outcome, target, version, hash)
+        (time, type, actor, outcome, target, version, hash, contributors)
         VALUES (${time}::timestamptz, ${entry.type}, ${entry.actor}, 'ok', ${entry.target},
-          ${entry.version}, ${entry.hash})
+          ${entry.version}, ${entry.hash},
+          ${entry.contributors ? JSON.stringify(entry.contributors) : null}::text::jsonb)
         RETURNING *`
       return readConfigRecord(rows[0]!)
     },

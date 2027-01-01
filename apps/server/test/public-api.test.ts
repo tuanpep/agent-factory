@@ -65,6 +65,7 @@ beforeAll(async () => {
     calls: [{ name: "write_file", arguments: { filename: name, content: "# hi" } }],
   })
   application = await Server.compose(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

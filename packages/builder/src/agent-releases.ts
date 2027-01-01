@@ -15,7 +15,9 @@ import type { Builder } from "./builder"
 import type { Definitions } from "./domains/definitions"
 import { conflictFields, zodErrors, type WebhookFact } from "./domains/shared"
 import { Hash } from "./hash"
+import { ReleaseApproval } from "./release-approval"
 import { ReleaseGate } from "./release-gate"
+import type { ReleaseRule } from "./release-rule"
 import { Revision } from "./revision"
 import type { Workspaces } from "./workspaces"
 
@@ -40,7 +42,9 @@ export interface Input {
     | "releaseReports"
     | "saveReleaseReport"
     | "releaseHistory"
+    | "decideVersion"
   >
+  releaseRule: ReleaseRule.Service
   /** The loaded agents, which a reload replaces in place. Versions, labels and routing weights are written here. */
   definitions: Awaited<ReturnType<typeof Definitions.agents>>
   settings: () => Settings.Info
@@ -80,11 +84,12 @@ export interface Input {
     target: string,
     version: number | null,
     hash: string | null,
+    contributors?: string[],
   ) => Promise<unknown>
 }
 
 export function create(deps: Input) {
-  const { workspaces, compile, serialize, refresh, emitWebhook, recordConfig } = deps
+  const { workspaces, compile, serialize, refresh, emitWebhook, recordConfig, releaseRule } = deps
   const { requireAgentMaintainer, requireAgentRead, versionRecordOfAgent, latestVersionOfAgent } = deps
   const { refreshConnections, foreignReferences, freeze, dependentFailure, draftConflict } = deps
   const { specs, specRevisions, agentMaintainers, agentVersionRecords, agentLabels, agentRouting } = deps.definitions
@@ -166,14 +171,22 @@ export function create(deps: Input) {
       expectedRevision?: number
       promote: boolean
       release: Pick<ReleaseContract.Info, "digest" | "manifest">
+      /** Who built the version, and its approval when publishing is the decision. Unset: the draft's editors. */
+      governance?: ReleaseApproval.Governance
     },
   ): Promise<{ ok: true; record: AgentStore.VersionRecord } | { ok: false; cause: unknown }> {
+    const governance =
+      meta.governance ??
+      (await releaseRule.contributorsOfDraft(spec.id, meta.expectedRevision ?? specRevisions.get(spec.id), meta.author))
+    // Publishing is not an approval, so for a shared agent under enforcement it never makes a version live by itself.
+    const wanted = meta.promote && (!releaseRule.held(spec.id) || ReleaseApproval.approved(governance))
     let record: AgentStore.VersionRecord
     try {
       record = await deps.store.publish(spec.id, {
         author: meta.author,
         changelog: meta.changelog,
         release: meta.release,
+        governance,
         ...(meta.expectedRevision === undefined ? {} : { expectedRevision: meta.expectedRevision }),
       })
     } catch (cause) {
@@ -187,9 +200,9 @@ export function create(deps: Input) {
     const labels = { ...(agentLabels.get(spec.id) ?? {}), latest: record.version }
     agentLabels.set(spec.id, labels)
     // A guarded `production` moves only through `promoteAgent`, on evidence.
-    const policy = meta.promote ? await deps.store.releasePolicy(spec.id) : undefined
+    const policy = wanted ? await deps.store.releasePolicy(spec.id) : undefined
     const promote =
-      meta.promote && !(policy && ReleaseGate.guards(policy, "production", agentRouting.get(spec.id)?.production ?? 0))
+      wanted && !(policy && ReleaseGate.guards(policy, "production", agentRouting.get(spec.id)?.production ?? 0))
     if (promote) {
       try {
         const target = await deps.store.promote(spec.id, "production", record.version, { actor: meta.author })
@@ -209,7 +222,8 @@ export function create(deps: Input) {
       hash: record.hash,
       actor: meta.author,
     })
-    await deps.agentRecords.published(spec.id)
+    // A looser risk tier waits for a release, which an unapproved version is not.
+    if (releaseRule.runnable(spec.id, record.version)) await deps.agentRecords.published(spec.id)
     if (promote && previousProduction !== record.version) {
       const action =
         previousProduction !== undefined && record.version < previousProduction ? "rolled_back" : "promoted"
@@ -247,7 +261,7 @@ export function create(deps: Input) {
     const latest = latestVersionOfAgent(id)
     if (latest && latest.hash === Hash.agent(spec) && latest.release?.digest === frozen.release.digest) {
       // The definition did not change, but a looser tier still waits for this release.
-      await deps.agentRecords.published(spec.id)
+      if (releaseRule.runnable(spec.id, latest.version)) await deps.agentRecords.published(spec.id)
       return { version: agentVersion(latest) }
     }
     const failed = dependentFailure(id, spec, publishLabels())
@@ -290,6 +304,9 @@ export function create(deps: Input) {
           { path: ["version"], message: `Agent '${specs.get(id)!.name}' has no published version ${input.version}` },
         ],
       }
+    const routes = (input.weight ?? agentRouting.get(id)?.[label] ?? 0) > 0
+    const blocked = label === "production" || routes ? releaseRule.refusal(id, versionTarget(target)) : undefined
+    if (blocked) return { errors: [{ path: ["version"], message: blocked }] }
     const current = agentLabels.get(id)?.[label]
     const gate = await releaseGate(id, label, input, target, policy, actor)
     if ("errors" in gate || "conflict" in gate) return gate
@@ -348,6 +365,96 @@ export function create(deps: Input) {
     }
     return promoted
   }
+
+  /**
+   * Approves or rejects one published version from the approval queue. This is how a direct publish, and a version
+   * published before approvals existed, is decided.
+   */
+  async function decideVersion(
+    id: string,
+    version: number,
+    action: "approve" | "reject",
+    note: string | null,
+    actor: Auth.Actor,
+  ): Promise<{ errors: FieldError[] } | undefined | Record<string, never>> {
+    Access.requireDecide(actor)
+    if (!specs.has(id)) return undefined
+    await reloadAgentReleases(id)
+    const record = versionRecordOfAgent(id, version)
+    if (!record) return undefined
+    const reject = (message: string) => ({ errors: [{ path: ["version"], message }] })
+    if (!record.release) return reject(`Version ${version} must be published again before it can be approved`)
+    if (ReleaseApproval.approved(record.governance)) return reject(`Version ${version} is already approved`)
+    const contributors = releaseRule.contributorsOf(record)
+    const decision = {
+      by: actor.id,
+      byName: actor.name,
+      at: new Date().toISOString(),
+      note,
+      source: "queue" as const,
+    }
+    const {
+      approval: _approval,
+      rejection: _rejection,
+      ...held
+    } = record.governance ?? {
+      contributors,
+      incomplete: true,
+    }
+    if (action === "approve") {
+      // A version from before approvals existed is confirmed by an admin.
+      if (!record.governance) Access.requireAdmin(actor)
+      if (contributors.includes(actor.id)) {
+        await recordConfig("config.agent.approval_refused", actor.id, id, version, record.hash, contributors)
+        throw new Access.ForbiddenError(ReleaseApproval.CONTRIBUTOR_REFUSAL)
+      }
+    }
+    const saved = await deps.store.decideVersion(id, version, {
+      ...held,
+      ...(action === "approve" ? { approval: decision } : { rejection: decision }),
+    })
+    if (!saved) return reject(`Version ${version} is already approved`)
+    await reloadAgentReleases(id)
+    refresh()
+    await recordConfig(
+      action === "approve" ? "config.agent.approved" : "config.agent.rejected",
+      actor.id,
+      id,
+      version,
+      record.hash,
+      contributors,
+    )
+    if (action === "reject") return {}
+    await deps.agentRecords.published(id)
+    // Approving a newer publish releases it, as approving a change request does. Confirming moves nothing.
+    const production = agentLabels.get(id)?.production
+    if (!record.governance || !autoPromote() || (production ?? 0) >= version) return {}
+    const policy = await deps.store.releasePolicy(id)
+    if (policy && ReleaseGate.guards(policy, "production", agentRouting.get(id)?.production ?? 0)) return {}
+    if (dependentFailure(id, record.spec, ["production"])) return {}
+    const promoted = await deps.store.promote(id, "production", version, { actor: actor.id })
+    agentLabels.set(id, { ...(agentLabels.get(id) ?? {}), [promoted.label]: promoted.version })
+    refresh()
+    await emitWebhook({
+      event: "agent.promoted",
+      action: "promoted",
+      itemID: id,
+      kind: "agent",
+      name: specs.get(id)!.name,
+      version,
+      label: "production",
+      hash: record.hash,
+      actor: actor.id,
+      ...(production === undefined ? {} : { from: production }),
+    })
+    return {}
+  }
+
+  const versionTarget = (record: AgentStore.VersionRecord) => ({
+    kind: "version" as const,
+    version: record.version,
+    hash: record.hash,
+  })
 
   /**
    * What `promoteAgent` rechecks just before it writes: the actor, the label's current target, the candidate's digest
@@ -567,5 +674,19 @@ export function create(deps: Input) {
     return { ...agentVersionSummary(record), spec: structuredClone(record.spec) }
   }
 
-  return { releases, agents, autoPromote, publishLabels, publishVersionFor, reloadAgentReleases }
+  return {
+    releases,
+    agents,
+    autoPromote,
+    publishLabels,
+    publishVersionFor,
+    reloadAgentReleases,
+    decideVersion: (
+      id: string,
+      version: number,
+      action: "approve" | "reject",
+      note: string | null,
+      actor: Auth.Actor,
+    ) => serialize(() => decideVersion(id, version, action, note, actor)),
+  }
 }

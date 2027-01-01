@@ -111,6 +111,7 @@ async function setup(adapter: keyof typeof adapters) {
   const identity = IdentityStore.memory()
   const stores = await adapters[adapter]()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

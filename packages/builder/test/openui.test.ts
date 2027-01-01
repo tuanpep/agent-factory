@@ -71,6 +71,7 @@ describe("OpenUI compile", () => {
     const config = await Config.load({ directory })
     const scripted = ScriptedModel.create([{ text: `\`\`\`openui\n${DASHBOARD}\n\`\`\`` }])
     const builder = await Builder.create(config, {
+      newInstallMode: "observe",
       agents: AgentStore.memory(),
       registry: RegistryStore.memory(),
       files: FileStore.memory(),

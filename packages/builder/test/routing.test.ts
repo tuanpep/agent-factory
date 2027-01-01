@@ -113,6 +113,7 @@ async function setup() {
   const builders: Builder.Info[] = []
   const open = async (dies = false) => {
     const builder = await Builder.create(config, {
+      newInstallMode: "observe",
       ...stores,
       runs: dies ? { ...runs, heartbeat: (owner: string) => runs.heartbeat(owner, 0) } : runs,
       env: {},

@@ -94,6 +94,7 @@ async function started() {
   const identity = IdentityStore.memory()
   const files = FileStore.memory()
   const application = await Server.compose(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),

@@ -86,7 +86,8 @@ test("a run that used read_file and was interrupted by the upgrade is recovered"
     runs: Store.memory(),
   }
   const config = await Config.load({ directory })
-  const boot = () => Builder.create(config, { ...stores, native: { workspaceDir }, model: scripted.model })
+  const boot = () =>
+    Builder.create(config, { newInstallMode: "observe", ...stores, native: { workspaceDir }, model: scripted.model })
   const first = await boot()
   const files = await publishNative(first, { name: "files", tools: ["read_file"] })
   const created = await first.agents.create(

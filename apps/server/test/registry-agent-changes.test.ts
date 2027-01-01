@@ -30,6 +30,7 @@ async function setup() {
   const files = FileStore.memory()
   const identity = IdentityStore.memory()
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     secretStore: SecretStore.memory(),
@@ -108,9 +109,9 @@ test("registry maintainers and change requests review, publish and rebase", asyn
   expect(prompt.maintainers).toMatchObject([{ id: ctx.admin.account.id }])
 
   // Only maintainers or admins may replace maintainers.
-  await expect(
-    bob.client.registry.maintainers(prompt.id, { maintainers: [bob.account.id] }),
-  ).rejects.toMatchObject({ status: 403 })
+  await expect(bob.client.registry.maintainers(prompt.id, { maintainers: [bob.account.id] })).rejects.toMatchObject({
+    status: 403,
+  })
   await expect(ctx.admin.client.registry.maintainers(prompt.id, { maintainers: [] })).rejects.toMatchObject({
     status: 400,
   })
@@ -132,9 +133,9 @@ test("registry maintainers and change requests review, publish and rebase", asyn
     }),
   ).rejects.toMatchObject({ status: 403 })
   await expect(bob.client.registry.publish(prompt.id, {})).rejects.toMatchObject({ status: 403 })
-  await expect(
-    bob.client.registry.promote(prompt.id, "production", { version: 1 }),
-  ).rejects.toMatchObject({ status: 403 })
+  await expect(bob.client.registry.promote(prompt.id, "production", { version: 1 })).rejects.toMatchObject({
+    status: 403,
+  })
 
   // A maintainer may edit, publish and move labels.
   const updated = await alice.client.registry.update(prompt.id, {
@@ -204,9 +205,9 @@ test("registry maintainers and change requests review, publish and rebase", asyn
     .catch((cause: unknown) => cause)
   expect(stale).toMatchObject({ status: 409, fields: [{ path: ["expectedRevision"] }], current: { revision: 2 } })
 
-  await expect(
-    alice.client.registry.submitChange(prompt.id, opened.id, { expectedRevision: 2 }),
-  ).rejects.toMatchObject({ status: 403 })
+  await expect(alice.client.registry.submitChange(prompt.id, opened.id, { expectedRevision: 2 })).rejects.toMatchObject(
+    { status: 403 },
+  )
   const submitted = await bob.client.registry.submitChange(prompt.id, opened.id, {
     expectedRevision: 2,
     note: "Please review",
@@ -215,9 +216,9 @@ test("registry maintainers and change requests review, publish and rebase", asyn
     state: "submitted",
     review: { state: "pending", changeID: opened.id, revision: 2, submitterID: bob.account.id, note: "Please review" },
   })
-  await expect(
-    bob.client.registry.approveChange(prompt.id, opened.id, { expectedRevision: 2 }),
-  ).rejects.toMatchObject({ status: 403 })
+  await expect(bob.client.registry.approveChange(prompt.id, opened.id, { expectedRevision: 2 })).rejects.toMatchObject({
+    status: 403,
+  })
   const approved = await alice.client.registry.approveChange(prompt.id, opened.id, {
     expectedRevision: 2,
     note: "Looks good",
@@ -378,9 +379,7 @@ test("agent maintainers gate writes and change requests review then publish", as
   ])
 
   // Non-maintainers cannot save, publish or move labels.
-  await expect(
-    bob.client.agent.saveDraft(agent.id, { ...agent, prompt: "No." }),
-  ).rejects.toMatchObject({ status: 403 })
+  await expect(bob.client.agent.saveDraft(agent.id, { ...agent, prompt: "No." })).rejects.toMatchObject({ status: 403 })
   await expect(bob.client.agent.publish(agent.id, {})).rejects.toMatchObject({ status: 403 })
   await expect(bob.client.agent.promote(agent.id, "production", { version: 1 })).rejects.toMatchObject({
     status: 403,
@@ -388,9 +387,9 @@ test("agent maintainers gate writes and change requests review then publish", as
 
   // Non-maintainers cannot list, read or open agent change requests.
   await expect(bob.client.agent.changes(agent.id)).rejects.toMatchObject({ status: 403 })
-  await expect(
-    bob.client.agent.change(agent.id, "crq_00000000-0000-7000-8000-000000000001"),
-  ).rejects.toMatchObject({ status: 403 })
+  await expect(bob.client.agent.change(agent.id, "crq_00000000-0000-7000-8000-000000000001")).rejects.toMatchObject({
+    status: 403,
+  })
   await expect(bob.client.agent.openChange(agent.id, { baseVersion: 1 })).rejects.toMatchObject({ status: 403 })
 
   const draft = await alice.client.agent.saveDraft(agent.id, { ...agent, prompt: "Two." })
@@ -435,15 +434,13 @@ test("agent maintainers gate writes and change requests review then publish", as
     title: "Even better prompt",
   })
   expect(edited).toMatchObject({ revision: 2, title: "Even better prompt", spec: { prompt: "Three." } })
-  await expect(
-    bob.client.agent.submitChange(agent.id, opened.id, { expectedRevision: 2 }),
-  ).resolves.toMatchObject({
+  await expect(bob.client.agent.submitChange(agent.id, opened.id, { expectedRevision: 2 })).resolves.toMatchObject({
     state: "submitted",
     review: { state: "pending", changeID: opened.id, revision: 2, submitterID: bob.account.id },
   })
-  await expect(
-    bob.client.agent.approveChange(agent.id, opened.id, { expectedRevision: 2 }),
-  ).rejects.toMatchObject({ status: 403 })
+  await expect(bob.client.agent.approveChange(agent.id, opened.id, { expectedRevision: 2 })).rejects.toMatchObject({
+    status: 403,
+  })
   const approved = await alice.client.agent.approveChange(agent.id, opened.id, {
     expectedRevision: 2,
     note: "Looks good",

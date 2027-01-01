@@ -24,6 +24,7 @@ const secretKeyring = {
 async function setup(providers: ProviderStore.Store, secretStore: SecretStore.Store) {
   const directory = await mkdtemp(path.join(tmpdir(), "xone-refresh-"))
   const builder = await Builder.create(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),

@@ -488,6 +488,7 @@ async function setup(
   const knowledgeStore = options.knowledgeStore ?? KnowledgeStore.memory()
   const artifacts = Artifacts.create({ store: ArtifactStore.memory(), files, writes: true })
   const builder = await Builder.create(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files,

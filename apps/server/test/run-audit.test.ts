@@ -40,8 +40,7 @@ async function expense() {
   const run = await ctx.launch()
   const asked = async (count: number) => {
     const events = await ctx.follow(run.id, {
-      until: (event) =>
-        event.type === "permission.asked" && event.request.arguments === `{"amount":${count}}`,
+      until: (event) => event.type === "permission.asked" && event.request.arguments === `{"amount":${count}}`,
     })
     const last = events.at(-1)
     if (last?.type !== "permission.asked") throw new Error("No approval was asked for")
@@ -142,10 +141,7 @@ describe("the audit of one expense", () => {
 
   test("usage a provider did not report is missing or partial, never zero", async () => {
     const silent = { input: 0, output: 0, total: 0 }
-    const ctx = await setup([
-      { text: "Checked." },
-      { text: "Checked.", usage: silent },
-    ])
+    const ctx = await setup([{ text: "Checked." }, { text: "Checked.", usage: silent }])
     const agent = await ctx.admin.client.agent.create({ name: "plain", prompt: "Answer." })
     const ask = async () => {
       const run = await ctx.requester.client.run.create({ task: "Say something.", agentID: agent.id })
@@ -184,9 +180,7 @@ describe("who may read it", () => {
       await expect(other.client.run.auditExport(id)).rejects.toMatchObject({ status: 404 })
     }
     await expect(ctx.requester.client.run.audit("run_missing")).rejects.toMatchObject({ status: 404 })
-    await expect(
-      Client.create({ baseUrl: ctx.url }).run.auditExport(run.id),
-    ).rejects.toMatchObject({ status: 401 })
+    await expect(Client.create({ baseUrl: ctx.url }).run.auditExport(run.id)).rejects.toMatchObject({ status: 401 })
   })
 
   test("an export after access was revoked answers by the new permissions", async () => {

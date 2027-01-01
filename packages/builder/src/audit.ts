@@ -116,6 +116,7 @@ export async function config(store: AuditStore.Store, query: Audit.ConfigQuery =
     target: record.target,
     version: record.version,
     hash: record.hash,
+    ...(record.contributors ? { contributors: record.contributors } : {}),
   }))
   return { generatedAt: new Date().toISOString(), items, truncated }
 }

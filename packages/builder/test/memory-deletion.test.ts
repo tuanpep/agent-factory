@@ -56,6 +56,7 @@ async function setup(open: Opener, options: { shared?: Memory.SharedAccess } = {
   const { store, dispose } = await open()
   const runs = Store.memory()
   const builder = await Builder.create(await Config.load({ directory }), {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     files: FileStore.memory(),

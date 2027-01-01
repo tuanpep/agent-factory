@@ -965,10 +965,7 @@ function patternScan(
   const flags = spec.caseSensitive ? "g" : "gi"
   const cutWindow = final
     ? window.length
-    : matchers.reduce(
-        (cut, matcher) => Math.min(cut, window.length - matcher.width - matcher.after + 1),
-        window.length,
-      )
+    : matchers.reduce((cut, matcher) => Math.min(cut, window.length - matcher.width - matcher.after + 1), window.length)
   const ranges: Range[] = []
   for (const matcher of matchers) {
     const expression = new RegExp(matcher.source, flags)
@@ -995,8 +992,7 @@ function piiScan(spec: Contract.PiiSpec, window: string, offset: number, final: 
     for (const type of spec.types) {
       if (type === "email") continue
       for (const shape of PII_SHAPES[type]) {
-        if (Number.isFinite(shape.width))
-          cutWindow = Math.min(cutWindow, window.length - shape.width - shape.after + 1)
+        if (Number.isFinite(shape.width)) cutWindow = Math.min(cutWindow, window.length - shape.width - shape.after + 1)
       }
     }
   }
@@ -1043,8 +1039,7 @@ function secretsScan(
     }
     if (spec.formats.includes("aws")) {
       for (const shape of SECRET_SHAPES.aws) {
-        if (Number.isFinite(shape.width))
-          cutWindow = Math.min(cutWindow, window.length - shape.width - shape.after + 1)
+        if (Number.isFinite(shape.width)) cutWindow = Math.min(cutWindow, window.length - shape.width - shape.after + 1)
       }
     }
     if (spec.formats.includes("private_key")) {

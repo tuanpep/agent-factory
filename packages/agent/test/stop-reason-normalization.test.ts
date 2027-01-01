@@ -199,9 +199,7 @@ describe("provider stop reasons", () => {
       const info = runInfo()
       const stored = Event.Info.parse({ ...step, runID: info.id, seq: 1, time: info.createdAt })
       const view = RunTimeline.apply(RunTimeline.fromInfo(info), stored)
-      expect(view.trace).toContainEqual(
-        expect.objectContaining({ kind: "thought", step: 1, text: "Let me look." }),
-      )
+      expect(view.trace).toContainEqual(expect.objectContaining({ kind: "thought", step: 1, text: "Let me look." }))
       expect(view.typing).toBeNull()
     } finally {
       server.stop(true)

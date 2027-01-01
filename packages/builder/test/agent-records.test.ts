@@ -51,6 +51,7 @@ const service = {
 
 async function setup(
   options: {
+    newInstallMode?: "observe" | "enforce"
     agents?: AgentStore.Store
     registry?: RegistryStore.Store
     records?: AgentRecordStore.Store
@@ -70,6 +71,7 @@ async function setup(
   const registry = options.registry ?? RegistryStore.memory()
   const records = options.records ?? AgentRecordStore.memory()
   const builder = await Builder.create(config, {
+    newInstallMode: options.newInstallMode ?? "observe",
     agents,
     registry,
     files: FileStore.memory(),
@@ -94,6 +96,7 @@ async function setup(
 describe("agent records", () => {
   test("a new install starts governance in enforce and stores a record for each new agent", async () => {
     await using ctx = await setup({
+      newInstallMode: "enforce",
       accounts: [{ ...admin, disabled: false }],
     })
     expect(ctx.builder.settings.get().governance.mode).toBe("enforce")
@@ -290,6 +293,7 @@ describe("agent records", () => {
       admin,
     )
     if (!("spec" in created)) throw new Error(JSON.stringify(created))
+    await ctx.builder.settings.update({ ...ctx.builder.settings.get(), governance: { mode: "enforce" } })
     const before = ctx.builder.agentRecords.get(created.spec.id, admin)!
     const tightened = await ctx.builder.agentRecords.setTier(
       created.spec.id,
@@ -311,6 +315,10 @@ describe("agent records", () => {
     expect(report?.pendingRelease).toBe(true)
     const published = await ctx.builder.agents.publish(created.spec.id, {}, admin)
     if (!published || !("version" in published)) throw new Error(JSON.stringify(published))
+    // Publishing is not a release under enforcement: the looser tier waits for a second person.
+    expect(ctx.builder.agentRecords.get(created.spec.id, admin)?.liveTier).toBe("read-only")
+    const second = { ...admin, id: Id.create("user"), name: "Second" }
+    await ctx.builder.approvals.approve(`${created.spec.id}.${published.version.version}`, {}, second)
     expect(ctx.builder.agentRecords.get(created.spec.id, admin)).toMatchObject({
       riskTier: "assisted",
       liveTier: "assisted",

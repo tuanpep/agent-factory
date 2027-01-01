@@ -172,6 +172,7 @@ async function world(kind: "memory" | "postgres", wrap: (runs: Store.Store) => S
 
   const listen = async (overrides: Partial<Stores>) => {
     const application = await Server.compose(project.config, {
+      newInstallMode: "observe",
       ...shared,
       ...overrides,
       identity,

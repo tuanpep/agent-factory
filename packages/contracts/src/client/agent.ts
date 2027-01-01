@@ -208,6 +208,8 @@ export function create({ send, read }: ClientTransport.Transport) {
           Api.routes.agent.tierRecord.response,
         ),
       tierObserve: async () => read(await send(Api.routes.agent.tierObserve), Api.routes.agent.tierObserve.response),
+      releaseObserve: async () =>
+        read(await send(Api.routes.agent.releaseObserve), Api.routes.agent.releaseObserve.response),
       confirmRecord: async (agentID: string, input: z.input<typeof Api.routes.agent.confirmRecord.body>) =>
         read(
           await send(Api.routes.agent.confirmRecord, { params: { agentID }, body: input }),

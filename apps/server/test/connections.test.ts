@@ -138,6 +138,7 @@ async function setup(
   const env: Record<string, string | undefined> = { ...(options.env ?? {}) }
   const scripted = ScriptedModel.create(options.script ?? [])
   const application = await Server.compose(config, {
+    newInstallMode: "observe",
     agents: AgentStore.memory(),
     registry: RegistryStore.memory(),
     toolboxes: ToolboxStore.memory(),

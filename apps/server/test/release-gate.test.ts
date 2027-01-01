@@ -107,6 +107,7 @@ async function serve(stores: Stores, identity = IdentityStore.memory()) {
   const scripted = behaving()
   const files = FileStore.memory()
   const application = await Server.compose(project.config, {
+    newInstallMode: "observe",
     ...stores,
     identity,
     files,
