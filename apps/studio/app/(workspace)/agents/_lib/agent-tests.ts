@@ -48,6 +48,37 @@ export function emptyCaseDraft(): CaseDraft {
   };
 }
 
+/** The short form of a case: a question, and what the answer should and should not say. */
+export type SimpleCase = {
+  question: string;
+  contains: string;
+  excludes: string;
+  refuses: boolean;
+};
+
+export function emptySimpleCase(): SimpleCase {
+  return { question: "", contains: "", excludes: "", refuses: false };
+}
+
+export function simpleCaseDraft(value: SimpleCase): CaseDraft {
+  const assertions = [
+    { type: "finished_ok" },
+    ...(value.contains.trim()
+      ? [{ type: "answer_contains", text: value.contains.trim() }]
+      : []),
+    ...(value.excludes.trim()
+      ? [{ type: "answer_not_contains", text: value.excludes.trim() }]
+      : []),
+    ...(value.refuses ? [{ type: "refused" }] : []),
+  ];
+  return {
+    ...emptyCaseDraft(),
+    name: value.question.trim().replace(/\s+/g, " ").slice(0, 60),
+    task: value.question,
+    assertionsText: JSON.stringify(assertions, null, 2),
+  };
+}
+
 export function draftFromCase(
   entry: AgentTest.Case | AgentTest.CaseInput,
 ): CaseDraft {

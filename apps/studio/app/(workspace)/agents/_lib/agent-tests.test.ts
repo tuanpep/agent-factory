@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   assertionSummary,
@@ -9,6 +9,7 @@ import {
   runAgentTestCase,
   toCandidate,
   toCaseInput,
+  simpleCaseDraft,
 } from "./agent-tests";
 
 const AGENT_ID = "agt_01900000-0000-7000-8000-000000000004";
@@ -217,5 +218,23 @@ it("reads a conversation as JSON and leaves it out when empty", () => {
   });
   expect(toCaseInput({ ...draft, conversationText: "{}" }, messages)).toEqual({
     issues: { conversation: messages.conversationInvalid },
+  });
+});
+
+describe("simpleCaseDraft", () => {
+  it("makes a case from a question and what the answer should say", () => {
+    const draft = simpleCaseDraft({
+      question: "How long do refunds take?",
+      contains: " 30 days ",
+      excludes: "",
+      refuses: false,
+    });
+    expect(draft.name).toBe("How long do refunds take?");
+    expect(JSON.parse(draft.assertionsText)).toEqual([
+      { type: "finished_ok" },
+      { type: "answer_contains", text: "30 days" },
+    ]);
+    const found = toCaseInput(draft, messages);
+    expect("input" in found).toBe(true);
   });
 });

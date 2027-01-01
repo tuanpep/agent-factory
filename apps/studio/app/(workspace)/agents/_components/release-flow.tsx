@@ -6,9 +6,11 @@ import { useTranslations } from "next-intl";
 import { useCallback, useState } from "react";
 
 import { ConfirmModal } from "@/app/_components/confirm-modal";
+import { useOptionalAuth } from "@/app/_components/auth/auth-context";
 import { client } from "@/app/_lib/client";
 import { errorMessage, isConflict } from "@/app/_lib/errors";
 import { invalidate, useAction, useResource } from "@/app/_lib/use-request";
+import { isBuilder } from "@/app/_lib/workspace-scope";
 import {
   fetchAgentDraft,
   fetchAgentVersions,
@@ -77,7 +79,15 @@ export function useReleaseFlow({
     guarded: Boolean(policy.data?.policy?.labels.includes("production")),
   });
   // Unknown settings read as off: the button then promises less than it may do.
+  const user = useOptionalAuth()?.user;
+  // A builder's publish is a submission: someone else approves it before it serves anyone.
+  const submits = user !== undefined && isBuilder(user);
+  const awaitingApproval = Boolean(
+    versions.data?.find((entry) => entry.version === state.latest)
+      ?.awaitingApproval,
+  );
   const publishGoesLive =
+    !submits &&
     settings.data?.registry.autoPromote !== false &&
     settings.data !== undefined &&
     !state.guarded;
@@ -144,6 +154,8 @@ export function useReleaseFlow({
     state,
     nextVersion,
     publishGoesLive,
+    submits,
+    awaitingApproval,
     pending: action.pending,
     refresh,
     openPublish: () => open("publish"),
@@ -171,9 +183,11 @@ export function ReleaseDialogs({
       {flow.error}
     </Alert>
   );
-  const publishLabel = publishGoesLive
-    ? t("workbench.publishLive")
-    : t("workbench.publish", { version: nextVersion });
+  const publishLabel = flow.submits
+    ? t("workbench.submit", { version: nextVersion })
+    : publishGoesLive
+      ? t("workbench.publishLive")
+      : t("workbench.publish", { version: nextVersion });
   const makeLiveLabel = t("workbench.makeLive", { version: state.latest ?? 0 });
   return (
     <>
@@ -181,18 +195,24 @@ export function ReleaseDialogs({
         opened={flow.dialog === "publish"}
         onClose={flow.close}
         onConfirm={flow.publish}
-        title={t("workbench.publishTitle", { version: nextVersion })}
+        title={
+          flow.submits
+            ? t("workbench.submit", { version: nextVersion })
+            : t("workbench.publishTitle", { version: nextVersion })
+        }
         confirmLabel={publishLabel}
         color="brand"
         pending={flow.pending}
       >
         <Stack gap="sm">
           <Text size="sm">
-            {publishGoesLive
-              ? t("workbench.effect.publishLive")
-              : state.guarded
-                ? t("workbench.effect.publishGuarded")
-                : t("workbench.effect.publish")}
+            {flow.submits
+              ? t("workbench.effect.submit")
+              : publishGoesLive
+                ? t("workbench.effect.publishLive")
+                : state.guarded
+                  ? t("workbench.effect.publishGuarded")
+                  : t("workbench.effect.publish")}
           </Text>
           <Textarea
             label={t("changelog.label")}

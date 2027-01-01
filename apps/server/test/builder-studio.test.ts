@@ -96,7 +96,7 @@ async function toolbox(
   const created = await ctx.admin.client.toolbox.create({
     name,
     prefix: name,
-    sources: [{ type: "native", tools: [tool] }],
+    sources: [{ type: "native", tools: [tool as "read_file"] }],
   })
   const published = await ctx.admin.client.toolbox.publish(created.id, {})
   await ctx.admin.client.toolbox.maintainers(created.id, {

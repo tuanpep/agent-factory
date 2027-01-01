@@ -23,6 +23,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 
 import { useReadOnlyHint } from "@/app/_components/auth/admin-only";
+import { isBuilder } from "@/app/_lib/workspace-scope";
 import { useOptionalAuth } from "@/app/_components/auth/auth-context";
 import { ConfirmModal } from "@/app/_components/confirm-modal";
 import { MaintainersPanel } from "@/app/_components/maintainers-panel";
@@ -52,6 +53,7 @@ import { AgentRelease } from "./agent-release";
 import { AgentRuns } from "./agent-runs";
 import { BasicsSection, ModelSection } from "./agent-sections";
 import { AgentTestPanel } from "./agent-test-panel";
+import { RefinePanel } from "./refine-panel";
 import { BuildTab, useBuildSections } from "./build-tab";
 import { EffectiveConfiguration } from "./effective-configuration";
 import { McpPanel } from "./mcp-panel";
@@ -102,6 +104,7 @@ export function AgentEditor({
   const id = detail?.spec.id ?? draftRecord?.agentID;
   const versioned = detail !== undefined;
   const admin = user.role === "admin";
+  const builder = "email" in user && isBuilder(user);
   const readOnlyHint = useReadOnlyHint(user, t("readOnlyHint"));
   const wide = useMediaQuery("(min-width: 75em)") ?? false;
   const requested = parseAgentEditorTab(searchParams.get("tab"), versioned);
@@ -363,7 +366,11 @@ export function AgentEditor({
       ? t("workbench.status.nothingLive")
       : t("workbench.status.live", { published: state.live }),
     ...(state.latest !== undefined && state.latest !== state.live
-      ? [t("workbench.status.waiting", { version: state.latest })]
+      ? [
+          flow.awaitingApproval
+            ? t("workbench.status.awaiting", { version: state.latest })
+            : t("workbench.status.waiting", { version: state.latest }),
+        ]
       : []),
     ...(state.draftAhead ? [t("workbench.status.draftChanges")] : []),
     ...(guard.dirty ? [t("workbench.status.unsaved")] : []),
@@ -381,14 +388,16 @@ export function AgentEditor({
     }
     if (state.action === "publish") {
       return {
-        label: flow.publishGoesLive
-          ? t("workbench.publishLive")
-          : t("workbench.publish", { version: flow.nextVersion }),
+        label: flow.submits
+          ? t("workbench.submit", { version: flow.nextVersion })
+          : flow.publishGoesLive
+            ? t("workbench.publishLive")
+            : t("workbench.publish", { version: flow.nextVersion }),
         onClick: flow.openPublish,
         disabled: blocked || serverErrors.length > 0,
       };
     }
-    if (state.action === "makeLive") {
+    if (state.action === "makeLive" && !flow.awaitingApproval) {
       return {
         label: t("workbench.makeLive", { version: state.latest! }),
         onClick: flow.openMakeLive,
@@ -454,16 +463,27 @@ export function AgentEditor({
     content,
   });
   const build = (
-    <BuildTab
-      sections={sections}
-      counts={counts}
-      fields={fieldsProps}
-      items={items}
-      agents={agents}
-      toolboxes={toolboxes}
-      providers={providers}
-      selfID={id}
-    />
+    <Stack gap="md">
+      {!readOnly && (admin || builder) && (
+        <RefinePanel
+          draft={draft}
+          provider={draft.provider ?? providers[0]?.id}
+          toolboxes={toolboxes}
+          disabled={pending}
+          onApply={update}
+        />
+      )}
+      <BuildTab
+        sections={sections}
+        counts={counts}
+        fields={fieldsProps}
+        items={items}
+        agents={agents}
+        toolboxes={toolboxes}
+        providers={providers}
+        selfID={id}
+      />
+    </Stack>
   );
 
   const groups: WorkbenchTabs["groups"] = id
@@ -487,8 +507,8 @@ export function AgentEditor({
             t("workbench.sections.cases"),
             <AgentTestsPanel
               agentID={id}
-              // Only an admin may write or run saved cases.
-              readOnly={readOnly || !admin}
+              // Admins and the workspace's builders write and run saved cases.
+              readOnly={readOnly || !(admin || builder)}
               draftBlocker={testBlocker}
             />,
           ),

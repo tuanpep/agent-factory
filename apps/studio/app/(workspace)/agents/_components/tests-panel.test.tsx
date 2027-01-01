@@ -177,6 +177,7 @@ it("lists cases, creates one, runs against draft and shows per-assertion results
 
   fireEvent.click(screen.getByRole("button", { name: "Add test case" }));
   const form = screen.getByText("New test case").closest("div")!;
+  fireEvent.click(within(form).getByRole("switch", { name: "All options" }));
   fireEvent.change(within(form).getByLabelText("Name"), {
     target: { value: "happy-path" },
   });

@@ -823,7 +823,8 @@
         "time": "Thời điểm",
         "id": "Mã tác động",
         "finding": "Xác minh sau đó",
-        "run": "Lượt chạy được ủy quyền"
+        "run": "Lượt chạy được ủy quyền",
+        "why": "Vì sao có công cụ này?"
       },
       "origins": {
         "chat": "Chat",
@@ -911,6 +912,10 @@
         "hide": "Ẩn thông báo lỗi",
         "hint": "Nội dung này có thể trích lại yêu cầu. Nó không nằm trong bản xuất kiểm toán.",
         "empty": "Không có thông báo lỗi nào được lưu."
+      },
+      "why": {
+        "toolbox": "Agent dùng bộ công cụ {name} (phiên bản {version})",
+        "platform": "Có sẵn trong nền tảng"
       }
     },
     "title": "Xuất kiểm toán",
@@ -1891,6 +1896,14 @@
           "agent_stopped": "Một lượt chạy không hoàn tất nên hội thoại dừng lại.",
           "unanswered": "Đã dừng ở lời gọi mà trường hợp không có câu trả lời."
         }
+      },
+      "simple": {
+        "question": "Câu hỏi để hỏi",
+        "contains": "Câu trả lời phải chứa",
+        "containsHint": "Để trống nếu chỉ cần kiểm tra lượt chạy hoàn tất.",
+        "excludes": "Câu trả lời không được chứa",
+        "refuses": "Agent phải từ chối yêu cầu này",
+        "detailed": "Tất cả tùy chọn"
       }
     },
     "completion": {
@@ -2301,7 +2314,8 @@
         "nothingLive": "Chưa có phiên bản nào được dùng",
         "waiting": "v{version} đã xuất bản, chưa được dùng",
         "draftChanges": "bản nháp có thay đổi",
-        "unsaved": "có thay đổi chưa lưu"
+        "unsaved": "có thay đổi chưa lưu",
+        "awaiting": "v{version} đang chờ phê duyệt"
       },
       "sections": {
         "instructions": "Chỉ dẫn",
@@ -2325,8 +2339,10 @@
         "publishLive": "Xuất bản sẽ đóng băng bản nháp cùng các thành phần thành phiên bản mới và đưa vào sử dụng. Lượt chạy mới dùng phiên bản này; lượt chạy đã nhận vẫn giữ phiên bản cũ.",
         "publish": "Xuất bản sẽ đóng băng bản nháp cùng các thành phần thành phiên bản mới. Phiên bản này chưa được dùng cho đến khi bạn đưa vào sử dụng.",
         "publishGuarded": "Xuất bản sẽ đóng băng bản nháp cùng các thành phần thành phiên bản mới. Production đang được bảo vệ: chỉ chuyển sau khi kiểm tra bản phát hành đạt.",
-        "makeLive": "Lượt chạy mới dùng phiên bản này. Lượt chạy đã nhận và phiên đã ghim giữ phiên bản của mình, và các hạn chế nền tảng được thêm sau đó vẫn áp dụng."
-      }
+        "makeLive": "Lượt chạy mới dùng phiên bản này. Lượt chạy đã nhận và phiên đã ghim giữ phiên bản của mình, và các hạn chế nền tảng được thêm sau đó vẫn áp dụng.",
+        "submit": "Khi gửi, bản nháp và các thành phần được cố định thành phiên bản mới. Phiên bản chỉ hoạt động sau khi một người khác phê duyệt."
+      },
+      "submit": "Gửi v{version} để phê duyệt"
     },
     "runs": {
       "title": "Lượt chạy gần đây",
@@ -2367,7 +2383,19 @@
       }
     },
     "taskList": "Danh sách công việc",
-    "taskListHint": "Cho phép tác nhân giữ một danh sách công việc cho mỗi cuộc trò chuyện. Người dùng có thể xem, sửa và xóa."
+    "taskListHint": "Cho phép tác nhân giữ một danh sách công việc cho mỗi cuộc trò chuyện. Người dùng có thể xem, sửa và xóa.",
+    "refine": {
+      "title": "Tinh chỉnh bằng hội thoại",
+      "description": "Hãy nói điều gì cần khác đi. Bạn nhận được một đề xuất để áp dụng vào trình soạn thảo; chưa có gì được lưu cho đến khi bạn lưu bản nháp.",
+      "request": "Cần thay đổi điều gì?",
+      "placeholder": "Ví dụ: trả lời ngắn gọn và tra cứu thêm chính sách đổi trả.",
+      "send": "Đề xuất thay đổi",
+      "apply": "Áp dụng vào trình soạn thảo",
+      "applied": "Đã áp dụng vào trình soạn thảo.",
+      "instructions": "Hướng dẫn: {text}",
+      "added": "Thêm: {names}",
+      "removed": "Bỏ: {names}"
+    }
   },
   "Toolboxes": {
     "title": "Bộ công cụ",

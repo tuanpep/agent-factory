@@ -824,7 +824,8 @@
         "time": "Time",
         "id": "Effect ID",
         "finding": "Later finding",
-        "run": "Delegated run"
+        "run": "Delegated run",
+        "why": "Why this tool?"
       },
       "origins": {
         "chat": "Chat",
@@ -912,6 +913,10 @@
         "hide": "Hide error message",
         "hint": "This text may quote the request. It is not part of the audit export.",
         "empty": "No error message was stored."
+      },
+      "why": {
+        "toolbox": "The agent includes toolbox {name} (version {version})",
+        "platform": "Built into the platform"
       }
     },
     "hint": "Toolbox tool calls from the audit trail, without arguments or outputs.",
@@ -1891,6 +1896,14 @@
         "action": "Generate drafts",
         "description": "A model writes draft cases from this agent's prompt and knowledge. A draft does nothing until you review and save it.",
         "documents": "Read excerpts from: {names}"
+      },
+      "simple": {
+        "question": "Question to ask",
+        "contains": "The answer should contain",
+        "containsHint": "Leave empty to check only that the run finishes.",
+        "excludes": "The answer should not contain",
+        "refuses": "The agent should refuse this",
+        "detailed": "All options"
       }
     },
     "completion": {
@@ -2301,7 +2314,8 @@
         "nothingLive": "Nothing is live yet",
         "waiting": "v{version} is published, not live",
         "draftChanges": "draft has changes",
-        "unsaved": "unsaved changes"
+        "unsaved": "unsaved changes",
+        "awaiting": "v{version} is waiting for approval"
       },
       "sections": {
         "instructions": "Instructions",
@@ -2325,8 +2339,10 @@
         "publishLive": "Publishing freezes the draft and its parts as a new version and makes it live. New runs use it; runs already accepted keep their version.",
         "publish": "Publishing freezes the draft and its parts as a new version. It is not live until you make it live.",
         "publishGuarded": "Publishing freezes the draft and its parts as a new version. Production is guarded: it moves only after a release check passes.",
-        "makeLive": "New runs use this version. Runs already accepted and pinned sessions keep their own, and platform restrictions added since still apply."
-      }
+        "makeLive": "New runs use this version. Runs already accepted and pinned sessions keep their own, and platform restrictions added since still apply.",
+        "submit": "Submitting freezes the draft and its parts as a new version. It goes live only after another person approves it."
+      },
+      "submit": "Submit v{version} for approval"
     },
     "runs": {
       "title": "Recent runs",
@@ -2367,7 +2383,19 @@
       }
     },
     "taskList": "Task list",
-    "taskListHint": "Let this agent keep a task list for each conversation. People can see, edit and clear it."
+    "taskListHint": "Let this agent keep a task list for each conversation. People can see, edit and clear it.",
+    "refine": {
+      "title": "Refine by conversation",
+      "description": "Say what should be different. You get a proposal to apply to the editor; nothing is saved until you save the draft.",
+      "request": "What should change?",
+      "placeholder": "For example: keep answers short and also search the returns policy.",
+      "send": "Propose a change",
+      "apply": "Apply to editor",
+      "applied": "Applied to the editor.",
+      "instructions": "Instructions: {text}",
+      "added": "Adds: {names}",
+      "removed": "Removes: {names}"
+    }
   },
   "Toolboxes": {
     "title": "Toolboxes",
