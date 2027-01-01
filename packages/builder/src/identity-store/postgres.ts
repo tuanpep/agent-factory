@@ -176,6 +176,9 @@ const STEPS = [
     CREATE INDEX oauth_request_expires ON oauth_request (expires_at);`,
   `ALTER TABLE account ADD COLUMN approver BOOLEAN NOT NULL DEFAULT false;
     UPDATE account SET approver = true WHERE role = 'admin';`,
+  // Null means never given or taken, as the memory adapter leaves it. Readers then decide from the role.
+  `ALTER TABLE account ALTER COLUMN approver DROP NOT NULL;
+    ALTER TABLE account ALTER COLUMN approver DROP DEFAULT;`,
 ]
 
 export const migration: Migrations.Plan = { scope: "identity", steps: STEPS }
@@ -206,7 +209,7 @@ interface AccountRow {
   service: boolean
   region: string | null
   agent_id: string | null
-  approver: boolean
+  approver: boolean | null
 }
 
 interface RunAsGrantRow {
@@ -381,7 +384,7 @@ function readAccount(row: AccountRow): Account {
     email: row.email,
     name: row.name,
     role: Auth.Role.parse(row.role),
-    approver: row.approver === true,
+    ...(row.approver === null ? {} : { approver: row.approver }),
     passwordHash: row.password_hash,
     disabled: row.disabled,
     ...(row.service ? { service: true } : {}),
@@ -580,7 +583,7 @@ export function connect(sql: SQL): Store {
         (id, email, name, role, approver, password_hash, disabled, service, created_at, updated_at,
           mfa_secret, mfa_pending_secret, mfa_recovery_codes, mfa_last_used_step, passkeys, region, agent_id)
         VALUES (${account.id}, ${account.email}, ${account.name}, ${account.role},
-          ${account.approver ?? account.role === "admin"}, ${account.passwordHash},
+          ${account.approver ?? null}, ${account.passwordHash},
           ${account.disabled}, ${account.service === true}, ${account.createdAt}::timestamptz,
           ${account.updatedAt}::timestamptz,
           ${mfa.secret}, ${mfa.pending}, ${mfa.recovery}::text::jsonb, ${mfa.lastStep},
@@ -591,7 +594,7 @@ export function connect(sql: SQL): Store {
       const passkeys = passkeyValues(account)
       await sql`UPDATE account SET
         email = ${account.email}, name = ${account.name}, role = ${account.role},
-        approver = ${account.approver ?? account.role === "admin"},
+        approver = ${account.approver ?? null},
         password_hash = ${account.passwordHash}, disabled = ${account.disabled},
         service = ${account.service === true},
         mfa_secret = ${mfa.secret}, mfa_pending_secret = ${mfa.pending},
@@ -616,7 +619,7 @@ export function connect(sql: SQL): Store {
       await Database.transaction(sql, async (tx) => {
         await tx`UPDATE account SET
           email = ${account.email}, name = ${account.name}, role = ${account.role},
-          approver = ${account.approver ?? account.role === "admin"},
+          approver = ${account.approver ?? null},
           password_hash = ${account.passwordHash}, disabled = ${account.disabled},
           service = ${account.service === true},
           mfa_secret = ${mfa.secret}, mfa_pending_secret = ${mfa.pending},
@@ -662,7 +665,7 @@ export function connect(sql: SQL): Store {
         if (rows.length === 0) return false
         await tx`UPDATE account SET
           email = ${account.email}, name = ${account.name}, role = ${account.role},
-          approver = ${account.approver ?? account.role === "admin"},
+          approver = ${account.approver ?? null},
           password_hash = ${account.passwordHash}, disabled = ${account.disabled},
           service = ${account.service === true},
           updated_at = ${account.updatedAt}::timestamptz
